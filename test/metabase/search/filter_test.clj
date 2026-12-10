@@ -245,22 +245,27 @@
                                                               :curated       true}))))))))))
 
 (deftest curated-document-search-test
-  (testing "a curated search keeps documents in a Library collection tree and drops the rest, on every engine"
-    (mt/with-premium-features #{:library}
+  (testing "a curated search keeps documents in an official, remote-synced or Library collection and drops the rest, on every engine"
+    (mt/with-premium-features #{:library :official-collections :remote-sync}
       (collections.tu/with-library [{:keys [library]}]
         (let [doc (fn [coll-id] {:document      "{\"type\":\"doc\"}"
                                  :collection_id coll-id
                                  :creator_id    (mt/user->id :crowberto)})]
-          (mt/with-temp [:model/Collection {untyped-id :id} {:location (str "/" (:id library) "/")}
-                         :model/Collection {plain-id :id}   {}
+          (mt/with-temp [:model/Collection {untyped-id :id}  {:location (str "/" (:id library) "/")}
+                         :model/Collection {official-id :id} {:authority_level "official"}
+                         :model/Collection {synced-id :id}   {:is_remote_synced true}
+                         :model/Collection {plain-id :id}    {}
                          :model/Document _ (assoc (doc (:id library)) :name "curateddoc library root")
                          :model/Document _ (assoc (doc untyped-id)    :name "curateddoc library untyped child")
+                         :model/Document _ (assoc (doc official-id)   :name "curateddoc official collection")
+                         :model/Document _ (assoc (doc synced-id)     :name "curateddoc remote-synced collection")
                          :model/Document _ (assoc (doc plain-id)      :name "curateddoc plain collection")
                          :model/Document _ (assoc (doc nil)           :name "curateddoc root collection")]
             (search.tu/with-appdb-search-and-legacy-search
-              (is (= #{"curateddoc library root" "curateddoc library untyped child"}
+              (is (= #{"curateddoc library root" "curateddoc library untyped child"
+                       "curateddoc official collection" "curateddoc remote-synced collection"}
                      (into #{} (map :name)
                            (search.tu/search-results "curateddoc" {:models #{"document"}
                                                                    :curated true}))))
               (testing "without the curated filter all of them are found"
-                (is (= 4 (count (into [] (search.tu/search-results "curateddoc" {:models #{"document"}})))))))))))))
+                (is (= 6 (count (into [] (search.tu/search-results "curateddoc" {:models #{"document"}})))))))))))))

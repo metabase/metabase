@@ -872,6 +872,9 @@
             :pinned [:> [:coalesce :collection_position [:inline 0]] [:inline 0]]
             :collection-type :collection.type
             :collection-location :collection.location
+            ;; Documents have no verification, so these collection signals and Library membership make them curated.
+            :official-collection [:= "official" :collection.authority_level]
+            :is-remote-synced :collection.is_remote_synced
             :root-collection-type {:batch-fn collection/root-collection-types}}
     :search-terms {:name true
                    :document documents.search/document->search-text}

@@ -76,7 +76,7 @@
   keeps them consistent across the appdb and in-place engines). Includes `table`, which is exactly why
   curated content stays visible where the older verified-only filter dropped it (BOT-1536).
   Measures and segments count as curated when their parent table is published into the Library.
-  Documents count as curated when they sit in a Library collection tree."
+  Documents count as curated when they sit in an official, remote-synced or Library collection."
   #{"card"
     "dashboard"
     "dataset"

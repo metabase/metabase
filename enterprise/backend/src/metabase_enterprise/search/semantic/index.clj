@@ -337,7 +337,7 @@
      ;; Must equal db.migration.impl/dynamic-schema-version — a freshly created index already has the
      ;; latest schema, so recording an older version would mark it stale on creation. Kept as a literal
      ;; (not a require) to avoid an index → impl → index-metadata → index cycle; bump both together.
-     :version 8}))
+     :version 9}))
 
 (defn- upsert-embedding!-fn [connectable index text->docs]
   (fn [text->embedding]

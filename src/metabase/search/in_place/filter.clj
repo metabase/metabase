@@ -198,7 +198,8 @@
 ;; tractable here: verified + official or remote-synced collection for card-like models, and published-at-final-layer
 ;; for tables.
 ;; Library-membership-by-root-collection-type is not enforced here for cards, dashboards and tables; the legacy
-;; engine is being retired. Documents carry no other curation signal, so for them it is the whole rule and is applied.
+;; engine is being retired. Documents have no verification or published state, so their rule (official collection,
+;; remote-synced collection, Library tree) is applied in full.
 ;; Keep in sync with [[curated?]].
 
 (defn- curated-card-like-query
@@ -243,26 +244,30 @@
                               [:= (search.config/column-with-model-alias model :data_layer) "final"]]
                              false-clause)))
 
-;; Documents have no verification, and the appdb and semantic engines index no official or remote-synced signal for
-;; them, so a document is curated exactly when it sits in a Library collection tree.
+;; Documents have no verification, so they are curated by their collection: in an official collection, in a remote-synced
+;; collection, or in a Library collection tree, the same collection signals the appdb and semantic engines index.
 (defmethod build-optional-filter-query [:curated "document"]
   [_filter _model query curated?]
   (assert (true? curated?) "filter for non-curated content is not supported")
   ;; The document query joins its collection as `collection` (see add-collection-join-and-where-clauses). A Library
   ;; collection is the root itself (it has the type) or sits below one: an untyped child has the root's id in its
   ;; location, so look the root up from there, as `collection/root-collection-types` does for the index.
-  (let [library-types (mapv name collection/library-collection-types)]
-    (sql.helpers/where query
-                       (if (premium-features/has-feature? :library)
-                         [:or
-                          [:in :collection.type library-types]
-                          [:exists ^:allow-subquery {:select [[[:inline 1]]]
-                                                     :from   [[(t2/table-name :model/Collection) :cur_root]]
-                                                     :where  [:and
-                                                              [:in :cur_root.type library-types]
-                                                              [:like :collection.location
-                                                               [:concat [:inline "/"] :cur_root.id [:inline "/%"]]]]}]]
-                         false-clause))))
+  ;; Like the card-like filters above, each signal needs its feature.
+  (let [library-types (mapv name collection/library-collection-types)
+        or-clauses    (cond-> []
+                        (premium-features/has-feature? :library)
+                        (conj [:in :collection.type library-types]
+                              [:exists ^:allow-subquery {:select [[[:inline 1]]]
+                                                         :from   [[(t2/table-name :model/Collection) :cur_root]]
+                                                         :where  [:and
+                                                                  [:in :cur_root.type library-types]
+                                                                  [:like :collection.location
+                                                                   [:concat [:inline "/"] :cur_root.id [:inline "/%"]]]]}])
+                        (premium-features/has-feature? :official-collections)
+                        (conj [:= :collection.authority_level "official"])
+                        (premium-features/has-feature? :remote-sync)
+                        (conj [:= :collection.is_remote_synced true]))]
+    (sql.helpers/where query (if (seq or-clauses) (into [:or] or-clauses) false-clause))))
 
 (doseq [model ["measure" "segment"]]
   (defmethod build-optional-filter-query [:curated model]
