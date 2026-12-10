@@ -261,9 +261,9 @@
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
     (search.tu/with-sync-search-indexing
-      (mt/with-temp [:model/Card  {main-card :id}   {:name "Zqwk main card"}
-                     :model/Table {plain-table :id} {:db_id (mt/id) :name "zqwk_plain"}
-                     :model/Table {set-table :id}   {:db_id (mt/id) :name "zqwk_set"}
+      (mt/with-temp [:model/Card  {main-card :id}    {:name "Zqwk main card"}
+                     :model/Table {plain-table :id}  {:db_id (mt/id) :name "zqwk_plain"}
+                     :model/Table {set-table :id}    {:db_id (mt/id) :name "zqwk_set"}
                      :model/Table {hidden-table :id} {:db_id (mt/id) :name "zqwk_hidden"}]
         (written! :model/Card main-card)
         (written! :model/Table plain-table)
@@ -278,19 +278,19 @@
              (written! :model/TableUserSettings settings-id)
              (written! :model/TableUserSettings hidden-id)
              (written! :model/Card wt-card)
-             (let [results (search.tu/search-results "zqwk" {:search-engine "appdb"})]
+             (let [results (search.tu/search-results "zqwk" {:search-engine "appdb"})
+                   hits    (frequencies (map (juxt :model :id) results))]
                (testing "a worktree with an index is searched through the appdb engine"
                  (is (= :search.engine/appdb (#'search.impl/parse-engine "appdb"))))
-               (testing (str "a search finds the worktree's content, main's shared tables, and the worktree's own table "
-                             "once, but not a table the worktree hides")
+               (testing "a search finds the worktree's content and main's shared tables once each, not hidden tables"
                  (is (=? {:hits     {["card" wt-card]       1
                                      ["table" plain-table]  1
                                      ["table" set-table]    1}
                           :hidden?  false
                           :set-name "Zqwk worktree display"}
-                         {:hits     (frequencies (map (juxt :model :id) results))
-                          :hidden?  (boolean (some #(= ["table" hidden-table] [(:model %) (:id %)]) results))
-                          :set-name (some #(when (= ["table" set-table] [(:model %) (:id %)])
+                         {:hits     hits
+                          :hidden?  (contains? hits ["table" hidden-table])
+                          :set-name (some #(when (= ["table" set-table] ((juxt :model :id) %))
                                              (:display_name %))
                                           results)})))))))))))
 
@@ -332,8 +332,8 @@
     (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch (str "search-test-" (random-uuid))})]
       (try
         (mdb/with-worktree-scope worktree-id
-          (let [build  (search.worktree/request-index-build!)
-                again  (search.worktree/request-index-build!)]
+          (let [build (search.worktree/request-index-build!)
+                again (search.worktree/request-index-build!)]
             (testing "a worktree's index is built on another thread, once however often it is requested meanwhile"
               (is (= {:first-build? true, :second-build? false, :served? true}
                      {:first-build?  (future? build)

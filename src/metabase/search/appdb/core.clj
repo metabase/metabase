@@ -112,9 +112,12 @@
      :else (cons (first ys) (merge-by-score xs (rest ys))))))
 
 (defn- from-main-table
-  "The result of `f` called, in the remote sync worktree this thread works in, with the default worktree's active index
-  table, or nil when it has none. When another node has dropped the tracked table meanwhile, `f` is called again with
-  the table a sync finds, see [[search.index/do-with-active-table]]."
+  "The result of `f` called with the default worktree's active index table, in this thread's remote sync worktree.
+  Returns nil when the default worktree tracks no index table.
+  When another node has dropped the tracked table meanwhile, calls `f` again with the table that a sync finds, see
+  [[search.index/do-with-active-table]].
+  When that sync finds none, throws an ex-info with `:search/index-not-found?` in its ex-data.
+  In prod it then also starts a late initialization of the default worktree's index."
   [f]
   (let [worktree-id (mdb/worktree-id)]
     (mdb/with-default-worktree-scope
@@ -127,13 +130,15 @@
 
 (defn- worktree-results
   "The results of `search-ctx` in a remote sync worktree other than the default one, from the worktree's index, which
-  holds its own documents, and from the default worktree's index, for its documents that every worktree shares.
-  Relevance scores do not depend on the rest of an index on Postgres, so the two merge by score."
+  holds its own documents, and from the default worktree's index, for its documents that every worktree shares."
   [search-ctx]
-  (search.index/do-with-active-table
-   (fn [worktree-table]
-     (merge-by-score (query-index worktree-table search-ctx)
-                     (from-main-table #(query-index % search-ctx (shared-documents-clause)))))))
+  (let [shared (shared-documents-clause)]
+    (search.index/do-with-active-table
+     (fn [worktree-table]
+       ;; Relevance scores do not depend on the rest of an index on Postgres, so the two merge by score.
+       ;; On MySQL relevance depends on each index's corpus, so the merged order is approximate there.
+       (merge-by-score (query-index worktree-table search-ctx)
+                       (from-main-table #(query-index % search-ctx shared)))))))
 
 (defn- results
   [{:keys [search-string] :as search-ctx}]
@@ -160,7 +165,8 @@
             (map :model)
             (concat (search.db/distinct-model-rows index-table search-ctx nil)
                     (when (mdb/non-default-worktree?)
-                      (from-main-table #(search.db/distinct-model-rows % search-ctx (shared-documents-clause))))))
+                      (let [shared (shared-documents-clause)]
+                        (from-main-table #(search.db/distinct-model-rows % search-ctx shared))))))
       #{})))
 
 (defn- row-present?

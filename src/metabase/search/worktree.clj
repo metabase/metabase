@@ -1,7 +1,8 @@
 (ns metabase.search.worktree
   "The search indexes of remote sync worktrees other than the default one, which are built on demand: when a worktree
   is searched and has no index for this spec version and locale, as after its first pull, an upgrade or a change of
-  the site locale. Once built, the writes made in the worktree keep its index current."
+  the site locale.
+  Once built, the writes made in the worktree keep its index current."
   (:require
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
@@ -43,9 +44,9 @@
   (boolean (some search.engine/serves-worktree? (search.engine/active-engines))))
 
 (defn build-worktree-index!
-  "Build the indexes of the remote sync worktree, other than the default one, that this thread works in, for each
-  active engine that indexes worktrees, and make each active once it holds every document.
-  Returns the peak number of documents indexed in each model, or nil in the default worktree."
+  "Build the indexes of the remote sync worktree, other than the default one, that this thread works in, for
+  each active engine that implements [[search.engine/build-worktree-index!]], making each active once it is complete.
+  Returns the most documents any engine indexed in each model, or nil in the default worktree."
   []
   (when (mdb/non-default-worktree?)
     (tracing/with-span :search "search.build-worktree-index" {}
@@ -86,9 +87,10 @@
 
 (defn request-index-build!
   "Start building the indexes of the remote sync worktree, other than the default one, that this thread works in, on
-  another thread, unless this node is building them already, or the delay after a failed build has not passed. The
-  build gives up when another build holds the lock, and does nothing when another node has built the indexes
-  meanwhile. Returns the future of the build, or nil."
+  another thread, unless this node is building them already, or the delay after a failed build has not passed.
+  The build gives up when another build holds the lock, and does nothing when another node has built the indexes
+  meanwhile.
+  Returns the future of the build, or nil."
   []
   (when (mdb/non-default-worktree?)
     (let [worktree-id (mdb/worktree-id)]

@@ -228,7 +228,9 @@
 
 (defn- worktree-engine
   "The engine that serves a search asking for `engine` in a remote sync worktree other than the default one: in-place
-  when asked for, else one that serves the worktree from an index of it, else in-place while the index is built."
+  when asked for, else one that serves the worktree from an index of it, else in-place while the index is built.
+  When it falls back to in-place, it requests the build of the worktree's index, see
+  [[search.worktree/request-index-build!]]."
   [engine]
   (cond
     (= :search.engine/in-place engine)
@@ -240,7 +242,7 @@
             :search.engine/in-place))))
 
 (defn- requested-engine
-  "The engine that a search asking for `value` asks for: `value` when it names a supported engine, else the default one."
+  "The engine a search asks for with `value`: `value` when it names a supported engine, else the default one."
   [value]
   (or (when-not (str/blank? value)
         (let [engine (keyword "search.engine" value)]
