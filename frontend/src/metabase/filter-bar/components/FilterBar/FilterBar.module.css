@@ -1,14 +1,21 @@
+.root {
+  padding-right: var(--filter-bar-padding-right, var(--mantine-spacing-xxl));
+}
+
 .editor {
-  --row-height: 2.125rem;
-  --pill-height: 1.625rem;
+  --row-height: var(--filter-bar-row-height, 2.125rem);
+  --pill-height: var(--filter-bar-pill-height, 1.625rem);
 
   flex: 1;
   min-width: 0;
 
   & :global(.ProseMirror) {
-    padding: calc((3rem - var(--row-height)) / 2) 0
-      calc((3rem - var(--row-height)) / 2)
-      calc(var(--mantine-spacing-xxl) - var(--mantine-spacing-xxs));
+    padding: var(
+      --filter-bar-editor-padding,
+      calc((3rem - var(--row-height)) / 2) 0
+        calc((3rem - var(--row-height)) / 2)
+        calc(var(--mantine-spacing-xxl) - var(--mantine-spacing-xxs))
+    );
     outline: none;
     font-size: 0.875rem;
     line-height: var(--row-height);

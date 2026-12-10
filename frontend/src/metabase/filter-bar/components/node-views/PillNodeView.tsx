@@ -61,7 +61,7 @@ export const PillNodeView = (props: NodeViewProps) => {
           {match(content)
             .with(P.when(isOpaquePillContent), ({ displayName, icon }) => (
               <>
-                <FixedSizeIcon name={icon} size={10} c="core-filter-strong" />
+                <FixedSizeIcon className={PartsS.icon} name={icon} size={10} />
                 <PillPart variant="value">{displayName}</PillPart>
               </>
             ))

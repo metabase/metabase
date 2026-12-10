@@ -1,0 +1,48 @@
+.bar {
+  --cell-padding: 14px;
+  --cell-item-border-width: 2px;
+  --cell-item-padding: 10px;
+  --cell-item-line-height: 17px;
+  --row-gap: var(--mantine-spacing-sm);
+  --filter-bar-pill-height: calc(
+    2 * (var(--cell-item-border-width) + var(--cell-item-padding)) +
+      var(--cell-item-line-height)
+  );
+  --filter-bar-row-height: calc(var(--filter-bar-pill-height) + var(--row-gap));
+  --filter-bar-editor-padding: calc(var(--cell-padding) - var(--row-gap) / 2)
+    calc(var(--cell-padding) - var(--mantine-spacing-xxs));
+  --filter-bar-padding-right: var(--mantine-spacing-md);
+  --filter-bar-font-size: var(--mantine-font-size-md);
+  --filter-bar-ring-gap-color: var(--mb-color-background_page-primary);
+  --filter-bar-pill-gap: var(--mantine-spacing-xs);
+  --filter-bar-pill-padding: 0 var(--cell-item-padding);
+  --filter-bar-pill-radius: 6px;
+  --filter-bar-pill-bg: var(--mb-color-core-filter);
+  --filter-bar-pill-hover-bg: var(--mb-color-button-filled-filter-default);
+  --filter-bar-pill-color: var(--mb-color-text-primary-inverse);
+  --filter-bar-pill-shadow: 0 0 transparent;
+  --filter-bar-pill-hover-shadow: 0 0 transparent;
+  --filter-bar-pill-remove-color: currentcolor;
+  --filter-bar-pill-divider-color: currentcolor;
+  --filter-bar-draft-bg: transparent;
+  --filter-bar-draft-color: var(--mb-color-core-filter);
+  --filter-bar-draft-shadow: inset 0 0 0 2px var(--mb-color-border-filter);
+  --filter-bar-column-color: currentcolor;
+  --filter-bar-operator-color: currentcolor;
+  --filter-bar-operator-font-weight: bold;
+  --filter-bar-operator-opacity: 0.8;
+  --filter-bar-value-color: currentcolor;
+  --filter-bar-part-hover-bg: var(--mb-color-button-filled-filter-pressed);
+  --filter-bar-draft-part-hover-bg: var(--mb-color-button-light-filter-hover);
+  --filter-bar-input-bg: transparent;
+  --filter-bar-input-color: var(--mb-color-core-filter);
+  --filter-bar-placeholder-color: var(--mb-color-core-filter);
+  --filter-bar-connector-height: var(--filter-bar-pill-height);
+  --filter-bar-connector-padding: 0 var(--cell-item-padding);
+  --filter-bar-connector-radius: 6px;
+  --filter-bar-connector-bg: var(--mb-color-button-light-filter-default);
+  --filter-bar-connector-hover-bg: var(--mb-color-button-light-filter-hover);
+  --filter-bar-connector-color: var(
+    --mb-color-button_label-light-filter-default
+  );
+}

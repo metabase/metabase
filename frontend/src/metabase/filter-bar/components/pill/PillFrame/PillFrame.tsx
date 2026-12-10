@@ -26,12 +26,7 @@ export const PillFrame = ({
     className={S.frame}
     component="span"
     align="center"
-    gap="xxs"
-    py="xxs"
-    pr="xs"
-    pl={pl}
-    bdrs="lg"
-    bg="background_surface-primary"
+    data-pl={pl}
     data-testid={isEditing ? undefined : "filter-pill"}
     data-selected={isSelected || undefined}
     data-editing={isEditing || undefined}
@@ -39,6 +34,7 @@ export const PillFrame = ({
   >
     {children}
     <ActionIcon
+      className={S.remove}
       size="xs"
       variant="subtle"
       aria-label={t`Remove filter`}

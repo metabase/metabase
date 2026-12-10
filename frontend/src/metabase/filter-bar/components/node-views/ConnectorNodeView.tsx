@@ -28,15 +28,11 @@ export const ConnectorNodeView = ({
         pos="relative"
         align="center"
         justify="center"
-        py="xxs"
-        px={type in PAREN_TEXT ? "xxs" : "xs"}
-        bdrs="md"
-        c="text-primary"
         ff="monospace"
-        fz="sm"
         fw={500}
         lh={1.15}
         tt="uppercase"
+        data-paren={type in PAREN_TEXT || undefined}
         data-selected={selected || undefined}
         data-error={hasErrorDecoration(decorations) || undefined}
         onMouseDown={(event) => event.preventDefault()}
