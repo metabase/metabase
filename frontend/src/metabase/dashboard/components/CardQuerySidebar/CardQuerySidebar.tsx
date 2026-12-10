@@ -169,7 +169,7 @@ function CardPanel({
             draft={draft}
             onChange={handleChange}
             onEditQuery={
-              version === "b"
+              version !== "a"
                 ? (seriesId) => setQueryEditor({ seriesId })
                 : undefined
             }

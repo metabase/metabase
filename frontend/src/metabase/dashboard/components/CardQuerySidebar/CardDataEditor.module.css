@@ -294,3 +294,78 @@
   mask-position: center;
   mask-size: contain;
 }
+
+/* PROTOTYPE: a filter's settings button, in its container's header: shown on hover, and while its settings are open */
+.FilterSettingsButton {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  margin-left: var(--mantine-spacing-md);
+  visibility: hidden;
+  border-radius: var(--mantine-radius-xxs);
+  color: var(--mb-color-text-primary);
+}
+
+.FilterSettingsButton:hover {
+  background-color: var(--mb-color-background_surface-hover);
+}
+
+.Dimension:hover .FilterSettingsButton,
+.Dimension:focus-within .FilterSettingsButton,
+.Dimension[data-active] .FilterSettingsButton {
+  visibility: visible;
+}
+
+/* PROTOTYPE (Version C): the "+" buttons below the sections, for the parts the card has nothing in yet */
+.AddChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+}
+
+.AddChips:empty {
+  display: none;
+}
+
+/* One of them, in the notebook's color for what it adds */
+.AddChip {
+  --add-chip-color: var(--mb-color-text-primary);
+
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-md);
+  background-color: color-mix(in srgb, var(--add-chip-color) 10%, transparent);
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  color: var(--add-chip-color);
+}
+
+.AddChip[data-tone="data"] {
+  --add-chip-color: var(--mb-color-core-brand);
+}
+
+.AddChip[data-tone="filter"] {
+  --add-chip-color: var(--mb-color-core-filter);
+}
+
+.AddChip[data-tone="summarize"] {
+  --add-chip-color: var(--mb-color-core-summarize);
+}
+
+.AddChip:hover,
+.AddChip[data-active] {
+  background-color: color-mix(in srgb, var(--add-chip-color) 18%, transparent);
+}
+
+.AddChip:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}

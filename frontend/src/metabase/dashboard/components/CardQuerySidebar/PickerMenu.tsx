@@ -245,6 +245,8 @@ export function PickerDetails({
   );
 }
 
+const PICKER_MIN_WIDTH = 280;
+
 /**
  * A [[PickerMenu]] that opens under `children`, as wide as it. A pick closes it. `offset` is the
  * space between the two; a negative one puts the menu over what opened it.
@@ -252,6 +254,7 @@ export function PickerDetails({
 export function PickerPopover({
   isOpen,
   offset,
+  width = "target",
   children,
   onOpenChange,
   onPick,
@@ -259,6 +262,8 @@ export function PickerPopover({
 }: PickerMenuProps & {
   isOpen: boolean;
   offset: number;
+  /** As wide as what opens it by default; a small button gives a width of its own */
+  width?: "target" | number;
   children: ReactNode;
   onOpenChange: (isOpen: boolean) => void;
 }) {
@@ -266,7 +271,7 @@ export function PickerPopover({
     <Popover
       opened={isOpen}
       position="bottom-start"
-      width="target"
+      width={width}
       offset={offset}
       onChange={onOpenChange}
     >
@@ -274,7 +279,8 @@ export function PickerPopover({
         {/* the box is what the menu is placed against: it takes the target's ref and props */}
         <Box>{children}</Box>
       </Popover.Target>
-      <Popover.Dropdown>
+      {/* never narrower than this, even when it opens from a small button */}
+      <Popover.Dropdown miw={PICKER_MIN_WIDTH}>
         <PickerMenu
           {...menuProps}
           onPick={(key) => {

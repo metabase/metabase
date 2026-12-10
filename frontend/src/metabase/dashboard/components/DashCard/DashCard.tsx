@@ -435,7 +435,7 @@ function DashCardInner({
   // the menu that a right-click on the card opens.
   const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
   const hasContextMenu =
-    prototypeVersion === "b" && isEditingDashboardLayout && !showsStyleBar;
+    prototypeVersion !== "a" && isEditingDashboardLayout && !showsStyleBar;
   const [contextMenuPosition, setContextMenuPosition] =
     useState<ContextMenuPosition | null>(null);
   const handleContextMenu = (event: MouseEvent) => {

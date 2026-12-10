@@ -9,10 +9,11 @@ export const PROTOTYPE_VERSION: SegmentedPrototypeSetting = {
   key: "prototype-version",
   label: "Version",
   description:
-    "Version A: the prototype as presented on 9 December. Version B: the same for now; changes from the feedback go here.",
+    'Version A: the prototype as presented on 9 December. Version B: changes from the feedback. Card filters: Version B with the card\'s filters in its panel, and a compact panel where each part shows only once it has something, with colored "+" buttons to add them.',
   options: [
     { value: "a", label: "Version A" },
     { value: "b", label: "Version B" },
+    { value: "c", label: "Card filters" },
   ],
   defaultValue: "a",
 };

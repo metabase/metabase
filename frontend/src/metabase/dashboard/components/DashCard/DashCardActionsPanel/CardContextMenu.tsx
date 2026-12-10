@@ -4,7 +4,11 @@ import { t } from "ttag";
 
 import { supportsInlineParameters } from "metabase/dashboard/utils";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
-import { PrototypeIcon } from "metabase/prototype";
+import {
+  PROTOTYPE_VERSION,
+  PrototypeIcon,
+  usePrototypeSetting,
+} from "metabase/prototype";
 import { useDispatch } from "metabase/redux";
 import { Box, Icon, Menu } from "metabase/ui";
 import {
@@ -88,7 +92,10 @@ export function CardContextMenu({
   const canAddClickBehavior =
     !isVirtualDashCard(dashcard) &&
     getVisualizationRaw(series)?.disableClickBehavior !== true;
+  // Version C ("Card filters") adds filters in the card's panel instead
+  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
   const canAddFilter =
+    version !== "c" &&
     supportsInlineParameters(dashcard) &&
     isQuestionDashCard(dashcard) &&
     question != null &&

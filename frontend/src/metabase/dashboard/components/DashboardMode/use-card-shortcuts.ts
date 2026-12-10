@@ -45,7 +45,7 @@ export function useCardShortcuts() {
 
   const selectedId =
     sidebar.name === SIDEBAR_NAME.cardQuery ? sidebar.props.dashcardId : null;
-  const isEnabled = isEditing && version === "b";
+  const isEnabled = isEditing && version !== "a";
 
   useWindowEvent("keydown", (event) => {
     if (!isEnabled || event.repeat || usesOwnKeys(event.target)) {

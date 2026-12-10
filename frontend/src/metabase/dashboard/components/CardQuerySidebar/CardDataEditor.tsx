@@ -1,8 +1,12 @@
 import cx from "classnames";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { useListCardsQuery, useListMeasuresQuery } from "metabase/api";
+import { useQuestionFromCardBuilder } from "metabase/metadata-store";
+import { hasMapping } from "metabase/parameters/utils/dashboards";
+import { getParameterMappingOptions } from "metabase/parameters/utils/mapping-options";
+import { getParameterIconName } from "metabase/parameters/utils/ui";
 import {
   PROTOTYPE_VERSION,
   PrototypeIcon,
@@ -11,17 +15,45 @@ import {
   usePrototypeSetting,
 } from "metabase/prototype";
 import warningSmallIcon from "metabase/prototype_img/icons/Icon=warning-small.svg?source";
-import { useDispatch } from "metabase/redux";
-import { Box, Icon, Text, Tooltip, UnstyledButton } from "metabase/ui";
+import { useDispatch, useSelector } from "metabase/redux";
+import {
+  Box,
+  Button,
+  Flex,
+  Icon,
+  Popover,
+  Text,
+  Tooltip,
+  UnstyledButton,
+} from "metabase/ui";
+import { isQuestionDashCard } from "metabase/utils/dashboard";
+import { slugify } from "metabase/utils/formatting";
 import { getIconForVisualizationType } from "metabase/viz-core";
 import type * as Lib from "metabase-lib";
+import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
+  Card,
   CardId,
   DashCardId,
+  QuestionDashboardCard,
   VisualizationDisplay,
 } from "metabase-types/api";
 
+import {
+  addParameter,
+  removeParameter,
+  setParameterMapping,
+} from "../../actions";
 import { useDashboardContext } from "../../context";
+import {
+  getDashCardById,
+  getDashcards,
+  getEmbeddedParameterVisibility,
+  getParameters,
+} from "../../selectors";
+import { findDashCardForInlineParameter } from "../../utils";
+import { AddFilterParameterMenu } from "../AddFilterParameterMenu";
+import { ParameterSettings } from "../ParameterSettings";
 
 import S from "./CardDataEditor.module.css";
 import {
@@ -30,7 +62,11 @@ import {
   PickerPopover,
   type PickerSection,
 } from "./PickerMenu";
-import { addCardSeries, addQuestionPartToDashboard } from "./actions";
+import {
+  addCardSeries,
+  addQuestionPartToDashboard,
+  editCardQuery,
+} from "./actions";
 import { type SourceId, getQuestionVirtualTableId } from "./adhoc-card";
 import {
   type BreakoutDraft,
@@ -70,6 +106,8 @@ const SMALL_ICON_SIZE = 12;
 // The menu of an "Add" button opens over the button, a little above it
 const ADD_MENU_OFFSET = -40;
 const SELECT_MENU_OFFSET = 4;
+// Version C: the menu of a small "+" button, which is too narrow to give the menu its width
+const CHIP_MENU_WIDTH = 300;
 
 // The icon is a mask, not an image, so that it takes a color of the theme. The file is inlined:
 // see PrototypeIcon for why it isn't emitted.
@@ -125,68 +163,175 @@ export function CardDataEditor({
 }) {
   const { draft } = props;
   const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
-  const isVersionB = version === "b";
+  // Version C has all of Version B
+  const isVersionB = version !== "a";
+  const isCompact = version === "c";
+  const filterCount = useSelector((state) => {
+    const dashcard = getDashCardById(state, dashcardId);
+    return dashcard != null && isQuestionDashCard(dashcard)
+      ? (dashcard.inline_parameters?.length ?? 0)
+      : 0;
+  });
   return (
     <>
-      <Box className={S.Section} data-testid="card-data-section">
-        <Text className={S.SectionLabel}>{t`Data`}</Text>
-        {draft.series.length > 0 && (
-          <Box className={S.Well}>
-            {draft.series.map((series) => (
-              <DataPill
-                key={series.id}
-                series={series}
-                onEditQuery={onEditQuery}
+      {/* Version C shows Data, like the other sections, once the card has something in it */}
+      {(!isCompact || draft.series.length > 0) && (
+        <Box className={S.Section} data-testid="card-data-section">
+          <Text className={S.SectionLabel}>{t`Data`}</Text>
+          {draft.series.length > 0 && (
+            <Box className={S.Well}>
+              {draft.series.map((series) => (
+                <DataPill
+                  key={series.id}
+                  series={series}
+                  onEditQuery={onEditQuery}
+                  {...props}
+                />
+              ))}
+            </Box>
+          )}
+          {/* Version C: the "+" button of a section is in it once it has something */}
+          {isCompact ? (
+            <AddData
+              dashcardId={dashcardId}
+              draft={draft}
+              label={t`Series`}
+              tone="data"
+            />
+          ) : (
+            <AddData
+              dashcardId={dashcardId}
+              draft={draft}
+              label={isVersionB ? t`Add data` : undefined}
+            />
+          )}
+        </Box>
+      )}
+      {isCompact ? (
+        <>
+          {filterCount > 0 && (
+            <Box className={S.Section} data-testid="card-filter-section">
+              <Text className={S.SectionLabel}>{t`Filters`}</Text>
+              <CardFilters dashcardId={dashcardId} draft={draft} />
+              <AddFilter dashcardId={dashcardId} tone="filter" />
+            </Box>
+          )}
+          {draft.breakouts.length > 0 && (
+            <Box className={S.Section} data-testid="card-grouping-section">
+              <Text className={S.SectionLabel}>{t`Group by`}</Text>
+              {draft.breakouts.map((breakout) => (
+                <DimensionContainer
+                  key={breakout.id}
+                  breakout={breakout}
+                  {...props}
+                />
+              ))}
+              <AddGrouping {...props} label={t`Group by`} tone="summarize" />
+            </Box>
+          )}
+          {draft.splits.length > 0 && (
+            <Box className={S.Section} data-testid="card-breakout-section">
+              <Text className={S.SectionLabel}>{t`Break out by`}</Text>
+              {draft.splits.map((split) => (
+                <SplitContainer key={split.id} split={split} {...props} />
+              ))}
+              <AddSplit {...props} tone="summarize" />
+            </Box>
+          )}
+          {/* the parts the card has nothing in yet, to add, in the notebook's colors */}
+          <Box className={S.AddChips} data-testid="card-add-chips">
+            {draft.series.length === 0 && (
+              <AddData
+                dashcardId={dashcardId}
+                draft={draft}
+                label={t`Series`}
+                tone="data"
+              />
+            )}
+            {/* the rest needs data to work on: none of it shows before the card has some */}
+            {draft.series.length > 0 && (
+              <>
+                {filterCount === 0 && (
+                  <AddFilter dashcardId={dashcardId} tone="filter" />
+                )}
+                {draft.breakouts.length === 0 && (
+                  <AddGrouping
+                    {...props}
+                    label={t`Group by`}
+                    tone="summarize"
+                  />
+                )}
+                {draft.splits.length === 0 && (
+                  <AddSplit {...props} tone="summarize" />
+                )}
+              </>
+            )}
+          </Box>
+        </>
+      ) : (
+        <>
+          <Box className={S.Section} data-testid="card-grouping-section">
+            <Text className={S.SectionLabel}>{t`Group by`}</Text>
+            {draft.breakouts.map((breakout) => (
+              <DimensionContainer
+                key={breakout.id}
+                breakout={breakout}
                 {...props}
               />
             ))}
+            <AddGrouping
+              {...props}
+              label={isVersionB ? t`Add dimension` : undefined}
+            />
           </Box>
-        )}
-        <AddData
-          dashcardId={dashcardId}
-          draft={draft}
-          label={isVersionB ? t`Add data` : undefined}
-        />
-      </Box>
-      <Box className={S.Section} data-testid="card-grouping-section">
-        <Text className={S.SectionLabel}>{t`Group by`}</Text>
-        {draft.breakouts.map((breakout) => (
-          <DimensionContainer
-            key={breakout.id}
-            breakout={breakout}
-            {...props}
-          />
-        ))}
-        <AddGrouping
-          {...props}
-          label={isVersionB ? t`Add dimension` : undefined}
-        />
-      </Box>
-      {isVersionB && (
-        <Box className={S.Section} data-testid="card-breakout-section">
-          <Text className={S.SectionLabel}>{t`Break out by`}</Text>
-          {draft.splits.map((split) => (
-            <SplitContainer key={split.id} split={split} {...props} />
-          ))}
-          <AddSplit {...props} />
-        </Box>
+          {isVersionB && (
+            <Box className={S.Section} data-testid="card-breakout-section">
+              <Text className={S.SectionLabel}>{t`Break out by`}</Text>
+              {draft.splits.map((split) => (
+                <SplitContainer key={split.id} split={split} {...props} />
+              ))}
+              <AddSplit {...props} />
+            </Box>
+          )}
+        </>
       )}
     </>
   );
 }
 
+type AddTone = "data" | "filter" | "summarize";
+
 function AddButton({
   isActive,
   label = t`Add`,
+  tone,
   ...props
 }: {
   isActive: boolean;
   /** Version B names what the button adds */
   label?: string;
+  /**
+   * Version C: a small "+" button below the sections, in the notebook's color for what it adds:
+   * the data color, the filter color, or the summarize color for groupings and breakouts
+   */
+  tone?: AddTone;
   disabled?: boolean;
   "aria-label": string;
   onClick: () => void;
 }) {
+  if (tone != null) {
+    return (
+      <UnstyledButton
+        className={S.AddChip}
+        data-tone={tone}
+        data-active={isActive || undefined}
+        {...props}
+      >
+        <Icon name="add" size={SMALL_ICON_SIZE} />
+        {label}
+      </UnstyledButton>
+    );
+  }
   return (
     <UnstyledButton
       className={S.AddButton}
@@ -500,10 +645,12 @@ function AddData({
   dashcardId,
   draft,
   label,
+  tone,
 }: {
   dashcardId: DashCardId;
   draft: CardDraft;
   label?: string;
+  tone?: AddTone;
 }) {
   const dispatch = useDispatch();
   const [isOpen, setIsOpen] = useState(draft.series.length === 0);
@@ -513,6 +660,7 @@ function AddData({
     <PickerPopover
       isOpen={isOpen}
       offset={ADD_MENU_OFFSET}
+      width={tone == null ? undefined : CHIP_MENU_WIDTH}
       sections={sections}
       isLoading={isLoading}
       onOpenChange={setIsOpen}
@@ -547,6 +695,7 @@ function AddData({
       <AddButton
         aria-label={t`Add data`}
         label={label}
+        tone={tone}
         isActive={isOpen}
         onClick={() => setIsOpen((isOpen) => !isOpen)}
       />
@@ -615,8 +764,9 @@ const isSameColumn = (
 function AddGrouping({
   draft,
   label,
+  tone,
   onChange,
-}: EditorProps & { label?: string }) {
+}: EditorProps & { label?: string; tone?: AddTone }) {
   const [isOpen, setIsOpen] = useState(false);
   const choices = getGroupingChoices(draft).filter(
     ({ series, column }) =>
@@ -639,6 +789,7 @@ function AddGrouping({
     <PickerPopover
       isOpen={isOpen}
       offset={ADD_MENU_OFFSET}
+      width={tone == null ? undefined : CHIP_MENU_WIDTH}
       sections={[{ key: "columns", items }]}
       onOpenChange={setIsOpen}
       onPick={(key) => {
@@ -651,6 +802,7 @@ function AddGrouping({
       <AddButton
         aria-label={t`Add a grouping`}
         label={label}
+        tone={tone}
         isActive={isOpen}
         disabled={choices.length === 0}
         onClick={() => setIsOpen((isOpen) => !isOpen)}
@@ -739,7 +891,7 @@ function toColumnItems(series: BuiltSeries, columns: Lib.ColumnMetadata[]) {
  * lists that thing's columns. With several, it first asks which one, then lists its columns.
  * Figma: "Replace the visualizer", nodes 180:16963, 180:17174 and 180:17434.
  */
-function AddSplit({ draft, onChange }: EditorProps) {
+function AddSplit({ draft, tone, onChange }: EditorProps & { tone?: AddTone }) {
   const [isOpen, setIsOpen] = useState(false);
   const candidates = getSplittableSeries(draft);
   const [onlySeries] = candidates;
@@ -768,6 +920,7 @@ function AddSplit({ draft, onChange }: EditorProps) {
     <PickerPopover
       isOpen={isOpen}
       offset={ADD_MENU_OFFSET}
+      width={tone == null ? undefined : CHIP_MENU_WIDTH}
       sections={[{ key: "breakout", items }]}
       opensDetailsOnClick={isTwoStep}
       onOpenChange={setIsOpen}
@@ -795,7 +948,8 @@ function AddSplit({ draft, onChange }: EditorProps) {
     >
       <AddButton
         aria-label={t`Add a breakout`}
-        label={t`Add breakout`}
+        label={tone == null ? t`Add breakout` : t`Breakout`}
+        tone={tone}
         isActive={isOpen}
         disabled={candidates.length === 0}
         onClick={() => setIsOpen((isOpen) => !isOpen)}
@@ -926,5 +1080,329 @@ function ColumnSelect({
         </Box>
       </UnstyledButton>
     </PickerPopover>
+  );
+}
+
+// ── card filters (Version B) ──
+
+/**
+ * PROTOTYPE (Version B): the card's filters, in their own section under "Data". Each is a
+ * card-level dashboard filter, the same as the ones added from the card's toolbar: a widget on
+ * the card, connected to a column of each of the card's questions. A container per filter shows
+ * that column for each series.
+ */
+function CardFilters({
+  dashcardId,
+  draft,
+}: {
+  dashcardId: DashCardId;
+  draft: CardDraft;
+}) {
+  const dashcard = useSelector((state) => getDashCardById(state, dashcardId));
+  const parameters = useSelector(getParameters);
+  if (dashcard == null || !isQuestionDashCard(dashcard)) {
+    return null;
+  }
+  const filterIds = dashcard.inline_parameters ?? [];
+  const filters = parameters.filter((parameter) =>
+    filterIds.includes(parameter.id),
+  );
+  const cards = [dashcard.card, ...(dashcard.series ?? [])];
+  return (
+    <>
+      {filters.map((filter) => (
+        <FilterContainer
+          key={filter.id}
+          filter={filter}
+          dashcard={dashcard}
+          cards={cards}
+          draft={draft}
+        />
+      ))}
+    </>
+  );
+}
+
+function FilterContainer({
+  filter,
+  dashcard,
+  cards,
+  draft,
+}: {
+  filter: UiParameter;
+  dashcard: QuestionDashboardCard;
+  cards: Card[];
+  draft: CardDraft;
+}) {
+  const dispatch = useDispatch();
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  return (
+    <Box
+      className={S.Dimension}
+      data-active={isSettingsOpen || undefined}
+      data-testid="filter-container"
+    >
+      <Box className={S.DimensionHeader}>
+        <Icon name={getParameterIconName(filter)} size={SMALL_ICON_SIZE} />
+        <Text className={S.DimensionTitle}>{filter.name}</Text>
+        <FilterSettingsPopover
+          filter={filter}
+          isOpen={isSettingsOpen}
+          onOpenChange={setIsSettingsOpen}
+        >
+          <UnstyledButton
+            className={S.FilterSettingsButton}
+            aria-label={t`Settings of the filter ${filter.name}`}
+            onClick={() => setIsSettingsOpen((isOpen) => !isOpen)}
+          >
+            <Icon name="gear" size={SMALL_ICON_SIZE} />
+          </UnstyledButton>
+        </FilterSettingsPopover>
+        <RemoveButton
+          label={t`Remove the filter ${filter.name}`}
+          onClick={async () => {
+            await dispatch(removeParameter(filter.id));
+            // removing a filter resets the sidebar: the card stays selected
+            dispatch(editCardQuery(dashcard.id));
+          }}
+        />
+      </Box>
+      <Box className={S.DimensionColumns}>
+        {cards.map((card) => (
+          <FilterColumnSelect
+            key={card.id}
+            filter={filter}
+            dashcard={dashcard}
+            card={card}
+            seriesLabel={getCardLabel(draft, card)}
+          />
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+/**
+ * The settings of a filter, in a popover to the left of the panel: the same settings as the
+ * dashboard's filter sidebar (name, type, default value, values, required…), without leaving the
+ * card's panel. Menus inside the settings open their own popovers, so a click outside doesn't
+ * close it; the gear, "Done" or Escape do.
+ */
+function FilterSettingsPopover({
+  filter,
+  isOpen,
+  onOpenChange,
+  children,
+}: {
+  filter: UiParameter;
+  isOpen: boolean;
+  onOpenChange: (isOpen: boolean) => void;
+  children: ReactNode;
+}) {
+  const {
+    dashboard,
+    parameters,
+    setParameterName,
+    setParameterType,
+    setParameterDefaultValue,
+    setParameterIsMultiSelect,
+    setParameterQueryType,
+    setParameterSourceType,
+    setParameterSourceConfig,
+    setParameterRequired,
+    setParameterTemporalUnits,
+  } = useDashboardContext();
+  const inlineDashcard = useSelector((state) =>
+    findDashCardForInlineParameter(
+      filter.id,
+      Object.values(getDashcards(state)),
+    ),
+  );
+  const embeddedParameterVisibility = useSelector((state) =>
+    getEmbeddedParameterVisibility(state, filter.slug),
+  );
+  return (
+    <Popover
+      opened={isOpen}
+      position="left-start"
+      width={360}
+      closeOnClickOutside={false}
+      onChange={onOpenChange}
+    >
+      <Popover.Target>{children}</Popover.Target>
+      <Popover.Dropdown p="lg" data-testid="filter-settings-popover">
+        <Flex justify="space-between" align="center" mb="md">
+          <Text fw="bold">{t`Filter settings`}</Text>
+          <Button
+            variant="subtle"
+            size="compact-md"
+            onClick={() => onOpenChange(false)}
+          >{t`Done`}</Button>
+        </Flex>
+        <ParameterSettings
+          parameter={filter}
+          editingParameterInlineDashcard={inlineDashcard ?? undefined}
+          embeddedParameterVisibility={embeddedParameterVisibility}
+          hasMapping={dashboard != null && hasMapping(filter, dashboard)}
+          isParameterSlugUsed={(value) =>
+            parameters.some(
+              (other) =>
+                other.id !== filter.id && other.slug === slugify(value),
+            )
+          }
+          onChangeName={(name) => setParameterName(filter.id, name)}
+          onChangeType={(type, sectionId) =>
+            setParameterType(filter.id, type, sectionId)
+          }
+          onChangeDefaultValue={(value) =>
+            setParameterDefaultValue(filter.id, value)
+          }
+          onChangeIsMultiSelect={(isMultiSelect) =>
+            setParameterIsMultiSelect(filter.id, isMultiSelect)
+          }
+          onChangeQueryType={(queryType) =>
+            setParameterQueryType(filter.id, queryType)
+          }
+          onChangeSourceType={(sourceType) =>
+            setParameterSourceType(filter.id, sourceType)
+          }
+          onChangeSourceConfig={(sourceConfig) =>
+            setParameterSourceConfig(filter.id, sourceConfig)
+          }
+          onChangeRequired={(value) => setParameterRequired(filter.id, value)}
+          onChangeTemporalUnits={(units) =>
+            setParameterTemporalUnits(filter.id, units)
+          }
+        />
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
+const getTargetKey = (target: unknown) => JSON.stringify(target);
+
+/** The name of one of the card's questions: the name of its series */
+function getCardLabel(draft: CardDraft, card: Card) {
+  const series = draft.series.find((series) => series.cardId === card.id);
+  return series == null ? card.name : getSeriesLabel(series);
+}
+
+/** The column of one of the card's questions that a filter is connected to, to pick */
+function FilterColumnSelect({
+  filter,
+  dashcard,
+  card,
+  seriesLabel,
+}: {
+  filter: UiParameter;
+  dashcard: QuestionDashboardCard;
+  card: Card;
+  seriesLabel: string;
+}) {
+  const dispatch = useDispatch();
+  const buildQuestion = useQuestionFromCardBuilder();
+  const [isOpen, setIsOpen] = useState(false);
+  const options = getParameterMappingOptions(
+    buildQuestion(card),
+    filter,
+    card,
+    dashcard,
+    dashcard,
+  );
+  const mapping = (dashcard.parameter_mappings ?? []).find(
+    (mapping) =>
+      mapping.parameter_id === filter.id && mapping.card_id === card.id,
+  );
+  const selected =
+    mapping == null
+      ? undefined
+      : options.find(
+          (option) =>
+            getTargetKey(option.target) === getTargetKey(mapping.target),
+        );
+  const items = options.map((option) => ({
+    key: getTargetKey(option.target),
+    label: option.name,
+    description: "sectionName" in option ? option.sectionName : undefined,
+    icon: "filter" as const,
+  }));
+
+  return (
+    <PickerPopover
+      isOpen={isOpen}
+      offset={SELECT_MENU_OFFSET}
+      sections={[{ key: "columns", items }]}
+      selectedKey={mapping == null ? null : getTargetKey(mapping.target)}
+      onOpenChange={setIsOpen}
+      onPick={(key) => {
+        const option = options.find(
+          (option) => getTargetKey(option.target) === key,
+        );
+        if (option != null) {
+          dispatch(
+            setParameterMapping(filter.id, dashcard.id, card.id, option.target),
+          );
+        }
+      }}
+    >
+      <UnstyledButton
+        className={S.Pill}
+        data-active={isOpen || undefined}
+        data-error={mapping == null || undefined}
+        data-testid="filter-column-select"
+        aria-label={
+          selected == null
+            ? t`Select a column of ${seriesLabel} for the filter ${filter.name}`
+            : t`${selected.name}, the column of ${seriesLabel} for the filter ${filter.name}`
+        }
+        onClick={() => setIsOpen((isOpen) => !isOpen)}
+      >
+        <Text className={selected == null ? S.PillPlaceholder : S.PillLabel}>
+          {selected?.name ??
+            (options.length === 0 ? t`No column to filter` : t`Not filtered`)}
+        </Text>
+        <Text className={S.PillOrigin}>{seriesLabel}</Text>
+        <Box className={S.ExpandIcon}>
+          <PrototypeIcon name="expand_small" size={SMALL_ICON_SIZE} />
+        </Box>
+      </UnstyledButton>
+    </PickerPopover>
+  );
+}
+
+/**
+ * "Add filter": the filter types, as in the dashboard's own "Add a filter" menu. The new filter
+ * is a card-level filter of this card. Adding a filter opens its settings, so the card's panel
+ * is opened again right after.
+ */
+function AddFilter({
+  dashcardId,
+  tone,
+}: {
+  dashcardId: DashCardId;
+  tone?: AddTone;
+}) {
+  const dispatch = useDispatch();
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <AddFilterParameterMenu
+      opened={isOpen}
+      position="bottom-start"
+      onChange={setIsOpen}
+      onAdd={(options) => {
+        dispatch(addParameter({ options, dashcardId }));
+        dispatch(editCardQuery(dashcardId));
+      }}
+    >
+      <Box>
+        <AddButton
+          aria-label={t`Add a filter`}
+          label={tone == null ? t`Add filter` : t`Filter`}
+          tone={tone}
+          isActive={isOpen}
+          onClick={() => setIsOpen((isOpen) => !isOpen)}
+        />
+      </Box>
+    </AddFilterParameterMenu>
   );
 }
