@@ -183,12 +183,12 @@
         columns (m/index-by :name (lib/returned-columns (:base-query analysis)))
         analysis (assoc analysis :breakout (lib/ref (columns "DISCOUNT")))
         [stage0 stage1 stage2] (:stages (analysis/->mbql analysis))]
-    (testing "window in stage 0"
+    (testing "window in stage 0, with nulls ordered last"
       (is (=? [:window {:lib/expression-name "breakout"}
                [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
                {:partition-by [[:field {} (:id (columns "USER_ID"))]]
-                :order-by [[[:not-null {} [:field {}
-                                           (:id (columns "DISCOUNT"))]] :asc]
+                :order-by [[[:is-null {} [:field {}
+                                          (:id (columns "DISCOUNT"))]] :asc]
                            [[:field {} (:id (columns "CREATED_AT"))] :asc]]}]
               (-> stage0 :expressions first))))
     (testing "breakouts in stage 1"
@@ -197,3 +197,24 @@
     (testing "breakouts in stage 2"
       (is (=? [:field {} "breakout"]
               (-> stage2 :breakout second))))))
+
+(deftest ^:parallel breakout-with-habit-active-test
+  (testing "the breakout window is computed after the habit.active filter"
+    (let [base     (orders-query)
+          columns  (m/index-by :name (lib/returned-columns base))
+          widget   (lib/filter base (lib/= (filterable-column base "CATEGORY") "Widget"))
+          analysis {:kind              :habit
+                    :base-query        base
+                    :columns.person    (column/column-unique-key (columns "USER_ID"))
+                    :columns.timestamp (column/column-unique-key (columns "CREATED_AT"))
+                    :habit.values      :count
+                    :granularity       :day
+                    :breakout          (lib/ref (columns "DISCOUNT"))
+                    :habit.active      {:name "Bought a widget", :conditions (lib/filters widget)}}
+          [stage0] (:stages (analysis/->mbql analysis))]
+      (is (=? {:expressions [[:= {:lib/expression-name "habit.active"} some? "Widget"]
+                             [:window {:lib/expression-name "breakout"}
+                              [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
+                              {}]]
+               :filters     [[:expression {} "habit.active"]]}
+              stage0)))))
