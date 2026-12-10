@@ -1783,8 +1783,8 @@
                     (str "SELECT " cols ", pk.column_name IS NOT NULL AS is_pk FROM svv_columns c LEFT JOIN (" pk-sql ") pk"
                          " ON c.table_schema = pk.table_schema AND c.table_name = pk.table_name AND c.column_name = pk.column_name"
                          " WHERE " (c-where table?) " ORDER BY 4, 5, 3"))
-          variants [["current, one table"                 (sql-jdbc.sync/describe-fields-sql :redshift :schema-names [schema] :table-names [table])]
-                    ["current, one schema"                (sql-jdbc.sync/describe-fields-sql :redshift :schema-names [schema])]
+          variants [["current, one table"                 (sql-jdbc.describe-table/describe-fields-sql :redshift :schema-names [schema] :table-names [table])]
+                    ["current, one schema"                (sql-jdbc.describe-table/describe-fields-sql :redshift :schema-names [schema])]
                     ["svv_columns only, one table"        [(str "SELECT " cols " FROM svv_columns c WHERE " (c-where true))]]
                     ["svv_columns only, one schema"       [(str "SELECT " cols " FROM svv_columns c WHERE " (c-where false))]]
                     ["svv_redshift_columns only, one table" [(str "SELECT column_name FROM svv_redshift_columns WHERE schema_name = '" schema "' AND table_name = '" table "'")]]
