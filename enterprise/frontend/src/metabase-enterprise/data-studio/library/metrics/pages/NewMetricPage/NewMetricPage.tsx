@@ -6,6 +6,7 @@ import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import {
   NEW_METRIC_VARIANTS,
   V5Context,
+  V6Context,
   setNewMetricVariant,
   useNewMetricVariant,
 } from "metabase/common/metrics/definition-prototype";
@@ -24,7 +25,7 @@ export function DataStudioNewMetricPage() {
   const variant = useNewMetricVariant();
   const navigate = useNavigate();
   const [exampleId] = useChosenExample(
-    variant === "v5" ? "v5" : "filters-in-pill",
+    variant === "current" ? "filters-in-pill" : variant,
     EXAMPLE_SCOPE,
   );
 
@@ -45,22 +46,24 @@ export function DataStudioNewMetricPage() {
           renderBreadcrumbs={() => breadcrumbs}
         />
       ) : (
-        <V5Context.Provider value={variant === "v5"}>
-          <FiltersInPillNewMetric
-            key={`${variant}:${exampleId ?? ""}`}
-            exampleId={exampleId}
-            sessionKey={`new-metric:${variant}:${exampleId ?? ""}`}
-            onCancel={() => navigate(-1)}
-            renderHeader={(actions, nameInput) => (
-              <PaneHeader
-                showAppSwitcher
-                icon="metric"
-                title={nameInput}
-                breadcrumbs={breadcrumbs}
-                actions={actions}
-              />
-            )}
-          />
+        <V5Context.Provider value={variant === "v5" || variant === "v6"}>
+          <V6Context.Provider value={variant === "v6"}>
+            <FiltersInPillNewMetric
+              key={`${variant}:${exampleId ?? ""}`}
+              exampleId={exampleId}
+              sessionKey={`new-metric:${variant}:${exampleId ?? ""}`}
+              onCancel={() => navigate(-1)}
+              renderHeader={(actions, nameInput) => (
+                <PaneHeader
+                  showAppSwitcher
+                  icon="metric"
+                  title={nameInput}
+                  breadcrumbs={breadcrumbs}
+                  actions={actions}
+                />
+              )}
+            />
+          </V6Context.Provider>
         </V5Context.Provider>
       )}
       <DefinitionVariantBar

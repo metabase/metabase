@@ -158,7 +158,7 @@ export function DefinitionVariantBar({
         <ExamplePicker
           key={variant}
           variant={
-            withDimensionVariants && variant === "v5"
+            withDimensionVariants && (variant === "v5" || variant === "v6")
               ? "v5-dimensions"
               : variant
           }

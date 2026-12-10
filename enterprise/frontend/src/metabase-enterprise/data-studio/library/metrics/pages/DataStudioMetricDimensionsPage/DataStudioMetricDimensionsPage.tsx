@@ -18,7 +18,7 @@ export function DataStudioMetricDimensionsPage() {
     <>
       {dimensionVariant !== "none" ? (
         <SideBySideDimensions variant={dimensionVariant} />
-      ) : variant === "v5" ? (
+      ) : variant === "v5" || variant === "v6" ? (
         <SideBySideDimensions variant="v5-dimensions" />
       ) : variant === "filters-in-pill" ? (
         <PrototypeMetricDefinition variant={variant} tab="Dimensions" />

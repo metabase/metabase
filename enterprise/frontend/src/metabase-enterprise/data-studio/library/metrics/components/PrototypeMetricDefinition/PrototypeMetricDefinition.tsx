@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import {
   type DefinitionVariant,
   V5Context,
+  V6Context,
 } from "metabase/common/metrics/definition-prototype";
 import type { MetricPageParams } from "metabase/common/metrics/types";
 import { MetricPageCard } from "metabase/metrics/components/MetricPageCard";
@@ -55,14 +56,16 @@ export function PrototypeMetricDefinition({
             renderHeader={renderHeader}
           />
         ) : (
-          <V5Context.Provider value={variant === "v5"}>
-            <FiltersInPillDefinition
-              card={card}
-              exampleId={exampleId}
-              sessionKey={sessionKey}
-              tab={tab}
-              renderHeader={renderHeader}
-            />
+          <V5Context.Provider value={variant === "v5" || variant === "v6"}>
+            <V6Context.Provider value={variant === "v6"}>
+              <FiltersInPillDefinition
+                card={card}
+                exampleId={exampleId}
+                sessionKey={sessionKey}
+                tab={tab}
+                renderHeader={renderHeader}
+              />
+            </V6Context.Provider>
           </V5Context.Provider>
         );
       }}

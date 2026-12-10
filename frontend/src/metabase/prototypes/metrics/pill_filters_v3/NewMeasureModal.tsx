@@ -7,10 +7,11 @@ import {
   useListDatabasesQuery,
   useListTablesQuery,
 } from "metabase/api";
-import { useIsV5 } from "metabase/common/metrics/definition-prototype";
+import { useIsV5, useIsV6 } from "metabase/common/metrics/definition-prototype";
 import { useMetadataProvider } from "metabase/metadata-store";
 import {
   Button,
+  DefaultSelectItem,
   Group,
   Icon,
   Modal,
@@ -24,6 +25,11 @@ import * as Lib from "metabase-lib";
 import M from "../explorer_v3/CreateModal.module.css";
 import { CreateModalTitle } from "../explorer_v3/CreateModalTitle";
 import { MEASURE_TABLES } from "../explorer_v3/catalog";
+
+import { CustomExpressionPlaceholder } from "./CustomExpressionPlaceholder";
+import CE from "./CustomExpressionPlaceholder.module.css";
+
+const CUSTOM_EXPRESSION = "__custom-expression__";
 
 /**
  * New measure from the definition bar: a named aggregation on one table,
@@ -41,6 +47,7 @@ export function NewMeasureModal({
   onCreated: (measureId: string) => void;
 }) {
   const isV5 = useIsV5();
+  const isV6 = useIsV6();
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [typedName, setName] = useState(initialName);
   /** V5: until it's typed in, the name follows the aggregation. */
@@ -84,6 +91,11 @@ export function NewMeasureModal({
         : [],
     [baseQuery],
   );
+  const isCustomExpression = operatorName === CUSTOM_EXPRESSION;
+  const operatorOptions = operators.map(({ info }) => ({
+    value: info.shortName,
+    label: info.displayName,
+  }));
   const chosen = operators.find(({ info }) => info.shortName === operatorName);
   const columns = useMemo(
     () =>
@@ -130,6 +142,11 @@ export function NewMeasureModal({
     onCreated(`measure:${result.data.id}`);
   };
 
+  const handleNameChange = (value: string) => {
+    setIsNameTyped(true);
+    setName(value);
+  };
+
   const nameInput = (
     <TextInput
       label="Name"
@@ -154,10 +171,13 @@ export function NewMeasureModal({
           icon="ruler"
           title="New measure"
           table={isV5 ? undefined : tableName}
+          name={isV6 ? name : undefined}
+          onNameChange={isV6 ? handleNameChange : undefined}
         />
       }
       size="lg"
       density="relaxed"
+      closeButtonProps={{ iconSize: 16 }}
     >
       <Stack gap="xl">
         {!isV5 && nameInput}
@@ -188,7 +208,10 @@ export function NewMeasureModal({
           <Select
             label="Aggregation"
             size="md"
-            classNames={{ input: M.field }}
+            classNames={{
+              input: M.field,
+              groupLabel: isV6 ? CE.optionsGroupLabel : undefined,
+            }}
             placeholder={
               baseQuery
                 ? "Pick an aggregation function"
@@ -196,10 +219,34 @@ export function NewMeasureModal({
                   ? "Loading…"
                   : "Select a table first"
             }
-            data={operators.map(({ info }) => ({
-              value: info.shortName,
-              label: info.displayName,
-            }))}
+            data={
+              isV6
+                ? [
+                    { group: "Functions", items: operatorOptions },
+                    {
+                      group: "Custom",
+                      items: [
+                        {
+                          value: CUSTOM_EXPRESSION,
+                          label: "Custom expression",
+                        },
+                      ],
+                    },
+                  ]
+                : operatorOptions
+            }
+            renderOption={({ option, checked }) =>
+              option.value === CUSTOM_EXPRESSION ? (
+                <Group gap="sm" wrap="nowrap">
+                  <Icon name="sum" />
+                  <Text fw={700} c="inherit">
+                    {option.label}
+                  </Text>
+                </Group>
+              ) : (
+                <DefaultSelectItem {...option} selected={checked} />
+              )
+            }
             value={operatorName}
             disabled={!baseQuery}
             onChange={(value) => {
@@ -223,7 +270,8 @@ export function NewMeasureModal({
             />
           )}
         </Group>
-        {isV5 && nameInput}
+        {isCustomExpression && <CustomExpressionPlaceholder />}
+        {isV5 && !isV6 && nameInput}
         {error && (
           <Text size="sm" c="feedback-negative">
             {error}

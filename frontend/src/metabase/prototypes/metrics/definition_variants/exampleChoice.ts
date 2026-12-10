@@ -19,12 +19,14 @@ export type PrototypeVariant =
   | DefinitionVariant
   | Exclude<DimensionVariant, "none">
   /** V5 in the Dimensions tab: its own side-by-side mapping and examples. */
+  | "v6"
   | "v5-dimensions";
 
 export const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
   "extended-mapping": EXTENDED_MAPPING_EXAMPLES,
   "filters-in-pill": V3_EXAMPLES,
   v5: V3_EXAMPLES,
+  v6: V3_EXAMPLES,
   "v5-dimensions": V5_SIDE_BY_SIDE_EXAMPLES,
   current: [],
   "v3-side-by-side": SIDE_BY_SIDE_EXAMPLES,

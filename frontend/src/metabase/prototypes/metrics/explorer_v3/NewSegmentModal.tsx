@@ -1,7 +1,7 @@
 import cx from "classnames";
 import { useRef, useState } from "react";
 
-import { useIsV5 } from "metabase/common/metrics/definition-prototype";
+import { useIsV5, useIsV6 } from "metabase/common/metrics/definition-prototype";
 import {
   Box,
   Button,
@@ -54,6 +54,7 @@ export function NewSegmentModal({
   onSave: (segment: Segment) => void;
 }) {
   const isV5 = useIsV5();
+  const isV6 = useIsV6();
   const [typedName, setName] = useState(initialName);
   /** V5: until it's typed in, the name follows the conditions. */
   const [isNameTyped, setIsNameTyped] = useState(!isV5 || initialName !== "");
@@ -187,6 +188,11 @@ export function NewSegmentModal({
     />
   );
 
+  const handleNameChange = (value: string) => {
+    setIsNameTyped(true);
+    setName(value);
+  };
+
   const nameInput = (
     <TextInput
       label="Name"
@@ -206,11 +212,18 @@ export function NewSegmentModal({
     <Modal
       opened
       title={
-        <CreateModalTitle icon="segment" title="New segment" table={table} />
+        <CreateModalTitle
+          icon="segment"
+          title="New segment"
+          table={table}
+          name={isV6 ? name : undefined}
+          onNameChange={isV6 ? handleNameChange : undefined}
+        />
       }
       onClose={onClose}
       size="lg"
       density="relaxed"
+      closeButtonProps={{ iconSize: 16 }}
     >
       <Stack gap="xl">
         {!isV5 && nameInput}
@@ -238,7 +251,7 @@ export function NewSegmentModal({
             {conditionsBar}
           </PillsInput>
         )}
-        {isV5 && nameInput}
+        {isV5 && !isV6 && nameInput}
       </Stack>
       <Modal.Footer>
         <Button onClick={onClose}>Cancel</Button>

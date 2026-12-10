@@ -6,6 +6,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
  * pages can both read it.
  */
 export const DEFINITION_VARIANTS = [
+  { value: "v6", label: "V6", iteration: 6 },
   { value: "v5", label: "V5", iteration: 5 },
   { value: "filters-in-pill", label: "V4", iteration: 4 },
   { value: "extended-mapping", label: "Columns stitching", iteration: 4 },
@@ -13,17 +14,22 @@ export const DEFINITION_VARIANTS = [
 ] as const;
 
 /** The iterations the floating bar groups its prototypes by. */
-export const ITERATIONS = [4, 5] as const;
+export const ITERATIONS = [4, 5, 6] as const;
 
 /** On in the V5 prototype: its tweaks to V4's measure and segment flows. */
 export const V5Context = createContext(false);
 
 export const useIsV5 = () => useContext(V5Context);
 
+/** On in the V6 prototype, which builds on V5. */
+export const V6Context = createContext(false);
+
+export const useIsV6 = () => useContext(V6Context);
+
 export type DefinitionVariant = (typeof DEFINITION_VARIANTS)[number]["value"];
 
 const STORAGE_KEY = "metabase.prototypes.metric-definition-variant";
-const DEFAULT_VARIANT: DefinitionVariant = "v5";
+const DEFAULT_VARIANT: DefinitionVariant = "v6";
 
 const listeners = new Set<() => void>();
 
@@ -55,6 +61,7 @@ export function useDefinitionVariant(): DefinitionVariant {
 
 /** The New metric page's own choice, between the current page and V4. */
 export const NEW_METRIC_VARIANTS = [
+  { value: "v6", label: "V6", iteration: 6 },
   { value: "v5", label: "V5", iteration: 5 },
   { value: "filters-in-pill", label: "V4", iteration: 4 },
   { value: "current", label: "Current", iteration: 4 },
@@ -67,7 +74,7 @@ const NEW_METRIC_STORAGE_KEY = "metabase.prototypes.new-metric-variant";
 function readNewMetricVariant(): NewMetricVariant {
   const stored = window.localStorage.getItem(NEW_METRIC_STORAGE_KEY);
   return (
-    NEW_METRIC_VARIANTS.find(({ value }) => value === stored)?.value ?? "v5"
+    NEW_METRIC_VARIANTS.find(({ value }) => value === stored)?.value ?? "v6"
   );
 }
 
