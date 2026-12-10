@@ -686,15 +686,15 @@
                  :summary {:errors 3 :warnings 0 :files 4}
                  :rules   {:unreadable-entity {:severity "error"}
                            :invalid-entity    {:severity "error"}}
-                 :results [{:ruleId  "unreadable-entity"
+                 :results [{:rule_id "unreadable-entity"
                             :file    "collections/broken.yaml"
                             :message #"(?s)while parsing a flow sequence.*"
                             :detail  nil}
-                           {:ruleId  "invalid-entity"
+                           {:rule_id "invalid-entity"
                             :file    "collections/card.yaml"
                             :message "Invalid Card \"T1vsVJUAfg30Fqiw4Dywa\": {:display \"should be a keyword\"}"
                             :detail  "{\"display\":\"should be a keyword\"}"}
-                           {:ruleId  "invalid-entity"
+                           {:rule_id "invalid-entity"
                             :file    "collections/unknown.yaml"
                             :message "No serialization spec defined for model :model/NoSuchModel"
                             :detail  nil}]}

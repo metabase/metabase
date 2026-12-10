@@ -360,7 +360,7 @@
 (mr/def ::lint-result
   "One error; `file` is the path of the entity file in the serialization directory of the archive."
   [:map {:closed true}
-   [:ruleId  ::lint-rule-id]
+   [:rule_id ::lint-rule-id]
    [:file    :string]
    [:message :string]
    [:detail  [:maybe :string]]])
@@ -382,12 +382,12 @@
   [{:keys [files errors]} :- [:map {:closed true}
                               [:files  nat-int?]
                               [:errors [:sequential ::v2.lint/error]]]]
-  (let [results (mapv #(set/rename-keys % {:type :ruleId}) errors)]
+  (let [results (mapv #(set/rename-keys % {:type :rule_id}) errors)]
     {:status  (if (seq results) :failed :passed)
      :summary {:errors   (count results)
                :warnings 0
                :files    files}
-     :rules   (select-keys lint-rules (map :ruleId results))
+     :rules   (select-keys lint-rules (map :rule_id results))
      :results results}))
 
 (api.macros/defendpoint :post "/lint" :- ::lint-report
