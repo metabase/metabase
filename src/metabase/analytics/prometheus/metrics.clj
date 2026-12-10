@@ -200,11 +200,11 @@
                          {:description (str "Search duration in milliseconds, once per API search or Metabot search "
                                             "that reaches its handler, searches with no query text included. MCP and "
                                             "Agent API searches are not counted. The caller is `api` or `metabot`. The "
-                                            "outcome is `success`, `partial` (a Metabot search returned results "
-                                            "although some of its queries failed, for example by timing out waiting "
-                                            "for a shared search permit), `rejected` (the handler threw a 4xx error) "
-                                            "or `error`. A Metabot search where no query succeeds takes the outcome of "
-                                            "its first failure, and a permit timeout is `error`.")
+                                            "outcome is `success`, `partial` (a Metabot search completed although some "
+                                            "of its queries failed, for example by timing out waiting for a shared "
+                                            "search permit, even if it found nothing), `rejected` (the handler threw a "
+                                            "4xx error) or `error`. A Metabot search where no query succeeds takes the "
+                                            "outcome of its first failure, and a permit timeout is `error`.")
                           :labels      [:caller :outcome]
                           ;; Three edges per decade (1, 2.5, 5) up to 10000. 30000 replaces 25000 because it is the
                           ;; search-permit timeout and the default app-DB pool checkout timeout, so the share of
