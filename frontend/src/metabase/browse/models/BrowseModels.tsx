@@ -28,7 +28,6 @@ import {
   Tooltip,
 } from "metabase/ui";
 import { isWithinIframe } from "metabase/utils/iframe";
-import type { SearchRequest } from "metabase-types/api";
 
 import S from "../components/BrowseContainer.module.css";
 
