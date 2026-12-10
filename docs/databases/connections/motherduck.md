@@ -105,8 +105,6 @@ DuckDB's regex engine doesn't support lookaheads or lookbehinds. So on MotherDuc
 
 ## Writable connection
 
-> Writable connection requires the [Advanced transforms add-on](../../data-modeling/transforms/addons.md).
-
 A read scaling token can't write. To keep the main connection on a read scaling token, add a [writable connection](../writable-connection.md) with a token that can write. Metabase uses the writable connection for features that write to your database, like uploads and transforms.
 
 ## Uploads
