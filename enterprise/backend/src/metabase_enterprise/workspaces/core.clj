@@ -305,7 +305,7 @@
   (sql-jdbc/invalidate-worktree-pools! (app-db/worktree-id) database-ids))
 
 (mu/defn set-worktree-workspace! :- :nil
-  "Make the remote sync worktree this thread works in, which must not be the default one, a workspace of its own for
+  "Give the remote sync worktree this thread works in, which must not be the default one, a workspace of its own for
    each of `databases`, and for no other Database: it connects to one with those details in place of the Database's
    own, and its transforms on it write to that output schema. Trims each schema.
 

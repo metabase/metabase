@@ -354,12 +354,14 @@
 (deftest a-first-run-that-fails-records-no-copy-test
   (do-with-copied-orders!
    (fn [database worktree-id _table-id]
+     (ws.worktree.tu/exec! (:details database) "CREATE TABLE PUBLIC.FRAMES (COL_P INT)")
+     (sync/sync-database! (:id database))
      (let [before       (copy-record-count worktree-id)
            transform-id (insert-python-transform! worktree-id database)]
        (is (thrown-with-msg? ExceptionInfo #"The write failed"
                              (run-python! worktree-id transform-id #(throw (ex-info "The write failed" {})))))
        (is (= before (copy-record-count worktree-id)))
-       (is (nil? (frames-columns worktree-id database)))))))
+       (is (= #{"COL_P"} (frames-columns worktree-id database)))))))
 
 (deftest a-workspace-that-changes-while-its-copy-is-described-keeps-no-copy-records-test
   (doseq [[change change!] {"is deleted"
