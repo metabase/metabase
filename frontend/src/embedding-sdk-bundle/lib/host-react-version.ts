@@ -21,6 +21,15 @@ export function isHostReactVersionSupported(): boolean {
   );
 }
 
+export function getHostReactVersion(): string {
+  return reactVersion ?? "unknown";
+}
+
+// 19.2.0 prereleases, like the canary Next 15 bundles, lack what Mantine 9 needs.
+export function isDeprecatedReactVersion(version: string): boolean {
+  return /^(18\.|19\.([01]\.|2\.0-))/.test(version);
+}
+
 export function getUnsupportedReactVersionMessage(): string {
   // eslint-disable-next-line metabase/no-literal-metabase-strings -- only shown on an unsupported host React version
   return `The Metabase modular embedding SDK requires React ${MINIMUM_SUPPORTED_REACT_MAJOR_VERSION} or newer, but this application is running React ${getHostReactMajorVersion()}. Upgrade your application to React ${MINIMUM_SUPPORTED_REACT_MAJOR_VERSION} to display embedded content.`;
