@@ -28,8 +28,8 @@
             (is (= (mi/can-read? (t2/hydrate (t2/select-one :model/Table :id table-id) :can_read)) (mi/can-read? (t2/hydrate row :can_read)))
                 (str "can-read? disagrees for " user))))))))
 
-(deftest card-source-info-classifies-legacy-metrics-test
-  (testing "Reading stored metric sources preserves stage structure without upgrading curated dimensions"
+(deftest legacy-metric-lookups-test
+  (testing "Metric sources keep their query stages, and both lookups skip dimension upgrades"
     (let [mp (mt/metadata-provider)]
       (mt/with-temp [:model/Card {source-id :id} {:name          "Orders source"
                                                   :database_id   (mt/id)
@@ -37,7 +37,7 @@
         (let [mp       (mt/metadata-provider)
               on-card  (lib/query mp (lib.metadata/card mp source-id))
               metric   (fn [query] {:type :metric, :database_id (mt/id), :dataset_query query})]
-          (mt/with-temp [:model/Card {table-metric :id}
+          (mt/with-temp [:model/Card {table-metric :id, table-eid :entity_id}
                          (metric (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :orders))) (lib/count)))
                          :model/Card {card-metric :id}
                          (metric (lib/aggregate on-card (lib/count)))
@@ -51,6 +51,7 @@
                              :where  [:in :id metric-ids]})
               (mt/with-dynamic-fn-redefs [metrics/compute-full-dimension-set
                                           (fn [& _] (throw (ex-info "compute-full-dimension-set was armed" {})))]
+                (is (= {table-metric table-eid} (metabot.db/card-entity-ids [table-metric])))
                 (is (= {table-metric          {:kind :table, :table-id (mt/id :orders), :bare-table-only? false}
                         card-metric           {:kind :card, :card-id source-id}
                         ;; the QP reads the last stage, which carries no `:source-card`: only the base table works
