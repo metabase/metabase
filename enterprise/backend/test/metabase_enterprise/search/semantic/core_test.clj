@@ -382,7 +382,9 @@
                                                                                      (row "card" card-2)
                                                                                      (row "dashboard" dash-id)])]
                 (let [search  (mt/user-http-request :crowberto :get 200 "search" :q "counted" :include_model_counts true)
-                      filter* (mt/user-http-request :crowberto :get 200 "search" :q "counted" :context "type-filter")]
+                      ;; `calculate_available_models` must not swap in the types query, which ignores the search text here.
+                      filter* (mt/user-http-request :crowberto :get 200 "search" :q "counted" :context "type-filter"
+                                                    :calculate_available_models true)]
                   (is (=? {:engine       "search.engine/semantic"
                            :model_counts {:card 2 :dashboard 1}
                            :total        3}

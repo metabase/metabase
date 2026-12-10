@@ -1901,15 +1901,28 @@
             (is (not (contains? response :model_counts_capped)))))
         (testing "at the cap, the counts are lower bounds and the types the cap left out are still listed"
           (with-redefs [search.config/*db-max-results* 2]
-            (doseq [context ["search-app" "type-filter"]]
-              (testing context
+            (doseq [[engine context] [["appdb" "search-app"] ["appdb" "type-filter"] ["in-place" "search-app"]]]
+              (testing (str engine " " context)
                 (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term
-                                                     :search_engine "appdb" :include_model_counts true
+                                                     :search_engine engine :include_model_counts true
                                                      :context context)]
                   (is (=? {:model_counts_capped true
                            :model_counts        #(<= (reduce + (vals %)) 2)
                            :available_models    #(= all-models (disj (set %) "document"))}
-                          response)))))))))))
+                          response)))))
+            (testing "the type lookup ignores paging, which would otherwise turn off scoring and change the capped set"
+              (let [lookup #(-> (apply mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                       :search_engine "appdb" :context "type-filter" %&)
+                                (select-keys [:data :model_counts]))]
+                (is (= (lookup) (lookup :limit 0 :offset 1)))))
+            (testing "a capped search that also asks for the available models runs the types query once"
+              ;; `model-set` is a multimethod, which `with-dynamic-fn-redefs` cannot proxy.
+              (let [calls     (atom 0)
+                    model-set search.engine/model-set]
+                (with-redefs [search.engine/model-set (fn [ctx] (swap! calls inc) (model-set ctx))]
+                  (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine "appdb"
+                                        :include_model_counts true :calculate_available_models true))
+                (is (= 1 @calls))))))))))
 
 (deftest type-filter-context-test
   (let [search-term "Type filter models"]

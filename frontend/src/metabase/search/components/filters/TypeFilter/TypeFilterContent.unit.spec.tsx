@@ -251,6 +251,35 @@ describe("TypeFilterContent", () => {
     expect(screen.getByTestId("type-count")).toHaveTextContent("1000+");
   });
 
+  it("should show the applied types when they change while the popover is open", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+      createMockSearchResult({ model: "card", id: 2, name: "Revenue by week" }),
+    ]);
+
+    // Stands in for a URL change, such as browser Back, that applies a type while the popover is open.
+    const Harness = () => {
+      const [value, setValue] = useState<EnabledSearchModel[]>([]);
+      return (
+        <>
+          <button onClick={() => setValue(["card"])}>Restore</button>
+          <TypeFilterContent value={value} onChange={jest.fn()} />
+        </>
+      );
+    };
+
+    renderWithProviders(<Harness />, {
+      withRouter: true,
+      initialRoute: "/search?q=revenue",
+    });
+    await waitForLoaderToBeRemoved();
+    expect(screen.getByLabelText("Question")).not.toBeChecked();
+
+    await userEvent.click(screen.getByText("Restore"));
+
+    expect(screen.getByLabelText("Question")).toBeChecked();
+  });
+
   it("should only display available types", async () => {
     await setup({ availableModels: TEST_TYPE_SUBSET });
 

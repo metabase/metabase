@@ -593,7 +593,10 @@
     (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))))
 
 (defn- model-counts
-  "The `:model_counts` part of the [[search-results]] response for `ranked`."
+  "The `:model_counts` part of the [[search-results]] response for `ranked`.
+  The types the cap left out come from the types query, whose permission filters are the ones written in SQL.
+  It can list a type whose matches all fail a check that only runs in Clojure (metrics, segments, measures, databases,
+  indexed records), as `:available_models` always could."
   [search-ctx model-set-fn ranked]
   (let [counts (frequencies (map :model ranked))]
     (if (and (::capped? (meta ranked))
@@ -634,20 +637,21 @@
                             ;; Realize within the enclosing tracing span so hydration and
                             ;; serialization time is attributed here rather than deferred to
                             ;; JSON encoding after the span closes.
-                            true vec)]
-    (cond-> {:data        paginated-results
-             :limit       (:limit-int search-ctx)
-             :models      (:models search-ctx)
-             :offset      (:offset-int search-ctx)
-             :table_db_id (:table-db-id search-ctx)
-             :engine      (:search-engine search-ctx)
-             :total       (count ranked)}
-
-      (:calculate-available-models? search-ctx)
-      (assoc :available_models (model-set-fn search-ctx))
-
-      (:model-counts? search-ctx)
-      (merge (model-counts search-ctx model-set-fn ranked)))))
+                            true vec)
+        ;; A capped count runs the types query, so its answer serves `:calculate-available-models?` too.
+        counts            (when (:model-counts? search-ctx)
+                            (model-counts search-ctx model-set-fn ranked))]
+    (cond-> (merge {:data        paginated-results
+                    :limit       (:limit-int search-ctx)
+                    :models      (:models search-ctx)
+                    :offset      (:offset-int search-ctx)
+                    :table_db_id (:table-db-id search-ctx)
+                    :engine      (:search-engine search-ctx)
+                    :total       (count ranked)}
+                   counts)
+      (and (:calculate-available-models? search-ctx)
+           (not (contains? counts :available_models)))
+      (assoc :available_models (model-set-fn search-ctx)))))
 
 (mu/defn ranked-results
   "The scored, permission-filtered result set for `search-ctx`, ordered best-first and capped at
@@ -706,5 +710,10 @@
                            (assoc :models (set (search.filter/search-context->applicable-models
                                                 (assoc search-ctx :models search.config/all-models)))))
             ranked     (ranked-results search-ctx)]
-        (as-> (search-results (assoc search-ctx :limit-int 0 :model-counts? true) search.engine/model-set ranked) response
+        ;; The types come from the ranked results, not the types query, which on the semantic engine ignores the
+        ;; search text.
+        (as-> (search-results (assoc search-ctx :limit-int 0 :model-counts? true :calculate-available-models? false)
+                              search.engine/model-set
+                              ranked)
+              response
           (update response :available_models #(or % (set (keys (:model_counts response))))))))))

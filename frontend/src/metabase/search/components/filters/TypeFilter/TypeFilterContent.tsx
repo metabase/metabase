@@ -47,6 +47,14 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
     const [selectedTypes, setSelectedTypes] = useState<EnabledSearchModel[]>(
       value ?? [],
     );
+    // When the applied types change while the popover is open, as on browser Back, drop the unapplied selection.
+    // Compared by contents, since the parent can pass a new array on every render.
+    const valueKey = (value ?? []).join(",");
+    const [appliedKey, setAppliedKey] = useState(valueKey);
+    if (valueKey !== appliedKey) {
+      setAppliedKey(valueKey);
+      setSelectedTypes(value ?? []);
+    }
 
     // Types past the result cap, and every type on the deprecated in-place engine, come without a count.
     const modelCounts = response?.model_counts;
