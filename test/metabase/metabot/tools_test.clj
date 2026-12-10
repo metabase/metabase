@@ -314,7 +314,7 @@
   (let [entries (agent-tools/->entries [tool-var] (atom {}) nil :internal)]
     (self.schema/tool-function (val (first entries)))))
 
-(deftest construct-notebook-query-hides-reasoning-test
+(deftest ^:parallel construct-notebook-query-hides-reasoning-test
   (let [{:keys [description parameters]} (published #'agent-tools/construct-notebook-query-tool)]
     (testing "the published parameters hold no `reasoning`, which no code reads"
       (is (not (contains? (:properties parameters) :reasoning))))
@@ -323,7 +323,7 @@
     (testing "the description says that the tool takes an MBQL 5 query"
       (is (str/includes? description "MBQL 5")))))
 
-(deftest construct-notebook-query-accepts-reasoning-test
+(deftest ^:parallel construct-notebook-query-accepts-reasoning-test
   (testing "a call that still sends `reasoning` passes the argument check"
     (mt/with-dynamic-fn-redefs [construct/execute-representations-query
                                 (fn [_ & _]
@@ -339,7 +339,7 @@
                     :title       "Seat check"
                     :description "Total order count."})))))))
 
-(deftest chart-tools-keep-if-the-chart-is-saved-test
+(deftest ^:parallel chart-tools-keep-if-the-chart-is-saved-test
   (testing "the chart tools say that only a saved chart keeps its description (#86444)"
     (doseq [tool-var [#'agent-tools/construct-notebook-query-tool
                       #'agent-tools/create-chart-tool
@@ -347,7 +347,7 @@
       (testing (str tool-var)
         (is (str/includes? (:description (published tool-var)) "if the chart is saved"))))))
 
-(deftest subscription-description-keeps-slack-only-test
+(deftest ^:parallel subscription-description-keeps-slack-only-test
   (let [description (:description (published #'agent-tools/create-dashboard-subscription-tool))]
     (testing "the description says that Slack must be connected"
       (is (str/includes? description "Slack must be connected")))

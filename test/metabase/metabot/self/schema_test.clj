@@ -135,7 +135,7 @@
         (is (contains? inner-keys :visible))
         (is (not (contains? inner-keys :secret)))))))
 
-(deftest unpublished-entry-is-not-published-test
+(deftest ^:parallel unpublished-entry-is-not-published-test
   (let [params [:map {:closed true}
                 [:a :int]
                 [:b {:optional true :metabot/unpublished true} :string]
