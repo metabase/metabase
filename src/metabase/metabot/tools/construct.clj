@@ -1276,7 +1276,9 @@
          ;; A reason without its own sentence still gets the warning above, rather than failing the tool.
          (some->> (case reason
                     :later-stage-fields
-                    "The notebook's Data step can select columns only in the first stage."
+                    (str "The notebook's Data step can select columns only in the first stage. Drop this column "
+                         "selection: keep the extra columns, or leave a column out of the previous stage's grouping "
+                         "when the other grouping columns already give one row each.")
                     :join-source
                     (str "To make it editable, join the table itself rather than a query of it. A filter inside the "
                          "join becomes a filter on the joined column in this stage. For a summary inside the join, "
@@ -1528,12 +1530,13 @@
     :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
 
 (def ^:private notebook-warnings-lead
-  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. When a "
-       "query of another shape gives the same result, call this tool again with that query. Do this even when the "
-       "user described the query this way: they asked for its result, and a query they can edit serves them better. "
-       "Tell them in your reply that you built it differently and why. If no other shape gives the same result, "
-       "keep this query and tell the user which part they cannot edit in the notebook. Do not save a question to "
-       "work around this unless the user asks."))
+  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. Most have a "
+       "rewrite that gives the same result, given after each note below. Make that rewrite and call this tool again "
+       "before you answer, and repeat until no note is left or no rewrite gives the same result. Do this even when "
+       "the user described the query this way: they asked for its result, and a query they can edit serves them "
+       "better. Tell them in your reply that you built it differently and why. If a note is left, tell the user "
+       "which part they cannot edit in the notebook. Do not save a question to work around this unless the user "
+       "asks."))
 
 (defn notebook-query-output
   "Wrap the rendered result and instructions for the model, appending XML-escaped warning text to the instructions."
