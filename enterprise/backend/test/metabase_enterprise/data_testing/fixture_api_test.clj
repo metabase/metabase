@@ -327,6 +327,13 @@
                 (testing "and the message does not name the test they cannot read"
                   (is (str/includes? (:message refusal) "Visible check"))
                   (is (not (str/includes? (:message refusal) "Hidden check"))))))
+            (testing "with stacktraces hidden, the refusal keeps its message, naming the tests they read, and its keys"
+              (mt/with-temporary-setting-values [hide-stacktraces true]
+                (is (=? {:message               #"(?s).*Visible check.*1 test that you cannot read uses it\."
+                         :error-code            "test-fixture.in-use"
+                         :tests                 [{:test_type "card" :id test-id :name "Visible check"}]
+                         :unreadable_test_count 1}
+                        (mt/user-http-request :lucky :delete 400 path)))))
             (is (t2/exists? :model/TestFixture :id fixture-id))))))))
 
 (deftest permissions-test

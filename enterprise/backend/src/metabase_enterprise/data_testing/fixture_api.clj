@@ -178,6 +178,7 @@
       (throw (ex-info (in-use-message (pr-str (:name fixture)) tests unreadable_test_count)
                       (assoc usage
                              :status-code   400
+                             :error-code    "test-fixture.in-use"
                              :response/keys #{:tests :unreadable_test_count}))))))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
