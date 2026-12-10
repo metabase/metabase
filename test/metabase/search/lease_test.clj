@@ -787,18 +787,24 @@
         (delete-coordinate! coordinate)))))
 
 (deftest claim-committed-after-the-deadline-is-removed-test
-  (let [coordinate  (coordinate)
-        deadline-ns (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS 500))
-        insert!     (dynamic-redefs/original-fn #'search.db/insert-lease!)
-        owner       (atom nil)]
+  (let [coordinate        (coordinate)
+        deadline-ns       (+ (System/nanoTime) (.toNanos TimeUnit/SECONDS 2))
+        insert!           (dynamic-redefs/original-fn #'search.db/insert-lease!)
+        delete!           (dynamic-redefs/original-fn #'search.db/delete-lease!)
+        owner             (atom nil)
+        committed-before? (atom nil)]
     (try
       (mt/with-dynamic-fn-redefs [search.db/insert-lease! (fn [conn row]
                                                             (reset! owner (:owner row))
                                                             (u/prog1 (insert! conn row)
-                                                              (Thread/sleep (long (inc (quot (- deadline-ns (System/nanoTime))
-                                                                                             1000000))))))]
+                                                              (Thread/sleep (max 1 (inc (quot (- deadline-ns (System/nanoTime))
+                                                                                              1000000))))))
+                                  search.db/delete-lease! (fn [conn engine version lang-code owner]
+                                                            (reset! committed-before? (committed-owner? owner))
+                                                            (delete! conn engine version lang-code owner))]
         (is (nil? (lease/try-acquire! coordinate {:deadline-ns deadline-ns}))))
       (is (some? @owner))
+      (is (true? @committed-before?) "the claim committed before its removal")
       (is (not (committed-owner? @owner)))
       (finally
         (delete-coordinate! coordinate)))))
