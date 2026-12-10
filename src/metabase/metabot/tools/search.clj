@@ -983,13 +983,6 @@
    "Find tables, models, metrics, measures, segments, dashboards, documents, and saved questions by topic across the instance. Use it when you don't know where something lives; once you have a hit, drill into it with read_resource rather than searching the same concept again."
    search-schema general-entity-types {}))
 
-(def doctor-search-tool
-  "The doctor's `search` tool. It searches as the doctor profile, which also finds content that is not curated (see
-  [[curation/curated-search?]])."
-  (->SearchTool
-   "Find a question, dashboard, table or other content by its name, to get its id."
-   search-schema general-entity-types {:profile-id "doctor"}))
-
 (def ^:private sql-search-schema
   [:map {:closed true}
    [:semantic_queries {:optional true :feature :semantic-search} semantic-queries-schema]

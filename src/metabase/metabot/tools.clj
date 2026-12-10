@@ -43,7 +43,6 @@
   analyze-chart-tool
   analyze-chart-sql-tool]
  [tools.search search-tool
-  doctor-search-tool
   sql-search-tool
   nlq-search-tool]
  [tools.entity-retrieval

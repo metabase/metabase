@@ -8,6 +8,13 @@
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.tools :as metabot.tools]))
 
+(def doctor-search-tool
+  "The doctor's `search` tool: the general one, which searches as the doctor profile. So it also finds content that is
+  not curated when the Metabot is limited to curated content."
+  (assoc metabot.tools/search-tool
+         :description "Find a question, dashboard, table or other content by its name, to get its id."
+         :search-opts {:profile-id "doctor"}))
+
 ;; Superusers only, in a private conversation: the doctor reads instance-wide state that only admins see, and the
 ;; owner of a conversation reads each tool output saved in it.
 ;; It needs its own token feature, `:metabot-doctor`, so that it can roll out apart from the other Metabot tools.
@@ -28,4 +35,4 @@
                           #'doctor.warehouse/check-database-connection-tool
                           #'doctor.question/question-status-tool
                           #'metabot.tools/read-resource-tool
-                          #'metabot.tools/doctor-search-tool]})
+                          #'doctor-search-tool]})
