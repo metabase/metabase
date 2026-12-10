@@ -11,9 +11,33 @@ const parseOffset = (dateString: string): RegExpMatchArray | null =>
   dateString.match(REGEX_TIMEZONE_OFFSET_FORMAT);
 
 const MS_PER_MINUTE = 60 * 1000;
+const MS_PER_DAY = 24 * 60 * MS_PER_MINUTE;
 
-const clientTimezoneOffsetAt = (timestamp: number): number =>
-  new Date(timestamp).getTimezoneOffset();
+const clientTimezoneOffsetAt = (timestamp: number): number => {
+  const date = new Date(timestamp);
+  const localFieldsAsUtc = new Date(0);
+  localFieldsAsUtc.setUTCFullYear(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+  );
+  localFieldsAsUtc.setUTCHours(
+    date.getHours(),
+    date.getMinutes(),
+    date.getSeconds(),
+    date.getMilliseconds(),
+  );
+  return (timestamp - localFieldsAsUtc.getTime()) / MS_PER_MINUTE;
+};
+
+const clientTimezoneOffsetBeforeSkippedTime = (instant: number): number => {
+  const offsetDaysBefore = clientTimezoneOffsetAt(instant - 2 * MS_PER_DAY);
+  const offsetDaysAfter = clientTimezoneOffsetAt(instant + 2 * MS_PER_DAY);
+  return (
+    Math.max(offsetDaysBefore, offsetDaysAfter) ||
+    Math.min(offsetDaysBefore, offsetDaysAfter)
+  );
+};
 
 const formatOffset = (parsedOffset: RegExpMatchArray): number => {
   const [, , sign, tzHour, tzMinute] = parsedOffset;
@@ -73,7 +97,7 @@ const pluginFunc: PluginFunc = (_option, _dayjsClass, dayjsFactory) => {
       adjustedDateTime = dateTime.replace(/\.\d{1,2}$/, paddedMs);
     }
 
-    const wallClockInClientZone = dayjsFactory(
+    const parsedViaClientZone = dayjsFactory(
       adjustedDateTime,
       {
         // @ts-expect-error $offset is not defined in type definition, we'll keep it for guaranteed compatibility after migrating to ts
@@ -85,19 +109,21 @@ const pluginFunc: PluginFunc = (_option, _dayjsClass, dayjsFactory) => {
       strict,
     );
     const instant = new Date(date).getTime();
-    if (Number.isNaN(instant) || wallClockInClientZone.valueOf() === instant) {
-      return wallClockInClientZone;
+    if (
+      !parsedViaClientZone.isValid() ||
+      Number.isNaN(instant) ||
+      parsedViaClientZone.valueOf() === instant
+    ) {
+      return parsedViaClientZone;
     }
 
-    const wallClockAsUtc = instant + offset * MS_PER_MINUTE;
-    const clientOffset =
-      clientTimezoneOffsetAt(instant) || clientTimezoneOffsetAt(wallClockAsUtc);
+    const clientTimezoneOffset = clientTimezoneOffsetBeforeSkippedTime(instant);
     return dayjsFactory(
-      instant + (offset + clientOffset) * MS_PER_MINUTE,
+      instant + (offset + clientTimezoneOffset) * MS_PER_MINUTE,
       {
-        // @ts-expect-error $offset and x are not in the type definition, the utc plugin reads them to keep a fixed offset
+        // @ts-expect-error OptionType has no $offset or x; the utc plugin reads $offset and x.$localOffset
         $offset: offset,
-        x: { $localOffset: clientOffset },
+        x: { $localOffset: clientTimezoneOffset },
       },
       locale,
     );

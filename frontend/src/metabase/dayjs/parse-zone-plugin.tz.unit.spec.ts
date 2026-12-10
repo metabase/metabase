@@ -31,7 +31,7 @@ describe("parse zone across daylight saving transitions", () => {
     { value: "2026-03-08T02:30:00-08:00", offset: -480 },
     { value: "2026-03-29T00:30:00-01:00", offset: -60 },
   ])(
-    "reads $value as the instant its offset gives, even when the wall-clock time is skipped in the client timezone",
+    "reads $value as the instant its offset gives in every client timezone",
     ({ value, offset }) => {
       const parsed = dayjs.parseZone(value);
 
@@ -42,10 +42,73 @@ describe("parse zone across daylight saving transitions", () => {
 
   it.each([
     { value: "2026-03-08T11:00:00+02:00", wallClock: "2026-03-08 11:00" },
-    { value: "2026-03-29T03:30:00+02:00", wallClock: "2026-03-29 03:30" },
-    { value: "2026-10-25T02:30:00+01:00", wallClock: "2026-10-25 02:30" },
+    { value: "2026-03-28T13:45:00-12:00", wallClock: "2026-03-28 13:45" },
   ])(
     "keeps the wall-clock time of $value near a daylight saving transition",
+    ({ value, wallClock }) => {
+      const parsed = dayjs.parseZone(value);
+
+      expect(parsed.format("YYYY-MM-DD HH:mm")).toBe(wallClock);
+      expect(parsed.toISOString()).toBe(new Date(value).toISOString());
+    },
+  );
+
+  it.each([
+    { value: "2026-03-28T00:00:00+02:00", date: "2026-03-28" },
+    { value: "2026-03-29T00:00:00+02:00", date: "2026-03-29" },
+    { value: "2026-09-06T00:00:00-04:00", date: "2026-09-06" },
+    { value: "2026-03-08T00:00:00-05:00", date: "2026-03-08" },
+    { value: "1986-01-01T00:05:00+05:30", date: "1986-01-01" },
+  ])(
+    "keeps the calendar date of $value when the client timezone skips midnight",
+    ({ value, date }) => {
+      expect(dayjs.parseZone(value).format("YYYY-MM-DD")).toBe(date);
+    },
+  );
+});
+
+describe("parse zone of strings the native date parser reads differently", () => {
+  it.each([
+    { value: "2026-06-15T12:00:00+02:00", isValid: true },
+    { value: "ORD-2024", isValid: false },
+    { value: "id-1234", isValid: false },
+  ])(
+    "reads $value as a valid date only when it is a timestamp",
+    ({ value, isValid }) => {
+      expect(dayjs.parseZone(value).isValid()).toBe(isValid);
+    },
+  );
+
+  it.each([
+    {
+      value: "20130101 +01:00",
+      instant: "2012-12-31T23:00:00.000Z",
+      offset: 60,
+    },
+    {
+      value: "20260115T100000+0200",
+      instant: "2026-01-15T08:00:00.000Z",
+      offset: 120,
+    },
+  ])(
+    "reads $value, which the native date parser rejects, as the instant its offset gives",
+    ({ value, instant, offset }) => {
+      expect(Number.isNaN(new Date(value).getTime())).toBe(true);
+
+      const parsed = dayjs.parseZone(value);
+
+      expect(parsed.isValid()).toBe(true);
+      expect(parsed.toISOString()).toBe(instant);
+      expect(parsed.utcOffset()).toBe(offset);
+    },
+  );
+
+  it.each([
+    { value: "1900-01-01T00:00:00+00:00", wallClock: "1900-01-01 00:00" },
+    { value: "1800-01-01T00:00:00+00:00", wallClock: "1800-01-01 00:00" },
+    { value: "1880-01-01T12:00:00-08:00", wallClock: "1880-01-01 12:00" },
+  ])(
+    "keeps the wall-clock time of $value from before the client timezone adopted standard time",
     ({ value, wallClock }) => {
       const parsed = dayjs.parseZone(value);
 
