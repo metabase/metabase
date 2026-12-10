@@ -28,7 +28,6 @@ export function expressionClauseCompletion(
   }: {
     type: string;
     matches?: [number, number][];
-    /** Inserts the required arguments as placeholders, with a stop after the call. */
     hasPlaceholders?: boolean;
   },
 ): ExpressionSuggestion {

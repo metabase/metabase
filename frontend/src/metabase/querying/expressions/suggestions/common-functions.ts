@@ -15,7 +15,7 @@ import { getSupportedClauses } from "../clause";
 import type { CompletionResult } from "./types";
 import { expressionClauseCompletion } from "./util";
 
-/** Functions to suggest before the user types anything, most useful first. */
+/** Most useful first. */
 export const COMMON_FUNCTIONS: readonly Lib.DefinedClauseName[] = [
   "case",
   "coalesce",
@@ -29,7 +29,6 @@ type Options = {
   database: Pick<Database, "features"> | undefined;
 };
 
-/** Suggests the common functions that the database supports while the expression is empty. */
 export function suggestCommonFunctions({ expressionMode, database }: Options) {
   const supported = getSupportedClauses({ expressionMode, database });
   const options = COMMON_FUNCTIONS.flatMap((name) => {
@@ -60,10 +59,6 @@ function isEmpty(state: EditorState) {
   return state.doc.toString().trim() === "";
 }
 
-/**
- * Opens the suggestions in a focused, empty editor, so that the common functions show without
- * typing.
- */
 export function openWhenEmpty() {
   return EditorView.updateListener.of((update) => {
     const { view, state } = update;

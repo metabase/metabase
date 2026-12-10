@@ -1,9 +1,6 @@
 import type { DefinedClauseName } from "./clauses";
 
-/**
- * Other names of the functions, from SQL, spreadsheets and plain words, so that a search for
- * `ifnull` finds `coalesce`. They are lower case and stay untranslated, like the function names.
- */
+/** Lower case and not translated, like the function names. */
 export const CLAUSE_ALIASES: Partial<
   Record<DefinedClauseName, readonly string[]>
 > = {

@@ -6,10 +6,7 @@ import {
 } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
 
-/**
- * The description of the function argument at the cursor, as plain text. Arguments from the "…"
- * one on take its description, which is about any more argument.
- */
+/** Arguments from the "…" one on take its description, which is about any more argument. */
 export function getArgumentDescription(
   fn: ReturnType<typeof enclosingFunction>,
 ) {

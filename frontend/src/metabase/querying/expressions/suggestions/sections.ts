@@ -23,12 +23,10 @@ function getSection(option: Partial<ExpressionSuggestion>): CompletionSection {
   return SUGGESTION_SECTIONS.other;
 }
 
-/** The name of the group of an option, or undefined when it has none. */
 export function getSectionName({ section }: ExpressionSuggestion) {
   return typeof section === "string" ? section : section?.name;
 }
 
-/** Puts every option of a source in its group. */
 export function inSections(source: SyncCompletionSource): SyncCompletionSource {
   return (context) => {
     const result = source(context);

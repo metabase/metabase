@@ -33,7 +33,6 @@ export type ClauseArgDefinition = {
     | (ExpressionParts | ExpressionArg)[];
   template?: string;
   optional?: boolean;
-  /** The value is typed out, like a unit, a time zone or a pattern, so no column is suggested. */
   literal?: boolean;
 };
 
@@ -74,6 +73,5 @@ export type MBQLClauseFunctionConfig = {
   validator?: (...args: any) => string | undefined;
   description?(database: DatabaseOptions, reportTimezone?: string): string;
   docsPage?: string;
-  /** Other names that people search for, like `lowercase` for `lower`. */
   aliases: readonly string[];
 };

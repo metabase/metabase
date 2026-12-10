@@ -16,10 +16,6 @@ import { SuggestionList } from "./SuggestionList";
 import S from "./SuggestionPopover.module.css";
 import { getArgumentDescription } from "./utils";
 
-/**
- * The suggestions of an editor with code assistance: functions with a short description, then
- * the columns with their table. Above them, the description of the argument at the cursor.
- */
 export function SuggestionPopover({
   query,
   stageIndex,
@@ -31,8 +27,6 @@ export function SuggestionPopover({
 }: {
   query: Lib.Query;
   stageIndex: number;
-
-  // from tooltip extension
   tooltipRef: RefObject<HTMLDivElement | null>;
   state: EditorState;
   view: EditorView;

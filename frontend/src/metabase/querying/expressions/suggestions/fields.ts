@@ -14,7 +14,6 @@ export type Options = {
   query: Lib.Query;
   stageIndex: number;
   availableColumns: Lib.ColumnMetadata[];
-  /** Only suggests the columns that fit the function argument at the cursor. */
   hasCodeAssistance?: boolean;
 };
 

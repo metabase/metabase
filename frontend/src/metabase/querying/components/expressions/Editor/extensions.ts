@@ -18,7 +18,6 @@ type Options = {
   availableMetrics?: Lib.MetricMetadata[];
   database: Pick<Database, "features"> | undefined;
   hasLinter?: boolean;
-  /** See `SuggestOptions.hasCodeAssistance`. */
   hasCodeAssistance?: boolean;
   extensions?: Extension[];
 };

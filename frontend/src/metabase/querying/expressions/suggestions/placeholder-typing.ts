@@ -142,10 +142,6 @@ const typingMovesOverCallEnd = /* #__PURE__ */ typingHandler(
 
 const NEXT_ARGUMENT = /^[ \t]*,[ \t]*/;
 
-/**
- * A comma typed at the end of an argument selects the next argument when it's a placeholder,
- * instead of adding a comma before it.
- */
 const commaMovesToPlaceholder = /* #__PURE__ */ typingHandler(
   (view, from, to, text) => {
     const { state } = view;
@@ -184,7 +180,6 @@ const spaceKeepsPlaceholder = /* #__PURE__ */ typingHandler(
     text === " " && isOnPlaceholder(view.state) && isAfterSpace(view.state),
 );
 
-/** How typing brackets, quotes, commas and spaces fills the argument placeholders. */
 export function placeholderTyping(): Extension {
   return [
     insertedClosers,

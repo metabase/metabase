@@ -15,7 +15,7 @@ export type HoveredFunction = {
   to: number;
 };
 
-/** The function whose name is at `pos`, written as a call like `lower(`. */
+/** Only a name written as a call, like `lower(`, counts. */
 export function getFunctionAtPos(
   source: string,
   pos: number,
@@ -31,7 +31,6 @@ export function getFunctionAtPos(
   return { name, from: token.start, to: token.end };
 }
 
-/** True when the database and the expression mode support the function, so it has a reference. */
 export function hasReference(
   name: Lib.DefinedClauseName,
   database: Pick<Database, "features"> | undefined,

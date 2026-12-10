@@ -31,7 +31,6 @@ export function SuggestionList({
   view: EditorView;
   query: Lib.Query;
   stageIndex: number;
-  /** Shown above the options, like the description of the current argument. */
   heading?: string;
 } & FunctionSummaryOptions) {
   const { options, selectedOption } = useCompletions(state);

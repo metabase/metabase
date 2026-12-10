@@ -21,8 +21,8 @@ type HoverCard = {
 };
 
 /**
- * Shows the reference of a function when the pointer rests on its name, unless the suggestions
- * are open. Returns the editor extension and the portal that renders the reference.
+ * Returns the editor extension and the portal of the card. No card shows while the suggestions
+ * are open.
  */
 export function useFunctionHover({
   database,

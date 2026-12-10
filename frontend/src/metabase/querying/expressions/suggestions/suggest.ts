@@ -16,10 +16,6 @@ export type SuggestOptions = {
   expressionMode: Lib.ExpressionMode;
   availableColumns: Lib.ColumnMetadata[];
   availableMetrics?: Lib.MetricMetadata[];
-  /**
-   * Suggests common functions in an empty editor, matches functions by alias, inserts argument
-   * placeholders, and only suggests the columns that fit the argument at the cursor.
-   */
   hasCodeAssistance?: boolean;
 };
 
@@ -137,7 +133,6 @@ function withOwnFilter(source: SyncCompletionSource): SyncCompletionSource {
   };
 }
 
-/** On a placeholder, only the columns that can replace it show. */
 function quietOnPlaceholder(
   source: SyncCompletionSource | null,
 ): SyncCompletionSource | null {
