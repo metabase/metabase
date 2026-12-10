@@ -9,7 +9,7 @@ summary: Embed a data app in your product with SSO, as a web component or with t
 
 A [data app](../data-apps/build.md) is a custom app you build on your Metabase data with an AI coding agent. Describe the data app, let the agent build it, and host it on Metabase. You can give a data app its own layout, pages, and navigation, as well as forms that add, edit, or delete rows in your database.
 
-> You can only embed a data app with [SSO](./authentication.md). You can't embed a data app with [guest embeds](./guest-embedding.md).
+> In production, you can only embed a data app with [SSO](./authentication.md). You can't embed a data app with [guest embeds](./guest-embedding.md). To try an embedded data app on your computer, you can [use an API key](#try-an-embedded-data-app-on-your-computer-with-an-api-key).
 
 ![Data app embedded in a product with the React SDK](https://cdn.metabase.com/docs/4f5da8a97efaf4c8f8090921a51325c1612c5b1b576d18e4c12b76278de81d86/embedded-data-app.png)
 
@@ -25,7 +25,7 @@ To embed a data app, you need:
 - **A data app:** Build one with an AI coding agent, such as Claude Code or Codex. See [Getting started with data apps](../data-apps/getting-started.md).
 - **Remote sync:** Metabase loads data apps from a Git repository through [Remote sync](../data-modeling/semantic-layer/remote-sync.md).
 - **A development Metabase and a production Metabase:** [Build and review the data app](../data-apps/build.md) on your development Metabase. Your production Metabase then pulls it from the repository.
-- **SSO:** Embedded data apps require [JWT or SAML authentication](./authentication.md). Data apps don't support guest embeds.
+- **SSO:** Embedded data apps require [JWT or SAML authentication](./authentication.md) in production. Data apps don't support guest embeds.
 - **Modular embedding:** Turn it on in **Embedding hub** > **Security**.
 
 ## Embed a data app
@@ -84,7 +84,33 @@ To open the data app on one of its pages, add the path of the page after the dat
 
 The slug is the last part of the data app's address. In `/apps/store-explorer`, the slug is `store-explorer`. You can also add query parameters, such as `store-explorer/orders?active=true`.
 
-To send people to another page of the data app, change `path`. The data app opens the page without reloading.
+To send people to another page of the data app, change `path`. The data app opens the page without reloading. If you change the slug, the embed loads the other data app.
+
+The `<metabase-data-app>` web component doesn't tell your product when people go to another page inside the data app. To follow those page changes, use the React SDK.
+
+### Choose only the first page (React SDK)
+
+To choose the page the data app opens on, and leave navigation to the data app, pass `initialPath` instead of `path`:
+
+```tsx
+{% include_file "{{ dirname }}/sdk/snippets/data-app/data-app.tsx" snippet="initial-path" %}
+```
+
+`DataApp` ignores later changes to `initialPath`. To show another data app, change the component's `key`.
+
+### Keep your product in step with the data app's page (React SDK)
+
+When people click a link inside the data app, the data app goes to another page, but your `path` prop keeps its old value. Say `path` is `store-explorer/orders`, and someone clicks through to `store-explorer/orders/42`. Setting `path` to `store-explorer/orders` to send them back does nothing, because the prop didn't change.
+
+To keep `path` in step with the data app, pass `onPathChange`, and give each path it reports back to `path`:
+
+```tsx
+{% include_file "{{ dirname }}/sdk/snippets/data-app/data-app.tsx" snippet="path-sync" %}
+```
+
+The data app calls `onPathChange` with the new path whenever its page changes, for example when someone clicks a [`DataAppLink`](./sdk/api/DataAppLink.html) in the app. The path has the same format as `path`, like `store-explorer/orders/42?tab=items`. The data app doesn't call `onPathChange` when you change `path` yourself.
+
+To put the data app's page in your product's URL, store the path in your router instead of in state. Pass each path back unchanged.
 
 ## Set the height of the data app
 
@@ -107,6 +133,32 @@ To set the height of your data app, set the `height` prop:
 {% include_file "{{ dirname }}/sdk/snippets/data-app/data-app.tsx" snippet="size" %}
 ```
 
+## Try an embedded data app on your computer with an API key
+
+To embed a data app while you develop your product on your computer, you can sign in with an [API key](../people-and-groups/api-keys.md) instead of SSO. An API key works only when the page that embeds the data app runs on `localhost`, `127.0.0.1`, or `[::1]`. On any other address, the embed shows `Using an API key in production is not allowed.`
+
+1. [Create an API key](../people-and-groups/api-keys.md#create-an-api-key) in a group that can open the data app. See [Give people access to a data app](#give-people-access-to-a-data-app).
+2. Add the key to your embed.
+
+   For a web component, add `apiKey` to your config:
+
+   ```html
+   <script>
+     defineMetabaseConfig({
+       instanceUrl: "https://your-metabase.example.com",
+       apiKey: "YOUR_API_KEY",
+     });
+   </script>
+   ```
+
+   For the React SDK, add `apiKey` to your auth config:
+
+   ```tsx
+   {% include_file "{{ dirname }}/sdk/snippets/data-app/data-app.tsx" snippet="api-key" %}
+   ```
+
+The data app shows what the API key's group can see. Before you ship, replace the key with SSO.
+
 ## Give people access to a data app
 
 To give people access, add their groups to the data app. See [Choose who can open an app](../data-apps/manage.md#choose-who-can-open-an-app).
@@ -127,11 +179,12 @@ A tenant group needs data access like any other group. After you add a tenant gr
 
 ## Troubleshooting
 
-| Error message                                                                            | Cause                                                                | Fix                                                                                                    |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `You don't have access to this data app.`                                                | The person isn't in a group that can open the data app.              | [Add the person's group to the data app](#give-people-access-to-a-data-app).                           |
-| `Data app "your-app-slug" was not found or is disabled. Check the app slug in the path.` | No data app with that slug exists on your Metabase.                  | Check the slug, and check that your production Metabase has pulled the data app.                       |
-| `Sorry, you don't have permission to run this query.`                                    | The person's group can open the data app, but can't view its tables. | [Give the group access to the tables](../data-apps/manage.md#check-that-groups-can-see-the-apps-data). |
+| Error message                                                                            | Cause                                                                              | Fix                                                                                                    |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `You don't have access to this data app.`                                                | The person isn't in a group that can open the data app.                            | [Add the person's group to the data app](#give-people-access-to-a-data-app).                           |
+| `Data app "your-app-slug" was not found or is disabled. Check the app slug in the path.` | No data app with that slug exists on your Metabase.                                | Check the slug, and check that your production Metabase has pulled the data app.                       |
+| `Sorry, you don't have permission to run this query.`                                    | The person's group can open the data app, but can't view its tables.               | [Give the group access to the tables](../data-apps/manage.md#check-that-groups-can-see-the-apps-data). |
+| `Using an API key in production is not allowed.`                                         | The page that embeds the data app uses an API key, but doesn't run on `localhost`. | [Set up SSO](./authentication.md), and remove `apiKey` from your config.                               |
 
 ## Further reading
 
