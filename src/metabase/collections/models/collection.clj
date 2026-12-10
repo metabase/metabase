@@ -519,7 +519,7 @@
 (defn- hydrate-can-write
   "Sets `:can_write` on each of `collections` to whether the current user writes it: not the
   audit Collection, the trash or anything in it, with write permission or open to everyone, and not kept read-only by
-  remote sync. A root Collection among them answers for itself."
+  remote sync. A root Collection among them answers for itself, read-only where remote sync syncs its namespace."
   [collections]
   (let [rows        (into [] (remove #(or (nil? %) (collection.root/is-root-collection? %))) collections)
         _           (run! check-can-write-keys rows)
@@ -532,7 +532,8 @@
         nil
 
         (collection.root/is-root-collection? collection)
-        (assoc collection :can_write (get roots (:namespace collection)))
+        (assoc collection :can_write (and (get roots (:namespace collection))
+                                          (remote-sync-writable? collection)))
 
         :else
         (assoc collection :can_write

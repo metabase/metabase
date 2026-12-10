@@ -250,8 +250,7 @@
                           :writable    (into #{} (comp (filter mi/can-write?) (map :id))
                                              (t2/hydrate (vec (vals collections)) :can_write))}))
         default-root (delay (collection/can-write-collection-or-root? nil {:root-namespace nil}))
-        actions-root (delay (and (collection/can-write-collection-or-root? nil {:root-namespace collection/data-actions-ns})
-                                 (not (remote-sync/current-worktree-read-only?))))]
+        actions-root (delay (collection/can-write-collection-or-root? nil {:root-namespace collection/data-actions-ns}))]
     (fn [{model-id :model_id, own-collection-id :collection_id}]
       (let [{:keys [models collections writable]} @loaded
             collection-id (if model-id

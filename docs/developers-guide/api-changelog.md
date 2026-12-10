@@ -37,6 +37,10 @@ summary: Breaking changes to the Metabase API, listed by release.
   `X-Metabase-Workspaces-Version` header, and `Access-Control-Expose-Headers` no longer lists it. To find out what a
   Metabase supports, read its release in `X-Metabase-Version`, which every API response carries.
 
+- Where synced content is read-only, `POST /api/collection` returns `403 Forbidden` for a collection at the root of
+  the `transforms`, `snippets`, `data-actions` and `data-apps` namespaces, and `GET /api/collection/root` returns
+  `can_write` `false` for these namespaces.
+
 ## Metabase 0.66.0
 
 - `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`

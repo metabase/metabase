@@ -98,6 +98,27 @@
         (mt/user-http-request :crowberto :put 200 (str "card/" (:id other)) {:name "Renamed"})
         (is (= "Renamed" (t2/select-one-fn :name :model/Card :id (:id other))))))))
 
+(deftest always-synced-namespace-root-test
+  (mt/with-model-cleanup [:model/Collection]
+    (let [root-can-write #(:can_write (apply mt/user-http-request :crowberto :get 200 "collection/root"
+                                             (when % [:namespace %])))
+          create-folder  #(mt/user-http-request :crowberto :post %1 "collection"
+                                                (cond-> {:name "New folder"} %2 (assoc :namespace %2)))]
+      (doseq [collection-namespace ["transforms" "snippets" "data-actions" "data-apps"]]
+        (testing (str "the root of the " collection-namespace " namespace")
+          (testing "is read-only where synced content is read-only"
+            (remote-sync.tu/with-remote-sync [url :read-only]
+              (is (false? (root-can-write collection-namespace)))
+              (create-folder 403 collection-namespace)))
+          (testing "is writable where synced content can be changed"
+            (remote-sync.tu/with-remote-sync [url :read-write]
+              (is (true? (root-can-write collection-namespace)))
+              (create-folder 200 collection-namespace)))))
+      (testing "the root of the default namespace stays writable where synced content is read-only"
+        (remote-sync.tu/with-remote-sync [url :read-only]
+          (is (true? (root-can-write nil)))
+          (create-folder 200 nil))))))
+
 (deftest library-api-test
   (collections.tu/with-library-synced
     (remote-sync.tu/with-remote-sync [url :read-only]
