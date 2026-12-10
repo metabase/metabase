@@ -90,7 +90,6 @@
    new-graph :- ::permissions-rest.schema/graph-update-request]
   (api/check-superuser)
   (perms/check-tenant-groups-visible (keys (:groups new-graph)))
-  (data-perms.graph/check-requested-transforms-permissions! (:groups new-graph))
   (t2/with-transaction [_conn]
     (let [group-ids (-> new-graph :groups keys)
           old-graph (data-perms.graph/api-graph {:group-ids group-ids})

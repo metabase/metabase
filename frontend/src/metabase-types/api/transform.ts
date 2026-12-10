@@ -255,6 +255,7 @@ export type TransformTag = {
   name: string;
   created_at: string;
   updated_at: string;
+  can_run: boolean;
   can_write?: boolean;
 };
 

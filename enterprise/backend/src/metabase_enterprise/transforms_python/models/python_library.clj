@@ -8,6 +8,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
@@ -50,21 +51,27 @@
 
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
+(defn- can-access?
+  "Whether the current user may read and write PythonLibrary rows: they have the transforms permission on some
+  Database."
+  []
+  (boolean (perms/user-has-transforms-permission-anywhere? (perms/user-info api/*current-user-id*))))
+
 (defn current-user-can-write?
   "Whether the current user may create or change PythonLibrary rows: synced content is not read-only where they work,
-  and they are a superuser or an entitled data analyst."
+  and they have the transforms permission on some Database."
   []
-  (boolean (and (not (remote-sync/current-worktree-read-only?))
-                (api/entitled-data-analyst?))))
+  (and (not (remote-sync/current-worktree-read-only?))
+       (can-access?)))
 
 (methodical/defmethod t2/batched-hydrate [:model/PythonLibrary :can_read]
-  "Whether the current user can read each of `libraries`, answered once for all of them: a superuser or an entitled
-  data analyst can."
+  "Whether the current user can read each of `libraries`, answered once for all of them."
   [_model k libraries]
-  (mi/vary-meta-each libraries k (boolean (api/entitled-data-analyst?))))
+  (mi/vary-meta-each libraries k (can-access?)))
 
 (methodical/defmethod t2/batched-hydrate [:model/PythonLibrary :can_write]
-  "Whether the current user can write `libraries`, one answer for all of them, as [[current-user-can-write?]] gives it."
+  "Whether the current user can write each of `libraries`, answered once for all of them by
+  [[current-user-can-write?]]."
   [_model k libraries]
   (mi/assoc-each libraries k (current-user-can-write?)))
 

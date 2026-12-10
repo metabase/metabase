@@ -593,15 +593,6 @@
         (throw (ex-info (tru "Transforms permission requires \"Query builder and native\" data access for the database.")
                         {:status-code 400}))))))
 
-(defn check-requested-transforms-permissions!
-  "Throws a 400 when `graph`, the `:groups` of a requested permissions graph, gives a group the transforms permission
-  and a `:create-queries` value below native access on the same Database."
-  [graph]
-  (check-transforms-permissions!
-   (update-vals graph (fn [db-updates]
-                        (into {} (filter (fn [[_db-id db-changes]] (contains? db-changes :create-queries))) db-updates)))
-   {}))
-
 (defenterprise check-native-access-without-sandboxes!
   "Throw a 400 if a group in `native-group-db-ids`, a set of `[group-id db-id]` pairs being granted native query
   access, would also have a sandbox on that database once `graph` is applied. OSS impl is a no-op, since sandboxes are

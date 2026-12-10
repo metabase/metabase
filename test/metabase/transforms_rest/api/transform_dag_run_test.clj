@@ -276,7 +276,7 @@
 
 (mt/when-ee-evailable
  (deftest run-control-endpoints-need-read-access-test
-   (testing "a data analyst without the transforms permission controls the runs of a transform, also on a read-only instance"
+   (testing "a data analyst who reads a transform but cannot write it controls its runs, also on a read-only instance"
      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
        (mt/with-premium-features #{:advanced-permissions :transforms-basic}
          (doseq [read-only? [false true]]
@@ -291,9 +291,9 @@
                  (mt/with-data-analyst-role! (mt/user->id :lucky)
                    (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly read-only?)]
                      (mt/with-current-user (mt/user->id :lucky)
-                       (testing "premise: lucky reads the transform, and writes it only where synced content is not read-only"
+                       (testing "premise: lucky reads the transform and cannot write it"
                          (is (true? (mi/can-read? (t2/hydrate (t2/select-one :model/Transform :id tid) :can_read))))
-                         (is (= (not read-only?) (mi/can-write? (t2/hydrate (t2/select-one :model/Transform :id tid) :can_write))))))
+                         (is (false? (mi/can-write? (t2/hydrate (t2/select-one :model/Transform :id tid) :can_write))))))
                      (testing "responses say lucky may run it"
                        (is (true? (:can_run (mt/user-http-request :lucky :get 200 (str "transform/" tid)))))
                        (is (true? (:can_run (some #(when (= tid (:id %)) %)

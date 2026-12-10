@@ -657,7 +657,7 @@
                               (str "transform-job/" job-id "/runs/" run-id "/cancel"))))))
 
 (deftest job-run-endpoints-need-read-access-to-job-test
-  (testing "running a job and canceling its run need read access to the job"
+  (testing "running a job and canceling its run need read access to the job, not write access"
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
         (mt/with-temp [:model/Transform                {transform-id :id} {:name "Tagged"}
@@ -678,6 +678,8 @@
           (mt/when-ee-evailable
            (mt/with-data-analyst-role! (mt/user->id :lucky)
              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
+               (testing "premise: the analyst cannot write the job"
+                 (mt/user-http-request :lucky :put 403 (str "transform-job/" job-id) {:name "Renamed"}))
                (testing "responses say the analyst may run the job"
                  (is (true? (:can_run (mt/user-http-request :lucky :get 200 (str "transform-job/" job-id)))))
                  (is (true? (:can_run (some #(when (= job-id (:id %)) %)
@@ -691,30 +693,34 @@
                        (is (pos-int? (:job_run_id (mt/user-http-request :lucky :post 202
                                                                         (str "transform-job/" job-id "/run")))))))))))))))))
 
-(deftest job-responses-say-whether-user-can-write-job-test
-  (testing "GET and PUT /api/transform-job/:id and GET /api/transform-job say whether the user can write the job"
+(deftest job-can-write-agrees-with-job-update-test
+  (testing "GET /api/transform-job/:id and GET /api/transform-job say whether PUT /api/transform-job/:id accepts the user"
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
-        (mt/with-temp [:model/TransformJob {job-id :id} {:name "Write Check" :schedule "0 0 0 * * ?"}]
-          (let [read-can-write (fn [user]
-                                 [(:can_write (mt/user-http-request user :get 200 (str "transform-job/" job-id)))
-                                  (:can_write (some #(when (= job-id (:id %)) %)
-                                                    (mt/user-http-request user :get 200 "transform-job")))])
-                put-can-write  (fn [user]
-                                 (:can_write (mt/user-http-request user :put 200 (str "transform-job/" job-id)
-                                                                   {:description "Write check"})))]
+        (mt/with-temp [:model/Transform                {transform-id :id} {:name "Tagged"}
+                       :model/TransformTag             {tag-id :id}       {:name "job write check tag"}
+                       :model/TransformTransformTag    _                  {:transform_id transform-id :tag_id tag-id :position 0}
+                       :model/TransformJob             {tagged-id :id}    {:name "Tagged Job" :schedule "0 0 0 * * ?"}
+                       :model/TransformJobTransformTag _                  {:job_id tagged-id :tag_id tag-id :position 0}
+                       :model/TransformJob             {untagged-id :id}  {:name "Untagged Job" :schedule "0 0 0 * * ?"}]
+          (let [can-write (fn [user job-id]
+                            [(:can_write (mt/user-http-request user :get 200 (str "transform-job/" job-id)))
+                             (:can_write (some #(when (= job-id (:id %)) %)
+                                               (mt/user-http-request user :get 200 "transform-job")))])
+                update!   (fn [user status job-id]
+                            (mt/user-http-request user :put status (str "transform-job/" job-id) {:description "Write check"}))]
             (testing "a superuser"
-              (is (= [true true] (read-can-write :crowberto)))
-              (is (true? (put-can-write :crowberto))))
+              (is (= [true true] (can-write :crowberto tagged-id)))
+              (update! :crowberto 200 tagged-id))
             (mt/when-ee-evailable
              (mt/with-data-analyst-role! (mt/user->id :lucky)
                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
-                 (testing "an analyst without the transforms permission"
-                   (is (= [true true] (read-can-write :lucky)))
-                   (is (true? (put-can-write :lucky))))
-                 (testing "an analyst where synced content is read-only, since jobs are not synced"
-                   (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
-                     (is (= [true true] (read-can-write :lucky))))))))))))))
+                 (testing "an analyst who cannot write a transform the job runs"
+                   (is (= [false false] (can-write :lucky tagged-id)))
+                   (update! :lucky 403 tagged-id))
+                 (testing "an analyst, for a job with no tags"
+                   (is (= [true true] (can-write :lucky untagged-id)))
+                   (update! :lucky 200 untagged-id)))))))))))
 
 (deftest list-jobs-statement-count-test
   (testing "GET /api/transform-job hydrates its permission keys with no statement per job"

@@ -44,6 +44,7 @@
    _query-params
    body :- [:map {:closed true}
             [:source :string]]]
+  ;; Check permission directly since this is an upsert endpoint - the library may not exist yet.
   (api/check-403 (python-library/current-user-can-write?))
   (python-library/update-python-library-source! path (:source body)))
 

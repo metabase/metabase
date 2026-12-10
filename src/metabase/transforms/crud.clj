@@ -149,7 +149,7 @@
                                    (transforms-base.u/->tag-filter-xf [:tag_ids] tag-ids))
                              (t2/hydrate transforms :last_run :transform_tag_ids :creator :owner))
           models-cache (transforms.u/prefetch-source-models filtered)]
-      (-> (transform.model/assoc-permissions filtered [:can_read :can_write :can_run])
+      (-> (transform.model/assoc-permissions filtered models-cache [:can_read :can_write :can_run])
           (transforms.u/add-source-readable models-cache)))))
 
 (mu/defn requestable-indexes :- [:maybe ::transforms.schema/requestable-indexes]
@@ -254,7 +254,8 @@
         transforms     (transforms.db/transforms-in-collections collection-ids)]
     ;; The delete removes every subfolder, so it needs write permission on each of them, as an archive does.
     (run! api/write-check (t2/hydrate folders :can_write))
-    ;; Write permission on the folder does not cover its Transforms, which also need the premium feature of their type.
+    ;; Write permission on the folder does not cover its Transforms: theirs comes from the databases they read and
+    ;; write, and from the premium feature of their type.
     (run! api/write-check (t2/hydrate transforms :can_write))
     ;; Drop the tables before the transaction, in the order of the single delete in the frontend (table, then
     ;; transform). A failed drop stops the delete with every Transform row in place, so the user can retry; the tables

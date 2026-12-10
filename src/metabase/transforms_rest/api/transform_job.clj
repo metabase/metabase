@@ -257,7 +257,7 @@
   (api/check-404 (transforms-rest.db/job-pk job-id))
   (let [transforms   (transforms.core/job-transforms job-id)
         models-cache (transforms.u/prefetch-source-models transforms)]
-    (api/check-403 (every? mi/can-read? (transforms.core/assoc-permissions transforms [:can_read])))
+    (api/check-403 (every? mi/can-read? (transforms.core/assoc-permissions transforms models-cache [:can_read])))
     (-> (t2/hydrate transforms :creator)
         (transforms.u/add-source-readable models-cache))))
 

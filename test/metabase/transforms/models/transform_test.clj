@@ -104,7 +104,7 @@
 
 (mt/when-ee-evailable
  (deftest native-transform-requires-query-builder-and-native-test
-   (testing "Creating a native-query transform requires \"Query builder and native\" on the source database."
+   (testing "Writing a native-query transform requires \"Query builder and native\" on the source database."
      (mt/with-premium-features #{:transforms-basic :hosting :advanced-permissions}
        (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
                       :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}
@@ -131,60 +131,13 @@
                  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Transforms permission requires"
                                        (data-perms/set-database-permission! group-id (mt/id) :perms/transforms :yes)))
                  (mt/with-current-user (mt/user->id :rasta)
-                   (is (mi/can-write? (t2/hydrate native :can_write)))
-                   (is (not (mi/can-create? :model/Transform (into {} native))))
-                   (is (not (mi/can-create? :model/Transform (into {} mbql))))))
-               (testing "with query-builder-and-native, native transform can be created"
+                   (is (not (mi/can-write? (t2/hydrate native :can_write))))
+                   (is (not (mi/can-write? (t2/hydrate mbql :can_write))))))
+               (testing "with query-builder-and-native, native transform can be written"
                  (data-perms/set-database-permission! group-id (mt/id) :perms/create-queries :query-builder-and-native)
                  (data-perms/set-database-permission! group-id (mt/id) :perms/transforms :yes)
                  (mt/with-current-user (mt/user->id :rasta)
-                   (is (mi/can-create? :model/Transform (into {} native)))))))))))))
-
-(mt/when-ee-evailable
- (deftest python-transform-create-and-update-permissions-test
-   (testing "A Python transform needs query access to each source table and the transforms permission on its target
-            Database, not on its source Database, to be created or to have its source or target changed"
-     (mt/with-premium-features #{:transforms-basic :transforms-python :hosting :advanced-permissions}
-       (mt/with-temp [:model/Database {other-db :id} {}
-                      :model/PermissionsGroup {group-id :id} {}
-                      :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
-         (let [source      {:type          :python
-                            :source-tables [{:alias "orders" :table_id (mt/id :orders)}]
-                            :body          "print(1)"}
-               target      (fn [db-id] {:type "table" :name "python_out" :database db-id})
-               body        (fn [db-id] {:name "Python transform" :source source :target (target db-id)})
-               as-rasta    (fn [thunk] (mt/with-current-user (mt/user->id :rasta) (boolean (thunk))))
-               transforms! (fn [db-id value] (data-perms/set-database-permission! group-id db-id :perms/transforms value))]
-           (mt/with-temp [:model/Transform {transform-id :id} (body other-db)]
-             (mt/with-data-analyst-role! (mt/user->id :rasta)
-               (mt/with-restored-data-perms!
-                 (doseq [db-id [(mt/id) other-db]
-                         group [(perms-group/all-users) group-id]]
-                   (data-perms/set-database-permission! group db-id :perms/view-data :unrestricted)
-                   (data-perms/set-database-permission! group db-id :perms/create-queries :query-builder-and-native))
-                 (let [can-update? (fn [changes]
-                                     (as-rasta #(mi/can-update? (t2/hydrate (t2/select-one :model/Transform :id transform-id)
-                                                                            :can_write)
-                                                                changes)))]
-                   (testing "with the transforms permission on the target Database only"
-                     (transforms! other-db :yes)
-                     (is (true? (as-rasta #(mi/can-create? :model/Transform (body other-db)))))
-                     (is (false? (as-rasta #(mi/can-create? :model/Transform (body (mt/id))))))
-                     (is (false? (can-update? {:target (target (mt/id))})))
-                     (is (true? (can-update? {:name "Renamed"}))))
-                   (testing "with the transforms permission on the source Database only"
-                     (transforms! other-db :no)
-                     (transforms! (mt/id) :yes)
-                     (is (false? (as-rasta #(mi/can-create? :model/Transform (body other-db)))))
-                     (is (true? (can-update? {:target (target (mt/id))}))))
-                   (testing "without query access to a source table"
-                     (transforms! (mt/id) :no)
-                     (transforms! other-db :yes)
-                     (doseq [group [(perms-group/all-users) group-id]]
-                       (data-perms/set-database-permission! group (mt/id) :perms/create-queries :no))
-                     (is (false? (as-rasta #(mi/can-create? :model/Transform (body other-db)))))
-                     (is (false? (can-update? {:source (assoc source :body "print(2)")})))
-                     (is (true? (can-update? {:name "Renamed"}))))))))))))))
+                   (is (mi/can-write? (t2/hydrate native :can_write)))))))))))))
 
 (defn- status-code-of
   "The status code of the exception `thunk` throws, or nil when it throws none."
@@ -450,7 +403,7 @@
 
 (mt/when-ee-evailable
  (deftest source-references-gate-transform-permissions-test
-   (testing "A Card the source query names is required to create the transform, not to read or write it"
+   (testing "A Card the source query names is required to read, write or create the transform"
      (mt/with-premium-features #{:transforms-basic :hosting :advanced-permissions}
        (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
                       :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}
@@ -481,12 +434,14 @@
                  (data-perms/set-database-permission! group-id (mt/id) :perms/transforms :yes)
                  (testing "while the Card is unreadable"
                    (mt/with-current-user (mt/user->id :rasta)
-                     (is (mi/can-read? (t2/hydrate stored :can_read)))
-                     (is (mi/can-write? (t2/hydrate stored :can_write)))
+                     (is (not (mi/can-read? (t2/hydrate stored :can_read))))
+                     (is (not (mi/can-write? (t2/hydrate stored :can_write))))
                      (is (not (mi/can-create? :model/Transform body)))))
                  (perms/grant-collection-read-permissions! group-id collection)
                  (testing "once the Card is readable"
                    (mt/with-current-user (mt/user->id :rasta)
+                     (is (mi/can-read? (t2/hydrate stored :can_read)))
+                     (is (mi/can-write? (t2/hydrate stored :can_write)))
                      (is (mi/can-create? :model/Transform body)))))))))))))
 
 (deftest data-analyst-access-follows-the-advanced-permissions-feature-test
@@ -813,6 +768,36 @@
               (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                     #"Databases can only be written to in the default worktree"
                                     (transforms.core/execute! transform {:run-method :manual}))))))))))
+
+(mt/when-ee-evailable
+ (deftest can-run-hydration-skips-database-permission-prefetch-test
+   (testing "a non-admin's `:can_run` reads no Database permissions, while `:can_write` reads them once"
+     (mt/with-premium-features #{:transforms-basic :hosting :advanced-permissions}
+       (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                      :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}
+                      :model/Transform transform
+                      {:name   "MBQL Transform"
+                       :source {:type  :query
+                                :query (lib/query (mt/metadata-provider)
+                                                  (lib.metadata/table (mt/metadata-provider) (mt/id :orders)))}}]
+         (let [stored     (t2/select-one :model/Transform :id (:id transform))
+               prefetches (atom 0)
+               hydrate    (fn [k]
+                            (reset! prefetches 0)
+                            [(get (t2/hydrate stored k) k) @prefetches])]
+           (mt/with-data-analyst-role! (mt/user->id :rasta)
+             (mt/with-restored-data-perms!
+               (data-perms/set-database-permission! group-id (mt/id) :perms/view-data :unrestricted)
+               (data-perms/set-database-permission! group-id (mt/id) :perms/create-queries :query-builder-and-native)
+               (data-perms/set-database-permission! group-id (mt/id) :perms/transforms :yes)
+               (mt/with-dynamic-fn-redefs [transform/prefetch-database-permissions
+                                           (let [prefetch (mt/original-fn #'transform/prefetch-database-permissions)]
+                                             (fn [transforms]
+                                               (swap! prefetches inc)
+                                               (prefetch transforms)))]
+                 (mt/with-current-user (mt/user->id :rasta)
+                   (is (= [true 0] (hydrate :can_run)))
+                   (is (= [true 1] (hydrate :can_write)))))))))))))
 
 (deftest import-of-changed-transform-restores-its-tags-test
   (mt/with-model-cleanup [:model/Transform :model/TransformTag]

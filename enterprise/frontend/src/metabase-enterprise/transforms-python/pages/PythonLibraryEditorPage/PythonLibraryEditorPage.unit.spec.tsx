@@ -16,6 +16,7 @@ import {
   createMockSettings,
   createMockUpdateRemoteSyncSettingsResponse,
   createMockUser,
+  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { PythonLibraryEditorPage } from "./PythonLibraryEditorPage";
@@ -26,10 +27,10 @@ const SAVED_SOURCE = "x = 1\n";
 
 type SetupOpts = {
   librarySource: string | null;
-  isAdmin?: boolean;
+  canCreateTransforms?: boolean;
 };
 
-function setup({ librarySource, isAdmin = true }: SetupOpts) {
+function setup({ librarySource, canCreateTransforms = true }: SetupOpts) {
   let syncType: RemoteSyncType = "read-write";
   let source = librarySource;
 
@@ -69,7 +70,11 @@ function setup({ librarySource, isAdmin = true }: SetupOpts) {
       withRouter: true,
       initialRoute: `/data-studio/transforms/library/${LIBRARY_PATH}`,
       storeInitialState: createMockState({
-        currentUser: createMockUser({ is_superuser: isAdmin }),
+        currentUser: createMockUser({
+          permissions: createMockUserPermissions({
+            can_create_transforms: canCreateTransforms,
+          }),
+        }),
         settings: mockSettings({
           "git-sync-enabled": true,
           "git-sync-type": "read-write",
@@ -138,7 +143,7 @@ describe("PythonLibraryEditorPage", () => {
   });
 
   it("locks editor of missing library for user who cannot create libraries", async () => {
-    setup({ librarySource: null, isAdmin: false });
+    setup({ librarySource: null, canCreateTransforms: false });
 
     await waitFor(() =>
       expect(screen.getByTestId("python-editor")).toBeDisabled(),

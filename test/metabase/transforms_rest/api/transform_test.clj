@@ -631,16 +631,13 @@
                     :model/Collection {subfolder-id :id} {:name      "Subfolder"
                                                           :namespace :transforms
                                                           :location  (format "/%d/" folder-id)}
-                    :model/Transform  {transform-id :id} {:collection_id subfolder-id
-                                                          :source        {:type          :python
-                                                                          :source-tables []
-                                                                          :body          "print(1)"}}]
+                    :model/Transform  {transform-id :id} {:collection_id subfolder-id}]
        (let [url (format "transform/collection/%d" folder-id)]
          (testing "a user who is not a data analyst cannot delete the folder"
            (mt/user-http-request :rasta :delete 403 url)
            (is (t2/exists? :model/Transform :id transform-id)))
          (mt/with-data-analyst-role! (mt/user->id :lucky)
-           (testing "an analyst cannot delete the folder while Python transforms are unavailable"
+           (testing "an analyst without transforms permission on the database cannot delete the folder"
              (mt/user-http-request :lucky :delete 403 url)
              (is (t2/exists? :model/Collection :id subfolder-id))
              (is (t2/exists? :model/Transform :id transform-id))
@@ -650,8 +647,8 @@
                         :model    "Transform"
                         :model_id transform-id}
                        (mt/latest-audit-log-entry :write-permission-failure transform-id)))))
-           (mt/with-premium-features #{:advanced-permissions :transforms-basic :transforms-python :hosting :audit-app}
-             (testing "once Python transforms are available the analyst can delete the folder"
+           (with-transform-db-perms!
+             (testing "with transforms permission the analyst can delete the folder"
                (mt/user-http-request :lucky :delete 204 url)
                (is (false? (t2/exists? :model/Collection :id [:in [folder-id subfolder-id]])))
                (is (false? (t2/exists? :model/Transform :id transform-id)))))))))))

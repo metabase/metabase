@@ -45,20 +45,6 @@ summary: Breaking changes to the Metabase API, listed by release.
   `permissions.can_create_transforms` in every edition: `true` when the user is an admin, or a data analyst who
   holds the transforms permission on some database.
 
-- `GET /api/transform-tag` returns `can_write` in place of `can_run` for each tag.
-
-- `GET /api/ee/transforms-python/library/:path` and `PUT /api/ee/transforms-python/library/:path` return
-  `403 Forbidden` for a user who is neither an admin nor a data analyst, also when the user holds the transforms
-  permission on a database.
-
-- `PUT /api/permissions/graph` returns `400 Bad Request` when the requested graph gives a group the transforms
-  permission on a database together with query access below "Query builder and native" there. Before, a request that
-  lowered the query access of a group that held the transforms permission was applied, and the transforms permission
-  was dropped.
-
-- Where synced content is read-only, `POST /api/collection` returns `403 Forbidden` for a folder at the root of the
-  transforms namespace, and `GET /api/collection/root?namespace=transforms` returns `can_write` `false`.
-
 ## Metabase 0.66.0
 
 - `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`

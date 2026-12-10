@@ -13,6 +13,7 @@
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.models.job-run :as transforms.job-run]
    [metabase.transforms.models.transform-job-transform-tag :as transform-job-transform-tag]
+   [metabase.transforms.models.transform-tag :as transform-tag]
    [metabase.transforms.schedule :as transforms.schedule]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.transforms.serialization :as transforms.serialization]
@@ -93,19 +94,28 @@
 
 ;;; ------------------------------------------------- Permissions --------------------------------------------------
 
-(defn- jobs-writable?
-  "Whether the current user may create and change TransformJobs, which remote sync does not sync: they are a superuser or
-  an entitled data analyst."
-  []
-  (boolean (api/entitled-data-analyst?)))
+(mu/defn- tags-writable? :- :boolean
+  "Whether the current user writes every Transform tagged with one of `tag-ids`."
+  [tag-ids :- [:maybe [:sequential ms/PositiveInt]]]
+  (every? true? (vals (transform-tag/tag-id->writable (set tag-ids)))))
+
+(mu/defn- job-writable? :- :boolean
+  "Whether the current user writes a job carrying `tag-ids`."
+  [tag-ids :- [:maybe [:sequential ms/PositiveInt]]]
+  (boolean
+   (or api/*is-superuser?*
+       (and (api/entitled-data-analyst?)
+            (tags-writable? tag-ids)))))
 
 (defmethod mi/can-create? :model/TransformJob
-  [_model _instance]
-  (jobs-writable?))
+  [_model instance]
+  (job-writable? (:tag_ids instance)))
 
 (defmethod mi/can-update? :model/TransformJob
-  [job _changes]
-  (mi/can-write? job))
+  [job changes]
+  (and (mi/can-write? job)
+       (or (not (contains? changes :tag_ids))
+           (job-writable? (:tag_ids changes)))))
 
 ;;; -------------------------------------------------- Hydration ---------------------------------------------------
 
@@ -125,9 +135,14 @@
                                  (mi/can-read? job)))))))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformJob :can_write]
-  "Whether the current user can write `jobs`, one answer for all of them."
   [_model k jobs]
-  (mi/assoc-each jobs k (jobs-writable?)))
+  (let [lookup? (and (not api/*is-superuser?*) (api/entitled-data-analyst?) (seq jobs))
+        by-tag  (when lookup?
+                  (transform-tag/tag-id->writable (into #{} (mapcat :tag_ids) jobs)))]
+    (mapv (fn [job]
+            (assoc job k (boolean (or api/*is-superuser?*
+                                      (and lookup? (every? #(get by-tag % true) (:tag_ids job)))))))
+          jobs)))
 
 (mi/define-batched-hydration-method tag-ids
   :tag_ids

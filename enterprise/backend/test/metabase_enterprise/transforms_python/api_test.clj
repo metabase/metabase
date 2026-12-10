@@ -15,8 +15,8 @@
 
 (deftest get-library-path-test
   (testing "GET /api/ee/transforms-python/library/:path"
-    (mt/with-premium-features #{:advanced-permissions :transforms-python :transforms-basic}
-      (testing "refuses a user who is neither a superuser nor a data analyst"
+    (mt/with-premium-features #{:transforms-python :transforms-basic}
+      (testing "requires transform permissions"
         (is (= "You don't have permissions to do that."
                (mt/user-http-request :rasta :get 403 "ee/transforms-python/library/common"))))
       (mt/with-data-analyst-role! (mt/user->id :lucky)
@@ -37,45 +37,26 @@
                     (mt/user-http-request :lucky :get 400 "ee/transforms-python/library/invalid-path")))))))))
 
 (deftest get-library-can-write-test
-  (testing "GET /api/ee/transforms-python/library/:path says whether the current user can write the library"
-    (mt/with-premium-features #{:advanced-permissions :transforms-python :transforms-basic}
+  (testing "GET /api/ee/transforms-python/library/:path says whether PUT accepts the current user"
+    (mt/with-premium-features #{:transforms-python :transforms-basic}
       (mt/with-data-analyst-role! (mt/user->id :lucky)
         (mt/with-db-perm-for-group! (perms-group/all-users) (mt/id) :perms/transforms :yes
           (t2/delete! :model/PythonLibrary)
           (python-library/update-python-library-source! "common" "def my_function():\n    return 42")
           (testing "where synced content can be edited"
             (is (=? {:can_write true}
-                    (mt/user-http-request :lucky :get 200 "ee/transforms-python/library/common"))))
+                    (mt/user-http-request :lucky :get 200 "ee/transforms-python/library/common")))
+            (mt/user-http-request :lucky :put 200 "ee/transforms-python/library/common" {:source "x = 1"}))
           (testing "where synced content is read-only"
             (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
               (is (=? {:can_write false}
-                      (mt/user-http-request :lucky :get 200 "ee/transforms-python/library/common"))))))))))
-
-(deftest library-access-follows-analyst-role-test
-  (testing "the library is read and written by a superuser or data analyst, whatever their permissions on databases"
-    (mt/with-premium-features #{:advanced-permissions :transforms-python :transforms-basic}
-      (t2/delete! :model/PythonLibrary)
-      (python-library/update-python-library-source! "common" "def my_function():\n    return 42")
-      (testing "a user with the transforms permission who is not a data analyst"
-        (mt/with-db-perm-for-group! (perms-group/all-users) (mt/id) :perms/transforms :yes
-          (mt/user-http-request :rasta :get 403 "ee/transforms-python/library/common")
-          (mt/user-http-request :rasta :put 403 "ee/transforms-python/library/common" {:source "x = 1"})))
-      (testing "a data analyst without the transforms permission on any database"
-        (mt/with-no-data-perms-for-all-users!
-          (mt/with-data-analyst-role! (mt/user->id :lucky)
-            (is (=? {:can_write true}
-                    (mt/user-http-request :lucky :get 200 "ee/transforms-python/library/common")))
-            (mt/user-http-request :lucky :put 200 "ee/transforms-python/library/common" {:source "x = 1"})
-            (is (= "x = 1" (t2/select-one-fn :source :model/PythonLibrary))))))
-      (testing "a superuser without the transforms permission on any database"
-        (mt/with-no-data-perms-for-all-users!
-          (is (=? {:can_write true}
-                  (mt/user-http-request :crowberto :get 200 "ee/transforms-python/library/common"))))))))
+                      (mt/user-http-request :lucky :get 200 "ee/transforms-python/library/common")))
+              (mt/user-http-request :lucky :put 403 "ee/transforms-python/library/common" {:source "x = 2"}))))))))
 
 (deftest put-library-path-test
   (testing "PUT /api/ee/transforms-python/library/:path"
-    (mt/with-premium-features #{:advanced-permissions :transforms-python :transforms-basic}
-      (testing "refuses a user who is neither a superuser nor a data analyst"
+    (mt/with-premium-features #{:transforms-python :transforms-basic}
+      (testing "requires transform permissions"
         (is (= "You don't have permissions to do that."
                (mt/user-http-request :rasta :put 403 "ee/transforms-python/library/common"
                                      {:source "def test(): pass"}))))

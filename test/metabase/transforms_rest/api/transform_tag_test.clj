@@ -111,7 +111,7 @@
             (mt/when-ee-evailable
              (mt/with-data-analyst-role! (mt/user->id :lucky)
                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
-                 (testing "an analyst without the transforms permission"
+                 (testing "an analyst, for a tag that no transform carries"
                    (is (true? (can-write :lucky))))
                  (testing "an analyst where synced content is read-only"
                    (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]

@@ -17,9 +17,11 @@ export const canAccessTransforms = (state: State): boolean =>
     ? canReadTransforms(state)
     : getUserIsAdmin(state) && !getSetting(state, "transforms-setup-complete");
 
+const hasTransformsPermission = (state: State): boolean =>
+  getUser(state)?.permissions?.can_create_transforms ?? false;
+
 export const canCreateTransforms = (state: State): boolean =>
-  (getUser(state)?.permissions?.can_create_transforms ?? false) &&
-  !getIsCurrentWorktreeReadOnly(state);
+  hasTransformsPermission(state) && !getIsCurrentWorktreeReadOnly(state);
 
 const canCreateTransformContent = (state: State): boolean =>
   canReadTransforms(state) && !getIsCurrentWorktreeReadOnly(state);
@@ -32,7 +34,9 @@ export const canUpdateAllTransformJobs = getUserIsAdmin;
 
 export const canCreateTransformTags = canCreateTransformContent;
 
-export const canCreatePythonLibraries = canCreateTransformContent;
+export const canReadPythonLibraries = hasTransformsPermission;
+
+export const canCreatePythonLibraries = canCreateTransforms;
 
 export const getShouldShowTransformsUpsell = createSelector(
   (state: State) => getSetting(state, "is-hosted?"),

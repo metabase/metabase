@@ -25,6 +25,7 @@ import { getIsRemoteSyncEnabled, useSetting } from "metabase/settings";
 import { LockedTransformsBanner } from "metabase/transforms/components/LockedTransformsBanner/LockedTransformsBanner";
 import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
 import {
+  canReadPythonLibraries,
   canReadTransforms,
   getShouldShowPythonTransformsUpsell,
 } from "metabase/transforms/selectors";
@@ -115,6 +116,7 @@ const globalFilterFn = (
 export const TransformListPage = () => {
   const location = useLocation();
   const canRead = useSelector(canReadTransforms);
+  const canReadLibrary = useSelector(canReadPythonLibraries);
   const targetCollectionId =
     Urls.extractEntityId(
       new URLSearchParams(location.search).get("collectionId") ?? undefined,
@@ -181,7 +183,7 @@ export const TransformListPage = () => {
         url: Urls.transformPythonLibrary({
           path: PLUGIN_TRANSFORMS_PYTHON.sharedLibImportPath,
         }),
-        can_read: canRead,
+        can_read: canReadLibrary,
       });
     }
     return data;
@@ -191,7 +193,7 @@ export const TransformListPage = () => {
     isRemoteSyncEnabled,
     shouldShowPythonTransformsUpsell,
     transforms,
-    canRead,
+    canReadLibrary,
   ]);
 
   const defaultExpanded = useMemo(
