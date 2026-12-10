@@ -45,6 +45,8 @@
       - value is the user-attribute of current user corresponding to the key
     for native query, this map will be the login-attributes of user
 
+  nil for a sandbox that failed its upgrade.
+
   The query processor applies *every* attribute remapping when it runs the sandboxed query —
   including remappings whose target is a column of a joined table, or a column referenced by
   name — so every remapped attribute can change which rows the user sees and must be part of
@@ -62,18 +64,19 @@
   ;; -> [1, {\"State\" \"CA\"}]"
   [{table-id :table_id, :as _field}]
   (when-let [sandbox (table-id->sandbox table-id)]
-    (let [login-attributes     (api/current-user-attributes)
-          attribute-remappings (:attribute_remappings sandbox)]
-      [(:card_id sandbox)
-       (-> sandbox :card :updated_at)
-       (if (= :native (get-in sandbox [:card :query_type]))
-         ;; For sandbox that uses native query, we can't narrow down to the exact attribute
-         ;; that affect the current table. So we just hash the whole login-attributes of users.
-         ;; This makes hashing a bit less efficient but it ensures that user get a new hash
-         ;; if they change login attributes
-         login-attributes
-         (into {} (for [k (keys attribute-remappings)]
-                    [k (get login-attributes k)])))])))
+    (when-not (:upgrade_failure sandbox)
+      (let [login-attributes     (api/current-user-attributes)
+            attribute-remappings (:attribute_remappings sandbox)]
+        [(:card_id sandbox)
+         (-> sandbox :card :updated_at)
+         (if (= :native (get-in sandbox [:card :query_type]))
+           ;; For sandbox that uses native query, we can't narrow down to the exact attribute
+           ;; that affect the current table. So we just hash the whole login-attributes of users.
+           ;; This makes hashing a bit less efficient but it ensures that user get a new hash
+           ;; if they change login attributes
+           login-attributes
+           (into {} (for [k (keys attribute-remappings)]
+                      [k (get login-attributes k)])))]))))
 
 (defenterprise hash-input-for-sandbox
   "Returns a hash-input for FieldValues if the field is sandboxed.

@@ -1,0 +1,15 @@
+databaseChangeLog:
+  - changeSet:
+      id: uhzm3w
+      author: johnswanson
+      comment: Add sandboxes.upgrade_failure, the reason a sandbox failed to convert to sandbox questions
+      changes:
+        - addColumn:
+            tableName: sandboxes
+            columns:
+              - column:
+                  name: upgrade_failure
+                  type: ${text.type}
+                  remarks: Why the upgrade could not copy the sandbox's card, as JSON; null unless the sandbox is failed
+                  constraints:
+                    nullable: true

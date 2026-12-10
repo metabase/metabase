@@ -55,21 +55,33 @@
     [:id   {:optional true} ms/PositiveInt]
     [:name {:optional true} :string]]])
 
+(def ^:private no-columns-card
+  {:result_metadata []})
+
+(mu/defn sandbox-source-card :- [:maybe :map]
+  "The Card whose `:result_metadata` lists the columns that `sandbox`, a Sandbox row, shows of its table, taken from
+  `cards-by-id`. nil for a Sandbox without a Card, which shows every column. A Sandbox that failed its upgrade, whatever
+  its `card_id`, and one whose Card is not in `cards-by-id`, get a Card that lists no column."
+  [{:keys [card_id upgrade_failure]} :- :map
+   cards-by-id                        :- [:map-of ms/PositiveInt :map]]
+  (cond
+    upgrade_failure no-columns-card
+    card_id         (get cards-by-id card_id no-columns-card)))
+
 (mu/defn find-sandbox-source-cards :- [:map-of ms/PositiveInt :map]
-  "Return `{table-id => sandbox-source-card}` for the `table-ids` that have a Card-backed sandbox for the current user.
-  Tables with no sandbox, or with attribute-only sandboxes (no `card_id`), are absent. Reads `perms/sandboxes-for-user`,
-  the per-request cache, so returns `{}` outside a request (background tasks, REPL) even when sandboxes are configured."
+  "Return `{table-id => sandbox-source-card}` for the `table-ids` that have a column-restricting sandbox for the current
+  user (see [[sandbox-source-card]]). Tables with no sandbox, or with attribute-only sandboxes, are absent. Reads
+  `perms/sandboxes-for-user`, the per-request cache, so returns `{}` outside a request (background tasks, REPL) even
+  when sandboxes are configured."
   [table-ids :- [:set ms/PositiveInt]]
-  (let [sandboxes (filter (comp table-ids :table_id) (perms/sandboxes-for-user))
-        card-ids  (into #{} (keep :card_id) sandboxes)]
-    (if (seq card-ids)
-      (let [cards-by-id (sandbox.db/cards-by-id card-ids)]
-        (into {}
-              (keep (fn [{:keys [table_id card_id]}]
-                      (when-let [card (get cards-by-id card_id)]
-                        [table_id card])))
-              sandboxes))
-      {})))
+  (let [sandboxes   (filter (comp table-ids :table_id) (perms/sandboxes-for-user))
+        card-ids    (into #{} (keep :card_id) sandboxes)
+        cards-by-id (if (seq card-ids) (sandbox.db/cards-by-id card-ids) {})]
+    (into {}
+          (keep (fn [{:keys [table_id] :as sandbox}]
+                  (when-let [card (sandbox-source-card sandbox cards-by-id)]
+                    [table_id card])))
+          sandboxes)))
 
 (defn- allowed-id-set [{result-metadata :result_metadata}]
   (into #{} (keep u/id) result-metadata))
@@ -85,8 +97,9 @@
    fields :- [:sequential Field]]
   (let [sandbox-query (:dataset_query card)]
     (cond
-      (nil? card)          fields
-      (nil? sandbox-query) fields
+      (nil? card)                       fields
+      (empty? (:result_metadata card)) ()
+      (nil? sandbox-query)              fields
       (lib/native-only-query? sandbox-query)
       (let [allowed (allowed-name-set card)]
         (filter #(contains? allowed (:name %)) fields))

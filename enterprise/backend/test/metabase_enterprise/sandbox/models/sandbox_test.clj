@@ -1020,6 +1020,8 @@
         (mt/with-temp [:model/Database {db-id :id}   {}
                        :model/Card     {card-id :id} {:dataset_query   query
                                                       :result_metadata (qp.preprocess/query->expected-cols query)}]
+          ;; the Tables are on `db-id`, and a Sandbox's Card must be on the Database of its Table
+          (t2/update! (t2/table-name :model/Card) :id card-id {:database_id db-id})
           (mt/with-model-cleanup [:model/Sandbox :model/PermissionsGroup :model/Table]
             (let [checked (atom #{})
                   run     (fn [n]
@@ -1051,3 +1053,31 @@
                                 (sandboxes/create-sandboxes! [{:group_id group-id
                                                                :table_id (mt/id :venues)
                                                                :card_id  card-id}]))))))))
+
+(deftest sandbox-card-on-another-database-is-refused-test
+  (testing "a Sandbox's Card must be on the Database of its Table"
+    (mt/with-premium-features #{:sandboxes}
+      (let [mp      (mt/metadata-provider)
+            query   (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+            refusal (fn [thunk]
+                      (try (thunk) nil
+                           (catch clojure.lang.ExceptionInfo e
+                             (select-keys (ex-data e) [:status-code :reason]))))]
+        (mt/with-temp [:model/Database         {other-db :id}   {}
+                       :model/PermissionsGroup {group-id :id}   {}
+                       :model/PermissionsGroup {group-2 :id}    {}
+                       :model/Card             {card-id :id}    {:dataset_query   query
+                                                                 :result_metadata (qp.preprocess/query->expected-cols query)}
+                       :model/Card             {other-id :id}   {}
+                       :model/Sandbox          {sandbox-id :id} {:group_id group-id :table_id (mt/id :venues) :card_id card-id}]
+          (t2/update! (t2/table-name :model/Card) :id other-id {:database_id other-db})
+          (testing "on create"
+            (is (= {:status-code 400 :reason :other-database}
+                   (refusal #(sandboxes/create-sandboxes! [{:group_id group-2 :table_id (mt/id :venues) :card_id other-id}]))))
+            (is (not (t2/exists? :model/Sandbox :group_id group-2))))
+          (testing "on update"
+            (is (= {:status-code 400 :reason :other-database}
+                   (refusal #(sandboxes/update-sandboxes! [{:id sandbox-id :card_id other-id}]))))
+            (is (= card-id (t2/select-one-fn :card_id :model/Sandbox :id sandbox-id))))
+          (testing "control: a Card on the Database of the Table is accepted"
+            (is (= :ok (create-and-delete-sandbox! {:group_id group-2 :table_id (mt/id :venues) :card_id card-id})))))))))

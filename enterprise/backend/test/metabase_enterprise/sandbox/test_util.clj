@@ -3,6 +3,7 @@
   (:require
    [malli.core :as mc]
    [mb.hawk.parallel]
+   [metabase-enterprise.sandbox.upgrade :as sandbox.upgrade]
    [metabase.lib.core :as lib]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
@@ -15,7 +16,8 @@
    [metabase.test.data.impl :as data.impl]
    [metabase.test.data.users :as test.users]
    [metabase.test.util :as tu]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (defn do-with-user-attributes! [test-user-name-or-user-id attributes-map thunk]
   (mb.hawk.parallel/assert-test-is-not-parallel "with-user-attributes!")
@@ -170,6 +172,21 @@
 (def price-1-venues
   "The number of Venues of price 1."
   22)
+
+(def price-2-venues
+  "The number of Venues of price 2."
+  59)
+
+(defn convert-sandboxes!
+  "Runs the upgrade's conversion of every Sandbox whose card is an ordinary question."
+  []
+  (request/with-current-user nil
+    (sandbox.upgrade/convert-card-sandboxes!)))
+
+(defn sandbox-of
+  "The Sandbox of `group` on the test Table `table-kw`."
+  [group table-kw]
+  (t2/select-one :model/Sandbox :group_id (u/the-id group) :table_id (data/id table-kw)))
 
 (defn count-of
   "The number of rows of the test Table `table-kw` that the current user gets."

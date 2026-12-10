@@ -32,17 +32,19 @@
                    :model/Sandbox          {sandbox-a :id} {:group_id group-1 :table_id (mt/id :venues)}
                    :model/Sandbox          {sandbox-b :id} {:group_id group-2 :table_id (mt/id :venues)}
                    :model/Sandbox          {sandbox-c :id} {:group_id group-3 :table_id (mt/id :venues)}
-                   :model/Card             _               {:collection_id collection-id :sandbox_id sandbox-a}
-                   :model/Card             _               {:collection_id collection-id :sandbox_id sandbox-a}
-                   :model/Card             _               {:collection_id collection-id :sandbox_id sandbox-a}
-                   :model/Card             _               {:collection_id collection-id :sandbox_id sandbox-b}
-                   :model/Card             _               {:collection_id collection-id :sandbox_id sandbox-c}]
+                   :model/Card             {owned-a-1 :id} {:collection_id collection-id :sandbox_id sandbox-a}
+                   :model/Card             {owned-a-2 :id} {:collection_id collection-id :sandbox_id sandbox-a}
+                   :model/Card             {owned-a-3 :id} {:collection_id collection-id :sandbox_id sandbox-a}
+                   :model/Card             {owned-b :id}   {:collection_id collection-id :sandbox_id sandbox-b}
+                   :model/Card             {owned-c :id}   {:collection_id collection-id :sandbox_id sandbox-c}]
       (let [sandbox-ids [sandbox-a sandbox-b sandbox-c]
+            card-ids    [owned-a-1 owned-a-2 owned-a-3 owned-b owned-c]
             reads       {:sandbox-question-ids               #(set (sandbox.db/sandbox-question-ids sandbox-ids))
                          :sandbox-ids-of-groups              #(set (sandbox.db/sandbox-ids-of-groups
                                                                     [group-1 group-2 group-3]))
                          :sandbox-ids-of-databases           #(set (sandbox.db/sandbox-ids-of-databases
-                                                                    [(mt/id) Integer/MAX_VALUE (dec Integer/MAX_VALUE)]))}]
+                                                                    [(mt/id) Integer/MAX_VALUE (dec Integer/MAX_VALUE)]))
+                         :default-worktree-card-database-ids #(sandbox.db/default-worktree-card-database-ids card-ids)}]
         (doseq [[read-name read-fn] reads]
           (testing read-name
             (let [whole (read-fn)]

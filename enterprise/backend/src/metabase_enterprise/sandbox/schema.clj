@@ -38,6 +38,29 @@
   "The `:attribute_remappings` column of a Sandbox, decoded."
   ::attribute-remappings)
 
+(def upgrade-failure-reasons
+  "Why the upgrade could not copy a sandbox's card: a reason of the copy, a column type that no longer matches the
+  Table, a card on another Database than the Table's, or an unexpected error."
+  [:missing-question :circular-reference :missing-snippet :circular-snippet :malformed-template
+   :snippet-changes-template :undefined-card-tag :invalid-segment-or-measure :column-types-mismatch :other-database
+   :unexpected-error])
+
+(mr/def ::upgrade-failure
+  "The `:upgrade_failure` column of a failed Sandbox, decoded."
+  [:map {:closed true}
+   [:reason             (into [:enum {:decode/normalize keyword}] upgrade-failure-reasons)]
+   [:message            :string]
+   [:source_question_id ::lib.schema.id/card]
+   [:card_id            {:optional true} ::lib.schema.id/card]
+   [:card_ids           {:optional true} [:sequential ::lib.schema.id/card]]
+   [:tag_name           {:optional true} :string]
+   [:snippet_id         {:optional true} ::lib.schema.id/snippet]])
+
+(def upgrade-failure-transform
+  "Toucan transform spec for the Sandbox `upgrade_failure` column."
+  {:in  mi/json-in
+   :out (comp #(some->> % (lib/normalize ::upgrade-failure)) mi/json-out-with-keywordization)})
+
 (mr/def ::sandbox
   "A Sandbox as selected from the app DB: every column of `:sandboxes`, plus `:table` some callers hydrate onto it."
   [:map {:closed true}
@@ -46,6 +69,7 @@
    [:table_id             {:optional true} [:maybe ::lib.schema.id/table]]
    [:card_id              {:optional true} [:maybe ::lib.schema.id/card]]
    [:attribute_remappings {:optional true} [:maybe ::sandbox.attribute-remappings]]
+   [:upgrade_failure      {:optional true} [:maybe ::upgrade-failure]]
    [:table                {:optional true} [:maybe :metabase.warehouse-schema.schema/table]]])
 
 (mr/def ::sandbox.update
@@ -55,7 +79,8 @@
    [:group_id             {:optional true} [:maybe ms/PositiveInt]]
    [:table_id             {:optional true} [:maybe ::lib.schema.id/table]]
    [:card_id              {:optional true} [:maybe ::lib.schema.id/card]]
-   [:attribute_remappings {:optional true} [:maybe ::sandbox.attribute-remappings]]])
+   [:attribute_remappings {:optional true} [:maybe ::sandbox.attribute-remappings]]
+   [:upgrade_failure      {:optional true} [:maybe ::upgrade-failure]]])
 
 (mr/def ::sandbox.create
   "What creating a Sandbox takes: the columns of an update without the `:id`, and its group and Table."
@@ -64,3 +89,22 @@
    [:map {:closed true}
     [:table_id ::lib.schema.id/table]
     [:group_id ms/PositiveInt]]])
+
+(mr/def ::upgrade-failure.response
+  "Why a Sandbox failed its upgrade, as the API serves it."
+  (let [base      [[:message         :string]
+                   [:source_question [:maybe [:map {:closed true}
+                                              [:id   ::lib.schema.id/card]
+                                              [:name :string]]]]]
+        shape     (fn [reason & ks]
+                    [reason (into [:map {:closed true} [:reason [:= reason]]] (concat base ks))])
+        tag-name  [:tag_name :string]
+        named     #{:missing-question :circular-reference :missing-snippet :circular-snippet :undefined-card-tag}]
+    (into [:multi {:dispatch (comp keyword :reason)}
+           (shape :missing-question [:card_id ::lib.schema.id/card])
+           (shape :circular-reference [:card_ids [:sequential ::lib.schema.id/card]])
+           (shape :missing-snippet tag-name [:snippet_id {:optional true} ::lib.schema.id/snippet])
+           (shape :circular-snippet tag-name [:snippet_id ::lib.schema.id/snippet])
+           (shape :undefined-card-tag tag-name)]
+          (map shape)
+          (remove named upgrade-failure-reasons))))
