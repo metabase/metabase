@@ -131,7 +131,8 @@ export function DashCardCardParameterMapper({
     <Flex
       direction="column"
       align="center"
-      w="100%"
+      flex="0 1 auto"
+      miw={0}
       pos="relative"
       my={!isMobile && dashcard.size_y < 2 ? "0" : "0.5rem"}
       py="xl"
