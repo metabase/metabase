@@ -375,6 +375,46 @@
          (is (str/includes? (run 5) "run it again with `stages`"))
          (is (not (str/includes? (run 50) "run it again with `stages`"))))))))
 
+(deftest stages-on-a-filtered-model-test
+  (testing "a filter that targets a model's last stage as `-1` still filters the model under the stages"
+    (mt/with-temp [:model/Card          {card-id :id}      {:type            :model
+                                                            :dataset_query   (venues-rows)
+                                                            :result_metadata (-> (qp/process-query (venues-rows))
+                                                                                 :data :results_metadata :columns)}
+                   :model/Dashboard     {dashboard-id :id} {:parameters [(dissoc price-filter :default)]}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id       dashboard-id
+                                                            :card_id            card-id
+                                                            :parameter_mappings [{:parameter_id "price"
+                                                                                  :card_id      card-id
+                                                                                  :target       [:dimension
+                                                                                                 [:field (mt/id :venues :price) nil]
+                                                                                                 {:stage-number -1}]}]}]
+      (let [{:keys [output structured-output]}
+            (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
+                       ;; Two stages, so that the last one has no price column a misplaced filter could still read
+                       {:dashcard_id dashcard-id
+                        :stages      [{"aggregation" [["count" {}]]
+                                       "breakout"    [["field" {} "CATEGORY_ID"]]}
+                                      {"aggregation" [["sum" {} ["field" {} "count"]]]}]})]
+        (is (= 22 (count-shown output)))
+        (is (=? {:returned 1, :truncated? false} structured-output))))))
+
+(deftest stages-on-a-pivot-card-test
+  (testing "stages on a pivot card read its plain query's rows, without the pivot runner's subtotal rows"
+    (mt/with-temp [:model/Card          {card-id :id}      {:display       :pivot
+                                                            :dataset_query (let [mp (mt/metadata-provider)]
+                                                                             (-> (venues-count)
+                                                                                 (lib/breakout
+                                                                                  (lib.metadata/field
+                                                                                   mp (mt/id :venues :price)))))}
+                   :model/Dashboard     {dashboard-id :id} {}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
+      (mt/with-dynamic-fn-redefs [qp.pivot/run-pivot-query (fn [& _] (throw (ex-info "pivot runner" {})))]
+        ;; one row per price, of which there are 4
+        (is (= 4 (count-shown (:output (run-card! [{:type "dashboard", :id dashboard-id}]
+                                                  {:dashcard_id dashcard-id
+                                                   :stages      [{"aggregation" [["count" {}]]}]})))))))))
+
 (deftest leaves-user-state-alone-test
   (testing "Metabot's run stores no last-used filter values and adds no recent view of the card"
     (do-with-venues-dashboard
@@ -462,8 +502,10 @@
                      :model/Dashboard     {dashboard-id :id} {:collection_id open-id}
                      :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
         (perms/grant-collection-read-permissions! (perms-group/all-users) open-id)
-        (is (=? {:error {:code ::dashboard-card/dashcard-not-found}}
-                (run-card! [{:type "dashboard", :id dashboard-id}] {:dashcard_id dashcard-id})))))))
+        (doseq [args [{} {:stages [{"aggregation" [["count" {}]]}]}]]
+          (testing (pr-str args)
+            (is (=? {:error {:code ::dashboard-card/dashcard-not-found}}
+                    (run-card! [{:type "dashboard", :id dashboard-id}] (assoc args :dashcard_id dashcard-id))))))))))
 
 (deftest unreadable-nested-question-refused-test
   (testing "a question reading one the user can't read is refused for permission, whatever that question holds"
@@ -491,8 +533,10 @@
      (fn [{:keys [dashboard-id dashcard-id]}]
        (mt/with-no-data-perms-for-all-users!
          (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :blocked)
-         (is (=? {:error {:code ::dashboard-card/no-permission}}
-                 (run-card! [{:type "dashboard", :id dashboard-id}] {:dashcard_id dashcard-id}))))))))
+         (doseq [args [{} {:stages [{"aggregation" [["count" {}]]}]}]]
+           (testing (pr-str args)
+             (is (=? {:error {:code ::dashboard-card/no-permission}}
+                     (run-card! [{:type "dashboard", :id dashboard-id}] (assoc args :dashcard_id dashcard-id)))))))))))
 
 (deftest metabot-sql-card-refused-test
   (testing "a question holding SQL that Metabot saved doesn't run with filter values"
