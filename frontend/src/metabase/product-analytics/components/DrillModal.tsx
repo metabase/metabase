@@ -1,10 +1,12 @@
 import { useMemo } from "react";
+import { t } from "ttag";
 import { noop } from "underscore";
 
 import { skipToken, useGetAdhocQueryQuery } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { useNumberFormatter } from "metabase/common/hooks/use-number-formatter";
 import { getRowCountMessage } from "metabase/common/utils/get-row-count-message";
+import { PeopleTablePrompt } from "metabase/product-analytics-core";
 import {
   Alert,
   Box,
@@ -20,12 +22,14 @@ import * as Lib from "metabase-lib";
 import type {
   CardDisplayType,
   RawSeries,
+  Table,
   VisualizationSettings,
 } from "metabase-types/api";
 
 import { canWriteNativeQuery } from "../native-question";
 import type { DrillBuild } from "../use-analysis";
 
+import S from "./DrillModal.module.css";
 import { OpenNativeQuestionButton } from "./OpenNativeQuestionButton";
 
 const DISPLAY: CardDisplayType = "table";
@@ -33,12 +37,18 @@ const VIZ_SETTINGS: VisualizationSettings = {};
 
 type DrillModalProps = {
   title: string;
+  table: Table;
   drill: DrillBuild;
   onClose: () => void;
 };
 
 /** A table of the actors in a clicked cell of an analysis's chart. */
-export const DrillModal = ({ title, drill, onClose }: DrillModalProps) => {
+export const DrillModal = ({
+  title,
+  table,
+  drill,
+  onClose,
+}: DrillModalProps) => {
   const { query } = drill;
   const datasetQuery = useMemo(
     () => (query !== undefined ? Lib.toJsQuery(query) : undefined),
@@ -100,8 +110,16 @@ export const DrillModal = ({ title, drill, onClose }: DrillModalProps) => {
           />
         )}
       </Box>
-      <Group justify="space-between" mt="lg">
-        <Text c="text-secondary">{rowCountMessage}</Text>
+      <Group className={S.footer} justify="space-between" mt="lg">
+        <PeopleTablePrompt
+          table={table}
+          className={S.prompt}
+          setUpMessage={t`Link a people table to see their properties here.`}
+          askAdminMessage={t`Ask an admin to link a people table to see people's properties here.`}
+        />
+        <Text c="text-secondary" className={S.rowCount}>
+          {rowCountMessage}
+        </Text>
         {query !== undefined && canWriteNativeQuery(query) && (
           <OpenNativeQuestionButton
             query={query}

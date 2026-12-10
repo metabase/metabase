@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { t } from "ttag";
 
 import { useUpdateTableMutation } from "metabase/api";
@@ -7,6 +8,7 @@ import {
   EVENT_TABLE_ENTITY_TYPE,
   type EditableRoleKey,
   OPTIONAL_ROLE_KEYS,
+  PeopleTablePrompt,
   REQUIRED_ROLE_KEYS,
   getAnalysisKinds,
   getColumnRoleLabel,
@@ -145,15 +147,25 @@ function ColumnRoleSection({
     <TableSectionGroup title={title}>
       <div className={S.container}>
         {roleKeys.map((roleKey) => (
-          <ColumnRoleInput
-            key={roleKey}
-            table={table}
-            roleKey={roleKey}
-            label={getColumnRoleLabel(roleKey)}
-            isRequired={isRequired}
-            disabled={disabled}
-            onChange={onChange}
-          />
+          <Fragment key={roleKey}>
+            <ColumnRoleInput
+              table={table}
+              roleKey={roleKey}
+              label={getColumnRoleLabel(roleKey)}
+              isRequired={isRequired}
+              disabled={disabled}
+              onChange={onChange}
+            />
+            {roleKey === "columns.person" && (
+              <PeopleTablePrompt
+                table={table}
+                size="sm"
+                className={S.underInput}
+                setUpMessage={t`Link a people table to filter or break out by their properties.`}
+                askAdminMessage={t`Ask an admin to link a people table to filter or break out by their properties.`}
+              />
+            )}
+          </Fragment>
         ))}
       </div>
     </TableSectionGroup>

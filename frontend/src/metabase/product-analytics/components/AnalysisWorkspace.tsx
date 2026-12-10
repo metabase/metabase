@@ -17,6 +17,7 @@ import type {
   Card,
   ProductAnalysis,
   ProductAnalyticsKind,
+  SegmentId,
   TableId,
   VisualizationSettings,
 } from "metabase-types/api";
@@ -27,12 +28,14 @@ import {
 } from "../analyses/config";
 import type { AnalysisSettingsByKind } from "../analyses/types";
 import { buildAnalysisCard, getSavedSettings } from "../analysis-card";
+import { addSegmentFilter } from "../base-query";
 import { getDrillMode } from "../drills/drill-mode";
 import {
   getAnalysisRoleColumnSettings,
   getRoleColumnChanges,
   getTableRoleColumnSettings,
 } from "../role-column-changes";
+import { SegmentDragProvider } from "../segment-drag";
 import {
   JUST_CREATED_STATE,
   JUST_CREATED_WITH_DISPLAY_STATE,
@@ -56,6 +59,7 @@ import { DrillModal } from "./DrillModal";
 import { FilterPills } from "./FilterPills";
 import { SetupPanel } from "./SetupPanel";
 import { TableNotSetUp } from "./TableNotSetUp";
+import { SegmentsPanel } from "./segments/SegmentsPanel";
 
 const STAGE_INDEX = -1;
 
@@ -76,11 +80,12 @@ type AnalysisWorkspaceProps = {
 };
 
 /**
- * An analysis: the title and toolbar across the top, and below them the setup
- * panel, the result and the display panel side by side. Without a table, the
- * toolbar's table picker opens and nothing shows below. Picking a table runs
- * the analysis, and each change to a setting the query reads reruns it. A
- * saved analysis runs its card until one of those settings changes.
+ * An analysis: the title and toolbar across the top, and below them the
+ * segments panel, the setup panel, the result and the display panel side by
+ * side. Without a table, the toolbar's table picker opens and nothing shows
+ * below. Picking a table runs the analysis, and each change to a setting the
+ * query reads reruns it. A saved analysis runs its card until one of those
+ * settings changes.
  */
 export const AnalysisWorkspace = ({
   kind,
@@ -104,6 +109,8 @@ export const AnalysisWorkspace = ({
     useDisclosure(saved === undefined || isJustCreated(location.state));
   const [isDisplayOpen, { close: closeDisplay, toggle: toggleDisplay }] =
     useDisclosure(isJustCreatedWithDisplay(location.state));
+  const [isSegmentsOpen, { close: closeSegments, toggle: toggleSegments }] =
+    useDisclosure(false);
   const metadataProvider = useMetadataProvider(eventTable?.db_id ?? null);
   const savedProductAnalysis = saved?.productAnalysis;
   const savedSettings = useMemo(
@@ -272,9 +279,17 @@ export const AnalysisWorkspace = ({
   const handleBaseQueryChange = (newBaseQuery: Lib.Query) =>
     onChangeSettings({ base_query: Lib.toJsQuery(newBaseQuery) });
 
-  const handleFirstFilterAdd = (newBaseQuery: Lib.Query) => {
+  const handleFilterAdd = (newBaseQuery: Lib.Query) => {
     handleBaseQueryChange(newBaseQuery);
     expandFilters();
+  };
+
+  const handleFilterBySegment = (segmentId: SegmentId) => {
+    const newBaseQuery =
+      baseQuery !== undefined ? addSegmentFilter(baseQuery, segmentId) : null;
+    if (newBaseQuery !== null) {
+      handleFilterAdd(newBaseQuery);
+    }
   };
 
   const handleDisplaySettingsChange = useCallback(
@@ -293,129 +308,151 @@ export const AnalysisWorkspace = ({
   );
 
   return (
-    <Stack flex={1} h="100%" gap={0} bg="background_page-secondary">
-      {saved?.card.archived && <ArchivedAnalysisBanner card={saved.card} />}
-      <Stack
-        className={S.header}
-        gap="md"
-        pl="xxl"
-        pr="lg"
-        pt="lg"
-        pb="md"
-        bg="background_page-primary"
-      >
-        <AnalysisTitle
-          kind={kind}
-          tableName={table?.display_name}
-          savedName={saved?.card.name}
-          moderationReviews={saved?.card.moderation_reviews}
-          onRename={canRename ? handleRename : undefined}
-        />
-        <AnalysisToolbar
-          table={table}
-          isTableLoading={isLoading}
-          isTablePickerInitiallyOpened={tableId === undefined}
-          settings={settings}
-          options={config.options}
-          display={display}
-          vizSettings={vizSettings}
-          query={query}
-          baseQuery={baseQuery}
-          areFiltersExpanded={areFiltersExpanded}
-          isSetupOpen={isSetupOpen}
-          canSave={canSave}
-          isSaveDisabled={isSaveDisabled}
-          actionsMenu={
-            <AnalysisActionsMenu
-              savedCard={saved?.card}
-              rawSeries={rawSeries}
-              dataset={dataset}
-              baseQuery={baseQuery}
-              onReverted={handleReverted}
-            />
-          }
-          roleColumnChanges={roleColumnChanges}
-          onTableChange={onTableChange}
-          onChangeSettings={onChangeSettings}
-          onToggleFilters={toggleFilters}
-          onAddFirstFilter={handleFirstFilterAdd}
-          onToggleSetup={toggleSetup}
-          onSave={handleSave}
-          onUpdateRoleColumns={handleUpdateRoleColumns}
-        />
-        {areFiltersExpanded && baseQuery !== undefined && filterCount > 0 && (
-          <FilterPills query={baseQuery} onChange={handleBaseQueryChange} />
-        )}
-      </Stack>
-      {tableId !== undefined && (
-        <Group
-          flex={1}
-          mih={0}
-          py="lg"
+    <SegmentDragProvider>
+      <Stack flex={1} h="100%" gap={0} bg="background_page-secondary">
+        {saved?.card.archived && <ArchivedAnalysisBanner card={saved.card} />}
+        <Stack
+          className={S.header}
+          gap="md"
           pl="xxl"
           pr="lg"
-          gap="lg"
-          align="stretch"
-          wrap="nowrap"
+          pt="lg"
+          pb="md"
+          bg="background_page-primary"
         >
-          {isSetupOpen && settingWidgets !== undefined && (
-            <SetupPanel widgets={settingWidgets} onClose={closeSetup} />
+          <AnalysisTitle
+            kind={kind}
+            tableName={table?.display_name}
+            savedName={saved?.card.name}
+            moderationReviews={saved?.card.moderation_reviews}
+            onRename={canRename ? handleRename : undefined}
+          />
+          <AnalysisToolbar
+            table={table}
+            isTableLoading={isLoading}
+            isTablePickerInitiallyOpened={tableId === undefined}
+            settings={settings}
+            options={config.options}
+            display={display}
+            vizSettings={vizSettings}
+            query={query}
+            baseQuery={baseQuery}
+            areFiltersExpanded={areFiltersExpanded}
+            isSegmentsOpen={isSegmentsOpen}
+            isSetupOpen={isSetupOpen}
+            canSave={canSave}
+            isSaveDisabled={isSaveDisabled}
+            actionsMenu={
+              <AnalysisActionsMenu
+                savedCard={saved?.card}
+                rawSeries={rawSeries}
+                dataset={dataset}
+                baseQuery={baseQuery}
+                onReverted={handleReverted}
+              />
+            }
+            roleColumnChanges={roleColumnChanges}
+            onTableChange={onTableChange}
+            onChangeSettings={onChangeSettings}
+            onToggleFilters={toggleFilters}
+            onAddFilter={handleFilterAdd}
+            onToggleSegments={toggleSegments}
+            onToggleSetup={toggleSetup}
+            onSave={handleSave}
+            onUpdateRoleColumns={handleUpdateRoleColumns}
+          />
+          {areFiltersExpanded && baseQuery !== undefined && filterCount > 0 && (
+            <FilterPills query={baseQuery} onChange={handleBaseQueryChange} />
           )}
-          <Paper withBorder radius="md" p="lg" flex={1} miw={0} display="flex">
-            <LoadingAndErrorWrapper
-              className={S.result}
-              loading={isLoading}
-              error={error}
+        </Stack>
+        {tableId !== undefined && (
+          <Group
+            flex={1}
+            mih={0}
+            py="lg"
+            pl="xxl"
+            pr="lg"
+            gap="lg"
+            align="stretch"
+            wrap="nowrap"
+          >
+            {isSegmentsOpen && eventTable !== undefined && (
+              <SegmentsPanel
+                table={eventTable}
+                metadataProvider={metadataProvider}
+                onFilterBySegment={handleFilterBySegment}
+                onClose={closeSegments}
+              />
+            )}
+            {isSetupOpen && settingWidgets !== undefined && (
+              <SetupPanel widgets={settingWidgets} onClose={closeSetup} />
+            )}
+            <Paper
+              withBorder
+              radius="md"
+              p="lg"
+              flex={1}
+              miw={0}
+              display="flex"
             >
-              {table !== undefined &&
-                (isTableSetUp ? (
-                  <AnalysisResult
-                    title={title}
-                    display={display}
-                    rawSeries={shownRawSeries}
-                    isRunning={isRunning}
-                    error={analysisError}
-                    mode={mode}
-                    isDisplayOpen={isDisplayOpen}
-                    onToggleDisplay={toggleDisplay}
-                  />
-                ) : (
-                  <TableNotSetUp table={table} />
-                ))}
-            </LoadingAndErrorWrapper>
-          </Paper>
-          {isDisplayOpen && isTableSetUp && (
-            <DisplayPanel
-              chart={displayChart}
-              onChangeSettings={handleDisplaySettingsChange}
-              onChangeColor={handleDisplayColorChange}
-              onClose={closeDisplay}
+              <LoadingAndErrorWrapper
+                className={S.result}
+                loading={isLoading}
+                error={error}
+              >
+                {table !== undefined &&
+                  (isTableSetUp ? (
+                    <AnalysisResult
+                      title={title}
+                      display={display}
+                      rawSeries={shownRawSeries}
+                      isRunning={isRunning}
+                      error={analysisError}
+                      mode={mode}
+                      isDisplayOpen={isDisplayOpen}
+                      onToggleDisplay={toggleDisplay}
+                    />
+                  ) : (
+                    <TableNotSetUp table={table} />
+                  ))}
+              </LoadingAndErrorWrapper>
+            </Paper>
+            {isDisplayOpen && isTableSetUp && (
+              <DisplayPanel
+                chart={displayChart}
+                onChangeSettings={handleDisplaySettingsChange}
+                onChangeColor={handleDisplayColorChange}
+                onClose={closeDisplay}
+              />
+            )}
+          </Group>
+        )}
+        {settings?.drill != null &&
+          drill !== undefined &&
+          eventTable !== undefined && (
+            <DrillModal
+              title={config.describeDrill(settings, settings.drill)}
+              table={eventTable}
+              drill={drill}
+              onClose={() => onChangeSettings({ drill: null })}
             />
           )}
-        </Group>
-      )}
-      {settings?.drill != null && drill !== undefined && (
-        <DrillModal
-          title={config.describeDrill(settings, settings.drill)}
-          drill={drill}
-          onClose={() => onChangeSettings({ drill: null })}
+        {saveModal !== undefined && (
+          <SaveQuestionModal
+            opened
+            question={saveModal.question}
+            originalQuestion={saveModal.originalQuestion}
+            onCreate={handleCreate}
+            onSave={handleReplace}
+            onClose={handleCloseSaveModal}
+            closeOnSuccess
+          />
+        )}
+        <LeaveRouteConfirmModal
+          isEnabled={!saved?.card.archived && hasUnsavedChanges}
+          isLocationAllowed={isLocationAllowed}
         />
-      )}
-      {saveModal !== undefined && (
-        <SaveQuestionModal
-          opened
-          question={saveModal.question}
-          originalQuestion={saveModal.originalQuestion}
-          onCreate={handleCreate}
-          onSave={handleReplace}
-          onClose={handleCloseSaveModal}
-          closeOnSuccess
-        />
-      )}
-      <LeaveRouteConfirmModal
-        isEnabled={!saved?.card.archived && hasUnsavedChanges}
-        isLocationAllowed={isLocationAllowed}
-      />
-    </Stack>
+      </Stack>
+    </SegmentDragProvider>
   );
 };
