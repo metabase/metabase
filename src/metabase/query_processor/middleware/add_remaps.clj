@@ -654,6 +654,17 @@
             metadata           (add-remapped-to-and-from-metadata metadata external-remaps internal-cols-info)]
         (remap-results-xform internal-cols-info (rff metadata))))))
 
+(defn- cols-without-remap-dictionaries
+  [cols]
+  (mapv #(dissoc % :lib/internal-remap :lib/external-remap) cols))
+
+(defn strip-remap-dictionaries
+  "Post-processing middleware. Removes `:lib/internal-remap` and `:lib/external-remap` from the result cols. The
+  internal remap is the Field's whole FieldValues dictionary, including labels for rows the user can't see."
+  [_query rff]
+  (fn strip-remap-dictionaries-rff* [metadata]
+    (rff (update metadata :cols cols-without-remap-dictionaries))))
+
 (defn disable-remaps
   "Sets the value of the disable-remaps? option in this query."
   [query]
