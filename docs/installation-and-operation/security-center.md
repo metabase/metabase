@@ -17,13 +17,27 @@ Security center also runs [health checks](#check-your-metabases-security-setting
 
 Security center is available for (and relevant to) self-hosted Metabases on Pro/Enterprise plans. Metabase Cloud instances are automatically patched as soon as issues are discovered and resolved. Air-gapped Metabases will not get the security center (regardless of the plan) because security center needs to check Metabase's security registry for updates, which would violate air-gapping.
 
+## Who can see the security center
+
+Admins and people in groups with [Monitoring access](../permissions/application.md#monitoring-access) can open the security center. People with Monitoring access can view security advisories and health checks, but only admins can:
+
+- Click **Check now** to check for new advisories
+- Dismiss advisories
+- Change **Notification settings**
+- Click **Refresh** to run the health checks again
+- Use the **Open settings** and **Open permissions** buttons that fix a failing health check
+
+For a failing health check, people with Monitoring access see the fix under **How an admin can fix this**, so they can pass it on to an admin.
+
+If Metabase is embedded in an iframe, only admins can open the security center.
+
 ## Check your Metabase's security settings
 
 _Admin > Security > Health checks_
 
-Health checks look at how your Metabase is configured, and tell you which settings don't follow our [security best practices](./security-best-practices-self-hosting.md). Only admins can see health checks.
+Health checks look at how your Metabase is configured, and tell you which settings don't follow our [security best practices](./security-best-practices-self-hosting.md). Admins and people in groups with [Monitoring access](#who-can-see-the-security-center) can see health checks.
 
-Metabase runs the health checks each time you open the page. To run them again after you fix something, click **Refresh**.
+Metabase runs the health checks each time you open the page. To run them again after you fix something, an admin can click **Refresh**.
 
 A red dot next to **Security** in the Admin menu means that at least one health check is failing, or that a security advisory affects your Metabase. Health checks don't send email or Slack notifications.
 
