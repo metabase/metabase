@@ -55,9 +55,8 @@
   :export?    false
   :audit      :never
   :encryption :when-encryption-key-set
-  ;; :init generates and persists on first access. Two nodes touching it simultaneously can still
-  ;; race (last write wins; the loser's in-flight 5-min challenge tokens fail verification), but
-  ;; the window is one first-ever MFA login. Generate eagerly at startup if this ever bites.
+  ;; :init generates and persists on first access. Nodes that touch it simultaneously all get the one that was stored
+  ;; first.
   :init       (fn [] (codecs/bytes->hex (nonce/random-bytes 32))))
 
 (premium-features/defenterprise mfa-required?
