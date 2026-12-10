@@ -4344,6 +4344,7 @@
           metabase-enterprise.data-testing.segment-api
           metabase-enterprise.data-testing.suite-api}
    :uses #{actions
+           analytics
            api
            app-db
            audit-app
