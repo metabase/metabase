@@ -98,6 +98,7 @@ export function SearchApp() {
             <Box>
               <SearchResultSection
                 totalResults={data?.total ?? 0}
+                isTotalCapped={data?.model_counts_capped ?? false}
                 results={list}
                 searchEngine={data?.engine}
                 searchRequestId={requestId}
