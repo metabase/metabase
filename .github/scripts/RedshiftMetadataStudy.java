@@ -74,6 +74,13 @@ class RedshiftMetadataStudy {
                 }
                 compare(c,left,"owner",8,3);
                 compare(c,right,"owner",2,1);
+                for(int i=0;i<4;i++) {
+                    String id=tag+"_columns_"+i;
+                    long start=System.nanoTime();
+                    var columns=rows(c,"/* "+id+" */ select c.column_name,c.data_type,c.ordinal_position-1,c.table_schema,c.table_name,c.remarks from svv_columns c where c.table_schema !~ '^information_schema|catalog_history|pg_' and c.table_schema in (?) and c.table_name in (?) order by c.table_schema,c.table_name,c.ordinal_position",left,"sample");
+                    samples.add(new Sample(id,(System.nanoTime()-start)/1000));
+                    if(columns.size()!=3) throw new AssertionError("column-only control");
+                }
                 run(c,"alter table "+left+".sample add column added date");
                 compare(c,left,"ddl",2,4);
                 run(c,"create user "+reader+" password disable");
