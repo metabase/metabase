@@ -1581,6 +1581,7 @@
            metabase.mcp.core
            metabase.mcp.http-handler
            metabase.mcp.init
+           metabase.mcp.query-guards
            metabase.mcp.usage
            metabase.mcp.v2.api
            metabase.mcp.v2.registry}
@@ -1607,7 +1608,6 @@
            mcp.oauth-server
            measures.schema
            metabot
-           metabot.agent-api
            metabot.llm
            metabot.toolkit
            metrics
@@ -1662,7 +1662,6 @@
            events
            lib.schema
            mcp
-           metabot.agent-api
            models
            premium-features
            request
@@ -1835,40 +1834,8 @@
   {:team    "Metabot"
    :module-exports #{metabot.agent-api.usage}
    :ns-prefix "metabase.agent-api"
-   :api     #{metabase.agent-api.api
-              metabase.agent-api.init
-              metabase.agent-api.models.agent-api-call-log
-              metabase.agent-api.query-guards
-              metabase.agent-api.settings}
-   :uses    #{ai-tracing
-              analytics.interface
-              api
-              app-db
-              channel
-              collections
-              dashboards
-              events
-              lib
-              lib.be
-              lib.schema
-              metabot
-              metabot.llm
-              queries
-              query-permissions
-              query-processor
-              request
-              server
-              settings
-              sso.auth-identity
-              util}
-   :model-imports #{:model/Card
-                    :model/Collection
-                    :model/Dashboard
-                    :model/DashboardCard
-                    :model/DashboardTab
-                    :model/Database
-                    :model/Table
-                    :model/User}}
+   :api     #{metabase.agent-api.init metabase.agent-api.models.agent-api-call-log}
+   :uses    #{app-db lib.schema util}}
 
   metabot.agent-api.usage
   {:team "Metabot"

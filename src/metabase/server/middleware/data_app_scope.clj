@@ -20,8 +20,8 @@
   [[metabase.api-scope.data-app]].
 
   Narrowed requests also carry `:data-app-scoped?`, so downstream auth middleware that
-  rewrites `:token-scopes` — the agent API's, on a JWT `scope` claim — can tell a confinement
-  decision made here from an absent one and refuse to widen it back out."
+  rewrites `:token-scopes` can tell a confinement decision made here from an absent one and
+  refuse to widen it back out."
   (:require
    [metabase.api-scope.data-app :as api-scope]
    [metabase.data-apps.core :as data-apps]))

@@ -7,7 +7,7 @@
 (set! *warn-on-reflection* true)
 
 (defsetting ai-eval-capture
-  (str "Enable eval-time AI agent trace capture. When true, agent / MCP / agent-api runs capture a "
+  (str "Enable eval-time AI agent trace capture. When true, agent and MCP runs capture a "
        "full trace (prompts, completions, tool I/O, custom spans) and write it as structured JSONL to "
        "a per-session file via the dedicated `metabase.ai-tracing.log` logger. Separate from "
        "MB_TRACING_ENABLED. Off by default; intended for dedicated eval instances, NOT production "

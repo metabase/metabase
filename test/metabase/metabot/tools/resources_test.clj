@@ -48,16 +48,11 @@
   {:tool-names #{"read_resource" "search"}})
 
 (defn- read-uris
-  "Read some URIs the way `POST /v1/read-resource` does: through `with-batched-entries`, with one
-  item per URI.
+  "Read some URIs through `with-batched-entries`, with one item per URI.
 
-  That consumer rather than the agent loop because the tests below are about what each URI produced,
+  Not through `tools/call` because the tests below are about what each URI produced,
   and most of them read a single URI — which through `tools/call` is `all-items-failed` the moment
-  it misses, with no per-item list to assert on. The agent loop's path has its own test.
-
-  The item shape is the endpoint's, repeated here rather than shared: the endpoint builds its own
-  published response and should not export it for a test to lean on, and five lines of mirror is
-  cheaper than making every assertion below reach into an entry."
+  it misses, with no per-item list to assert on. The agent loop's path has its own test."
   [{:keys [uris]}]
   (tools/with-batched-entries read-resource/read-resource-tool {:uris (vec uris)} read-ctx nil
     (fn [entries]

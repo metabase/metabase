@@ -1,4 +1,4 @@
-(ns metabase.agent-api.query-guards-test
+(ns metabase.mcp.query-guards-test
   "Tests for the MBQL-path guards (GHY-4136). The native-detection and shape-validation guards are
    the security boundary that keeps opaque base64 payloads (query handles, continuation tokens) from
    smuggling native SQL past the MBQL-only scopes, so they are exercised exhaustively here.
@@ -7,7 +7,7 @@
    only a stage-0 numeric source-table is checked) are covered by the pure tests."
   (:require
    [clojure.test :refer [are deftest is testing]]
-   [metabase.agent-api.query-guards :as query-guards]
+   [metabase.mcp.query-guards :as query-guards]
    [metabase.test :as mt]
    [metabase.util.json :as json]))
 

@@ -1,12 +1,9 @@
 import type { ReactNode } from "react";
-import { jt, t } from "ttag";
+import { t } from "ttag";
 
-import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Link } from "metabase/common/components/Link";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { SetByEnvVar } from "metabase/common/components/SetByEnvVar";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
-import { useDocsUrl } from "metabase/common/hooks";
 import { useListMetabotsQuery } from "metabase/metabot";
 import { FIXED_METABOT_ENTITY_IDS } from "metabase/metabot/constants";
 import {
@@ -14,11 +11,7 @@ import {
   PLUGIN_EMBEDDING_SDK,
 } from "metabase/plugins";
 import { queryToSearch, useSearchParams } from "metabase/router";
-import {
-  useAdminSetting,
-  useSetting,
-  useSettingSwitch,
-} from "metabase/settings";
+import { useAdminSetting, useSetting } from "metabase/settings";
 import {
   SettingsPageWrapper,
   SettingsSection,
@@ -39,7 +32,6 @@ const SETUP_SECTION_ID = "setup";
 const MODELS_SECTION_ID = "models";
 const METABOT_SECTION_ID = "metabot";
 const MCP_SECTION_ID = "mcp";
-const AGENT_API_SECTION_ID = "agent-api";
 const AI_FEATURES_ENABLED_SECTION_ID = "ai-features-enabled";
 const METABOT_SETTINGS_PATH = "/admin/metabot";
 const METABOT_ID_QUERY_PARAM = "metabot_id";
@@ -111,40 +103,12 @@ export function McpSettingsPage() {
   return (
     <SettingsPageWrapper
       title={t`MCP`}
-      description={t`Manage MCP server and Agent API access.`}
+      description={t`Manage MCP server access.`}
     >
       <DisabledSection disabled={!areAiFeaturesEnabled}>
         <McpAppsSettings id={MCP_SECTION_ID} />
-
-        <AgentApiSettingsSection disabled={!areAiFeaturesEnabled} />
       </DisabledSection>
     </SettingsPageWrapper>
-  );
-}
-
-function AgentApiSettingsSection({ disabled }: { disabled: boolean }) {
-  const { checked, envName, isBusy, onChange } = useSettingSwitch(
-    "deprecated-agent-api-enabled?",
-  );
-  const { url: agentApiDocsUrl } = useDocsUrl("ai/agent-api");
-  const isSetByEnv = envName != null;
-
-  return (
-    <ToggleSettingsSection
-      checked={checked}
-      description={jt`The Agent API is deprecated and will be removed in Metabase 67. Use the MCP server for your agents instead. Until then the Agent API is opt-in: turn it on to keep using it. ${(
-        <ExternalLink key="docs" href={agentApiDocsUrl}>
-          {t`Learn more`}
-        </ExternalLink>
-      )}`}
-      busy={isBusy}
-      disabled={disabled || isSetByEnv}
-      id={AGENT_API_SECTION_ID}
-      onChange={onChange}
-      title={t`Agent API (deprecated)`}
-    >
-      {isSetByEnv && <SetByEnvVar varName={envName} />}
-    </ToggleSettingsSection>
   );
 }
 

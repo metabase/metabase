@@ -47,7 +47,7 @@
       - queries that include tables that are not audit views"
   :feature :audit-app
   [{database-id :database :as query}]
-  ;; Each refusal has a QP error type, so that agents (Metabot, MCP, the Agent API) tell the caller why the query
+  ;; Each refusal has a QP error type, so that agents (Metabot, MCP) tell the caller why the query
   ;; failed. They show the message of the invalid-query refusals. For the permissions refusal, some agents (Metabot
   ;; `run_query`, Slackbot) show their own permission message.
   ;; The query goes under `:query`, because its own `:type` key would take the place of the error type.

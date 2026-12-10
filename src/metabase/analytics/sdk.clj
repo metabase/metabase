@@ -239,8 +239,7 @@
    ;; preview_embed is guest-embed; the "-preview" suffix is appended separately
    ;; when X-Metabase-Embedded-Preview: true (see embedding-mw below).
    ["/api/preview_embed/" "guest-embed"]
-   ["/api/metabot/"       "metabot"]
-   ["/api/agent/"         "agent-api"]])
+   ["/api/metabot/"       "metabot"]])
 
 (defn embedding-route
   "Returns the route surface string for a URI, or nil if no route matches."

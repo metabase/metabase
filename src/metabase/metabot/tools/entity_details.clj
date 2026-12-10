@@ -142,8 +142,8 @@
     (let [root-name (:name (collection/root-collection-with-ui-details nil))]
       {:id nil, :name root-name, :path root-name})
     (when-let [collection (metabot.db/collection-with-ancestors collection-id)]
-      ;; As the Agent API's `collection-path` does, a personal subtree starts at the personal collection rather than the
-      ;; root, and a personal collection shows the name the current user sees it by.
+      ;; A personal subtree starts at the personal collection rather than the root, and a personal collection shows
+      ;; the name the current user sees it by.
       (let [ancestors (cond->> (:effective_ancestors collection)
                         (collection/is-personal-collection-or-descendant-of-one? collection)
                         (remove #(= "root" (:id %))))

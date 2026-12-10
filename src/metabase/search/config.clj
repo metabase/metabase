@@ -194,7 +194,7 @@
     ;; That is more than the tie-breakers add together, but small enough that a clearly better match wins.
     ;;
     ;; Every search model is listed, because [[models-search-order]] supplies a fallback boost for any left out.
-    ;; Collections and actions are here because the Agent API and MCP search use this context and return them.
+    ;; Collections and actions are here because MCP search uses this context and returns them.
     :model                10
     :model/metric         3.6   ; = 36
     :model/measure        3.6   ; = 36
@@ -448,7 +448,7 @@
   "Search `context` values for non-frontend callers.
   Excluded from the frontend `SearchContext` type so the frontend cannot use them."
   [:api       ; programmatic / third-party API access
-   :metabot]) ; Metabot / agent API searches; accepted over HTTP too, for debugging and reproduction
+   :metabot]) ; Metabot searches; accepted over HTTP too, for debugging and reproduction
 
 (def ^:private contexts
   "All valid search request `context` values: [[ui-contexts]] plus [[non-ui-contexts]]."
