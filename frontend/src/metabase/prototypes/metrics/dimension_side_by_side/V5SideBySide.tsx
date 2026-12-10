@@ -74,6 +74,10 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
   const taken = new Set(
     dimensions.flatMap(({ members }) => Object.values(members)),
   );
+  // Nothing left out: hide the section, except as a drop target while dragging.
+  const showBottom =
+    dragging?.from != null ||
+    terms.some((term) => term.dimensions.some(({ id }) => !taken.has(id)));
   const componentsWidth = `max(100%, calc(${terms.length} * (${COMPONENT_MIN_WIDTH} + ${COLUMN_GAP}) - ${COLUMN_GAP}))`;
   const componentsStyle = {
     gridTemplateColumns: `repeat(${terms.length}, minmax(0, 1fr))`,
@@ -360,68 +364,70 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
           </Box>
         </Box>
 
-        <Box className={S.bottom}>
-          <Box className={S.row}>
-            <Text
-              className={`${S.left} ${S.freeLabel}`}
-              size="sm"
-              fw="bold"
-              c="text-secondary"
-            >
-              Not in this metric
-            </Text>
-            <Box ref={bottomRef} className={S.components}>
-              <Box className={S.grid} style={componentsStyle}>
-                {terms.map((term, index) => (
-                  <DropCell
-                    key={term.id}
-                    row={1}
-                    column={index + 1}
-                    className={S.dropZone}
-                    canDrop={
-                      dragging?.termId === term.id && dragging.from != null
-                    }
-                    onDrop={() => {
-                      if (dragging?.from) {
-                        setMember(dragging.from, term.id, null);
+        {showBottom && (
+          <Box className={S.bottom}>
+            <Box className={S.row}>
+              <Text
+                className={`${S.left} ${S.freeLabel}`}
+                size="sm"
+                fw="bold"
+                c="text-secondary"
+              >
+                Not in this metric
+              </Text>
+              <Box ref={bottomRef} className={S.components}>
+                <Box className={S.grid} style={componentsStyle}>
+                  {terms.map((term, index) => (
+                    <DropCell
+                      key={term.id}
+                      row={1}
+                      column={index + 1}
+                      className={S.dropZone}
+                      canDrop={
+                        dragging?.termId === term.id && dragging.from != null
                       }
-                      setDragging(null);
-                    }}
-                  >
-                    {term.dimensions
-                      .filter(({ id }) => !taken.has(id))
-                      .map((dimension) => ({
-                        dimension,
-                        isUnmatchable: isUnmatchable(terms, term, dimension),
-                      }))
-                      .sort(
-                        (a, b) =>
-                          Number(a.isUnmatchable) - Number(b.isUnmatchable),
-                      )
-                      .map(({ dimension, isUnmatchable }) => (
-                        <FreeColumn
-                          key={dimension.id}
-                          term={term}
-                          terms={terms}
-                          dimension={dimension}
-                          isUnmatchable={isUnmatchable}
-                          selected={selected}
-                          taken={taken}
-                          onClick={() =>
-                            handleFreeClick({ termId: term.id, dimension })
-                          }
-                          onDragStart={() =>
-                            setDragging({ termId: term.id, dimension })
-                          }
-                          onDragEnd={() => setDragging(null)}
-                        />
-                      ))}
-                  </DropCell>
-                ))}
+                      onDrop={() => {
+                        if (dragging?.from) {
+                          setMember(dragging.from, term.id, null);
+                        }
+                        setDragging(null);
+                      }}
+                    >
+                      {term.dimensions
+                        .filter(({ id }) => !taken.has(id))
+                        .map((dimension) => ({
+                          dimension,
+                          isUnmatchable: isUnmatchable(terms, term, dimension),
+                        }))
+                        .sort(
+                          (a, b) =>
+                            Number(a.isUnmatchable) - Number(b.isUnmatchable),
+                        )
+                        .map(({ dimension, isUnmatchable }) => (
+                          <FreeColumn
+                            key={dimension.id}
+                            term={term}
+                            terms={terms}
+                            dimension={dimension}
+                            isUnmatchable={isUnmatchable}
+                            selected={selected}
+                            taken={taken}
+                            onClick={() =>
+                              handleFreeClick({ termId: term.id, dimension })
+                            }
+                            onDragStart={() =>
+                              setDragging({ termId: term.id, dimension })
+                            }
+                            onDragEnd={() => setDragging(null)}
+                          />
+                        ))}
+                    </DropCell>
+                  ))}
+                </Box>
               </Box>
             </Box>
           </Box>
-        </Box>
+        )}
       </Box>
 
       <Box className={`${S.row} ${S.scrollbarRow}`}>

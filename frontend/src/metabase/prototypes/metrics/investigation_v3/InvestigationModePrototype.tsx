@@ -628,6 +628,10 @@ function NodeCard({ data }: NodeProps<CardNode>) {
   const { view } = data;
   const canToggle = data.childCount > 0 && node.id !== ROOT_ID;
   const isSelected = selectedId === data.nodeId;
+  const isSimple = useContext(SimpleBreakoutsContext);
+  // Iteration 6: the dependency graph's dots, only where a line attaches.
+  const handleClass = (hasLine: boolean) =>
+    isSimple ? (hasLine ? undefined : S.handle) : S.handle;
 
   return (
     <Stack
@@ -650,7 +654,7 @@ function NodeCard({ data }: NodeProps<CardNode>) {
       <Handle
         type="target"
         position={Position.Left}
-        className={S.handle}
+        className={handleClass(data.nodeId !== ROOT_ID)}
         isConnectable={false}
       />
       <Group p={24} gap="md" wrap="nowrap" align="center">
@@ -714,7 +718,7 @@ function NodeCard({ data }: NodeProps<CardNode>) {
       <Handle
         type="source"
         position={Position.Right}
-        className={S.handle}
+        className={handleClass(data.expanded)}
         isConnectable={false}
       />
     </Stack>
@@ -781,6 +785,7 @@ function sparklineOf(values: number[]): number[] {
 
 function TermLine(props: EdgeProps<LineEdge>) {
   const highlighted = props.data?.highlighted ?? false;
+  const isSimple = useContext(SimpleBreakoutsContext);
   const [path] = getSmoothStepPath({
     sourceX: props.sourceX,
     sourceY: props.sourceY,
@@ -797,10 +802,12 @@ function TermLine(props: EdgeProps<LineEdge>) {
       stroke={
         highlighted
           ? "var(--mb-color-core-brand)"
-          : "var(--mb-color-border-neutral-strong)"
+          : isSimple
+            ? "var(--xy-edge-stroke, var(--xy-edge-stroke-default))"
+            : "var(--mb-color-border-neutral-strong)"
       }
       strokeWidth={highlighted ? 2 : 1}
-      strokeDasharray={highlighted ? undefined : "6 6"}
+      strokeDasharray={highlighted || isSimple ? undefined : "6 6"}
     />
   );
 }
