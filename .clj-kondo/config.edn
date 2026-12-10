@@ -253,6 +253,11 @@
      ;; Safe in tests, where we typically use a private, temporary index per thread.
      metabase.search.core/reindex!
      metabase.util/reduce!
+     ;; mutate only the cache atom passed in, which every test creates for itself
+     metabase.util.timer-cache/clear!
+     metabase.util.timer-cache/mark!
+     metabase.util.timer-cache/prune!
+     metabase.util.timer-cache/record-if-due!
      metabase.util/run-count!
      next.jdbc/execute!
      ;; pure validator: parses a keyword and throws on a bad one, touches no state
