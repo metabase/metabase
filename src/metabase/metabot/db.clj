@@ -1171,11 +1171,11 @@
 (mu/defn documents-in-archived-state
   "Documents in `document-ids` whose live archived state matches `archived?`.
   Select only the ID, collection ID and exploration ID used for permission checks.
-
-  `archived?` is the caller's search state, not a constant: an archived search validates its hits against the
-  archived set, and a hardcoded `false` here would drop every archived hit while the caller's total still counts it."
+  Pass the archived state the search asked for, not a constant."
   [document-ids :- [:set ms/PositiveInt]
    archived?    :- :boolean]
+  ;; An archived search validates its hits against the archived set. A hardcoded `false` would drop every archived
+  ;; hit while the caller's total still counts it (GHY-4137).
   (mdb/select-batched #(t2/select [:model/Document :id :collection_id :exploration_id]
                                   :id [:in %] :archived (boolean archived?))
                       document-ids))
