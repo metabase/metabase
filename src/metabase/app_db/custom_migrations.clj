@@ -2394,3 +2394,39 @@
 (define-reversible-migration RenameRemoteSyncSettingsToGitSync
   (rename-setting-rows! remote-sync-setting-renames)
   (rename-setting-rows! (set/map-invert remote-sync-setting-renames)))
+
+(defn- verified-item-exists?
+  "Whether a non-archived row of `table` exists whose most recent moderation review, with `item-type` for its moderated
+  item type, verified it."
+  [table item-type]
+  (t2/exists? :moderation_review
+              {:join  [[table :item] [:= :item.id :moderation_review.moderated_item_id]]
+               :where [:and
+                       [:= :moderation_review.most_recent true]
+                       [:= :moderation_review.status "verified"]
+                       [:= :moderation_review.moderated_item_type item-type]
+                       [:= :item.archived false]]}))
+
+(defn- official-content-exists?
+  "Whether a non-archived Official collection exists, in any namespace, or a non-archived card or dashboard that its
+  most recent moderation review verified."
+  []
+  (or (t2/exists? :collection :authority_level "official" :archived false)
+      (verified-item-exists? :report_card "card")
+      (verified-item-exists? :report_dashboard "dashboard")))
+
+(define-migration TurnGitSyncMarkOfficialOffOverOfficialContent
+  (when (and (or (t2/exists? :setting {:where [:and
+                                               [:= :key "git-sync-url"]
+                                               [:or [:<> :value_with_aad ""] [:<> :value ""]]]})
+                 (config/config-str :mb-git-sync-url)
+                 (config/config-str :mb-remote-sync-url))
+             (official-content-exists?)
+             (not (t2/exists? :setting :key "git-sync-mark-official")))
+    (t2/query {:insert-into :setting
+               :values      [{:key            "git-sync-mark-official"
+                              :value          "false"
+                              :value_with_aad (cond-> "false"
+                                                (encryption/default-encryption-enabled?)
+                                                (encryption/encrypt {:aad (mdb.setting/setting-aad
+                                                                           "git-sync-mark-official")}))}]})))

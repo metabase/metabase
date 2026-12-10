@@ -1,0 +1,13 @@
+## Git integration now marks synced content as official, and while it does, shows Official collections as regular
+## collections and turns content moderation off, so instances that already set git integration up and have Official
+## collections or verified content keep them official
+
+databaseChangeLog:
+  - changeSet:
+      id: yhzlh0
+      author: ranquild
+      comment: Turn git-sync-mark-official off on instances with git integration set up and Official collections or verified content
+      changes:
+        - customChange:
+            class: metabase.app_db.custom_migrations.TurnGitSyncMarkOfficialOffOverOfficialContent
+      rollback:
