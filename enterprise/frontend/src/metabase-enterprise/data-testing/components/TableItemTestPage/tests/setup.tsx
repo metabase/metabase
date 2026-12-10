@@ -56,7 +56,7 @@ type View = "overview" | "runs" | "run";
 type TestOpts = Partial<
   Pick<
     SegmentTest,
-    "id" | "name" | "can_run" | "last_run" | "inputs" | "expectations"
+    "id" | "name" | "now" | "can_run" | "last_run" | "inputs" | "expectations"
   >
 > & { itemId?: TableItemId };
 
