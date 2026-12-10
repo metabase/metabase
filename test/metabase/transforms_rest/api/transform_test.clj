@@ -1,12 +1,14 @@
 (ns ^:mb/driver-tests metabase.transforms-rest.api.transform-test
   "Tests for /api/transform endpoints."
   (:require
+   [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.metadata.jvm :as lib.metadata.jvm]
@@ -2242,34 +2244,40 @@
       (mt/test-driver :postgres
         (mt/dataset transforms-dataset/transforms-test
           (with-transform-cleanup! [table-name "cancel_endpoint_output"]
-            (let [query      (lib/native-query (mt/metadata-provider)
-                                               "SELECT a FROM (SELECT pg_sleep(5)) x, generate_series(1, 5) a")
-                  {id :id}   (mt/user-http-request :crowberto :post 200 "transform"
-                                                   {:name   "Slow Transform"
-                                                    :source {:type :query :query query}
-                                                    :target {:type   "table"
-                                                             :schema (get-test-schema)
-                                                             :name   table-name}})]
-              (testing "cancelling a running transform synchronously marks the run canceling"
-                (mt/user-http-request :crowberto :post 202 (format "transform/%s/run" id))
-                (mt/user-http-request :crowberto :post 204 (format "transform/%s/cancel" id))
-                ;; A background poller (every 20s, see metabase.transforms.canceling/CancelRuns) drives
-                ;; the same transition, so an unlucky race can already land the run in "canceled" by the
-                ;; time we check here.
-                (is (contains? #{"canceling" "canceled"}
-                               (-> (mt/user-http-request :crowberto :get 200 (format "transform/%s" id))
-                                   :last_run :status))))
-              ;; Drive the cancelation to completion directly instead of waiting on the 20s background
-              ;; poller — the same mechanism metabase.transforms.canceling-test uses to settle a run
-              ;; synchronously. `running-run-for-transform-id` returns nil if the poller already beat us
-              ;; to it, in which case there's nothing left to do.
-              (when-let [run (transforms.core/running-run-for-transform-id id)]
-                (transforms.core/cancel-run! run (java.time.OffsetDateTime/now)))
-              (is (= "canceled"
-                     (-> (mt/user-http-request :crowberto :get 200 (format "transform/%s" id))
-                         :last_run :status)))
-              (testing "cancelling a transform with no running run is a 404"
-                (mt/user-http-request :crowberto :post 404 (format "transform/%s/cancel" id))))))))))
+            ;; Keep the real query running until canceled, independent of how long the HTTP requests take.
+            (jdbc/with-db-transaction [tx (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
+              (let [lock-id    (:id (first (jdbc/query tx ["SELECT pg_backend_pid() AS id"])))
+                    _          (jdbc/query tx ["SELECT pg_advisory_xact_lock(?)" lock-id])
+                    query      (lib/native-query (mt/metadata-provider)
+                                                 (format "SELECT 1 AS a FROM pg_advisory_xact_lock(%d)" lock-id))
+                    {id :id}   (mt/user-http-request :crowberto :post 200 "transform"
+                                                     {:name   "Slow Transform"
+                                                      :source {:type :query :query query}
+                                                      :target {:type   "table"
+                                                               :schema (get-test-schema)
+                                                               :name   table-name}})]
+                (testing "cancelling a running transform synchronously marks the run canceling"
+                  (mt/user-http-request :crowberto :post 202 (format "transform/%s/run" id))
+                  (mt/user-http-request :crowberto :post 204 (format "transform/%s/cancel" id))
+                  ;; A background poller (every 20s, see metabase.transforms.canceling/CancelRuns) drives
+                  ;; the same transition, so an unlucky race can already land the run in "canceled" by the
+                  ;; time we check here.
+                  (is (contains? #{"canceling" "canceled"}
+                                 (-> (mt/user-http-request :crowberto :get 200 (format "transform/%s" id))
+                                     :last_run :status))))
+                ;; The run row can exist before the worker registers its cancel channel. In that window
+                ;; cancel-run! is a no-op. Drive the poller until the run is inactive, then check how it ended.
+                (u/poll {:thunk (fn []
+                                  (if-let [run (transforms.core/running-run-for-transform-id id)]
+                                    (do (transforms.core/cancel-run! run (java.time.OffsetDateTime/now)) false)
+                                    true))
+                         :done? true?
+                         :timeout-ms 5000})
+                (is (= "canceled"
+                       (-> (mt/user-http-request :crowberto :get 200 (format "transform/%s" id))
+                           :last_run :status)))
+                (testing "cancelling a transform with no running run is a 404"
+                  (mt/user-http-request :crowberto :post 404 (format "transform/%s/cancel" id)))))))))))
 
 (deftest force-cancel-transform-run-endpoint-test
   (testing "POST /api/transform/:id/cancel?force=true"
