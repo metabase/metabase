@@ -168,6 +168,22 @@ describe("QueryFilterBar", () => {
     expect(screen.queryByText("Ba")).not.toBeInTheDocument();
   });
 
+  it("adds a filter on a column without operators from the filter picker", async () => {
+    const { getNewQuery } = await setup();
+    await focusBar();
+
+    await typeText("time");
+    await userEvent.click(screen.getByRole("option", { name: /Time$/ }));
+    await userEvent.click(
+      within(screen.getByTestId("time-filter-picker")).getByRole("button", {
+        name: "Add filter",
+      }),
+    );
+
+    expect(getFilterNames(getNewQuery(), 0)).toHaveLength(1);
+    expect(screen.queryByTestId("time-filter-picker")).not.toBeInTheDocument();
+  });
+
   it("adds a filter from the custom expression editor", async () => {
     const { getNewQuery } = await setup();
     await focusBar();

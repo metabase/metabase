@@ -10,6 +10,8 @@ export type FilterColumn = {
   value: unknown;
   label: string;
   icon: IconName;
+  /** When set, picking the column opens this external editor instead of a draft */
+  editor?: string;
 };
 
 /**
@@ -78,6 +80,7 @@ export type ColumnGroup<F> = {
 export type ExternalEditorProps<F> = {
   editor: string;
   filter?: F;
+  column?: FilterColumn;
   onChange: (filter: F) => void;
   onClose: () => void;
 };

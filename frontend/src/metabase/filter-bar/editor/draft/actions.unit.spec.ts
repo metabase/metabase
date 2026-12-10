@@ -1,5 +1,7 @@
 import { Editor } from "@tiptap/core";
 
+import { checkNotNull } from "metabase/utils/types";
+
 import { type Token, boolOpToken, pillToken } from "../../model";
 import {
   MOCK_ADAPTER,
@@ -23,7 +25,7 @@ import type {
 import { tokensToContent } from "../document";
 
 import { addListValues, editPill, pickColumn, pickOperator } from "./actions";
-import { getInputRange, readDraft } from "./read";
+import { findPartStep, getInputRange, readDraft } from "./read";
 import type { DraftStep } from "./types";
 
 describe("addListValues", () => {
@@ -50,6 +52,12 @@ const STATUS: FilterColumn = {
   value: "status",
   label: "Status",
   icon: "string",
+};
+const TIME: FilterColumn = {
+  value: "time",
+  label: "Time",
+  icon: "clock",
+  editor: "filter-picker",
 };
 
 const IS: FilterOperator = {
@@ -303,6 +311,42 @@ describe("draft actions", () => {
         column: { column: STATUS },
         operator: null,
         values: [],
+      });
+    });
+
+    it("opens the editor of a column with one in place of the typed draft", () => {
+      const { editor, context, openExternalEditor } = setupEditor();
+      type(editor, "Ti");
+      const { range } = checkNotNull(
+        findPartStep(editor.state.selection.$from),
+      );
+      pickColumn(context, editor, range, TIME, 0);
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([[]]);
+      expect(openExternalEditor).toHaveBeenCalledTimes(1);
+      expect(openExternalEditor).toHaveBeenCalledWith({
+        editor: "filter-picker",
+        column: TIME,
+        pos: 0,
+        targetTree: 0,
+      });
+    });
+
+    it("keeps the edited pill while the editor of the new column is open", () => {
+      const filter = mockFilter("subtotal", "=", "1");
+      const { editor, context, openExternalEditor } = setupPill(filter);
+      editPill(context, editor, 0, "column");
+      const { range } = checkNotNull(
+        findPartStep(editor.state.selection.$from),
+      );
+      pickColumn(context, editor, range, TIME, 0);
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
+      expect(openExternalEditor).toHaveBeenCalledWith({
+        editor: "filter-picker",
+        column: TIME,
+        pos: 0,
+        targetTree: 0,
       });
     });
   });

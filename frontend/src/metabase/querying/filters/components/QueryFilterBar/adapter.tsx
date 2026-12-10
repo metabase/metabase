@@ -143,7 +143,13 @@ const toPill = (
 const renderExternalEditor = (
   query: Lib.Query,
   stageIndex: number,
-  { editor, filter, onChange, onClose }: ExternalEditorProps<Lib.FilterClause>,
+  {
+    editor,
+    filter,
+    column: filterColumn,
+    onChange,
+    onClose,
+  }: ExternalEditorProps<Lib.FilterClause>,
 ) => {
   const handleChange = (filter: Lib.Filterable) =>
     onChange(toFilterClause(query, stageIndex, filter));
@@ -161,15 +167,17 @@ const renderExternalEditor = (
       />
     ))
     .with(FILTER_PICKER_EDITOR_KEY, () => {
-      const column =
-        filter && Lib.filterParts(query, stageIndex, filter)?.column;
-      return column ? (
+      const column = filter
+        ? Lib.filterParts(query, stageIndex, filter)?.column
+        : filterColumn?.value;
+      return Lib.isColumnMetadata(column) ? (
         <FilterPickerBody
           query={query}
           stageIndex={stageIndex}
           column={column}
           filter={filter}
           onChange={handleChange}
+          onBack={filter ? undefined : onClose}
         />
       ) : null;
     })

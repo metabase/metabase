@@ -14,6 +14,7 @@ export type DraftPos = { node: DraftNode; pos: number };
 export type ExternalEditorRequest<F> = {
   editor: string;
   filter?: F;
+  column?: FilterColumn;
   pos: number;
   targetTree: number;
 };

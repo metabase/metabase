@@ -37,6 +37,7 @@ import type {
   ExternalEditorProps,
   FilterBarAdapter,
   FilterBarHandle,
+  FilterColumn,
   FilterTrees,
   KeyHandler,
   ValuePickerProps,
@@ -46,11 +47,13 @@ import { FilterBar } from "./FilterBar";
 
 const renderMockExternalEditor = ({
   editor,
+  column,
   onChange,
   onClose,
 }: ExternalEditorProps<MockFilter>) => (
   <>
     <span>{`Editor for ${editor}`}</span>
+    {column && <span>{`New filter on ${column.label}`}</span>}
     <button
       type="button"
       onClick={() => onChange({ type: "segment", name: "Big orders" })}
@@ -102,6 +105,13 @@ const MockFocusedValuePicker = ({
   );
 };
 
+const EDITOR_COLUMN: FilterColumn = {
+  value: "time",
+  label: "Time",
+  icon: "clock",
+  editor: "time-editor",
+};
+
 const createAdapter = (
   renderValuePicker: (props: ValuePickerProps) => ReactNode,
 ): FilterBarAdapter<MockFilter> => ({
@@ -115,6 +125,7 @@ const createAdapter = (
           sections: [
             {
               items: [
+                { type: "column", column: EDITOR_COLUMN },
                 {
                   type: "externalEditor",
                   editor: "custom-expression",
@@ -480,6 +491,22 @@ describe("FilterBar", () => {
         screen.queryByText("Editor for custom-expression"),
       ).not.toBeInTheDocument();
       expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("opens the editor of a column with one instead of a draft", async () => {
+      const { onChange } = await setup();
+      await focusBar();
+
+      await click(screen.getByRole("option", { name: /Time$/ }));
+
+      expect(screen.getByText("Editor for time-editor")).toBeInTheDocument();
+      expect(screen.getByText("New filter on Time")).toBeInTheDocument();
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+
+      await click(screen.getByRole("button", { name: "Apply" }));
+
+      expect(getPillTexts()).toEqual(["Big orders"]);
+      expect(onChange).toHaveBeenCalledWith([leaf(mockSegment("Big orders"))]);
     });
 
     it("closes without a change", async () => {
