@@ -69,6 +69,46 @@
              "(deftest ^:parallel example-test (is true))"
              (with-meta 'example.test {:synchronized true}))))))
 
+(deftest ^:synchronized isolated-app-db-parallel-validation-test
+  (let [check (fn [form]
+                (let [linters {:metabase/validate-deftest {:level          :warning
+                                                           :parallel/unsafe #{'clojure.core/with-redefs}}}]
+                  (binding [clj-kondo.impl.utils/*ctx* {:config     {:linters linters}
+                                                        :ignores    (atom nil)
+                                                        :findings   (atom [])
+                                                        :namespaces (atom {})}]
+                    (with-redefs [api/resolve
+                                  (fn [{:keys [name]}]
+                                    (case (str name)
+                                      "impl/test-migrations" {:ns 'metabase.app-db.schema-migrations-test.impl
+                                                              :name 'test-migrations}
+                                      "t2/insert!"           {:ns 'toucan2.core :name 'insert!}
+                                      "with-redefs"          {:ns 'clojure.core :name 'with-redefs}
+                                      nil))]
+                      (hooks.clojure.test/deftest {:node   (api/parse-string form)
+                                                   :lang   :clj
+                                                   :ns     'example.test
+                                                   :config {:linters linters}})
+                      @(:findings clj-kondo.impl.utils/*ctx*)))))]
+    (testing "DB mutations inside impl/test-migrations are allowed in ^:parallel tests"
+      (is (= []
+             (check "(deftest ^:parallel my-migration-test
+                       (impl/test-migrations [\"v65.1\"] [migrate!]
+                         (t2/insert! :core_user {:id 1})
+                         (migrate!)))"))))
+    (testing "global :parallel/unsafe forms remain disallowed even inside impl/test-migrations"
+      (is (=? [{:type    :metabase/validate-deftest
+                :message #(re-find #"clojure\.core/with-redefs is not allowed" %)}]
+              (check "(deftest ^:parallel my-unsafe-migration-test
+                        (impl/test-migrations [\"v65.1\"] [migrate!]
+                          (with-redefs [foo 1]
+                            (migrate!))))"))))
+    (testing "DB mutations outside impl/test-migrations are still flagged"
+      (is (=? [{:type    :metabase/validate-deftest
+                :message #(re-find #"toucan2\.core/insert! are not allowed" %)}]
+              (check "(deftest ^:parallel my-direct-write-test
+                        (t2/insert! :core_user {:id 1}))"))))))
+
 (deftest ^:parallel disallow-hardcoded-driver-names-in-tests-test
   (is (= []
          (deftest-warnings

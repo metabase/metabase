@@ -157,7 +157,8 @@
      metabase.test/with-temp-vals-in-db
      metabase.test/with-temporary-raw-setting-values
      metabase.test/with-temporary-setting-values
-     metabase.test/with-user-in-groups}
+     metabase.test/with-user-in-groups
+     metabase.util.encryption-test/with-secret-key}
 
    ;; these functions are allowed in `^:parallel` tests even tho they end in `!`
    :parallel/safe

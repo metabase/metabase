@@ -5,27 +5,40 @@
    [hooks.common]
    [hooks.common.modules :as modules]))
 
+(def ^:private isolated-app-db-macros
+  "Macros that run their body against a thread-local, freshly created throwaway app DB. DB-mutating `!` calls scoped
+  inside them do not touch the shared test DB, though process-global `:parallel/unsafe` forms remain disallowed."
+  #{'metabase.app-db.schema-migrations-test.impl/test-migrations
+    'metabase.app-db.schema-migrations-test.impl/with-temp-empty-app-db})
+
+(defn- isolated-app-db-form? [form]
+  (and (hooks/list-node? form)
+       (contains? isolated-app-db-macros
+                  (some-> form :children first hooks.common/node->qualified-symbol))))
+
 (defn- warn-about-disallowed-parallel-forms [form config]
   (letfn [(error! [form message]
             (hooks/reg-finding! (assoc (meta form)
                                        :message message
                                        :type :metabase/validate-deftest)))
-          (f [form]
+          (f [form in-isolated-app-db?]
             (when-let [qualified-symbol (hooks.common/node->qualified-symbol form)]
               (cond
                 (contains? (:parallel/unsafe config) qualified-symbol)
                 (error! form (format "%s is not allowed inside a ^:parallel test or test fixture [:metabase/validate-deftest]" qualified-symbol))
 
-                (and (not (contains? (:parallel/safe config) qualified-symbol))
+                (and (not in-isolated-app-db?)
+                     (not (contains? (:parallel/safe config) qualified-symbol))
                      (str/ends-with? (name qualified-symbol) "!"))
                 (error! form (format "destructive functions like %s are not allowed inside a ^:parallel test or test fixture. If this should be allowed, add it to the whitelist in the Kondo config file [:metabase/validate-deftest]"
                                      qualified-symbol)))))
-          (walk [form]
+          (walk [form in-isolated-app-db?]
             (when-not (contains? (hooks.common/ignored-linters form) :metabase/validate-deftest)
-              (f form)
-              (doseq [child (:children form)]
-                (walk child))))]
-    (walk form)))
+              (f form in-isolated-app-db?)
+              (let [in-isolated? (or in-isolated-app-db? (isolated-app-db-form? form))]
+                (doseq [child (:children form)]
+                  (walk child in-isolated?)))))]
+    (walk form false)))
 
 (defn- deftest-check-parallel
   "1. Check if test is marked `^:parallel` / `^:synchronized` correctly.

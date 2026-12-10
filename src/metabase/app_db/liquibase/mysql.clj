@@ -5,8 +5,9 @@
    (liquibase.database Database)
    (liquibase.database.core MySQLDatabase)
    (liquibase.sql Sql UnparsedSql)
-   (liquibase.sqlgenerator SqlGeneratorFactory)
+   (liquibase.sqlgenerator SqlGeneratorChain SqlGeneratorFactory)
    (liquibase.sqlgenerator.core AddColumnGenerator CreateTableGenerator SetColumnRemarksGenerator)
+   (liquibase.statement SqlStatement)
    (liquibase.structure DatabaseObject)))
 
 (set! *warn-on-reflection* true)
@@ -20,18 +21,18 @@
   no-op generator that skips these statements (most of our column remarks are added in `CREATE TABLE` anyway, so we're
   not losing much.)"
   ^SetColumnRemarksGenerator []
-  (proxy [SetColumnRemarksGenerator] []
-    (getPriority []
-      (let [^SetColumnRemarksGenerator this this]
-        (inc (proxy-super getPriority))))
+  ;; Delegate to a stateless superclass instance instead of proxy-super, which mutates the shared proxy fn map.
+  (let [delegate (SetColumnRemarksGenerator.)]
+    (proxy [SetColumnRemarksGenerator] []
+      (getPriority []
+        (inc (.getPriority delegate)))
 
-    (supports [statement database]
-      (let [^SetColumnRemarksGenerator this this]
-        (and (proxy-super supports statement database)
-             (mysql? database))))
+      (supports [^SqlStatement statement ^Database database]
+        (and (.supports delegate statement database)
+             (mysql? database)))
 
-    (generateSql [_statement _database _sql-generator-chain]
-      (into-array Sql []))))
+      (generateSql [_statement _database _sql-generator-chain]
+        (into-array Sql [])))))
 
 ;;; we need a separate ADD COLUMN generator in case an ADD COLUMN migration is being on launch without any CREATE TABLE
 ;;; migrations happening before it
@@ -55,20 +56,18 @@
 
   This uses `current_timestamp(6)` as the current date time function."
   ^AddColumnGenerator []
-  (proxy [AddColumnGenerator] []
-    (getPriority []
-      (let [^AddColumnGenerator this this]
-        (inc (proxy-super getPriority))))
+  (let [delegate (AddColumnGenerator.)]
+    (proxy [AddColumnGenerator] []
+      (getPriority []
+        (inc (.getPriority delegate)))
 
-    (supports [statement database]
-      (let [^AddColumnGenerator this this]
-        (and (proxy-super supports statement database)
-             (mysql? database))))
+      (supports [^SqlStatement statement ^Database database]
+        (and (.supports delegate statement database)
+             (mysql? database)))
 
-    (generateSql [statement database sql-generator-chain]
-      (set-mysql-current-datetime-function! database)
-      (let [^AddColumnGenerator this this]
-        (proxy-super generateSql statement database sql-generator-chain)))))
+      (generateSql [^SqlStatement statement ^Database database ^SqlGeneratorChain sql-generator-chain]
+        (set-mysql-current-datetime-function! database)
+        (.generateSql delegate statement database sql-generator-chain)))))
 
 (defn- create-table-generator
   "Custom generator for `CREATE TABLE` statements. This does two things:
@@ -76,19 +75,17 @@
   - Uses `current_timestamp(6)` as the current date time function
   - Adds `CHARACTER SET` and `COLLATE` info at the end of the statement to force UTF-8"
   ^CreateTableGenerator []
-  (proxy [CreateTableGenerator] []
-    (getPriority []
-      (let [^CreateTableGenerator this this]
-        (inc (proxy-super getPriority))))
+  (let [delegate (CreateTableGenerator.)]
+    (proxy [CreateTableGenerator] []
+      (getPriority []
+        (inc (.getPriority delegate)))
 
-    (supports [statement database]
-      (let [^CreateTableGenerator this this]
-        (and (proxy-super supports statement database)
-             (mysql? database))))
+      (supports [^SqlStatement statement ^Database database]
+        (and (.supports delegate statement database)
+             (mysql? database)))
 
-    (generateSql [statement ^Database database sql-generator-chain]
-      (set-mysql-current-datetime-function! database)
-      (let [^CreateTableGenerator this this]
+      (generateSql [^SqlStatement statement ^Database database ^SqlGeneratorChain sql-generator-chain]
+        (set-mysql-current-datetime-function! database)
         (into-array
          Sql
          (map (fn [^Sql sql]
@@ -97,7 +94,7 @@
                   (UnparsedSql. (str (.toSql sql)
                                      " ENGINE InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")
                                 (into-array DatabaseObject (.getAffectedDatabaseObjects sql)))))
-              (proxy-super generateSql statement database sql-generator-chain)))))))
+              (.generateSql delegate statement database sql-generator-chain)))))))
 
 (defn register-mysql-generators!
   "Register our custom MySQL SQL generators."
