@@ -3,6 +3,7 @@
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.models.interface :as mi]
@@ -136,6 +137,20 @@
   [:map {:closed true}
    [:questions [:sequential ::question]]
    [:copy_ids  [:map-of ::lib.schema.id/card ::lib.schema.id/card]]])
+
+(mr/def ::translate.response
+  "What the translation of a draft query returns; `:cards` only for a translation to original ids."
+  [:map {:closed true}
+   [:query [:map [:database ::lib.schema.id/database]]]
+   [:cards {:optional true} [:sequential [:map {:closed true}
+                                          [:id              ::lib.schema.id/card]
+                                          [:name            :string]
+                                          [:type            ::queries.schema/card.type]
+                                          [:display         ::lib.schema.common/keyword]
+                                          [:database_id     ::lib.schema.id/database]
+                                          [:table_id        [:maybe ::lib.schema.id/table]]
+                                          [:result_metadata [:maybe ::queries.schema/card.result-metadata]]
+                                          [:dataset_query   [:maybe [:map [:database ::lib.schema.id/database]]]]]]]])
 
 (mr/def ::sandbox.write
   "What a sandbox write takes, through the sandbox endpoints and the permissions graph: an existing Sandbox's `:id`, or
