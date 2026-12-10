@@ -152,6 +152,72 @@
            (finally
              (containment/stop! identity opts))))))))
 
+(deftest arguments-reach-the-command-unchanged-test
+  (do-with-each-implementation
+   (fn [opts]
+     (fs/with-temp-dir [dir {}]
+       (let [id       (new-identity)
+             log-file (fs/path dir "out.log")]
+         (try
+           (containment/start! id (assoc opts
+                                         :argv     ["printf" "[%s]\\n" "$HOME" "${HOME}" "a$HOME" "$$" "%h" "a b"]
+                                         :dir      (str dir)
+                                         :log-file (str log-file)))
+           (is (= ["[$HOME]" "[${HOME}]" "[a$HOME]" "[$$]" "[%h]" "[a b]"]
+                  (wait-for #(when (fs/exists? log-file)
+                               (let [lines (fs/read-all-lines log-file)]
+                                 (when (= 6 (count lines)) lines))))))
+           (finally
+             (containment/stop! id opts))))))))
+
+(defn- slices
+  "The systemd slices of the user session whose names hold `id`."
+  [id]
+  (->> (p/sh "systemctl" "--user" "list-units" "--all" "--plain" "--no-legend" "--type=slice")
+       :out
+       str/split-lines
+       (filter #(str/includes? % id))))
+
+(deftest stop-leaves-no-slice-test
+  (if-not (containment/systemd-available?)
+    (println "SKIPPED: no systemd user session here, so the removal of slices was not tested in"
+             (str (ns-name *ns*)))
+    (fs/with-temp-dir [dir {}]
+      (let [id     (str "magetest" (rand-int Integer/MAX_VALUE))
+            opts   {:implementation :systemd}
+            start! (fn [group argv]
+                     (containment/start! id (assoc opts
+                                                   :group    group
+                                                   :argv     argv
+                                                   :dir      (str dir)
+                                                   :log-file (str (fs/path dir "out.log")))))]
+        (try
+          (testing "a stop removes the slices of the containment and of its groups"
+            (start! "backend" ["sleep" "300"])
+            (start! nil ["sleep" "300"])
+            (wait-for #(= 2 (count (sleepers id opts))))
+            (is (= 2 (count (slices id))))
+            (containment/stop! id opts)
+            (is (= [] (slices id))))
+          (testing "also when the members had exited before the stop, and when the containment had a memory limit"
+            (start! "backend" ["true"])
+            (containment/limit-memory! id "1G" opts)
+            (wait-for #(empty? (containment/members id opts)))
+            (is (= 2 (count (slices id))))
+            (containment/stop! id opts)
+            (containment/limit-memory! id nil opts)
+            (is (= [] (slices id))))
+          (testing "stopping a group whose members had exited removes the slice of the group"
+            (start! "backend" ["true"])
+            (start! nil ["sleep" "300"])
+            (wait-for #(= 1 (count (containment/members id opts))))
+            (containment/stop! id (assoc opts :group "backend"))
+            (is (= 1 (count (slices id)))))
+          (finally
+            (containment/limit-memory! id nil opts)
+            (containment/stop! id opts)
+            (is (= [] (slices id)))))))))
+
 (deftest an-identity-with-no-processes-test
   (do-with-each-implementation
    (fn [opts]
@@ -166,6 +232,29 @@
   (testing "a caller can force either implementation"
     (is (= :process-group (containment/implementation {:implementation :process-group})))
     (is (= :systemd (containment/implementation {:implementation :systemd})))))
+
+(deftest systemd-version-test
+  (testing "the version is the number on the first line of `systemd-run --version`"
+    (is (= 259 (#'containment/parse-systemd-version "systemd 259 (259.9-0ubuntu0.1)\n+PAM +AUDIT +SELINUX\n")))
+    (is (= 253 (#'containment/parse-systemd-version "systemd 253\n")))
+    (is (= 254 (#'containment/parse-systemd-version "systemd 254 (254.5-1.fc39)"))))
+  (testing "an answer that is not a version has no version"
+    (doseq [output ["garbage" "" "systemd abc (259)" "\nsystemd 259" nil]]
+      (is (nil? (#'containment/parse-systemd-version output)) (pr-str output)))))
+
+(deftest implementation-needs-systemd-254-test
+  (let [here? (containment/systemd-available?)]
+    (doseq [[version expected] [[253 :process-group]
+                                [nil :process-group]
+                                [254 :systemd]
+                                [259 :systemd]]]
+      (testing (str "with systemd version " (pr-str version))
+        (if (and (= expected :systemd) (not here?))
+          (println "SKIPPED: no systemd user session here, so the choice of the systemd containment was not"
+                   "tested in mage.dev-instance.containment-test/implementation-needs-systemd-254-test")
+          (with-redefs [containment/systemd-version (constantly version)]
+            (is (= (= expected :systemd) (containment/systemd-available?)))
+            (is (= expected (containment/implementation)))))))))
 
 (deftest process-group-members-are-found-without-proc-test
   (testing "where /proc cannot be read, as on macOS, the members are found through ps"

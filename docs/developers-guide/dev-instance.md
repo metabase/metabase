@@ -323,7 +323,7 @@ The limit is saved. To remove it, run:
 
 The task stops what it started, enforced by the kernel on Linux with systemd and best effort elsewhere, and it never touches processes it did not start.
 
-- **On Linux with a systemd user session**, each instance runs in its own systemd slice. The kernel tracks every process started in the slice and every descendant, so no process can leave the instance, and `stop` and `down` kill all of them.
+- **On Linux with a systemd user session**, each instance runs in its own systemd slice. The kernel tracks every process started in the slice and every descendant, so no process can leave the instance, and `stop` and `down` kill all of them. This needs systemd 254 or newer; with an older systemd the task uses the mechanism below.
 - **Everywhere else**, which includes macOS and Linux without a systemd user session, each process starts in its own process group with an environment variable that names the instance. `stop` and `down` kill every process that still carries the variable. A descendant that replaces its environment and leaves its process group escapes, so here the guarantee is best effort.
 
 The task never finds processes by their working directory or their command line. A REPL, a test run, or a `bun run dev` that you started yourself in the same worktree isn't listed by `status`, and isn't killed by `stop` or `down`.

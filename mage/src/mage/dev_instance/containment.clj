@@ -5,8 +5,9 @@
   A containment holds every process started in it with [[start!]] and every descendant of those processes.
   It has two implementations, and [[implementation]] says which one is in use:
 
-  - `:systemd`, on Linux with a systemd user session. Each command runs in a scope inside a slice named
-    from the identity. The kernel tracks membership, so no descendant can leave the containment.
+  - `:systemd`, on Linux with a systemd user session and systemd 254 or newer. Each command runs in a
+    scope inside a slice named from the identity. The kernel tracks membership, so no descendant can
+    leave the containment.
   - `:process-group`, everywhere else. Each command starts in its own session and process group. A
     descendant that replaces its environment and leaves its process group is no longer a member, so this
     implementation is best effort.
@@ -64,14 +65,31 @@
                           (pr-str group))
                      {:group group})))))
 
+(def ^:private minimum-systemd-version
+  ;; The first version whose systemd-run has `--expand-environment`.
+  254)
+
+(defn- parse-systemd-version
+  "Returns the version number in the first line of the output of `systemd-run --version`, such as
+  `systemd 259 (259.9-0ubuntu0.1)`, or nil if that line holds none."
+  [output]
+  (some->> (first (str/split-lines (str output)))
+           (re-matches #"systemd (\d+)\b.*")
+           second
+           parse-long))
+
+(def ^:private systemd-version
+  (memoize (fn [] (parse-systemd-version (:out (p/sh "systemd-run" "--version"))))))
+
 (defn systemd-available?
-  "Returns true if this machine is Linux and this process can reach a systemd user session, which is what
-  the `:systemd` implementation needs."
+  "Returns true if this machine is Linux with systemd 254 or newer and this process can reach a systemd
+  user session, which is what the `:systemd` implementation needs."
   []
   (boolean
    (and (linux?)
         (fs/which "systemd-run")
         (fs/which "systemctl")
+        (some-> (systemd-version) (>= minimum-systemd-version))
         (let [{:keys [exit out]} (p/sh "systemctl" "--user" "show" "--property=Version" "--value")]
           (and (zero? exit) (not (str/blank? out)))))))
 
@@ -116,6 +134,8 @@
   and `group`."
   [identity group]
   ["systemd-run" "--user" "--scope" "--quiet" "--collect"
+   ;; Without this option, systemd-run replaces `$NAME` and `${NAME}` in the arguments of the command.
+   "--expand-environment=no"
    (str "--slice=" (slice-name identity group))
    "-p" (str "TimeoutStopSec=" (quot stop-grace-period-ms 1000))
    "--"])
