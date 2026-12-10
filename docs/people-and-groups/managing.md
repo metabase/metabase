@@ -203,7 +203,7 @@ By default (and you can't change this), the Data Analyst group gets:
 
 Other than the fixed access listed above, you can assign data, collection, and application permissions to the Data Analyst group as you would normally.
 
-By default, a person in a Data Analysts group will have only read-only access to [Transforms](../data-modeling/transforms/transforms-overview.md) that use tables which the person otherwise can view. To give a Data Analyst the ability to _create_ and _run_ transforms, you'll need to give them [transform permissions](../permissions/data.md#transform-permissions) on appropriate tables.
+By default, a person in the Data Analysts group can view and run [transforms](../data-modeling/transforms/transforms-overview.md) that use tables that the person can query. To give a Data Analyst the ability to _create_ and _edit_ transforms, you'll need to give them [transform permissions](../permissions/data.md#transform-permissions) on appropriate tables.
 
 If you change to a plan that doesn't include the Data Analyst group feature, your Data Analyst group will still exist, along with the permissions you've granted to it. But Metabase pauses the group's access to Data Studio. You can remove people from the group, but you can't add anyone new, and the group disappears once you've removed the last person. If you return to a plan that includes the Data Analyst group feature, Metabase will restore your Data Analyst group, the permissions you've given it, and its access to Data Studio.
 

@@ -57,7 +57,10 @@ Permission configuration for transform depends on your plan.
 - **Metabase Pro/Enterprise** comes with additional permission controls for transforms: a special [Data Analysts](../../people-and-groups/managing.md) group for non-Admins with potential transform access, and granular transform permissions for each database:
 
   - To **see** the list of transforms on your instance, people need to be able to access Data Studio, so they need to be either an Admin or a member of the special [Data Analyst group](../../people-and-groups/managing.md).
-  - To **execute** transforms on a database, people need to be either Admins or belong to the [Data Analyst group](../../people-and-groups/managing.md). Data Analysts also need [Transform permissions](../../permissions/data.md) for that database.
+  - To **run** a transform, people need to be either Admins or Data Analysts who can query the transform's source data. Running a transform doesn't need [Transform permissions](../../permissions/data.md).
+  - To **create** or **edit** transforms on a database, people need to be either Admins or belong to the [Data Analyst group](../../people-and-groups/managing.md). Data Analysts also need [Transform permissions](../../permissions/data.md) for that database.
+  - To **run** a [job](jobs-and-runs.md), people need to be either Admins or Data Analysts.
+  - To **create** or **edit** a job, Data Analysts need to be able to edit every transform that has one of the job's tags.
 
 ## Set up transforms on a self-hosted Metabase
 
