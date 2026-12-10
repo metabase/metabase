@@ -728,6 +728,14 @@
   [transform-ids :- [:sequential ::lib.schema.id/transform]]
   (app-db/select-batched #(t2/select :model/Transform :id [:in %]) transform-ids))
 
+(mu/defn table-locations :- [:sequential [:map {:closed true}
+                                          [:id     ::lib.schema.id/table]
+                                          [:db_id  ::lib.schema.id/database]
+                                          [:schema [:maybe :string]]]]
+  "The id, Database id and schema of each Table with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched #(t2/select [:model/Table :id :db_id :schema] :id [:in %]) table-ids))
+
 (mu/defn database-exists?
   "Whether a Database with `database-id` exists."
   [database-id :- ::lib.schema.id/database]

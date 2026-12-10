@@ -4,17 +4,12 @@
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
-   [malli.core :as mc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.permissions :as data-testing.permissions]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
-   [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
-   [metabase.models.interface :as mi]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]
-   [toucan2.core :as t2]))
+   [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
 
@@ -88,54 +83,3 @@
                     {:table table :format :rows :columns columns :rows rows})
                   input))
               inputs)))))
-
-(def ^:private test-types
-  "Every type of saved test. An input of a test of any type can name a fixture."
-  (mc/children (mr/resolve-schema ::data-testing.schema/test-type)))
-
-(def ^:private subject-key
-  {:transform :transform_id
-   :card      :card_id
-   :action    :action_id
-   :segment   :segment_id
-   :measure   :measure_id})
-
-(def ^:private table-items-by-ids
-  {:segment data-testing.db/segments-by-ids
-   :measure data-testing.db/measures-by-ids})
-
-(defn- subject-table-ids
-  [test-type subject-ids]
-  (when-let [items-by-ids (table-items-by-ids test-type)]
-    (into {}
-          (map (juxt :id :table_id))
-          (when (seq subject-ids)
-            (items-by-ids (into [] (distinct) subject-ids))))))
-
-(mu/defn tests-naming :- [:sequential [:map
-                                       [:test_type  ::data-testing.schema/test-type]
-                                       [:id         pos-int?]
-                                       [:name       :string]
-                                       [:subject_id pos-int?]
-                                       [:table_id   {:optional true} [:maybe pos-int?]]
-                                       [:can_read   :boolean]]]
-  "The saved tests, of every type, with an input that names the fixture with `entity-id`, by type and then by name,
-  each with the id of the thing it tests, the table of that thing for a segment or measure test, and whether the
-  current user can read it."
-  [entity-id :- :string]
-  (->> test-types
-       (mapcat (fn [test-type]
-                 (let [model       (:model (data-testing.test-type/spec test-type))
-                       candidates  (data-testing.db/saved-tests-with-inputs-containing model entity-id)
-                       saved-tests (t2/hydrate (filterv #(some #{entity-id} (fixture-ids (:inputs %))) candidates)
-                                               :can_read)
-                       subject-id  (subject-key test-type)
-                       table-ids   (subject-table-ids test-type (map subject-id saved-tests))]
-                   (for [saved-test saved-tests]
-                     (cond-> {:test_type  test-type
-                              :id         (:id saved-test)
-                              :name       (:name saved-test)
-                              :subject_id (subject-id saved-test)
-                              :can_read   (boolean (mi/can-read? saved-test))}
-                       table-ids (assoc :table_id (get table-ids (subject-id saved-test))))))))
-       (sort-by (juxt :test_type :name :id))))
