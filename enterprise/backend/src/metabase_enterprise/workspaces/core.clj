@@ -83,6 +83,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting]
+   [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -202,7 +203,8 @@
   "Make this instance a workspace: set each database's `database-workspace-schema` from
    `schemas`, a map of database id to schema, then turn `workspaces-enabled` on. Clears
    the schema of every database not in `schemas`. A database whose schema changes, or is
-   cleared because it is not in `schemas`, loses its remap rows. The writes run in one
+   cleared because it is not in `schemas`, loses its remap rows and the checkpoints of the
+   incremental transforms that write to it. The writes run in one
    transaction, and the flag is written last. If the flag write throws, no schema is
    stored. Other nodes see the flag only after the commit, so they see every schema no
    later than the flag. On this node, other threads see the flag before the commit.
@@ -224,7 +226,9 @@
           (database/update-databases! (mapv #(workspace-schema-row % (get schemas (:id %))) changed) {:databases changed})
           ;; Rows pointing at the old schema would keep redirecting reads there.
           (when (seq changed)
-            (table-remapping/delete-table-remappings-of-databases! (mapv :id changed))))
+            (table-remapping/delete-table-remappings-of-databases! (mapv :id changed))
+            ;; Their targets are gone, so a run from the checkpoint would write only the rows after it.
+            (transforms/forget-checkpoints! (mapv :id changed))))
         (ws.settings/workspaces-enabled! true)))
     (catch Throwable e
       ;; The setter puts the flag in this process's settings cache before the commit, and a rollback does not
@@ -234,10 +238,10 @@
   nil)
 
 (defn delete-stale-table-remappings!
-  "Delete, in one statement, the remap rows of each Database of `changes`, `{:previous-object :object}` maps of its
-  row before and after a write, whose `database-workspace-schema` the write changed from one it had. Those rows point
-  at the old schema and would keep redirecting reads there. A database that had no schema has no rows of its own, and
-  keeps the ones an upgrade carried over."
+  "Delete the remap rows of each Database of `changes`, `{:previous-object :object}` maps of its row before and after a
+  write, whose `database-workspace-schema` the write changed from one it had, and forget the checkpoints of the
+  incremental transforms that write to it. Those rows point at the old schema and would keep redirecting reads there.
+  A database that had no schema has no rows of its own, and keeps the ones an upgrade carried over."
   [changes]
   (when-let [database-ids (not-empty (into []
                                            (comp (filter (fn [{:keys [previous-object object]}]
@@ -246,7 +250,8 @@
                                                                       (database-workspace-schema object)))))
                                                  (map (comp :id :object)))
                                            changes))]
-    (table-remapping/delete-table-remappings-of-databases! database-ids))
+    (table-remapping/delete-table-remappings-of-databases! database-ids)
+    (transforms/forget-checkpoints! database-ids))
   nil)
 
 (defn clear-instance-workspace!

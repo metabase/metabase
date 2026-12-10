@@ -753,6 +753,13 @@
   [id->dependencies-json :- [:map-of ::lib.schema.id/transform :string]]
   (transforms.db/set-table-dependencies! id->dependencies-json))
 
+(mu/defn forget-checkpoints! :- :int
+  "Make the next run of every incremental Transform whose target is in one of the Databases with `database-ids` read its
+  whole source and write its target anew. For when the targets are gone, so that a run from the checkpoint would write
+  only the rows after it. Publishes no event: the checkpoint is a state of the runs, not a part of the definition."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (transforms.db/forget-checkpoints-of-target-databases! database-ids))
+
 (defmethod database/delete-for-databases! :model/Transform
   [_model databases]
   (delete-transforms! (transforms.db/transform-ids-for-source-databases (mapv :id databases))))

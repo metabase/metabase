@@ -5297,6 +5297,7 @@
            server
            settings
            sql-tools
+           transforms
            util
            warehouses
            warehouses.secrets
