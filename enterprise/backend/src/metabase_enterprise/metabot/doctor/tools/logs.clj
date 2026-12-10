@@ -212,9 +212,11 @@
                    [:database_id {:optional true}
                     [:maybe [:int {:min 1, :description (str "Only events whose log context has this db-id: the "
                                                              "events of a connection test, a sync or a query of this "
-                                                             "database. Other events about the database, for example "
-                                                             "a request log line, have no db-id, so read also without "
-                                                             "this filter.")}]]]]})
+                                                             "database. With database routing, the events of a query "
+                                                             "have the db-id of the router database, not of the "
+                                                             "destination database. Other events about the database, "
+                                                             "for example a request log line, have no db-id, so read "
+                                                             "also without this filter.")}]]]]})
   (handle [_ args _ctx]
     (doctor.common/tool-output (logs-text (logger/buffer-snapshot) args))))
 

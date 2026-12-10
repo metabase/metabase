@@ -1593,3 +1593,15 @@
                (some #(when (str/includes? (str (:msg %)) marker)
                         (select-keys (:context %) ["db-id" "db-name"]))
                      (logger/messages))))))))
+
+(deftest health-check-driver-log-context-test
+  (testing "an event that the driver logs in a health check has the database in the log context"
+    (mt/test-driver :h2
+      (let [marker (str "health-check-driver-log-context-test " (random-uuid))]
+        (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
+          (with-redefs [driver/can-connect? (fn [& _args] (log/warn marker) true)]
+            (database/health-check-database! (mt/db))))
+        (is (= {"db-id" (str (mt/id)), "db-name" (:name (mt/db))}
+               (some #(when (= marker (str (:msg %)))
+                        (select-keys (:context %) ["db-id" "db-name"]))
+                     (logger/messages))))))))
