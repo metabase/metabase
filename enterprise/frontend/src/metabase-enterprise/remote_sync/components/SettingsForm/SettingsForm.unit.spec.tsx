@@ -115,6 +115,7 @@ type SetupOpts = {
   hasUnsyncedDependenciesError?: boolean;
   worktrees?: RemoteSyncWorktree[];
   branchReadOnly?: boolean;
+  markOfficial?: boolean;
 };
 
 // The app subscribes to the session properties at its root, so they refetch
@@ -141,6 +142,7 @@ function setup({
   hasUnsyncedDependenciesError = false,
   worktrees = [],
   branchReadOnly = false,
+  markOfficial = true,
 }: SetupOpts = {}) {
   const settings = createMockSettings({
     "use-tenants": tenantCollections != null,
@@ -151,6 +153,7 @@ function setup({
     "git-sync-branch": isEnabled ? branch : null,
     "git-sync-auto-import-rate": autoImportRate,
     "git-sync-branch-read-only": branchReadOnly,
+    "git-sync-mark-official": markOfficial,
   });
   const onSaved = jest.fn<void, []>();
   let serverSettings = settings;
@@ -165,6 +168,7 @@ function setup({
         "git-sync-branch",
         "git-sync-auto-import",
         "git-sync-branch-read-only",
+        "git-sync-mark-official",
       ] as const
     ).map((key) => createMockSettingDefinition({ key, value: settings[key] })),
   );
@@ -266,6 +270,7 @@ describe("SettingsForm", () => {
       "git-sync-branch": null,
       "git-sync-auto-import": true,
       "git-sync-branch-read-only": false,
+      "git-sync-mark-official": true,
       collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
     });
   });
@@ -301,8 +306,81 @@ describe("SettingsForm", () => {
       "git-sync-branch": null,
       "git-sync-auto-import": true,
       "git-sync-branch-read-only": true,
+      "git-sync-mark-official": true,
       collections: null,
     });
+  });
+
+  it("stops marking synced content as official when asked", async () => {
+    const { onSaved } = setup();
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      REPOSITORY_URL,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    const markOfficialSwitch = await screen.findByRole("switch", {
+      name: /Mark synced content as official/,
+    });
+    expect(markOfficialSwitch).toBeChecked();
+    await userEvent.click(markOfficialSwitch);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up git integration" }),
+    );
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "git-sync-mark-official": false,
+    });
+  });
+
+  it("marks synced content of new setups as official whatever is stored", async () => {
+    const { onSaved } = setup({ isEnabled: false, markOfficial: false });
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      REPOSITORY_URL,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    expect(
+      await screen.findByRole("switch", {
+        name: /Mark synced content as official/,
+      }),
+    ).toBeChecked();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up git integration" }),
+    );
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "git-sync-mark-official": true,
+    });
+  });
+
+  it("keeps synced content of existing setups unmarked as official", async () => {
+    setup({ isEnabled: true, markOfficial: false });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+    expect(
+      await screen.findByRole("switch", {
+        name: /Mark synced content as official/,
+      }),
+    ).not.toBeChecked();
+  });
+
+  it("keeps synced content of existing setups marked as official", async () => {
+    setup({ isEnabled: true, markOfficial: true });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+    expect(
+      await screen.findByRole("switch", {
+        name: /Mark synced content as official/,
+      }),
+    ).toBeChecked();
   });
 
   it("keeps main branch of existing read-write setups unprotected", async () => {
@@ -778,6 +856,30 @@ describe("SettingsForm", () => {
       expect(
         screen.queryByRole("button", { name: "Pull changes now" }),
       ).not.toBeInTheDocument();
+    });
+
+    it("stops marking synced folder content as official when asked", async () => {
+      const { onSaved } = setup({ ...FOLDER_OPTS, isEnabled: false });
+
+      await userEvent.type(
+        await screen.findByLabelText("Folder URL"),
+        FOLDER_URL,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+      await userEvent.click(
+        await screen.findByRole("switch", {
+          name: /Mark synced content as official/,
+        }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Set up git integration" }),
+      );
+
+      await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+      expect(await getSettingsRequestBody()).toMatchObject({
+        "git-sync-url": FOLDER_URL,
+        "git-sync-mark-official": false,
+      });
     });
 
     it("calls onSaved when folder setup is submitted", async () => {

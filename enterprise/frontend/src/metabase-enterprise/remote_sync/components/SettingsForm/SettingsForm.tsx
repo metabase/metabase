@@ -52,6 +52,7 @@ import { SyncTaskModal } from "../SyncTaskModal";
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
 import { MainCollectionList } from "./MainCollectionList";
+import { MarkOfficialSwitch } from "./MarkOfficialSwitch";
 import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
 import { PullChangesButton } from "./PullChangesButton";
 import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
@@ -315,6 +316,7 @@ function PageFormBody({
           description={getAdvancedDescription(values, autoImportRate, mode)}
         >
           <Stack gap="xl">
+            <MarkOfficialSwitch />
             <SyncSection
               mode={mode}
               regularCollections={regularCollections}
