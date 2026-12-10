@@ -19,6 +19,7 @@ import { getUiControls } from "../../../../store/selectors";
 import { canShowNativePreview } from "../../ViewHeader/utils";
 
 import S from "./NotebookContainer.module.css";
+import { NotebookFormulaGeneratorProvider } from "./NotebookFormulaGeneratorProvider";
 import { NotebookNativePreview } from "./NotebookNativePreview";
 import { getSidePanelPlacement } from "./utils";
 
@@ -152,19 +153,21 @@ export const NotebookContainer = ({
           miw={{ lg: minNotebookWidth }}
           style={{ flex: 1, overflowY: "auto" }}
         >
-          <Notebook
-            question={question.setType("question")}
-            isDirty={isDirty}
-            isRunnable={isRunnable}
-            isResultDirty={isResultDirty}
-            reportTimezone={reportTimezone}
-            readOnly={readOnly}
-            updateQuestion={updateQuestion}
-            runQuestionQuery={runQuestionQuery}
-            setQueryBuilderMode={setQueryBuilderMode}
-            hasVisualizeButton={hasVisualizeButton}
-            sidePanelContainer={sidePanelContainer}
-          />
+          <NotebookFormulaGeneratorProvider>
+            <Notebook
+              question={question.setType("question")}
+              isDirty={isDirty}
+              isRunnable={isRunnable}
+              isResultDirty={isResultDirty}
+              reportTimezone={reportTimezone}
+              readOnly={readOnly}
+              updateQuestion={updateQuestion}
+              runQuestionQuery={runQuestionQuery}
+              setQueryBuilderMode={setQueryBuilderMode}
+              hasVisualizeButton={hasVisualizeButton}
+              sidePanelContainer={sidePanelContainer}
+            />
+          </NotebookFormulaGeneratorProvider>
         </Box>
       )}
 

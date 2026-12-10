@@ -1,0 +1,105 @@
+/* the prompt's padding matches the code's, so the text stays in place when the mode changes */
+.aiPrompt {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+  max-width: 800px;
+  padding: 21.5px 0;
+}
+
+.field {
+  position: relative;
+  min-width: 0;
+}
+
+.root,
+.wrapper {
+  width: 100%;
+}
+
+.input {
+  min-height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--mb-color-text-primary);
+  font-family: var(--mb-default-font-family);
+  font-size: var(--mantine-font-size-md);
+  line-height: 20px;
+  resize: none;
+}
+
+.isGenerating {
+  color: var(--mb-color-text-disabled);
+}
+
+.placeholder {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--mb-color-text-disabled);
+  font-size: var(--mantine-font-size-md);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.key {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 16px;
+  padding: 0 2px;
+  border-radius: var(--mantine-radius-xxs);
+  background-color: var(--mb-color-background_surface-secondary);
+  font-family: inherit;
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 500;
+  line-height: 16px;
+  vertical-align: 1px;
+}
+
+.attachment {
+  display: flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--mantine-spacing-xxs);
+  max-width: 320px;
+  height: 24px;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: 12px;
+  background-color: var(--mb-color-background_surface-brand-strong);
+  color: var(--mb-color-text-primary-inverse);
+  cursor: pointer;
+  user-select: none;
+
+  &.isDisabled {
+    background-color: var(--mb-color-background_surface-disabled);
+    color: var(--mb-color-text-disabled);
+    cursor: default;
+  }
+}
+
+.attachmentCode {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--mb-default-monospace-font-family);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.removeButton {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: inherit;
+}

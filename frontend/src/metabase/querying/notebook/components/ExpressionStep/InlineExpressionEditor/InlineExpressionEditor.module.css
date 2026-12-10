@@ -8,6 +8,18 @@
   overflow: hidden;
 }
 
+.modeSwitch {
+  display: flex;
+  flex-shrink: 0;
+  align-self: stretch;
+  /* over the frame's border, so that two 32px cells fill the frame's height */
+  margin: -0.5px 20px -0.5px -0.5px;
+}
+
+.hidden {
+  display: none;
+}
+
 .code {
   min-height: var(--inline-editor-line-height);
 }

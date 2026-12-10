@@ -272,6 +272,8 @@ export type GenerateCustomExpressionRequest = {
   metrics?: GenerateCustomExpressionReference[] | null;
   measures?: GenerateCustomExpressionReference[] | null;
   table_name?: string | null;
+  /** The current formula, when the prompt asks to change it. */
+  source?: string | null;
   metabot_id: string;
   database_id: DatabaseId;
 };

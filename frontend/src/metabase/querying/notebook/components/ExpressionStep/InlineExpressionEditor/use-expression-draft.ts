@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMount } from "react-use";
+import { t } from "ttag";
 
 import {
   type ExpressionError,
@@ -27,6 +28,8 @@ type DraftRun = {
   source: string;
   formula: string;
   name: string;
+  /** The name that AI gave the formula, which a new column takes unless the user named it. */
+  suggestedName?: string;
   previewQuery: Lib.Query | null;
 };
 
@@ -73,6 +76,11 @@ export function useExpressionDraft({
   useEffect(() => {
     queryRef.current = query;
   }, [query]);
+  // a name that the user gives while AI answers applies to that answer
+  const customNameRef = useRef(customName);
+  useEffect(() => {
+    customNameRef.current = customName;
+  }, [customName]);
 
   useMount(() => {
     if (target.type !== "edit") {
@@ -126,10 +134,15 @@ export function useExpressionDraft({
   }, []);
 
   const run = useCallback(
-    async (source: string) => {
+    async (source: string, generated?: { suggestedName?: string }) => {
       if (initialDraft == null) {
         return;
       }
+      // running the same formula again keeps the name that AI gave it
+      const suggestedName =
+        generated != null
+          ? generated.suggestedName
+          : getSuggestedName(source, lastRun);
       const submission = ++submissionRef.current;
       const { error, expressionClause } = compile(source);
       if (error != null || expressionClause == null) {
@@ -155,7 +168,7 @@ export function useExpressionDraft({
         target,
         { clause: expressionClause, formula },
         initialDraft.hasCustomName,
-        customName,
+        customNameRef.current ?? suggestedName,
       );
       if (draft == null) {
         return;
@@ -173,21 +186,33 @@ export function useExpressionDraft({
         source: display,
         formula,
         name: draft.name,
+        suggestedName,
         previewQuery,
       });
       if (previewQuery != null) {
         draftPreview?.show(previewQuery);
       }
     },
-    [
-      compile,
-      query,
-      stageIndex,
-      target,
-      customName,
-      initialDraft,
-      draftPreview,
-    ],
+    [compile, query, stageIndex, target, initialDraft, lastRun, draftPreview],
+  );
+
+  /**
+   * Puts a formula that AI generated in the draft and runs it, with the name that AI gave
+   * it. A formula that doesn't compile in this step leaves the draft as it is, and its
+   * error is returned.
+   */
+  const runGenerated = useCallback(
+    async (source: string, name?: string): Promise<string | null> => {
+      const { error, expressionClause } = compile(source);
+      if (error != null || expressionClause == null) {
+        return error?.message ?? t`Invalid expression`;
+      }
+      const suggestedName = name?.trim() || undefined;
+      handleSourceChange(source);
+      await run(source, { suggestedName });
+      return null;
+    },
+    [compile, handleSourceChange, run],
   );
 
   const apply = useCallback(async () => {
@@ -214,7 +239,7 @@ export function useExpressionDraft({
       target,
       { clause: expressionClause, formula: lastRun.formula },
       initialDraft.hasCustomName,
-      customName,
+      customName ?? lastRun.suggestedName,
     );
     if (draft == null) {
       onClose();
@@ -276,9 +301,14 @@ export function useExpressionDraft({
     draftName: lastRun?.name,
     onSourceChange: handleSourceChange,
     run: () => run(source),
+    runGenerated,
     apply,
     submit,
   };
+}
+
+function getSuggestedName(source: string, lastRun: DraftRun | null) {
+  return source === lastRun?.source ? lastRun.suggestedName : undefined;
 }
 
 function getAction(
