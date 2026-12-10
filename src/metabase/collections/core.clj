@@ -41,7 +41,11 @@
   ensure-trash-collection!
   data-apps-ns
   data-actions-ns
-  default-allowed-namespaces]
+  default-allowed-namespaces
+  sandbox-questions-ns
+  sandbox-questions-collection-id
+  sandbox-questions-collection?
+  not-sandbox-question-clause]
  [metabase.collections.util
   annotate-dashboards
   present-collection

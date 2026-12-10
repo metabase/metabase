@@ -58,7 +58,9 @@
   To include library collections and their descendants, pass in `include-library?` as `true`.
   By default, library-type collections are excluded.
 
-  To select only collections of some types, pass them as the set `collection-types`."
+  To select only collections of some types, pass them as the set `collection-types`.
+
+  The Collection of sandbox questions is never selected."
   [{:keys [archived exclude-other-user-collections namespaces shallow collection-id personal-only include-library?
            collection-types]}]
   (cond->>
@@ -87,6 +89,7 @@
                 [:= :namespace nil])
               (when (seq namespaces)
                 [:in :namespace namespaces])]
+             [:or [:= :namespace nil] [:not= :namespace (name collection/sandbox-questions-ns)]]
              (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Collection) :id) (api/current-user-info) {:include-archived-items    (if archived
                                                                                                                                                                     :only
                                                                                                                                                                     :exclude)

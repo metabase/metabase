@@ -11,6 +11,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.change-log.core :as change-log]
    [metabase.channel.models.channel :as models.channel]
+   [metabase.collections.models.collection :as collection]
    [metabase.events.core :as events]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -984,6 +985,14 @@
     (when (and template (not (map? template)))
       (throw (ex-info "Channel template must be a map" {:status-code 400})))))
 
+(defn check-no-sandbox-question-cards
+  "Throws a 400 when one of the Cards with `card-ids`, nil ids ignored, is a sandbox question."
+  [card-ids]
+  (when-let [card-ids (not-empty (into [] (comp (remove nil?) (distinct)) card-ids))]
+    (when-let [collection-id (collection/sandbox-questions-collection-id)]
+      (when (seq (notification.db/card-ids-in-collection card-ids collection-id))
+        (throw (ex-info (tru "A sandbox question cannot be used here.") {:status-code 400}))))))
+
 (defn- check-new-notifications
   "Throws what inserting the Notifications of `rows` with their parts would throw for the first of them that is invalid,
   checking the parts of each in the order they are inserted: the Notification, its subscriptions, the templates of its
@@ -1070,6 +1079,7 @@
     (check-template-maps handlers))
   (t2/with-transaction [_conn]
     (check-new-notifications rows)
+    (check-no-sandbox-question-cards (keep #(get-in % [:payload :card_id]) rows))
     (let [instances (into [] (mapcat (comp create-batch! vec)) (partition-all mdb/create-partition-size rows))]
       (when (seq instances)
         (events/publish-event! :event/notification-row-create (events/create-event instances)))
@@ -1233,6 +1243,7 @@
                                    (some-> (notification.db/notification notification-id) hydrate-notification))
          new-notification      changes]
      (validate-email-handlers! (:handlers new-notification))
+     (check-no-sandbox-question-cards [(get-in new-notification [:payload :card_id])])
      (when existing-notification
        (t2/with-transaction [_conn]
          (let [notification-before (notification.db/notification notification-id)

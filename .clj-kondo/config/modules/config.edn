@@ -224,6 +224,7 @@
            api.eid-translation
            app-db
            appearance
+           collections
            core.version
            driver
            global-system
@@ -1959,6 +1960,7 @@
            metabase.metrics.core}
    :uses #{api
            app-db
+           collections
            lib
            lib.be
            lib.metadata
@@ -1992,6 +1994,7 @@
            metabase.model-persistence.models.persisted-info}
    :uses #{api
            app-db
+           collections
            driver
            events
            lib.schema
@@ -2083,6 +2086,7 @@
            appearance
            change-log
            channel
+           collections
            dashboards
            driver
            dynamic-goals
@@ -3563,6 +3567,7 @@
            api
            app-db
            appearance
+           collections
            driver
            events
            lib
@@ -3775,6 +3780,7 @@
            api
            api-scope
            app-db
+           collections
            database-routing
            documents
            driver
@@ -4511,6 +4517,7 @@
    :uses #{analytics
            api
            app-db
+           collections
            dependencies
            lib
            lib.be

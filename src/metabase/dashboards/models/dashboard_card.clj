@@ -467,6 +467,7 @@
         rows       (filterv #(contains? id->stored (:id %)) batch)
         changed    (filterv #(seq (dissoc % :id)) (dashcard-changes rows id->stored))]
     (check-dashcard-updates changed id->stored)
+    (card/check-not-sandbox-questions (concat (keep :card_id changed) (mapcat :series rows)))
     (write-dashcard-updates! rows changed)))
 
 (mu/defn update-dashboard-cards! :- [:sequential ::lib.schema.id/dashcard]
@@ -530,6 +531,7 @@
   "Checks and inserts the DashboardCards of `batch`, up to one partition of the call, and returns the new ones."
   [batch writer]
   (check-dashcards batch true)
+  (card/check-not-sandbox-questions (mapcat #(cons (:card_id %) (:series %)) batch))
   (insert-dashcards! batch writer))
 
 (mu/defn create-dashboard-cards! :- [:sequential :map]

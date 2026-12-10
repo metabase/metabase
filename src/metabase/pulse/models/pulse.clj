@@ -35,6 +35,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as notification.models]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -853,6 +854,7 @@
   [new-pulse-cards :- [:sequential pulse-card/NewPulseCard]]
   (when (seq new-pulse-cards)
     (t2/with-transaction [_conn]
+      (notification.models/check-no-sandbox-question-cards (map :card_id new-pulse-cards))
       (run! pulse-card/append-pulse-cards! (map vec (partition-all mdb/create-partition-size new-pulse-cards)))
       (publish-touch! (map :pulse_id new-pulse-cards))))
   nil)
@@ -1039,8 +1041,10 @@
   "Throw unless every Pulse of `rows` satisfies these rules:
 
   - it is in a Collection that can hold a Pulse (a dashboard subscription in that of its Dashboard)
-  - its PulseChannels are valid new ones"
+  - its PulseChannels are valid new ones
+  - none of its Cards is a sandbox question"
   [rows]
+  (notification.models/check-no-sandbox-question-cards (mapcat #(map :id (:cards %)) rows))
   (let [checked (assoc-dashboard-collections (mapv #(dissoc % :cards :channels) rows))
         parents (collection-parents checked)]
     (doseq [[pulse row] (map vector checked rows)]
@@ -1084,6 +1088,7 @@
                                    (when (not= (get existing id []) refs)
                                      [id refs]))))
                          with-cards)]
+    (notification.models/check-no-sandbox-question-cards (mapcat #(map :id %) (vals changed)))
     (into (replace-pulse-cards! changed (or existing {}))
           (replace-pulse-channels! (into {} (comp (filter #(contains? % :channels)) (map (juxt :id :channels))) rows)))))
 

@@ -7,6 +7,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
+   [metabase.queries.core :as queries]
    [metabase.queries.schema :as queries.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -103,6 +104,7 @@
         collections (collection/collections-for-content-checks ids)]
     (doseq [id ids]
       (collection/check-allowed-content :model/CollectionBookmark (or (get collections id) id))))
+  (queries/check-not-sandbox-questions (into [] (comp (filter #(= "card" (:type %))) (map :item_id)) rows))
   (bookmarks.db/insert-bookmarks! rows))
 
 (mu/defn delete-bookmarks! :- :nil

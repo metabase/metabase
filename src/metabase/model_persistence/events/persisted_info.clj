@@ -7,6 +7,7 @@
    [metabase.model-persistence.db :as model-persistence.db]
    [metabase.model-persistence.models.persisted-info :as persisted-info]
    [metabase.model-persistence.settings :as model-persistence.settings]
+   [metabase.queries.core :as queries]
    [metabase.util.events :as u.events]
    [metabase.util.log :as log]
    [methodical.core :as methodical]))
@@ -19,12 +20,15 @@
 
 (defn- turn-on-models!
   "Turn the persistence of the model Cards `card-ids`, at most [[mdb/create-partition-size]], on for `user-id` for those
-  whose database persists models and that have no PersistedInfo, even an `off` or `deletable` one, so only the model
-  conversion of a Card does."
+  whose database persists models, that are not sandbox questions, and that have no PersistedInfo, even an `off` or
+  `deletable` one, so only the model conversion of a Card does."
   [card-ids user-id]
   (try
     (when (model-persistence.settings/persisted-models-enabled)
-      (let [cards      (filter #(= (keyword (:type %)) :model) (model-persistence.db/cards-for-persistence card-ids))
+      (let [cards      (into []
+                             (comp (filter #(= (keyword (:type %)) :model))
+                                   (remove queries/sandbox-question?))
+                             (model-persistence.db/cards-for-persistence card-ids))
             persisting (into #{}
                              (comp (filter #(get-in % [:settings :persist-models-enabled]))
                                    (map :id))

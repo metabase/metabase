@@ -8,6 +8,7 @@
    [metabase-enterprise.replacement.protocols :as replacement.protocols]
    [metabase-enterprise.replacement.runner :as replacement.runner]
    [metabase-enterprise.replacement.source-swap :as replacement.source-swap]
+   [metabase.collections.core :as collections]
    [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -371,3 +372,29 @@
                                      (t2/select :model/FieldUserSettings :field_id [:in field-ids]))))))))]
       (copied 2)
       (is (= (copied 10) (copied 40))))))
+
+(deftest run-swap-source!-leaves-sandbox-questions-alone-test
+  (testing "run-swap-source! rewrites the ordinary dependents of a source and leaves sandbox questions as they are"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-test-user :rasta
+        (let [mp     (mt/metadata-provider)
+              orders (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
+          (mt/with-temp [:model/Card {old-id :id :as old-card} {:database_id   (mt/id)
+                                                                :dataset_query orders
+                                                                :type          :model}
+                         :model/Card {new-id :id}              {:database_id   (mt/id)
+                                                                :dataset_query orders
+                                                                :type          :model}
+                         :model/Card {child-id :id :as child}  {:database_id   (mt/id)
+                                                                :dataset_query (lib/query mp (lib.metadata/card mp old-id))}
+                         :model/Card {copy-id :id :as copy}    {:database_id   (mt/id)
+                                                                :dataset_query (lib/query mp (lib.metadata/card mp old-id))
+                                                                :collection_id (collections/sandbox-questions-collection-id)}]
+            (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+              (doseq [card [old-card child copy]]
+                (events/publish-event! :event/card-create {:changes [{:object card}] :user-id (mt/user->id :rasta)}))
+              (deps.test/synchronously-run-dependency-job!)
+              (let [source-card #(get-in (t2/select-one-fn :dataset_query :model/Card :id %) [:stages 0 :source-card])]
+                (replacement.runner/run-swap-source! [:card old-id] [:card new-id])
+                (is (= new-id (source-card child-id)))
+                (is (= old-id (source-card copy-id)))))))))))

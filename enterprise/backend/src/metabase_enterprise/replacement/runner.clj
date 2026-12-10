@@ -8,6 +8,7 @@
    [metabase-enterprise.replacement.protocols :as replacement.protocols]
    [metabase-enterprise.replacement.source-swap :as replacement.source-swap]
    [metabase-enterprise.replacement.usages :as replacement.usages]
+   [metabase.collections.core :as collections]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
@@ -128,8 +129,17 @@
         (throw (ex-info (failure-message fs (count all-transitive-dependents))
                         {:failures fs}))))))
 
+(defn- without-sandbox-questions
+  "`entities`, each `[entity-type id]`, without the sandbox questions, which only their sandbox writes."
+  [entities]
+  (let [card-ids (into [] (keep (fn [[entity-type id]] (when (= :card entity-type) id))) entities)
+        skipped  (if-let [collection-id (and (seq card-ids) (collections/sandbox-questions-collection-id))]
+                   (replacement.db/card-ids-in-collection card-ids collection-id)
+                   #{})]
+    (remove (fn [[entity-type id]] (and (= :card entity-type) (skipped id))) entities)))
+
 (defn run-swap-source!
-  "Replace all usages of `old-source` with `new-source` across all dependent entities.
+  "Replace all usages of `old-source` with `new-source` across all dependent entities, but for sandbox questions.
 
    Both arguments are [type id] pairs like [:card 123] or [:table 45].
    `progress` implements `IRunnerProgress` for tracking and cancellation.
@@ -146,7 +156,7 @@
   ([old-source
     new-source
     progress]
-   (let [all-transitive (replacement.usages/transitive-usages old-source)]
+   (let [all-transitive (without-sandbox-questions (replacement.usages/transitive-usages old-source))]
      (run-swap* {:all-transitive-dependents all-transitive}
                 old-source new-source progress))))
 

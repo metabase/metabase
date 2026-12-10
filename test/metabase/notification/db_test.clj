@@ -27,3 +27,13 @@
           (is (= (read-all) (mt/with-partition-size 2 (read-all))))
           (is (< (t2/with-call-count [calls] (read-all) (calls))
                  (t2/with-call-count [calls] (mt/with-partition-size 2 (read-all)) (calls)))))))))
+
+(deftest card-ids-in-collection-over-partitions-match-single-statement-test
+  (mt/with-temp [:model/Collection {coll :id} {}
+                 :model/Card       {c1 :id}   {:collection_id coll}
+                 :model/Card       {c2 :id}   {:collection_id coll}
+                 :model/Card       {c3 :id}   {:collection_id coll}
+                 :model/Card       {c4 :id}   {}]
+    (let [read-ids #(notification.db/card-ids-in-collection [c1 c2 c3 c4] coll)]
+      (is (= #{c1 c2 c3} (read-ids)))
+      (is (= (read-ids) (mt/with-partition-size 2 (read-ids)))))))

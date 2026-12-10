@@ -79,6 +79,13 @@
   [card-id :- ::lib.schema.id/card]
   (t2/select-one :model/Card :id card-id))
 
+(mu/defn card-ids-in-collection :- [:set ::lib.schema.id/card]
+  "The ids among `card-ids` of the Cards in the Collection with `collection-id`."
+  [card-ids      :- [:sequential ::lib.schema.id/card]
+   collection-id :- ::lib.schema.id/collection]
+  (or (mdb/select-batched-set #(t2/select-pks-set :model/Card :id [:in %] :collection_id collection-id) card-ids)
+      #{}))
+
 (mu/defn card-with-table-exists?
   "Whether one of the Cards with `card-ids` is on the Table with `table-id`."
   [card-ids :- [:set ::lib.schema.id/card]
