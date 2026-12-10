@@ -14,11 +14,20 @@
    :headers {"Content-Type" "application/json"}
    :body    (json/encode {:error error-code :error_description (str "stub refused: " error-code)})})
 
+(defn closed-port-url
+  "An `http://localhost` URL on a port that nothing listens on."
+  []
+  (let [port (with-open [socket (java.net.ServerSocket. 0)]
+               (.getLocalPort socket))]
+    (str "http://localhost:" port)))
+
 (defn do-with-stub-idp
   "Calls `f` with the issuer URI of a stub IdP on a free local port, and returns what `f` returns. The stub serves a
-  discovery document, with `grant-types-supported` as its `grant_types_supported` when given, and its token endpoint
-  answers every request with the Ring response `token-response`. The stub stops when `f` returns."
-  [{:keys [token-response grant-types-supported]} f]
+  discovery document, with `grant-types-supported` as its `grant_types_supported` when non-nil, then passed through
+  `update-discovery` when given. The stub's token endpoint answers every request with the Ring response
+  `token-response`. The stub stops when `f` returns."
+  [{:keys [token-response grant-types-supported update-discovery]
+    :or   {update-discovery identity}} f]
   (let [issuer (promise)]
     (server.tu/do-with-test-server
      (fn [{:keys [uri]} respond _raise]
@@ -27,11 +36,13 @@
           "/.well-known/openid-configuration"
           {:status  200
            :headers {"Content-Type" "application/json"}
-           :body    (json/encode (cond-> {:issuer                 @issuer
-                                          :authorization_endpoint (str @issuer "/authorize")
-                                          :token_endpoint         (str @issuer "/token")
-                                          :jwks_uri               (str @issuer "/jwks")}
-                                   grant-types-supported (assoc :grant_types_supported grant-types-supported)))}
+           :body    (json/encode (update-discovery
+                                  (cond-> {:issuer                 @issuer
+                                           :authorization_endpoint (str @issuer "/authorize")
+                                           :token_endpoint         (str @issuer "/token")
+                                           :jwks_uri               (str @issuer "/jwks")}
+                                    (some? grant-types-supported)
+                                    (assoc :grant_types_supported grant-types-supported))))}
           "/token"
           token-response
           {:status 404 :body "Not found"})))

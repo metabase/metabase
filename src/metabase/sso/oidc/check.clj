@@ -70,24 +70,27 @@
     scopes))
 
 (defn- client-credentials-unadvertised?
-  "True iff `grant-types-supported`, the discovery document's list of grant types, is present and lacks
+  "True iff `grant-types-supported`, the discovery document's list of grant types, is a non-empty list that lacks
   `client_credentials`."
   [grant-types-supported]
+  ;; An empty list says the IdP offers no grant at all, not even the authorization code grant that login needs, so
+  ;; it tells us nothing about client_credentials.
   (and (sequential? grant-types-supported)
+       (seq grant-types-supported)
        (not-any? #{"client_credentials"} grant-types-supported)))
 
 (defn check-credentials
   "Validate client credentials by POSTing a client_credentials grant to the token endpoint.
 
-   `grant-types-supported` is the `grant_types_supported` list of the issuer's discovery document, or nil when the
+   `grant-types-supported` is the `grant_types_supported` value of the issuer's discovery document, or nil when the
    document has none.
 
    Interprets the response:
    - HTTP 200 → credentials confirmed valid
    - `unsupported_grant_type` / `unauthorized_client` → inconclusive (IdP may not have checked the secret)
    - `invalid_client` → invalid credentials
-   - when `grant-types-supported` is a list without `client_credentials`, any other OAuth error with a 4xx status
-     other than 401 → inconclusive (the IdP does not offer the grant; a 401 says client authentication failed)
+   - when `grant-types-supported` is a non-empty list without `client_credentials`, any other OAuth error with a 4xx
+     status other than 401 → inconclusive (the IdP does not offer the grant; a 401 says client authentication failed)
    - Other errors → reported as-is
 
    Returns `{:step :credentials, :success bool, :verified bool, :error str?}`.

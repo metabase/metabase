@@ -122,6 +122,41 @@
                                       :token-response        (oidc.tu/token-error-response 400 "invalid_grant")}
                                      400)))))))
 
+(deftest update-provider-with-idp-that-does-not-offer-client-credentials-81559-test
+  (testing "An admin can update a provider whose IdP does not offer the client_credentials grant (#81559)"
+    (mt/with-additional-premium-features #{:sso-oidc}
+      (oidc.tu/do-with-stub-idp
+       {:grant-types-supported ["authorization_code" "refresh_token"]
+        :token-response        (oidc.tu/token-error-response 400 "invalid_grant")}
+       (fn [issuer]
+         (mt/with-temporary-setting-values [oidc-providers [test-provider]]
+           (mt/user-http-request :crowberto :put 200 "ee/sso/oidc/test-okta"
+                                 {:issuer-uri issuer :login-prompt "Duo"})
+           (is (= {:issuer-uri issuer :login-prompt "Duo"}
+                  (select-keys (sso-settings/get-oidc-provider "test-okta") [:issuer-uri :login-prompt])))))))))
+
+(deftest check-endpoint-reports-unverified-credentials-81559-test
+  (testing (str "The check endpoint answers 200 with unverified credentials for an IdP that does not offer"
+                " client_credentials, and 400 when the IdP rejects the client (#81559)")
+    (mt/with-additional-premium-features #{:sso-oidc}
+      (doseq [[token-response expected-status expected]
+              [[(oidc.tu/token-error-response 400 "invalid_grant")
+                200
+                {:ok true :credentials {:step "credentials" :success true :verified false}}]
+               [(oidc.tu/token-error-response 401 "invalid_client")
+                400
+                "Invalid client ID or client secret"]]]
+        (testing (:body token-response)
+          (oidc.tu/do-with-stub-idp
+           {:grant-types-supported ["authorization_code" "refresh_token"]
+            :token-response        token-response}
+           (fn [issuer]
+             (is (=? expected
+                     (mt/user-http-request :crowberto :post expected-status "ee/sso/oidc/check"
+                                           {:issuer-uri    issuer
+                                            :client-id     "test-client-id"
+                                            :client-secret "test-client-secret"}))))))))))
+
 (deftest read-providers-test
   (testing "Reading OIDC providers"
     (mt/with-additional-premium-features #{:sso-oidc}

@@ -110,6 +110,12 @@
   "The `grant_types_supported` that Duo's discovery document lists."
   ["authorization_code" "refresh_token"])
 
+(def ^:private grant-types-with-client-credentials
+  ["authorization_code" "client_credentials" "refresh_token"])
+
+(def ^:private verified
+  {:ok true :credentials {:step :credentials :success true :verified true}})
+
 (def ^:private unverified
   {:ok true :credentials {:step :credentials :success true :verified false}})
 
@@ -126,67 +132,140 @@
   {:ok          false
    :credentials {:step :credentials :success false :verified true :error "Invalid client ID or client secret"}})
 
+(def ^:private token-granted
+  {:status  200
+   :headers {"Content-Type" "application/json"}
+   :body    "{\"access_token\":\"tok\",\"token_type\":\"Bearer\"}"})
+
+(defn- json-response
+  [status body]
+  {:status status :headers {"Content-Type" "application/json"} :body body})
+
+(deftest check-idp-that-offers-client-credentials-81559-test
+  (testing "An IdP whose discovery document lists client_credentials is checked as before (#81559)"
+    (let [check (fn [token-response]
+                  (check-against-stub {:grant-types-supported grant-types-with-client-credentials
+                                       :token-response        token-response}))]
+      (testing "a token for the client verifies the credentials"
+        (is (= verified (check token-granted))))
+      (testing "invalid_client fails"
+        (doseq [status [400 401]]
+          (testing (str "HTTP " status)
+            (is (= invalid-client (check (oidc.tu/token-error-response status "invalid_client")))))))
+      (testing "other OAuth errors fail, including invalid_grant, which authentik sends for a wrong secret"
+        (doseq [error-code ["invalid_grant" "invalid_request" "invalid_scope"]]
+          (testing error-code
+            (is (= (unexpected-response 400 error-code)
+                   (check (oidc.tu/token-error-response 400 error-code)))))))
+      (testing "unsupported_grant_type and unauthorized_client (Keycloak without service accounts) pass unverified"
+        (doseq [[status error-code] [[400 "unsupported_grant_type"] [401 "unauthorized_client"]]]
+          (testing (str status " " error-code)
+            (is (= unverified (check (oidc.tu/token-error-response status error-code))))))))))
+
 (deftest check-passes-unverified-when-idp-does-not-offer-client-credentials-81559-test
   (testing (str "An IdP whose discovery document lists grant types without client_credentials passes the check,"
-                " unverified, when it refuses the probe with an OAuth error (#81559)")
+                " unverified, when it refuses the probe with an OAuth error and a 4xx status other than 401 (#81559)")
     (doseq [[status error-code] [[400 "invalid_grant"]
                                  [400 "invalid_request"]
                                  [400 "invalid_scope"]
                                  [400 "access_denied"]
-                                 [403 "invalid_grant"]]]
+                                 [400 "unsupported_grant_type"]
+                                 [401 "unauthorized_client"]
+                                 [403 "invalid_grant"]
+                                 [499 "invalid_grant"]]]
       (testing (str status " " error-code)
         (is (= unverified
                (check-against-stub {:grant-types-supported grant-types-without-client-credentials
                                     :token-response        (oidc.tu/token-error-response status error-code)})))))))
 
+(deftest check-verifies-when-idp-that-does-not-offer-client-credentials-grants-a-token-81559-test
+  (testing "An IdP that does not list client_credentials but grants a token verifies the credentials (#81559)"
+    (is (= verified
+           (check-against-stub {:grant-types-supported grant-types-without-client-credentials
+                                :token-response        token-granted})))))
+
 (deftest check-fails-on-rejected-client-when-idp-does-not-offer-client-credentials-81559-test
-  (testing "An IdP that does not offer client_credentials still fails the check when it rejects the client (#81559)"
-    (doseq [status [400 401]]
-      (testing (str "invalid_client with HTTP " status)
-        (is (= invalid-client
-               (check-against-stub {:grant-types-supported grant-types-without-client-credentials
-                                    :token-response        (oidc.tu/token-error-response status "invalid_client")})))))
-    (testing "HTTP 401 with another code"
-      (is (= (unexpected-response 401 "invalid_grant")
-             (check-against-stub {:grant-types-supported grant-types-without-client-credentials
-                                  :token-response        (oidc.tu/token-error-response 401 "invalid_grant")}))))
-    (testing "a server error"
-      (is (= (unexpected-response 500 "server_error")
-             (check-against-stub {:grant-types-supported grant-types-without-client-credentials
-                                  :token-response        (oidc.tu/token-error-response 500 "server_error")}))))
-    (testing "a body that is not JSON"
-      (is (false? (:ok (check-against-stub {:grant-types-supported grant-types-without-client-credentials
-                                            :token-response        {:status  400
-                                                                    :headers {"Content-Type" "text/html"}
-                                                                    :body    "<html>Bad Request</html>"}})))))))
+  (testing "An IdP that does not offer client_credentials still fails the check (#81559)"
+    (let [check (fn [token-response]
+                  (check-against-stub {:grant-types-supported grant-types-without-client-credentials
+                                       :token-response        token-response}))]
+      (testing "when it answers invalid_client, as for a wrong secret"
+        (doseq [status [400 401]]
+          (testing (str "HTTP " status)
+            (is (= invalid-client (check (oidc.tu/token-error-response status "invalid_client")))))))
+      (testing "when it answers HTTP 401 with another code"
+        (is (= (unexpected-response 401 "invalid_grant")
+               (check (oidc.tu/token-error-response 401 "invalid_grant")))))
+      (testing "when the status is not 4xx"
+        (doseq [[status error-code] [[302 "invalid_grant"] [500 "server_error"]]]
+          (testing (str status " " error-code)
+            (is (= (unexpected-response status error-code)
+                   (check (oidc.tu/token-error-response status error-code)))))))
+      (testing "when the JSON body has no error code"
+        (is (=? {:ok false :credentials {:success false :verified true}}
+                (check (json-response 400 "{\"message\":\"Bad Request\"}")))))
+      (testing "when the error code is not a string"
+        (is (=? {:ok false :credentials {:success false :verified true}}
+                (check (json-response 400 "{\"error\":{\"code\":\"invalid_grant\"}}")))))
+      (testing "when the body is not JSON"
+        (is (false? (:ok (check {:status  400
+                                 :headers {"Content-Type" "text/html"}
+                                 :body    "<html>Bad Request</html>"}))))))
+    (testing "when the token endpoint cannot be reached"
+      (let [result (oidc.tu/do-with-stub-idp
+                    {:grant-types-supported grant-types-without-client-credentials
+                     :update-discovery      #(assoc % :token_endpoint (str (oidc.tu/closed-port-url) "/token"))}
+                    (fn [issuer]
+                      (check/check-oidc-configuration issuer "client-id" "client-secret" ["openid"])))]
+        (is (false? (:ok result)))
+        (is (=? {:success false :verified false :error #"^Could not connect to token endpoint: .+"}
+                (:credentials result)))))))
 
-(deftest check-keeps-error-codes-when-idp-may-offer-client-credentials-81559-test
-  (testing (str "An IdP whose discovery document lists client_credentials, or lists no grant types, fails the"
-                " check on invalid_grant and invalid_request, which authentik sends for a wrong secret (#81559)")
-    (doseq [grant-types [["authorization_code" "client_credentials"] nil]
-            error-code  ["invalid_grant" "invalid_request"]]
-      (testing (str (pr-str grant-types) " " error-code)
-        (is (= (unexpected-response 400 error-code)
-               (check-against-stub {:grant-types-supported grant-types
-                                    :token-response        (oidc.tu/token-error-response 400 error-code)}))))))
-  (testing "unsupported_grant_type at HTTP 400 and unauthorized_client at HTTP 401 (Keycloak) still pass unverified"
-    (doseq [[status error-code] [[400 "unsupported_grant_type"] [401 "unauthorized_client"]]]
-      (testing (str status " " error-code)
-        (is (= unverified
-               (check-against-stub {:grant-types-supported ["authorization_code" "client_credentials"]
-                                    :token-response        (oidc.tu/token-error-response status error-code)}))))))
-  (testing "HTTP 200 verifies the credentials"
-    (is (= {:ok true :credentials {:step :credentials :success true :verified true}}
-           (check-against-stub {:grant-types-supported ["authorization_code" "client_credentials"]
-                                :token-response        {:status  200
-                                                        :headers {"Content-Type" "application/json"}
-                                                        :body    "{\"access_token\":\"tok\"}"}})))))
+(deftest check-ignores-grant-types-that-do-not-list-grants-81559-test
+  (testing (str "When the discovery document has no grant_types_supported, an empty list, or a value that is not a"
+                " list, the check behaves as for an IdP that offers client_credentials (#81559)")
+    (doseq [grant-types [nil [] "authorization_code"]]
+      (testing (pr-str grant-types)
+        (let [check (fn [token-response]
+                      (check-against-stub {:grant-types-supported grant-types
+                                           :token-response        token-response}))]
+          (testing "a token verifies the credentials"
+            (is (= verified (check token-granted))))
+          (testing "invalid_client fails"
+            (is (= invalid-client (check (oidc.tu/token-error-response 401 "invalid_client")))))
+          (testing "other OAuth errors fail"
+            (doseq [error-code ["invalid_grant" "invalid_request" "invalid_scope"]]
+              (testing error-code
+                (is (= (unexpected-response 400 error-code)
+                       (check (oidc.tu/token-error-response 400 error-code)))))))
+          (testing "unsupported_grant_type passes unverified"
+            (is (= unverified (check (oidc.tu/token-error-response 400 "unsupported_grant_type"))))))))))
 
-(deftest check-fails-without-discovery-document-81559-test
-  (testing "The check fails when the issuer serves no discovery document"
-    (oidc.tu/do-with-stub-idp
-     {:token-response {:status 200}}
-     (fn [issuer]
-       (is (= {:ok false}
-              (-> (check/check-oidc-configuration (str issuer "/missing") "client-id" "client-secret" ["openid"])
-                  (select-keys [:ok :credentials]))))))))
+(deftest check-fails-without-usable-discovery-document-81559-test
+  (testing "The check fails, and never probes the token endpoint, when discovery fails"
+    (let [probed? (atom false)
+          stub    {:grant-types-supported grant-types-without-client-credentials
+                   :token-response        token-granted}
+          check   (fn [issuer]
+                    (mt/with-dynamic-fn-redefs [oidc.http/oidc-post (fn [& _] (reset! probed? true) nil)]
+                      (check/check-oidc-configuration issuer "client-id" "client-secret" ["openid"])))]
+      (testing "when the issuer serves no discovery document"
+        (oidc.tu/do-with-stub-idp
+         stub
+         (fn [issuer]
+           (is (=? {:ok false :discovery {:success false :error #"^Could not fetch OIDC discovery document from .+"}}
+                   (check (str issuer "/missing")))))))
+      (testing "when the issuer cannot be reached"
+        (is (=? {:ok false :discovery {:success false :error #"^Could not fetch OIDC discovery document from .+"}}
+                (check (oidc.tu/closed-port-url)))))
+      (testing "when the discovery document has no token endpoint"
+        (oidc.tu/do-with-stub-idp
+         (assoc stub :update-discovery #(dissoc % :token_endpoint))
+         (fn [issuer]
+           (is (=? {:ok        false
+                    :discovery {:success false
+                                :error   (str "Discovery document is missing required endpoints"
+                                              " (authorization, token, or JWKS)")}}
+                   (check issuer))))))
+      (testing "the token endpoint was never probed"
+        (is (false? @probed?))))))
