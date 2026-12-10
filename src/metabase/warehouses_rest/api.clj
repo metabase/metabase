@@ -569,7 +569,14 @@
       [:name          :string]
       [:base_type     :string]
       [:semantic_type {:optional true} :string]
-      [:pk            {:optional true} :boolean]
+      [:pk            {:optional    true
+                       :description (str "True for a primary key declared in the database or marked as an entity key "
+                                         "in Metabase.")}
+       :boolean]
+      [:database_is_pk {:optional    true
+                        :description (str "True only for a primary key declared in the database. Many warehouses do "
+                                          "not enforce it.")}
+       :boolean]
       [:fk_target     {:optional true}
        [:map {:closed true}
         [:table_id ::lib.schema.id/table]

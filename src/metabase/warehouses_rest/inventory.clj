@@ -575,11 +575,15 @@
     (keyword? x) (u/qualified-name x)
     :else        (str x)))
 
-(defn- structure-column [{:keys [base_type semantic_type database_is_pk fk_target], column-name :name}]
+(defn- structure-column
+  "One column of a family. `:pk` is true for a primary key declared in the database or marked `type/PK` in
+  Metabase. `:database_is_pk` is true only for a primary key declared in the database."
+  [{:keys [base_type semantic_type database_is_pk fk_target], column-name :name}]
   (m/assoc-some {:name column-name, :base_type (type-name base_type)}
-                :semantic_type (some-> semantic_type type-name)
-                :pk            (when (or database_is_pk (= "PK" (some-> semantic_type type-name))) true)
-                :fk_target     fk_target))
+                :semantic_type  (some-> semantic_type type-name)
+                :pk             (when (or database_is_pk (= "PK" (some-> semantic_type type-name))) true)
+                :database_is_pk (when database_is_pk true)
+                :fk_target      fk_target))
 
 (defn- structure-family
   "One table family of a schema group, as data. `table-of` finds a table by schema and name."

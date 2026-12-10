@@ -1135,7 +1135,7 @@
                  :members [{:id (mt/id :orders), :schema "PUBLIC", :name "ORDERS"}]
                  :copies  []}
                 orders))
-        (is (=? {:name "ID", :semantic_type "PK", :pk true}
+        (is (=? {:name "ID", :semantic_type "PK", :pk true, :database_is_pk true}
                 (m/find-first #(= "ID" (:name %)) (:columns orders))))
         (is (=? {:name      "USER_ID"
                  :fk_target {:table_id (mt/id :people), :schema "PUBLIC", :table "PEOPLE", :field "ID"}}

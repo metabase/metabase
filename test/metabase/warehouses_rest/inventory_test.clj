@@ -214,9 +214,20 @@
                                             :estimated_rows 10
                                             :entity_type    "entity/UserTable"
                                             :data_layer     "final"
-                                            :columns        [{:name "id", :base_type "BigInteger", :semantic_type "PK", :pk true}
+                                            :columns        [{:name "id", :base_type "BigInteger", :semantic_type "PK", :pk true
+                                                              :database_is_pk true}
                                                              {:name "email", :base_type "Text"}]}]}]}
               (:structure result))))
+    (testing "a column has :database_is_pk only when the database declares it the primary key"
+      (let [columns (fn [fields]
+                      (-> (inventory/inventory "db" [{:schema "s", :name "t", :fields fields}] :structure? true)
+                          (get-in [:structure :schema_groups 0 :families 0 :columns])))]
+        (is (= [{:name "id", :base_type "BigInteger", :semantic_type "PK", :pk true}
+                {:name "code", :base_type "Text", :pk true, :database_is_pk true}
+                {:name "note", :base_type "Text"}]
+               (columns [{:name "id", :base_type :type/BigInteger, :semantic_type :type/PK, :database_is_pk false}
+                         {:name "code", :base_type :type/Text, :database_is_pk true}
+                         {:name "note", :base_type :type/Text, :database_is_pk nil}])))))
     (testing "the families of the structure are the entries of the text"
       (is (= (:entries result)
              (count (mapcat :families (:schema_groups (:structure result)))))))
