@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
-import { Button, Group, Icon } from "metabase/ui";
+import { Button, Group, Icon, Tooltip } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 import type {
   CardDisplayType,
@@ -30,6 +30,7 @@ type AnalysisToolbarProps = {
   query: Lib.Query | undefined;
   baseQuery: Lib.Query | undefined;
   areFiltersExpanded: boolean;
+  isSegmentsOpen: boolean;
   isSetupOpen: boolean;
   canSave: boolean;
   isSaveDisabled: boolean;
@@ -38,7 +39,8 @@ type AnalysisToolbarProps = {
   onTableChange?: (tableId: TableId) => void;
   onChangeSettings: (changes: Partial<CommonSettings>) => void;
   onToggleFilters: () => void;
-  onAddFirstFilter: (baseQuery: Lib.Query) => void;
+  onAddFilter: (baseQuery: Lib.Query) => void;
+  onToggleSegments: () => void;
   onToggleSetup: () => void;
   onSave: () => void;
 };
@@ -55,6 +57,7 @@ export const AnalysisToolbar = ({
   query,
   baseQuery,
   areFiltersExpanded,
+  isSegmentsOpen,
   isSetupOpen,
   canSave,
   isSaveDisabled,
@@ -62,7 +65,8 @@ export const AnalysisToolbar = ({
   onTableChange,
   onChangeSettings,
   onToggleFilters,
-  onAddFirstFilter,
+  onAddFilter,
+  onToggleSegments,
   onToggleSetup,
   onSave,
 }: AnalysisToolbarProps) => (
@@ -92,8 +96,19 @@ export const AnalysisToolbar = ({
           query={baseQuery}
           isExpanded={areFiltersExpanded}
           onToggle={onToggleFilters}
-          onAdd={onAddFirstFilter}
+          onAdd={onAddFilter}
         />
+        <Tooltip label={t`Event segments`}>
+          <Button
+            variant="default"
+            px="sm"
+            aria-label={t`Event segments`}
+            aria-pressed={isSegmentsOpen}
+            disabled={settings === undefined}
+            leftSection={<Icon name="segment" />}
+            onClick={onToggleSegments}
+          />
+        </Tooltip>
       </Button.Group>
       {settings !== undefined && <CountingMenu value={settings.counting} />}
       <Button
