@@ -516,7 +516,9 @@
                              :expectations []})
                  create!  (fn [rows] (mapv :id (data-testing.models/create-saved-tests! model rows nil)))
                  update!  (fn [rows] (data-testing.models/update-saved-tests! model rows nil))
-                 named    (fn [test-name] (t2/count model subject-key subject-id :name test-name))
+                 ;; Compared in Clojure: on MySQL, `name = 'A'` also matches "a" and "A ".
+                 named    (fn [test-name]
+                            (count (filter #{test-name} (t2/select-fn-vec :name model subject-key subject-id))))
                  [a]      (create! [(row subject-id "A")])
                  code     (str (name test-type) "-test.duplicate-name")
                  taken-by (fn [id]
