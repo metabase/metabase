@@ -130,6 +130,16 @@
       (testing "the same tokens of a grant the user did not revoke work"
         (accepted! other (write-tokens! :rasta other))))))
 
+(deftest revoked-client-is-not-listed-test
+  (testing "a client an admin revoked stays out of the list, also when a token was written after the revoke"
+    (let [client (oauth-server.tu/create-client!)
+          other  (oauth-server.tu/create-client! :client_name "Egret MCP")]
+      (grant! :rasta client)
+      (grant! :rasta other)
+      (oauth-server/revoke-clients! [(:client_id client)] (mt/user->id :crowberto))
+      (write-tokens! :rasta client)
+      (is (= [(:client_id other)] (map :client_id (grants :rasta)))))))
+
 (deftest revoking-an-approval-with-no-tokens-yet-test
   (testing "A revoke between a first code exchange's consuming its code and writing its tokens finds neither, and still
            refuses the tokens"
