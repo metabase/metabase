@@ -414,12 +414,18 @@
         (mt/with-premium-features features
           (mt/with-temp-vals-in-db :model/Metabot (internal-metabot-id)
                                    {:use_verified_content use-verified? :collection_id nil}
-            (is (= {:curated-only? use-verified? :collection-id nil}
+            (is (= {:curated-only? use-verified? :collection-id nil :remote-sync-enabled? false}
                    (metabot-scope/internal-metabot-scope))))))))
   (testing ":collection-id is read straight from the internal Metabot row regardless of premium features"
     (mt/with-temp [:model/Collection {coll-id :id} {:name "metabot scope test coll"}]
       (mt/with-premium-features #{}
         (mt/with-temp-vals-in-db :model/Metabot (internal-metabot-id)
                                  {:use_verified_content false :collection_id coll-id}
-          (is (= {:curated-only? false :collection-id coll-id}
-                 (metabot-scope/internal-metabot-scope))))))))
+          (is (= {:curated-only? false :collection-id coll-id :remote-sync-enabled? false}
+                 (metabot-scope/internal-metabot-scope)))))))
+  (testing ":remote-sync-enabled? follows the remote sync setting, so official collections stop counting as curated
+           while it is on (BOT-2955)"
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url "https://github.com/test/repo.git"]
+        (is (=? {:remote-sync-enabled? true}
+                (metabot-scope/internal-metabot-scope)))))))

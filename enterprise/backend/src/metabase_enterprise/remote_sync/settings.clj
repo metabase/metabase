@@ -83,6 +83,14 @@
   :visibility :admin
   :encryption :when-encryption-key-set
   :export? false
+  ;; Setting or clearing the URL turns remote sync on or off, which changes what search counts as curated (official
+  ;; collections count only while it is off), so it reindexes search. The API saves in a transaction, and a reindex on
+  ;; another node must read the committed setting.
+  :setter (fn [new-value]
+            (let [enabled-before? (git-sync-enabled)]
+              (setting/set-value-of-type! :string :git-sync-url new-value)
+              (when (not= enabled-before? (git-sync-enabled))
+                (mdb/do-after-commit search.task.search-index/trigger-reindex!))))
   :can-read-from-env? true)
 
 (defsetting git-sync-type
@@ -252,12 +260,10 @@
 (defn save!
   "Saves the remote sync `settings`, except those set by environment variables, in the default worktree only, checking
   the repository first when they change it, refusing a switch to read-only while there are worktrees, turning remote
-  sync off and deleting the worktrees for a blank URL and syncing `default-branch` when they name none.
-  Turning remote sync on or off reindexes search, whose curated flag counts official collections only while it is off."
+  sync off and deleting the worktrees for a blank URL and syncing `default-branch` when they name none."
   [settings default-branch]
   (mdb/check-default-worktree (tru "Git integration settings can only be changed in the default worktree."))
-  (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))
-        enabled-before? (enabled?)]
+  (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))]
     (if (and (contains? settings :git-sync-url) (str/blank? (:git-sync-url settings)))
       (do (remote-sync-worktree/delete-remote-sync-worktrees! (mapv :id (remote-sync.db/non-default-worktrees)))
           (run! #(setting/set! % nil) [:git-sync-url :git-sync-token :git-sync-branch
@@ -273,9 +279,7 @@
                           (assoc :git-sync-token (token settings)))]
             (setting/set! k v)))
         (when (and (setting/get :git-sync-url) (str/blank? (setting/get :git-sync-branch)))
-          (setting/set! :git-sync-branch default-branch))))
-    (when (not= enabled-before? (enabled?))
-      (search.task.search-index/trigger-reindex!))))
+          (setting/set! :git-sync-branch default-branch))))))
 
 (defn set-synced-collections!
   "Syncs the top-level collections whose id `collections` maps to true, and their descendants, and stops syncing those

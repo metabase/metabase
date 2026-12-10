@@ -55,8 +55,8 @@
   ;; No feature gate: the index stores this result at ingestion, and a signal stays set after its feature is gone
   ;; (an official or remote-synced collection keeps its flag), so the stored flag can count content that the
   ;; feature-gated checks no longer count.
-  ;; Remote sync is a setting, not a signal of the row, so turning it on or off reindexes search
-  ;; (metabase-enterprise.remote-sync.settings/save!).
+  ;; Remote sync is a setting, not a signal of the row, so turning it on or off reindexes search (the setter of
+  ;; metabase-enterprise.remote-sync.settings/git-sync-url).
   (boolean
    (or (as-bool verified)
        (and (not remote-sync-enabled?) (as-bool official_collection))

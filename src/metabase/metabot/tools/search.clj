@@ -21,6 +21,7 @@
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.transforms.core :as transforms]
@@ -54,7 +55,10 @@
         ;; Curation signals beyond verified, so the LLM can see *why* content is curated. `:curated` is
         ;; the precomputed rollup (present on the appdb/semantic engines); `:data_layer` is table-only.
         ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
-        official? (= "official" (:authority_level collection-info))
+        ;; The frontend stops showing official collections as official while remote sync is on, and they stop
+        ;; counting as curated (see metabase.collections.curation/curated?), so the model isn't told otherwise.
+        official? (and (= "official" (:authority_level collection-info))
+                       (not (remote-sync/enabled?)))
         ;; Only the indexed engines score :official-collection, so only their results carry `:in_library`.
         indexed-engine? (u/seek #(= :official-collection (:name %)) scores)
         common-fields (m/assoc-some {:id          (:id result)
@@ -688,7 +692,9 @@
                ". If other types could match, add them to `entity_types`."))
 
     (curation/curated-search? metabot profile-id)
-    (conj "This Metabot searches only curated content, such as verified items and items in official collections.")
+    (conj (if (remote-sync/enabled?)
+            "This Metabot searches only curated content, such as verified items and items in synced collections."
+            "This Metabot searches only curated content, such as verified items and items in official collections."))
 
     (confined-collection-id metabot profile-id)
     (conj "This Metabot searches only inside its own collection.")))

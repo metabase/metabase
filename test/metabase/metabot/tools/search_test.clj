@@ -20,6 +20,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search-core]
    [metabase.search.engine :as search.engine]
    [metabase.search.test-util :as search.tu]
@@ -796,6 +797,22 @@
               :curated        true
               :data_layer     "final"
               :collection     {:id 3 :name "Official" :authority_level "official"}})))))
+
+(deftest postprocess-search-result-official-under-remote-sync-test
+  (testing "while remote sync is on, an item in an official collection isn't marked official, as the frontend stops
+           showing it as official and search stops counting it as curated (BOT-2955)"
+    (mt/with-dynamic-fn-redefs [remote-sync/enabled? (constantly true)]
+      (is (=? {:official false}
+              (#'search/postprocess-search-result
+               {:model        "table"
+                :id           9
+                :table_name   "Gold"
+                :name         "Gold"
+                :database_id  1
+                :table_schema "public"
+                :collection   {:id 3 :name "Official" :authority_level "official"}})))
+      (is (= ["This Metabot searches only curated content, such as verified items and items in synced collections."]
+             (#'search/search-restrictions [] {:metabot {:use_verified_content true}} {}))))))
 
 (deftest ^:parallel search-result-xml-renders-curation-signals-test
   (testing "the XML the LLM sees carries curated and data_layer for a table result, and no data_authority"
