@@ -433,3 +433,56 @@
               (testing (str "GET /api/" path " of a subject with three tests sends as many statements as of a "
                             "subject with one")
                 (is (= (:calls one) (:calls three)))))))))))
+
+(defn subjects-on!
+  "Creates, on the Database `db-id`, a Table and one subject of each kind a saved test can have, and returns their ids
+  by kind: a model card, and a card, a transform, a segment and a measure on the Table, a query action, an implicit
+  action of the Table, and an implicit action of the model card."
+  [db-id]
+  (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :schema "PUBLIC" :name "ORDERS" :active true})
+        mp       (lib-be/application-database-metadata-provider db-id)
+        native   {:database db-id :type :native :native {:query "SELECT * FROM ORDERS"}}
+        card!    #(t2/insert-returning-pk! :model/Card (merge (mt/with-temp-defaults :model/Card)
+                                                              {:database_id db-id :dataset_query native}
+                                                              %))
+        action!  #(t2/insert-returning-pk! :model/Action (merge {:name                   "action"
+                                                                 :parameters             []
+                                                                 :visualization_settings {}}
+                                                                %))
+        model-id (card! {:type :model})
+        query    (action! {:type :query})
+        by-table (action! {:type :implicit})
+        by-model (action! {:type :implicit :model_id model-id})]
+    (t2/insert! :model/QueryAction {:action_id     query
+                                    :database_id   db-id
+                                    :dataset_query {:database db-id :type :native
+                                                    :native   {:query "UPDATE ORDERS SET ID = 1"}}})
+    (t2/insert! :model/ImplicitAction [{:action_id by-table :kind "row/create" :table_id table-id}
+                                       {:action_id by-model :kind "row/create"}])
+    {:model        model-id
+     :card         (card! {})
+     :transform    (t2/insert-returning-pk! :model/Transform
+                                            {:name   "on the database"
+                                             :source {:type :query :query (lib/native-query mp "SELECT * FROM ORDERS")}
+                                             :target {:type "table" :schema "PUBLIC" :name "out" :database db-id}})
+     :segment      (t2/insert-returning-pk! :model/Segment
+                                            {:name       "on the database"
+                                             :creator_id (mt/user->id :crowberto)
+                                             :definition (lib/filter (lib/query mp (lib.metadata/table mp table-id))
+                                                                     (lib/= 1 1))})
+     :measure      (t2/insert-returning-pk! :model/Measure
+                                            (assoc (measure-on table-id "on the database")
+                                                   :creator_id (mt/user->id :crowberto)))
+     :query-action query
+     :table-action by-table
+     :model-action by-model}))
+
+(defmacro with-subject-cleanup
+  "Runs `body`, then deletes the subjects that [[subjects-on!]] created, their Tables and saved tests, and the Databases
+  created meanwhile."
+  [& body]
+  `(mt/with-model-cleanup [:model/CardTest :model/TransformTest :model/SegmentTest :model/MeasureTest :model/ActionTest
+                           :model/DependencyStatus :model/Dependency :model/QueryAction :model/ImplicitAction
+                           :model/Action :model/Segment :model/Measure :model/Transform :model/Card :model/Table
+                           :model/Database]
+     ~@body))

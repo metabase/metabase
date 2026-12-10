@@ -213,8 +213,8 @@
                        "`:database-id` reads, such as the query of the model of an implicit action.")}
     [:map-of :keyword [:set :keyword]]]
    [:subject-ids-of-databases
-    {:description (str "A function from Database ids to the ids of the subjects whose tests' runs send SQL to one of those "
-                       "Databases.")}
+    {:description (str "A function from Database ids to the ids of the subjects whose tests' runs send SQL to one of "
+                       "those Databases.")}
     ifn?]
    [:validate-test
     {:description (str "A function of a subject id and a test definition that throws the typed refusal of a test "

@@ -474,7 +474,8 @@
                      :model/Card     _               {:type          :question
                                                       :dataset_query {:database (mt/id)
                                                                       :type     :query
-                                                                      :query    {:source-table (str "card__" mixed-id)}}}
+                                                                      :query    {:source-table
+                                                                                 (str "card__" mixed-id)}}}
                      :model/CardTest _               {:card_id tested-id :inputs [] :expectations []}
                      :model/CardTest _               {:card_id mixed-id :inputs [] :expectations []}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
@@ -710,48 +711,9 @@
           (testing "and leaves the saved test on database B up to date"
             (is (zero? (dependency-stale :card-test test-b)))))))))
 
-(defn- subjects-on!
-  "Creates, on the Database `db-id`, a Table and one subject of each kind a saved test can have, and returns their ids
-  by kind: a card, a transform, a segment and a measure on the Table, a query action, an implicit action of the Table,
-  and an implicit action of a model card."
-  [db-id]
-  (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :schema "PUBLIC" :name "ORDERS" :active true})
-        mp       (lib-be/application-database-metadata-provider db-id)
-        native   {:database db-id :type :native :native {:query "SELECT * FROM ORDERS"}}
-        card!    #(t2/insert-returning-pk! :model/Card (merge (mt/with-temp-defaults :model/Card)
-                                                              {:database_id db-id :dataset_query native}
-                                                              %))
-        action!  #(t2/insert-returning-pk! :model/Action (merge {:name "action" :parameters [] :visualization_settings {}}
-                                                                %))
-        model-id (card! {:type :model})
-        query    (action! {:type :query})
-        by-table (action! {:type :implicit})
-        by-model (action! {:type :implicit :model_id model-id})]
-    (t2/insert! :model/QueryAction {:action_id     query
-                                    :database_id   db-id
-                                    :dataset_query {:database db-id :type :native
-                                                    :native   {:query "UPDATE ORDERS SET ID = 1"}}})
-    (t2/insert! :model/ImplicitAction [{:action_id by-table :kind "row/create" :table_id table-id}
-                                       {:action_id by-model :kind "row/create"}])
-    {:card         (card! {})
-     :transform    (t2/insert-returning-pk! :model/Transform
-                                            {:name   "on the database"
-                                             :source {:type :query :query (lib/native-query mp "SELECT * FROM ORDERS")}
-                                             :target {:type "table" :schema "PUBLIC" :name "out" :database db-id}})
-     :segment      (t2/insert-returning-pk! :model/Segment
-                                            {:name       "on the database"
-                                             :creator_id (mt/user->id :crowberto)
-                                             :definition (lib/filter (lib/query mp (lib.metadata/table mp table-id))
-                                                                     (lib/= 1 1))})
-     :measure      (t2/insert-returning-pk! :model/Measure (assoc (data-testing.test-util/measure-on table-id "on the database")
-                                                                  :creator_id (mt/user->id :crowberto)))
-     :query-action query
-     :table-action by-table
-     :model-action by-model}))
-
 (def ^:private subject-kinds
-  "Each kind of subject that [[subjects-on!]] creates: the saved-test model of its tests, their entity type, and the
-  column that names the subject."
+  "Each kind of subject that [[data-testing.test-util/subjects-on!]] creates and a saved test can have: the
+  saved-test model of its tests, their entity type, and the column that names the subject."
   {:card         [:model/CardTest :card-test :card_id]
    :transform    [:model/TransformTest :transform-test :transform_id]
    :segment      [:model/SegmentTest :segment-test :segment_id]
@@ -761,8 +723,8 @@
    :model-action [:model/ActionTest :action-test :action_id]})
 
 (defn- up-to-date-tests-of!
-  "Creates one saved test of each subject of `subjects`, as [[subjects-on!]] returns them, with an up-to-date
-  DependencyStatus, and returns `[entity-type id]` of each test by the kind of its subject."
+  "Creates one saved test of each subject of `subjects`, as [[data-testing.test-util/subjects-on!]] returns them,
+  with an up-to-date DependencyStatus, and returns `[entity-type id]` of each test by the kind of its subject."
   [subjects]
   (into {}
         (map (fn [[kind subject-id]]
@@ -776,22 +738,12 @@
                  [kind [entity-type test-id]])))
         (select-keys subjects (keys subject-kinds))))
 
-(defmacro ^:private with-subject-cleanup
-  "Runs `body`, then deletes the rows that [[subjects-on!]] and [[up-to-date-tests-of!]] created, and the Databases
-  created meanwhile."
-  [& body]
-  `(mt/with-model-cleanup [:model/CardTest :model/TransformTest :model/SegmentTest :model/MeasureTest :model/ActionTest
-                           :model/DependencyStatus :model/Dependency :model/QueryAction :model/ImplicitAction
-                           :model/Action :model/Segment :model/Measure :model/Transform :model/Card :model/Table
-                           :model/Database]
-     ~@body))
-
 (deftest ^:synchronized subject-hydration-key-hydrates-the-subject-test
   (testing "the `:subject-hydration-key` of each saved-test spec hydrates the subject that the test names"
     (mt/with-premium-features #{:dependencies :transforms-testing}
-      (with-subject-cleanup
+      (data-testing.test-util/with-subject-cleanup
         (let [db-id    (t2/insert-returning-pk! :model/Database {:name "A" :engine :h2 :details {}})
-              subjects (subjects-on! db-id)]
+              subjects (data-testing.test-util/subjects-on! db-id)]
           (doseq [[kind [entity-type test-id]] (up-to-date-tests-of! subjects)]
             (testing (str "the saved test of a " (name kind))
               (let [subject-key (:subject-hydration-key (dependencies/entity-spec entity-type))
@@ -801,11 +753,11 @@
 
 (deftest ^:synchronized default-schema-change-marks-saved-tests-of-every-subject-kind-test
   (mt/with-premium-features #{:dependencies :transforms-testing}
-    (with-subject-cleanup
+    (data-testing.test-util/with-subject-cleanup
       (let [db-a    (t2/insert-returning-pk! :model/Database {:name "A" :engine :h2 :details {}})
             db-b    (t2/insert-returning-pk! :model/Database {:name "B" :engine :h2 :details {}})
-            tests-a (up-to-date-tests-of! (subjects-on! db-a))
-            tests-b (up-to-date-tests-of! (subjects-on! db-b))]
+            tests-a (up-to-date-tests-of! (data-testing.test-util/subjects-on! db-a))
+            tests-b (up-to-date-tests-of! (data-testing.test-util/subjects-on! db-b))]
         (database/update-databases! [{:id db-a :default_schema "PUBLIC"}])
         (doseq [kind (keys subject-kinds)]
           (testing (str "the saved test of a " (name kind))
@@ -818,12 +770,12 @@
   (testing "marking the saved tests of Databases whose default schema changed runs a number of statements that does not
             grow with the Databases and their saved tests"
     (mt/with-premium-features #{:dependencies :transforms-testing}
-      (with-subject-cleanup
+      (data-testing.test-util/with-subject-cleanup
         (let [counted (fn [n]
                         (let [db-ids (mapv #(t2/insert-returning-pk! :model/Database {:name (str "counted " %)
                                                                                       :engine :h2 :details {}})
                                            (range n))]
-                          (run! (comp up-to-date-tests-of! subjects-on!) db-ids)
+                          (run! (comp up-to-date-tests-of! data-testing.test-util/subjects-on!) db-ids)
                           (events.tu/delivery-statement-count!
                            #(database/update-databases! (mapv (fn [id] {:id id :default_schema "PUBLIC"}) db-ids)))))]
           (counted 1)

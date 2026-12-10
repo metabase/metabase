@@ -371,14 +371,14 @@
   (app-db/select-batched #(t2/select-pks-vec :model/Card :database_id [:in %]) database-ids))
 
 (mu/defn- ids-on-tables-of-databases :- [:sequential ms/PositiveInt]
-  "The ids of the rows of `model`, whose `table_id` names a Table, on a Table of one of the Databases with
-  `database-ids`."
+  "The ids of the rows of `model` whose `table_id` is a Table of one of the Databases with `database-ids`."
   [model        :- [:enum :model/Segment :model/Measure]
    database-ids :- [:sequential ::lib.schema.id/database]]
-  (app-db/select-batched #(t2/select-pks-vec model {:join  [[(t2/table-name :model/Table) :table]
-                                                            [:= :table.id (u/qualified-key (t2/table-name model) :table_id)]]
-                                                    :where [:in :table.db_id %]})
-                         database-ids))
+  (let [table-id (u/qualified-key (t2/table-name model) :table_id)]
+    (app-db/select-batched #(t2/select-pks-vec model {:join  [[(t2/table-name :model/Table) :table]
+                                                              [:= :table.id table-id]]
+                                                      :where [:in :table.db_id %]})
+                           database-ids)))
 
 (mu/defn segment-ids-of-databases :- [:sequential ::lib.schema.id/segment]
   "The ids of the Segments on a Table of one of the Databases with `database-ids`."
@@ -393,12 +393,13 @@
 (mu/defn model-implicit-action-ids-of-databases :- [:sequential ::lib.schema.id/action]
   "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
   [database-ids :- [:sequential ::lib.schema.id/database]]
-  (app-db/select-batched #(t2/select-pks-vec :model/Action {:join  [[(t2/table-name :model/Card) :card]
-                                                                    [:= :card.id (u/qualified-key (t2/table-name :model/Action) :model_id)]]
-                                                            :where [:and
-                                                                    [:= (u/qualified-key (t2/table-name :model/Action) :type) "implicit"]
-                                                                    [:in :card.database_id %]]})
-                         database-ids))
+  (let [action (t2/table-name :model/Action)]
+    (app-db/select-batched #(t2/select-pks-vec :model/Action {:join  [[(t2/table-name :model/Card) :card]
+                                                                      [:= :card.id (u/qualified-key action :model_id)]]
+                                                              :where [:and
+                                                                      [:= (u/qualified-key action :type) "implicit"]
+                                                                      [:in :card.database_id %]]})
+                           database-ids)))
 
 (mu/defn saved-tests-with-inputs-containing :- [:sequential [:map
                                                              [:id ms/PositiveInt]
@@ -413,11 +414,15 @@
   (t2/select model {:where [:like :inputs (str "%" text "%")]}))
 
 (mu/defn saved-test-ids-with-inputs-containing-any :- [:sequential ms/PositiveInt]
-  "The ids of the saved tests of `model` whose stored inputs contain one of `texts`, and possibly more, as
-  [[saved-tests-with-inputs-containing]] matches each text."
+  "The ids of the saved tests of `model` whose stored inputs contain one of `texts`. The match also returns a test
+  whose inputs only resemble a text: a `_` in a text matches any one character, and on an app DB whose collation
+  ignores case, a letter matches the same letter in the other case."
   [model :- saved-test-model
    texts :- [:sequential :string]]
-  (app-db/select-batched #(t2/select-pks-vec model {:where (into [:or] (for [text %] [:like :inputs (str "%" text "%")]))})
+  (app-db/select-batched (fn [batch]
+                           (t2/select-pks-vec model {:where (into [:or]
+                                                                  (for [text batch]
+                                                                    [:like :inputs (str "%" text "%")]))}))
                          texts))
 
 (mu/defn delete-suite-members-of-tests! :- :nil

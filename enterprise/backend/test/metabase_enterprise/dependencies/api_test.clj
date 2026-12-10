@@ -3262,15 +3262,14 @@
                            (:failed (mt/user-http-request :crowberto :get 200 "ee/dependencies/backfill-status")))))))))))
 
 (deftest ^:synchronized dependents-hide-saved-test-of-personal-card-test
-  (testing "GET /api/ee/dependencies/graph/dependents leaves a saved test out when its subject is in a personal collection"
+  (testing "GET /api/ee/dependencies/graph/dependents leaves out a saved test of a card in a personal collection"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-temp [:model/Card {card-id :id} {:name          "Card - personaltestdeps"
                                                 :collection_id (personal-collection-id (mt/user->id :rasta))
                                                 :dataset_query (dt.tu/table-query :orders)}
                      :model/CardTest {test-id :id} {:card_id      card-id
                                                     :name         "Test - personaltestdeps"
-                                                    :inputs       [{:table   (select-keys (t2/select-one :model/Table :id (mt/id :orders))
-                                                                                          [:schema :name])
+                                                    :inputs       [{:table   {:schema "PUBLIC" :name "ORDERS"}
                                                                     :format  :rows
                                                                     :columns [{:name "id" :cast_type "INTEGER"}]
                                                                     :rows    []}]
@@ -3290,7 +3289,7 @@
               (is (= #{} (dependents))))))))))
 
 (deftest ^:synchronized broken-hides-saved-test-of-personal-card-test
-  (testing "GET /api/ee/dependencies/graph/broken leaves a broken saved test out when its subject is in a personal collection"
+  (testing "GET /api/ee/dependencies/graph/broken leaves out a broken saved test of a card in a personal collection"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-temp [:model/Card {card-id :id} {:name          "Card - personalbrokentest"
                                                 :collection_id (personal-collection-id (mt/user->id :rasta))
@@ -3299,7 +3298,8 @@
                                                     :name         "Test - personalbrokentest"
                                                     :inputs       []
                                                     :expectations []}]
-        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus :model/AnalysisFinding :model/AnalysisFindingError]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus
+                                :model/AnalysisFinding :model/AnalysisFindingError]
           (deps.test/synchronously-run-dependency-job!)
           (doseq [[entity-type entity-id] [["card" card-id] ["card-test" test-id]]]
             (t2/insert! :model/AnalysisFinding {:entity_type entity-type :entity_id entity-id :result false})
