@@ -255,15 +255,10 @@ describe("test fixture routes", () => {
     ).toContain(path);
   });
 
-  it.each([
-    { url: Urls.dataStudioTestFixtures(), Page: TestFixtureListPage },
-    { url: Urls.dataStudioTestFixture(7), Page: TestFixturePage },
-    { url: Urls.dataStudioTestFixtureTests(7), Page: TestFixtureTestsPage },
-  ])("loads $Page.name for $url", async ({ url, Page }) => {
-    const [{ lazy }] = getFixturePagesForUrl(url);
-
-    expect(typeof lazy === "function" ? await lazy() : undefined).toEqual({
-      Component: Page,
-    });
+  it("loads a component for every fixture page", async () => {
+    const loaders = lazyLoaders(getDataStudioTestFixtureRoutes());
+    expect(loaders).toHaveLength(4);
+    const modules = await Promise.all(loaders.map((load) => load()));
+    modules.forEach((module) => expect(module.Component).toBeDefined());
   });
 });

@@ -34,13 +34,29 @@ import { TestFixtureBreadcrumbs } from "../../components/TestFixtureBreadcrumbs"
 import { TestFixtureExportMenu } from "../../components/TestFixtureExportMenu";
 import { TestFixtureForm } from "../../components/TestFixtureForm";
 import { TestFixtureGrid } from "../../components/TestFixtureGrid";
+import { TestFixtureTabs } from "../../components/TestFixtureTabs";
+import { TestFixtureTestList } from "../../components/TestFixtureTestList";
 import { getFixtureDraft } from "../../test-fixtures";
 
 type TestFixtureRouteParams = {
   fixtureId: string;
 };
 
+type TestFixtureTab = "rows" | "tests";
+
 export function TestFixturePage() {
+  return <TestFixtureRoutePage tab="rows" />;
+}
+
+export function TestFixtureTestsPage() {
+  return <TestFixtureRoutePage tab="tests" />;
+}
+
+type TestFixtureRoutePageProps = {
+  tab: TestFixtureTab;
+};
+
+function TestFixtureRoutePage({ tab }: TestFixtureRoutePageProps) {
   const params = useParams<TestFixtureRouteParams>();
   const fixtureId = Urls.extractEntityId(params.fixtureId);
   const {
@@ -61,14 +77,15 @@ export function TestFixturePage() {
     );
   }
 
-  return <TestFixtureContent key={fixture.id} fixture={fixture} />;
+  return <TestFixtureContent key={fixture.id} fixture={fixture} tab={tab} />;
 }
 
 type TestFixtureContentProps = {
   fixture: TestFixture;
+  tab: TestFixtureTab;
 };
 
-function TestFixtureContent({ fixture }: TestFixtureContentProps) {
+function TestFixtureContent({ fixture, tab }: TestFixtureContentProps) {
   const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
   const [isEditing, { open: startEditing, close: stopEditing }] =
     useDisclosure(false);
@@ -80,6 +97,7 @@ function TestFixtureContent({ fixture }: TestFixtureContentProps) {
   return (
     <TestFixtureView
       fixture={fixture}
+      tab={tab}
       actions={
         isRemoteSyncReadOnly ? (
           <TestFixtureExportMenu fixture={fixture} />
@@ -100,12 +118,11 @@ function TestFixtureContent({ fixture }: TestFixtureContentProps) {
 
 type TestFixtureViewProps = {
   fixture: TestFixture;
+  tab: TestFixtureTab;
   actions: ReactNode;
 };
 
-function TestFixtureView({ fixture, actions }: TestFixtureViewProps) {
-  const { columns, rows } = useMemo(() => getFixtureDraft(fixture), [fixture]);
-
+function TestFixtureView({ fixture, tab, actions }: TestFixtureViewProps) {
   return (
     <PageContainer data-testid="test-fixture-page">
       <PaneHeader
@@ -115,10 +132,24 @@ function TestFixtureView({ fixture, actions }: TestFixtureViewProps) {
           <TestFixtureBreadcrumbs>{fixture.name}</TestFixtureBreadcrumbs>
         }
         actions={actions}
+        tabs={<TestFixtureTabs fixtureId={fixture.id} />}
       />
-      <TestFixtureGrid columns={columns} rows={rows} />
+      {tab === "rows" ? (
+        <TestFixtureRows fixture={fixture} />
+      ) : (
+        <TestFixtureTestList fixtureId={fixture.id} />
+      )}
     </PageContainer>
   );
+}
+
+type TestFixtureRowsProps = {
+  fixture: TestFixture;
+};
+
+function TestFixtureRows({ fixture }: TestFixtureRowsProps) {
+  const { columns, rows } = useMemo(() => getFixtureDraft(fixture), [fixture]);
+  return <TestFixtureGrid columns={columns} rows={rows} />;
 }
 
 type TestFixtureEditViewProps = {
