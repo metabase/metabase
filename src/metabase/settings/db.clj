@@ -29,13 +29,6 @@
    value       :- :string]
   (first (t2/insert-returning-instances! :model/Setting :key (name setting-key) :value value)))
 
-(mu/defn select-or-insert-setting!
-  "The stored Setting row for `setting-key`, or a new one holding `value` when there is none. When another instance
-  inserts the row at the same time, returns that one."
-  [setting-key :- [:or :keyword :string]
-   value       :- :string]
-  (mdb/select-or-insert! :model/Setting {:key (name setting-key)} (constantly {:value value})))
-
 (mu/defn update-setting-value!
   "Set the value of the Setting with `setting-key` to `value`, returning the number updated."
   [setting-key :- [:or :keyword :string]

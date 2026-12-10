@@ -3,16 +3,13 @@
    [clojure.test :refer :all]
    [metabase.config.core :as config]
    [metabase.search.core :as search]
-   [metabase.settings.core :as setting]
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.accept :as accept]
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.receive :as receive]
    [metabase.sync.metadata-sync.send :as send]
    [metabase.sync.metadata-sync.wire :as wire]
-   [metabase.sync.settings :as sync.settings]
    [metabase.sync.util :as sync-util]
-   [metabase.system.core :as system]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -82,7 +79,6 @@
      :database             db-name
      :engine               (name engine)
      :receiver_database_id database-id
-     :receiver_instance_id (sync.settings/site-uuid-for-metadata-sync)
      :batches              (mapv with-hashes batches)
      :more                 false}))
 
@@ -180,12 +176,11 @@
                  :model/Database {pg-id :id}               {:engine  :postgres
                                                             :details {:schema-filters-type     "inclusion"
                                                                       :schema-filters-patterns "PUBLIC"}}]
-    (testing (str "a request names the Database by name and engine, its own Database and Metabase by id, the format "
-                  "versions this receiver reads, and what it has: no blocks, and the hash of its database values")
+    (testing (str "a request names the Database by name and engine, and its own Database by id, the format versions "
+                  "this receiver reads, and what it has: no blocks, and the hash of its database values")
       (is (= {:database             db-name
               :engine               "h2"
               :receiver_database_id db-id
-              :receiver_instance_id (sync.settings/site-uuid-for-metadata-sync)
               :format_versions      [wire/format-version]
               :known                {:tables [] :links [] :stats [] :database (wire/database-hash {})}}
              (receive/request! db-id))))
@@ -573,9 +568,6 @@
       (testing "an answer that names no receiver Database is malformed"
         (is (= {:status-code 422 :error-code "metadata-sync-malformed-response"}
                (refusal! receiver-id (dissoc good :receiver_database_id)))))
-      (testing "an answer that names no receiver Metabase is malformed"
-        (is (= {:status-code 422 :error-code "metadata-sync-malformed-response"}
-               (refusal! receiver-id (dissoc good :receiver_instance_id)))))
       (testing "an answer that names no Database is malformed"
         (is (= {:status-code 422 :error-code "metadata-sync-malformed-response"}
                (refusal! receiver-id (dissoc good :database)))))
@@ -585,88 +577,6 @@
       (testing "the message does not repeat the name"
         (is (not (re-find #"Some other"
                           (refusal-message! receiver-id (assoc good :database "Some other Database")))))))))
-
-(deftest an-answer-to-another-metabase-is-refused-test
-  (do-with-sender-and-receiver!
-   (fn [_tables sender-name receiver-id _sender]
-     (seed! sender-name receiver-id)
-     (let [before       (metadata receiver-id)
-           ;; the other Metabase has a Database of the same id, name and engine
-           other-answer (-> (mt/with-temporary-setting-values [site-uuid-for-metadata-sync (str (random-uuid))]
-                              (sender-answer! sender-name (receive/request! receiver-id)))
-                            (assoc :batches [{:type "tables" :covers [{:from nil :to nil}] :tables []}]))
-           own-answer   (assoc other-answer :receiver_instance_id (sync.settings/site-uuid-for-metadata-sync))]
-       (testing "an answer to the request of another Metabase is refused, and retires no Table"
-         (is (= {:status-code 422 :error-code "metadata-sync-answer-of-another-database"}
-                (refusal! receiver-id other-answer)))
-         (is (= before (metadata receiver-id))))
-       (testing "the message says whose request it is for, since the Database has the right name"
-         (is (re-find #"not for a request of this Metabase" (refusal-message! receiver-id other-answer))))
-       (testing "the same answer to this Metabase's own request retires the Tables that it does not list"
-         (is (=? {:counts {:tables_retired pos-int?}}
-                 (receive/apply-response! receiver-id own-answer))))))))
-
-(deftest an-environment-variable-does-not-set-the-instance-id-test
-  (do-with-sender-and-receiver!
-   (fn [_tables sender-name receiver-id _sender]
-     (seed! sender-name receiver-id)
-     (let [own-id             (sync.settings/site-uuid-for-metadata-sync)
-           before             (metadata receiver-id)
-           refused            {:status-code 422 :error-code "metadata-sync-answer-of-another-database"}
-           instance-id!       #(:receiver_instance_id (receive/request! receiver-id))
-           ;; the other Metabase stores another id, and has a Database of the same id, name and engine
-           call-as-other      (fn [thunk]
-                                (mt/with-temporary-setting-values [site-uuid-for-metadata-sync (str (random-uuid))]
-                                  (thunk)))
-           call-with-variable (fn [thunk]
-                                (mt/with-temp-env-var-value! [mb-site-uuid-for-metadata-sync "the-same-value"]
-                                  (thunk)))
-           answer!            #(assoc (sender-answer! sender-name (receive/request! receiver-id))
-                                      :batches [{:type "tables" :covers [{:from nil :to nil}] :tables []}])]
-       (testing "without the variable, an answer to the request of another Metabase is refused, and writes nothing"
-         (is (= own-id (instance-id!)))
-         (is (= refused (refusal! receiver-id (call-as-other answer!))))
-         (is (= before (metadata receiver-id))))
-       (testing "with the variable set, a request has the stored id"
-         (is (= own-id (call-with-variable instance-id!))))
-       (testing "with the same variable on both, an answer to the other one's request is refused, and writes nothing"
-         (let [other-answer (call-as-other #(call-with-variable answer!))]
-           (is (= refused (call-with-variable #(refusal! receiver-id other-answer))))
-           (is (= before (metadata receiver-id)))))))))
-
-(deftest each-metabase-makes-its-own-instance-id-test
-  (mt/with-temp [:model/Database {db-id :id} {}]
-    (let [instance-id!     #(:receiver_instance_id (receive/request! db-id))
-          ;; a Metabase with no stored id builds two requests
-          ids-of-a-new-one #(mt/with-temporary-raw-setting-values [site-uuid-for-metadata-sync nil]
-                              [(instance-id!) (instance-id!)])
-          [id id-again]    (ids-of-a-new-one)
-          [other-id]       (ids-of-a-new-one)]
-      (testing "a Metabase with no stored id makes a UUID, and keeps it"
-        (is (some? (parse-uuid id)))
-        (is (= id id-again)))
-      (testing "another Metabase makes another one"
-        (is (not= id other-id)))
-      (testing "it is not the id of the anonymous stats"
-        (is (not= (system/site-uuid) id))))))
-
-(deftest the-instance-id-is-internal-and-not-exported-test
-  (testing "precondition: the setting has a value"
-    (is (some? (sync.settings/site-uuid-for-metadata-sync))))
-  (mt/with-temporary-setting-values [site-name "A name"]
-    (let [setting-names #(into #{} (map (comp name :key)) %)
-          exported      (setting-names (setting/exportable-settings))
-          listed        (setting-names (mt/user-http-request :crowberto :get 200 "setting"))
-          properties    (mt/user-http-request :crowberto :get 200 "session/properties")]
-      (testing "control: each of the three has another setting"
-        (is (contains? exported "site-name"))
-        (is (contains? listed "site-name"))
-        (is (contains? properties :site-name)))
-      (testing "the id is not exported"
-        (is (not (contains? exported "site-uuid-for-metadata-sync"))))
-      (testing "the settings routes do not show it to an admin"
-        (is (not (contains? listed "site-uuid-for-metadata-sync")))
-        (is (not (contains? properties :site-uuid-for-metadata-sync)))))))
 
 (deftest values-the-receiver-does-not-accept-are-dropped-test
   (let [in-table (fn [answer column value] (assoc-in answer [:batches 0 :tables 0 column] value))

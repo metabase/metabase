@@ -51,22 +51,16 @@
 (defn- through-json [x]
   (json/decode+kw (json/encode x)))
 
-(defn- request
-  "A request for the h2 Database named `database-name`, with `more` keys. A nil leaves a key out."
-  [database-name more]
-  (u/remove-nils (merge {:database             database-name
-                         :engine               "h2"
-                         :receiver_database_id 1
-                         :receiver_instance_id "receiver"
-                         :format_versions      [wire/format-version]}
-                        more)))
-
 (defn- answer!
   "The answer to a request for the h2 Database named `database-name`, with `more` keys, through JSON both ways."
   ([database-name]
    (answer! database-name {}))
   ([database-name more]
-   (through-json (send/changes-response! (through-json (request database-name more))))))
+   (through-json (send/changes-response! (through-json (merge {:database             database-name
+                                                               :engine               "h2"
+                                                               :receiver_database_id 1
+                                                               :format_versions      [wire/format-version]}
+                                                              more))))))
 
 (defn- batch-keys
   "The `[schema name]` of each Table in the batches of `kind` in `response`, in order."
@@ -127,7 +121,9 @@
 
 (defn- error-data! [database-name more]
   (try
-    (send/changes-response! (request database-name more))
+    (send/changes-response! (u/remove-nils (merge {:database database-name :engine "h2" :receiver_database_id 1
+                                                   :format_versions [wire/format-version]}
+                                                  more)))
     nil
     (catch ExceptionInfo e
       (select-keys (ex-data e) [:status-code :error-code]))))

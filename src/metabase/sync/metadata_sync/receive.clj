@@ -31,7 +31,6 @@
    [metabase.sync.metadata-sync.pages :as pages]
    [metabase.sync.metadata-sync.tables :as tables]
    [metabase.sync.metadata-sync.wire :as wire]
-   [metabase.sync.settings :as sync.settings]
    [metabase.sync.util :as sync-util]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -147,26 +146,20 @@
      :stats    (kind-blocks tables :stats_hash (constantly 1) :tables_hash)
      :database (wire/database-hash (wire/database-values database))}))
 
-(defn- address
-  "What says that a request is for `database`, a Database of this Metabase: its [[wire/address-keys]]."
-  [database]
-  {:database             (:name database)
-   :engine               (u/qualified-name (:engine database))
-   :receiver_database_id (:id database)
-   :receiver_instance_id (sync.settings/site-uuid-for-metadata-sync)})
-
 (mu/defn request! :- ::wire/request
   "The request to send to the other Metabase for the metadata of the Database with `database-id`. It names the Database
-  by name and engine, and by its id and the id of this Metabase, which the answer repeats, with its schema filters,
-  and what the receiver has of it. First it deletes the stored hashes of what a write that was not a merge's changed
-  since the last merge (see [[forget-changed!]])."
+  by name and engine, and by its id here, which the answer repeats, with its schema filters, and what the receiver has
+  of it. First it deletes the stored hashes of what a write that was not a merge's changed since the last merge (see
+  [[forget-changed!]])."
   [database-id :- ::lib.schema.id/database]
   (let [database (receiving-database database-id)]
     (u/remove-nils
-     (assoc (address database)
-            :format_versions [wire/format-version]
-            :schema_filters  (schema-filters database-id)
-            :known           (known! database)))))
+     {:database             (:name database)
+      :engine               (u/qualified-name (:engine database))
+      :receiver_database_id database-id
+      :format_versions      [wire/format-version]
+      :schema_filters       (schema-filters database-id)
+      :known                (known! database)})))
 
 ;;; ------------------------------------------------ Batches ------------------------------------------------
 
@@ -231,16 +224,18 @@
                     "metadata-sync-malformed-response"))))
 
 (defn- check-database [database response]
-  (when (not= (address database) (select-keys response wire/address-keys))
-    (throw (refused (tru "The answer of the other Metabase is not for a request of this Metabase for the Database {0}."
+  (when-not (and (= (:id database) (:receiver_database_id response))
+                 (= (:name database) (:database response))
+                 (= (u/qualified-name (:engine database)) (:engine response)))
+    (throw (refused (tru "The answer of the other Metabase is for another Database than {0}."
                          (pr-str (:name database)))
                     "metadata-sync-answer-of-another-database"))))
 
 (defn- check-response
   "Throw unless `response` is an answer this version can apply to `database`: of its format version, with the envelope
-  of an answer, and for this Database of this Metabase, by id, name and engine. An entry it cannot read, and what
-  it does not know or take, is left out, not refused (see [[accept/accepted-response]]). No error repeats a value
-  of the answer other than its format version: the values are warehouse metadata."
+  of an answer, and for this Database by id, name and engine. An entry it cannot read, and what it does not know or
+  take, is left out, not refused (see [[accept/accepted-response]]). No error repeats a value of the answer other than
+  its format version: the values are warehouse metadata."
   [database response]
   (check-format-version response)
   (check-shape response)
@@ -300,9 +295,9 @@
   and counts of what it did. A caller asks again while `:more`. The docstring of `POST /api/warehouse/metadata/apply`
   has the rules for a caller, such as when `:more` with no `:progress` is an error.
 
-  Before any write it refuses, with an `:error-code` in the ex-data, an answer of a format version it does not read, one
-  without the envelope of an answer, and one that is for another Database or another Metabase. It leaves out what only
-  a newer sender sends, what it does not take, and what it cannot read, and counts it:
+  Before any write it refuses, with an `:error-code` in the ex-data, an answer of a format version it does not read,
+  one without the envelope of an answer, and one that is for another Database. It leaves out what only a newer sender
+  sends, what it does not take, and what it cannot read, and counts it:
 
   - a key that it does not know: not counted. A null is a key left out.
   - a value that it does not take, such as one longer than its column: `values_dropped`.

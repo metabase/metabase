@@ -9,8 +9,8 @@
 
   A sender and a receiver can be of different versions, so the maps are open: a receiver leaves out a key, a batch
   type or a link kind that it does not know, and a sender ignores a key of the request that it does not know. An
-  optional key can also be null, except the two keys that name the receiver of a request. A receiver checks each entry
-  of an answer by itself, against these schemas, and leaves out one it cannot read."
+  optional key can also be null, except `receiver_database_id`. A receiver checks each entry of an answer by itself,
+  against these schemas, and leaves out one it cannot read."
   (:require
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.links :as links]
@@ -25,10 +25,6 @@
   "The version of the shape of what one Metabase sends another. A request names the versions its receiver reads, and a
   sender answers in one of them. A receiver refuses an answer of a version it does not read."
   2)
-
-(def address-keys
-  "The keys of a request that say whose it is: the Database, and the receiver. An answer repeats them."
-  [:database :engine :receiver_database_id :receiver_instance_id])
 
 (def database-columns
   "The Database columns that are sent. `default_schema` is not one: it depends on the login, so each instance reads
@@ -64,10 +60,9 @@
                            "know is ignored, so that a newer receiver is not refused")}
    [:database        ms/NonBlankString]
    [:engine          ms/NonBlankString]
-   ;; these two are optional, so that the request of a version 1 receiver, which has neither, gets the refusal of its
-   ;; format version; an answer must repeat both
+   ;; optional, so that the request of a version 1 receiver, which has none, gets the refusal of its format version;
+   ;; an answer must repeat it
    [:receiver_database_id {:optional true} ms/PositiveInt]
-   [:receiver_instance_id {:optional true} ms/NonBlankString]
    [:format_versions [:sequential {:min 1} :int]]
    [:schema_filters  {:optional true} [:maybe ::tables/schema-filter]]
    [:known           {:optional true} [:maybe ::known]]])
@@ -125,22 +120,20 @@
                          [:type ms/NonBlankString]]]])
 
 (mr/def ::envelope
-  "What a receiver needs of an answer before it reads its entries: the format version, the Database and the Metabase it
-  is for, a type for each batch, and whether there is more. It refuses an answer without them."
+  "What a receiver needs of an answer before it reads its entries: the format version, the Database it is for, a type
+  for each batch, and whether there is more. It refuses an answer without them."
   [:map
    [:format_version :int]
    [:database       ms/NonBlankString]
    [:engine         ms/NonBlankString]
    [:receiver_database_id ms/PositiveInt]
-   [:receiver_instance_id ms/NonBlankString]
    [:batches        [:sequential [:map [:type ms/NonBlankString]]]]
    [:more           :boolean]])
 
 (mr/def ::response
   "An answer. It names the Database of its request, by `database` and `engine`, and repeats the request's
-  `receiver_database_id` and `receiver_instance_id`. So a receiver can refuse an answer that is for another Database
-  with the same name and engine: another Database of its own, or a Database of another Metabase, also when the two
-  Databases have the same id."
+  `receiver_database_id`, so that a receiver can refuse an answer that is for another Database, also one of its own
+  with the same name and engine."
   [:merge
    ::envelope
    [:map

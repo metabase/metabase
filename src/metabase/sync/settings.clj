@@ -40,18 +40,6 @@
   :default        []
   :encryption     :no)
 
-(defsetting site-uuid-for-metadata-sync
-  "A random UUID that names this Metabase in the metadata sync requests that it builds, so that it can refuse an answer
-  to the request of another Metabase. It is separate from `site-uuid`, which identifies this Metabase in anonymous
-  stats."
-  :encryption         :no
-  :visibility         :internal
-  :base               setting/uuid-nonce-base
-  ;; the same id in another Metabase would make the two accept each other's answers
-  :export?            false
-  :can-read-from-env? false
-  :doc                false)
-
 (defsetting scan-max-fields-per-table
   "Maximum number of fields per table to scan for field values. If a table has more active fields than this, the rest
   are skipped when scanning field values -- scanning that many fields would load them all into memory and, on non-SQL
