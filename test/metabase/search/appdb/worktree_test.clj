@@ -16,6 +16,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
+   [metabase.util.quick-task :as quick-task]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -377,6 +378,22 @@
               (testing "a build that fails is not requested again until its delay has passed"
                 (is (= {:again nil, :builds 2}
                        {:again again, :builds @builds}))))))))))
+
+(deftest ^:synchronized builds-do-not-wait-behind-quick-tasks-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "build-executor-test-branch"}]
+      (let [release (promise)
+            blocker (quick-task/submit-task! #(deref release))]
+        (try
+          (mt/with-dynamic-fn-redefs [search.worktree/served?              (constantly false)
+                                      search.worktree/build-worktree-index! (constantly {})]
+            (testing "a worktree's build runs while a quick task, such as a database sync, is still running"
+              (is (not= ::waited (deref (mdb/with-worktree-scope worktree-id
+                                          (search.worktree/request-index-build!))
+                                        10000 ::waited)))))
+          (finally
+            (deliver release true)
+            @blocker))))))
 
 (deftest ^:synchronized requested-builds-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))

@@ -14,9 +14,22 @@
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
    [metabase.util.log :as log]
-   [metabase.util.quick-task :as quick-task]))
+   [metabase.util.quick-task :as quick-task])
+  (:import
+   (java.util.concurrent Executors ExecutorService)))
 
 (set! *warn-on-reflection* true)
+
+;; Builds queue on an executor of their own: on the quick-task one they would wait behind database syncs, which can
+;; take hours, and hold them up in turn.
+(def ^:private build-executor-component
+  (system/mutable-component-handle ::build-executor (constantly nil)))
+
+(defn- build-executor
+  ^ExecutorService []
+  (system/ensure-started! build-executor-component
+                          #(Executors/newSingleThreadExecutor (u/thread-factory "search-index-build-%d"))
+                          #(.shutdownNow ^ExecutorService %)))
 
 ;; The ids of the worktrees whose indexes this node is building, under `:building`, and under `:retry-at` the time, as
 ;; of `System/nanoTime`, before which it requests no build of each worktree whose last build failed or found the lock
@@ -98,6 +111,7 @@
       (when (claim-build! worktree-id)
         ;; a quick task runs outside any transaction of the caller, on a connection of its own
         (quick-task/submit-task!
+         (build-executor)
          (fn []
            (let [failed? (volatile! true)]
              (try

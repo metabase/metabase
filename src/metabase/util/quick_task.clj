@@ -67,21 +67,24 @@
          (log/warnf "Task threw exception: %s" (ex-message e)))))))
 
 (defn- submit-now!
-  ^Future [^Callable f]
+  ^Future [^ExecutorService executor ^Callable f]
   (let [task       (bound-fn* f)
         timeout-ms (task-timeout-ms)]
-    (.submit ^ExecutorService @executor ^Callable (fn [] (run-with-timeout! task timeout-ms)))))
+    (.submit executor ^Callable (fn [] (run-with-timeout! task timeout-ms)))))
 
 (defn submit-task!
-  "Submit a task to the single thread executor. Each task is run on a separate thread with a timeout
+  "Submit a task to the single thread executor, or to `executor`, which queues the tasks of a caller that should not
+   wait behind these. Each task is run on a separate thread with a timeout
    controlled by the `MB_QUICK_TASK_TIMEOUT_MINUTES` env var (default 120 minutes). If a task exceeds
    the timeout, it is cancelled and the executor moves on to the next queued task. This prevents a
    single stuck task from blocking all subsequent tasks. The task conveys the bindings of the submitting thread as
    the [[register-submission-wrapper!]] wrappers leave them, so a task submitted inside a transaction of the app DB
    runs outside it, on a connection of its own. Returns the `Future` of the task."
-  ^Future [^Callable f]
-  {:pre [(some? f)]}
-  (let [result (volatile! nil)
-        submit (fn [] (vreset! result (submit-now! f)))]
-    ((reduce (fn [thunk [_k wrap]] #(wrap thunk)) submit (rseq @submission-wrappers)))
-    @result))
+  (^Future [^Callable f]
+   (submit-task! @executor f))
+  (^Future [^ExecutorService executor ^Callable f]
+   {:pre [(some? f)]}
+   (let [result (volatile! nil)
+         submit (fn [] (vreset! result (submit-now! executor f)))]
+     ((reduce (fn [thunk [_k wrap]] #(wrap thunk)) submit (rseq @submission-wrappers)))
+     @result)))
