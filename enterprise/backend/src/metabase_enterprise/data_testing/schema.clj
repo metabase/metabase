@@ -610,17 +610,20 @@
     [:last_run [:maybe ::data-test-run]]
     [:can_run  :boolean]]])
 
-(def ^:private graph-node-keys
-  "The keys that the dependency graph hydrates onto a saved test or a test fixture, as `:map` entries."
-  [[:creator  {:optional true} [:maybe :metabase.users.schema/user]]
-   [:last_run {:optional true} [:maybe ::data-test-run]]])
+(def ^:private graph-node-creator
+  "The creator that the dependency graph hydrates onto a saved test or a test fixture, as a `:map` entry."
+  [:creator {:optional true} [:maybe :metabase.users.schema/user]])
+
+(def ^:private graph-node-last-run
+  "The newest run that the dependency graph hydrates onto a saved test, as a `:map` entry."
+  [:last_run {:optional true} [:maybe ::data-test-run]])
 
 (mr/def ::saved-test.graph-node
   "A saved test of any subject type as the dependency graph reads it: some of its columns, with its creator and its
   newest run when hydrated."
   (into [:or]
         (map (fn [row-schema]
-               [:merge row-schema (into [:map {:closed true}] graph-node-keys)]))
+               [:merge row-schema [:map {:closed true} graph-node-creator graph-node-last-run]]))
         [::transform-test ::card-test ::action-test ::segment-test ::measure-test]))
 
 (mr/def ::test-fixture.graph-node
@@ -631,7 +634,7 @@
          [:format     {:optional true} fixture-format]
          [:created_at {:optional true} ms/TemporalInstant]
          [:updated_at {:optional true} ms/TemporalInstant]
-         (first graph-node-keys)]
+         graph-node-creator]
         (map (fn [[k schema]] [k {:optional true} schema]))
         fixture-fields))
 
