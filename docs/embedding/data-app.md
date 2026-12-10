@@ -86,7 +86,7 @@ The slug is the last part of the data app's address. In `/apps/store-explorer`, 
 
 To send people to another page of the data app, change `path`. The data app opens the page without reloading. If you change the slug, the embed loads the other data app.
 
-The `<metabase-data-app>` web component doesn't tell your product when people go to another page inside the data app. To follow those page changes, use the React SDK.
+The `<metabase-data-app>` web component doesn't tell your product when people go to another page inside the data app. To send people back to a page, call `setAttribute("path", ...)` again, even with the current value of `path`. To follow page changes, use the React SDK.
 
 ### Choose only the first page (React SDK)
 
@@ -125,6 +125,8 @@ To set the height of your data app, set the `height` CSS property on the compone
 ></metabase-data-app>
 ```
 
+The data app inside the web component is at least 600 pixels tall, even when you set a smaller height on the component.
+
 ### React SDK height
 
 To set the height of your data app, set the `height` prop:
@@ -135,7 +137,7 @@ To set the height of your data app, set the `height` prop:
 
 ## Try an embedded data app on your computer with an API key
 
-To embed a data app while you develop your product on your computer, you can sign in with an [API key](../people-and-groups/api-keys.md) instead of SSO. An API key works only when the page that embeds the data app runs on `localhost`, `127.0.0.1`, or `[::1]`. On any other address, the embed shows `Using an API key in production is not allowed.`
+To embed a data app while you develop your product on your computer, you can sign in with an [API key](../people-and-groups/api-keys.md) instead of SSO. An API key works only when the page that embeds the data app runs on `localhost`, `127.0.0.1`, or `[::1]`. On any other address, the embed doesn't load the data app. See [Troubleshooting](#troubleshooting).
 
 1. [Create an API key](../people-and-groups/api-keys.md#create-an-api-key) in a group that can open the data app. See [Give people access to a data app](#give-people-access-to-a-data-app).
 2. Add the key to your embed.
@@ -179,12 +181,13 @@ A tenant group needs data access like any other group. After you add a tenant gr
 
 ## Troubleshooting
 
-| Error message                                                                            | Cause                                                                              | Fix                                                                                                    |
-| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `You don't have access to this data app.`                                                | The person isn't in a group that can open the data app.                            | [Add the person's group to the data app](#give-people-access-to-a-data-app).                           |
-| `Data app "your-app-slug" was not found or is disabled. Check the app slug in the path.` | No data app with that slug exists on your Metabase.                                | Check the slug, and check that your production Metabase has pulled the data app.                       |
-| `Sorry, you don't have permission to run this query.`                                    | The person's group can open the data app, but can't view its tables.               | [Give the group access to the tables](../data-apps/manage.md#check-that-groups-can-see-the-apps-data). |
-| `Using an API key in production is not allowed.`                                         | The page that embeds the data app uses an API key, but doesn't run on `localhost`. | [Set up SSO](./authentication.md), and remove `apiKey` from your config.                               |
+| Error message                                                                            | Cause                                                                                                                                                                                  | Fix                                                                                                    |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `You don't have access to this data app.`                                                | The person isn't in a group that can open the data app.                                                                                                                                | [Add the person's group to the data app](#give-people-access-to-a-data-app).                           |
+| `Data app "your-app-slug" was not found or is disabled. Check the app slug in the path.` | No data app with that slug exists on your Metabase.                                                                                                                                    | Check the slug, and check that your production Metabase has pulled the data app.                       |
+| `Sorry, you don't have permission to run this query.`                                    | The person's group can open the data app, but can't view its tables.                                                                                                                   | [Give the group access to the tables](../data-apps/manage.md#check-that-groups-can-see-the-apps-data). |
+| `Using an API key in production is not allowed.`                                         | A web component uses an API key, but the page that embeds it doesn't run on `localhost`.                                                                                               | [Set up SSO](./authentication.md), and remove `apiKey` from your config.                               |
+| `This embed is using API keys.`                                                          | The React SDK uses an API key, but the page that embeds it doesn't run on `localhost`. The embed is blank, and the message shows in the SDK's error badge and in your browser console. | [Set up SSO](./authentication.md), and remove `apiKey` from your auth config.                          |
 
 ## Further reading
 
