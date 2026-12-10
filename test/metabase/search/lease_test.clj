@@ -768,6 +768,38 @@
       (finally
         (delete-coordinate! coordinate)))))
 
+(deftest postgres-lock-limit-ends-with-its-transaction-test
+  ;; A transaction-pooling proxy such as PgBouncer can run each autocommit statement on a different server connection.
+  (when (= :postgres (mdb/db-type))
+    (t2/with-connection [^java.sql.Connection conn (mdb/app-db)]
+      (let [lock-ms #(:lock-ms (search.db/postgres-fence-timeouts-ms conn))
+            before  (lock-ms)]
+        (testing "an autocommit connection gets a transaction that holds the limit"
+          (is (= {:autocommit? false, :lock-ms 1234}
+                 (mdb/do-with-lock-timeout conn 1234 #(hash-map :autocommit? (.getAutoCommit conn), :lock-ms (lock-ms)))))
+          (is (= {:autocommit? true, :lock-ms before}
+                 {:autocommit? (.getAutoCommit conn), :lock-ms (lock-ms)})))
+        (testing "an open transaction gets its limit back after the call"
+          (t2/with-transaction [_ conn]
+            (mdb/do-with-lock-timeout conn 1234 (constantly nil))
+            (is (= before (lock-ms)))))))))
+
+(deftest postgres-lease-insert-conflict-keeps-the-transaction-test
+  (when (= :postgres (mdb/db-type))
+    (let [coordinate (coordinate)
+          claim      (lease/try-acquire! coordinate)]
+      (try
+        (t2/with-connection [conn (mdb/app-db)]
+          (t2/with-transaction [_ conn]
+            (is (false? (search.db/insert-lease! conn (-> claim
+                                                          (select-keys [:engine :version :lang_code
+                                                                        :acquired_at :last_renewed_at :expires_at])
+                                                          (assoc :owner (str (random-uuid)))))))
+            (is (search.db/live-lease? conn coordinate (:owner claim))
+                "the transaction still runs statements")))
+        (finally
+          (delete-coordinate! coordinate))))))
+
 (deftest failed-lock-timeout-restore-removes-its-written-owner-test
   (let [coordinate   (coordinate)
         with-timeout (dynamic-redefs/original-fn #'mdb/do-with-lock-timeout)
