@@ -11,7 +11,7 @@ export const FileInputValue = ({ value }: FileInputValueProps) => {
     : value?.name;
 
   return (
-    <Text className={Styles.FileInputText} color="inherit">
+    <Text className={Styles.FileInputText} c="inherit">
       {text}
     </Text>
   );
