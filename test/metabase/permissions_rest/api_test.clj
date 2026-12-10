@@ -518,6 +518,29 @@
         (is (= :unrestricted
                (get-in (data-perms.graph/api-graph) [:groups (u/the-id group) (mt/id) :view-data])))))))
 
+(deftest update-perms-graph-transforms-needs-native-in-whole-request-test
+  (testing "PUT /api/permissions/graph refuses a request whose transforms grant lacks native access, even when that grant is already stored"
+    (mt/with-temp [:model/PermissionsGroup group]
+      (data-perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
+      (data-perms/set-database-permission! group (mt/id) :perms/create-queries :query-builder-and-native)
+      (data-perms/set-database-permission! group (mt/id) :perms/transforms :yes)
+      (is (= "Transforms permission requires \"Query builder and native\" data access for the database."
+             (mt/user-http-request
+              :crowberto :put 400 "permissions/graph"
+              (assoc-in (data-perms.graph/api-graph)
+                        [:groups (u/the-id group) (mt/id) :create-queries]
+                        :query-builder))))
+      (is (=? {:create-queries :query-builder-and-native :transforms :yes}
+              (get-in (data-perms.graph/api-graph) [:groups (u/the-id group) (mt/id)])))
+      (testing "lowering both together is applied"
+        (mt/user-http-request
+         :crowberto :put 200 "permissions/graph"
+         (update-in (data-perms.graph/api-graph) [:groups (u/the-id group) (mt/id)]
+                    assoc :create-queries :query-builder :transforms :no))
+        (let [perms (get-in (data-perms.graph/api-graph) [:groups (u/the-id group) (mt/id)])]
+          (is (= :query-builder (:create-queries perms)))
+          (is (not= :yes (:transforms perms))))))))
+
 (deftest update-perms-graph-table-specific-perms-test
   (testing "PUT /api/permissions/graph"
     (testing "make sure we can update the perms graph from the API"
