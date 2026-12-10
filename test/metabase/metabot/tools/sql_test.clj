@@ -319,8 +319,11 @@
                       (is (=? {:parts [], :run-it? true}
                               (run tool-name readable editor {:show_chart false}))))
                     (testing "in an open SQL editor, a query left to show is proposed there"
-                      (is (=? {:parts ["code_edit"], :run-it? false}
+                      (is (=? {:parts ["code_edit"], :run-it? false, :reveal? false}
                               (run tool-name readable editor {}))))
+                    (testing "with create_chart offered, a proposal says how to show the chart asked for"
+                      (is (=? {:parts ["code_edit"], :reveal? true}
+                              (run tool-name (conj readable "create_chart") editor {}))))
                     (testing "the user's own query is shown even when show_chart is false, and the model is told why"
                       (testing "as a proposal in their open SQL editor"
                         (is (=? {:parts ["code_edit"], :run-it? false, :shown-anyway? true, :variant? true}
