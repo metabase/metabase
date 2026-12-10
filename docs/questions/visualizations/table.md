@@ -36,7 +36,7 @@ To add a column to a question built with the query builder:
    A formula bar opens above the results.
 
 2. Write a [custom expression](../query-builder/expressions.md), like `[Subtotal] - [Discount]`.
-3. Press Enter, or click the **checkmark** icon.
+3. Press Enter, or click the **checkmark** icon. To cancel, press Esc.
 
    Metabase adds the column to the end of the table.
 
