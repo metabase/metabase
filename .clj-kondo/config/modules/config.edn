@@ -4706,10 +4706,13 @@
    :uses #{api
            api-scope
            app-db
+           channel
            driver
            logger
            metabot
+           notification
            premium-features
+           pulse
            queries
            task.history
            util

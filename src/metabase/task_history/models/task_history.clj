@@ -107,6 +107,33 @@
                        :newest_failed_at   newest_failed_at}]))
         (task-history.db/database-sync-summaries db-ids sync-task failed-since)))
 
+(def ^:private entity-type->names-fn
+  {:database  task-history.db/database-names-by-id
+   :card      task-history.db/card-names-by-id
+   :dashboard task-history.db/dashboard-names-by-id})
+
+(defn with-entity-names
+  "`rows` with `:entity_type` as a keyword and the `:entity_name` of their TaskRun entity, by `:entity_type` and
+  `:entity_id`. The name is nil when the row has no entity or the entity is gone."
+  [rows]
+  (let [rows  (map #(update % :entity_type keyword) rows)
+        names (into {}
+                    (for [[entity-type rows] (group-by :entity_type rows)
+                          :let  [names-fn (entity-type->names-fn entity-type)]
+                          :when names-fn
+                          [id entity-name] (names-fn (vec (distinct (keep :entity_id rows))))]
+                      [[entity-type id] entity-name]))]
+    (map #(assoc % :entity_name (get names [(:entity_type %) (:entity_id %)])) rows)))
+
+(mu/defn matching-rows :- [:map [:total nat-int?] [:rows [:sequential :map]]]
+  "The count of the TaskHistory rows that match `filters`, and up to `limit` of them, newest first. Each row also has
+  its `run_id`, and the `run_type`, `entity_type` (a keyword), `entity_id`, `notification_id` and `entity_name` of its
+  TaskRun. These are nil when it has no run or the entity is gone. It does not check the current user: the caller makes
+  sure that the user may read task history."
+  [filters :- ::task-history.schema/task-history.filters
+   limit   :- ms/PositiveInt]
+  (update (task-history.db/task-histories-matching filters limit) :rows #(vec (with-entity-names %))))
+
 (defn unique-tasks
   "Return _vector_ of all unique tasks' names in alphabetical order."
   []

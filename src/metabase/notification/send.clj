@@ -98,7 +98,7 @@
                                          :on-fail-info    (fn [update-map _result]
                                                             (update update-map :task_details merge (retry-report)))
                                          :task_details    {:retry_config      retry-config
-                                                           :channel_id        (:id channel)
+                                                           :channel_id        (handler-channel-id handler)
                                                            :channel_type      (:type channel)
                                                            :template_id       (:template_id handler)
                                                            :notification_id   notification-id
@@ -232,6 +232,7 @@
               failures              (volatile! [])]
           (task-history/with-task-history {:task          "notification-send"
                                            :task_details {:notification_id       id
+                                                          :notification_type     payload_type
                                                           :notification_handlers (map #(select-keys % [:id :channel_type :channel_id :template_id]) handlers)}}
             ;; :handlers stays on the info so payload impls can tailor execution to them
             ;; (e.g. attachment-only dashboard subscriptions skip non-attached cards)

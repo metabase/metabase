@@ -4,7 +4,9 @@
   (:require
    [metabase-enterprise.metabot.doctor.tools.instance :as doctor.instance]
    [metabase-enterprise.metabot.doctor.tools.logs :as doctor.logs]
+   [metabase-enterprise.metabot.doctor.tools.notification :as doctor.notification]
    [metabase-enterprise.metabot.doctor.tools.question :as doctor.question]
+   [metabase-enterprise.metabot.doctor.tools.task-history :as doctor.task-history]
    [metabase-enterprise.metabot.doctor.tools.warehouse :as doctor.warehouse]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.tools :as metabot.tools]))
@@ -36,5 +38,9 @@
                           #'doctor.warehouse/check-database-connection-tool
                           #'doctor.question/question-status-tool
                           #'doctor.logs/read-logs-tool
+                          #'doctor.notification/notification-channels-tool
+                          #'doctor.task-history/notification-task-history-tool
+                          #'doctor.task-history/task-history-tool
+                          #'doctor.notification/alerts-and-subscriptions-tool
                           #'metabot.tools/read-resource-tool
                           #'doctor-search-tool]})
