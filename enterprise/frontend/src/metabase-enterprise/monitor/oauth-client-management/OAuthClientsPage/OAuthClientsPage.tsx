@@ -1,9 +1,14 @@
+import { useElementSize } from "@mantine/hooks";
 import type { SortingState } from "@tanstack/react-table";
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { skipToken, useGetUserQuery } from "metabase/api";
 import { DebouncedSearchInput } from "metabase/common/components/DebouncedSearchInput";
+import {
+  SIDEBAR_WIDTH,
+  useDetailSidebarRouting,
+} from "metabase/common/components/DetailSidebar";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import type { UserOption } from "metabase/common/components/UserPicker";
 import { useAbortableQuery } from "metabase/common/hooks/use-abortable-query";
@@ -12,12 +17,16 @@ import { useUrlState } from "metabase/common/hooks/use-url-state";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { MonitorHeaderTitle } from "metabase/monitor/components/MonitorHeaderTitle";
 import { MonitorMain } from "metabase/monitor/components/MonitorLayout";
+import { Sidebar } from "metabase/monitor/components/MonitorLayout/Sidebar";
 import { getTabChange } from "metabase/monitor/tab-change";
 import { getTimePresetCutoff } from "metabase/monitor/time-presets";
-import { useLocation } from "metabase/router";
+import { useLocation, useParams } from "metabase/router";
 import { Flex, Text } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import { useLazyListOAuthClientsQuery } from "metabase-enterprise/api";
+import type { OAuthClient } from "metabase-types/api";
 
+import { OAuthClientDetailSidebar } from "../OAuthClientDetailSidebar";
 import { OAuthClientsFilters } from "../OAuthClientsFilters";
 import { OAuthClientsTable } from "../OAuthClientsTable";
 import { OAuthClientsTabs } from "../OAuthClientsTabs";
@@ -29,13 +38,21 @@ import {
   TAB_SORT_COLUMNS,
   TAB_SORT_CONFIG,
 } from "./constants";
+import type { RouteParams } from "./types";
 import { buildListParams, urlStateConfig } from "./utils";
+
+const getClientId = (client: OAuthClient) => client.client_id;
 
 export const OAuthClientsPage = () => {
   usePageTitle(t`OAuth clients`);
 
   const location = useLocation();
-  const [urlState, { patchUrlState }] = useUrlState(location, urlStateConfig);
+  const { clientId } = useParams<RouteParams>();
+  const { ref: containerRef, width: containerWidth } = useElementSize();
+  const [urlState, { patchUrlState, searchString }] = useUrlState(
+    location,
+    urlStateConfig,
+  );
 
   const cutoffs = useMemo(
     () => ({
@@ -112,8 +129,23 @@ export const OAuthClientsPage = () => {
     [patchUrlState],
   );
 
+  const {
+    navigateToItem: navigateToClient,
+    closeSidebar,
+    prevId: prevClientId,
+    nextId: nextClientId,
+    selectedItem: clientFromPage,
+  } = useDetailSidebarRouting({
+    items: clients,
+    getItemId: getClientId,
+    selectedId: clientId,
+    search: searchString,
+    listPath: Urls.monitorOAuthClients(),
+    getDetailPath: Urls.monitorOAuthClientDetail,
+  });
+
   return (
-    <Flex h="100%" wrap="nowrap">
+    <Flex ref={containerRef} h="100%" wrap="nowrap">
       <MonitorMain>
         <MonitorHeaderTitle mb="sm">{t`OAuth clients`}</MonitorHeaderTitle>
 
@@ -157,6 +189,8 @@ export const OAuthClientsPage = () => {
               : t`No active clients`
           }
           onSortingChange={handleSortingChange}
+          onRowClick={navigateToClient}
+          selectedClientId={clientId}
         />
 
         {!isLoading && error === undefined && (
@@ -177,6 +211,19 @@ export const OAuthClientsPage = () => {
           </Flex>
         )}
       </MonitorMain>
+
+      {clientId !== undefined && (
+        <Sidebar containerWidth={containerWidth} defaultWidth={SIDEBAR_WIDTH}>
+          <OAuthClientDetailSidebar
+            clientId={clientId}
+            clientFromPage={clientFromPage}
+            prevClientId={prevClientId}
+            nextClientId={nextClientId}
+            onNavigate={navigateToClient}
+            onClose={closeSidebar}
+          />
+        </Sidebar>
+      )}
     </Flex>
   );
 };

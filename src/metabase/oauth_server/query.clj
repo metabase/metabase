@@ -51,3 +51,30 @@
   [:or
    (unrevoked-token-exists-expr (t2/table-name :model/OAuthAccessToken) user-id)
    (unrevoked-token-exists-expr (t2/table-name :model/OAuthRefreshToken) user-id)])
+(def ^:private last-approved-expr
+  ^:allow-subquery {:select [[[:max :e.created_at]]]
+                    :from   [[(t2/table-name :model/OAuthClientEvent) :e]]
+                    :where  [:and
+                             [:= :e.oauth_client_id :c.id]
+                             [:= :e.user_id :u.id]
+                             [:= :e.event_type "approved"]]})
+
+(defn client-token-holders-query
+  "A query for the users holding a live access token of `client-id` at `now-ms`, with each one's token count and last
+  consent."
+  [client-id now-ms]
+  {:select   [[:u.id :id]
+              [:u.email :email]
+              [:u.first_name :first_name]
+              [:u.last_name :last_name]
+              [[:count [:inline 1]] :live_tokens]
+              [last-approved-expr :last_approved_at]]
+   :from     [[(t2/table-name :model/OAuthAccessToken) :t]]
+   :join     [[(t2/table-name :model/OAuthClient) :c] [:= :t.client_id :c.client_id]
+              [(t2/table-name :model/User) :u]        [:= :t.user_id :u.id]]
+   :where    [:and
+              [:= :c.client_id client-id]
+              [:= :t.revoked_at nil]
+              [:> :t.expiry now-ms]]
+   :group-by [:u.id :u.email :u.first_name :u.last_name :c.id]
+   :order-by [[:u.email :asc]]})

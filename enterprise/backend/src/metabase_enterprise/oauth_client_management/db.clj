@@ -43,6 +43,23 @@
      limit  (assoc :limit limit)
      offset (assoc :offset offset))))
 
+(mu/defn client :- [:maybe :map]
+  "The registered client under `client-id`, revoked or not, or nil."
+  [client-id :- :string
+   now-ms    :- :int]
+  (t2/query-one
+   (merge (oauth-server/client-from-and-joins)
+          {:select (conj (client-select now-ms)
+                         [:c.scopes :scopes]
+                         [:c.contacts :contacts])
+           :where  (ocm.query/client-where {:ids [client-id], :status :all})})))
+
+(mu/defn client-token-holders :- [:sequential :map]
+  "The users holding a live access token of `client-id` at `now-ms`."
+  [client-id :- :string
+   now-ms    :- :int]
+  (t2/query (oauth-server/client-token-holders-query client-id now-ms)))
+
 (mu/defn- count-where :- ms/IntGreaterThanOrEqualToZero
   [where :- ::funnysql.schema/expr]
   (-> (t2/query (merge (oauth-server/client-from-and-joins)

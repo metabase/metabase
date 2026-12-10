@@ -28,9 +28,11 @@ const setup = ({ clients, isRevokedTab = false }: SetupOpts) => {
       isFetching={false}
       isRevokedTab={isRevokedTab}
       page={0}
+      selectedClientId={undefined}
       sorting={[{ id: "created_at", desc: true }]}
       emptyLabel="No clients"
       onSortingChange={jest.fn()}
+      onRowClick={jest.fn()}
     />,
   );
 };

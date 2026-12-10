@@ -2,8 +2,11 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupGetOAuthClientEndpoint,
+  setupGetOAuthClientNotFoundEndpoint,
   setupListOAuthClientsEndpoint,
   setupListOAuthClientsErrorEndpoint,
+  setupOAuthAuthorizationsEndpoint,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import {
@@ -18,11 +21,14 @@ import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type {
   OAuthClient,
+  OAuthClientDetail,
   OAuthClientListResponse,
   UserListResult,
 } from "metabase-types/api";
 import {
+  createMockListOAuthAuthorizationsResponse,
   createMockOAuthClient,
+  createMockOAuthClientDetail,
   createMockUserListResult,
 } from "metabase-types/api/mocks";
 
@@ -35,6 +41,8 @@ type SetupOpts = {
   clients?: OAuthClient[];
   listOverrides?: Partial<OAuthClientListResponse>;
   listError?: boolean;
+  details?: OAuthClientDetail[];
+  detailNotFoundFor?: string;
   initialRoute?: string;
   users?: UserListResult[];
 };
@@ -48,6 +56,8 @@ const setup = ({
   clients = [createMockOAuthClient()],
   listOverrides = {},
   listError = false,
+  details = [],
+  detailNotFoundFor,
   initialRoute = PATHNAME,
   users = [FILTERABLE_USER],
 }: SetupOpts = {}) => {
@@ -56,6 +66,14 @@ const setup = ({
   } else {
     setupListOAuthClientsEndpoint(clients, listOverrides);
   }
+
+  details.forEach(setupGetOAuthClientEndpoint);
+  if (detailNotFoundFor) {
+    setupGetOAuthClientNotFoundEndpoint(detailNotFoundFor);
+  }
+  setupOAuthAuthorizationsEndpoint(
+    createMockListOAuthAuthorizationsResponse({ data: [] }),
+  );
 
   setupUsersEndpoints(users);
 
@@ -68,6 +86,7 @@ const setup = ({
   return renderWithProviders(
     <Route path={PATHNAME}>
       <Route index element={page} />
+      <Route path=":clientId" element={page} />
     </Route>,
     { withRouter: true, initialRoute },
   );
@@ -345,5 +364,125 @@ describe("OAuthClientsPage", () => {
 
     expect(await screen.findByText("An error occurred")).toBeInTheDocument();
     expect(screen.queryByText("No active clients")).not.toBeInTheDocument();
+  });
+
+  describe("the client detail sidebar", () => {
+    const CLIENT_ID = "client-abc";
+
+    const sidebar = () => screen.getByTestId("oauth-client-detail-sidebar");
+
+    const openSidebar = async () => {
+      await findLoadedTable();
+      await userEvent.click(
+        screen.getByTestId(`oauth-client-row-${CLIENT_ID}`),
+      );
+      await screen.findByTestId("oauth-client-detail-sidebar");
+      await within(sidebar()).findByText("mb:full");
+    };
+
+    it("opens on the clicked client at its own URL, keeping the list's URL state", async () => {
+      const { router } = setup({
+        clients: [
+          createMockOAuthClient({
+            client_id: CLIENT_ID,
+            client_name: "Claude Code",
+          }),
+        ],
+        details: [
+          createMockOAuthClientDetail({
+            client_id: CLIENT_ID,
+            client_name: "Claude Code",
+          }),
+        ],
+        listOverrides: { total: PAGE_SIZE * 2 },
+        initialRoute: `${PATHNAME}?page=1`,
+      });
+
+      await openSidebar();
+
+      expect(within(sidebar()).getByText("Claude Code")).toBeInTheDocument();
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe(`${PATHNAME}/${CLIENT_ID}`),
+      );
+      expect(router?.location.search).toContain("page=1");
+    });
+
+    it("steps through the clients on the page with previous and next", async () => {
+      const { router } = setup({
+        clients: [
+          createMockOAuthClient({ client_id: "client-1" }),
+          createMockOAuthClient({ client_id: CLIENT_ID }),
+          createMockOAuthClient({ client_id: "client-3" }),
+        ],
+        details: [
+          createMockOAuthClientDetail({ client_id: "client-1" }),
+          createMockOAuthClientDetail({ client_id: CLIENT_ID }),
+          createMockOAuthClientDetail({ client_id: "client-3" }),
+        ],
+      });
+
+      await openSidebar();
+
+      await userEvent.click(
+        within(sidebar()).getByRole("button", { name: "Next client" }),
+      );
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe(`${PATHNAME}/client-3`),
+      );
+
+      await userEvent.click(
+        within(sidebar()).getByRole("button", { name: "Previous client" }),
+      );
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe(`${PATHNAME}/${CLIENT_ID}`),
+      );
+    });
+
+    it("closes back to the list with the page and tab intact", async () => {
+      const { router } = setup({
+        clients: [createMockOAuthClient({ client_id: CLIENT_ID })],
+        details: [createMockOAuthClientDetail({ client_id: CLIENT_ID })],
+        listOverrides: { total: PAGE_SIZE * 2 },
+        initialRoute: `${PATHNAME}?page=1`,
+      });
+
+      await openSidebar();
+      await userEvent.click(
+        within(sidebar()).getByRole("button", { name: "Close" }),
+      );
+
+      await waitFor(() => expect(router?.location.pathname).toBe(PATHNAME));
+      expect(router?.location.search).toContain("page=1");
+      expect(
+        screen.queryByTestId("oauth-client-detail-sidebar"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("says a client is no longer registered even while the list still has its row, because the server has contradicted it", async () => {
+      setup({
+        clients: [
+          createMockOAuthClient({
+            client_id: CLIENT_ID,
+            client_name: "Claude Code",
+          }),
+        ],
+        detailNotFoundFor: CLIENT_ID,
+        initialRoute: `${PATHNAME}/${CLIENT_ID}`,
+      });
+
+      await screen.findByTestId("oauth-client-detail-sidebar");
+
+      expect(
+        await within(sidebar()).findByText(
+          "This client is no longer registered.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(sidebar()).queryByTestId("oauth-client-details"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(sidebar()).queryByTestId("oauth-client-users"),
+      ).not.toBeInTheDocument();
+    });
   });
 });

@@ -5,8 +5,6 @@ import {
   type OAuthClientEventType,
 } from "metabase-types/api";
 
-export const OAUTH_PAGE_SIZE = 50;
-
 export function getOAuthEventTypeLabel(
   eventType: OAuthClientEventType,
 ): string {

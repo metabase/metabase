@@ -13,8 +13,10 @@ import {
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
-import { OAuthAuthorizationsPage } from "./OAuthAuthorizationsPage";
-import { OAUTH_PAGE_SIZE } from "./oauth-utils";
+import {
+  OAUTH_PAGE_SIZE,
+  OAuthAuthorizationsPage,
+} from "./OAuthAuthorizationsPage";
 
 // TreeTable virtualizes its rows, which renders nothing in jsdom. Mock it to
 // render each row's cells via flexRender so the column cell logic is exercised.

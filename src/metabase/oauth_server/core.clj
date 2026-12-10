@@ -45,6 +45,7 @@
   client-from-and-joins
   client-last-used-expr
   client-status-expr
+  client-token-holders-query
   live-token-count-expr
   live-token-user-count-expr
   user-holds-token-expr])

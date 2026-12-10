@@ -71,7 +71,8 @@
     (mt/with-premium-features #{}
       (let [message (str "Session management is a paid feature not currently available to your instance. "
                          "Please upgrade to use it. Learn more at metabase.com/upgrade/")]
-        (doseq [[method path] [[:get "ee/oauth-client-management"]]
+        (doseq [[method path] [[:get "ee/oauth-client-management"]
+                               [:get (str "ee/oauth-client-management/" (random-uuid))]]
                 user          [:crowberto :rasta]]
           (testing (str method " " path " as " user)
             (is (=? {:message message}
@@ -84,6 +85,8 @@
   (testing "every endpoint is superuser-only"
     (is (= "You don't have permissions to do that."
            (mt/user-http-request :rasta :get 403 "ee/oauth-client-management")))
+    (is (= "You don't have permissions to do that."
+           (mt/user-http-request :rasta :get 403 (str "ee/oauth-client-management/" (random-uuid)))))
     (is (map? (mt/user-http-request :crowberto :get 200 "ee/oauth-client-management")))))
 
 (deftest shape-test
@@ -570,6 +573,137 @@
         (testing "and the next page is the rest, with nothing shown twice or skipped"
           (is (= [oldest] (client-ids (list-clients :ids all :limit 2 :offset 2)))))))))
 
+(defn- get-client [client-id & {:keys [expected-status] :or {expected-status 200}}]
+  (mt/user-http-request :crowberto :get expected-status (str "ee/oauth-client-management/" client-id)))
+
+(deftest detail-shape-test
+  (testing "the detail endpoint answers with the list item plus what the client registered: its scopes and contacts"
+    (with-clean-clients
+      (let [client-id (insert-client! :client_name                    "Reporting Bot"
+                                      :client_uri                     "https://bot.example.com"
+                                      :logo_uri                       "https://bot.example.com/logo.png"
+                                      :redirect_uris                  ["https://bot.example.com/cb"]
+                                      :application_type               "native"
+                                      :scopes                         ["mb:full" "agent:question:create"]
+                                      :contacts                       ["ops@bot.example.com" "security@bot.example.com"]
+                                      :client_secret_hash             "secret-hash-must-not-leak"
+                                      :registration_access_token_hash "rat-hash-must-not-leak")
+            item      (get-client client-id)]
+        (is (=? {:client_id         client-id
+                 :client_name       "Reporting Bot"
+                 :client_uri        "https://bot.example.com"
+                 :redirect_uris     ["https://bot.example.com/cb"]
+                 :application_type  "native"
+                 :status            "active"
+                 :revoked_at        nil
+                 :revoked_by        nil
+                 :last_used_at      nil
+                 :live_tokens       0
+                 :user_count        0
+                 :current           false
+                 :scopes            ["mb:full" "agent:question:create"]
+                 :contacts          ["ops@bot.example.com" "security@bot.example.com"]
+                 :users             []}
+                item))
+        (is (timestamp? (:created_at item)))
+        (testing "and nothing else — no hash and no secret"
+          (is (= #{:client_id :client_name :client_uri :redirect_uris :application_type
+                   :created_at :status :revoked_at :revoked_by :last_used_at
+                   :live_tokens :user_count :current :scopes :contacts :users}
+                 (set (keys item))))
+          (is (not (str/includes? (str item) "must-not-leak"))))))))
+
+(deftest detail-empty-registration-test
+  (testing "a client that sent no contacts and registered no scopes reads as empty lists rather than null"
+    (with-clean-clients
+      (let [client-id (insert-client! :client_name nil, :client_uri nil, :contacts nil, :scopes [])]
+        (is (=? {:client_name nil
+                 :client_uri  nil
+                 :contacts    []
+                 :scopes      []}
+                (get-client client-id)))))))
+
+(deftest detail-last-used-test
+  (testing "the detail reports when the client was last used, so the sidebar can show it alongside the registration"
+    (with-clean-clients
+      (let [used  (insert-client! :client_name "Busy")
+            never (insert-client! :client_name "Never Used")]
+        (set-last-used! used #t "2026-06-01T00:00:00Z")
+        (is (same-instant? #t "2026-06-01T00:00:00Z" (:last_used_at (get-client used))))
+        (testing "and nothing for one that never has, rather than its registration"
+          (is (nil? (:last_used_at (get-client never)))))))))
+
+(deftest detail-unknown-client-test
+  (testing "an id nothing is registered under is a 404 rather than an empty client"
+    (is (= "Not found."
+           (get-client (str (random-uuid)) :expected-status 404)))))
+
+(defn- insert-approval! [client-id user-id at]
+  (t2/insert! :model/OAuthClientEvent {:oauth_client_id (t2/select-one-pk :model/OAuthClient :client_id client-id)
+                                       :user_id         user-id
+                                       :event_type      "approved"
+                                       :created_at      at}))
+
+(deftest detail-users-test
+  (testing "the detail names every user holding a live token, how many each holds, and when they last consented"
+    (mt/with-temp [:model/User {ada :id} {:email "ada@example.com", :first_name "Ada", :last_name "Admin"}
+                   :model/User {bo :id}  {:email "bo@example.com",  :first_name "Bo",  :last_name "Byte"}
+                   :model/User {cy :id}  {:email "cy@example.com"}
+                   :model/User {dee :id} {:email "dee@example.com", :first_name "Dee", :last_name "Dash"}]
+      (with-clean-clients
+        (let [client-id (insert-client!)
+              other     (insert-client!)]
+          (insert-access-token! client-id ada)
+          (insert-access-token! client-id ada)
+          (insert-access-token! client-id bo)
+          (insert-access-token! client-id dee)
+          (insert-access-token! client-id cy :revoked_at [:now])
+          (insert-access-token! client-id cy :expiry (- (now-ms) 1000))
+          (insert-approval! client-id cy  #t "2026-08-01T12:00:00Z")
+          (insert-approval! client-id ada #t "2026-09-01T12:00:00Z")
+          (insert-approval! client-id ada #t "2026-09-20T12:00:00Z")
+          (insert-approval! client-id bo  #t "2026-09-10T12:00:00Z")
+          (insert-approval! other     bo  #t "2026-09-30T12:00:00Z")
+          (let [{:keys [users user_count live_tokens]} (get-client client-id)
+                by-email                               (into {} (map (juxt :email identity)) users)]
+            (testing "the users are the holders of live tokens, so they are the same ones the counts are over"
+              (is (= ["ada@example.com" "bo@example.com" "dee@example.com"] (mapv :email users)))
+              (is (= 3 user_count))
+              (is (= 4 live_tokens)))
+            (testing "each carries who they are and how many tokens of this client's they hold"
+              (is (=? [{:id ada, :email "ada@example.com", :common_name "Ada Admin", :live_tokens 2}
+                       {:id bo,  :email "bo@example.com",  :common_name "Bo Byte",   :live_tokens 1}
+                       {:id dee, :email "dee@example.com", :common_name "Dee Dash",  :live_tokens 1}]
+                      users)))
+            (testing "the last approval is the client's latest by that user, not their first nor another client's"
+              (is (timestamp? (:last_approved_at (by-email "ada@example.com"))))
+              (is (pos? (compare (:last_approved_at (by-email "ada@example.com"))
+                                 (:last_approved_at (by-email "bo@example.com"))))))
+            (testing "and nothing is invented for a user whose token predates any approval on record"
+              (is (nil? (:last_approved_at (by-email "dee@example.com")))))))))))
+
+(deftest detail-revoked-client-test
+  (testing "a revoked client is still returned, carrying when it went and who revoked it"
+    (mt/with-temp [:model/User {user-id :id} {}]
+      (with-clean-clients
+        (let [client-id (insert-client! :client_name "Gone")]
+          (insert-access-token! client-id user-id)
+          (insert-approval! client-id user-id #t "2026-09-01T12:00:00Z")
+          (revoke! [client-id])
+          (let [item (get-client client-id)]
+            (is (=? {:client_id   client-id
+                     :client_name "Gone"
+                     :status      "revoked"
+                     :live_tokens 0
+                     :user_count  0
+                     :revoked_by  {:id          (mt/user->id :crowberto)
+                                   :email       "crowberto@metabase.com"
+                                   :common_name "Crowberto Corv"}}
+                    item))
+            (is (timestamp? (:revoked_at item)))
+            (testing "and nobody is listed as holding a live token, because the revoke stamped them all"
+              (is (= [] (:users item))))))))))
+
 (defn- as-bearer [access-token method expected-status path & args]
   (apply mt/client method expected-status path
          {:request-options {:headers {"authorization" (str "Bearer " access-token)}}}
@@ -600,8 +734,22 @@
             (is (=? [{:client_id current, :current false}]
                     (:data (list-clients :ids current))))))))))
 
+(deftest detail-marks-the-current-client-test
+  (testing "the detail marks `current` the same way the list does: both build their item from one presenter, so the
+            sidebar cannot disagree with the row it opened on"
+    (with-clean-clients
+      (with-public-flow-enabled
+        (let [{bearer :access-token, current :client-id} (bearer-for-admin!)
+              other                                     (insert-client! :client_name "Some Other Client")]
+          (is (=? {:client_id current, :current true}
+                  (as-bearer bearer :get 200 (str "ee/oauth-client-management/" current))))
+          (is (=? {:client_id other, :current false}
+                  (as-bearer bearer :get 200 (str "ee/oauth-client-management/" other))))
+          (testing "and a request that came with a session cookie has no current client at all"
+            (is (=? {:client_id current, :current false} (get-client current)))))))))
+
 (deftest static-clients-are-hidden-test
-  (testing "a statically registered client, such as the JWT bearer grant's, is in no list or count"
+  (testing "a statically registered client, such as the JWT bearer grant's, is in no list, count or detail"
     (with-clean-clients
       (let [static  (insert-client! :client_name "Static" :registration_type "static")
             dynamic (insert-client! :client_name "Dynamic")]
@@ -612,7 +760,9 @@
               (is (= (count (client-ids response)) (:total response))))))
         (testing "named by id"
           (is (=? {:total 1, :data [{:client_id dynamic}]}
-                  (list-clients :ids [static dynamic] :status "all"))))))))
+                  (list-clients :ids [static dynamic] :status "all"))))
+        (testing "the detail answers as for an unknown id"
+          (is (= "Not found." (get-client static :expected-status 404))))))))
 
 (deftest list-rejects-too-many-ids-test
   (testing "the list caps how many client ids one request may name, so no caller can blow the database driver's

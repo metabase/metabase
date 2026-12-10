@@ -66,6 +66,21 @@
 (mr/def ::Client
   (into [:map {:closed true}] client-entries))
 
+(mr/def ::ClientUser
+  [:map {:closed true}
+   [:id               ms/PositiveInt]
+   [:email            :string]
+   [:common_name      [:maybe :string]]
+   [:live_tokens      ms/IntGreaterThanOrEqualToZero]
+   [:last_approved_at [:maybe ms/TemporalInstant]]])
+
+(mr/def ::ClientDetail
+  (into [:map {:closed true}]
+        (concat client-entries
+                [[:scopes   [:sequential :string]]
+                 [:contacts [:sequential :string]]
+                 [:users    [:sequential ::ClientUser]]])))
+
 (mr/def ::ClientsResponse
   [:map {:closed true}
    [:total  ms/IntGreaterThanOrEqualToZero]
@@ -118,6 +133,11 @@
    :user_count       (long user_count)
    :current          (= client_id current-client-id)})
 
+(defn- ->response-user [{:keys [id email first_name last_name live_tokens last_approved_at]}]
+  (assoc (->actor id email first_name last_name)
+         :live_tokens      (long live_tokens)
+         :last_approved_at last_approved_at))
+
 (api.macros/defendpoint :get "/" :- ::ClientsResponse
   "List dynamically registered OAuth clients: active ones by default, revoked ones with `status=revoked`, both with
   `status=all`. Filters are ANDed. `live_tokens` counts unrevoked, unexpired access tokens and `user_count` the
@@ -139,6 +159,22 @@
                                    (or sort-direction :desc)
                                    (u/now-epoch-ms)
                                    limit offset))}))
+
+(api.macros/defendpoint :get "/:client-id" :- ::ClientDetail
+  "One dynamically registered client, revoked or not: the list item plus the `scopes` and `contacts` it registered
+  and the `users` holding its live tokens. Superuser only."
+  [{:keys [client-id]} :- [:map {:closed true}
+                           [:client-id :string]]
+   _query-params
+   _body
+   {current-client-id :metabase/authed-oauth-client-id, :as _request}]
+  (api/check-superuser)
+  (let [now-ms (u/now-epoch-ms)
+        client (api/check-404 (ocm.db/client client-id now-ms))]
+    (assoc (->response-item current-client-id client)
+           :scopes   (json-array (:scopes client))
+           :contacts (json-array (:contacts client))
+           :users    (mapv ->response-user (ocm.db/client-token-holders client-id now-ms)))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/oauth-client-management` routes."
