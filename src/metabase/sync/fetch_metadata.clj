@@ -120,6 +120,19 @@
            (set/union fields (do-catalog-read driver "nested-field-columns" {:sync/table (:name table)}
                                               #(sql-jdbc.sync/describe-nested-field-columns driver database effective-table)))))))))
 
+(defn- paired-field-read [driver database schema table]
+  (let [before? (zero? (rand-int 2))
+        variants (if before? ["baseline" "candidate"] ["candidate" "baseline"])
+        [[a a-ms] [b b-ms]] (mapv (fn [variant]
+                                     (let [timer (u/start-timer)
+                                           rows (set (driver/describe-fields driver database :schema-names [schema]
+                                                                             :table-names [table] :study-variant variant))]
+                                       [rows (u/since-ms timer)]))
+                                   variants)]
+    (log/infof "PAIR %s %s %.3f %.3f %s" table (first variants) a-ms b-ms (= a b))
+    (assert (= a b))
+    a))
+
 (mu/defn table-fields-metadata :- [:set ::sync.schema/table-metadata-field]
   "The Fields of `table`, read from the warehouse with [[driver/describe-fields]] or [[driver/describe-table]] at the
   location that `remap-table`, the [[table-remapper]] of `database`, gives."
@@ -134,10 +147,13 @@
          (let [effective-table (assoc table :schema effective-schema :name effective-name)]
            (do-catalog-read driver "describe-table-fields" {:sync/table effective-name}
                             #(if (driver.u/supports? driver :describe-fields database)
-                               (set (driver/describe-fields driver
-                                                            database
-                                                            :table-names [effective-name]
-                                                            :schema-names [effective-schema]))
+                               (if (and (= "paired" (System/getenv "CATALOG_VARIANT"))
+                                        (re-find #"^(incremental_twice|switch_incr_to_non_incr|switch_non_incr_to_incr)_" effective-name))
+                                 (paired-field-read driver database effective-schema effective-name)
+                                 (set (driver/describe-fields driver
+                                                              database
+                                                              :table-names [effective-name]
+                                                              :schema-names [effective-schema])))
                                (:fields (driver/describe-table driver database effective-table))))))))))
 
 (def ^:private describe-table-batch-size

@@ -286,7 +286,7 @@
   ;; The implementation is based on `getColumns` in https://github.com/aws/amazon-redshift-jdbc-driver/blob/master/src/main/java/com/amazon/redshift/jdbc/RedshiftDatabaseMetaData.java
   ;; The `database-is-auto-increment` and `database-required` columns are currently missing because they are only
   ;; needed for actions, which redshift doesn't support yet.
-  [driver & {:keys [schema-names table-names]}]
+  [driver & {:keys [schema-names table-names study-variant]}]
   (let [query (sql/format {:select [[:c.column_name :name]
                         [:c.data_type :database-type]
                         [[:- :c.ordinal_position [:inline 1]] :database-position]
@@ -306,7 +306,7 @@
                                      [:= :tc.table_schema :kc.table_schema]
                                      [:= :tc.table_name :kc.table_name]]]
                              :where (cond-> [:and [:= :tc.constraint_type [:inline "PRIMARY KEY"]]]
-                                      (and (not= "baseline" (System/getenv "CATALOG_VARIANT")) (= 1 (count schema-names)) (= 1 (count table-names)))
+                                      (and (not= "baseline" (or study-variant (System/getenv "CATALOG_VARIANT"))) (= 1 (count schema-names)) (= 1 (count table-names)))
                                       (into [[:= :tc.table_schema (u/lower-case-en (first schema-names))]
                                              [:= :tc.table_name (u/lower-case-en (first table-names))]
                                              [:= :kc.table_schema (u/lower-case-en (first schema-names))]

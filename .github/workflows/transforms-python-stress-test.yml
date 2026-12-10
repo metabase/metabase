@@ -16,7 +16,7 @@ on:
         description: Catalog predicates to benchmark
         type: choice
         default: candidate
-        options: [baseline, candidate]
+        options: [baseline, candidate, paired]
       tests:
         description: Optional focused test vars
         type: string
@@ -319,9 +319,9 @@ jobs:
                 if 'incremental-test' in str(test.attrib):
                     print('JUNIT', test.get('name'), test.get('time'), [child.tag for child in test])
         PYTHON
-        grep -oE 'CATALOG_READ [^"]+' logs/test-log.json
+        grep -oE '(CATALOG_READ|PAIR) [^"]+' logs/test-log.json
     - name: Compare Redshift catalog plans, timing and visibility
-      if: always() && !cancelled()
+      if: always() && !cancelled() && inputs.catalog_variant != 'paired'
       run: |
         jar=$(find "$HOME/.m2/repository/com/amazon/redshift" -name 'redshift-jdbc42-*.jar' -print -quit)
         test -n "$jar"
