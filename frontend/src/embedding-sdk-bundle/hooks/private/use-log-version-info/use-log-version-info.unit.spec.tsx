@@ -3,10 +3,26 @@ import { renderHook } from "@testing-library/react";
 import "embedding-sdk-bundle";
 import { EMBEDDING_SDK_BUNDLE_UNKNOWN_VERSION } from "build-configs/embedding-sdk/constants/versions";
 import { useLogVersionInfo } from "embedding-sdk-bundle/hooks/private/use-log-version-info";
+import { getIsLocalhost } from "embedding-sdk-bundle/lib/get-is-localhost";
+import { getHostReactVersion } from "embedding-sdk-bundle/lib/host-react-version";
 import { getBuildInfo } from "embedding-sdk-shared/lib/get-build-info";
+import { isHostAppInDevMode } from "embedding-sdk-shared/lib/is-host-app-in-dev-mode";
 
 jest.mock("embedding-sdk-shared/lib/get-build-info", () => ({
   getBuildInfo: jest.fn(),
+}));
+
+jest.mock("embedding-sdk-bundle/lib/get-is-localhost", () => ({
+  getIsLocalhost: jest.fn(),
+}));
+
+jest.mock("embedding-sdk-bundle/lib/host-react-version", () => ({
+  ...jest.requireActual("embedding-sdk-bundle/lib/host-react-version"),
+  getHostReactVersion: jest.fn(),
+}));
+
+jest.mock("embedding-sdk-shared/lib/is-host-app-in-dev-mode", () => ({
+  isHostAppInDevMode: jest.fn(),
 }));
 
 const setup = async ({
@@ -83,5 +99,68 @@ describe("useLogVersionInfo", () => {
         ),
       ).toHaveLength(0);
     });
+  });
+
+  describe("React version deprecation", () => {
+    const REACT_VERSION_WARNING = "which Metabase 67 will no longer support";
+
+    const setupReactVersion = ({
+      hostReactVersion,
+      isLocalhost = false,
+      isHostAppInDevelopmentMode = false,
+    }: {
+      hostReactVersion: string;
+      isLocalhost?: boolean;
+      isHostAppInDevelopmentMode?: boolean;
+    }) => {
+      jest.mocked(getHostReactVersion).mockReturnValue(hostReactVersion);
+      jest.mocked(getIsLocalhost).mockReturnValue(isLocalhost);
+      jest
+        .mocked(isHostAppInDevMode)
+        .mockReturnValue(isHostAppInDevelopmentMode);
+
+      renderHook(() => useLogVersionInfo());
+    };
+
+    const getReactVersionWarnings = () =>
+      getWarnMessages().filter((message) =>
+        message.includes(REACT_VERSION_WARNING),
+      );
+
+    it("warns on a production host when the host app runs React 19.1", () => {
+      setupReactVersion({ hostReactVersion: "19.1.0" });
+
+      const warnings = getReactVersionWarnings();
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("This application uses React 19.1.0,");
+      expect(warnings[0]).toContain(
+        "https://www.metabase.com/docs/latest/embedding/sdk/introduction#modular-embedding-sdk-prerequisites",
+      );
+    });
+
+    it("leaves the warning to the usage problem on localhost", () => {
+      setupReactVersion({ hostReactVersion: "19.1.0", isLocalhost: true });
+
+      expect(getReactVersionWarnings()).toHaveLength(0);
+    });
+
+    it("leaves the warning to the usage problem when the host app is in development mode", () => {
+      setupReactVersion({
+        hostReactVersion: "19.1.0",
+        isHostAppInDevelopmentMode: true,
+      });
+
+      expect(getReactVersionWarnings()).toHaveLength(0);
+    });
+
+    it.each(["19.2.0", "unknown"])(
+      "does not warn when the host app runs React %s",
+      (hostReactVersion) => {
+        setupReactVersion({ hostReactVersion });
+
+        expect(getReactVersionWarnings()).toHaveLength(0);
+      },
+    );
   });
 });

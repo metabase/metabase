@@ -7,6 +7,7 @@ import {
   setupDatabasesEndpoints,
   setupDependencyGraphEndpoint,
   setupEnginesEndpoint,
+  setupSdkReactVersionNoticeEndpoints,
   setupTableQueryMetadataNotFoundEndpoint,
   setupTableSearchEndpoint,
   setupTableStoreEndpoints,
@@ -172,6 +173,7 @@ function setup({
   setupCardDataset();
   setupDependencyGraphEndpoint({ nodes: [], edges: [] });
   setupEnginesEndpoint({});
+  setupSdkReactVersionNoticeEndpoints();
   setupDatabaseNotFoundEndpoint(MISSING_ID);
   setupTableQueryMetadataNotFoundEndpoint(MISSING_ID);
 

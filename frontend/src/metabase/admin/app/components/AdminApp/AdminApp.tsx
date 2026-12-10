@@ -4,6 +4,7 @@ import { Outlet } from "metabase/router";
 import { Box, Flex } from "metabase/ui";
 
 import DeprecationNotice from "../../containers/DeprecationNotice";
+import { SdkReactVersionNotice } from "../SdkReactVersionNotice";
 
 export const AdminApp = (): JSX.Element => {
   return (
@@ -12,6 +13,7 @@ export const AdminApp = (): JSX.Element => {
       <Box flex="1" mih={0}>
         <Outlet />
       </Box>
+      <SdkReactVersionNotice />
     </Flex>
   );
 };

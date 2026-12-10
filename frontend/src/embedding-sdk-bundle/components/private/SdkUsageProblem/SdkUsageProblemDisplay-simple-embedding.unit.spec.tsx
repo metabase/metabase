@@ -8,6 +8,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { screen, within } from "__support__/ui";
 import * as IsLocalhostModule from "embedding-sdk-bundle/lib/get-is-localhost";
+import { getHostReactVersion } from "embedding-sdk-bundle/lib/host-react-version";
 import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui";
 import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
 import {
@@ -24,6 +25,13 @@ const TEST_USER = createMockUser();
 
 jest.mock("metabase/visualizations/register", () => ({
   registerVisualizations: jest.fn(),
+}));
+
+// The SDK hooks check the host React version when their modules load, so the
+// rest of the module has to stay real.
+jest.mock("embedding-sdk-bundle/lib/host-react-version", () => ({
+  ...jest.requireActual("embedding-sdk-bundle/lib/host-react-version"),
+  getHostReactVersion: jest.fn(),
 }));
 
 jest.mock("metabase/embedding-sdk/config", () => ({
@@ -45,9 +53,12 @@ jest.mock("metabase/embedding-sdk/config", () => ({
 interface Options {
   hasSimpleEmbeddingFeature?: boolean;
   isSimpleEmbeddingEnabled?: boolean;
+  hostReactVersion?: string;
 }
 
-const setup = (options: Options) => {
+const setup = ({ hostReactVersion = "19.2.0", ...options }: Options) => {
+  jest.mocked(getHostReactVersion).mockReturnValue(hostReactVersion);
+
   const tokenFeatures = createMockTokenFeatures({
     embedding_simple: options.hasSimpleEmbeddingFeature ?? true,
   });
@@ -157,5 +168,15 @@ describe("SdkUsageProblemDisplay (simple embedding)", () => {
     ).toBeInTheDocument();
 
     mock.mockRestore();
+  });
+
+  it("does not show the React version warning, since the iframe embed runs the React shipped by Metabase", async () => {
+    expect(window.location.origin).toBe("http://localhost");
+
+    await setup({ hostReactVersion: "19.1.0" });
+
+    expect(
+      screen.queryByTestId(PROBLEM_INDICATOR_TEST_ID),
+    ).not.toBeInTheDocument();
   });
 });

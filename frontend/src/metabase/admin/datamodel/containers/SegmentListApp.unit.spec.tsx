@@ -5,6 +5,7 @@ import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCardDataset,
   setupDatabasesEndpoints,
+  setupSdkReactVersionNoticeEndpoints,
   setupSegmentsEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -119,6 +120,7 @@ function setup({
   setupSegmentsEndpoints(segments);
   setupCardDataset();
   fetchMock.get("path:/api/setting/engines", {});
+  setupSdkReactVersionNoticeEndpoints();
   // Answers only the revisions of the Orders segment.
   fetchMock.get("path:/api/revision", (call) => {
     const params = new URL(call.url).searchParams;

@@ -8,6 +8,7 @@ import {
   setupDatabaseListEndpoint,
   setupEnginesEndpoint,
   setupPeopleStoreEndpoints,
+  setupSdkReactVersionNoticeEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
@@ -150,6 +151,7 @@ function setupPeopleBackend({
   setupApiKeyEndpoints(apiKeys);
   setupDatabaseListEndpoint([]);
   setupEnginesEndpoint({});
+  setupSdkReactVersionNoticeEndpoints();
   return store;
 }
 

@@ -19,6 +19,7 @@ import {
   setupRemoteSyncDirtyEndpoint,
   setupRemoteSyncIsDirtyEndpoint,
   setupRemoteSyncWorktreesEndpoint,
+  setupSdkReactVersionNoticeEndpoints,
   setupSettingEndpoint,
   setupSettingsEndpoints,
   setupSlackAppInfoEndpoint,
@@ -176,8 +177,9 @@ export const setup = async ({
   setupGroupsEndpoint([]);
   setupDatabasesEndpoints([]);
   if (withAdminApp) {
-    // The admin shell checks for deprecated database engines.
+    // The admin shell checks for deprecated database engines and outdated SDK host apps.
     setupEnginesEndpoint({});
+    setupSdkReactVersionNoticeEndpoints();
   }
   setupTimezonesEndpoint(["Europe/Paris", "US/Mountain", "UTC"]);
   setupSlackManifestEndpoint();

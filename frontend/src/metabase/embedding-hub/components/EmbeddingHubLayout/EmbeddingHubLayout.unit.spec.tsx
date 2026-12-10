@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 
 import {
   setupPropertiesEndpoints,
+  setupSdkOutdatedReactHostsEndpoint,
   setupSettingsEndpoints,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
@@ -47,6 +48,7 @@ function setup({
   const tokenFeatures = createMockTokenFeatures();
 
   setupSettingsEndpoints([]);
+  setupSdkOutdatedReactHostsEndpoint([]);
   setupPropertiesEndpoints(
     createMockSettings({ "token-features": tokenFeatures }),
   );
