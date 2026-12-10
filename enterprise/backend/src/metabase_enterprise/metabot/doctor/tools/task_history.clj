@@ -46,6 +46,11 @@
 (defn- filters
   "The filters of [[task-history/matching-rows]] from the tool `args`."
   [{:keys [task status hours since until run_id run_type entity_type entity_id notification_id]}]
+  ;; alert ids come from the notification table and subscription ids from the pulse table, so one id can name both
+  (when (and notification_id (not (#{"alert" "subscription"} run_type)))
+    (throw (ex-info (str "Give run_type alert or subscription with notification_id: an alert and a subscription can "
+                         "have the same id.")
+                    {::bad-arg true})))
   (let [since (parse-time "since" since)
         hours (when hours (t/minus (t/offset-date-time) (t/hours hours)))]
     {:tasks           (some-> (not-empty task) set)
@@ -115,7 +120,8 @@
    [:entity_id {:optional true}
     [:maybe [:int {:min 1, :description "Only the rows of runs for the entity with this id. Give entity_type too."}]]]
    [:notification_id {:optional true}
-    [:maybe [:int {:min 1, :description "Only the rows of runs of the alert or subscription with this id."}]]]
+    [:maybe [:int {:min 1, :description (str "Only the rows of runs of the alert or subscription with this id. Give "
+                                             "run_type alert or subscription too.")}]]]
    [:limit {:optional true}
     [:maybe [:int {:min 1, :max max-limit, :description (str "The most rows to give, newest first. Default "
                                                              default-limit ".")}]]]])
