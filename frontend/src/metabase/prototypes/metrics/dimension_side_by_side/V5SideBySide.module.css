@@ -319,3 +319,9 @@
 .components > .grid {
   padding-right: 0.75rem;
 }
+
+.cell[data-readonly="true"],
+.cell[data-readonly="true"]:hover {
+  border-color: var(--mb-color-border-neutral);
+  cursor: default;
+}

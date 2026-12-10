@@ -1,0 +1,177 @@
+/* eslint-disable boundaries/element-types -- throwaway prototype: wraps the real main-app metric pages. */
+import type { ComponentType } from "react";
+
+import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
+import {
+  MAIN_APP_VARIANTS,
+  ReadOnlyContext,
+  V5Context,
+  V6Context,
+  setMainAppVariant,
+  useMainAppVariant,
+} from "metabase/common/metrics/definition-prototype";
+import type { MetricPageParams } from "metabase/common/metrics/types";
+import { MetricPageCard } from "metabase/metrics/components/MetricPageCard";
+import { MetricPageShell } from "metabase/metrics/components/MetricPageShell";
+import { MetricDimensionsPage } from "metabase/metrics/pages/MetricDimensionsPage";
+import { MetricQueryPage } from "metabase/metrics/pages/MetricQueryPage";
+import { metricUrls } from "metabase/metrics/urls";
+import { useParams } from "metabase/router";
+import {
+  FixedSizeIcon,
+  Flex,
+  Group,
+  Menu,
+  Paper,
+  Text,
+  UnstyledButton,
+} from "metabase/ui";
+
+import S from "../definition_variants/DefinitionVariantBar.module.css";
+import { useChosenExample } from "../definition_variants/exampleChoice";
+import { V5SideBySide } from "../dimension_side_by_side/V5SideBySide";
+import { v5SideBySideExample } from "../dimension_side_by_side/data";
+import { InvestigationCanvas } from "../investigation_v3/InvestigationModePrototype";
+import { FiltersInPillDefinition } from "../pill_filters_v3/MetricEditorPrototype";
+
+/** The main app's floating bar: the metric pages as they are, or Iteration 6. */
+function MainAppVariantBar() {
+  const variant = useMainAppVariant();
+  const label = MAIN_APP_VARIANTS.find(({ value }) => value === variant)?.label;
+
+  return (
+    <Group className={S.controls} gap="xs" wrap="nowrap">
+      <Menu position="top" shadow="md">
+        <Menu.Target>
+          <UnstyledButton className={S.bar} px="md" py={9}>
+            <Group gap="xs" wrap="nowrap">
+              <Text size="sm" fw={700}>
+                {label}
+              </Text>
+              <FixedSizeIcon name="chevronup" c="text-secondary" />
+            </Group>
+          </UnstyledButton>
+        </Menu.Target>
+        <Menu.Dropdown>
+          {MAIN_APP_VARIANTS.map((option) => (
+            <Menu.Item
+              key={option.value}
+              rightSection={
+                option.value === variant && <FixedSizeIcon name="check" />
+              }
+              onClick={() => setMainAppVariant(option.value)}
+            >
+              {option.label}
+            </Menu.Item>
+          ))}
+        </Menu.Dropdown>
+      </Menu>
+    </Group>
+  );
+}
+
+/** A main-app metric page with the floating bar under it. */
+export function withMainAppBar(Page: ComponentType) {
+  return function PageWithBar() {
+    return (
+      <>
+        <Page />
+        <MainAppVariantBar />
+      </>
+    );
+  };
+}
+
+/** V6's Definition as a non-admin sees it: the pills, nothing to edit. */
+function NonAdminDefinition() {
+  const { cardId } = useParams<MetricPageParams>();
+  const [exampleId] = useChosenExample("v6", cardId ?? "");
+
+  return (
+    <MetricPageCard cardId={cardId}>
+      {(card) => (
+        <ReadOnlyContext.Provider value>
+          <V5Context.Provider value>
+            <V6Context.Provider value>
+              <FiltersInPillDefinition
+                card={card}
+                exampleId={exampleId}
+                sessionKey={`non-admin:${card.id}:${exampleId ?? ""}`}
+                tab="Definition"
+                renderHeader={() => (
+                  <MetricPageShell card={card} urls={metricUrls} />
+                )}
+              />
+            </V6Context.Provider>
+          </V5Context.Provider>
+        </ReadOnlyContext.Provider>
+      )}
+    </MetricPageCard>
+  );
+}
+
+/** V6's Dimensions as a non-admin sees them: only the metric's, read only. */
+function NonAdminDimensions() {
+  const { cardId } = useParams<MetricPageParams>();
+  const [exampleId] = useChosenExample("v5-dimensions", cardId ?? "");
+  const example = v5SideBySideExample(exampleId);
+
+  return (
+    <MetricPageCard cardId={cardId}>
+      {(card) => (
+        <PageContainer>
+          <MetricPageShell card={card} urls={metricUrls} />
+          <Paper
+            withBorder
+            shadow="none"
+            flex={1}
+            mih={0}
+            display="flex"
+            style={{ overflow: "hidden" }}
+          >
+            <Flex direction="column" flex={1} miw={0}>
+              <ReadOnlyContext.Provider value>
+                <V5SideBySide key={example.id} example={example} />
+              </ReadOnlyContext.Provider>
+            </Flex>
+          </Paper>
+        </PageContainer>
+      )}
+    </MetricPageCard>
+  );
+}
+
+function NonAdminMetricTree() {
+  const { cardId } = useParams<MetricPageParams>();
+
+  return (
+    <MetricPageCard cardId={cardId}>
+      {(card) => (
+        <PageContainer>
+          <MetricPageShell card={card} urls={metricUrls} />
+          <InvestigationCanvas flex={1} mih={640} simpleBreakouts />
+        </PageContainer>
+      )}
+    </MetricPageCard>
+  );
+}
+
+export const MainMetricQueryPage = withMainAppBar(function MetricQuery() {
+  return useMainAppVariant() === "current" ? (
+    <MetricQueryPage />
+  ) : (
+    <NonAdminDefinition />
+  );
+});
+
+export const MainMetricDimensionsPage = withMainAppBar(
+  function MetricDimensions() {
+    return useMainAppVariant() === "current" ? (
+      <MetricDimensionsPage />
+    ) : (
+      <NonAdminDimensions />
+    );
+  },
+);
+
+export const MainMetricTreePage = withMainAppBar(NonAdminMetricTree);

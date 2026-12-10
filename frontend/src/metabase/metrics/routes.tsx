@@ -1,3 +1,6 @@
+/* eslint-disable boundaries/element-types -- throwaway prototype: the main-app metric pages load through the non-admin prototype. */
+import type { ComponentType } from "react";
+
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route, registerPagePrefetch } from "metabase/router";
 
@@ -12,6 +15,17 @@ import { Route, registerPagePrefetch } from "metabase/router";
  * id before the segment that names the page, and the registry matches on a
  * prefix, so any prefix short enough to match would cover every metric page.
  */
+/** Prototype: the floating bar that switches to Iteration 6 for a non-admin. */
+const nonAdminPages = () =>
+  import(
+    /* webpackChunkName: "metrics" */ "metabase/prototypes/metrics/non_admin/NonAdminMetricPages"
+  );
+
+const withBar = (Page: ComponentType) =>
+  nonAdminPages().then(({ withMainAppBar }) => ({
+    Component: withMainAppBar(Page),
+  }));
+
 const newMetricPage = () =>
   import(/* webpackChunkName: "metrics" */ "./pages/NewMetricPage").then(
     ({ NewMetricPage }) => ({
@@ -21,44 +35,37 @@ const newMetricPage = () =>
 
 const metricAboutPage = () =>
   import(/* webpackChunkName: "metrics" */ "./pages/MetricAboutPage").then(
-    ({ MetricAboutPage }) => ({
-      Component: MetricAboutPage,
-    }),
+    ({ MetricAboutPage }) => withBar(MetricAboutPage),
   );
 
 const metricOverviewPage = () =>
   import(/* webpackChunkName: "metrics" */ "./pages/MetricOverviewPage").then(
-    ({ MetricOverviewPage }) => ({
-      Component: MetricOverviewPage,
-    }),
+    ({ MetricOverviewPage }) => withBar(MetricOverviewPage),
   );
 
 const metricQueryPage = () =>
-  import(/* webpackChunkName: "metrics" */ "./pages/MetricQueryPage").then(
-    ({ MetricQueryPage }) => ({
-      Component: MetricQueryPage,
-    }),
-  );
+  nonAdminPages().then(({ MainMetricQueryPage }) => ({
+    Component: MainMetricQueryPage,
+  }));
 
 const metricDimensionsPage = () =>
-  import(/* webpackChunkName: "metrics" */ "./pages/MetricDimensionsPage").then(
-    ({ MetricDimensionsPage }) => ({
-      Component: MetricDimensionsPage,
-    }),
-  );
+  nonAdminPages().then(({ MainMetricDimensionsPage }) => ({
+    Component: MainMetricDimensionsPage,
+  }));
+
+const metricTreePage = () =>
+  nonAdminPages().then(({ MainMetricTreePage }) => ({
+    Component: MainMetricTreePage,
+  }));
 
 const metricDependenciesPage = () =>
   import(
     /* webpackChunkName: "metrics" */ "./pages/MetricDependenciesPage"
-  ).then(({ MetricDependenciesPage }) => ({
-    Component: MetricDependenciesPage,
-  }));
+  ).then(({ MetricDependenciesPage }) => withBar(MetricDependenciesPage));
 
 const metricHistoryPage = () =>
   import(/* webpackChunkName: "metrics" */ "./pages/MetricHistoryPage").then(
-    ({ MetricHistoryPage }) => ({
-      Component: MetricHistoryPage,
-    }),
+    ({ MetricHistoryPage }) => withBar(MetricHistoryPage),
   );
 
 registerPagePrefetch("/metric/new", newMetricPage);
@@ -76,6 +83,7 @@ export function getMetricRoutes() {
           <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
         </Route>
       )}
+      <Route path=":cardId/metric-tree" lazy={metricTreePage} />
       <Route path=":cardId/history" lazy={metricHistoryPage} />
     </Route>
   );

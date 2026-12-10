@@ -574,3 +574,21 @@
 .untitledDivider {
   padding-top: var(--mantine-spacing-xs);
 }
+
+/* A non-admin's definition: the pills as they are, nothing to click. */
+.readOnly .pill,
+.readOnly .pill:hover {
+  padding-right: 0.25rem;
+  box-shadow: var(--mantine-shadow-xs_outline);
+  cursor: default;
+}
+
+.readOnly .seg:hover,
+.readOnly .connector:hover {
+  background: transparent;
+  cursor: default;
+}
+
+.readOnly .connector:hover {
+  background: var(--mb-color-background_surface-secondary);
+}

@@ -1,7 +1,10 @@
 import cx from "classnames";
 import { useEffect, useRef, useState } from "react";
 
-import { useIsV5 } from "metabase/common/metrics/definition-prototype";
+import {
+  useIsReadOnly,
+  useIsV5,
+} from "metabase/common/metrics/definition-prototype";
 import { Box, Group, Icon, Menu, Stack, Text } from "metabase/ui";
 
 import S from "../explorer_v3/Explorer.module.css";
@@ -137,6 +140,7 @@ export function DefinitionEditor({
     onChange({ ...draft, formula: next });
 
   const isV5 = useIsV5();
+  const isReadOnly = useIsReadOnly();
   const formulaInput = useRef<HTMLInputElement>(null);
   const [filterHost, setFilterHost] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -612,6 +616,32 @@ export function DefinitionEditor({
       {problem.message}
     </Text>
   );
+
+  if (isReadOnly) {
+    return (
+      <Group className={S.readOnly} gap={0} style={{ rowGap: "0.5rem" }}>
+        {formula.map((token) =>
+          token.kind === "term" ? (
+            <span key={token.key} className={S.pill}>
+              <span className={cx(S.seg, S.segMeasure)}>
+                {measureName(token.measureId)}
+              </span>
+              {token.filters.map((id) => (
+                <span key={id} className={cx(S.seg, S.segFilter)}>
+                  <span className={S.pipe}>·</span>
+                  {segmentName(id)}
+                </span>
+              ))}
+            </span>
+          ) : (
+            <span key={token.key} className={S.connector}>
+              {token.kind === "op" ? token.op : token.side}
+            </span>
+          ),
+        )}
+      </Group>
+    );
+  }
 
   return (
     <Stack gap="xs">

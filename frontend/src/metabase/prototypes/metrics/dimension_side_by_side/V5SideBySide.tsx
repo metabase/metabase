@@ -8,6 +8,7 @@ import {
 } from "react";
 
 import { ListSearchField } from "metabase/common/components/ListSearchField";
+import { useIsReadOnly } from "metabase/common/metrics/definition-prototype";
 import {
   ActionIcon,
   Box,
@@ -59,7 +60,12 @@ const isEmpty = (dimension: MetricDimension) =>
  */
 export function V5SideBySide({ example }: { example: SideBySideExample }) {
   const terms = example.terms;
-  const [dimensions, setDimensions] = useState(() => autoMatches(terms));
+  const isReadOnly = useIsReadOnly();
+  const [allDimensions, setDimensions] = useState(() => autoMatches(terms));
+  // A non-admin sees the metric's dimensions only, without the empty rows.
+  const dimensions = isReadOnly
+    ? allDimensions.filter((dimension) => !isEmpty(dimension))
+    : allDimensions;
   const [selected, setSelected] = useState<Endpoint | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dragging, setDragging] = useState<Endpoint | null>(null);
@@ -76,8 +82,9 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
   );
   // Nothing left out: hide the section, except as a drop target while dragging.
   const showBottom =
-    dragging?.from != null ||
-    terms.some((term) => term.dimensions.some(({ id }) => !taken.has(id)));
+    !isReadOnly &&
+    (dragging?.from != null ||
+      terms.some((term) => term.dimensions.some(({ id }) => !taken.has(id))));
   const componentsWidth = `max(100%, calc(${terms.length} * (${COMPONENT_MIN_WIDTH} + ${COLUMN_GAP}) - ${COLUMN_GAP}))`;
   const componentsStyle = {
     gridTemplateColumns: `repeat(${terms.length}, minmax(0, 1fr))`,
@@ -332,12 +339,14 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
               {dimensions.map((dimension, index) =>
                 dimensionRow("name", dimension, index),
               )}
-              <Box style={{ gridRow: showNewRow ? newRow + 1 : newRow }}>
-                <UnstyledButton className={S.add} onClick={handleAdd}>
-                  <Icon name="add" size={14} />
-                  Add
-                </UnstyledButton>
-              </Box>
+              {!isReadOnly && (
+                <Box style={{ gridRow: showNewRow ? newRow + 1 : newRow }}>
+                  <UnstyledButton className={S.add} onClick={handleAdd}>
+                    <Icon name="add" size={14} />
+                    Add
+                  </UnstyledButton>
+                </Box>
+              )}
             </Box>
             <Box ref={topRef} className={S.components}>
               <Box
@@ -489,6 +498,22 @@ function DimensionRow({
   onPick: (termId: string, member: Dimension | null) => void;
 }) {
   const missing = terms.filter(({ id }) => dimension.members[id] == null);
+  const isReadOnly = useIsReadOnly();
+
+  if (part === "name" && isReadOnly) {
+    return (
+      <Box className={S.nameCell} style={{ gridRow: row }}>
+        <Icon
+          name={KIND_ICONS[dimension.kind]}
+          c="text-secondary"
+          flex="none"
+        />
+        <Text fw="bold" truncate>
+          {dimension.name}
+        </Text>
+      </Box>
+    );
+  }
 
   if (part === "name") {
     return (
@@ -611,6 +636,22 @@ function DimensionRow({
         const member = term.dimensions.find(
           ({ id }) => id === dimension.members[term.id],
         );
+        if (isReadOnly) {
+          return (
+            <Box
+              key={term.id}
+              className={S.cell}
+              data-empty={member == null}
+              data-readonly
+              style={{ gridRow: row, gridColumn: index + 1, zIndex: 1 }}
+            >
+              {member && (
+                <Icon name={KIND_ICONS[member.kind]} c="text-secondary" />
+              )}
+              {member ? <ColumnName dimension={member} /> : null}
+            </Box>
+          );
+        }
         return (
           <DropCell
             key={term.id}

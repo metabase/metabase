@@ -9,6 +9,7 @@ import {
 import {
   useDefinitionVariant,
   useDimensionVariant,
+  useMainAppVariant,
 } from "metabase/common/metrics/definition-prototype";
 import type { MetricUrls } from "metabase/common/metrics/types";
 import {
@@ -41,6 +42,20 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
     useDefinitionVariant() !== "extended-mapping" ||
     dimensionVariant !== "none" ||
     !urls.hasDefinitionPrototypes;
+  // Prototype: Iteration 6 in the main app, as a non-admin sees it.
+  const mainAppVariant = useMainAppVariant();
+  const isNonAdminPrototype =
+    !urls.hasDefinitionPrototypes && mainAppVariant === "v6-non-admin";
+  const tabUrls = useMemo(
+    () =>
+      isNonAdminPrototype
+        ? {
+            ...urls,
+            metricTree: (cardId: Card["id"]) => `/metric/${cardId}/metric-tree`,
+          }
+        : urls,
+    [urls, isNonAdminPrototype],
+  );
   const query = useMemo(
     () => Lib.fromJsQuery(metadataProvider, card.dataset_query),
     [card, metadataProvider],
@@ -50,12 +65,21 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
       getTabs(
         card,
         query,
-        urls,
+        tabUrls,
         hasDimensions,
         canSeeDependencies,
         showDimensions,
+        !isNonAdminPrototype,
       ),
-    [card, query, urls, hasDimensions, canSeeDependencies, showDimensions],
+    [
+      card,
+      query,
+      tabUrls,
+      hasDimensions,
+      canSeeDependencies,
+      showDimensions,
+      isNonAdminPrototype,
+    ],
   );
   return <PillTabNavigation tabs={tabs} />;
 }
@@ -67,6 +91,7 @@ function getTabs(
   hasDimensions: boolean,
   canSeeDependencies: boolean,
   showDimensions: boolean,
+  showHistory: boolean,
 ): PillTab[] {
   const aboutUrl = urls.about(card.id);
   const tabs: PillTab[] = [
@@ -113,10 +138,12 @@ function getTabs(
     });
   }
 
-  tabs.push({
-    label: t`History`,
-    to: urls.history(card.id),
-  });
+  if (showHistory) {
+    tabs.push({
+      label: t`History`,
+      to: urls.history(card.id),
+    });
+  }
 
   return tabs.map((tab) => ({
     ...tab,

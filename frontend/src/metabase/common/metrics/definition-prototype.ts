@@ -118,3 +118,35 @@ export function setDimensionVariant(variant: DimensionVariant) {
 export function useDimensionVariant(): DimensionVariant {
   return useSyncExternalStore(subscribe, readDimensionVariant);
 }
+
+/** On where the V6 prototype is shown to a non-admin: nothing is editable. */
+export const ReadOnlyContext = createContext(false);
+
+export const useIsReadOnly = () => useContext(ReadOnlyContext);
+
+/** The main app's metric pages: as they are, or Iteration 6 for a non-admin. */
+export const MAIN_APP_VARIANTS = [
+  { value: "current", label: "Current" },
+  { value: "v6-non-admin", label: "Iteration 6 as non-admin" },
+] as const;
+
+export type MainAppVariant = (typeof MAIN_APP_VARIANTS)[number]["value"];
+
+const MAIN_APP_STORAGE_KEY = "metabase.prototypes.main-app-metric-variant";
+
+function readMainAppVariant(): MainAppVariant {
+  const stored = window.localStorage.getItem(MAIN_APP_STORAGE_KEY);
+  return (
+    MAIN_APP_VARIANTS.find(({ value }) => value === stored)?.value ??
+    "v6-non-admin"
+  );
+}
+
+export function setMainAppVariant(variant: MainAppVariant) {
+  window.localStorage.setItem(MAIN_APP_STORAGE_KEY, variant);
+  notify();
+}
+
+export function useMainAppVariant(): MainAppVariant {
+  return useSyncExternalStore(subscribe, readMainAppVariant);
+}
