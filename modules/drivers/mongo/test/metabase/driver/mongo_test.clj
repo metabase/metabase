@@ -114,38 +114,88 @@
                                       {:dropUser cert-subject}))))))
     (is true "Don't try X509 if mongo isn't configured with the necessary certs")))
 
+(defn- do-with-empty-database-and-user
+  "Creates a user holding `readWrite` on a new database that has no collections, then calls
+  `(f details run-as-admin)`. `details` connect as that user to that database; `(run-as-admin g)` calls
+  `(g client database)` as the test-data user. Drops the user and the database afterwards. Needs `(mt/db)` bound to
+  Mongo test data."
+  [f]
+  ;; each call opens its own client: a client bound around `can-connect-with-details?` would be reused by it
+  (let [admin-db-id  (mt/id)
+        empty-db     (str "empty_db_" (random-uuid))
+        user         (str "user_" (random-uuid))
+        details      (merge (:details (mt/db))
+                            {:user user, :pass "password", :dbname empty-db, :authdb empty-db})
+        run-as-admin (fn [g]
+                       (mongo.connection/with-mongo-client [c admin-db-id]
+                         (g c (mongo.util/database c empty-db))))]
+    (run-as-admin (fn [_c db]
+                    (mongo.util/run-command db {:createUser user
+                                                :pwd        "password"
+                                                :roles      [{:role "readWrite", :db empty-db}]})))
+    (try
+      (f details run-as-admin)
+      (finally
+        (run-as-admin (fn [_c ^com.mongodb.client.MongoDatabase db]
+                        (mongo.util/run-command db {:dropUser user})
+                        (.drop db)))))))
+
 (deftest can-connect-to-database-without-collections-test
   (testing "A user can connect to a database that has no collections yet, if the user holds a role on it (#49438)"
     (mt/test-driver :mongo
       (mt/dataset test-data (mt/db)
-        ;; each call opens its own client: a client bound around `can-connect-with-details?` would be reused by it
-        (let [empty-db     (str "empty_db_" (random-uuid))
-              user         (str "user_" (random-uuid))
-              details      (merge (:details (mt/db))
-                                  {:user user, :pass "password", :dbname empty-db, :authdb empty-db})
-              run-as-admin (fn [f]
-                             (mongo.connection/with-mongo-client [c (mt/id)]
-                               (f c (mongo.util/database c empty-db))))]
-          (run-as-admin (fn [_c db]
-                          (mongo.util/run-command db {:createUser user
-                                                      :pwd        "password"
-                                                      :roles      [{:role "readWrite", :db empty-db}]})))
-          (try
-            (testing "premise: Mongo does not list a database that has no collections"
-              (is (not (some #{empty-db} (run-as-admin (fn [c _db] (mongo.util/list-database-names c)))))))
-            (is (true? (driver.u/can-connect-with-details? :mongo details)))
-            (testing "a database name the user holds no role on is still refused"
-              (is (false? (driver.u/can-connect-with-details? :mongo (assoc details :dbname (str empty-db "_typo"))))))
-            (testing "the test data user, which holds no role on the empty database by name, is still refused"
-              (is (false? (driver.u/can-connect-with-details? :mongo (assoc (:details (mt/db)) :dbname empty-db)))))
-            (testing "control: the database connects once it holds a collection"
-              (run-as-admin (fn [_c db]
-                              (mongo.util/insert-one (mongo.util/collection db "things") {:a 1})))
-              (is (true? (driver.u/can-connect-with-details? :mongo details))))
-            (finally
-              (run-as-admin (fn [_c ^com.mongodb.client.MongoDatabase db]
-                              (mongo.util/run-command db {:dropUser user})
-                              (.drop db))))))))))
+        (do-with-empty-database-and-user
+         (fn [details run-as-admin]
+           (let [empty-db (:dbname details)]
+             (testing "premise: Mongo does not list a database that has no collections"
+               (is (not (some #{empty-db} (run-as-admin (fn [c _db] (mongo.util/list-database-names c)))))))
+             (is (true? (driver.u/can-connect-with-details? :mongo details)))
+             (testing "a database name the user holds no role on is still refused"
+               (is (false? (driver.u/can-connect-with-details? :mongo (assoc details :dbname (str empty-db "_typo"))))))
+             (testing "the test data user, which holds no role on the empty database by name, is still refused"
+               (is (false? (driver.u/can-connect-with-details? :mongo (assoc (:details (mt/db)) :dbname empty-db)))))
+             (testing "control: the database connects once it holds a collection"
+               (run-as-admin (fn [_c db]
+                               (mongo.util/insert-one (mongo.util/collection db "things") {:a 1})))
+               (is (true? (driver.u/can-connect-with-details? :mongo details)))))))))))
+
+(deftest sync-and-query-database-without-collections-test
+  (testing "A database added with no collections syncs, and its first collection can be queried after a resync (#49438)"
+    (mt/test-driver :mongo
+      (mt/dataset test-data (mt/db)
+        (do-with-empty-database-and-user
+         (fn [details run-as-admin]
+           (mt/with-temp [:model/Database {db-id :id :as db} {:engine :mongo, :details details}]
+             ;; `sync_schema` checks the connection and then schedules a sync; the test syncs on this thread instead
+             (let [sync! (fn []
+                           (mt/with-dynamic-fn-redefs [sync/schedule-database-sync! (constantly nil)]
+                             (mt/user-http-request :crowberto :post 200 (format "database/%d/sync_schema" db-id)))
+                           (sync/sync-database! db-id))
+                   native-count (fn []
+                                  (let [mp (mt/metadata-provider)]
+                                    (mt/rows (qp/process-query
+                                              (-> (lib/native-query mp "[{\"$count\": \"n\"}]")
+                                                  (lib/with-native-extras {:collection "things"}))))))]
+               (mt/with-db db
+                 (sync!)
+                 (testing "the empty database syncs to no tables"
+                   (is (not (t2/exists? :model/Table :db_id db-id, :active true))))
+                 (testing "a native query on a collection that does not exist yet returns no rows"
+                   (is (= [] (native-count))))
+                 (run-as-admin (fn [_c mdb]
+                                 (mongo.util/insert-one (mongo.util/collection mdb "things") {:a 1})))
+                 (sync!)
+                 (testing "the new collection appears as a table after a resync"
+                   (is (= ["things"] (t2/select-fn-vec :name :model/Table :db_id db-id, :active true))))
+                 (testing "the new table can be queried"
+                   (let [mp (mt/metadata-provider)]
+                     (is (= [[1]]
+                            (mt/rows (qp/process-query
+                                      (-> (lib/query mp (lib.metadata/table mp (t2/select-one-pk :model/Table
+                                                                                                 :db_id db-id
+                                                                                                 :name "things")))
+                                          (lib/aggregate (lib/count))))))))
+                   (is (= [[1]] (native-count)))))))))))))
 
 (deftest database-supports?-test
   (mt/test-driver :mongo
