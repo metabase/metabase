@@ -71,6 +71,27 @@
    :recovery [{:uses #{}
                :text "Tell the user you can't read this card's results with the dashboard's filters applied."}]})
 
+(tools/defrecoverable metric-card-stages!
+  "The dashcard's question is a metric, which `stages` can't read: a stage on a metric must aggregate that metric."
+  {:payload [:map {:closed true} [:dashcard-id :int]]}
+  [{:keys [dashcard-id]}]
+  {:message  (str "Dashcard " dashcard-id " is a metric, and `stages` don't run on a metric.")
+   :recovery [{:uses #{"run_dashboard_card"}
+               :text "Run the dashcard without `stages` to read its values."}]})
+
+(tools/defrecoverable stages-outside-card!
+  "The `stages` read something other than the card's own columns: a join, another source, or a column reached
+   through a foreign key."
+  ;; A dashboard run skips the QP's checks for ad-hoc queries, such as create-queries and sensitive fields, since the
+  ;; card's query is saved content. So `stages` stay within the columns the card already returns.
+  {:payload [:map {:closed true} [:dashcard-id :int]]}
+  [{:keys [dashcard-id]}]
+  {:message  (str "The `stages` for dashcard " dashcard-id " read data from outside the card. They can only filter,"
+                  " aggregate and sort the card's own columns: no joins, no `source-table` or `source-card`, and no"
+                  " columns reached through a foreign key (`source-field`).")
+   :recovery [{:uses #{"run_dashboard_card"}
+               :text "Run it again with `stages` that use only the card's own columns."}]})
+
 (tools/defrecoverable no-permission!
   "The current user may not run the dashcard's question."
   {:payload [:map {:closed true} [:dashcard-id :int]]}
@@ -221,22 +242,39 @@
     (str "This card is a pivot table, and these rows are those of its query: any subtotal or total rows on the"
          " user's screen are not among them.")))
 
+(defn- outside-card?
+  "Whether `stages` read anything but the columns of the stage before them: a join, a source of their own, or a column
+   reached through a foreign key.
+   Keys are checked in both spellings, since the model's stages have string keys and built ones have keywords."
+  [stages]
+  (let [outside #{:joins :source-table :source-card :source-field :join-alias
+                  "joins" "source-table" "source-card" "source-field" "join-alias"}]
+    (boolean (some #(and (map? %) (some outside (keys %)))
+                   (tree-seq coll? seq stages)))))
+
 (defn- card-stages
-  "The MBQL 5 stages the model wrote as `stages`, over the columns of `card`, repaired and checked as
-   `construct_notebook_query` checks a query built on a saved question.
-   The first stage reads the card, so a source it names is replaced by the card."
-  [card stages]
-  (let [[first-stage & more] (map walk/stringify-keys stages)
-        query                {"lib/type" "mbql/query"
-                              "stages"   (into [(-> first-stage
-                                                    (dissoc "source-table")
-                                                    (assoc "lib/type" "mbql.stage/mbql"
-                                                           "source-card" (:entity_id card)))]
-                                               more)}
-        built                (:structured-output (tools/with-pipeline-errors
-                                                   (construct/execute-representations-query query)))
-        [built-first & built-more] (get-in built [:query :stages])]
-    (into [(dissoc built-first :source-card)] built-more)))
+  "The MBQL 5 stages the model wrote as `stages`, over the columns of the card on dashcard `dashcard-id`, repaired and
+   checked as `construct_notebook_query` checks a query built on a saved question.
+   The stages may read only the card's own columns, checked before repair and after it, since repair can add a
+   column reached through a foreign key."
+  [dashcard-id card stages]
+  (when (= :metric (keyword (:type card)))
+    (metric-card-stages! {:dashcard-id dashcard-id}))
+  (when (outside-card? stages)
+    (stages-outside-card! {:dashcard-id dashcard-id}))
+  (let [[first-stage & more]       (map walk/stringify-keys stages)
+        query                      {"lib/type" "mbql/query"
+                                    "stages"   (into [(assoc first-stage
+                                                             "lib/type" "mbql.stage/mbql"
+                                                             "source-card" (:entity_id card))]
+                                                     more)}
+        built                      (:structured-output (tools/with-pipeline-errors
+                                                         (construct/execute-representations-query query)))
+        [built-first & built-more] (get-in built [:query :stages])
+        built-stages               (into [(dissoc built-first :source-card)] built-more)]
+    (when (outside-card? built-stages)
+      (stages-outside-card! {:dashcard-id dashcard-id}))
+    built-stages))
 
 (def ^:private stages-advice
   "The line telling the model how to read the rows a truncated read left out."
@@ -256,7 +294,8 @@
       (not (pos-int? (:id item))) (automatic-dashboard! {}))
     (let [{:keys [dashboard dashcard card questions] :as runnable} (runnable-dashcard (:id item) dashcard_id)
           values                                                   (filter-values item dashboard)
-          built-stages                                             (when (seq stages) (card-stages card stages))
+          built-stages                                             (when (seq stages)
+                                                                     (card-stages dashcard_id card stages))
           page                                                     (run-query/do-with-run-errors
                                                                     #(no-permission! {:dashcard-id dashcard_id})
                                                                     #(query-execution/execute-dashcard-page!
@@ -278,7 +317,7 @@
                     (when (seq built-stages)
                       "These rows are those of the `stages` run on top of the card's rows, not the card's own rows.")
                     (format "Link to the %s as `metabase://%s/%d`." card-type card-type (:id card))]})]
-      {:output            (cond-> output truncated? (str "\n" stages-advice))
+      {:output            (cond-> output (and truncated? (empty? built-stages)) (str "\n" stages-advice))
        :structured-output {:dashcard-id dashcard_id
                            :card-id     (:id card)
                            :returned    returned
@@ -291,10 +330,11 @@
    :description (str "MBQL 5 stages to run on top of the card's rows, after the dashboard's filter values are applied,"
                      " as the later stages of a `construct_notebook_query` query. The first stage reads the card's"
                      " columns, and each later stage reads the stage before it. Name a column by its name, as"
-                     " `[\"field\", {}, \"<column name>\"]`. Leave out `source-table` and `source-card`. Example, the"
-                     " total amount per status in December 2024: `[{\"filters\": [[\">=\", {}, [\"field\", {}, \"day\"],"
-                     " \"2024-12-01\"]], \"aggregation\": [[\"sum\", {}, [\"field\", {}, \"amount\"]]], \"breakout\":"
-                     " [[\"field\", {}, \"status\"]]}]`.")
+                     " `[\"field\", {}, \"<column name>\"]`. Use only the card's own columns: no joins, no"
+                     " `source-table` or `source-card`, and no `source-field`. Example, the total amount per status in"
+                     " December 2024: `[{\"filters\": [[\">=\", {}, [\"field\", {}, \"day\"], \"2024-12-01\"],"
+                     " [\"<\", {}, [\"field\", {}, \"day\"], \"2025-01-01\"]], \"aggregation\": [[\"sum\", {},"
+                     " [\"field\", {}, \"amount\"]]], \"breakout\": [[\"field\", {}, \"status\"]]}]`.")
    :items       {:type       "object"
                  :properties {"aggregation" {:type "array" :items {:type "array" :items {}}}
                               "breakout"    {:type "array" :items {:type "array" :items {}}}

@@ -271,13 +271,13 @@
 
 (deftest ^:parallel absolute-parameter-stages-test
   (testing "a negative stage number counts from the first stage, so appended stages don't move its target"
-    (is (= [{:id "a", :target [:dimension [:field {} 1] {:stage-number 1}]}
-            {:id "b", :target [:dimension [:field {} 1] {:stage-number 0}]}
+    (is (= [{:id "a", :target [:dimension [:field 1 nil] {:stage-number 1}]}
+            {:id "b", :target [:dimension [:field 1 nil] {:stage-number 0}]}
             {:id "c", :target [:variable [:template-tag "x"]]}
-            {:id "d", :target [:dimension [:field {} 1] {:stage-number 1}]}]
+            {:id "d", :target [:dimension [:field 1 nil] {:stage-number 1}]}]
            (:parameters (#'query-execution/absolute-parameter-stages
                          {:stages     [{} {}]
-                          :parameters [{:id "a", :target [:dimension [:field {} 1] {:stage-number -1}]}
-                                       {:id "b", :target [:dimension [:field {} 1] {:stage-number -2}]}
+                          :parameters [{:id "a", :target [:dimension [:field 1 nil] {:stage-number -1}]}
+                                       {:id "b", :target [:dimension [:field 1 nil] {:stage-number -2}]}
                                        {:id "c", :target [:variable [:template-tag "x"]]}
-                                       {:id "d", :target [:dimension [:field {} 1] {:stage-number 1}]}]}))))))
+                                       {:id "d", :target [:dimension [:field 1 nil] {:stage-number 1}]}]}))))))

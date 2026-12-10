@@ -191,16 +191,17 @@
 
 (defn- absolute-parameter-stages
   "`query` with each parameter target's negative `:stage-number` counted from the first stage instead, so the target
-   keeps its stage when stages are appended. Models and metrics target their last stage as `-1`."
+   keeps its stage when stages are appended. Models and metrics target their last stage as `-1`, and temporal-unit
+   parameters the stage before it as `-2`."
   [query]
   (let [stage-count (count (:stages query))]
     (update query :parameters
             (fn [parameters]
               (mapv (fn [{:keys [target] :as parameter}]
-                      (let [opts (when (vector? target) (peek target))]
-                        (if (and (map? opts) (neg-int? (:stage-number opts)))
-                          (assoc parameter :target (conj (pop target) (update opts :stage-number + stage-count)))
-                          parameter)))
+                      (if (neg-int? (some-> target lib/parameter-target-dimension-options :stage-number))
+                        (update parameter :target lib/update-parameter-target-dimension-options
+                                #(update % :stage-number + stage-count))
+                        parameter))
                     parameters)))))
 
 (defn- with-stages-on-top
