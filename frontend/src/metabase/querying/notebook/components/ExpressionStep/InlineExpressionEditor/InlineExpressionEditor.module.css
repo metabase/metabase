@@ -23,6 +23,8 @@
 }
 
 .editor {
+  --mb-expression-field-color: var(--mb-color-core-blue-saturated);
+
   max-height: 20rem;
   overflow: auto;
   margin-left: -2px;
