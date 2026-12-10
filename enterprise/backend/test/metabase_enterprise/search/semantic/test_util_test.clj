@@ -20,6 +20,10 @@
                          "jdbc:postgresql://localhost:5432"
                          "jdbc:postgresql://localhost:5432/my_test_db"}]
     (is (= cases (into {} (map (juxt key #(alt-db-name-url (key %) "my_test_db"))) cases)))
-    (testing "a URL without a host part throws without the URL"
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^The pgvector URL does not have the form [^?]*$"
-                            (alt-db-name-url "jdbc:postgresql:mb?password=secret" "my_test_db"))))))
+    (testing "a URL without hosts or a database throws, and the exception holds no part of the URL"
+      (doseq [url ["jdbc:postgresql:mb?password=secret" "jdbc:postgresql://?user=postgres&password=secret"]]
+        (let [e (try (alt-db-name-url url "my_test_db") nil (catch clojure.lang.ExceptionInfo e e))]
+          (is (= {:message "The pgvector URL does not have the form scheme://hosts/database."
+                  :data    {}
+                  :cause   nil}
+                 {:message (ex-message e), :data (ex-data e), :cause (ex-cause e)})))))))
