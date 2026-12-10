@@ -1,14 +1,20 @@
 (ns metabase.query-processor.setup-test
   (:require
    [clojure.core.async :as a]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.driver.settings :as driver.settings]
    [metabase.lib.metadata.cached-provider :as lib.metadata.cached-provider]
    [metabase.lib.test-metadata :as meta]
+   [metabase.logger.core :as logger]
+   [metabase.query-processor :as qp]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.setup :as qp.setup]
    ;; exercises qp.setup's initialization of the ambient store itself
-   ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]))
+   ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
+   [metabase.test :as mt])
+  (:import
+   (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -125,3 +131,27 @@
                   "the external listener should win the take, not time out")
               (is (= ::external-cancel v)
                   "the external listener should see the original cancel sentinel"))))))))
+
+(defn- db-log-context []
+  (select-keys (ThreadContext/getImmutableContext) ["mb-db-id" "mb-db-name"]))
+
+(deftest ^:parallel database-log-context-test
+  (testing "the QP puts the database of the query in the log context, and takes it out after"
+    (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))}
+           (qp.setup/with-qp-setup [_query (mt/mbql-query venues)]
+             (db-log-context))))
+    (is (= {} (db-log-context))))
+  (testing "an internal query has no database"
+    (is (= {} (qp.setup/with-qp-setup [_query {:type :internal}]
+                (db-log-context))))))
+
+(deftest query-error-log-names-database-test
+  (testing "the error that a failed userland query logs names its database"
+    (mt/test-driver :h2
+      (let [marker (str "MARKER_" (abs (hash (random-uuid))))]
+        (is (= :failed (:status (qp/process-query (qp/userland-query (mt/native-query {:query (str "SELECT " marker)}))))))
+        (is (= {"db-id" (str (mt/id)), "db-name" (:name (mt/db))}
+               (some #(when (and (str/starts-with? (str (:msg %)) "Error processing query")
+                                 (str/includes? (str (:msg %)) marker))
+                        (select-keys (:context %) ["db-id" "db-name"]))
+                     (logger/messages))))))))
