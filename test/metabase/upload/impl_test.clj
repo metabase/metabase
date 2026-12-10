@@ -129,6 +129,10 @@
         table       (sync-tables/create-or-reactivate-table! (driver.u/lib-database (:id database)) {:name table-name :schema schema-name})]
     (t2/update! :model/Table :id (:id table) {:is_upload true})
     (sync/sync-table! table)
+    ;; Field discovery can log a catalog error and return. A fresh upload always has columns.
+    ;; Give it the second discovery attempt that synchronous upload setup would have made.
+    (when-not (t2/exists? :model/Field :table_id (:id table) :active true)
+      (sync/sync-table! table))
     (t2/select-one :model/Table :id (:id table))))
 
 (defn- tmp-file [prefix extension]
