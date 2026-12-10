@@ -1,13 +1,11 @@
 ---
 title: Summarizing and grouping
-summary: Learn how to summarize and group your data in Metabase's query builder to calculate metrics like counts, sums, and averages across different dimensions.
+summary: Summarize and group your data in Metabase's query builder to calculate metrics like counts, sums, and averages across different dimensions.
 ---
 
 # Summarizing and grouping
 
-This page covers the Summarize and Grouping steps in the [query builder](./editor.md).
-
-![Summarizing](../images/summarize-step.png)
+![Summarizing](https://cdn.metabase.com/docs/8cbeca79e171b96e290cc43cc358de653cb289201591fa391c19b237072cc891/summarize-step.png)
 
 When we have a question like "how many people downloaded our app each day last week?", we're asking for a **summary** of the data. A summary is usually made up of two parts: one or more _numbers_ we care about (called a "metric" in data-speak), and how we want to see that number _grouped_ or _broken out_. To answer that example question of "How many people downloaded our app each day last week?"
 
@@ -44,11 +42,13 @@ Basic metrics include:
 
 If you summarize and add a grouping you can then summarize _again_. You can also add steps to filter and/or join in between. For example, your first summarization step could be to get the count of orders per month, and you could then add a second summarization step to get the average monthly order total by selecting the `Average of…` your `count` column.
 
-![Multiple summarize steps](../images/multiple-summarize-steps.png)
+![Multiple summarize steps](https://cdn.metabase.com/docs/e8ba82bd4c96a1c39a5c8c4abb8cfa26cac377a741a69aee999c78812957c659/multiple-summarize-steps.png)
 
 You can also add metrics and groupings on the results page in a sidebar: the top of the sidebar is where you pick the number ("metric") you want to see, and the part below is where you pick how to group that number (or how to "break it out").
 
 If your admins have created any named [metrics](../../data-modeling/semantic-layer/metrics.md) or [measures](../../data-modeling/semantic-layer/measures.md) that are specific to your company or organization, they will be in this dropdown under the **Metrics** or **Measures** section. These might be things like your company’s official way of calculating revenue.
+
+If you have access to Metabot, you can also describe a summary or grouping in the sidebar, and [Metabot will write the formula](../../ai/metabot.md#generate-formulas-in-the-summarize-sidebar).
 
 By default, Metabase will limit the number of aggregated rows displayed to 10,000 rows. You can change this limit with the environment variable [`MB_AGGREGATED_QUERY_ROW_LIMIT`](../../configuring-metabase/environment-variables.md#mb_aggregated_query_row_limit).
 
@@ -56,19 +56,23 @@ By default, Metabase will limit the number of aggregated rows displayed to 10,00
 
 Depending on the grouping column you select, Metabase will show you what it thinks is the best default visualization or chart for this summary. So if you select a date column, you'll see a line chart like this (you can click the green **Summarize** button to view the summarize sidebar).
 
-![Grouping by a date column](../images/summarize-timeseries.png)
+![Grouping by a date column](https://cdn.metabase.com/docs/365dcf5c212bd05782977b6364815685d656724da6458aabc7ac0955df2dc3b8/summarize-timeseries.png)
 
 When you click on a different grouping column than the one you currently have selected, the grouping will switch to use that column instead. But if you want to _add_ an additional grouping, just click the plus (+) icon on the right side of the column. To remove a grouping, click on the X icon.
 
-![Multiple groupings](../images/summarize-timeseries-breakout.png)
+![Multiple groupings](https://cdn.metabase.com/docs/87a2c6dbbfb5cc0f32d11e76914005af33ed47ffed3318f148ab0fdff4b613cb/summarize-timeseries-breakout.png)
 
 Some grouping columns will give you the option of choosing how big or small to make the groupings:
 
 - For datetime columns, you can click on the words `by month` to change the grouping to day, week, hour, quarter, year, etc. You'll also be able to add multiple breakouts by the same datetime column with different time granularities (for example, group by week and day of the week). For information on grouping by week of year, see [Week of year](./expressions/week.md).
 - For numeric columns like age, Metabase will automatically "bin" the results, so you'll see your metric grouped in age brackets, like 0–10, 11–20, 21–30, etc. Just like with dates, you can click on the current binning option to change it to a specific number of bins. Currently, you can't choose your own ranges for bins.
 
-  ![Binning options](../images/histogram-bins.png)
+Automatic binning splits the range of values into about 8 bins. On self-hosted Metabases, admins can change that number with the [`MB_BREAKOUT_BINS_NUM`](../../configuring-metabase/environment-variables.md#mb_breakout_bins_num) environment variable.
 
-  If you select a fixed number of bins, Metabase will break the range of the data into that number of equal size intervals. Some intervals might end up having no data, and Metabase will not display them.
+![Binning options](https://cdn.metabase.com/docs/e5c56038cf700bdaadb04808f52d77e70ce7014e594894ee3cce1bb8a03d19ea/histogram-bins.png)
 
-- For latitude and longitude columns, Metabase bins the results automatically. Click the binning option to bin by a set number of degrees, or to turn binning off.
+If you select a fixed number of bins, Metabase will break the range of the data into that number of equal size intervals. Some intervals might end up having no data, and Metabase will not display them.
+
+- For latitude and longitude columns, Metabase bins the results automatically, using bins that are 10 degrees wide. Click the binning option to bin by a set number of degrees, or to turn binning off.
+
+On self-hosted Metabases, admins can change the default bin width with the [`MB_BREAKOUT_BIN_WIDTH`](../../configuring-metabase/environment-variables.md#mb_breakout_bin_width) environment variable.

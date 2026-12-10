@@ -5,16 +5,26 @@ import {
   canPlaceEntityInCollectionOrDescendants as canPlaceEntityInCollectionOrDescendantsImpl,
 } from "metabase/common/data-studio/collection-utils";
 import { getUserPersonalCollectionId } from "metabase/current-user";
-import { PLUGIN_COLLECTIONS, PLUGIN_LIBRARY } from "metabase/plugins";
+import {
+  PLUGIN_AUDIT,
+  PLUGIN_LIBRARY,
+  PLUGIN_OFFICIAL_COLLECTIONS,
+  PLUGIN_REMOTE_SYNC,
+} from "metabase/plugins";
+import type {
+  CollectionTypeInfo,
+  LibrarySubCollectionType,
+} from "metabase/plugins/oss/library";
 import type { State } from "metabase/redux/store";
+import type { RemoteSyncOpts } from "metabase/settings";
 import type { IconProps } from "metabase/ui";
-import { color } from "metabase/ui/colors";
 import type { ColorName } from "metabase/ui/colors/types";
 import {
   type Bookmark,
   type BookmarkType,
   type CardType,
   type Collection,
+  type CollectionAuthorityLevel,
   type CollectionContentModel,
   type CollectionEssentials,
   type CollectionId,
@@ -26,7 +36,19 @@ import {
   isBaseEntityID,
 } from "metabase-types/api";
 
-import { PERSONAL_COLLECTIONS, ROOT_COLLECTION } from "./constants";
+import {
+  CUSTOM_INSTANCE_ANALYTICS_COLLECTION_ENTITY_ID,
+  DATABASES_COLLECTION,
+  INSTANCE_ANALYTICS_COLLECTION,
+  OFFICIAL_COLLECTION,
+  PERSONAL_COLLECTIONS,
+  REGULAR_COLLECTION,
+  ROOT_COLLECTION,
+} from "./constants";
+import type {
+  CollectionAuthorityLevelConfig,
+  CollectionInstanceAnaltyicsConfig,
+} from "./types";
 
 export type EntityType = CollectionItemModel;
 
@@ -107,18 +129,17 @@ export function isEditableCollection(
     !isRootCollection(collection) &&
     !isRootPersonalCollection(collection) &&
     !isTrashedCollection(collection) &&
-    !isLibraryCollection(collection) &&
+    !isLibraryRootOrSubCollection(collection) &&
     !isDedicatedTenantCollectionOfUser({ user: currentUser, collection })
   );
 }
 
 export function isInstanceAnalyticsCollection(
-  collection?: Pick<Collection, "type"> | null,
+  collection?: { type?: CollectionItem["type"] } | null,
 ): boolean {
   return (
-    !!collection &&
-    PLUGIN_COLLECTIONS.getCollectionType(collection).type ===
-      "instance-analytics"
+    PLUGIN_AUDIT.isEnabled &&
+    collection?.type === INSTANCE_ANALYTICS_COLLECTION.type
   );
 }
 
@@ -126,9 +147,58 @@ export function isInstanceAnalyticsCustomCollection(
   collection: Collection,
 ): boolean {
   return (
-    PLUGIN_COLLECTIONS.CUSTOM_INSTANCE_ANALYTICS_COLLECTION_ENTITY_ID ===
-    collection.entity_id
+    PLUGIN_AUDIT.isEnabled &&
+    collection.entity_id === CUSTOM_INSTANCE_ANALYTICS_COLLECTION_ENTITY_ID
   );
+}
+
+export function filterOutItemsFromInstanceAnalytics<
+  Item extends { collection: CollectionEssentials },
+>(items: Item[]): Item[] {
+  return items.filter(({ collection }) => {
+    const path = [collection, ...(collection.effective_ancestors ?? [])];
+    return !path.some(isInstanceAnalyticsCollection);
+  });
+}
+
+export function isOfficialCollection(
+  { authority_level }: { authority_level?: CollectionAuthorityLevel },
+  { isRemoteSyncEnabled }: RemoteSyncOpts,
+): boolean {
+  return (
+    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled &&
+    !isRemoteSyncEnabled &&
+    authority_level === OFFICIAL_COLLECTION.type
+  );
+}
+
+export function isRegularCollection(
+  collection: {
+    authority_level?: CollectionAuthorityLevel;
+    type?: CollectionItem["type"];
+  },
+  opts: RemoteSyncOpts,
+): boolean {
+  return (
+    !isOfficialCollection(collection, opts) &&
+    !isInstanceAnalyticsCollection(collection)
+  );
+}
+
+export function getCollectionTypeConfig(
+  collection: {
+    authority_level?: CollectionAuthorityLevel;
+    type?: CollectionItem["type"];
+  },
+  opts: RemoteSyncOpts,
+): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig {
+  if (isInstanceAnalyticsCollection(collection)) {
+    return INSTANCE_ANALYTICS_COLLECTION;
+  }
+  if (isOfficialCollection(collection, opts)) {
+    return OFFICIAL_COLLECTION;
+  }
+  return REGULAR_COLLECTION;
 }
 
 export function isDataAppCollection(
@@ -137,17 +207,55 @@ export function isDataAppCollection(
   return collection.namespace === "data-apps";
 }
 
-export function isSyncedCollection(collection: Partial<Collection>): boolean {
-  return PLUGIN_COLLECTIONS.isSyncedCollection(collection);
-}
-
-export function isLibraryCollection(
-  collection: Pick<Collection, "type">,
+export function isTransformsCollection(
+  collection: Pick<Collection, "namespace">,
 ): boolean {
-  return PLUGIN_LIBRARY.isLibraryCollectionType(collection.type);
+  return collection.namespace === "transforms";
 }
 
-export function isExamplesCollection(collection: Collection): boolean {
+export function isSyncedCollection(
+  collection: Pick<Collection, "is_remote_synced">,
+  { isRemoteSyncEnabled }: RemoteSyncOpts,
+): boolean {
+  return (
+    PLUGIN_REMOTE_SYNC.isEnabled &&
+    isRemoteSyncEnabled &&
+    collection.is_remote_synced === true
+  );
+}
+
+export function isLibraryRootOrSubCollection(
+  collection: CollectionTypeInfo,
+): boolean {
+  return (
+    PLUGIN_LIBRARY.isEnabled &&
+    (collection.type === "library" ||
+      collection.type === "library-data" ||
+      collection.type === "library-metrics" ||
+      collection.type === "library-dashboards")
+  );
+}
+
+export function isLibrarySubCollection(
+  collection: CollectionTypeInfo,
+): collection is { type: LibrarySubCollectionType } {
+  return (
+    PLUGIN_LIBRARY.isEnabled &&
+    (collection.type === "library-data" ||
+      collection.type === "library-metrics" ||
+      collection.type === "library-dashboards")
+  );
+}
+
+export function isLibraryDataCollection(
+  collection: CollectionTypeInfo,
+): boolean {
+  return PLUGIN_LIBRARY.isEnabled && collection.type === "library-data";
+}
+
+export function isExamplesCollection(
+  collection: Pick<Collection, "is_sample" | "name">,
+): boolean {
   return !!collection.is_sample && collection.name === "Examples";
 }
 
@@ -197,6 +305,16 @@ export function isRootCollection(
   collection: Pick<Collection, "id"> | null | undefined,
 ): boolean {
   return canonicalCollectionId(collection?.id) === null;
+}
+
+export function canMoveCollection(collection: Collection): boolean {
+  return (
+    !isRootCollection(collection) &&
+    !isRootPersonalCollection(collection) &&
+    !isDedicatedTenantCollectionRoot(collection) &&
+    collection.can_write &&
+    !isInstanceAnalyticsCustomCollection(collection)
+  );
 }
 
 export function normalizedCollection<
@@ -283,7 +401,7 @@ export function canBookmarkItem({ model, type, archived }: CollectionItem) {
     case "action":
       return false;
     case "collection":
-      return !isLibraryCollection({ type });
+      return !isLibraryRootOrSubCollection({ type });
     default:
       return true;
   }
@@ -298,7 +416,7 @@ export function canArchiveItem(item: CollectionItem, collection?: Collection) {
       (isRootPersonalCollection(item) || isDedicatedTenantCollectionRoot(item))
     ) &&
     // Unjustified type cast. FIXME
-    !isLibraryCollection(item as Pick<Collection, "type">) &&
+    !isLibraryRootOrSubCollection(item as Pick<Collection, "type">) &&
     item.model !== "table" &&
     !item.archived
   );
@@ -409,9 +527,41 @@ export const getCollectionPathAsArray = (collection: Collection): string[] => {
   return [...parentIds, String(collection.id)];
 };
 
+type CollectionIconSource = Pick<
+  Collection,
+  | "authority_level"
+  | "personal_owner_id"
+  | "is_remote_synced"
+  | "is_library_root"
+> & {
+  id?: CollectionId;
+  type?: CollectionItem["type"];
+  is_personal?: Collection["is_personal"];
+  location?: Collection["location"];
+};
+
+function isRootPersonalCollectionIconSource(
+  collection: CollectionIconSource,
+): boolean {
+  return (
+    isRootPersonalCollection(collection) ||
+    (collection.is_personal === true && collection.location === "/")
+  );
+}
+
+type GetCollectionIconOpts = {
+  tooltip?: "default" | "belonging";
+  isTenantUser?: boolean;
+  isRemoteSyncEnabled: boolean;
+};
+
 export function getCollectionIcon(
-  collection: Partial<Collection>,
-  { tooltip = "default", isTenantUser = false } = {},
+  collection: CollectionIconSource,
+  {
+    tooltip = "default",
+    isTenantUser = false,
+    isRemoteSyncEnabled,
+  }: GetCollectionIconOpts,
 ): {
   name: IconName;
   color?: ColorName;
@@ -421,20 +571,27 @@ export function getCollectionIcon(
     return { name: "group" };
   }
 
+  if (collection.id === DATABASES_COLLECTION.id) {
+    return { name: "database" };
+  }
+
   if (collection.type === "trash") {
     return { name: "trash" };
   }
 
-  if (isRootPersonalCollection(collection)) {
+  if (isRootPersonalCollectionIconSource(collection)) {
     return { name: "person" };
   }
 
-  if (isSyncedCollection(collection) && !isTenantUser) {
+  if (
+    isSyncedCollection(collection, { isRemoteSyncEnabled }) &&
+    !isTenantUser
+  ) {
     // tenant users see the normal icon, they don't know what a synced collection is
     return { name: "synced_collection" };
   }
 
-  if (collection.is_library_root) {
+  if (collection.is_library_root && isLibraryRootOrSubCollection(collection)) {
     switch (collection.type) {
       case "library":
         return { name: "repository" };
@@ -447,14 +604,12 @@ export function getCollectionIcon(
     }
   }
 
-  const type = PLUGIN_COLLECTIONS.getCollectionType(collection);
-  return type
-    ? {
-        name: type.icon,
-        color: type.color ? color(type.color) : undefined,
-        tooltip: type.tooltips?.[tooltip],
-      }
-    : { name: "folder" };
+  const type = getCollectionTypeConfig(collection, { isRemoteSyncEnabled });
+  return {
+    name: type.icon,
+    color: type.color,
+    tooltip: type.tooltips?.[tooltip],
+  };
 }
 
 export function getCollectionType(
@@ -482,10 +637,12 @@ export function buildCollectionTree(
   {
     modelFilter,
     isTenantUser = false,
+    isRemoteSyncEnabled,
   }: {
     modelFilter?: (model: CollectionContentModel) => boolean;
     isTenantUser?: boolean;
-  } = {},
+    isRemoteSyncEnabled: boolean;
+  },
 ): CollectionTreeItem[] {
   return collections.flatMap((collection) => {
     const isPersonalRoot = collection.id === PERSONAL_COLLECTIONS.id;
@@ -502,7 +659,7 @@ export function buildCollectionTree(
     const children = !isRootTrashCollection(collection)
       ? buildCollectionTree(
           collection.children?.filter((child) => !child.archived) || [],
-          { modelFilter, isTenantUser },
+          { modelFilter, isTenantUser, isRemoteSyncEnabled },
         )
       : [];
 
@@ -513,7 +670,10 @@ export function buildCollectionTree(
     return {
       ...collection,
       schemaName: collection.originalName || collection.name,
-      icon: getCollectionIcon(collection, { isTenantUser }),
+      icon: getCollectionIcon(collection, {
+        isTenantUser,
+        isRemoteSyncEnabled,
+      }),
       children,
     };
   });

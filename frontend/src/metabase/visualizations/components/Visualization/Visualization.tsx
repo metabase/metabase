@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call -- FIXME: any-typed values */
 /* eslint-disable complexity */
 import cx from "classnames";
 import React, {
@@ -45,6 +46,9 @@ import {
   type ClickActionsMode,
   type ClickObject,
   type OnBrush,
+  type OnOpenChartSettings,
+  type OnUpdateGoalWarning,
+  type OnUpdateVisualizationSettings,
   type VisualizationPassThroughProps,
   isRegularClickAction,
 } from "metabase/visualizations/types";
@@ -62,7 +66,7 @@ import {
   isSameSeries,
   prefetchVisualizationComponent,
 } from "metabase/viz-core";
-import Question from "metabase-lib/v1/Question";
+import type Question from "metabase-lib/v1/Question";
 import type {
   CardId,
   Dashboard,
@@ -175,20 +179,15 @@ type VisualizationOwnProps = {
   tc?: ContentTranslationFunction;
   zoomedRowIndex?: number;
   onZoomRow?: (rowIndex: number) => void;
-  onOpenChartSettings?: (data: {
-    initialChartSettings?: { section: string };
-    showSidebarTitle?: boolean;
-  }) => void;
+  onOpenChartSettings?: OnOpenChartSettings;
   onChangeCardAndRun?: ((opts: OnChangeCardAndRunOpts) => void) | null;
   onBrush?: OnBrush | null;
   onHeaderColumnReorder?: (columnIndex: number) => void;
   onChangeLocation?: (location: Location) => void;
   onUpdateQuestion?: (question: Question) => void;
-  onUpdateVisualizationSettings?: (
-    settings: VisualizationSettings,
-    question?: Question,
-  ) => void;
+  onUpdateVisualizationSettings?: OnUpdateVisualizationSettings;
   onUpdateWarnings?: (warnings: string[]) => void;
+  onUpdateGoalWarning?: OnUpdateGoalWarning;
   onVisualizationRendered?: (series: Series) => void;
   onSameOriginNavigation?: (location: Partial<Path>) => void;
   /** When true, internal click behaviors (dashboard/question links) are preserved */
@@ -237,10 +236,14 @@ const isLoading = (series: Series | null) => {
 
 const deriveStateFromProps = (props: VisualizationProps) => {
   const rawSeriesArray = props.rawSeries || [];
-  const firstCard = rawSeriesArray[0]?.card;
-  const firstQuestion = firstCard != null ? new Question(firstCard) : undefined;
+  const firstSeries = rawSeriesArray[0];
+  const firstCols =
+    firstSeries != null && "data" in firstSeries
+      ? (firstSeries.data?.cols ?? [])
+      : [];
   const isNativeView =
-    props.queryBuilderMode === "view" && firstQuestion?.isNative();
+    props.queryBuilderMode === "view" &&
+    firstCols.some((col) => col.source === "native");
 
   const transformed = props.rawSeries
     ? getVisualizationTransformed(
@@ -709,6 +712,7 @@ class Visualization extends PureComponent<
       onTogglePreviewing,
       onUpdateVisualizationSettings = () => {},
       onUpdateWarnings,
+      onUpdateGoalWarning,
       titleMenuItems,
       zoomedRowIndex,
       onZoomRow,
@@ -1007,6 +1011,7 @@ class Visualization extends PureComponent<
                       onBrush={this.props.onBrush}
                       onDeselectTimelineEvents={onDeselectTimelineEvents}
                       onHoverChange={this.handleHoverChange}
+                      onOpenChartSettings={onOpenChartSettings}
                       onOpenTimelines={onOpenTimelines}
                       onRender={this.onRender}
                       onRenderError={this.onRenderError}
@@ -1017,6 +1022,7 @@ class Visualization extends PureComponent<
                         onUpdateVisualizationSettings
                       }
                       onUpdateWarnings={onUpdateWarnings}
+                      onUpdateGoalWarning={onUpdateGoalWarning}
                       onVisualizationClick={this.handleVisualizationClick}
                       onHeaderColumnReorder={this.props.onHeaderColumnReorder}
                       titleMenuItems={hasHeader ? undefined : titleMenuItems}

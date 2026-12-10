@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import type { ExpandedState, Row } from "@tanstack/react-table";
 import {
   type ReactNode,
@@ -10,6 +11,7 @@ import { t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
 import { Link } from "metabase/common/components/Link";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import type {
   LibrarySectionType,
   TreeItem,
@@ -18,7 +20,6 @@ import {
   getTreeRowHref,
   isEmptyStateData,
 } from "metabase/data-studio/common/utils";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useSearchParams } from "metabase/router";
 import {
@@ -55,9 +56,7 @@ export function useLibraryTreeTableInstance({
   emptyStateActions,
 }: Params) {
   const [searchParams] = useSearchParams();
-  const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const columns = useMemo<TreeTableColumnDef<TreeItem>[]>(
     () => [

@@ -4,6 +4,7 @@
   The Chat profile's variant subscribes a Slack channel that the model names."
   (:require
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.channel.settings :as channel.settings]
    [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
@@ -62,7 +63,7 @@
         _         (when (shared/curated-only?)
                     (curation/check-curated-subject! (str "dashboard " dashboard-id) ["dashboard" dashboard-id]))
         dashcards (filter (comp int? :id :card) (:dashcards dashboard))]
-    (when-not (every? (comp mi/can-read? :card) dashcards)
+    (when-not (every? mi/can-read? (t2/hydrate (map :card dashcards) :can_read))
       (tools/unrecoverable!
        ::dashboard-cards-not-readable
        {:user-message (tru "You can''t subscribe to this dashboard, because you don''t have access to every question on it.")
@@ -87,8 +88,8 @@
   "`slack_channel` names no channel or user in Metabase's cached list of Slack channels and users."
   {:payload [:map {:closed true} [:slack-channel :string]]}
   [{:keys [slack-channel]}]
-  {:message  (str "Metabase can't find a Slack channel or user named " (pr-str slack-channel) "."
-                  " It can send to public channels, private channels that the Metabase app"
+  {:message  (str (appearance/application-name) " can't find a Slack channel or user named " (pr-str slack-channel) "."
+                  " It can send to public channels, private channels that the " (appearance/application-name) " app"
                   " has been added to, and users. A channel created in the last few hours may not be available yet.")
    :recovery [{:uses #{}
                :text "Ask the user for the channel's exact name, as it appears in Slack."}]})

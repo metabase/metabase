@@ -1,13 +1,13 @@
 ---
 title: Dashboard filters
-summary: Make your dashboards do more with filters and parameters. Instead of creating a bunch of similar dashboards, just add widgets to change variables.
+summary: Add filter and parameter widgets so people can change what data a dashboard shows, and how the dashboard shows it.
 redirect_from:
   - /docs/latest/users-guide/08-dashboard-filters
 ---
 
 # Dashboard filters and parameters
 
-![Dashboard Filters](./images/filters.png)
+![Dashboard Filters](https://cdn.metabase.com/docs/8c2d6afe5c94753a9d306a71246adc8b12ee25947aaa51bbb30f93f627fc2656/filters.png)
 
 Instead of creating duplicate dashboards to show different cuts of the same data (like a different dashboard for each quarter), you can add filter or parameter widgets to let people change _what_ data is displayed (filter the data), or _how_ it's displayed (parameterize the data).
 
@@ -32,15 +32,15 @@ There are two basic types of widgets you can add: filters or parameters. The typ
 
 - [Time grouping](#time-grouping-parameter)
 
-## Dashboard, header, and card widgets
+## Add widgets to the whole dashboard, a heading, or a single card
 
-You can add widgets to the whole dashboard, to headers, or to individual dashboard cards.
+You can add widgets to the whole dashboard, to [heading cards](./introduction.md#adding-headings-or-descriptions-with-text-cards), or to individual question cards.
 
-![Filter location](./images/filter-location.png)
+![Filter location](https://cdn.metabase.com/docs/ea16650a2587daa6e220b18cbe895da1b80edc49cb4f2a87268b6b31764a2a5e/filter-location.png)
 
 - **Dashboard-level widgets** can connect to cards on the entire dashboard, across all tabs.
-- **Header-level widgets** can only be connected to cards on the same tab.
-- **Card-level widgets** can only be connected to their individual cards.
+- **Header-level widgets** sit on a heading card and can only be connected to cards on the same tab.
+- **Card-level widgets** sit on a question card and can only be connected to that card. Use card-level widgets when you want a filter that only affects a single chart.
 
 By default, prefer dashboard-level widgets.
 
@@ -55,16 +55,14 @@ These are just rules of thumb to keep the user experience predictable. Do whatev
 
 ## Add a filter or parameter to a dashboard
 
-![Add a Filter](./images/add-filter.png)
+![Add a Filter](https://cdn.metabase.com/docs/da373c10e31105d931a302fa53f880cc6dd6589514c3cd1fb17bd0d8c175aee5/add-filter.png)
 
 1. While viewing a dashboard, click the **pencil icon** to enter dashboard editing mode.
 2. You can add a filter or parameter widget to:
 
-   - **The whole dashboard**. You'll need to connect these dashboard-level filters to individual cards. Metabase will only display dashboard-level widgets if they're connected to a card on the current tab.
-   - **Heading cards**. Not text cards, only [heading cards](./introduction.md#adding-headings-or-descriptions-with-text-cards). Can only be connected to cards on the current tab.
-   - **Question cards**. Can only be connected to cards on the current tab.
-
-   Go to where you want to add a filter and click the **filter icon**.
+   - **The whole dashboard** (dashboard-level widgets). Click the **filter icon** in the dashboard header. You'll need to connect these dashboard-level filters to individual cards. Metabase will only display dashboard-level widgets if they're connected to a card on the current tab.
+   - **A heading card** (header-level widgets). Not text cards, only [heading cards](./introduction.md#adding-headings-or-descriptions-with-text-cards). Hover over the heading card and click the **filter icon**. Header-level widgets can only be connected to cards on the same tab as the heading.
+   - **A question card** (card-level widgets). Hover over the card and click the **filter icon**. Card-level widgets can only be connected to the card they're on.
 
 3. Select a [filter type](#filter-and-parameter-widgets).
 4. [Connect your filter or parameter widget to one or more dashboard cards](#connecting-a-filter-or-parameter-widget-to-dashboard-cards). Only dashboard-level widgets can be connected to cards on multiple tabs.
@@ -160,7 +158,7 @@ A boolean filter allows people to filter data based on true/false values.
 
 ## Time grouping parameter
 
-![Time grouping](./images/time-grouping.png)
+![Time grouping](https://cdn.metabase.com/docs/3c0673415db8448cfd0880713ad0944c806e9d043a0642c54161c8b74b146957/time-grouping.png)
 
 You can add a time grouping widget to a dashboard to change how charts are grouped by time. This widget won't filter the data; it'll change how Metabase aggregates the data. For example, you may want to look at the time series charts grouped by month by default, but give people the option to view the same results by other groupings: by week, by quarter, and so on.
 
@@ -186,7 +184,7 @@ Click a card's dropdown menu to select the field that you want the widget to fil
 
 Here we've wired up a text filter to the "Event types" card, telling Metabase that the column to filter on should be the `Analytics.Event.Button.Label` field:
 
-![Wiring up a dashboard filter to a card](./images/wiring-cards.png)
+![Wiring up a dashboard filter to a card](https://cdn.metabase.com/docs/01ea6bd9c089146e29305bf1bcc8f6f9583f89cbd39af399cd57c69dd8fba9e0/wiring-cards.png)
 
 Which cards you can connect a filter or parameter widget to depends on:
 
@@ -315,9 +313,19 @@ A multi-select filter with the widget type [Dropdown list](#dropdown-list) or [S
 
    - **From connected fields:** Use the values from the field the filter is connected to.
    - **From another model or question:** Pick a model or question (built with either the query builder or SQL), then set the **Column to supply the values** that the filter should pass along. You can also set a **Column to supply the labels** to show friendly labels in the dropdown while still filtering on the underlying values. For example, you could filter on product ID while showing the product's title so people can search for products by name or ID.
-   - **Custom list:** Enter each value on its own line.
+   - **Custom list:** Enter each value on its own line. To show a display label in the dropdown in place of the value, add a comma after the value, then the label. If a value or label contains a comma, wrap it in double quotes. For example:
 
-![Selectable values](./images/selectable-values.png)
+     ```
+     Active
+     CA,California
+     "Smith, Jane"
+     42,"Gadgets, Widgets, and Gizmos"
+     "Doe, John","John Doe (Sales)"
+     ```
+
+     In this example, the filter passes along `CA` when people pick "California".
+
+![Selectable values](https://cdn.metabase.com/docs/d781e8a3f9f5bed90bfd380a139a0e2fb161f144c9847a21c9037698065fa77d/selectable-values.png)
 
 ### Set a default filter value
 
@@ -345,7 +353,7 @@ To require a value for a dashboard filter:
 
 ### Move a filter or parameter
 
-Widgets can be displayed and applied on dashboard, header, or card level, see [Dashboard, header, and card widgets](#dashboard-header-and-card-widgets). If you want to change the level of the filter - for example, move a dashboard filter into a card filter, or a header filter into a dashboard filter - you'll need to move it in the filter settings (you can't drag filters to a different level).
+Widgets can be displayed and applied on dashboard, header, or card level, see [Add widgets to the whole dashboard, a heading, or a single card](#add-widgets-to-the-whole-dashboard-a-heading-or-a-single-card). If you want to change the level of the filter - for example, move a dashboard filter into a card filter, or a header filter into a dashboard filter - you'll need to move it in the filter settings (you can't drag filters to a different level).
 
 To move a filter:
 
@@ -388,7 +396,7 @@ To turn off the automatic application of filters:
 
 With auto-apply turned off, each time you change a value in a filter, you'll need to click the **Apply** button to refresh the dashboard with the new filter value.
 
-![Click Apply to apply the filters and refresh the dashboard](./images/apply-button.png)
+![Click Apply to apply the filters and refresh the dashboard](https://cdn.metabase.com/docs/2bc80d849318d4cfbeea4f1820f153678cfe8e6fd8f424a4bc014dec95bb2241/apply-button.png)
 
 ## Using filter widgets
 
@@ -396,9 +404,22 @@ Once you've added a filter to your dashboard, click the filter widget to select 
 
 Your active filter will only apply to your view of the dashboard. If someone else is viewing the same dashboard link at the same time, they won't see your filter.
 
-![Using a filter](./images/use-filter.png)
+![Using a filter](https://cdn.metabase.com/docs/c1e8030d4aeabfe5378acbdecb80c4247a644d2a79194f4fc93323a9f1c73d99/use-filter.png)
 
 You can also set up a dashboard question to [update a filter on click](./interactive.md#use-a-chart-to-filter-a-dashboard).
+
+## Metabase remembers your last filter values
+
+Metabase saves filter values on a dashboard when you change them. The next time you open the dashboard, Metabase applies the filter values you last used instead of the dashboard's [default values](#set-a-default-filter-value). Your filter values don't affect other people's views.
+
+Metabase doesn't apply your last-used values when:
+
+- **You visit the dashboard through a link that includes filter values**, like `?category=Widget`. Metabase applies the values in the link, and uses the default values for any filters that aren't in the link (not your last-used values).
+- **You're viewing a [public link](../embedding/public-links.md) or a [guest embed](../embedding/guest-embedding.md)**.
+
+To go back to a filter's default value, click the **Reset filter to default state** icon on the filter widget. To reset every filter on the dashboard, click the three-dot menu **...** and select **Reset all filters**.
+
+Admins of self-hosted Metabases can force dashboards to always show the default values when a dashboard first loads with the [`MB_DASHBOARDS_SAVE_LAST_USED_PARAMETERS`](../configuring-metabase/environment-variables.md#mb_dashboards_save_last_used_parameters) environment variable. 
 
 ## Further reading
 

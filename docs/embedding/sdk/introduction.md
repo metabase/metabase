@@ -1,5 +1,6 @@
 ---
 title: Modular embedding SDK
+summary: Embed individual Metabase components in your React app, with access control per component and deep styling customization.
 redirect_from:
   - /docs/latest/embedding/sdk
 ---
@@ -14,19 +15,19 @@ With the modular embedding SDK, you can embed individual Metabase components wit
 
 To give you an idea of what's possible with the SDK, we've put together example sites at [metaba.se/sdk-demo](https://metaba.se/sdk-demo). Navigate between different shop websites. Check them out and poke around their products and analytics sections, as well as the New Question and New Dashboard options.
 
-![Pug and play example app built with modular embedding SDK](../images/pug-and-play.png)
+![Pug and play example app built with modular embedding SDK](https://cdn.metabase.com/docs/a9b1980ab8f2c8d33bad4c1c59ccc5601703fedfeee7af7db73f3fea60670744/pug-and-play.png)
 
 Here's the [Shoppy source code](https://github.com/metabase/shoppy).
 
 ## Modular embedding SDK playground
 
-![Modular embedding SDK playground](../images/embedding-sdk-playground.png)
+![Modular embedding SDK playground](https://cdn.metabase.com/docs/1c75197c4f1be141daa79b04749936f7d1c6d3e417615f8528fc3fb44dc93e9d/embedding-sdk-playground.png)
 
 Try out the SDK in the [Modular embedding SDK playground](https://sdk-playground.metabase.com/), no setup required. The playground lets you experiment with components, theming, and interactivity in your browser.
 
 ## Modular embedding SDK prerequisites
 
-- React application using React 18 or React 19. Metabase 66 will drop support for React 18. If you need to stay on React 18 for longer, use [Metabase 64 LTS](https://www.metabase.com/version-support).
+- React 19.2 or later, starting with Metabase 66. If your app uses React 18 or earlier, the SDK displays an error. To use React 18, use [Metabase 64 LTS](https://www.metabase.com/version-support).
 - Nodejs 20.x or higher.
 - Metabase version 1.52 or higher.
 
@@ -46,7 +47,9 @@ To use the SDK, you'll need to enable the SDK in Metabase, and install the SDK i
 
 1. Go to **Embedding hub > Security**.
 2. Toggle on **Modular embedding React SDK**.
-3. In **Cross-Origin Resource Sharing (CORS)**, enter the origins for your website or app where you want to allow SDK embedding, separated by a space. Localhost is automatically included.
+3. In **Cross-Origin Resource Sharing (CORS)**, enter the origins for your website or app where you want to allow SDK embedding, separated by a space. Localhost is automatically included, unless you've blocked it with the [`MB_DISABLE_CORS_ON_LOCALHOST`](../../configuring-metabase/environment-variables.md#mb_disable_cors_on_localhost) environment variable.
+
+On self-hosted Metabases, you can also set allowed origins with the environment variable [`MB_EMBEDDING_APP_ORIGINS_SDK`](../../configuring-metabase/environment-variables.md#mb_embedding_app_origins_sdk), or in the [config file](../../configuring-metabase/config-file.md).
 
 ### Install the SDK in your React application
 

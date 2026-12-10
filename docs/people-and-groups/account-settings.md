@@ -9,9 +9,13 @@ redirect_from:
 
 To access your account settings, click the **profile or grid icon** in the top right corner, then click your **profile name and email.**
 
+![The profile menu with your name and email at the top](./images/account-menu.png)
+
 ## Account profile
 
 You can set your first and last names, change your email address, and set your language. See our list of [supported languages](../configuring-metabase/localization.md).
+
+![The Profile tab in account settings](./images/account-profile.png)
 
 ## Theme
 
@@ -25,13 +29,15 @@ The theme only applies to your account. The theme doesn't apply to chart colors 
 
 You can change your password here. Note that if your Metabase uses Single Sign-On (SSO), your administrator will have disabled this password section, as your identity provider will manage logins.
 
+![Changing your password on the Authentication tab](./images/account-password.png)
+
 If you log in through LDAP, you won't see this password section either, since your directory manages your password. You may get an **Authentication** tab to enroll in 2FA if your admin has [turned it on](./two-factor-authentication.md#turn-on-two-factor-authentication).
 
 If you're having trouble logging in, see our [People can't log into Metabase](../troubleshooting-guide/cant-log-in.md).
 
 ## Two-factor authentication
 
-{% include plans-blockquote.html feature="Two-factor authentication" %}
+> Two-factor authentication is available on the Starter plan on Metabase Cloud, and on all Pro and Enterprise plans (both self-hosted and on Metabase Cloud).
 
 If your admin has turned on [two-factor authentication](./two-factor-authentication.md) (2FA), you'll see an **Authentication** tab in your account settings. 2FA adds a second step to logging in: after your password, you enter a code from an authenticator app, so your password alone won't let someone into your account.
 
@@ -65,13 +71,32 @@ In your account settings, on the **Authentication** tab, click **Disable**. Your
 
 If your admin requires 2FA, you can't disable it.
 
+## Slack account
+
+If you've connected your Slack account to chat with [Metabot in Slack](../ai/metabot-slack.md), the **Authentication** tab in your account settings shows whether your Slack account is connected to Metabase.
+
+![Slack connection on the Authentication tab](./images/slack-account.png)
+
+If the **Authentication** tab says your Slack connection is no longer active, an admin has turned off [Metabot in Slack](../configuring-metabase/slack.md#set-up-metabot-in-slack), removed its Slack app credentials, or changed the signing secret.
+
+To connect again, message Metabot in Slack and click **Connect to Metabase**. If Metabot doesn't reply, Metabot in Slack is turned off, so ask your admin to turn it back on.
+
+### Disconnect your Slack account
+
+1. Click the **grid** icon in the upper right.
+2. Click your profile.
+3. On the **Authentication** tab, click **Disconnect**.
+4. Click **Disconnect** again to confirm. To chat with Metabot in Slack again, you'll need to connect your Slack account again.
+
 ## Account login history
 
 The login history lists each login, along with some location information (if available), and some client information (like Browser (Firefox/Windows)). If you see any suspicious login attempts, change your password and notify your administrator.
 
+![Login history in account settings](./images/account-login-history.png)
+
 ### A note about new login emails
 
-Whenever you log in from a new device, Metabase will send you an email just to let you know someone (presumably you) has logged in from an unrecognized device. If you see this email, but don't remember logging in, or don't recognize the device, change your password and let your administrator know.
+Whenever you log in from a new device, Metabase will send you an email just to let you know someone (presumably you) has logged in from an unrecognized device. If you see this email, but don't remember logging in, or don't recognize the device, change your password and let your administrator know. Admins of self-hosted Metabases can turn off these emails with the [`MB_SEND_EMAIL_ON_FIRST_LOGIN_FROM_NEW_DEVICE`](../configuring-metabase/environment-variables.md#mb_send_email_on_first_login_from_new_device) environment variable.
 
 ## Disable animations in Metabase
 

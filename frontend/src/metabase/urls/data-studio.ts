@@ -1,8 +1,8 @@
 import type {
+  ActionTestId,
   CardId,
+  CardTestId,
   CollectionId,
-  DashboardId,
-  DashboardSubscription,
   DatabaseId,
   ErdParams,
   FieldId,
@@ -13,6 +13,8 @@ import type {
   TableId,
   WritebackActionId,
 } from "metabase-types/api";
+
+import { type DataTestRunListParams, dataTestRuns } from "./data-testing";
 
 const ROOT_URL = "/data-studio";
 
@@ -119,36 +121,8 @@ export function dataStudioActions(params: ExpandedIdsParams = {}) {
   return `${ROOT_URL}/actions${getExpandedIdsQueryString(params)}`;
 }
 
-export function dataStudioDashboards(params: ExpandedIdsParams = {}) {
-  return `${ROOT_URL}/dashboards${getExpandedIdsQueryString(params)}`;
-}
-
-export function dataStudioDashboard(dashboardId: DashboardId) {
-  return `${dataStudioDashboards()}/${dashboardId}`;
-}
-
-export function dataStudioDashboardContents(dashboardId: DashboardId) {
-  return `${dataStudioDashboard(dashboardId)}/contents`;
-}
-
-export function dataStudioDashboardDependencies(dashboardId: DashboardId) {
-  return `${dataStudioDashboard(dashboardId)}/dependencies`;
-}
-
-export function dataStudioDashboardUsage(dashboardId: DashboardId) {
-  return `${dataStudioDashboard(dashboardId)}/usage`;
-}
-
-export function dataStudioDashboardHistory(dashboardId: DashboardId) {
-  return `${dataStudioDashboard(dashboardId)}/history`;
-}
-
-export function dataStudioDashboardSubscriptions(
-  dashboardId: DashboardId,
-  subscriptionId?: DashboardSubscription["id"],
-) {
-  const baseUrl = `${dataStudioDashboard(dashboardId)}/subscriptions`;
-  return subscriptionId != null ? `${baseUrl}/${subscriptionId}` : baseUrl;
+export function dataStudioWorktrees() {
+  return `${ROOT_URL}/worktrees`;
 }
 
 export function dataStudioTable(tableId: TableId) {
@@ -193,6 +167,13 @@ export function dataStudioPublishedTableSegmentDependencies(
   return `${dataStudioPublishedTableSegment(tableId, segmentId)}/dependencies`;
 }
 
+export function dataStudioPublishedTableSegmentTestList(
+  tableId: TableId,
+  segmentId: SegmentId,
+) {
+  return `${dataStudioPublishedTableSegment(tableId, segmentId)}/tests`;
+}
+
 type DataModelSegmentParams = {
   databaseId: DatabaseId;
   schemaName: SchemaName;
@@ -219,6 +200,12 @@ export function dataStudioDataModelSegmentDependencies(
   params: DataModelSegmentParams,
 ) {
   return `${dataStudioDataModelSegment(params)}/dependencies`;
+}
+
+export function dataStudioDataModelSegmentTestList(
+  params: DataModelSegmentParams,
+) {
+  return `${dataStudioDataModelSegment(params)}/tests`;
 }
 
 export function newDataStudioDataModelSegment({
@@ -326,6 +313,22 @@ export function dataStudioMetricHistory(cardId: CardId) {
   return `${dataStudioMetric(cardId)}/history`;
 }
 
+export function dataStudioMetricTestList(cardId: CardId) {
+  return `${dataStudioMetric(cardId)}/tests`;
+}
+
+export function dataStudioMetricTest(cardId: CardId, testId: CardTestId) {
+  return `${dataStudioMetricTestList(cardId)}/${testId}`;
+}
+
+export function dataStudioMetricTestRuns(
+  cardId: CardId,
+  testId: CardTestId,
+  params?: DataTestRunListParams,
+) {
+  return dataTestRuns(dataStudioMetricTest(cardId, testId), params);
+}
+
 type DataStudioSchemaViewerParams = {
   databaseId: DatabaseId;
   schema?: SchemaName;
@@ -419,6 +422,25 @@ export function dataStudioActionRun(actionId: WritebackActionId) {
 
 export function dataStudioActionSettings(actionId: WritebackActionId) {
   return `${dataStudioAction(actionId)}/settings`;
+}
+
+export function dataStudioActionTestList(actionId: WritebackActionId) {
+  return `${dataStudioAction(actionId)}/tests`;
+}
+
+export function dataStudioActionTest(
+  actionId: WritebackActionId,
+  testId: ActionTestId,
+) {
+  return `${dataStudioActionTestList(actionId)}/${testId}`;
+}
+
+export function dataStudioActionTestRuns(
+  actionId: WritebackActionId,
+  testId: ActionTestId,
+  params?: DataTestRunListParams,
+) {
+  return dataTestRuns(dataStudioActionTest(actionId, testId), params);
 }
 
 export function newDataStudioAction() {

@@ -1,6 +1,6 @@
 ---
 title: ClickHouse
-description: Learn how to connect Metabase to your ClickHouse database, including connection settings, database selection, and SSL configuration.
+description: Learn how to connect Metabase to your ClickHouse database, including supported versions, the built-in driver, a read-only user, connection settings, database selection, and SSL configuration.
 ---
 
 # ClickHouse
@@ -8,6 +8,14 @@ description: Learn how to connect Metabase to your ClickHouse database, includin
 To add a database connection, click the **grid** icon in the top right, and navigate to **Admin** > **Databases** > **Add a database**.
 
 You can edit these settings at any time. Just remember to save your changes.
+
+## Supported versions
+
+Metabase supports ClickHouse 23.3 and later, on ClickHouse Cloud and on self-managed ClickHouse. [Impersonation](../../permissions/impersonation.md) requires ClickHouse 24.4 or later.
+
+If you set a [report time zone](../../configuring-metabase/localization.md#set-default-instance-report-timezone) in Metabase, use ClickHouse 23.6 or later. Metabase sends the `session_timezone` setting with each query, and ClickHouse added that setting in 23.6.
+
+The ClickHouse driver is included with Metabase as of version 54.1, so you don't need to download or install a driver. Metabase maintains the driver in the [metabase/metabase](https://github.com/metabase/metabase) repository. The earlier partner driver in [ClickHouse/metabase-clickhouse-driver](https://github.com/ClickHouse/metabase-clickhouse-driver) is archived. If your `plugins` folder still contains `clickhouse.metabase-driver.jar`, you can delete it.
 
 ## Connection and Sync
 
@@ -37,7 +45,7 @@ The database port (e.g., `8123`).
 
 ### Username
 
-The database username for the account that you want to use to connect to your database. You can set up multiple connections to the same database using different user accounts to connect to the same database, each with different sets of [privileges](../users-roles-privileges.md).
+The username Metabase uses to connect to your database. Create a dedicated database user for Metabase with read-only access to the schemas and tables you want to analyze. For write operations like uploads, actions, or transforms, use a separate [writable connection](../writable-connection.md). For instructions, see [Database users, roles, and privileges](../users-roles-privileges.md). You can set up multiple connections to the same database using different user accounts, each with different sets of privileges.
 
 ### Password
 
@@ -75,6 +83,12 @@ allow_experimental_analyzer=1,max_result_rows=100
 
 You can limit the number of HTTP connections in the JDBC driver used to connect Metabase to ClickHouse.
 
+### Allow unfolding of JSON columns
+
+Metabase can unfold `JSON` columns into their component fields, so each JSON key becomes a column. JSON unfolding is on by default. 
+
+If you notice a hit to performance, [turn off JSON unfolding](../../data-modeling/metadata/json-unfolding.md#toggling-json-unfolding-for-a-database). You can also [turn off unfolding for individual columns](../../data-modeling/metadata/json-unfolding.md#toggling-json-unfolding-for-a-specific-column).
+
 ### Additional JDBC connection string options
 
 You can append options to the JDBC connection string. All [server settings must be prefixed with `clickhouse_setting_`](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#connection-properties). Separate options with `&`, like so:
@@ -100,6 +114,16 @@ See [syncs and scans](../sync-scan.md#choose-when-syncs-and-scans-happen).
 Turn this option **ON** to scan a sample of values every time Metabase runs a [sync](../sync-scan.md#how-database-syncs-work).
 
 A fingerprinting query examines the first 10,000 rows from each column and uses that data to guesstimate how many unique values each column has, what the minimum and maximum values are for numeric and timestamp columns, and so on. If you leave this option **OFF**, Metabase will only fingerprint your columns once during setup.
+
+## Primary and foreign keys
+
+If a ClickHouse table has no `PRIMARY KEY` clause, ClickHouse uses the `ORDER BY` key as the primary key. When Metabase [syncs](../sync-scan.md#how-database-syncs-work) the table, it marks the columns in that key as [Entity Keys](../../data-modeling/metadata/semantic-types.md#semantic-types-for-any-field). For example, a table with `ORDER BY (id, created_at)` gets two Entity Key columns: `id` and `created_at`.
+
+Metabase marks only plain columns in the key, not expressions. In a key like `ORDER BY (toDate(created_at), id)`, Metabase marks `id` but not `created_at`.
+
+ClickHouse primary keys don't have to be unique, so multiple rows can have the same Entity Key value.
+
+ClickHouse doesn't have foreign keys, so you'll need to [connect related tables in Metabase](../../data-modeling/guide.md#connect-related-tables-with-foreign-keys).
 
 ## Writable connection
 

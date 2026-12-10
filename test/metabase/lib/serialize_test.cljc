@@ -210,7 +210,6 @@
 (def ^:private join-internal-keys
   "Every internal key middleware adds to a join."
   {:qp/is-implicit-join                                                      true
-   :qp/keep-default-join-alias                                               true
    :metabase.query-processor.middleware.add-implicit-joins/original-position 0
    :metabase.query-processor.util.add-alias-info/alias                       "Cat"
    :metabase.query-processor.util.add-alias-info/original-alias              "Cat"
@@ -264,6 +263,7 @@
    :qp.pivot/num-unremapped-breakouts        2
    :qp.pivot/num-remapped-breakouts          3
    :qp.pivot/remapped-indexes                {0 1}
+   :qp/original-stages                       [{:lib/type :mbql.stage/mbql, :source-table 1}]
    :query-permissions/referenced-card-ids    #{1}
    :destination-database/id                  2
    :impersonation/role                       "analyst"

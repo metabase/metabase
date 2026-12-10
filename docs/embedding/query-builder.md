@@ -24,7 +24,7 @@ To embed an existing chart instead, check out [Embed a chart](./chart.md).
 
 To let people build new questions with the visual query builder, use `new` as the question ID.
 
-![Query builder](./images/embedded-query-builder.png)
+![Query builder](https://cdn.metabase.com/docs/c534b6d28d366871927a62bcc6ff528e0ec3013f4d8c0bc969623f7c78f5413a/embedded-query-builder.png)
 
 As a web component:
 
@@ -38,11 +38,22 @@ With the SDK:
 {% include_file "{{ dirname }}/sdk/snippets/questions/new-question.tsx" %}
 ```
 
-To narrow down what people can start from, list the entity types you want in the data picker with the `entity-types` attribute (web component) or the `entityTypes` prop (SDK). For example, `entity-types="['table']"` limits the picker to raw tables. The attribute takes `"table"`, `"model"`, or both.
+### Customize the data picker in the query builder
+
+The visual query builder uses one of two data pickers. If people have access to fewer than 100 tables, models, and metrics, they get the simple data picker, which lists them all in one dropdown. Otherwise, they get the full data picker, which groups data into **Raw Data**, **Models**, **Metrics**, and **Library**. With the SDK, you can always use the full data picker by setting `dataPicker="staged"`. The `<metabase-question>` web component can't, so it always switches at 100 tables, models, and metrics.
+
+To show fewer entity types, set the `entity-types` attribute (web component), or the `entityTypes` prop (SDK). For example, `entity-types="['table']"` limits the picker to raw tables. Options include:
+
+- `"table"`
+- `"model"`
+- `"metric"`
+- `"semantic-layer"`
+
+To limit the picker to the tables and metrics published in the Library, use `entity-types="['semantic-layer']"`.
 
 ## Embed the SQL editor
 
-![Embedded SQL editor](./images/embedded-sql-editor.png)
+![Embedded SQL editor](https://cdn.metabase.com/docs/b9c6cc28853cb4b474c4554df5720fbe52148f601cd907c432111957790fb8a3/embedded-sql-editor.png)
 
 To let people write native SQL, use `new-native` as the question ID.
 

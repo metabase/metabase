@@ -53,7 +53,7 @@ Metabase will only export the following entities:
 - Collections (but personal collections don't get exported unless you explicitly specify them with the [Select collections](#select-collections) option)
 - Dashboards
 - Questions (cards)
-- Transforms (including tags and jobs)
+- Transforms (including tags, jobs, and tests)
 - Documents (without comments)
 - Actions
 - Models
@@ -72,9 +72,15 @@ Metabase will only export the following entities:
 
 All other entities—including users, groups, permissions, alerts, subscriptions, document comments—won't get exported. Those entities are tied to user accounts, and therefore aren't portable between Metabases.
 
+Exports leave out whether a transform job is enabled. When you import, existing jobs keep their enabled or disabled status, and new jobs start enabled.
+
 ### General Metabase settings that are exported
 
 Here's the list of the general settings Metabase exports in the `settings.yaml` file. For more on Metabase settings, see [Configuring Metabase](../configuring-metabase/start.md).
+
+Metabase leaves out any setting that an [environment variable](../configuring-metabase/environment-variables.md) sets on the source Metabase, so an import doesn't change that setting on the target Metabase.
+
+If target Metabase has an environment variable that sets one of the exported settings, the import can fail. To avoid this, [exclude settings from the export](#skip-settings).
 
 ```
 aggregated-query-row-limit
@@ -173,6 +179,7 @@ Some things to keep in mind when reading or editing exported YAML:
 
 - To preserve a native query's multi-line format, remove trailing whitespace from native queries. If your native query has trailing whitespace, YAML will convert your query to a single string literal (which only affects presentation, not functionality).
 - To keep exported files compact, Metabase omits fields from the YAML when their values match the default. For example, `archived` defaults to `false`, so it won't appear unless the item is archived. Top-level fields with `null` values are also omitted.
+- In a native query, a reference to another question uses the question's Entity ID instead of its numeric ID, like `{% raw %}{{#onou5H28Wvy3kWnjxxdKQ-orders}}{% endraw %}` instead of `{% raw %}{{#5-orders}}{% endraw %}`. On import, Metabase swaps in the question's numeric ID on the target Metabase. Metabase still imports references that use a numeric ID.
 - Fields prefixed with `lib/` (like `lib/type`, `lib/source`) are internal metadata that Metabase generates during export. You don't need to provide or edit them when hand-writing YAML — see the [Metabase Representation Format spec](https://github.com/metabase/representations) for which fields are required vs. informational.
 
 ### Metabase uses Entity IDs to identify Metabase items
@@ -183,7 +190,7 @@ To get an item's Entity ID in Metabase:
 
 1. Visit the item in Metabase.
 2. Click on the info button.
-3. In the overview tab, copy the Entity ID.
+3. At the bottom of the info panel, click **Entity ID info**, then copy the Entity ID.
 
 You can also see the Entity IDs of items in the exported YAML files in the `entity_id` field. This ID also appears in the `serdes/meta → id` field (these IDs must match).
 
@@ -216,7 +223,9 @@ A high-level workflow for using Entity IDs when embedding Metabase in your app w
 
 ### Databases, schemas, tables, and fields are identified by name
 
-By default, Metabase exports some database and data model settings. Exports exclude database connection strings. You can also choose to exclude the data model entirely.
+By default, Metabase exports some database and data model settings. Exports exclude database connection strings, sync schedules, the database version, and the initial sync status. On import, Metabase marks the initial sync of each imported database as finished. You can also choose to exclude the data model entirely.
+
+If an owner](../data-modeling/metadata/managing-tables.md#owner) of a table is a Metabase account, the owner is exported as the owner's email. If no person on the target Metabase has that email, the import creates a deactivated account with that email.
 
 Metabase serializes databases and tables in the `databases` directory. It will include YAML files for every database, table, field, segment, and metric.
 
@@ -267,7 +276,7 @@ Examples:
 CLI (include collections 1, 2, and 3):
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar export export_name --collection 1,2,3
+java -jar metabase.jar export export_name --collection 1,2,3
 ```
 
 API (include collections 1 and 2):
@@ -462,7 +471,7 @@ See [How export works](#how-export-works), [How import works](#how-import-works)
 To export the contents of a Metabase instance, change into the directory where you're running the Metabase JAR and run:
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar export dir_name
+java -jar metabase.jar export dir_name
 ```
 
 Where `dir_name` can be whatever you want to call the directory.
@@ -472,13 +481,13 @@ Where `dir_name` can be whatever you want to call the directory.
 To customize what's included in an export, add flags after the `export` command. See [Export options](#export-options) for the full list. You can combine multiple flags:
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar export my_export -S -D --include-field-values
+java -jar metabase.jar export my_export -S -D --include-field-values
 ```
 
 You can also print all available flags with the `help` command:
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar help export
+java -jar metabase.jar help export
 ```
 
 ### Importing with CLI
@@ -486,7 +495,7 @@ java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar help export
 To import exported artifacts into a Metabase instance, go to the directory where you're running your target Metabase (the Metabase you want to import into) and use the following command, where `path_to_export` is the path to the export that you want to import:
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar import path_to_export
+java -jar metabase.jar import path_to_export
 ```
 
 ### `import` options
@@ -494,7 +503,7 @@ java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar import path_to
 Most options are defined when exporting data from a Metabase. To view a list of import flags, run:
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar help import
+java -jar metabase.jar help import
 ```
 
 Which prints out:

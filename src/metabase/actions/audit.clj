@@ -7,18 +7,21 @@
   write rows from the reads in `v_query_log`; `v_action_log` selects on it. Nested actions are not wrapped, so an
   invocation is one row."
   (:require
+   [buddy.core.hash :as buddy-hash]
    [java-time.api :as t]
    [metabase.actions.args :as actions.args]
-   [metabase.actions.db :as actions.db]
    [metabase.actions.types :as actions.types]
    [metabase.analytics.settings :as analytics.settings]
    [metabase.api.common :as api]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
+   [metabase.lib.schema.util :as lib.schema.util]
    [metabase.permissions.core :as perms]
    [metabase.queries.models.query :as query]
+   [metabase.queries.models.query-execution :as query-execution]
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
@@ -77,6 +80,18 @@
          (log/warnf e "Could not resolve connection impersonation for database %d" database-id)
          false)))))
 
+(defn- template-hash
+  "The hash that keys the Query row of `template`. [[lib-be/query-hash]] keeps only the keys of an MBQL query, which of
+  an [[InternalTemplate]] is at most `:database`; a descriptor is hashed whole instead, so each one has its own Query
+  row. Its maps are sorted first, as a scope's keys come in the order its caller built them."
+  ^bytes [template]
+  (if (= :internal (:type template))
+    (-> template
+        (lib.schema.util/sorted-maps lib.schema.common/unfussy-sorted-map)
+        json/encode
+        buddy-hash/sha3-256)
+    (lib-be/query-hash template)))
+
 ;; Mirrors `query-execution-info` in [[metabase.query-processor.middleware.process-userland-query]]; keep the two row
 ;; shapes in step when a column is added to `query_execution`.
 (mu/defn- execution-row
@@ -87,7 +102,7 @@
    :executor_id     user-id
    :context         context
    :native          native?
-   :hash            (lib-be/query-hash template)
+   :hash            (template-hash template)
    ;; not a column: `save-queries-and-update-average-execution-times!` stores it in `query`, and it is dropped
    ;; before the insert, as the userland read path does
    :json_query      template
@@ -111,18 +126,18 @@
   Recording errors are logged, never thrown: the warehouse transaction has already committed or rolled back, and a
   500 after a destructive write invites a retry of it. The thunk's own exception is rethrown unchanged."
   [base result->row thunk]
-  (let [start-ms (System/currentTimeMillis)
+  (let [timer    (u/start-timer)
         row      (execution-row base)
         record!  (fn [extra-fn]
                    (try
                      (let [row (-> row
                                    (merge (extra-fn))
-                                   (assoc :running_time (u/since-ms-wall-clock start-ms)))]
+                                   (assoc :running_time (long (u/since-ms timer))))]
                        (query/save-queries-and-update-average-execution-times!
                         [{:query             (:json_query row)
                           :query-hash        (:hash row)
                           :execution-time-ms (:running_time row)}])
-                       (actions.db/insert-query-execution! (dissoc row :json_query)))
+                       (query-execution/create-query-executions! [(dissoc row :json_query)]))
                      (catch Throwable e
                        (log/errorf e "Failed to record action execution for %s" (:action base)))))]
     (try

@@ -1,5 +1,5 @@
 (ns metabase.app-db.snapshot-regeneration-test
-  "Checks that each checked-in app DB snapshot is the file regenerating it would write today.
+  "Checks that each pinned app DB snapshot is the file regenerating it would write today.
 
   The check is opt-in, with `MB_APP_DB_SNAPSHOT_REGENERATION_TEST=true`, and needs Docker, since regenerating starts the
   server each file is dumped from.
@@ -7,7 +7,6 @@
   Use it when changing the generator or the dumpers.
   The tests of the text helpers it compares files with run everywhere."
   (:require
-   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.snapshot-test-util :as snapshot]
@@ -49,8 +48,9 @@
 (defn- value-tuples
   "The `(...)` tuples of a `VALUES` list `s`, or nil unless every character of it is accounted for.
   Tuples are split on the paren closing each one rather than on the commas between them, so a value holding a comma,
-  a newline or a paren of its own is not read as a boundary."
-  [^String s]
+  a newline or a paren of its own is not read as a boundary.
+  With `backslash-escapes?`, as in MySQL dumps, a backslash escapes the character after it inside a string."
+  [^String s backslash-escapes?]
   ;; returning nil rather than a guess is what makes it safe for the caller to fall back to leaving a statement alone
   (loop [i 0, depth 0, in-string? false, start nil, acc []]
     (if (<= (.length s) i)
@@ -61,7 +61,7 @@
         (cond
           ;; a doubled '' reads as two toggles, which lands back inside the string, the same as escaping it does
           in-string?    (case c
-                          \\ (recur (+ i 2) depth true start acc)
+                          \\ (recur (if backslash-escapes? (+ i 2) (inc i)) depth true start acc)
                           \' (recur (inc i) depth false start acc)
                           (recur (inc i) depth true start acc))
           (= c \')      (recur (inc i) depth true start acc)
@@ -78,24 +78,26 @@
 
 (defn- single-row-inserts
   "A multi-row `INSERT ... VALUES (...),(...)` split into one statement per row, as a vector.
-  Any other statement, or one that cannot be taken apart with certainty, comes back alone and unchanged."
-  [statement]
+  Any other statement, or one that cannot be taken apart with certainty, comes back alone and unchanged.
+  See [[value-tuples]] for `:backslash-escapes?`."
+  [statement & {:keys [backslash-escapes?]}]
   ;; Two dumps of the very same rows can frame them differently: H2's SCRIPT packs rows into multi-row inserts by size,
   ;; so a value one character longer pushes a row into the next statement. That is a difference in batching, not in
   ;; content, and comparing statement by statement would report it as drift.
   (or (when-let [[_ prefix tuples] (re-matches #"(?is)^(.*?\bVALUES\s*)(\(.*)$" statement)]
-        (when-let [tuples (value-tuples tuples)]
+        (when-let [tuples (value-tuples tuples backslash-escapes?)]
           (when (next tuples)
             (mapv #(str prefix %) tuples))))
       [statement]))
 
 (defn- comparable-statements
-  "The statements of a snapshot file, one row per insert and with the [[unstable-literals]] masked."
-  [snapshot-text]
-  (into []
-        (comp (mapcat single-row-inserts)
-              (map unstable-values-masked))
-        (snapshot/statements snapshot-text)))
+  "The statements of a snapshot file for `flavor`, one row per insert and with the [[unstable-literals]] masked."
+  [snapshot-text flavor]
+  (let [backslash-escapes? (snapshot/backslash-escapes? flavor)]
+    (into []
+          (comp (mapcat #(single-row-inserts % :backslash-escapes? backslash-escapes?))
+                (map unstable-values-masked))
+          (snapshot/statements snapshot-text))))
 
 (defn- first-difference
   "The first statement two snapshots of the same dialect disagree on, as `{:index _, :checked-in _, :regenerated _}`.
@@ -116,7 +118,7 @@
 ;;; --------------------------------------------------- the tests ---------------------------------------------------
 
 (deftest snapshot-is-what-generating-it-today-writes-test
-  (testing "the checked-in snapshot is the file a regeneration would write"
+  (testing "the pinned snapshot is the file a regeneration would write"
     ;; Opt-in, and not run in CI. A changeset that lands before the boundary after the snapshot was cut also makes the
     ;; two differ, since regenerating would fold it in, and the drift test already shows that such a snapshot is still
     ;; correct. So a difference here says only that regenerating would change the file. Use it when changing the
@@ -127,18 +129,16 @@
     ;; a working docker and nothing else.
     (if-not (regeneration-test-enabled?)
       (log/warn "MB_APP_DB_SNAPSHOT_REGENERATION_TEST is not set; skipping app DB snapshot regeneration check")
-      (doseq [flavor (sort snapshot/flavors)]
-        (testing (name flavor)
-          (let [checked-in (io/resource (snapshot/resource-path snapshot/snapshot-version flavor "sql"))]
-            (is (some? checked-in)
-                (format "a snapshot should be checked in for %s" (name flavor)))
-            (when checked-in
-              (let [{:keys [content]} (generate/dump-snapshot! flavor)]
-                (is (nil? (first-difference (comparable-statements (slurp checked-in))
-                                            (comparable-statements content)))
-                    (format (str "regenerating the %s snapshot would change it; if that is intended, run "
-                                 "(metabase.app-db.snapshot-test-util.generate/generate! %s)")
-                            (name flavor) flavor))))))))))
+      (doseq [version snapshot/snapshot-versions
+              flavor  (sort snapshot/flavors)]
+        (testing (str version " " (name flavor))
+          (when-let [pinned (snapshot/snapshot-file version flavor)]
+            (let [{:keys [content]} (generate/dump-snapshot! flavor version)]
+              (is (nil? (first-difference (comparable-statements (slurp pinned) flavor)
+                                          (comparable-statements content flavor)))
+                  (format (str "Regenerating the %s %s snapshot would change it. To publish the new file, remove "
+                               ":generated-at from its meta.edn, or run the Publish App DB Snapshots workflow with all.")
+                          version (name flavor))))))))))
 
 (deftest single-row-inserts-test
   (are [statement expected] (= expected (single-row-inserts statement))
@@ -149,7 +149,12 @@
     ;; a single row, or anything that is not a plain list of tuples, is left alone
     "INSERT INTO t VALUES (1)"                   ["INSERT INTO t VALUES (1)"]
     "INSERT INTO t VALUES (1), (2) RETURNING *"  ["INSERT INTO t VALUES (1), (2) RETURNING *"]
-    "CREATE TABLE t (id INT, name TEXT)"         ["CREATE TABLE t (id INT, name TEXT)"]))
+    "CREATE TABLE t (id INT, name TEXT)"         ["CREATE TABLE t (id INT, name TEXT)"])
+  (testing "a value ending in a backslash closes its string, unless the dialect escapes with backslashes"
+    (is (= ["INSERT INTO t VALUES ('C:\\')" "INSERT INTO t VALUES ('x')"]
+           (single-row-inserts "INSERT INTO t VALUES ('C:\\'), ('x')")))
+    (is (= ["INSERT INTO t VALUES ('it\\'s')" "INSERT INTO t VALUES ('x')"]
+           (single-row-inserts "INSERT INTO t VALUES ('it\\'s'), ('x')" :backslash-escapes? true)))))
 
 (deftest first-difference-test
   (are [checked-in regenerated expected] (= expected (first-difference checked-in regenerated))

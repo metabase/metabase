@@ -11,6 +11,7 @@
    [hooks.common.modules :as hooks.modules]
    [humane-are.core :as humane-are]
    [mb.hawk.core :as hawk]
+   [mb.hawk.hooks]
    [metabase.analytics.core :as analytics.core]
    [metabase.config.core :as config]
    [metabase.core.bootstrap]
@@ -18,10 +19,12 @@
    [metabase.test.data.env :as tx.env]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.initialize :as initialize]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
    [metabase.util.date-2]
    [metabase.util.i18n.impl]
    [metabase.util.log :as log]
+   [methodical.core :as methodical]
    [pjstadig.humane-test-output :as humane-test-output]))
 
 (set! *warn-on-reflection* true)
@@ -113,7 +116,18 @@
            "test/"
            (-> ns-prefix (str/replace "." "/") (str/replace "-" "_"))))))
 
+(defn- read-skipped-tests
+  "Read the `ns/var` names in `file`, one per line, ignoring blank lines."
+  [file]
+  (into #{}
+        (comp (map str/trim) (remove str/blank?))
+        (str/split-lines (slurp file))))
+
 (defn parse-options
+  "Merge `options` into the defaults and expand the Metabase-only options.
+
+  The `:module` or `:modules` option selects the test directories of those modules.
+  The `:skip-tests-file` option names a file of `ns/var` names, one per line, which hawk ignores."
   [options]
   (let [base (merge (default-options) options)]
     (cond-> base
@@ -122,7 +136,12 @@
                                        (:module options) (conj (:module options))
                                        (:modules options) (into (:modules options)))]
                          (module-folders modules)))
-          (dissoc :modules)))))
+          (dissoc :modules))
+
+      ;; CI resumes a run that stopped before the end this way, without repeating the tests that already passed.
+      (:skip-tests-file options)
+      (-> (update-in [:ignored :vars] (fnil into #{}) (read-skipped-tests (:skip-tests-file options)))
+          (dissoc :skip-tests-file)))))
 
 (comment
   (parse-options {:modules '[sql-parsing]})
@@ -145,6 +164,16 @@
       (doseq [init-step steps]
         (fixtures/initialize init-step))
       (log/info (str "Initialized " (count steps) " fixtures in " (duration-ms) "ms")))))
+
+(methodical/defmethod mb.hawk.hooks/before-run ::proxy-dynamic-redef-targets
+  "Proxy every var that `with-dynamic-fn-redefs` names before the first test, so a test that calls a captured value
+  from its own replacement fails on its first run rather than on a later one."
+  [_options]
+  (let [{:keys [proxied skipped failed]} (dynamic-redefs/proxy-compiled-targets!)]
+    (log/infof "with-dynamic-fn-redefs: proxied %d vars before the run; skipped %d it cannot proxy: %s"
+               proxied (count skipped) (pr-str (sort-by str skipped)))
+    (doseq [[a-var e] failed]
+      (log/warnf e "with-dynamic-fn-redefs: could not proxy %s before the run" a-var))))
 
 (defn find-and-run-tests-repl
   "Find and run tests from the REPL."

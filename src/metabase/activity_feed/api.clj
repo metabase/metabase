@@ -31,7 +31,10 @@
         items (->> (t2/hydrate items :moderation_reviews)
                    (map (fn [{:keys [moderation_reviews] :as item}]
                           (let [status (some #(when (:most_recent %) (:status %)) moderation_reviews)]
-                            (assoc item :moderated_status status)))))]
+                            (assoc item :moderated_status status))))
+                   (group-by t2/model)
+                   vals
+                   (mapcat #(t2/hydrate % :can_read :can_write)))]
     ;; Now group the flat list of items into a map.
     (update-vals (group-by :model items) #(m/index-by :id %))))
 
@@ -136,18 +139,18 @@
     (let [dashboard (-> (activity-feed.db/dashboard dashboard-id)
                         api/check-404
                         (t2/hydrate [:collection :is_personal]))]
-      (if (mi/can-read? dashboard)
+      (if (mi/can-read? (t2/hydrate dashboard :can_read))
         dashboard
         api/generic-204-no-content))
     api/generic-204-no-content))
 
 (defn- official?
-  "Returns true if the item belongs to an official collection. False otherwise. Assumes that `:authority_level` exists
-  if the item can be placed in a collection."
-  [{:keys [authority_level]}]
+  "Returns true if the item belongs to an official or remote-synced collection. False otherwise. Assumes that
+  `:authority_level` and `:collection_is_remote_synced` exist if the item can be placed in a collection."
+  [{:keys [authority_level collection_is_remote_synced]}]
   (boolean
-   (when authority_level
-     (#{"official"} authority_level))))
+   (or (#{"official"} authority_level)
+       (api/bit->boolean collection_is_remote_synced))))
 
 (defn- verified?
   "Return true if the item is verified, false otherwise. Assumes that `:moderated_status` is hydrated."
@@ -168,7 +171,7 @@
                scores (remove nil?
                               [;; cards and dashboards? can be 'verified' in enterprise
                                (when (verified? model_object) verified-wt)
-                               ;; items may exist in an 'official' collection in enterprise
+                               ;; items may exist in an 'official' or remote-synced collection in enterprise
                                (when (official? model_object) official-wt)
                                ;; most recent item = 1 * recency-wt, least recent item of 10 items = 1/10 * recency-wt
                                (when-not (zero? n-items)
@@ -208,7 +211,7 @@
                                           (mi/can-read? model-object)
                                           ;; hidden tables, archived cards/dashboards
                                           (not (or (:archived model-object)
-                                                   (= (:visibility_type model-object) :hidden))))
+                                                   (= (some-> (:data_layer model-object) keyword) :hidden))))
                                :let [is-dataset? (= (keyword (:type model-object)) :model)
                                      is-metric? (= (keyword (:type model-object)) :metric)]]
                            (cond-> (assoc view-log :model_object model-object)

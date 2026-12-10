@@ -1,5 +1,6 @@
 ---
 title: Snowflake
+summary: Connect Metabase to Snowflake, including key-pair and other authentication methods and every connection setting.
 redirect_from:
   - /docs/latest/administration-guide/databases/snowflake
 ---
@@ -43,13 +44,13 @@ Connect with a host name.
 
 You can get your host name by going to Admin > Accounts. The Account name will be under Accounts. Click on the account you want to use, and click on the link icon to copy the host URL: that's your host name. In the image below, Metabot is discreetly covering sensitive info. The "Copy account URL" link on the right is what you're looking for:
 
-![Snowflake copy account URL](../images/snowflake-copy-account-url.png)
+![Snowflake copy account URL](https://cdn.metabase.com/docs/46e26170467e096f42ec3ab71874a2c5bf4f61f06b4e6f84ed963b56e0a720f9/snowflake-copy-account-url.png)
 
 Learn more about [Account Identifiers in Snowflake](https://docs.snowflake.com/en/user-guide/admin-account-identifier).
 
 ### Username
 
-The database username for the account that you want to use to connect to your database. You can set up multiple connections to the same database using different user accounts to connect to the same database, each with different sets of [privileges](../users-roles-privileges.md).
+The username Metabase uses to connect to your database. Create a dedicated database user for Metabase with read-only access to the schemas and tables you want to analyze. For write operations like uploads, actions, or transforms, use a separate [writable connection](../writable-connection.md). For instructions, see [Database users, roles, and privileges](../users-roles-privileges.md). You can set up multiple connections to the same database using different user accounts, each with different sets of privileges.
 
 On your app.snowflake.com account page, you can find Users and roles under Admin > Users & Roles.
 

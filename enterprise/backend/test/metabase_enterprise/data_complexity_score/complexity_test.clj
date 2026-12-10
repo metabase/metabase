@@ -23,9 +23,13 @@
    [metabase.audit-app.core :as audit]
    [metabase.collections.core :as collections]
    [metabase.collections.test-utils :as collections.tu]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.search.embeddings.provider :as embeddings.provider]
    [metabase.task.core :as task]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -62,6 +66,13 @@
   (embedders/fn-embedder
    (fn [names]
      (mapv #(when-let [v (get name->vec-literal %)] (float-array v)) names))))
+
+(defn- table-count-definition
+  "A full query on `table-id` in database `db-id` with a count aggregation."
+  [db-id table-id]
+  (let [mp (lib-be/application-database-metadata-provider db-id)]
+    (-> (lib/query mp (lib.metadata/table mp table-id))
+        (lib/aggregate (lib/count)))))
 
 (deftest ^:parallel score-catalog-pure-test
   (testing "empty catalog scores zero — every leaf reports the zero, group totals roll up zero"
@@ -307,7 +318,7 @@
           (is (= 1.0 (get-in metabot [:components :size :components :entity-count :measurement])))))))
   (testing "empty scope (or no :metabot-scope opt) still runs enumerate-catalogs with that scope so metabot's table-visibility filter still narrows the catalog"
     ;; Regression: we used to reuse the :universe score verbatim when scope was empty. That hid the
-    ;; fact that Metabot's table visibility (`:visibility_type nil`, non-routed DB) already narrows
+    ;; fact that Metabot's table visibility (not hidden, non-routed DB) already narrows
     ;; the catalog even before Card scoping kicks in.
     (doseq [scope [nil {} {:curated-only? false :collection-id nil}]]
       (let [captured-scope (atom ::not-called)]
@@ -327,7 +338,7 @@
             (is (= 2.0 (get-in universe [:components :size :components :entity-count :measurement])))))))))
 
 (deftest ^:synchronized metabot-catalog-excludes-hidden-tables-test
-  (testing ":metabot tables filter out hidden (`visibility_type` non-nil) and routed-DB tables so the
+  (testing ":metabot tables filter out hidden and routed-DB tables so the
            catalog matches what Metabot/search can actually surface"
     ;; Regression: `:metabot` used to count every active non-audit table, which overcounted on
     ;; instances with hidden tables or routed-database tables — Metabot never surfaces those.
@@ -336,11 +347,9 @@
        :model/Database {routed-db :id} {:name "Routed DB" :router_database_id router-db}
        :model/Database {plain-db :id}  {:name "Plain DB"}
        :model/Table    {visible :id}   {:db_id plain-db  :name "visible_table"
-                                        :active true :visibility_type nil}
+                                        :active true}
        :model/Table    {hidden :id}    {:db_id plain-db  :name "hidden_table"
-                                        :active true :visibility_type "hidden"}
-       :model/Table    {technical :id} {:db_id plain-db  :name "technical_table"
-                                        :active true :visibility_type "technical"}]
+                                        :active true :data_layer :hidden}]
       ;; A table can't exist on a routed (destination) db in production (destinations aren't synced),
       ;; so a normal `with-temp :model/Table` trips the destination-permission guard. Insert it
       ;; directly to fabricate the routed table this exclusion test needs.
@@ -348,17 +357,15 @@
                                                       {:db_id      routed-db
                                                        :name       "routed_table"
                                                        :active     true
-                                                       :created_at :%now
-                                                       :updated_at :%now})
+                                                       :created_at [:now]
+                                                       :updated_at [:now]})
             metabot-entities (:metabot (#'complexity/enumerate-catalogs nil))
             ids              (into #{} (comp (filter #(= :table (:kind %))) (map :id)) metabot-entities)]
         (testing "visible non-routed table is included"
           (is (contains? ids visible)))
-        (testing "hidden and technical tables are excluded"
+        (testing "hidden tables are excluded"
           (is (not (contains? ids hidden))
-              "tables with visibility_type=hidden are filtered out")
-          (is (not (contains? ids technical))
-              "tables with visibility_type=technical are filtered out"))
+              "tables with data_layer=hidden are filtered out"))
         (testing "tables on a routed database are excluded"
           (is (not (contains? ids routed))
               "tables whose db has router_database_id are filtered out"))))))
@@ -385,37 +392,40 @@
                                            :name "curated_scope_library_card"}
          :model/Card {plain-card :id}     {:database_id db-id :type :model :archived false
                                            :name "curated_scope_plain_card"}
-         :model/Table {authoritative :id} {:db_id db-id :active true :name "curated_scope_authoritative"
-                                           :data_authority :authoritative}
+         :model/Table {ingested :id}      {:db_id db-id :active true :name "curated_scope_ingested"
+                                           :data_authority :ingested}
          :model/Table {pub-final :id}     {:db_id db-id :active true :name "curated_scope_published_final"
-                                           :is_published true :data_layer :final}
+                                           :data_layer :final}
+         :model/TableUserSettings _ {:table_id pub-final :is_published true}
          :model/Table {pub-internal :id}  {:db_id db-id :active true :name "curated_scope_published_internal"
-                                           :is_published true :data_layer :internal}
+                                           :data_layer :internal}
+         :model/TableUserSettings _ {:table_id pub-internal :is_published true}
          :model/Table {plain-table :id}   {:db_id db-id :active true :name "curated_scope_plain_table"}
-         :model/Table {hidden-auth :id}   {:db_id db-id :active true :name "curated_scope_hidden_authoritative"
-                                           :visibility_type "hidden" :data_authority :authoritative}]
+         :model/Table {hidden-pub :id}    {:db_id db-id :active true :name "curated_scope_hidden_published"
+                                           :data_layer :hidden}
+         :model/TableUserSettings _ {:table_id hidden-pub :is_published true}]
         (let [metabot (:metabot (#'complexity/enumerate-catalogs {:curated-only? true :collection-id nil}))
               in?     (comp boolean (into #{} (map (juxt :kind :id)) metabot) vector)]
-          (is (= {:verified-card       true
-                  :official-card       true
-                  :library-card        true
-                  :plain-card          false
-                  :authoritative-table true
-                  :published-final     true
-                  :published-internal  false
-                  :plain-table         false
-                  :hidden-authoritative false}
-                 {:verified-card        (in? :model  verified-card)
-                  :official-card        (in? :model  official-card)
-                  :library-card         (in? :metric library-card)
-                  :plain-card           (in? :model  plain-card)
-                  :authoritative-table  (in? :table  authoritative)
-                  :published-final      (in? :table  pub-final)
-                  :published-internal   (in? :table  pub-internal)
-                  :plain-table          (in? :table  plain-table)
-                  :hidden-authoritative (in? :table  hidden-auth)})
-              "curated Cards (verified / official / library) and curated Tables (authoritative /
-               published-final) are in; uncurated entities and hidden tables stay out"))))))
+          (is (= {:verified-card      true
+                  :official-card      true
+                  :library-card       true
+                  :plain-card         false
+                  :ingested-table     false
+                  :published-final    true
+                  :published-internal false
+                  :plain-table        false
+                  :hidden-published   false}
+                 {:verified-card      (in? :model  verified-card)
+                  :official-card      (in? :model  official-card)
+                  :library-card       (in? :metric library-card)
+                  :plain-card         (in? :model  plain-card)
+                  :ingested-table     (in? :table  ingested)
+                  :published-final    (in? :table  pub-final)
+                  :published-internal (in? :table  pub-internal)
+                  :plain-table        (in? :table  plain-table)
+                  :hidden-published   (in? :table  hidden-pub)})
+              "curated Cards (verified / official / library) and published-final Tables are in; uncurated
+               entities, a table's data authority, and hidden tables don't count"))))))
 
 (deftest ^:synchronized metabot-collection-scope-ids-test
   (testing "nil collection-id returns nil (no Metabot collection scope configured)"
@@ -485,16 +495,16 @@
                    :model/Database   {audit-db :id} {:name "Fake Audit DB"}
                    :model/Database   {real-db :id}  {:name "Non-audit DB"}
                    ;; Audit-db tables published into the Library tree — MUST be excluded.
-                   :model/Table      _              {:db_id        audit-db :name "audit_events"
-                                                     :active       true     :is_published true
-                                                     :collection_id data-id}
+                   :model/Table      {audit-table :id} {:db_id        audit-db :name "audit_events"
+                                                        :active       true}
+                   :model/TableUserSettings _ {:table_id audit-table :is_published true :collection_id data-id}
                    ;; Audit-db metric card in the Library — MUST be excluded.
                    :model/Card       _              {:database_id  audit-db :type :metric :name "Audit Revenue"
                                                      :archived     false    :collection_id mets-id}
                    ;; Non-audit table in the Library — must still count.
-                   :model/Table      _              {:db_id        real-db  :name "orders"
-                                                     :active       true     :is_published true
-                                                     :collection_id data-id}
+                   :model/Table      {real-table :id} {:db_id        real-db  :name "orders"
+                                                       :active       true}
+                   :model/TableUserSettings _ {:table_id real-table :is_published true :collection_id data-id}
                    ;; Non-audit metric card in the Library — must still count.
                    :model/Card       _              {:database_id  real-db  :type :metric :name "Real Revenue"
                                                      :archived     false    :collection_id mets-id}]
@@ -1072,19 +1082,23 @@
        :model/Database {db-id :id}        {:name "Hermetic Library DB"}
        ;; Library tables. clients + customers are a synonym pair for the mock embedder below.
        :model/Table    {t1 :id}           {:db_id db-id :name "orders"
-                                           :active true :is_published true :collection_id data-id}
+                                           :active true}
+       :model/TableUserSettings _ {:table_id t1 :is_published true :collection_id data-id}
        :model/Table    {t2 :id}           {:db_id db-id :name "subscriptions"
-                                           :active true :is_published true :collection_id data-id}
-       :model/Table    _                  {:db_id db-id :name "clients"
-                                           :active true :is_published true :collection_id data-id}
-       :model/Table    _                  {:db_id db-id :name "customers"
-                                           :active true :is_published true :collection_id data-id}
+                                           :active true}
+       :model/TableUserSettings _ {:table_id t2 :is_published true :collection_id data-id}
+       :model/Table    {t3 :id}           {:db_id db-id :name "clients"
+                                           :active true}
+       :model/TableUserSettings _ {:table_id t3 :is_published true :collection_id data-id}
+       :model/Table    {t4 :id}           {:db_id db-id :name "customers"
+                                           :active true}
+       :model/TableUserSettings _ {:table_id t4 :is_published true :collection_id data-id}
        ;; Non-library tables: active (→ in universe) but not published into the library tree.
        ;; audit_events + audit_log are another synonym pair via the mock embedder.
        :model/Table    {t-audit :id}      {:db_id db-id :name "audit_events"
-                                           :active true :is_published false :collection_id other-id}
+                                           :active true}
        :model/Table    _                  {:db_id db-id :name "audit_log"
-                                           :active true :is_published false :collection_id other-id}
+                                           :active true}
        ;; Library fields: 2 on orders, 1 on subscriptions.
        :model/Field _                     {:table_id t1 :name "id"    :active true :base_type :type/Integer}
        :model/Field _                     {:table_id t1 :name "total" :active true :base_type :type/Float}
@@ -1095,16 +1109,16 @@
        :model/Field _                     {:table_id t-audit :name "audit_ts"
                                            :active true :base_type :type/DateTime}
        ;; Library measures: "revenue" on two library tables → one repeated-measure pair in library.
-       :model/Measure _                   {:table_id t1 :name "revenue"
+       :model/Measure _                   {:name "revenue"
                                            :creator_id (mt/user->id :rasta)
-                                           :definition {} :archived false}
-       :model/Measure _                   {:table_id t2 :name "revenue"
+                                           :definition (table-count-definition db-id t1) :archived false}
+       :model/Measure _                   {:name "revenue"
                                            :creator_id (mt/user->id :rasta)
-                                           :definition {} :archived false}
+                                           :definition (table-count-definition db-id t2) :archived false}
        ;; Non-library measure with the same name → bumps universe repeated-measures above library.
-       :model/Measure _                   {:table_id t-audit :name "revenue"
+       :model/Measure _                   {:name "revenue"
                                            :creator_id (mt/user->id :rasta)
-                                           :definition {} :archived false}
+                                           :definition (table-count-definition db-id t-audit) :archived false}
        ;; Two library metric cards named "Revenue" → one name-collision pair in library.
        :model/Card _                      {:database_id db-id :type :metric :name "Revenue"
                                            :archived false :collection_id metrics-id}
@@ -1386,7 +1400,7 @@
         (let [current-fp   (#'task.complexity-score/current-fingerprint)
               ;; Serialize a sibling/cron claim for the same fingerprint, timestamped just now so
               ;; it's well inside the TTL.
-              active-claim (pr-str {:fingerprint current-fp :claimed-at (#'task.complexity-score/now-ms)})
+              active-claim (pr-str {:fingerprint current-fp :claimed-at (u/now-epoch-ms)})
               scoring-ran? (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"
@@ -1404,8 +1418,7 @@
         (let [current-fp    (#'task.complexity-score/current-fingerprint)
               ;; 1 hour ago — older than the 30-minute TTL, so this claim is treated as orphaned.
               expired-claim (pr-str {:fingerprint current-fp
-                                     :claimed-at (- (#'task.complexity-score/now-ms)
-                                                    (* 60 60 1000))})
+                                     :claimed-at (u/wallclock-ms-in (- (* 60 60 1000)))})
               scoring-ran?  (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"
@@ -1422,7 +1435,7 @@
         ;; sibling's fresh claim (different :owner). This simulates: our run hung past the 30-min
         ;; TTL → sibling saw an expired claim → sibling wrote its own → our run finally returns.
         (let [sibling-claim (pr-str {:fingerprint (#'task.complexity-score/current-fingerprint)
-                                     :claimed-at  (System/currentTimeMillis)
+                                     :claimed-at  (u/now-epoch-ms)
                                      :owner       "sibling-node-owner-token"})]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"
@@ -1509,7 +1522,7 @@
       (testing "skips when a boot-time run already holds an active claim for the current fingerprint"
         (let [current-fp   (#'task.complexity-score/current-fingerprint)
               boot-claim   (pr-str {:fingerprint current-fp
-                                    :claimed-at  (#'task.complexity-score/now-ms)
+                                    :claimed-at  (u/now-epoch-ms)
                                     :owner       "boot-path-owner-token"})
               scoring-ran? (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true

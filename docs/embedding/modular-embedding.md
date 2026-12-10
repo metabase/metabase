@@ -1,13 +1,13 @@
 ---
 title: Modular embedding
-summary: Getting started with modular embedding for embedding Metabase entities into external applications
+summary: Embed and customize Metabase components, like dashboards, the query builder, and AI chat, in your own app.
 redirect_from:
   - /docs/latest/embedding/embedded-analytics-js
 ---
 
 # Modular embedding
 
-![Modular embedding wizard](./images/modular-embedding-wizard.png)
+![Modular embedding wizard](https://cdn.metabase.com/docs/77124f19db5b2e80dc65c87c9e4e899066637d7eb072c9087ed4841f2478dfa4/modular-embedding-wizard.png)
 
 Modular embedding lets you embed and customize Metabase [components](./components.md) (like dashboards, the query builder, AI chat, and more) into your own application. You don't need to write embedding code on your own - just use the wizard to create a code snippet and paste it into your app.
 
@@ -22,11 +22,13 @@ If you're using React, check out the [Modular embedding SDK](./sdk/introduction.
 
 The first time you turn this on in Pro or Enterprise, Metabase asks you to accept the usage terms.
 
+On self-hosted Metabases, you can also turn on modular embedding with the [`MB_ENABLE_EMBEDDING_MODULAR`](../configuring-metabase/environment-variables.md#mb_enable_embedding_modular) environment variable or, on Pro and Enterprise plans, in the [config file](../configuring-metabase/config-file.md).
+
 **For guest embeds**: You're done! Skip to [Create a new embed](#create-a-new-embed) or see the [Guest embedding guide](./guest-embedding.md) for detailed setup instructions.
 
 **For authenticated embeds** (Pro/Enterprise only), some more steps:
 
-3. Under **Cross-Origin Resource Sharing (CORS)**, add the URLs of the websites where you want to embed Metabase (such as `https://*.example.com`). For testing embeds, you can use `localhost` which is always included in CORS policy.
+3. Under **Cross-Origin Resource Sharing (CORS)**, add the URLs of the websites where you want to embed Metabase (such as `https://*.example.com`). For testing embeds, you can use `localhost`, which Metabase allows by default. On self-hosted Metabases, you can block `localhost` with the [`MB_DISABLE_CORS_ON_LOCALHOST`](../configuring-metabase/environment-variables.md#mb_disable_cors_on_localhost) environment variable.
 4. If embedding on a different domain, see [Embedding Metabase in a different domain](./authentication.md#embedding-metabase-in-a-different-domain).
 
 ## Create a new embed
@@ -41,7 +43,7 @@ In your Metabase:
 2. Click the **Share** icon.
 3. Select **Embed**.
 
-![Share button to embed dashboard](./images/sharing-embed.png)
+![Share button to embed dashboard](https://cdn.metabase.com/docs/85a27cf3d18132bbab9845f661a287d1047badf575dd4040c247e633a92f9ee4/sharing-embed.png)
 
 You can also open a command palette with Ctrl/Cmd+K, type "New embed". You'll get a wizard to help you set up your embed.
 
@@ -59,15 +61,15 @@ This page covers the [SSO setup for your Metabase](./authentication.md). If you 
 
 The exact customization options you see will depend on what type of entity you're embedding and which [Metabase plan](https://www.metabase.com/pricing) you're on. You'll see a live preview of the embed with your customizations.
 
-![Embed flow options for AI chat](./images/embed-flow-options.png)
+![Embed flow options for AI chat](https://cdn.metabase.com/docs/ef4565cb4b9974152f26344f10adfa714081f517e08651a3c75962415cad05df/embed-flow-options.png)
 
 If you're on Metabase OSS/Starter plans, you can select light or dark themes for your components.
 
 On Metabase Pro/Enterprise, you can also:
 
-- Pick a [saved theme](./appearance.md#embedding-themes) you've created in **Embedding hub > Appearance**.
+- Pick a [saved theme](./appearance.md#save-a-theme-in-metabase) you've created in **Embedding hub > Appearance**.
 - Pick specific colors for brand, text, and background in the embed wizard.
-- Add more [advanced theme options](./appearance.md#advanced-theming) by editing the generated snippet later.
+- Add more [advanced theme options](./appearance.md#set-colors-and-fonts) by editing the generated snippet later.
 
 All the customization options you select in this wizard will be reflected in the code snippet that the embed wizard will generate for you, and you'll be able to add more options later.
 

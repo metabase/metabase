@@ -10,7 +10,7 @@ redirect_from:
 
 # Metabase documentation
 
-![Metabase dashboard](./images/metabase-product-screenshot.png)
+![Metabase dashboard](https://cdn.metabase.com/docs/b6425f1eb36010d85845ce6b69f84a947262002069a8531de23efb3697e38620/metabase-product-screenshot.png)
 
 Metabase is an open-source business intelligence platform. You can use Metabase to ask questions about your data, or embed Metabase in your app to let your customers explore their data on their own.
 
@@ -24,11 +24,11 @@ The easiest way to get started with Metabase is to sign up for a free trial of [
 
 Run as a JAR, using Docker, or on [Metabase Cloud](https://store.metabase.com/checkout).
 
-### [Setting up Metabase](./configuring-metabase/setting-up-metabase.md)
+### [Setting up Metabase](./getting-started/setting-up-metabase.md)
 
 Once installed, set up your Metabase and connect to your data.
 
-### [Getting started](https://www.metabase.com/learn/metabase-basics/getting-started)
+### [Getting started](./getting-started/start.md)
 
 With your data connected, get started asking questions, creating dashboards, and sharing your work.
 
@@ -110,9 +110,15 @@ Metabase's reference documentation.
 - [Sankey chart](./questions/visualizations/sankey.md)
 - [Scatterplot or bubble chart](./questions/visualizations/scatterplot-or-bubble-chart.md)
 - [Table](./questions/visualizations/table.md)
-- [Tooltips](./questions/visualizations/tooltips.md)
 - [Trend](./questions/visualizations/trend.md)
 - [Waterfall chart](./questions/visualizations/waterfall-chart.md)
+- [Formatting values on a chart](./questions/visualizations/visualization-settings/formatting.md)
+- [Chart axes](./questions/visualizations/visualization-settings/axes.md)
+- [Chart legends](./questions/visualizations/visualization-settings/legend.md)
+- [Series and display settings](./questions/visualizations/visualization-settings/series.md)
+- [Goal lines](./questions/visualizations/visualization-settings/goal-lines.md)
+- [Trend lines](./questions/visualizations/visualization-settings/trend-lines.md)
+- [Tooltips](./questions/visualizations/visualization-settings/tooltips.md)
 
 ### Dashboards
 
@@ -241,7 +247,7 @@ Metabase's reference documentation.
 ### Configuration
 
 - [Configuration overview](./configuring-metabase/start.md)
-- [Setting up Metabase](./configuring-metabase/setting-up-metabase.md)
+- [Setting up Metabase](./getting-started/setting-up-metabase.md)
 - [General settings](./configuring-metabase/settings.md)
 - [Allow iframes and images from other domains](./configuring-metabase/domains.md)
 - [Email](./configuring-metabase/email.md)

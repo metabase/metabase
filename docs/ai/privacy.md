@@ -15,6 +15,7 @@ When using the Metabase AI service, the data we send includes:
 
 - Your prompts and the earlier messages in the conversation.
 - Metadata (like table and field names), so Metabot knows what to query.
+- The names and descriptions of up to five items the person recently viewed, like tables, questions, and dashboards. On self-hosted Metabases, admins can turn this off with the [`MB_METABOT_RECENT_VIEWS_ENABLED`](../configuring-metabase/environment-variables.md#mb_metabot_recent_views_enabled) environment variable.
 - A sampling of field values from your database. For example, if you ask Metabot to "Filter everyone from Wisconsin," it might check the values in the state field to see how the data is stored (like "WI" vs "Wisconsin"). See [syncs](../databases/sync-scan.md).
 - For chart analysis, metrics derived from the chart's data (like slopes and series correlations), and some categorical values. For example, if a question breaks out orders over time by a product category, the AI could see the category values ("Gadgets", "Widgets", etc).
 - Query results, if query execution is turned on for Metabot.
@@ -43,6 +44,10 @@ Metabot runs queries as you, with your data permissions, including [row and colu
 
 Metabase stores the query results that Metabot reads as part of the conversation, in your Metabase application database.
 
+If an admin turns off [Allow Metabot to read query results](./settings.md#allow-metabot-to-read-query-results), Metabase stops sending stored query results to the AI provider: when someone continues an existing conversation, Metabase replaces each query result that Metabot read earlier with a note that the results are hidden. Metabase keeps the stored results, so if an admin turns the setting back on, Metabot can read those results again.
+
+Turning off the setting doesn't hide everything from earlier in a conversation. Metabot's earlier replies, and the error messages from queries that failed earlier, are still sent as they are, so any values in them still reach the AI provider.
+
 On Pro and Enterprise plans, admins can review stored conversations, including query results, in [AI usage auditing](./usage-auditing.md).
 
 By default, your Metabase instance keeps stored conversations for a limited time. On self-hosted Metabase, you can change how long with [`MB_AI_USAGE_MAX_RETENTION_DAYS`](../configuring-metabase/environment-variables.md#mb_ai_usage_max_retention_days).
@@ -55,9 +60,16 @@ If you're using your own API key, everything listed above is sent to your select
 
 When using the [MCP server](./mcp.md), query _results_ are sent to the connected MCP client.
 
-## Data sent when submitting feedback
+## Who can see your feedback
 
-If you [submit feedback](./metabot.md#giving-feedback-on-metabot-responses) on a Metabot response, the context for that conversation, including metadata, your prompts, and any query results that Metabot read, might be sent to Metabase the company, and may contain sensitive data.
+If you [submit feedback](./metabot.md#giving-feedback-on-metabot-responses) on a Metabot response, Metabase stores your rating, the issue type, and any comments in your Metabase's application database.
+
+Who else can see your feedback depends on where your Metabase runs:
+
+- **Self-hosted**: your feedback stays in your Metabase.
+- **Metabase Cloud**: Metabase (the company) hosts your application database, so it can see your feedback.
+
+On [Pro and Enterprise plans](https://www.metabase.com/pricing), admins can see feedback next to the conversation it's about in [AI usage auditing](./usage-auditing.md#conversation-detail).
 
 ## Further reading
 

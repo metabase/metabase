@@ -11,12 +11,12 @@
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
-   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.interface :as qp.i]
+   [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.sync.db :as sync.db]
-   [metabase.sync.interface :as i]
    [metabase.task-history.core :as task-history]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
@@ -26,8 +26,6 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.memory :as u.mem]
-   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
-   [metabase.warehouse-schema.user-settings :as warehouse-schema.user-settings]
    [metabase.warehouses.models.database :as database]
    [toucan2.realize :as t2.realize])
   (:import
@@ -131,7 +129,7 @@
   {:style/indent [:form]}
   ;; we can do everyone a favor and infer the name of the individual begin and sync events
   ([event-name-prefix :- :keyword
-    database    :- i/DatabaseInstance
+    database    :- ::lib.schema.metadata/database
     f                 :- fn?]
    (letfn [(event-keyword [prefix suffix]
              (keyword (or (namespace event-name-prefix) "event")
@@ -144,7 +142,7 @@
 
   ([begin-event-name :- Topic
     end-event-name   :- Topic
-    database   :- i/DatabaseInstance
+    database   :- ::lib.schema.metadata/database
     f                :- fn?]
    (fn []
      (let [start-time    (System/nanoTime)
@@ -274,6 +272,15 @@
            e)
          (throw e))))))
 
+(defn rethrow-fatal
+  "Throw `result` when it is a Throwable with an Error or an interrupt in its chain, which no sync step retries past,
+  and return it otherwise."
+  [result]
+  (if (and (instance? Throwable result)
+           (some #(or (instance? Error %) (instance? InterruptedException %)) (u/full-exception-chain result)))
+    (throw result)
+    result))
+
 (defmacro with-error-handling
   "Execute `body` in a way that catches and logs any Exceptions thrown, and returns the exception itself if they do so.
   Pass a `message` to help provide information about what failed for the log message.
@@ -309,12 +316,14 @@
    :analyze           :fingerprint
    :refingerprint     :fingerprint})
 
+(declare set-initial-database-sync-aborted!)
+
 (mu/defn- do-sync-operation*
   "Shared core of [[do-sync-operation]] and [[do-explicit-sync-operation]]. Runs the sync work `f`
   wrapped in the surrounding machinery (task-history, events, logging, duplicate-op prevention).
   Performs no eligibility gating itself — the public wrappers decide whether to call it."
   [operation :- :keyword                ; something like `:sync-metadata` or `:refingerprint`
-   database  :- i/DatabaseInstance
+   database  :- ::lib.schema.metadata/database
    message   :- ms/NonBlankString
    f         :- fn?]
   (if-let [busy (external-busy)]
@@ -334,7 +343,12 @@
                          (with-db-logging-disabled
                           (sync-in-context database
                                            (partial do-with-error-handling (format "Error in sync step %s" message) f))))))
-              result (database-routing/with-anonymous-router-access (sync-fn))]
+              result (try
+                       (database-routing/with-anonymous-router-access (sync-fn))
+                       (catch Throwable e
+                         (when (#{:sync :sync-metadata} operation)
+                           (set-initial-database-sync-aborted! database e))
+                         (throw e)))]
           (when (instance? Throwable result)
             (analytics/inc! :metabase-sync/failures {:driver (name (:engine database))}))
           result)))))
@@ -345,7 +359,7 @@
   [[metabase.warehouses.models.database/should-auto-sync?]]) — i.e. it is suppressed when the
   `disable-auto-sync` setting is on."
   [operation :- :keyword
-   database  :- i/DatabaseInstance
+   database  :- ::lib.schema.metadata/database
    message   :- ms/NonBlankString
    f         :- fn?]
   (when (database/should-auto-sync? (u/the-id database))
@@ -357,7 +371,7 @@
   syncable at all (see [[metabase.warehouses.models.database/should-sync?]]), ignoring the
   `disable-auto-sync` setting, which suppresses only automatically-triggered syncs."
   [operation :- :keyword
-   database  :- i/DatabaseInstance
+   database  :- ::lib.schema.metadata/database
    message   :- ms/NonBlankString
    f         :- fn?]
   (when (database/should-sync? (u/the-id database))
@@ -450,41 +464,25 @@
 ;; is complete (excluding analysis). This powers a UX that displays the progress of the initial sync to the admin who
 ;; added the database, and enables individual tables when they become usable for queries.
 
-(defn set-initial-table-sync-complete!
-  "Marks initial sync as complete for this table so that it becomes usable in the UI, if not already set"
-  [table]
-  (when (not= (:initial_sync_status table) "complete")
-    (sync.db/update-table! (u/the-id table) {:initial_sync_status "complete"})))
-
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *batch-size*
   "Size of table update partition."
   20000)
 
-(defn set-initial-table-sync-complete-for-db!
-  "Marks initial sync for all tables in `db` as complete so that it becomes usable in the UI, if not already
-  set."
-  [database]
-  (let [ids (sync.db/sync-table-ids (u/the-id database))]
-    (reduce (fn [acc ids']
-              (+ acc (sync.db/update-tables! ids' {:initial_sync_status "complete"})))
-            0
-            (partition-all *batch-size* ids))))
-
 (defn set-initial-database-sync-complete!
   "Marks initial sync as complete for this database so that this is reflected in the UI, if not already set"
   [database]
   (when (not= (sync.db/database-initial-sync-status (u/the-id database)) "complete")
-    (sync.db/update-database! (u/the-id database) {:initial_sync_status "complete"
-                                                   :initial_sync_error  nil})))
+    (database/update-databases! [{:id (u/the-id database) :initial_sync_status "complete"
+                                  :initial_sync_error  nil}])))
 
 (defn set-initial-database-sync-aborted!
   "Marks initial sync as aborted for this database, recording the message of `error` (the Throwable that aborted it)
   so that the cause can be displayed on the UI"
   [database error]
   (when (not= (sync.db/database-initial-sync-status (u/the-id database)) "complete")
-    (sync.db/update-database! (u/the-id database) {:initial_sync_status "aborted"
-                                                   :initial_sync_error  (ex-message error)})))
+    (database/update-databases! [{:id (u/the-id database) :initial_sync_status "aborted"
+                                  :initial_sync_error  (ex-message error)}])))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          OTHER SYNC UTILITY FUNCTIONS                                          |
@@ -494,7 +492,7 @@
   "Returns a reducible of all the Tables that should go through the sync processes for `database`.
 
   Returns tables ordered by `[schema name]` so results match the order expected by [[metabase.driver/describe-fks]]."
-  [database                       :- i/DatabaseInstance
+  [database                       :- ::lib.schema.metadata/database
    & {:keys [schema-names table-names]} :- [:maybe ::driver/describe-fks.options]]
   (eduction (map t2.realize/realize)
             (sync.db/sync-tables-reducible (u/the-id database) schema-names table-names)))
@@ -592,6 +590,7 @@
    [:tables-classified      {:optional true} :int]
    [:throwable              {:optional true} [:maybe (ms/InstanceOfClass Throwable)]]
    [:timezone-id            {:optional true} [:maybe :string]]
+   [:too-large              {:optional true} :int]
    [:total-failed           {:optional true} :int]
    [:total-fields           {:optional true} :int]
    [:total-fks              {:optional true} :int]
@@ -602,7 +601,12 @@
    [:updated-fingerprints   {:optional true} :int]
    [:updated-fks            {:optional true} :int]
    [:updated-tables         {:optional true} :int]
-   [:version                {:optional true} :string]])
+   [:version                {:optional true} :string]
+   [:nested-field-tables    {:optional true} :int]
+   ;; added by [[do-with-call-stats]]: the queries the step ran in the warehouse
+   [:query-call-ms          {:optional true} :int]
+   [:query-calls            {:optional true} :int]
+   [:query-rows             {:optional true} :int]])
 
 (mr/def ::StepRunMetadata
   [:merge
@@ -643,7 +647,7 @@
   takes that metadata and turns it into a string for logging. `:essential?` marks a step whose failure leaves the
   database unusable (e.g. field sync), so initial sync should be reported as failed rather than complete."
   [:map {:closed true}
-   [:sync-fn        [:=> [:cat StepRunMetadata] i/DatabaseInstance]]
+   [:sync-fn        [:=> [:cat StepRunMetadata] ::lib.schema.metadata/database]]
    [:step-name      :string]
    [:log-summary-fn [:maybe LogSummaryFunction]]
    [:essential?     :boolean]])
@@ -661,9 +665,53 @@
                       (comp str log-summary-fn))
     :essential? (boolean essential?)}))
 
+(defn- counting-execute
+  "Wrap `execute`, a [[qp.pipeline/*execute*]], so that each warehouse query it runs adds itself to `counters`: one
+  query, the rows the warehouse returned, and the time from the start of the query to the end of the reduction of its
+  rows. Each query also adds itself to the Prometheus metrics of the step named `step-name`."
+  [step-name counters execute]
+  (fn [driver query respond]
+    (let [timer (u/start-timer)
+          rows  (volatile! 0)]
+      (try
+        (execute driver query
+                 (fn [metadata reducible-rows]
+                   (respond metadata (eduction (map (fn [row] (vswap! rows inc) row)) reducible-rows))))
+        (finally
+          (let [ms     (u/since-ms timer)
+                labels {:driver (name driver) :step step-name}]
+            (swap! counters #(merge-with + % {:query-calls   1
+                                              :query-rows    @rows
+                                              :query-call-ms ms}))
+            (analytics/inc! :metabase-sync/step-query-rows labels @rows)
+            (analytics/observe! :metabase-sync/step-query-duration-ms labels ms)))))))
+
+(defn- do-with-call-stats
+  "Call `thunk`, the body of a sync step, and add to the stats it returns the counters of the warehouse queries it ran
+  through the query processor, as whole numbers. A step that ran none gets no keys:
+
+  - `:query-calls`, `:query-rows`, `:query-call-ms`: the queries, the rows they returned, and their time. These are
+    the reads of sample rows and of distinct values. A time is the time of the call as Metabase sees it: to get a
+    connection, the round trips, and the work of the warehouse.
+
+  The catalog reads of a step are tracing spans of their own (`sync.catalog.*`). The counters also become attributes
+  of the tracing span of the step, `:sync/query-calls` and so on, and Prometheus metrics by driver and `step-name`
+  (`metabase-sync/step-query-duration-ms`, whose count is the number of queries, and
+  `metabase-sync/step-query-rows`)."
+  [step-name thunk]
+  (let [counters (atom {})
+        result   (binding [qp.pipeline/*execute* (counting-execute step-name counters qp.pipeline/*execute*)]
+                   (thunk))
+        stats    (update-vals @counters #(long (Math/round (double %))))]
+    (tracing/add-span-attrs! :sync (update-keys stats #(keyword "sync" (name %))))
+    (cond-> result
+      (and (seq stats)
+           (or (nil? result) (map? result)))
+      (merge stats))))
+
 (mu/defn- run-step-with-metadata :- StepNameWithMetadata
   "Runs `step` on `database` returning metadata from the run"
-  [database :- i/DatabaseInstance
+  [database :- ::lib.schema.metadata/database
    {:keys [step-name sync-fn log-summary-fn] :as _step} :- StepDefinition]
   (let [start-time (t/zoned-date-time)
         results    (tracing/with-span :sync (str "sync.step." step-name) {:db/id (u/the-id database) :sync/step step-name}
@@ -680,7 +728,7 @@
                                                 (if (instance? Throwable result)
                                                   (throw result)
                                                   (assoc update-map :task_details (dissoc result :start-time :end-time :log-summary-fn))))}
-                            (apply sync-fn database args))))))
+                            (do-with-call-stats step-name #(apply sync-fn database args)))))))
         end-time   (t/zoned-date-time)]
     [step-name (assoc results
                       :start-time start-time
@@ -691,7 +739,7 @@
   "The logging logic from `log-sync-summary`. Separated for testing purposes as the `log/debug` macro won't invoke
   this function unless the logging level is at debug (or higher)."
   [operation :- :string
-   database :- i/DatabaseInstance
+   database :- ::lib.schema.metadata/database
    {:keys [start-time end-time steps]} :- SyncOperationMetadata]
   (str
    (apply format
@@ -721,7 +769,7 @@
 (mu/defn- log-sync-summary
   "Log a sync/analyze summary message with info from each step"
   [operation :- :string
-   database :- i/DatabaseInstance
+   database :- ::lib.schema.metadata/database
    sync-metadata :- SyncOperationMetadata]
   ;; Note this needs to either stay nested in the `debug` macro call or be guarded by an log/enabled?
   ;; call. Constructing the log below requires some work, no need to incur that cost debug logging isn't enabled
@@ -743,7 +791,7 @@
 (mu/defn run-sync-operation
   "Run `sync-steps` and log a summary message"
   [operation :- :string
-   database :- i/DatabaseInstance
+   database :- ::lib.schema.metadata/database
    sync-steps :- [:maybe [:sequential StepDefinition]]]
   (task-history/with-task-history {:task  operation
                                    :db_id (u/the-id database)}
@@ -807,23 +855,3 @@
   (and (or (isa? base-type :type/Text)
            (isa? base-type :type/TextLike))
        (can-be-list? base-type semantic-type)))
-
-(mu/defn update-field-unless-user-set! :- ms/IntGreaterThanOrEqualToZero
-  "Apply to the Field with `field-id` the `changes` to columns no user set, returning the number updated."
-  [field-id :- ::lib.schema.id/field
-   changes  :- ::warehouse-schema.schema/field.update]
-  (let [changes (apply dissoc changes (warehouse-schema.user-settings/user-set-field-columns
-                                       (sync.db/field-user-settings field-id)))]
-    (if (seq changes)
-      (sync.db/update-field! field-id changes)
-      0)))
-
-(mu/defn update-table-unless-user-set! :- ms/IntGreaterThanOrEqualToZero
-  "Apply to the Table with `table-id` the `changes` to columns no user set, returning the number updated."
-  [table-id :- ::lib.schema.id/table
-   changes  :- ::warehouse-schema.schema/table.update]
-  (let [changes (apply dissoc changes (warehouse-schema.user-settings/user-set-table-columns
-                                       (sync.db/table-user-settings table-id)))]
-    (if (seq changes)
-      (sync.db/update-table! table-id changes)
-      0)))

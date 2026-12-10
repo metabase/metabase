@@ -28,6 +28,7 @@ import {
   provideCollectionListTags,
   provideCollectionTags,
 } from "./tags";
+import { handleLoadedByEntityId } from "./utils/lifecycle";
 
 const getCollectionItemTagModels = (
   models: ListCollectionItemsRequest["models"],
@@ -110,6 +111,18 @@ export const collectionApi = Api.injectEndpoints({
       },
       providesTags: (collection) =>
         collection ? provideCollectionTags(collection) : [],
+      onQueryStarted: ({ id, ...params }, { dispatch, queryFulfilled }) =>
+        handleLoadedByEntityId(id, queryFulfilled, (collection) =>
+          dispatch(
+            collectionApi.util.upsertQueryEntries([
+              {
+                endpointName: "getCollection",
+                arg: { ...params, id: collection.id },
+                value: collection,
+              },
+            ]),
+          ),
+        ),
     }),
     getCollectionPermissionsGraph: builder.query<
       CollectionPermissionsGraph,
@@ -232,6 +245,7 @@ export const {
   useListCollectionItemsQuery,
   useGetCollectionItemsMetadataQuery,
   useGetCollectionQuery,
+  useLazyGetCollectionQuery,
   useGetCollectionPermissionsGraphQuery,
   useUpdateCollectionPermissionsGraphMutation,
   useCreateCollectionMutation,

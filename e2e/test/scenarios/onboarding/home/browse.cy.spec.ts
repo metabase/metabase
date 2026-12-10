@@ -9,9 +9,43 @@ import {
 const { PRODUCTS_ID, ORDERS_ID } = SAMPLE_DATABASE;
 
 const verifiedFilterToggleButton = () =>
-  cy
-    .findByTestId("browse-models-header")
-    .findByRole("switch", { name: /show.*verified.*models/i });
+  cy.findByTestId("browse-models-header").findByRole("switch", {
+    name: /^(Only show verified or curated models|Show all models)$/,
+  });
+
+describe("browse > models", () => {
+  beforeEach(() => {
+    H.restore();
+    cy.signInAsNormalUser();
+  });
+
+  it("correctly displays models empty states", () => {
+    cy.log(
+      "Models explanation banner is visible initially but can be dismissed",
+    );
+    cy.visit("/browse/models");
+    cy.findAllByRole("complementary")
+      .filter(
+        ":contains(Create models to clean up and combine tables to make your data easier to explore)",
+      )
+      .as("banner");
+    cy.get("@banner").should("be.visible");
+    cy.findByRole("button", { name: "Dismiss" }).click();
+    cy.get("@banner").should("not.exist");
+
+    cy.log("Removing the last model from the page displays an empty state");
+    cy.findAllByTestId("model-name").should("have.length", 1); // sanity check
+    cy.request("PUT", `/api/card/${ORDERS_MODEL_ID}`, {
+      archived: true,
+    });
+    cy.reload();
+    cy.get("iframe").as("YouTubeVideo").should("be.visible");
+    cy.get("@banner").should("not.exist");
+    cy.findByRole("heading", {
+      name: "Create models to clean up and combine tables to make your data easier to explore",
+    }).should("be.visible");
+  });
+});
 
 describe("scenarios > browse", () => {
   beforeEach(() => {
@@ -234,7 +268,7 @@ describe("scenarios > browse (EE)", () => {
 
     cy.log("Filter on verified models is enabled by default");
     cy.findByTestId("browse-models-header").findByRole("switch", {
-      name: /Show unverified models, too/i,
+      name: "Show all models",
     });
 
     cy.log("Model 1 does not appear in the table, since it's not verified");

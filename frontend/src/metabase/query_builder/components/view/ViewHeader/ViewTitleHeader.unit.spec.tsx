@@ -4,7 +4,10 @@ import type { ComponentProps } from "react";
 import _ from "underscore";
 
 import { renderWithRegisterActionsSpy } from "__support__/kbar";
-import { createMockMetadataFromState } from "__support__/metadata";
+import {
+  createMockMetadata,
+  createMockMetadataFromState,
+} from "__support__/metadata";
 import {
   setupListDatabaseSchemasEndpoint,
   setupTableEndpoints,
@@ -12,38 +15,42 @@ import {
 import { setupGetUserKeyValueEndpoint } from "__support__/server-mocks/user-key-value";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { fireEvent, renderWithProviders, screen } from "__support__/ui";
+import { fireEvent, renderWithProviders, screen, within } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import { Route } from "metabase/router";
 import MetabaseSettings from "metabase/utils/settings";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import {
+  DEFAULT_TEST_QUERY,
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type {
   Card,
   Database,
   DatabaseId,
-  NativeDatasetQuery,
-  StructuredDatasetQuery,
   UnsavedCard,
 } from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
+  createMockCard,
   createMockDataset,
+  createMockUnsavedCard,
 } from "metabase-types/api/mocks";
 import {
-  ORDERS,
   ORDERS_ID,
-  PRODUCTS,
+  PEOPLE_ID,
   PRODUCTS_ID,
   SAMPLE_DB_ID,
-  createAdHocCard,
-  createAdHocNativeCard,
   createOrdersTable,
+  createPeopleTable,
   createProductsTable,
   createSampleDatabase,
-  createSavedNativeCard,
-  createSavedStructuredCard,
 } from "metabase-types/api/mocks/presets";
+
+import { FormulaBarSlotProvider, useFormulaBarOwnership } from "../FormulaBar";
 
 import { ViewTitleHeader } from "./ViewTitleHeader";
 
@@ -53,24 +60,140 @@ console.error = jest.fn();
 const ORDERS_TABLE = createOrdersTable();
 const PRODUCTS_TABLE = createProductsTable();
 const HIDDEN_ORDERS_TABLE = createOrdersTable({
-  visibility_type: "hidden",
+  data_layer: "hidden",
 });
 
-const FILTERED_GUI_QUESTION: Partial<UnsavedCard<StructuredDatasetQuery>> = {
+const ORDERS_QUERY = Lib.toJsQuery(
+  Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+);
+
+const FILTERED_GUI_QUESTION: Partial<UnsavedCard> = {
   display: "table",
   visualization_settings: {},
-  dataset_query: {
-    type: "query",
-    database: SAMPLE_DB_ID,
-    query: {
-      "source-table": ORDERS_ID,
-      filter: [
-        "and",
-        ["<", ["field", ORDERS.TOTAL, null], 50],
-        ["not-null", ["field", ORDERS.TAX, null]],
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          filters: [
+            {
+              type: "operator",
+              operator: "<",
+              args: [
+                { type: "column", name: "TOTAL" },
+                { type: "literal", value: 50 },
+              ],
+            },
+            {
+              type: "operator",
+              operator: "not-null",
+              args: [{ type: "column", name: "TAX" }],
+            },
+          ],
+        },
       ],
-    },
-  },
+    }),
+  ),
+};
+
+const FILTERED_MULTI_STAGE_GUI_QUESTION: Partial<Card> = {
+  display: "table",
+  visualization_settings: {},
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          filters: [
+            {
+              type: "operator",
+              operator: ">",
+              args: [
+                { type: "column", name: "SUBTOTAL" },
+                { type: "literal", value: 0 },
+              ],
+            },
+          ],
+          aggregations: [
+            {
+              type: "operator",
+              operator: "sum",
+              args: [{ type: "column", name: "TOTAL" }],
+            },
+            {
+              name: "13857_CE",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "operator", operator: "count", args: [] },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            },
+          ],
+          breakouts: [{ type: "column", name: "CREATED_AT", unit: "year" }],
+        },
+        {
+          expressions: [
+            {
+              name: "Double the fun",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "sum" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+            {
+              name: "13857_CC",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "13857_CE" },
+                  { type: "literal", value: 1234 },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  ),
+};
+
+const POST_AGGREGATION_FILTER_GUI_QUESTION: Partial<Card> = {
+  display: "table",
+  visualization_settings: {},
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: PEOPLE_ID },
+          aggregations: [{ type: "operator", operator: "count", args: [] }],
+          breakouts: [
+            { type: "column", name: "LATITUDE" },
+            { type: "column", name: "LONGITUDE" },
+          ],
+        },
+        {
+          filters: [
+            {
+              type: "operator",
+              operator: ">",
+              args: [
+                { type: "column", name: "count" },
+                { type: "literal", value: 2 },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  ),
 };
 
 const SAVED_QUESTION = {
@@ -81,35 +204,58 @@ const SAVED_QUESTION = {
   can_write: true,
 };
 
-function getAdHocQuestionCard(
-  overrides?: Partial<UnsavedCard<StructuredDatasetQuery>>,
-): UnsavedCard<StructuredDatasetQuery> {
-  return createAdHocCard(overrides);
+function getAdHocQuestionCard(overrides?: Partial<UnsavedCard>): UnsavedCard {
+  return createMockUnsavedCard({
+    visualization_settings: {},
+    dataset_query: ORDERS_QUERY,
+    ...overrides,
+  });
 }
 
-function getNativeQuestionCard(): UnsavedCard<NativeDatasetQuery> {
+function createAdHocNativeCard(opts?: Partial<UnsavedCard>): UnsavedCard {
+  return createMockUnsavedCard({
+    dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+      query: "select * from orders",
+    }),
+    ...opts,
+  });
+}
+
+function createSavedNativeCard(opts?: Partial<Card>): Card {
+  return createMockCard({
+    query_type: "native",
+    dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+      query: "select * from orders",
+    }),
+    ...opts,
+  });
+}
+
+function getNativeQuestionCard(): UnsavedCard {
   return createAdHocNativeCard();
 }
 
 function getNativeQuestionCardWithUnmappedTag(
   type: "dimension" | "temporal-unit",
-): UnsavedCard<NativeDatasetQuery> {
-  return createAdHocNativeCard({
-    dataset_query: {
-      type: "native",
-      database: SAMPLE_DB_ID,
-      native: {
-        query: "select * from products where {{my_filter}}",
-        "template-tags": {
-          my_filter: {
-            id: "24d574c5-40e7-4e9d-9d0e-3fbc7b1f7bd0",
-            name: "my_filter",
-            "display-name": "My Filter",
-            type,
-          },
-        },
+): UnsavedCard {
+  const query = Lib.createTestNativeQuery(SAMPLE_PROVIDER, {
+    query: "select * from products where {{my_filter}}",
+    templateTags: {
+      my_filter: {
+        id: "24d574c5-40e7-4e9d-9d0e-3fbc7b1f7bd0",
+        name: "my_filter",
+        "display-name": "My Filter",
+        type: "text",
       },
     },
+  });
+  return createAdHocNativeCard({
+    dataset_query: Lib.toJsQuery(
+      Lib.withTemplateTags(
+        query,
+        Lib.templateTags(query).map((tag) => ({ ...tag, type })),
+      ),
+    ),
   });
 }
 
@@ -117,25 +263,25 @@ function getEmptyNativeQuestionCard({
   database,
 }: {
   database: DatabaseId | null;
-}): UnsavedCard<NativeDatasetQuery> {
+}): UnsavedCard {
   return createAdHocNativeCard({
     dataset_query: {
-      type: "native",
+      ...Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, { query: "" }),
       database,
-      native: { query: "" },
     },
   });
 }
 
-function getSavedGUIQuestionCard(
-  overrides?: Partial<Card<StructuredDatasetQuery>>,
-): Card<StructuredDatasetQuery> {
-  return createSavedStructuredCard({ ...SAVED_QUESTION, ...overrides });
+function getSavedGUIQuestionCard(overrides?: Partial<Card>): Card {
+  return createMockCard({
+    visualization_settings: {},
+    dataset_query: ORDERS_QUERY,
+    ...SAVED_QUESTION,
+    ...overrides,
+  });
 }
 
-function getSavedNativeQuestionCard(
-  overrides?: Partial<Card<NativeDatasetQuery>>,
-): Card<NativeDatasetQuery> {
+function getSavedNativeQuestionCard(overrides?: Partial<Card>): Card {
   return createSavedNativeCard({ ...SAVED_QUESTION, ...overrides });
 }
 
@@ -203,10 +349,7 @@ function buildSetup({
   });
 
   const metadata = createMockMetadataFromState(storeInitialState);
-  const question =
-    "id" in card
-      ? checkNotNull(metadata.question(card.id))
-      : new Question(card, metadata);
+  const question = new Question(card, metadata);
 
   const viewTitleHeaderProps: ComponentProps<typeof ViewTitleHeader> = {
     isNavBarOpen: false,
@@ -269,6 +412,16 @@ function setupWithKBar(opts: SetupOpts) {
     getRegistrationsOf,
     ...callbacks,
   };
+}
+
+function FormulaBarControls() {
+  const { open, close } = useFormulaBarOwnership();
+  return (
+    <>
+      <button onClick={open}>Open formula</button>
+      <button onClick={close}>Close formula</button>
+    </>
+  );
 }
 
 function setupAdHoc(props: Partial<SetupOpts> = {}) {
@@ -451,6 +604,30 @@ describe("ViewTitleHeader", () => {
           setup({ card, isObjectDetail: true });
           expect(screen.queryByText("Summarize")).not.toBeInTheDocument();
         });
+
+        it("offers to view the SQL in notebook mode with native write permissions", () => {
+          setup({
+            card,
+            queryBuilderMode: "notebook",
+            result: createMockDataset(),
+          });
+          expect(
+            screen.getByRole("switch", { name: "View SQL" }),
+          ).toBeInTheDocument();
+        });
+
+        it("does not offer to view the SQL in notebook mode without native write permissions, like on the instance analytics database (metabase#49904)", () => {
+          setup({
+            card,
+            queryBuilderMode: "notebook",
+            result: createMockDataset(),
+            database: createSampleDatabase({ native_permissions: "none" }),
+          });
+          expect(screen.getByTestId("notebook-button")).toBeInTheDocument();
+          expect(
+            screen.queryByRole("switch", { name: "View SQL" }),
+          ).not.toBeInTheDocument();
+        });
       });
     });
   });
@@ -593,11 +770,8 @@ describe("ViewTitleHeader", () => {
 
 describe("ViewHeader | Ad-hoc GUI question", () => {
   it("does not open details sidebar on table name click", async () => {
-    const { question, onOpenModal } = setupAdHoc();
-    const table = checkNotNull(
-      question.metadata().table(Lib.sourceTableOrCardId(question.query())),
-    );
-    const tableName = table.displayName();
+    const { onOpenModal } = setupAdHoc();
+    const tableName = ORDERS_TABLE.display_name;
 
     fireEvent.click(await screen.findByText(tableName));
 
@@ -616,6 +790,36 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
 
     it("shows all filters by default", () => {
       setup({ card, queryBuilderMode: "view" });
+      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
+      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+    });
+
+    it("hides filters while the formula bar is open and restores them on close", async () => {
+      const { viewTitleHeaderProps, storeInitialState } = buildSetup({
+        card,
+        queryBuilderMode: "view",
+      });
+      renderWithProviders(
+        <FormulaBarSlotProvider>
+          <FormulaBarControls />
+          <ViewTitleHeader {...viewTitleHeaderProps} />
+        </FormulaBarSlotProvider>,
+        { withRouter: true, storeInitialState },
+      );
+      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
+      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Open formula" }),
+      );
+      expect(
+        screen.queryByText("Total is less than 50"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Close formula" }),
+      );
       expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
       expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
     });
@@ -654,11 +858,32 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
         queryBuilderMode: "notebook",
       });
       expect(screen.queryByLabelText("notebook icon")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("notebook-button")).not.toBeInTheDocument();
+    });
+
+    it("shows the close notebook editor once a new question has results", () => {
+      setup({
+        card,
+        queryBuilderMode: "notebook",
+        result: createMockDataset(),
+      });
+      expect(screen.getByTestId("notebook-button")).toBeInTheDocument();
     });
   });
 });
 
 describe("View Header | Saved GUI question", () => {
+  it("shows the source table breadcrumb for a question with a post-aggregation filter (metabase#30056)", async () => {
+    setupTableEndpoints(createPeopleTable());
+    setup({
+      card: getSavedGUIQuestionCard(POST_AGGREGATION_FILTER_GUI_QUESTION),
+      queryBuilderMode: "view",
+    });
+
+    const header = screen.getByTestId("qb-header-left-side");
+    expect(await within(header).findByText("People")).toBeInTheDocument();
+  });
+
   describe("filters", () => {
     const card = getSavedGUIQuestionCard(FILTERED_GUI_QUESTION);
 
@@ -701,6 +926,40 @@ describe("View Header | Saved GUI question", () => {
       ).not.toBeInTheDocument();
       expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
     });
+
+    it("keeps custom columns that use aggregations when removing a filter from the previous stage (metabase#13857, metabase#14193)", async () => {
+      const { updateQuestion } = setup({
+        card: getSavedGUIQuestionCard(FILTERED_MULTI_STAGE_GUI_QUESTION),
+        queryBuilderMode: "view",
+      });
+
+      const filtersControl = screen.getByTestId("filters-visibility-control");
+      expect(filtersControl).toHaveTextContent(/^1$/);
+      await userEvent.click(filtersControl);
+
+      const filterPill = await screen.findByText("Subtotal is greater than 0");
+      await userEvent.click(within(filterPill).getByLabelText("Remove"));
+
+      expect(updateQuestion).toHaveBeenCalledTimes(1);
+      const [nextQuestion, options]: Parameters<
+        ComponentProps<typeof ViewTitleHeader>["updateQuestion"]
+      > = updateQuestion.mock.lastCall;
+      expect(options).toEqual({ run: true });
+      const nextQuery = nextQuestion.query();
+      expect(Lib.stageCount(nextQuery)).toBe(2);
+      expect(Lib.filters(nextQuery, 0)).toHaveLength(0);
+      expect(
+        Lib.aggregations(nextQuery, 0).map(
+          (aggregation) =>
+            Lib.displayInfo(nextQuery, 0, aggregation).displayName,
+        ),
+      ).toEqual(["Sum of Total", "13857_CE"]);
+      expect(
+        Lib.expressions(nextQuery, 1).map(
+          (expression) => Lib.displayInfo(nextQuery, 1, expression).displayName,
+        ),
+      ).toEqual(["Double the fun", "13857_CC"]);
+    });
   });
 });
 
@@ -709,7 +968,9 @@ describe("View Header | native question without write permissions on database (e
 
   it("does not display question database", () => {
     const { question } = setupNative({ database });
-    const databaseName = checkNotNull(question.database()).displayName();
+    const databaseName = checkNotNull(
+      Lib.databaseDisplayInfo(question.query()),
+    ).displayName;
     expect(screen.queryByText(databaseName)).not.toBeInTheDocument();
   });
 
@@ -722,7 +983,9 @@ describe("View Header | native question without write permissions on database (e
 describe("View Header | Not saved native question", () => {
   it("does not display question database", () => {
     const { question } = setupNative();
-    const databaseName = checkNotNull(question.database()).displayName();
+    const databaseName = checkNotNull(
+      Lib.databaseDisplayInfo(question.query()),
+    ).displayName;
     expect(screen.queryByText(databaseName)).not.toBeInTheDocument();
   });
 
@@ -735,9 +998,10 @@ describe("View Header | Not saved native question", () => {
     const { onOpenModal } = setup({
       card: createAdHocNativeCard({
         dataset_query: {
-          type: "native",
+          ...Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+            query: "select foo",
+          }),
           database: null,
-          native: { query: "select foo" },
         },
       }),
       isDirty: true,
@@ -793,7 +1057,9 @@ describe("View Header | Not saved native question", () => {
 describe("View Header | Saved native question", () => {
   it("displays database a question is using", () => {
     const { question } = setupSavedNative();
-    const databaseName = checkNotNull(question.database()).displayName();
+    const databaseName = checkNotNull(
+      Lib.databaseDisplayInfo(question.query()),
+    ).displayName;
     expect(screen.getByText(databaseName)).toBeInTheDocument();
   });
 
@@ -843,25 +1109,29 @@ describe("View Header | Hidden tables", () => {
       hideOrdersTable: true,
       card: getSavedGUIQuestionCard({
         can_write: false,
-        dataset_query: {
-          type: "query",
-          database: SAMPLE_DB_ID,
-          query: {
-            "source-table": PRODUCTS_ID,
-            joins: [
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestQuery(SAMPLE_PROVIDER, {
+            stages: [
               {
-                alias: "Orders",
-                fields: "all",
-                "source-table": ORDERS_ID,
-                condition: [
-                  "=",
-                  ["field", PRODUCTS.ID, null],
-                  ["field", ORDERS.PRODUCT_ID, null],
+                source: { type: "table", id: PRODUCTS_ID },
+                joins: [
+                  {
+                    source: { type: "table", id: ORDERS_ID },
+                    strategy: "left-join",
+                    alias: "Orders",
+                    conditions: [
+                      {
+                        operator: "=",
+                        left: { type: "column", name: "ID" },
+                        right: { type: "column", name: "PRODUCT_ID" },
+                      },
+                    ],
+                  },
                 ],
               },
             ],
-          },
-        },
+          }),
+        ),
       }),
     });
     expect(await screen.findByText("View-only")).toBeInTheDocument();
@@ -870,30 +1140,177 @@ describe("View Header | Hidden tables", () => {
 
 describe("View Header | Inaccessible Cards", () => {
   it("should show the View-only badge when the source question is inaccessible", async () => {
+    const sourceCard = createMockCard({ id: 123, dataset_query: ORDERS_QUERY });
+    const provider = createMetadataProvider({
+      metadata: createMockMetadata({
+        databases: [createSampleDatabase()],
+        questions: [sourceCard],
+      }),
+    });
     setup({
       card: getSavedGUIQuestionCard({
         can_write: false,
-        dataset_query: {
-          type: "query",
-          database: SAMPLE_DB_ID,
-          query: {
-            "source-table": "card_123",
-            joins: [
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestQuery(provider, {
+            stages: [
               {
-                alias: "Orders",
-                fields: "all",
-                "source-table": ORDERS_ID,
-                condition: [
-                  "=",
-                  ["field", PRODUCTS.ID, null],
-                  ["field", ORDERS.PRODUCT_ID, null],
+                source: { type: "card", id: sourceCard.id },
+                joins: [
+                  {
+                    source: { type: "table", id: ORDERS_ID },
+                    strategy: "left-join",
+                    alias: "Orders",
+                    conditions: [
+                      {
+                        operator: "=",
+                        left: { type: "column", name: "ID" },
+                        right: { type: "column", name: "PRODUCT_ID" },
+                      },
+                    ],
+                  },
                 ],
               },
             ],
-          },
-        },
+          }),
+        ),
       }),
     });
     expect(await screen.findByText("View-only")).toBeInTheDocument();
+  });
+});
+
+describe("View Header | Summarize sidebar entry point", () => {
+  const SUMMARIZE_SHORTCUT_ID = "query-builder-toggle-summarize-sidebar";
+  // `s` is the key of the summarize shortcut.
+  const pressSummarizeKey = () => userEvent.keyboard("s");
+  const querySummarizeButton = () =>
+    screen.queryByRole("button", { name: /Summarize/ });
+
+  const NOT_OFFERED_CASES: { name: string; opts: SetupOpts }[] = [
+    {
+      name: "an unsaved native question",
+      opts: { card: getNativeQuestionCard() },
+    },
+    {
+      name: "a saved native question",
+      opts: { card: getSavedNativeQuestionCard() },
+    },
+    {
+      name: "a read-only question on a database the user can't query",
+      opts: { card: getSavedGUIQuestionCard(), database: null },
+    },
+    {
+      name: "a read-only question on a hidden table",
+      opts: { card: getSavedGUIQuestionCard(), hideOrdersTable: true },
+    },
+    {
+      name: "an archived question",
+      opts: { card: getSavedGUIQuestionCard({ archived: true }) },
+    },
+  ];
+
+  it("opens the sidebar from the Summarize button", async () => {
+    const { editSummary } = setup({
+      card: getSavedGUIQuestionCard(),
+      queryBuilderMode: "view",
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /Summarize/ }));
+
+    expect(editSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the sidebar from the keyboard shortcut", async () => {
+    const { editSummary, getRegistrationsOf } = setupWithKBar({
+      card: getSavedGUIQuestionCard(),
+      queryBuilderMode: "view",
+    });
+    expect(getRegistrationsOf(SUMMARIZE_SHORTCUT_ID)).toHaveLength(1);
+
+    await pressSummarizeKey();
+
+    expect(editSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it("tracks the sidebar opened from the Summarize button", async () => {
+    const trackSimpleEvent = jest
+      .spyOn(Analytics, "trackSimpleEvent")
+      .mockClear();
+    const card = getSavedGUIQuestionCard();
+    setup({ card, queryBuilderMode: "view" });
+
+    await userEvent.click(screen.getByRole("button", { name: /Summarize/ }));
+
+    expect(trackSimpleEvent.mock.calls).toEqual([
+      [
+        {
+          event: "summary_sidebar_opened",
+          triggered_from: "summarize_button",
+          event_detail: "empty",
+          target_id: card.id,
+        },
+      ],
+    ]);
+  });
+
+  it("tracks the sidebar opened from the keyboard shortcut", async () => {
+    const trackSimpleEvent = jest
+      .spyOn(Analytics, "trackSimpleEvent")
+      .mockClear();
+    const card = getSavedGUIQuestionCard();
+    setupWithKBar({ card, queryBuilderMode: "view" });
+
+    await pressSummarizeKey();
+
+    const sidebarOpenedEvents = trackSimpleEvent.mock.calls
+      .map(([event]) => event)
+      .filter(({ event }) => event === "summary_sidebar_opened");
+    expect(sidebarOpenedEvents).toEqual([
+      {
+        event: "summary_sidebar_opened",
+        triggered_from: "keyboard_shortcut",
+        event_detail: "empty",
+        target_id: card.id,
+      },
+    ]);
+  });
+
+  it("doesn't track the Summarize button closing the sidebar", async () => {
+    const trackSimpleEvent = jest
+      .spyOn(Analytics, "trackSimpleEvent")
+      .mockClear();
+    const { onCloseSummary } = setup({
+      card: getSavedGUIQuestionCard(),
+      queryBuilderMode: "view",
+      isShowingSummarySidebar: true,
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /Summarize/ }));
+
+    expect(onCloseSummary).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).not.toHaveBeenCalled();
+  });
+
+  it("is offered for a saved question the user can query but can't overwrite", () => {
+    setup({
+      card: getSavedGUIQuestionCard({ can_write: false }),
+      queryBuilderMode: "view",
+    });
+
+    expect(querySummarizeButton()).toBeInTheDocument();
+  });
+
+  it.each(NOT_OFFERED_CASES)("is not offered for $name", async ({ opts }) => {
+    const { editSummary, getRegistrationsOf } = setupWithKBar({
+      ...opts,
+      queryBuilderMode: "view",
+    });
+
+    expect(querySummarizeButton()).not.toBeInTheDocument();
+    expect(getRegistrationsOf(SUMMARIZE_SHORTCUT_ID)).toHaveLength(0);
+
+    await pressSummarizeKey();
+
+    expect(editSummary).not.toHaveBeenCalled();
   });
 });

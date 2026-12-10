@@ -1,6 +1,6 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import type { UnknownAction } from "@reduxjs/toolkit";
-import { createReducer } from "@reduxjs/toolkit";
-import { assocIn } from "icepick";
+import { createReducer, isAnyOf } from "@reduxjs/toolkit";
 import _ from "underscore";
 
 import {
@@ -26,8 +26,10 @@ import {
 } from "metabase/redux/query-builder";
 import type {
   DashboardLinkTargets,
+  DashboardState,
   StoreDashboard,
 } from "metabase/redux/store/dashboard";
+import { LOCATION_CHANGE } from "metabase/router";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
   Card,
@@ -58,6 +60,7 @@ import {
   markCardAsSlow,
   setDashboardAttributes,
   setDocumentTitle,
+  setPrefetchedDashboard,
   setShowLoadingCompleteFavicon,
   setSidebar,
 } from "./actions";
@@ -134,6 +137,29 @@ export const isNavigatingBackToDashboard = handleActions(
   },
   INITIAL_DASHBOARD_STATE.isNavigatingBackToDashboard,
 );
+
+export const prefetchedDashboard = createReducer<
+  DashboardState["prefetchedDashboard"]
+>(INITIAL_DASHBOARD_STATE.prefetchedDashboard, (builder) => {
+  builder
+    .addCase(setPrefetchedDashboard, (_state, { payload }) => ({
+      dashboard: payload,
+      isNavigationPending: true,
+    }))
+    // It lasts through the navigation that opens the page, and the next one ends it if no load took it.
+    .addCase(LOCATION_CHANGE, (state) =>
+      state?.isNavigationPending
+        ? { ...state, isNavigationPending: false }
+        : null,
+    )
+    // It is for one load only, so a later visit requests the dashboard again.
+    // A late end of another dashboard's load keeps it for the page that is about to open.
+    .addMatcher(
+      isAnyOf(fetchDashboard.fulfilled, fetchDashboard.rejected),
+      (state, { meta }) =>
+        state?.dashboard.id === meta.arg.dashId ? null : state,
+    );
+});
 
 export const isAddParameterPopoverOpen = handleActions(
   {
@@ -340,8 +366,9 @@ export function linkTargets(
   if (fetchDashboard.fulfilled.match(action)) {
     return action.payload.linkTargets;
   }
-  if (action.type === RESET) {
-    return INITIAL_DASHBOARD_STATE.linkTargets;
+  if (initialize.match(action)) {
+    const { clearCache = true } = action.payload ?? {};
+    return clearCache ? INITIAL_DASHBOARD_STATE.linkTargets : state;
   }
   return state;
 }
@@ -383,13 +410,21 @@ export const dashboards = createReducer(
       })
       .addMatcher(
         createDashboardPublicLink.matchFulfilled,
-        (state, { payload }) =>
-          assocIn(state, [payload.id, "public_uuid"], payload.uuid),
+        (state, { payload }) => {
+          const dashboard = state[payload.id];
+          if (dashboard) {
+            dashboard.public_uuid = payload.uuid;
+          }
+        },
       )
       .addMatcher(
         deleteDashboardPublicLink.matchFulfilled,
-        (state, { payload }) =>
-          assocIn(state, [payload.id, "public_uuid"], null),
+        (state, { payload }) => {
+          const dashboard = state[payload.id];
+          if (dashboard) {
+            dashboard.public_uuid = null;
+          }
+        },
       )
       .addMatcher(
         updateDashboardEmbeddingParams.matchFulfilled,
@@ -480,8 +515,7 @@ export const dashcardData = createReducer(
       .addCase(fetchCardDataAction.fulfilled, (state, action) => {
         const { dashcard_id, card_id, result } = action.payload ?? {};
         if (dashcard_id && card_id && result != null) {
-          // Mutates the draft: icepick would copy child drafts into a frozen
-          // object Immer skips when finalizing, leaving revoked proxies behind.
+          // Mutates the draft directly so Immer finalizes child drafts correctly.
           // Object.assign because DashCardDataMap does not model { error } results.
           Object.assign((state[dashcard_id] ??= {}), { [card_id]: result });
         }

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 /**
  * Early auth initialization that runs in the bootstrap chunk.
  *
@@ -12,6 +13,11 @@
 import type { MetabaseProviderPropsStoreExternalProps } from "embedding-sdk-bundle/components/public/ComponentProvider";
 import * as MetabaseError from "embedding-sdk-shared/errors";
 import type { MetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
+import {
+  type RecordSdkInitMark,
+  type SdkInitMarks,
+  withSdkTimingMarks,
+} from "embedding-sdk-shared/lib/with-sdk-timing-marks";
 import type { SdkAuthState } from "embedding-sdk-shared/types/auth-state";
 import {
   connectToInstanceAuthSso,
@@ -100,8 +106,9 @@ function waitForAuthConfigAndStartEarlyAuthFlow() {
 }
 
 function startJwtAuth(authConfig: any) {
-  // Bail out: API key auth or SAML — these can't done in parallel
+  // Bail out: guest embeds, API key auth or SAML — these can't done in parallel
   if (
+    authConfig.isGuest ||
     ("apiKey" in authConfig && authConfig.apiKey) ||
     authConfig.preferredAuthMethod === "saml"
   ) {
@@ -109,7 +116,9 @@ function startJwtAuth(authConfig: any) {
     return;
   }
 
-  setAuthState({ status: "in-progress" });
+  const startedAtMs = performance.now();
+  const initMarks: SdkInitMarks = {};
+  setAuthState({ status: "in-progress", startedAtMs });
 
   performFullAuthFlow({
     metabaseInstanceUrl: authConfig.metabaseInstanceUrl,
@@ -123,6 +132,9 @@ function startJwtAuth(authConfig: any) {
       "fetchRequestToken" in authConfig
         ? authConfig.fetchRequestToken
         : undefined,
+    recordMark: (mark, timeMs) => {
+      initMarks[mark] = timeMs;
+    },
   })
     .then((result) => {
       if (result === null) {
@@ -135,11 +147,17 @@ function startJwtAuth(authConfig: any) {
         session: result.session,
         user: result.user,
         siteSettings: result.siteSettings,
+        startedAtMs,
+        completedAtMs: performance.now(),
+        initMarks,
+        isJwtProviderUriPassed: Boolean(
+          "jwtProviderUri" in authConfig && authConfig.jwtProviderUri,
+        ),
       });
     })
     .catch((error) => {
       console.error("SDK Bootstrap Auth: Auth failed:", error);
-      setAuthState({ status: "error", error });
+      setAuthState({ status: "error", error, startedAtMs });
     });
 }
 
@@ -148,6 +166,7 @@ async function performFullAuthFlow(config: {
   jwtProviderUri?: string;
   preferredAuthMethod?: string;
   fetchRequestToken?: () => Promise<{ jwt: string }>;
+  recordMark: RecordSdkInitMark;
 }): Promise<{
   session: any;
   user: any;
@@ -158,14 +177,16 @@ async function performFullAuthFlow(config: {
   // Step 1: SSO discovery (skip if jwtProviderUri provided)
   const ssoResult = config.jwtProviderUri
     ? { method: "jwt" as const, url: config.jwtProviderUri }
-    : await connectToInstanceAuthSso(config.metabaseInstanceUrl, {
-        headers,
-        // Unjustified type cast. FIXME
-        preferredAuthMethod: config.preferredAuthMethod as
-          | "jwt"
-          | "saml"
-          | undefined,
-      });
+    : await withSdkTimingMarks(config.recordMark, "sso_discovery", () =>
+        connectToInstanceAuthSso(config.metabaseInstanceUrl, {
+          headers,
+          // Unjustified type cast. FIXME
+          preferredAuthMethod: config.preferredAuthMethod as
+            | "jwt"
+            | "saml"
+            | undefined,
+        }),
+      );
 
   if (ssoResult.method !== "jwt") {
     // SAML (or any non-JWT method) requires a popup — can't be pre-fetched
@@ -178,6 +199,7 @@ async function performFullAuthFlow(config: {
     config.metabaseInstanceUrl,
     getSdkRequestHeaders(ssoResult.hash),
     config.fetchRequestToken ?? null,
+    config.recordMark,
   );
 
   validateSession(session);
@@ -190,22 +212,26 @@ async function performFullAuthFlow(config: {
   };
 
   const [user, siteSettings] = await Promise.all([
-    fetch(`${config.metabaseInstanceUrl}/api/user/current`, {
-      headers: authHeaders,
-    }).then(async (r) => {
-      if (!r.ok) {
-        throw MetabaseError.USER_FETCH_FAILED();
-      }
-      return r.json();
-    }),
-    fetch(`${config.metabaseInstanceUrl}/api/session/properties`, {
-      headers: authHeaders,
-    }).then(async (r) => {
-      if (!r.ok) {
-        throw new Error(`Failed to fetch session properties: ${r.status}`);
-      }
-      return r.json();
-    }),
+    withSdkTimingMarks(config.recordMark, "current_user", () =>
+      fetch(`${config.metabaseInstanceUrl}/api/user/current`, {
+        headers: authHeaders,
+      }).then(async (r) => {
+        if (!r.ok) {
+          throw MetabaseError.USER_FETCH_FAILED();
+        }
+        return r.json();
+      }),
+    ),
+    withSdkTimingMarks(config.recordMark, "session_properties", () =>
+      fetch(`${config.metabaseInstanceUrl}/api/session/properties`, {
+        headers: authHeaders,
+      }).then(async (r) => {
+        if (!r.ok) {
+          throw new Error(`Failed to fetch session properties: ${r.status}`);
+        }
+        return r.json();
+      }),
+    ),
   ]);
 
   return { session, user, siteSettings };

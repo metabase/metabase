@@ -61,7 +61,7 @@ jest.mock("metabase/common/components/Pickers", () => ({
 
 type SetupOpts = {
   table?: TableMoreMenuProps["table"];
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 const dataCollection = createMockCollection({
@@ -87,8 +87,7 @@ const setup = ({ table, remoteSyncType }: SetupOpts = {}) => {
       id: 1,
       db_id: 1,
       schema: "PUBLIC",
-      // Unjustified type cast. FIXME
-      collection_id: dataCollection.id as number,
+      collection: dataCollection,
     });
 
   const tokenFeatures: Partial<TokenFeatures> = {
@@ -96,8 +95,8 @@ const setup = ({ table, remoteSyncType }: SetupOpts = {}) => {
     remote_sync: !!remoteSyncType,
   };
   const settings = mockSettings({
-    "remote-sync-type": remoteSyncType,
-    "remote-sync-enabled": !!remoteSyncType,
+    "git-sync-type": remoteSyncType,
+    "git-sync-enabled": !!remoteSyncType,
     "token-features": createMockTokenFeatures(tokenFeatures),
   });
   const state = createMockState({
@@ -107,7 +106,7 @@ const setup = ({ table, remoteSyncType }: SetupOpts = {}) => {
   const enterprisePlugins: ENTERPRISE_PLUGIN_NAME[] = ["remote_sync"];
   enterprisePlugins.forEach(setupEnterpriseOnlyPlugin);
   setupEnterpriseOnlyPlugin("library");
-  setupLibraryEndpoints(true);
+  setupLibraryEndpoints({ hasLibrary: true });
   setupCollectionsEndpoints({
     collections: [],
     rootCollection: createMockCollection({

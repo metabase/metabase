@@ -1,13 +1,18 @@
 import _userEvent from "@testing-library/user-event";
-import { useEffect, useState } from "react";
+import fetchMock from "fetch-mock";
+import { useEffect, useMemo, useState } from "react";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
+  setupCardEndpoints,
+  setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupDatabasesEndpoints,
+  setupGetCardEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
   setupSearchEndpoints,
+  setupTableQueryMetadataEndpoint,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
@@ -20,20 +25,29 @@ import {
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
+import { useMetadataProvider } from "metabase/metadata-store";
 import { METAKEY } from "metabase/utils/browser";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import {
+  DEFAULT_TEST_QUERY,
+  SAMPLE_PROVIDER,
   columnFinder,
   createMetadataProvider,
 } from "metabase-lib/test-helpers";
 import type {
+  Card,
   CollectionItem,
   RecentItem,
+  Table,
+  TableId,
   TestColumnWithBinningSpec,
   TestExpressionSpec,
 } from "metabase-types/api";
 import {
+  createMockCard,
+  createMockCardQueryMetadata,
   createMockCollection,
   createMockCollectionItem,
   createMockDatabase,
@@ -46,9 +60,8 @@ import {
   PEOPLE_ID,
   PRODUCTS_ID,
   REVIEWS_ID,
+  createOrdersTable,
   createSampleDatabase,
-  createSavedStructuredCard,
-  createStructuredModelCard,
 } from "metabase-types/api/mocks/presets";
 
 import { createMockNotebookStep, getColumnNames } from "../../test-utils";
@@ -85,11 +98,52 @@ const ANOTHER_DATABASE = createMockDatabase({
   ],
 });
 const DATABASES = [SAMPLE_DATABASE, ANOTHER_DATABASE];
-const MODEL = createStructuredModelCard({ name: "my cool model" });
-const QUESTION = createSavedStructuredCard({
+const ORDERS_QUERY = Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
+const MODEL = createMockCard({
+  type: "model",
+  name: "my cool model",
+  dataset_query: ORDERS_QUERY,
+});
+const QUESTION = createMockCard({
+  dataset_query: ORDERS_QUERY,
   id: 300,
   name: "other database question",
   database_id: ANOTHER_DATABASE.id,
+});
+
+const PEOPLE_QUESTION = createMockCard({
+  id: 301,
+  name: "People - Saved Question",
+  dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: PEOPLE_ID } }],
+  }),
+});
+
+const UNLOADED_PRODUCTS_QUESTION = createMockCard({
+  id: 302,
+  name: "Expensive Products",
+  database_id: SAMPLE_DATABASE.id,
+  dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+  }),
+});
+
+const ANOTHER_UNLOADED_PRODUCTS_QUESTION = createMockCard({
+  id: 303,
+  name: "Cheap Products",
+  database_id: SAMPLE_DATABASE.id,
+  dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+  }),
+});
+
+const UNLOADED_REVIEWS_QUESTION = createMockCard({
+  id: 304,
+  name: "Product Reviews",
+  database_id: SAMPLE_DATABASE.id,
+  dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: REVIEWS_ID } }],
+  }),
 });
 
 const ROOT_COLLECTION = createMockCollection({
@@ -101,13 +155,13 @@ const PERSONAL_COLLECTION = createMockCollection({ id: 1, name: "Personal" });
 const STATE = createMockState({
   entities: createMockEntitiesState({
     databases: DATABASES,
-    questions: [MODEL, QUESTION],
+    questions: [MODEL, QUESTION, PEOPLE_QUESTION],
   }),
 });
 
 const metadata = createMockMetadata({
   databases: DATABASES,
-  questions: [MODEL, QUESTION],
+  questions: [MODEL, QUESTION, PEOPLE_QUESTION],
 });
 
 const provider = createMetadataProvider({ metadata });
@@ -135,6 +189,134 @@ function getJoinedQuery() {
                   name: "PRODUCT_ID",
                 },
                 right: { type: "column", name: "ID" },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+}
+
+function getJoinedQueryWithCustomColumnAndFields() {
+  const query = Lib.createTestQuery(provider, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        expressions: [
+          {
+            name: "Net",
+            value: {
+              type: "operator",
+              operator: "-",
+              args: [
+                { type: "column", name: "TOTAL" },
+                { type: "column", name: "TAX" },
+              ],
+            },
+          },
+        ],
+        joins: [
+          {
+            source: { type: "table", id: PRODUCTS_ID },
+            strategy: "left-join",
+            conditions: [
+              {
+                operator: "=",
+                left: { type: "column", name: "PRODUCT_ID" },
+                right: { type: "column", name: "ID" },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const findColumn = columnFinder(query, Lib.fieldableColumns(query, 0));
+  return Lib.removeField(query, 0, findColumn("ORDERS", "TAX"));
+}
+
+function getPeopleThenProductsJoinedQuery() {
+  return Lib.createTestQuery(provider, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        joins: [
+          {
+            source: { type: "table", id: PEOPLE_ID },
+            strategy: "left-join",
+            conditions: [
+              {
+                operator: "=",
+                left: { type: "column", name: "USER_ID" },
+                right: { type: "column", name: "ID" },
+              },
+            ],
+          },
+          {
+            source: { type: "table", id: PRODUCTS_ID },
+            strategy: "left-join",
+            conditions: [
+              {
+                operator: "=",
+                left: { type: "column", name: "PRODUCT_ID" },
+                right: { type: "column", name: "ID" },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+}
+
+function changeFirstJoinTable(query: Lib.Query, tableId: TableId) {
+  const [firstJoin] = Lib.joins(query, 0);
+  const table = checkNotNull(Lib.tableOrCardMetadata(query, tableId));
+  const newJoin = Lib.joinClause(
+    table,
+    Lib.suggestedJoinConditions(query, 0, table, 0),
+    Lib.joinStrategy(firstJoin),
+  );
+  return Lib.replaceClause(query, 0, firstJoin, newJoin);
+}
+
+function getQueryWithMultipleJoins() {
+  return Lib.createTestQuery(provider, {
+    stages: [
+      {
+        source: { type: "table", id: PRODUCTS_ID },
+        joins: [
+          {
+            source: { type: "card", id: MODEL.id },
+            strategy: "left-join",
+            conditions: [
+              {
+                operator: "=",
+                left: { type: "column", name: "ID" },
+                right: { type: "column", name: "PRODUCT_ID" },
+              },
+            ],
+          },
+          {
+            source: { type: "card", id: PEOPLE_QUESTION.id },
+            strategy: "right-join",
+            conditions: [
+              {
+                operator: "=",
+                left: { type: "column", name: "ID" },
+                right: { type: "column", name: "ID" },
+              },
+            ],
+          },
+          {
+            source: { type: "table", id: REVIEWS_ID },
+            strategy: "inner-join",
+            conditions: [
+              {
+                operator: "=",
+                left: { type: "column", name: "ID" },
+                right: { type: "column", name: "PRODUCT_ID" },
               },
             ],
           },
@@ -212,11 +394,13 @@ function setup({
   readOnly = false,
   recentItems = [],
   searchItems = [],
+  rootCollectionItems = [],
 }: {
   step?: NotebookStep;
   readOnly?: boolean;
   recentItems?: RecentItem[];
   searchItems?: CollectionItem[];
+  rootCollectionItems?: CollectionItem[];
 } = {}) {
   const updateQuery = jest.fn();
   const mockWindowOpen = jest.spyOn(window, "open").mockImplementation();
@@ -229,7 +413,7 @@ function setup({
   });
   setupCollectionItemsEndpoint({
     collection: ROOT_COLLECTION,
-    collectionItems: [],
+    collectionItems: rootCollectionItems,
   });
   setupCollectionItemsEndpoint({
     collection: PERSONAL_COLLECTION,
@@ -238,6 +422,11 @@ function setup({
 
   function Wrapper({ sourceQuery }: { sourceQuery: Lib.Query }) {
     const [query, setQuery] = useState(sourceQuery);
+    const metadataProvider = useMetadataProvider(Lib.databaseID(query));
+    const storeQuery = useMemo(
+      () => Lib.fromJsQuery(metadataProvider, Lib.toJsQuery(query)),
+      [metadataProvider, query],
+    );
 
     useEffect(() => setQuery(sourceQuery), [sourceQuery]);
 
@@ -251,7 +440,7 @@ function setup({
         <JoinStep
           step={step}
           stageIndex={step.stageIndex}
-          query={query}
+          query={storeQuery}
           color="background_surface-brand-strong"
           isLastOpened={false}
           readOnly={readOnly}
@@ -319,6 +508,42 @@ async function submitCustomExpression() {
   const button = screen.getByRole("button", { name: /(Done|Update)/ });
   await waitFor(() => expect(button).toBeEnabled());
   await userEvent.click(button);
+}
+
+function setupDeferredCardEndpoints(card: Card) {
+  const cardResponse = defer<Card>();
+  setupGetCardEndpoint(card.id, () => cardResponse.promise);
+  setupCardQueryMetadataEndpoint(
+    card,
+    createMockCardQueryMetadata({ cards: [card] }),
+  );
+  return { resolveCard: () => cardResponse.resolve(card) };
+}
+
+function createCardCollectionItem(card: Card) {
+  return createMockCollectionItem({
+    id: card.id,
+    name: card.name,
+    model: "card",
+    database_id: SAMPLE_DATABASE.id,
+  });
+}
+
+async function changeRhsTableToCard(card: Card) {
+  const rhsTablePicker = screen.getByLabelText("Right table");
+  await userEvent.click(within(rhsTablePicker).getByText("Products"));
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: /Sample Database/ }),
+  );
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: /Browse all/ }),
+  );
+  const modal = await screen.findByTestId("entity-picker-modal");
+  await userEvent.click(await within(modal).findByText("Our analytics"));
+  await userEvent.click(await within(modal).findByText(card.name));
+  await waitFor(() =>
+    expect(screen.queryByTestId("entity-picker-modal")).not.toBeInTheDocument(),
+  );
 }
 
 describe("Notebook Editor > Join Step", () => {
@@ -426,6 +651,48 @@ describe("Notebook Editor > Join Step", () => {
     expect(await within(modal).findByText(MODEL.name)).toBeInTheDocument();
   });
 
+  it("should not list metrics in the right table picker (metabase#66210)", async () => {
+    setup({
+      rootCollectionItems: [
+        createMockCollectionItem({
+          id: 401,
+          name: "66210 metric",
+          model: "metric",
+          database_id: SAMPLE_DATABASE.id,
+        }),
+        createMockCollectionItem({
+          id: 402,
+          name: "Orders question",
+          model: "card",
+          database_id: SAMPLE_DATABASE.id,
+        }),
+      ],
+    });
+
+    await userEvent.click(
+      within(screen.getByLabelText("Right table")).getByRole("textbox"),
+    );
+    await waitForLoaderToBeRemoved();
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Browse all/ }),
+    );
+    const modal = await screen.findByTestId("entity-picker-modal");
+    await userEvent.click(await within(modal).findByText("Our analytics"));
+
+    expect(await within(modal).findByText("Orders question")).toBeVisible();
+    expect(within(modal).queryByText("66210 metric")).not.toBeInTheDocument();
+
+    const itemsRequests = fetchMock.callHistory.calls(
+      "path:/api/collection/root/items",
+    );
+    expect(itemsRequests.length).toBeGreaterThan(0);
+    itemsRequests.forEach((call) => {
+      const models = new URL(call.url).searchParams.getAll("models");
+      expect(models).toContain("card");
+      expect(models).not.toContain("metric");
+    });
+  });
+
   it("should open the LHS column picker after right table is selected and the RHS picker after it", async () => {
     setup();
 
@@ -513,6 +780,149 @@ describe("Notebook Editor > Join Step", () => {
     expect(condition.operator).toBe("=");
     expect(condition.lhsExpression.longDisplayName).toBe("Total");
     expect(condition.rhsExpression.longDisplayName).toBe("Reviews → ID");
+  });
+
+  it("should not add new join alias to LHS column when changing RHS table to saved question that is not loaded yet (metabase#86663)", async () => {
+    setupCardEndpoints(UNLOADED_PRODUCTS_QUESTION);
+    setupCardQueryMetadataEndpoint(
+      UNLOADED_PRODUCTS_QUESTION,
+      createMockCardQueryMetadata({ cards: [UNLOADED_PRODUCTS_QUESTION] }),
+    );
+    const { getRecentJoin } = setup({
+      step: createMockNotebookStep({ query: getJoinedQuery() }),
+      rootCollectionItems: [
+        createCardCollectionItem(UNLOADED_PRODUCTS_QUESTION),
+      ],
+    });
+
+    await changeRhsTableToCard(UNLOADED_PRODUCTS_QUESTION);
+
+    await waitFor(() => expect(getRecentJoin().conditions).toHaveLength(1));
+    const [condition] = getRecentJoin().conditions;
+    expect(condition.lhsExpression.longDisplayName).toBe("Product ID");
+    expect(condition.rhsExpression.longDisplayName).toBe(
+      "Expensive Products - Product → ID",
+    );
+  });
+
+  it("should not add new join alias to LHS column in stage with custom column and fields when changing RHS table to saved question that is not loaded yet (metabase#86663)", async () => {
+    setupCardEndpoints(UNLOADED_PRODUCTS_QUESTION);
+    setupCardQueryMetadataEndpoint(
+      UNLOADED_PRODUCTS_QUESTION,
+      createMockCardQueryMetadata({ cards: [UNLOADED_PRODUCTS_QUESTION] }),
+    );
+    const { getRecentJoin } = setup({
+      step: createMockNotebookStep({
+        query: getJoinedQueryWithCustomColumnAndFields(),
+      }),
+      rootCollectionItems: [
+        createCardCollectionItem(UNLOADED_PRODUCTS_QUESTION),
+      ],
+    });
+
+    await changeRhsTableToCard(UNLOADED_PRODUCTS_QUESTION);
+
+    await waitFor(() => expect(getRecentJoin().conditions).toHaveLength(1));
+    const [condition] = getRecentJoin().conditions;
+    expect(condition.lhsExpression.longDisplayName).toBe("Product ID");
+    expect(condition.rhsExpression.longDisplayName).toBe(
+      "Expensive Products - Product → ID",
+    );
+  });
+
+  it("should apply second RHS table pick when first pick finishes loading first", async () => {
+    const firstCard = setupDeferredCardEndpoints(UNLOADED_PRODUCTS_QUESTION);
+    const secondCard = setupDeferredCardEndpoints(
+      ANOTHER_UNLOADED_PRODUCTS_QUESTION,
+    );
+    const { getRecentJoin, updateQuery } = setup({
+      step: createMockNotebookStep({ query: getJoinedQuery() }),
+      rootCollectionItems: [
+        createCardCollectionItem(UNLOADED_PRODUCTS_QUESTION),
+        createCardCollectionItem(ANOTHER_UNLOADED_PRODUCTS_QUESTION),
+      ],
+    });
+
+    await changeRhsTableToCard(UNLOADED_PRODUCTS_QUESTION);
+    await changeRhsTableToCard(ANOTHER_UNLOADED_PRODUCTS_QUESTION);
+    expect(updateQuery).not.toHaveBeenCalled();
+
+    firstCard.resolveCard();
+    await waitFor(() => expect(updateQuery).toHaveBeenCalledTimes(1));
+    expect(getRecentJoin().conditions[0].rhsExpression.longDisplayName).toBe(
+      "Expensive Products - Product → ID",
+    );
+
+    secondCard.resolveCard();
+    await waitFor(() => expect(updateQuery).toHaveBeenCalledTimes(2));
+    const { conditions } = getRecentJoin();
+    expect(conditions).toHaveLength(1);
+    expect(conditions[0].lhsExpression.longDisplayName).toBe("Product ID");
+    expect(conditions[0].rhsExpression.longDisplayName).toBe(
+      "Cheap Products - Product → ID",
+    );
+  });
+
+  it("should not suggest join conditions from earlier join changed while RHS table is loading", async () => {
+    const card = setupDeferredCardEndpoints(UNLOADED_REVIEWS_QUESTION);
+    const query = getPeopleThenProductsJoinedQuery();
+    const { changeQuery, updateQuery } = setup({
+      step: createMockNotebookStep({ query, itemIndex: 1 }),
+      rootCollectionItems: [
+        createCardCollectionItem(UNLOADED_REVIEWS_QUESTION),
+      ],
+    });
+
+    await changeRhsTableToCard(UNLOADED_REVIEWS_QUESTION);
+    changeQuery(changeFirstJoinTable(query, PRODUCTS_ID));
+    card.resolveCard();
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Right table")).toHaveTextContent(
+        UNLOADED_REVIEWS_QUESTION.name,
+      ),
+    );
+    expect(updateQuery).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("lhs-column-picker")).toBeInTheDocument();
+  });
+
+  it("should not reuse alias of later join removed while RHS table is loading", async () => {
+    const productsTable = checkNotNull(
+      SAMPLE_DATABASE.tables?.find((table) => table.id === PRODUCTS_ID),
+    );
+    const productsTableResponse = defer<Table>();
+    setupTableQueryMetadataEndpoint(productsTable, {
+      response: () => productsTableResponse.promise,
+    });
+    const query = getPeopleThenProductsJoinedQuery();
+    const { changeQuery, updateQuery, getRecentJoin } = setup({
+      step: createMockNotebookStep({ query }),
+    });
+
+    const rhsTablePicker = screen.getByLabelText("Right table");
+    await userEvent.click(within(rhsTablePicker).getByText("People"));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Sample Database/ }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Browse all/ }),
+    );
+    const modal = await screen.findByTestId("entity-picker-modal");
+    await userEvent.click(await within(modal).findByText("Products"));
+    changeQuery(Lib.removeClause(query, 0, Lib.joins(query, 0)[1]));
+    expect(updateQuery).not.toHaveBeenCalled();
+    productsTableResponse.resolve({ ...productsTable, db: SAMPLE_DATABASE });
+
+    await waitFor(() => expect(updateQuery).toHaveBeenCalledTimes(1));
+    const { query: nextQuery, join } = getRecentJoin();
+    expect(
+      Lib.displayInfo(nextQuery, 0, Lib.joinedThing(nextQuery, join))
+        .displayName,
+    ).toBe("Products");
+    const joinAliases = Lib.joins(nextQuery, 0).map(
+      (stageJoin) => Lib.displayInfo(nextQuery, 0, stageJoin).name,
+    );
+    expect(joinAliases).toEqual([...new Set(joinAliases)]);
   });
 
   it("should highlight selected LHS column", async () => {
@@ -862,6 +1272,105 @@ describe("Notebook Editor > Join Step", () => {
         "Reviews → Product ID",
       );
     });
+    it.each([
+      { title: "without a breakout", hasBreakout: false },
+      { title: "with a breakout", hasBreakout: true },
+    ])(
+      "should join on a nested aggregation of the previous stage $title",
+      async ({ hasBreakout }) => {
+        const query = Lib.createTestQuery(provider, {
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              aggregations: [
+                {
+                  name: "Foo",
+                  value: {
+                    type: "operator",
+                    operator: "min",
+                    args: [{ type: "column", name: "SUBTOTAL" }],
+                  },
+                },
+                {
+                  name: "Bar",
+                  value: {
+                    type: "operator",
+                    operator: "+",
+                    args: [
+                      { type: "column", name: "Foo" },
+                      {
+                        type: "operator",
+                        operator: "avg",
+                        args: [{ type: "column", name: "TAX" }],
+                      },
+                    ],
+                  },
+                },
+              ],
+              breakouts: hasBreakout
+                ? [{ type: "column", name: "CREATED_AT", unit: "month" }]
+                : [],
+            },
+            {},
+          ],
+        });
+        const { getRecentJoin } = setup({
+          step: createMockNotebookStep({ query, stageIndex: 1 }),
+        });
+
+        await userEvent.click(
+          within(screen.getByLabelText("Right table")).getByRole("textbox"),
+        );
+        await userEvent.click(
+          await screen.findByRole("menuitem", { name: /Browse all/ }),
+        );
+        const modal = await screen.findByTestId("entity-picker-modal");
+        await waitForLoaderToBeRemoved();
+        await userEvent.click(await within(modal).findByText("Databases"));
+        await userEvent.click(await screen.findByText(/Sample Database/));
+        await userEvent.click(await within(modal).findByText("Products"));
+
+        const lhsColumnPicker = await screen.findByTestId("lhs-column-picker");
+        await userEvent.click(within(lhsColumnPicker).getByText("Foo"));
+        const rhsColumnPicker = await screen.findByTestId("rhs-column-picker");
+        await userEvent.click(within(rhsColumnPicker).getByText("Price"));
+
+        await userEvent.click(await screen.findByLabelText("Pick columns"));
+        const joinColumnsPicker = await screen.findByTestId(
+          "join-columns-picker",
+        );
+        await userEvent.click(
+          within(joinColumnsPicker).getByText("Select all"),
+        );
+        await userEvent.click(within(joinColumnsPicker).getByText("ID"));
+
+        const { query: nextQuery, conditions, fields } = getRecentJoin();
+        expect(conditions).toEqual([
+          expect.objectContaining({
+            operator: "=",
+            lhsExpression: expect.objectContaining({
+              name: "Foo",
+              isFromPreviousStage: true,
+            }),
+            rhsExpression: expect.objectContaining({
+              longDisplayName: "Products - Foo → Price",
+            }),
+          }),
+        ]);
+        if (!Array.isArray(fields)) {
+          throw new Error("Expected a list of join columns");
+        }
+        const fieldNames = fields.map(
+          (column) => Lib.displayInfo(nextQuery, 1, column).name,
+        );
+        expect(fieldNames).toEqual(["ID"]);
+        const joinedColumnNames = Lib.returnedColumns(nextQuery, 1)
+          .map((column) => Lib.displayInfo(nextQuery, 1, column))
+          .filter((info) => info.isFromJoin)
+          .map((info) => info.longDisplayName);
+        expect(joinedColumnNames).toEqual(["Products - Foo → ID"]);
+      },
+    );
   });
 
   describe("join strategies", () => {
@@ -1913,9 +2422,33 @@ describe("Notebook Editor > Join Step", () => {
         screen.queryByLabelText("Remove condition"),
       ).not.toBeInTheDocument();
     });
+
+    it("shouldn't open join data picker without joined table (metabase#76815)", () => {
+      const missingTableProvider = createMetadataProvider({
+        metadata: createMockMetadata({
+          databases: [createSampleDatabase({ tables: [createOrdersTable()] })],
+        }),
+      });
+      const query = Lib.fromJsQuery(
+        missingTableProvider,
+        Lib.toJsQuery(getJoinedQuery()),
+      );
+      setup({
+        step: createMockNotebookStep({ query }),
+        readOnly: true,
+      });
+
+      expect(screen.queryByTestId("mini-picker")).not.toBeInTheDocument();
+    });
   });
 
   describe("link to data source", () => {
+    afterEach(() => {
+      if (jest.isMockFunction(window.open)) {
+        jest.mocked(window.open).mockRestore();
+      }
+    });
+
     it("should show the tooltip on hover only for the actual data source (right table)", async () => {
       setup({ step: createMockNotebookStep({ query: getJoinedQuery() }) });
 
@@ -1992,6 +2525,87 @@ describe("Notebook Editor > Join Step", () => {
       expect(mockWindowOpen).toHaveBeenCalledTimes(1);
 
       mockWindowOpen.mockClear();
+    });
+
+    it.each([
+      {
+        itemIndex: 0,
+        title: "a joined model",
+        name: MODEL.name,
+        url: `/question/${MODEL.id}-my-cool-model`,
+      },
+      {
+        itemIndex: 1,
+        title: "a joined saved question",
+        name: PEOPLE_QUESTION.name,
+        url: `/question/${PEOPLE_QUESTION.id}-people-saved-question`,
+      },
+      {
+        itemIndex: 2,
+        title: "a joined table",
+        name: "Reviews",
+        url: `/table/${REVIEWS_ID}-reviews`,
+      },
+    ])(
+      "meta click should open $title at its URL",
+      ({ itemIndex, name, url }) => {
+        const { mockWindowOpen } = setup({
+          step: createMockNotebookStep({
+            query: getQueryWithMultipleJoins(),
+            itemIndex,
+          }),
+        });
+
+        const rhsTable = screen.getByLabelText("Right table");
+        expect(rhsTable).toHaveTextContent(name);
+        fireEvent.click(within(rhsTable).getByText(name), { metaKey: true });
+
+        expect(mockWindowOpen).toHaveBeenCalledTimes(1);
+        expect(mockWindowOpen).toHaveBeenCalledWith(url, "_blank");
+        expect(screen.queryByTestId("mini-picker")).not.toBeInTheDocument();
+        mockWindowOpen.mockClear();
+      },
+    );
+
+    it.each([
+      { label: "Change join type", expected: /^Inner join$/ },
+      { label: "Pick columns", expected: /→ Discount$/ },
+      { label: "Left column", expected: /^Vendor$/ },
+      { label: "Change operator", expected: /^>=$/ },
+      { label: "Right column", expected: /→ Discount$/ },
+    ])(
+      "meta click on $label should open its popover",
+      async ({ label, expected }) => {
+        const { mockWindowOpen } = setup({
+          step: createMockNotebookStep({ query: getQueryWithMultipleJoins() }),
+        });
+
+        expect(screen.queryByText(expected)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByLabelText(label), { metaKey: true });
+
+        expect(
+          await within(await screen.findByRole("dialog")).findByText(expected),
+        ).toBeInTheDocument();
+        expect(mockWindowOpen).not.toHaveBeenCalled();
+      },
+    );
+
+    it("meta click on Add condition should add a new join condition", async () => {
+      const { mockWindowOpen } = setup({
+        step: createMockNotebookStep({ query: getQueryWithMultipleJoins() }),
+      });
+
+      expect(
+        screen.queryByTestId("new-join-condition"),
+      ).not.toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText("Add condition"), {
+        metaKey: true,
+      });
+
+      expect(
+        await screen.findByTestId("new-join-condition"),
+      ).toBeInTheDocument();
+      expect(mockWindowOpen).not.toHaveBeenCalled();
     });
 
     it("opening in new window does not affect unrelated join step elements", () => {

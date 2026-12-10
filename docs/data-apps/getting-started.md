@@ -5,13 +5,13 @@ summary: A step-by-step guide to using an AI coding agent to build a data app wi
 
 # Getting started with data apps
 
-![Store Explorer, an example data app with totals for revenue, orders, and customers, and charts of revenue by month and by product category](./images/store-explorer-sample-data-app.png)
+![Store Explorer, an example data app with totals for revenue, orders, and customers, and charts of revenue by month and by product category](https://cdn.metabase.com/docs/1a74b95376fd1b87fdf134e8706bbc7811fc2471de0c31f05025fc23cf4ce555/store-explorer-sample-data-app.png)
 
 > **Beta:** Data apps are in beta.
 
 {% include plans-blockquote.html feature="Data apps" is_plural=true %}
 
-This page is a step-by-step guide to using an AI coding agent to build a [data app](./build.md) with Metabase.
+{% include youtube.html id='pawLc4bT3WE' %}
 
 The basic workflow:
 
@@ -19,11 +19,13 @@ The basic workflow:
 - You can preview the app on your machine.
 - When you're happy with it, your agent saves the app to a Git repository, and your Metabase gets the app from that repository. A Git repository stores your app's code, and keeps each version of it.
 
-![A flow diagram of the single Metabase workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through your production Metabase. The agent also pushes the app to a Git repository. Your production Metabase, in Read-only mode, pulls the app from the repository. You set permissions on your production Metabase, and people open the app.](./images/data-app-flow-one-metabase.png)
+![A flow diagram of the single Metabase workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through your production Metabase. The agent also pushes the app to a Git repository. Your production Metabase, in Read-only mode, pulls the app from the repository. You set permissions on your production Metabase, and people open the app.](https://cdn.metabase.com/docs/bf02e01b3e71f4b0373739c7913d9836e679ab7f1b3e951fd2b162e454326bf9/data-app-flow-one-metabase.png)
 
 This guide uses a single Metabase. To review each app before it reaches production, check out the [development to production workflow](./build.md#choose-where-to-build-apps).
 
 The app we build in this guide only shows data, so it works with any database that Metabase connects to. If your data warehouse is PostgreSQL or MySQL, you can also add a [form that changes data](#add-a-form-that-changes-data).
+
+Metabase also has a short version of this guide for admins, called **How to build a data app**. To open it, go to the **Data apps** section of Metabase's main left sidebar (not the sidebar in Data Studio). If none of your apps are live yet, click **Guide**. Otherwise, click the **book** icon next to **Data apps**.
 
 ## What you need
 
@@ -178,7 +180,7 @@ git push
 
 Then, on your production Metabase, [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git).
 
-Open the app at `/apps/<slug>` on your production Metabase, for example `https://metabase.example.com/apps/orders-overview`.
+Open the app at `/apps/<slug>` on your production Metabase, for example `https://metabase.example.com/apps/orders-overview`. You can also click the app under **Data apps** in Metabase's main left sidebar. The app opens in a new tab.
 
 ## Grant permissions to groups
 
@@ -191,7 +193,7 @@ For others to view the app, you'll need to grant them permissions.
 3. On the **Permissions** tab, add the groups that can open the app.
 4. Check the **Data access** column. If it says **Missing N tables**, [give the group access to those tables](./manage.md#check-that-groups-can-see-the-apps-data).
 
-People in those groups can now open the app at `/apps/<slug>`. The app runs with each person's [data permissions](../permissions/data.md), so people see only the data that they're allowed to see. For more, see [Choose who can open an app](./manage.md#choose-who-can-open-an-app).
+People in those groups can now open the app at `/apps/<slug>`. The app runs with each person's [data permissions](../permissions/data.md), so people see only the Metabase data that they're allowed to see. For more, see [Choose who can open an app](./manage.md#choose-who-can-open-an-app).
 
 ## Edit the app
 

@@ -110,7 +110,7 @@ docker run -d -p 3000:3000 --name metabase metabase/metabase-enterprise:latest
 You can also [download the JAR](https://downloads.metabase.com/enterprise/latest/metabase.jar), and run it like so:
 
 ```bash
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar
+java -jar metabase.jar
 ```
 
 By default, Metabase will run at `http://localhost:3000`.
@@ -240,7 +240,7 @@ In your app, you'll see an embedded `InteractiveQuestion` component.
 {% include_file "{{ dirname }}/snippets/quickstart-with-sample-app/example.tsx" snippet="example" %}
 ```
 
-![Embedded Metabase components](../images/interactive-question-sample-app.png)
+![Embedded Metabase components](https://cdn.metabase.com/docs/acc35fa44fce925599186befcdba6b31b4f7f5da29dc22cfe1e136d14357be0e/interactive-question-sample-app.png)
 
 ## Next steps
 

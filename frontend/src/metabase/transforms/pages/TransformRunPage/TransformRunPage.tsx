@@ -22,7 +22,7 @@ export const TransformRunPage = () => {
     isLoading: isLoadingTransform,
     error: transformError,
   } = useTransformWithPolling(transformId);
-  const { readOnly, permissionsReadOnly, isLoadingDatabases, databasesError } =
+  const { readOnly, isLoadingDatabases, databasesError } =
     useTransformPermissions({ transform });
   const isLoading = isLoadingTransform || isLoadingDatabases;
   const error = transformError || databasesError;
@@ -38,11 +38,7 @@ export const TransformRunPage = () => {
   return (
     <PageContainer data-testid="transforms-run-content">
       <TransformHeader transform={transform} readOnly={readOnly} />
-      <RunSection
-        transform={transform}
-        readOnly={readOnly}
-        permissionsReadOnly={permissionsReadOnly}
-      />
+      <RunSection transform={transform} readOnly={readOnly} />
     </PageContainer>
   );
 };

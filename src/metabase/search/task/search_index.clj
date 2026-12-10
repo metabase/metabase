@@ -31,26 +31,39 @@
 
 ;; We define the job bodies outside the defrecord, so that we can redefine them live from the REPL
 
+(defn- do-with-index-lock [thunk]
+  ;; Keep the cluster lock on a separate connection, so the rebuild's writes commit as they go rather than waiting in
+  ;; the lock's transaction:
+  ;; - MySQL index DDL commits implicitly, which would end that transaction and release the lock.
+  ;; - On Postgres, `search_index_metadata` rows and DDL left uncommitted there block any other index writer that
+  ;;   holds the index slot lock, while the rebuild waits for that slot lock. Neither the JVM nor Postgres sees that
+  ;;   deadlock.
+  ;; On Postgres and MySQL a rebuild then holds three app DB connections at once: the lock's, the transaction that
+  ;; streams source rows, and the one that writes batches. With a pool smaller than that, the rebuild times out waiting
+  ;; for a connection.
+  (cluster-lock/with-detached-cluster-lock {:lock cluster-lock-name}
+    (thunk)))
+
 (defn init!
   "Create a new index, if necessary"
   []
   (when (search/supports-index?)
     (tracing/with-span :search "search.task.init" {}
-      (cluster-lock/with-cluster-lock cluster-lock-name
-        (search/init-index! {:force-reset? false, :re-populate? false})))))
+      (do-with-index-lock #(search/init-index! {:force-reset? false, :re-populate? false})))))
 
 (task/defjob SearchIndexReindex
   "Populate a new Search Index"
   {:saved-class "metabase.search.task.search_index.SearchIndexReindex"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
-  (cluster-lock/with-cluster-lock cluster-lock-name
-    (search/reindex! {:async? false})))
+  (do-with-index-lock #(search/reindex! {:async? false})))
 
 (task/defjob SearchIndexInit
   "Ensure indexes exist for the active engines"
   {:saved-class "metabase.search.task.search_index.SearchIndexInit"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (init!))
 

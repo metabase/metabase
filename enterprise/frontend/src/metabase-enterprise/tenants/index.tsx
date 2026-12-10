@@ -6,18 +6,8 @@ import { NewUserModal } from "metabase/admin/people/containers/NewUserModal";
 import { UserActivationModal } from "metabase/admin/people/containers/UserActivationModal";
 import { UserPasswordResetModal } from "metabase/admin/people/containers/UserPasswordResetModal";
 import { UserSuccessModal } from "metabase/admin/people/containers/UserSuccessModal";
-import {
-  useGetCollectionQuery,
-  useListCollectionsTreeQuery,
-} from "metabase/api";
-import {
-  type CollectionTreeItem,
-  buildCollectionTree,
-  getCollectionIcon,
-} from "metabase/common/collections/utils";
 import { modalRoute } from "metabase/common/components/ModalRoute";
 import { getGroupNameLocalized } from "metabase/common/utils/groups";
-import { getIsTenantUser, getUserIsAdmin } from "metabase/current-user";
 import {
   PLUGIN_ADMIN_PERMISSIONS_TABS,
   PLUGIN_ADMIN_USER_MENU_ROUTES,
@@ -26,15 +16,16 @@ import {
 import { useSelector } from "metabase/redux";
 import { Route, redirect } from "metabase/router";
 import { getApplicationName } from "metabase/selectors/whitelabel";
-import { useSetting } from "metabase/settings";
 import { Box, Text } from "metabase/ui";
 import { useListTenantsQuery } from "metabase-enterprise/api";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
 import { EditUserStrategyModal } from "./EditUserStrategyModal";
-import { EditUserStrategySettingsButton } from "./EditUserStrategySettingsButton";
+import {
+  EditUserStrategySettingsButton,
+  UserStrategyMenuItem,
+} from "./EditUserStrategySettingsButton";
 import { CreateTenantsOnboardingStep } from "./components/CreateTenantsOnboardingStep";
-import { MainNavSharedCollections } from "./components/MainNavSharedCollections";
 import { ReactivateExternalUserButton } from "./components/ReactivateExternalUserButton";
 import { TenantCollectionItemList } from "./components/TenantCollectionItemList";
 import { TenantCollectionPermissionsPage } from "./components/TenantCollectionPermissionsPage";
@@ -169,61 +160,48 @@ export function initializePlugin() {
     PLUGIN_TENANTS.userStrategyRoute = modalRoute(
       "user-strategy",
       EditUserStrategyModal,
-      { noWrap: true },
     );
 
     PLUGIN_TENANTS.tenantsRoutes = (
       <>
         <Route index element={<TenantsListingApp />} />
         <Route path="" element={<TenantsListingApp />}>
-          {modalRoute("new", NewTenantModal, { noWrap: true })}
-          {modalRoute("user-strategy", EditUserStrategyModal, { noWrap: true })}
+          {modalRoute("new", NewTenantModal)}
+          {modalRoute("user-strategy", EditUserStrategyModal)}
         </Route>
         <Route path="groups">
           <Route index lazy={externalGroupsListing} />
           <Route path=":groupId" lazy={externalGroupDetail} />
         </Route>
         <Route path="people" lazy={externalPeopleListing}>
-          {modalRoute(
-            "new",
-            (props) => (
-              <NewUserModal {...props} external />
-            ),
-            {
-              noWrap: true,
-            },
-          )}
+          {modalRoute("new", (props) => (
+            <NewUserModal {...props} external />
+          ))}
           <Route path=":userId">
             <Route index element={redirect("..")} />
-            {modalRoute(
-              "edit",
-              (props) => (
-                <EditUserModal {...props} external />
-              ),
-              { noWrap: true },
-            )}
-            {modalRoute("deactivate", UserActivationModal, { noWrap: true })}
-            {modalRoute("reactivate", UserActivationModal, { noWrap: true })}
-            {modalRoute("success", UserSuccessModal, { noWrap: true })}
-            {modalRoute("reset", UserPasswordResetModal, { noWrap: true })}
+            {modalRoute("edit", (props) => (
+              <EditUserModal {...props} external />
+            ))}
+            {modalRoute("deactivate", UserActivationModal)}
+            {modalRoute("reactivate", UserActivationModal)}
+            {modalRoute("success", UserSuccessModal)}
+            {modalRoute("reset", UserPasswordResetModal)}
             {PLUGIN_ADMIN_USER_MENU_ROUTES.map((getRoutes, index) => (
               <Fragment key={index}>{getRoutes()}</Fragment>
             ))}
           </Route>
         </Route>
         <Route path=":tenantId" element={<TenantsListingApp />}>
-          {modalRoute("edit", EditTenantModal, { noWrap: true })}
+          {modalRoute("edit", EditTenantModal)}
           {modalRoute(
             "deactivate",
             // @ts-expect-error - params prop can't be inferred
             TenantActivationModal,
-            { noWrap: true },
           )}
           {modalRoute(
             "reactivate",
             // @ts-expect-error - params prop can't be inferred
             TenantActivationModal,
-            { noWrap: true },
           )}
         </Route>
       </>
@@ -231,6 +209,7 @@ export function initializePlugin() {
 
     PLUGIN_TENANTS.EditUserStrategySettingsButton =
       EditUserStrategySettingsButton;
+    PLUGIN_TENANTS.UserStrategyMenuItem = UserStrategyMenuItem;
 
     PLUGIN_TENANTS.FormTenantWidget = FormTenantWidget;
     PLUGIN_TENANTS.TenantDisplayName = TenantDisplayName;
@@ -240,7 +219,6 @@ export function initializePlugin() {
     PLUGIN_TENANTS.isTenantCollection = isTenantCollection;
     PLUGIN_TENANTS.ReactivateExternalUserButton = ReactivateExternalUserButton;
     PLUGIN_TENANTS.TenantGroupHintIcon = TenantGroupHintIcon;
-    PLUGIN_TENANTS.MainNavSharedCollections = MainNavSharedCollections;
     PLUGIN_TENANTS.TenantCollectionItemList = TenantCollectionItemList;
     PLUGIN_TENANTS.TenantSpecificCollectionsItemList =
       TenantSpecificCollectionsItemList;
@@ -283,83 +261,5 @@ export function initializePlugin() {
       t`Items cannot be saved directly to the tenant root collection. Please select a sub-collection.`;
     PLUGIN_TENANTS.getNamespaceDisplayName = getNamespaceDisplayName;
     PLUGIN_TENANTS.getRootCollectionItem = getRootCollectionItem;
-    PLUGIN_TENANTS.getFlattenedCollectionsForNavbar = ({
-      currentUser,
-      sharedTenantCollections,
-      regularCollections = [],
-    }) => {
-      if (currentUser?.tenant_collection_id) {
-        const sharedTenantCollectionTree = buildCollectionTree(
-          sharedTenantCollections,
-        );
-        const userTenantCollectionId = currentUser?.tenant_collection_id;
-
-        const ourDataCollection: CollectionTreeItem = {
-          id: userTenantCollectionId,
-          name: t`Our data`,
-          description: null,
-          can_write: true,
-          can_restore: false,
-          can_delete: false,
-          archived: false,
-          namespace: null,
-          location: "/",
-          icon: getCollectionIcon({ id: userTenantCollectionId }),
-          children: [],
-        };
-
-        return [
-          ...sharedTenantCollectionTree,
-          ourDataCollection,
-          ...regularCollections,
-        ];
-      }
-
-      // fallback, but should never happen
-      return regularCollections;
-    };
-    PLUGIN_TENANTS.useTenantMainNavbarData = () => {
-      const isTenantUser = useSelector(getIsTenantUser);
-      const isAdmin = useSelector(getUserIsAdmin);
-      const useTenants = useSetting("use-tenants");
-
-      const { data: sharedTenantCollections } = useListCollectionsTreeQuery(
-        { namespace: "shared-tenant-collection" },
-        { skip: !useTenants },
-      );
-
-      // Fetch shared collection root for non-tenant users to check write permissions
-      const { data: sharedCollectionRoot } = useGetCollectionQuery(
-        { id: "root", namespace: "shared-tenant-collection" },
-        { skip: !useTenants || isTenantUser },
-      );
-
-      // Check if non-admin user has access to tenant-specific namespace
-      const { data: tenantSpecificRoot } = useGetCollectionQuery(
-        { id: "root", namespace: "tenant-specific" },
-        { skip: !useTenants || isTenantUser || isAdmin },
-      );
-      const canAccessTenantSpecificCollections =
-        isAdmin || !!tenantSpecificRoot;
-
-      // Non-admins can create shared collections if they have curate permissions on the root shared collection
-      const canCreateSharedCollection =
-        sharedCollectionRoot?.can_write ?? false;
-      const hasVisibleSharedCollections =
-        (sharedTenantCollections?.length ?? 0) > 0;
-      const showExternalCollectionsSection =
-        useTenants &&
-        !isTenantUser &&
-        (hasVisibleSharedCollections ||
-          canCreateSharedCollection ||
-          canAccessTenantSpecificCollections);
-
-      return {
-        canAccessTenantSpecificCollections,
-        canCreateSharedCollection,
-        showExternalCollectionsSection,
-        sharedTenantCollections,
-      };
-    };
   }
 }

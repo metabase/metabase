@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import cx from "classnames";
 import {
   type ChangeEvent,
@@ -27,6 +28,7 @@ import {
   SelectItem,
   Stack,
   Text,
+  TextInput,
 } from "metabase/ui";
 import { uuid } from "metabase/utils/uuid";
 import type {
@@ -46,6 +48,7 @@ export const CustomGeoJSONWidget = () => {
     data: geoJson,
     error: geoJsonError,
     isFetching: geoJsonLoading,
+    reset: resetGeoJSON,
   } = result;
 
   const {
@@ -97,7 +100,8 @@ export const CustomGeoJSONWidget = () => {
     });
     setOriginalMap(undefined);
     setCurrentId(uuid());
-  }, []);
+    resetGeoJSON();
+  }, [resetGeoJSON]);
 
   const handleEditMap = useCallback(
     (mapToEdit: CustomGeoJSONMap, mapId: string) => {
@@ -165,22 +169,21 @@ export const CustomGeoJSONWidget = () => {
           opened
           onClose={handleCancel}
           size="95%"
+          density="relaxed"
+          title={originalMap ? t`Edit map` : t`Add a new map`}
           withCloseButton={false}
-          padding={0}
         >
-          <div className={CS.p4}>
-            <EditMap
-              map={map}
-              originalMap={originalMap}
-              onMapChange={handleMapChange}
-              geoJson={geoJson}
-              geoJsonLoading={geoJsonLoading}
-              geoJsonError={geoJsonError}
-              onLoadGeoJson={() => triggerLoadGeoJSON({ url: map.url })}
-              onCancel={handleCancel}
-              onSave={handleSave}
-            />
-          </div>
+          <EditMap
+            map={map}
+            originalMap={originalMap}
+            onMapChange={handleMapChange}
+            geoJson={geoJson}
+            geoJsonLoading={geoJsonLoading}
+            geoJsonError={geoJsonError}
+            onLoadGeoJson={() => triggerLoadGeoJSON({ url: map.url })}
+            onCancel={handleCancel}
+            onSave={handleSave}
+          />
         </Modal>
       ) : null}
     </div>
@@ -257,11 +260,15 @@ interface GeoJsonPropertySelectProps {
   dataTestId: string;
 }
 
-const SampleValues = ({ values }: { values: string[] }) => (
-  <Ellipsified fz="0.75rem" fw="bold">
-    {t`Sample values:`} {values.join(", ")}
-  </Ellipsified>
-);
+const SampleValues = ({ values }: { values: string[] }) => {
+  const text = values.join(", ");
+
+  return (
+    <Ellipsified key={text} fz="0.75rem" fw="bold" lh="md">
+      {t`Sample values:`} {text}
+    </Ellipsified>
+  );
+};
 
 const GeoJsonPropertySelect = ({
   value,
@@ -317,11 +324,13 @@ const GeoJsonPropertySelect = ({
           </SelectItem>
         )}
       />
-      {selectedValues && (
-        <Box w={0} miw="100%">
-          <SampleValues values={selectedValues} />
-        </Box>
-      )}
+      <Box
+        w={0}
+        miw="100%"
+        style={selectedValues ? undefined : { visibility: "hidden" }}
+      >
+        <SampleValues values={selectedValues ?? []} />
+      </Box>
     </Stack>
   );
 };
@@ -336,17 +345,17 @@ interface SettingContainerProps {
 const SettingContainer = ({
   name,
   description,
-  className = CS.py1,
+  className,
   children,
 }: SettingContainerProps) => (
   <div className={className}>
     {name && (
-      <div className={cx(CS.textMedium, CS.textBold, CS.textUppercase, CS.my1)}>
+      <div className={cx(CS.textMedium, CS.textBold, CS.textUppercase, CS.mb1)}>
         {name}
       </div>
     )}
     {description && (
-      <div className={cx(CS.textMedium, CS.my1)}>{description}</div>
+      <div className={cx(CS.textMedium, CS.mb1)}>{description}</div>
     )}
     {children}
   </div>
@@ -377,19 +386,11 @@ const EditMap = ({
 }: EditMapProps) => (
   <div data-testid="edit-map-modal">
     <div className={CS.flex}>
-      <div className={CS.flexNoShrink}>
-        <h2>{!originalMap ? t`Add a new map` : t`Edit map`}</h2>
+      <Stack className={CS.flexNoShrink} gap="xl">
         <SettingContainer description={t`What do you want to call this map?`}>
           <div className={CS.flex}>
-            <input
-              type="text"
-              className={cx(
-                AdminS.AdminInput,
-                AdminS.SettingsInput,
-                CS.bordered,
-                CS.rounded,
-                CS.h3,
-              )}
+            <TextInput
+              w={400}
               placeholder={t`e.g. United Kingdom, Brazil, Mars`}
               value={map.name}
               onChange={(e: ChangeEvent<HTMLInputElement>) =>
@@ -402,15 +403,8 @@ const EditMap = ({
           description={t`URL for the GeoJSON file you want to use`}
         >
           <div className={CS.flex}>
-            <input
-              type="text"
-              className={cx(
-                AdminS.AdminInput,
-                AdminS.SettingsInput,
-                CS.bordered,
-                CS.rounded,
-                CS.h3,
-              )}
+            <TextInput
+              w={400}
               placeholder={t`Like https://my-mb-server.com/maps/my-map.json`}
               value={map.url}
               onChange={(e: ChangeEvent<HTMLInputElement>) =>
@@ -419,7 +413,6 @@ const EditMap = ({
             />
             <Button
               ml="sm"
-              size="lg"
               disabled={!map.url}
               variant={geoJson ? "default" : "filled"}
               onClick={onLoadGeoJson}
@@ -428,7 +421,7 @@ const EditMap = ({
             </Button>
           </div>
         </SettingContainer>
-        <div className={cx({ disabled: !geoJson })}>
+        <Stack className={cx({ disabled: !geoJson })} gap="xl">
           <SettingContainer
             description={t`Which property specifies the region's identifier?`}
           >
@@ -449,8 +442,8 @@ const EditMap = ({
               dataTestId={"map-region-name-select"}
             />
           </SettingContainer>
-        </div>
-      </div>
+        </Stack>
+      </Stack>
       <div
         className={cx(
           CS.flexAuto,
@@ -459,7 +452,6 @@ const EditMap = ({
           CS.bordered,
           CS.rounded,
           CS.flex,
-          CS.my4,
           CS.overflowHidden,
         )}
       >
@@ -499,21 +491,16 @@ const EditMap = ({
         )}
       </div>
     </div>
-    <div className={cx(CS.py1, CS.flex)}>
-      <div className={CS.mlAuto}>
-        <Button onClick={onCancel}>{t`Cancel`}</Button>
-        <Button
-          ml="sm"
-          variant="filled"
-          disabled={
-            !map.name || !map.url || !map.region_name || !map.region_key
-          }
-          onClick={onSave}
-        >
-          {originalMap ? t`Save map` : t`Add map`}
-        </Button>
-      </div>
-    </div>
+    <Modal.Footer>
+      <Button onClick={onCancel}>{t`Cancel`}</Button>
+      <Button
+        variant="filled"
+        disabled={!map.name || !map.url || !map.region_name || !map.region_key}
+        onClick={onSave}
+      >
+        {originalMap ? t`Save map` : t`Add map`}
+      </Button>
+    </Modal.Footer>
   </div>
 );
 

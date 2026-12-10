@@ -1,7 +1,7 @@
 (ns metabase-enterprise.data-apps.generate.util
   "The files Metabase generates for a data app."
   (:require
-   [metabase-enterprise.serialization.core :as serialization]))
+   [metabase.serialization.core :as serialization]))
 
 (set! *warn-on-reflection* true)
 

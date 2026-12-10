@@ -3,10 +3,13 @@ import fetchMock from "fetch-mock";
 import type { DeepPartial } from "metabase/embedding-sdk/types/utils";
 import type {
   ChannelApiResponse,
-  DashboardId,
   DashboardSubscription,
+  ListSubscriptionsRequest,
+  UndoUnsubscribeResponse,
   UnsubscribeResponse,
 } from "metabase-types/api";
+
+import type { MockResponse } from "./types";
 
 export const setupNotificationChannelsEndpoints = (
   channelData: DeepPartial<Required<ChannelApiResponse["channels"]>>,
@@ -14,25 +17,24 @@ export const setupNotificationChannelsEndpoints = (
   fetchMock.get("path:/api/pulse/form_input", { channels: channelData });
 };
 
-export const setupListSubscriptionsEndpoint = (
-  subscriptions: DashboardSubscription[],
-  { dashboardId }: { dashboardId?: DashboardId } = {},
-) => {
-  fetchMock.get({
-    url: "path:/api/pulse",
-    ...(dashboardId != null && { query: { dashboard_id: dashboardId } }),
-    response: subscriptions,
-  });
-};
-
-export const setupNotificationChannelsEndpointError = () => {
-  fetchMock.get("path:/api/pulse/form_input", 500);
-};
-
 export const setupUnsubscribeFromPulseEndpoint = (
-  response: UnsubscribeResponse,
+  response: MockResponse<UnsubscribeResponse>,
+  { status = 200 }: { status?: number } = {},
 ) => {
-  fetchMock.post("path:/api/pulse/unsubscribe", response);
+  fetchMock.post("path:/api/pulse/unsubscribe", async (call) => ({
+    status,
+    body: typeof response === "function" ? await response(call) : response,
+  }));
+};
+
+export const setupUndoUnsubscribeFromPulseEndpoint = (
+  response: MockResponse<UndoUnsubscribeResponse | string>,
+  { status = 200 }: { status?: number } = {},
+) => {
+  fetchMock.post("path:/api/pulse/unsubscribe/undo", async (call) => ({
+    status,
+    body: typeof response === "function" ? await response(call) : response,
+  }));
 };
 
 export const setupSubscriptionEndpoint = (
@@ -54,3 +56,21 @@ export const setupUnsubscribeFromSubscriptionEndpoint = (
 ) => {
   fetchMock.delete(`path:/api/pulse/${subscription.id}/subscription`, response);
 };
+
+export const setupSubscriptionsEndpoint = (
+  subscriptions: DashboardSubscription[],
+  {
+    delay,
+    query,
+  }: { delay?: number; query?: Partial<ListSubscriptionsRequest> } = {},
+) => {
+  fetchMock.get("path:/api/pulse", subscriptions, {
+    delay,
+    ...(query && { query: toQueryStrings(query) }),
+  });
+};
+
+const toQueryStrings = (query: Partial<ListSubscriptionsRequest>) =>
+  Object.fromEntries(
+    Object.entries(query).map(([key, value]) => [key, String(value)]),
+  );

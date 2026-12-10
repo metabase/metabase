@@ -1,5 +1,6 @@
 ---
 title: Introduction to model actions
+summary: Build custom forms and business logic that write back to your database, and attach them to dashboard buttons or share them as public forms.
 redirect_from:
   - /docs/latest/actions/introduction
 ---
@@ -8,7 +9,7 @@ redirect_from:
 
 > Like [data actions](../../data-actions.md), model actions only work on [PostgreSQL and MySQL](../../data-actions.md#databases-that-support-data-actions).
 
-![Example action](./images/example-action.png)
+![Example action](https://cdn.metabase.com/docs/6eb4e7a529cd06df879545e7c6e8f26ced2465652de4c338911837baafb5b0c2/example-action.png)
 
 ## What are model actions?
 

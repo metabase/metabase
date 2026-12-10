@@ -1,6 +1,9 @@
 import type {
+  AcknowledgeAdvisoryResponse,
   Advisory,
   EmailChannelSpec,
+  HealthCheck,
+  HealthCheckItem,
   SlackChannelSpec,
 } from "metabase-types/api";
 
@@ -62,3 +65,38 @@ export function createAdvisory(overrides: Partial<Advisory> = {}): Advisory {
     ...overrides,
   };
 }
+
+export function createMockAcknowledgeAdvisoryResponse(
+  overrides: Partial<AcknowledgeAdvisoryResponse> = {},
+): AcknowledgeAdvisoryResponse {
+  return {
+    advisory_id: "SA-001",
+    match_status: "not_affected",
+    acknowledged_by: null,
+    acknowledged_at: "2026-01-02T00:00:00Z",
+    ...overrides,
+  };
+}
+
+export const createMockHealthCheckItem = (
+  overrides: HealthCheckItem = { status: "pass" },
+): HealthCheckItem => ({
+  message: "Test item",
+  ...overrides,
+});
+
+export const createMockHealthCheck = (
+  overrides: Partial<HealthCheck> = {},
+): HealthCheck => ({
+  id: "https-redirect",
+  severity: "medium",
+  title: "Requests are redirected to HTTPS",
+  description: "Plain HTTP exposes sessions.",
+  remediation: "Turn on the redirect in Admin settings.",
+  docs: { page: "configuring-metabase/settings" },
+  requires_restart: false,
+  status: "pass",
+  checked_at: "2026-10-29T10:00:00Z",
+  items: [createMockHealthCheckItem()],
+  ...overrides,
+});

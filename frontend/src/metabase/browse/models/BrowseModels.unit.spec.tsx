@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupPropertiesEndpoints,
   setupRecentViewsEndpoints,
@@ -9,14 +10,18 @@ import {
   setupSettingsEndpoints,
   setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import { createMockSetupState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import { settingsApi } from "metabase/settings";
+import type { SearchResult } from "metabase-types/api";
 import {
   createMockCollection,
   createMockSearchResult,
   createMockSettings,
+  createMockTokenFeatures,
   createMockUser,
   createMockUserPermissions,
 } from "metabase-types/api/mocks";
@@ -33,15 +38,29 @@ interface SetupOptions {
   modelCount: number;
   recentModelCount?: number;
   hasDataPermissions?: boolean;
+  hasNativePermissions?: boolean;
   searchError?: boolean;
+  curatedModelIds?: ReadonlySet<SearchResult["id"]>;
 }
 
 const setup = ({
   modelCount,
   recentModelCount = 5,
   hasDataPermissions = true,
+  hasNativePermissions = hasDataPermissions,
   searchError = false,
+  curatedModelIds,
 }: SetupOptions) => {
+  const hasCuratedModels = curatedModelIds != null;
+  const settings = mockSettings({
+    "token-features": createMockTokenFeatures({
+      remote_sync: hasCuratedModels,
+    }),
+    "browse-filter-only-verified-models": hasCuratedModels,
+  });
+  if (hasCuratedModels) {
+    setupEnterpriseOnlyPlugin("remote_sync");
+  }
   const mockModelResults = mockModels.map((model) =>
     createMockModelResult(model),
   );
@@ -52,7 +71,11 @@ const setup = ({
   if (searchError) {
     setupSearchErrorEndpoint();
   } else {
-    setupSearchEndpoints(models.map((model) => createMockSearchResult(model)));
+    setupSearchEndpoints(
+      models.map((model) => createMockSearchResult(model)),
+      undefined,
+      { curatedIds: curatedModelIds },
+    );
   }
   setupSettingsEndpoints([]);
   setupRecentViewsEndpoints(mockRecentModels);
@@ -66,10 +89,11 @@ const setup = ({
     </>,
     {
       storeInitialState: {
+        settings,
         currentUser: createMockUser({
           permissions: createMockUserPermissions({
             can_create_queries: hasDataPermissions,
-            can_create_native_queries: hasDataPermissions,
+            can_create_native_queries: hasNativePermissions,
           }),
         }),
         setup: createMockSetupState({
@@ -488,6 +512,19 @@ describe("BrowseModels", () => {
     });
   });
 
+  it("should not display a new model button to a user who cannot write native queries", async () => {
+    setup({
+      modelCount: 1,
+      hasDataPermissions: true,
+      hasNativePermissions: false,
+    });
+    const header = await screen.findByTestId("browse-models-header");
+    expect(within(header).getByRole("heading")).toHaveTextContent("Models");
+    expect(
+      within(header).queryByLabelText("Create a new model"),
+    ).not.toBeInTheDocument();
+  });
+
   it("displays the Our Analytics collection if it has a model", async () => {
     setup({ modelCount: 25 });
     const modelsTable = await screen.findByRole("table", {
@@ -542,6 +579,54 @@ describe("BrowseModels", () => {
     expect(
       within(recentModelsGrid).queryByText("Model 5"),
     ).not.toBeInTheDocument();
+  });
+
+  describe("curated filter", () => {
+    afterEach(reinitialize);
+
+    it("shows only curated recently viewed models, and every recently viewed model after turning filter off", async () => {
+      setupUpdateSettingEndpoint();
+      setup({
+        modelCount: 25,
+        curatedModelIds: new Set(mockModels.slice(2, 25).map(({ id }) => id)),
+      });
+
+      const curatedSwitch = await screen.findByRole("switch", {
+        name: "Show all models",
+      });
+      expect(curatedSwitch).toHaveAttribute("aria-selected", "true");
+      const recentModelsGrid = await screen.findByRole("grid", {
+        name: /Recents/,
+      });
+      expect(
+        await within(recentModelsGrid).findByText("Model 2"),
+      ).toBeInTheDocument();
+      expect(
+        within(recentModelsGrid).queryByText("Model 1"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(curatedSwitch);
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory
+            .calls("path:/api/setting/browse-filter-only-verified-models", {
+              method: "PUT",
+            })
+            .map((call): unknown => JSON.parse(String(call.options.body))),
+        ).toEqual([{ value: false }]),
+      );
+      expect(
+        await within(
+          await screen.findByRole("grid", { name: /Recents/ }),
+        ).findByText("Model 1"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("switch", {
+          name: "Only show verified or curated models",
+        }),
+      ).toHaveAttribute("aria-selected", "false");
+    });
   });
 
   it("displays no recently viewed models when there are fewer than 9 models - but instance analytics models do not count", async () => {

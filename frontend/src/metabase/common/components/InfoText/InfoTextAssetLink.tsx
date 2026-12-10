@@ -2,18 +2,11 @@ import { t } from "ttag";
 
 import { skipToken, useGetDatabaseQuery, useGetTableQuery } from "metabase/api";
 import { SearchResultLink } from "metabase/common/components/SearchResultLink";
+import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Box, Icon, Text } from "metabase/ui";
-import {
-  browseDatabase,
-  browseSchema,
-  tableRowsQuery,
-  table as tableUrl,
-} from "metabase/urls";
-import {
-  type Database,
-  type SearchResult,
-  isConcreteTableId,
-} from "metabase-types/api";
+import { browseDatabase, browseSchema, table as tableUrl } from "metabase/urls";
+import type { Database, SearchResult } from "metabase-types/api";
 
 import type { InfoTextData } from "./get-info-text";
 import { getInfoText } from "./get-info-text";
@@ -59,9 +52,7 @@ export const InfoTextTableLink = ({
     return <LoadingText />;
   }
 
-  const link = isConcreteTableId(result.table_id)
-    ? tableUrl({ id: result.table_id, name: table?.display_name })
-    : tableRowsQuery(result.database_id, result.table_id);
+  const link = tableUrl({ id: result.table_id, name: table?.display_name });
   const label = table?.display_name ?? null;
 
   return (
@@ -138,6 +129,8 @@ export const InfoTextAssetLink = ({
   result,
   showLinks = true,
 }: InfoTextAssetLinkProps) => {
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+
   if (result.model === "table" && result.collection?.name == null) {
     return <InfoTextTablePath showLinks={showLinks} result={result} />;
   }
@@ -146,7 +139,9 @@ export const InfoTextAssetLink = ({
     return <InfoTextTableLink showLinks={showLinks} result={result} />;
   }
 
-  const { label, link, icon }: InfoTextData = getInfoText(result);
+  const { label, link, icon }: InfoTextData = getInfoText(result, {
+    isRemoteSyncEnabled,
+  });
 
   return label ? (
     <SearchResultLink href={showLinks ? link : undefined} leftIcon={icon}>

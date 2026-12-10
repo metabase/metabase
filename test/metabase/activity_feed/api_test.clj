@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.activity-feed.api :as activity-feed.api]
    [metabase.content-verification.models.moderation-review :as moderation-review]
    [metabase.events.core :as events]
    [metabase.permissions.core :as perms]
@@ -99,9 +100,9 @@
                  :model/Dashboard dash {:name        "rand-name2"
                                         :description "rand-name2"
                                         :creator_id  (mt/user->id :crowberto)}
-                 :model/Table     table1 {:name "rand-name"}
+                 :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                  :model/Table     hidden-table {:name            "hidden table"
-                                                :visibility_type "hidden"}
+                                                :data_layer :hidden}
                  :model/Card      dataset {:name                   "rand-name"
                                            :type                   :model
                                            :creator_id             (mt/user->id :crowberto)
@@ -166,9 +167,9 @@
                      :model/Dashboard dash {:name        "rand-name2"
                                             :description "rand-name2"
                                             :creator_id  (mt/user->id :crowberto)}
-                     :model/Table     table1 {:name "rand-name"}
+                     :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                      :model/Table     hidden-table {:name            "hidden table"
-                                                    :visibility_type "hidden"}
+                                                    :data_layer :hidden}
                      :model/Card      dataset {:name                   "rand-name"
                                                :type                   :model
                                                :creator_id             (mt/user->id :crowberto)
@@ -240,9 +241,9 @@
                      :model/Dashboard dash {:name        "rand-name2"
                                             :description "rand-name2"
                                             :creator_id  (mt/user->id :crowberto)}
-                     :model/Table     table1 {:name "rand-name"}
+                     :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                      :model/Table     hidden-table {:name            "hidden table"
-                                                    :visibility_type "hidden"}
+                                                    :data_layer :hidden}
                      :model/Card      dataset {:name                   "rand-name"
                                                :type                   :model
                                                :creator_id             (mt/user->id :crowberto)
@@ -325,9 +326,9 @@
                                                  :creator_id  (mt/user->id :crowberto)
                                                  :view_count  5
                                                  :archived true}
-                 :model/Table     table1 {:name "rand-name"}
+                 :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                  :model/Table     hidden-table {:name            "hidden table"
-                                                :visibility_type "hidden"}
+                                                :data_layer :hidden}
                  :model/Table     inactive-table {:name            "inactive table"
                                                   :active false}
                  :model/Card      dataset {:name                   "rand-name"
@@ -429,15 +430,26 @@
                        :recents
                        (filter #(= (:id %) (:id metric-card)))))))))))
 
-(deftest card-query-collection-context-excluded-from-recents-test
+(deftest card-query-dashboard-context-excluded-from-recents-test
   (testing "A card-query event with a non-question context is not recorded as a recent view (#45003)"
     (mt/with-test-user :crowberto
       (mt/with-model-cleanup [:model/RecentViews]
         (mt/with-temp [:model/Card {card-id :id} {:creator_id (mt/user->id :crowberto)}]
-          (doseq [ctx [:collection :dashboard :dashboard-subscription]]
+          (doseq [ctx [:dashboard :dashboard-subscription]]
             (events/publish-event! :event/card-query {:user-id (mt/user->id :crowberto) :card-id card-id :context ctx}))
           (is (empty? (filter (comp #{card-id} :id)
                               (:recents (mt/user-http-request :crowberto :get 200 "activity/recents?context=views"))))))))))
+
+(deftest popular-items-score-remote-synced-collections-as-official-test
+  (let [score (fn [model-object]
+                (:score (first (#'activity-feed.api/score-items [{:cnt 1 :model_object model-object}]))))]
+    (testing "a remote-synced item scores as an official one, and an item with both flags scores the same"
+      (is (= [6.0 7.0 7.0 7.0 7.0]
+             (mapv score [{}
+                          {:collection_is_remote_synced true}
+                          {:collection_is_remote_synced 1}
+                          {:authority_level "official"}
+                          {:authority_level "official" :collection_is_remote_synced true}]))))))
 
 (deftest recent-views-verified-status-test
   (testing "moderated_status reflects a verified moderation review (metabase#18021)"
@@ -445,10 +457,10 @@
       (clear-recent-views-for-user :crowberto)
       (mt/with-model-cleanup [:model/RecentViews :model/ModerationReview]
         (mt/with-temp [:model/Card card {:name "verified card"}]
-          (moderation-review/create-review! {:moderated_item_id   (:id card)
-                                             :moderated_item_type "card"
-                                             :moderator_id        (mt/user->id :crowberto)
-                                             :status              "verified"})
+          (moderation-review/create-moderation-reviews! [{:moderated_item_id   (:id card)
+                                                          :moderated_item_type "card"
+                                                          :moderator_id        (mt/user->id :crowberto)
+                                                          :status              "verified"}])
           (events/publish-event! :event/card-query {:user-id (mt/user->id :crowberto) :card-id (:id card)})
           (is (=? {:model "card" :moderated_status "verified"}
                   (->> (mt/user-http-request :crowberto :get 200 "activity/recents?context=views")

@@ -1,9 +1,11 @@
 import { isResourceNotFoundError } from "metabase/utils/errors";
 import type {
+  BaseEntityId,
   CancelJobRunRequest,
   CreateTransformRequest,
   DagTransform,
   Dataset,
+  DeleteTransformsFolderRequest,
   GetInspectorLensRequest,
   InspectorDiscoveryResponse,
   InspectorLens,
@@ -37,6 +39,7 @@ import {
   provideTransformTags,
   tag,
 } from "./tags";
+import { handleLoadedByEntityId } from "./utils/lifecycle";
 
 export const transformApi = Api.injectEndpoints({
   endpoints: (builder) => ({
@@ -60,13 +63,25 @@ export const transformApi = Api.injectEndpoints({
       providesTags: (response) =>
         response ? provideTransformRunListTags(response.data) : [],
     }),
-    getTransform: builder.query<Transform, TransformId>({
+    getTransform: builder.query<Transform, TransformId | BaseEntityId>({
       query: (id) => ({
         method: "GET",
         url: `/api/transform/${id}`,
       }),
       providesTags: (transform) =>
         transform ? provideTransformTags(transform) : [],
+      onQueryStarted: (id, { dispatch, queryFulfilled }) =>
+        handleLoadedByEntityId(id, queryFulfilled, (transform) =>
+          dispatch(
+            transformApi.util.upsertQueryEntries([
+              {
+                endpointName: "getTransform",
+                arg: transform.id,
+                value: transform,
+              },
+            ]),
+          ),
+        ),
     }),
     runTransform: builder.mutation<RunTransformResponse, TransformId>({
       query: (id) => ({
@@ -302,6 +317,26 @@ export const transformApi = Api.injectEndpoints({
       invalidatesTags: (_, error) =>
         invalidateTags(error, [listTag("transform"), listTag("table")]),
     }),
+    deleteTransformsFolder: builder.mutation<
+      void,
+      DeleteTransformsFolderRequest
+    >({
+      query: ({ id, ...params }) => ({
+        method: "DELETE",
+        url: `/api/transform/collection/${id}`,
+        params,
+      }),
+      invalidatesTags: (_, error, { id }) =>
+        invalidateTags(error, [
+          listTag("transform"),
+          listTag("collection"),
+          idTag("collection", id),
+          listTag("transform-run"),
+          listTag("transform-dag-run"),
+          listTag("table"),
+          listTag("content-diagnostics-finding"),
+        ]),
+    }),
     resetCheckpoint: builder.mutation<void, TransformId>({
       query: (id) => ({
         method: "POST",
@@ -358,6 +393,7 @@ export const {
   useUpdateTransformMutation,
   useDeleteTransformMutation,
   useDeleteTransformTargetMutation,
+  useDeleteTransformsFolderMutation,
   useResetCheckpointMutation,
   useRunInspectorQueryQuery,
 } = transformApi;

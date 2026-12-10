@@ -11,6 +11,7 @@ import { createMockState } from "__support__/state";
 import { act, renderWithProviders, screen } from "__support__/ui";
 import type { EnterpriseSettings } from "metabase-types/api";
 import {
+  createMockCollection,
   createMockDatabase,
   createMockSegment,
   createMockTable,
@@ -22,7 +23,7 @@ import { SegmentItem } from "./SegmentItem";
 type SetupOpts = {
   isTablePublished?: boolean;
   isTablePending?: boolean;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 const setup = ({
@@ -31,7 +32,9 @@ const setup = ({
   remoteSyncType,
 }: SetupOpts) => {
   const database = createMockDatabase();
-  const table = createMockTable({ is_published: isTablePublished });
+  const table = createMockTable({
+    collection: isTablePublished ? createMockCollection() : null,
+  });
   const segment = createMockSegment({ name: "Discounted", table_id: table.id });
 
   setupSchemaEndpoints(database);
@@ -52,8 +55,8 @@ const setup = ({
   const state = createMockState({
     settings: mockSettings({
       "token-features": createMockTokenFeatures({ remote_sync: true }),
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": !!remoteSyncType,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": !!remoteSyncType,
     }),
   });
 

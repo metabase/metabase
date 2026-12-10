@@ -5,23 +5,25 @@
    [clojure.test :refer :all]
    [honey.sql :as sql]
    [metabase-enterprise.search.semantic.core :as semantic.core]
+   [metabase-enterprise.search.semantic.db :as semantic-search.db]
    [metabase-enterprise.search.semantic.embedding :as semantic.embedding]
    [metabase-enterprise.search.semantic.env :as semantic.env]
    ;; loaded for its :event/semantic-search-hnsw-enabled handler, which the setter test exercises
    [metabase-enterprise.search.semantic.events]
    [metabase-enterprise.search.semantic.index :as semantic.index]
    [metabase-enterprise.search.semantic.settings :as semantic.settings]
-   [metabase-enterprise.search.semantic.spec-trace-test-util :as spec-trace]
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
    [metabase-enterprise.search.semantic.util :as semantic.util]
    [metabase.analytics-interface.core :as analytics]
-   [metabase.api.common :as api]
    [metabase.collections.models.collection :as collection]
+   [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
-   [metabase.search.core :as search]
+   [metabase.queries.core :as queries]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [next.jdbc :as jdbc])
+   [next.jdbc :as jdbc]
+   [next.jdbc.result-set :as jdbc.rs]
+   [toucan2.core :as t2])
   (:import
    (org.postgresql.util PGobject)))
 
@@ -67,6 +69,130 @@
   (testing "no explicit strategy falls back to the configured default setting"
     (is (= (vector-search-sql (semantic.settings/semantic-search-vector-strategy))
            (vector-search-sql nil)))))
+
+(deftest semantic-search-query-vector-selection-test
+  (doseq [strategy [:brute-force :hnsw :hnsw-iterative-strict]]
+    (testing strategy
+      (let [sql (fn [selection]
+                  (first (sql/format (#'semantic.index/semantic-search-query
+                                      {:table-name "idx_tbl"}
+                                      [0.1 0.2 0.3]
+                                      (cond-> {:search-string "pasta" :archived? false :vector-search-strategy strategy}
+                                        selection (assoc :vector-selection selection)))
+                                     :quoted true)))]
+        (testing "the default and :cutoff drop hits past the cutoff in SQL"
+          (is (str/includes? (sql nil) "\"distance\" <= ?"))
+          (is (= (sql nil) (sql :cutoff))))
+        (testing "the rules that keep hits past the cutoff leave the choice for after the permission checks"
+          (is (not (str/includes? (sql :floor) "\"distance\" <=")))
+          (is (str/includes? (sql :floor) "\"archived\" = FALSE")))))))
+
+(deftest ^:parallel select-vector-hits-test
+  (let [doc     (fn [id distance keyword-match?]
+                  {:id id ::semantic.index/distance distance ::semantic.index/keyword-match? keyword-match?})
+        ;; ids 1 and 2 are within the cutoff, 3 and 6 past it, 4 is past it but the keyword arm matched it too,
+        ;; and 5 only the keyword arm found
+        docs    [(doc 1 0.2 false) (doc 2 0.65 false) (doc 3 0.75 false)
+                 (doc 4 0.9 true) (doc 5 nil true) (doc 6 0.95 false)]
+        select  (fn [ctx] (mapv (juxt :id :weak_match) (#'semantic.index/select-vector-hits ctx docs)))]
+    (testing ":cutoff keeps every hit, and marks the ones past the cutoff weak"
+      (is (= [[1 nil] [2 nil] [3 true] [4 nil] [5 nil] [6 true]]
+             (select {:vector-selection :cutoff}))))
+    (testing ":floor keeps every hit within the cutoff, and tops them up to k with the nearest past it"
+      (is (= [[1 nil] [2 nil] [4 nil] [5 nil]]
+             (select {:vector-selection :floor :vector-k 1})))
+      (is (= [[1 nil] [2 nil] [3 true] [4 nil] [5 nil]]
+             (select {:vector-selection :floor :vector-k 3}))))
+    (testing "a rule keeps every hit the keyword arm matched, however far, and marks none of them weak"
+      (let [matched [(doc 7 1.5 true) (doc 8 1.9 true)]]
+        (is (= [[7 nil] [8 nil]]
+               (mapv (juxt :id :weak_match)
+                     (#'semantic.index/select-vector-hits {:vector-selection :floor :vector-k 1} matched))))))
+    (testing "a keyword hit counts toward k when its vector distance puts it among the nearest k"
+      (doseq [[distance expected] [[0.5 [[1 nil] [2 true]]]
+                                   [0.75 [[1 nil] [2 true]]]
+                                   [0.99 [[1 nil] [2 true] [3 true]]]]]
+        (let [hits [(doc 1 distance true) (doc 2 0.8 false) (doc 3 0.9 false)]]
+          (is (= expected (mapv (juxt :id :weak_match)
+                                (#'semantic.index/select-vector-hits {:vector-selection :floor, :vector-k 2} hits)))))))
+    (testing "a rule or count given as nil takes its default"
+      (is (= (select {:vector-selection :cutoff}) (select {:vector-selection nil})))
+      (is (= (select {:vector-selection :floor :vector-k 10}) (select {:vector-selection :floor :vector-k nil}))))
+    (testing "the private keys are removed"
+      (is (every? #(not-any? #{::semantic.index/distance ::semantic.index/keyword-match?} (keys %))
+                  (#'semantic.index/select-vector-hits {:vector-selection :floor :vector-k 2} docs))))))
+
+(deftest ^:parallel hybrid-search-query-has-no-unordered-limit-test
+  (testing "the join of the two arms is not limited, since it has no score to order by"
+    (is (not (contains? (#'semantic.index/hybrid-search-query {:table-name "idx_tbl"} [0.1 0.2 0.3]
+                                                              {:search-string "pasta" :archived? false})
+                        :limit)))))
+
+(deftest ^:parallel rank-windows-break-ties-test
+  (testing "every arm's rank window ends in the unique (model, model_id), so tied scores rank the same on every run"
+    (doseq [strategy [:hnsw :brute-force :hnsw-iterative-relaxed :hnsw-iterative-strict]]
+      (testing strategy
+        (let [[sql] (semantic.index/sql-format-quoted
+                     (#'semantic.index/hybrid-search-query {:table-name "idx_tbl"} [0.1 0.2 0.3]
+                                                           {:search-string "pasta" :archived? false
+                                                            :vector-search-strategy strategy}))
+              windows (re-seq #"row_number\(\) OVER \(ORDER BY (?:[^()]|\([^()]*\))*\)" sql)]
+          (is (= 2 (count windows)) "one keyword window and one vector window")
+          (is (every? #(str/ends-with? % ", model, model_id)") windows)))))))
+
+(deftest scores-break-ties-test
+  (testing "equal total scores are ordered by the index's unique (model, model_id) before the limit"
+    (let [index   {:table-name "idx_tbl"}
+          ctx     {:search-string "pasta" :archived? false}
+          ;; Every scorer set has a `:model` scorer, an output column named model beside the index's own.
+          scorers {:model [:inline 1]}
+          [sql]   (semantic.index/sql-format-quoted
+                   (#'semantic.index/scored-search-query index [0.1 0.2 0.3] ctx scorers))]
+      (is (re-find #"ORDER BY \"total_score\" DESC, \"search_index\".\"model\" ASC, \"search_index\".\"model_id\" ASC LIMIT"
+                   sql)))))
+
+(deftest floor-preserves-keyword-hits-at-results-limit-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-temporary-setting-values [semantic-search-results-limit 1000]
+      (with-open [index (semantic.tu/open-temp-index! :hnsw? false)]
+        (let [keyword-id 99999
+              close-id   99998
+              template   (first (semantic.tu/mock-documents))
+              doc        (fn [id title]
+                           (assoc template
+                                  :id id
+                                  :name title
+                                  :searchable_text title
+                                  :embeddable_text title
+                                  :legacy_input {:id id, :model "card"}))
+              embedding  [1.0 0.0 0.0 0.0]
+              ctx        {:search-string          "quixotic"
+                          :archived?              false
+                          :vector-search-strategy :brute-force}
+              scored     (fn [rule]
+                           (let [query (#'semantic.index/scored-search-query
+                                        @index embedding (assoc ctx :vector-selection rule) {})]
+                             (jdbc/execute! (semantic.env/get-pgvector-datasource!)
+                                            (semantic.index/sql-format-quoted query)
+                                            {:builder-fn jdbc.rs/as-unqualified-lower-maps})))]
+          ;; Equal scores put the keyword-only hit after the full vector pool at the combined cap.
+          ;; A close vector hit must also rank ahead of weak hits with the same score.
+          (semantic.tu/with-mock-embeddings {"Unrelated"     [0.0 1.0 0.0 0.0]
+                                             "Quixotic"      [-1.0 0.0 0.0 0.0]
+                                             "Close meaning" embedding}
+            (semantic.tu/upsert-index!
+             (into [(doc keyword-id "Quixotic") (doc close-id "Close meaning")]
+                   (map #(doc % "Unrelated"))
+                   (range 1 1212))))
+          (let [strong-ids  #{(str keyword-id) (str close-id)}
+                floor       (scored :floor)
+                keyword-hit (u/seek #(= (str keyword-id) (:model_id %)) floor)]
+            (is (= strong-ids (set (map :model_id (scored :cutoff)))))
+            (is (= 1000 (count floor)))
+            (is (= strong-ids (set (map :model_id (take 2 floor)))))
+            (is (= {:keyword_rank 1, :semantic_rank nil}
+                   (select-keys keyword-hit [:keyword_rank :semantic_rank]))
+                "the keyword result is outside the vector pool")))))))
 
 (defn- flattened-vector-candidates-cte
   "Build the brute-force/hnsw hybrid query, flatten it the way `scored-search-query` does, and return the
@@ -240,7 +366,7 @@
   {(semantic.index/hnsw-index-name index)         #"CREATE INDEX .* USING hnsw \(embedding vector_cosine_ops\)"
    (semantic.index/fts-index-name index)          #"CREATE INDEX .* USING gin \(text_search_vector\)"
    (semantic.index/fts-native-index-name index)   #"CREATE INDEX .* USING gin \(text_search_with_native_query_vector\)"
-   (#'semantic.index/content-index-name index)    #"CREATE INDEX .* USING btree \(content\)"})
+   (semantic.index/content-index-name index)      #"CREATE INDEX .* USING hash \(content\)"})
 
 (deftest create-index-table!-test
   (mt/with-premium-features #{:semantic-search}
@@ -350,6 +476,25 @@
         (is (= {"card" 1, "dashboard" 1}
                (semantic.tu/upsert-index! (semantic.tu/mock-documents))))
         (semantic.tu/check-index-has-mock-docs)))))
+
+(deftest upsert-index!-long-content-test
+  (mt/with-premium-features #{:semantic-search}
+    (with-open [_ (semantic.tu/open-temp-index!)]
+      (testing "a document whose text is too long for a B-tree index entry is still indexed"
+        (let [doc      (assoc (first (semantic.tu/mock-documents))
+                              :embeddable_text (semantic.tu/incompressible-text 8000))
+              embedded (atom [])
+              embed    (mt/original-fn #'semantic.embedding/process-embeddings-streaming)]
+          ;; :serial? keeps the upsert on this thread, where the dynamic redef applies
+          (mt/with-dynamic-fn-redefs [semantic.embedding/process-embeddings-streaming
+                                      (fn [model texts & args]
+                                        (swap! embedded into texts)
+                                        (apply embed model texts args))]
+            (is (= {"card" 1} (semantic.tu/upsert-index! [doc] :serial? true)))
+            (is (= 1 (count @embedded)))
+            (testing "and indexing the same text again reuses the stored embedding"
+              (is (= {"card" 1} (semantic.tu/upsert-index! [doc] :serial? true)))
+              (is (= 1 (count @embedded))))))))))
 
 (deftest upsert-index!-tsvectors-test
   (mt/with-premium-features #{:semantic-search}
@@ -748,148 +893,134 @@
                  (#'semantic.index/batch-resolve-personal-owner-ids
                   [user1-personal-coll-id user2-sub-coll-id shared-coll-id nil]))))))))
 
-(deftest filter-read-permitted-fast-path-test
+(deftest filter-read-permitted-test
   (mt/with-premium-features #{:semantic-search}
-    (testing "filter-read-permitted routes collection-id-only models through the fast path"
+    (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection {readable-coll-id :id} {}
                      :model/Collection {unreadable-coll-id :id} {}]
-        (testing "indexed-entity docs are filtered by denormalized :collection_id"
+        (perms/grant-collection-read-permissions! (perms/all-users-group) readable-coll-id)
+        (testing "indexed-entity docs are filtered by Collection id of their index rows"
           (let [docs [{:id "1:123" :model "indexed-entity" :collection_id readable-coll-id}
                       {:id "2:456" :model "indexed-entity" :collection_id unreadable-coll-id}
                       {:id "3:789" :model "indexed-entity" :collection_id nil}]]
-            (testing "keeps all entities when user has root permissions"
-              (binding [api/*current-user-permissions-set* (atom #{"/"})]
+            (testing "superuser keeps all entities"
+              (mt/with-test-user :crowberto
                 (is (= 3 (count (#'semantic.index/filter-read-permitted docs))))))
-            (testing "drops all entities when user has no permissions"
-              (binding [api/*current-user-permissions-set* (atom #{})]
-                (is (= 0 (count (#'semantic.index/filter-read-permitted docs))))))
-            (testing "keeps only entities in readable collections"
-              (binding [api/*current-user-permissions-set* (atom #{(format "/collection/%d/read/" readable-coll-id)})]
-                (let [result (#'semantic.index/filter-read-permitted docs)]
-                  (is (= 1 (count result)))
-                  (is (= "1:123" (:id (first result)))))))))
-        (testing "dashboard docs use the same fast path"
-          ;; Fast-path docs are adjudicated from the index row's denormalized `:collection_id` alone, so
-          ;; these fabricated ids never have to correspond to real rows. That is the whole point of the
-          ;; path — and the reason card/metric/dataset, which now take the slow path, need real rows below.
-          (let [docs [{:id 1 :model "dashboard" :collection_id readable-coll-id}
-                      {:id 2 :model "dashboard" :collection_id unreadable-coll-id}
-                      {:id 3 :model "dashboard" :collection_id nil}]]
-            (binding [api/*current-user-permissions-set* (atom #{(format "/collection/%d/read/" readable-coll-id)})]
-              (let [result (#'semantic.index/filter-read-permitted docs)]
-                (is (= [1] (map :id result))
-                    "only the doc whose denormalized collection_id is readable survives")))))
-        (testing "card/metric/dataset docs take the slow path"
-          ;; `:model/Card` left the collection-id-only registry once a Card could be scoped to a Document
-          ;; and gated by it rather than by its collection. The slow path loads the real row and runs
-          ;; `mi/can-read?` on it, so the verdict must still track the *collection* for an ordinary Card —
-          ;; and it must ignore a `:collection_id` on the index row that disagrees with the database.
+            (testing "user keeps only entities in readable Collections"
+              (mt/with-test-user :rasta
+                (is (= ["1:123"] (map :id (#'semantic.index/filter-read-permitted docs))))))))
+        (testing "dashboard docs without rows are filtered by Collection id of their index rows"
+          (mt/with-test-user :rasta
+            (is (= [1]
+                   (map :id (#'semantic.index/filter-read-permitted
+                             [{:id 1 :model "dashboard" :collection_id readable-coll-id}
+                              {:id 2 :model "dashboard" :collection_id unreadable-coll-id}
+                              {:id 3 :model "dashboard" :collection_id nil}]))))))
+        (testing "card, metric and dataset docs are filtered by their rows"
           (doseq [[model card-type] [["card" :question] ["metric" :metric] ["dataset" :model]]]
             (testing (str "model=" model)
               (mt/with-temp [:model/Card {readable-id :id}   {:type card-type :collection_id readable-coll-id}
                              :model/Card {unreadable-id :id} {:type card-type :collection_id unreadable-coll-id}]
-                (binding [api/*current-user-permissions-set* (atom #{(format "/collection/%d/read/" readable-coll-id)})]
-                  (let [result (#'semantic.index/filter-read-permitted
-                                [{:id readable-id   :model model :collection_id readable-coll-id}
-                                 {:id unreadable-id :model model :collection_id unreadable-coll-id}
-                                 ;; a stale index row claiming a readable collection must not win:
-                                 ;; the slow path reads the live row, not the denormalized copy
-                                 {:id unreadable-id :model model :collection_id readable-coll-id}])]
-                    (is (= [readable-id] (map :id result)))))))))
-        (testing "memoizes permission check per collection_id across docs"
-          (let [calls       (atom 0)
-                real-helper (mt/original-fn #'perms/can-read-via-parent-collection?)]
-            (mt/with-dynamic-fn-redefs [perms/can-read-via-parent-collection? (fn [& args]
-                                                                                (swap! calls inc)
-                                                                                (apply real-helper args))]
-              (binding [api/*current-user-permissions-set* (atom #{"/"})]
-                (#'semantic.index/filter-read-permitted
-                 (repeat 50 {:id "1:1" :model "indexed-entity" :collection_id readable-coll-id}))
-                (is (= 1 @calls) "expected one can-read-via-parent-collection? call for the single distinct collection_id")))))
+                (mt/with-test-user :rasta
+                  (is (= [readable-id]
+                         (map :id (#'semantic.index/filter-read-permitted
+                                   [{:id readable-id   :model model :collection_id readable-coll-id}
+                                    {:id unreadable-id :model model :collection_id unreadable-coll-id}
+                                    {:id unreadable-id :model model :collection_id readable-coll-id}])))
+                      "index row claiming readable Collection does not win over stored row"))))))
         (testing "handles empty input"
           (is (= [] (#'semantic.index/filter-read-permitted []))))))))
 
-(deftest collection-id-only-search-models-derived-correctly-test
-  (testing "derived set includes every collection-id-only search-model plus indexed-entity"
-    ;; Update the expected set when `define-collection-based-visibility!` is added to or removed from a model.
-    ;;
-    ;; "card"/"dataset"/"metric" are deliberately absent: a Card scoped to a Document is gated by that
-    ;; Document rather than by its collection (see `metabase.queries.models.card/parent-document-permits?`),
-    ;; so `:model/Card` no longer meets the macro's collection-id-only contract and dropped its
-    ;; registration. Cards take `filter-read-permitted`'s slow path — one batched `t2/select` per result
-    ;; page — which is the price of adjudicating them correctly.
-    (is (= #{"dashboard" "indexed-entity"}
-           @@#'semantic.index/collection-id-only-search-models))))
+(deftest ^:synchronized analytics-cards-filter-test
+  (testing "Cards in the audit app's collections are dropped in SQL, so they cannot take the slots under the results limit"
+    (mt/with-premium-features #{:semantic-search :audit-app}
+      (with-open [_ (semantic.tu/open-temp-index!)]
+        ;; The audit card matches "puppy" exactly, so it ranks above the other card and takes the only slot unless
+        ;; the query drops it. The filter-first strategy shows that; the default HNSW one post-filters its candidates
+        ;; for every structural filter alike.
+        (semantic.tu/with-mock-embeddings {"Puppy Guide"        (get semantic.tu/mock-embeddings "puppy")
+                                           "Dog Training Guide" [0.12 -0.34 0.56 -0.78]}
+          (let [card  (first (semantic.tu/mock-documents))
+                found (fn [context]
+                        (->> (semantic.index/query-index (semantic.env/get-pgvector-datasource!)
+                                                         semantic.tu/mock-index
+                                                         {:search-string          "puppy"
+                                                          :context                context
+                                                          :vector-search-strategy :brute-force})
+                             :results
+                             (map :id)))]
+            (semantic.tu/upsert-index!
+             [(assoc card
+                     :id                   1
+                     :name                 "Puppy Guide"
+                     :searchable_text      "Puppy Guide"
+                     :embeddable_text      "Puppy Guide"
+                     :legacy_input         (assoc (:legacy_input card) :id 1)
+                     :root_collection_type collection/instance-analytics-collection-type)
+              (assoc card :id 2 :legacy_input (assoc (:legacy_input card) :id 2))])
+            ;; Every row is readable, so only the index query decides what comes back.
+            (mt/with-dynamic-fn-redefs [semantic.index/filter-read-permitted identity]
+              (mt/with-temporary-setting-values [semantic-search-results-limit 1]
+                (testing "Broad search returns the audit card first"
+                  (is (= [1] (found :command-palette))))
+                (testing "Other contexts, and searches without one, return the other card"
+                  (doseq [context [:data-picker :embedding-setup nil]]
+                    (testing context
+                      (is (= [2] (found context))))))
+                (mt/with-premium-features #{:semantic-search}
+                  (testing "Without the audit app, broad search drops it too"
+                    (is (= [2] (found :command-palette)))))
+                (testing "Diagnose names the filter that drops it"
+                  (is (=? {:type :filtered, :details {:excluded-by :analytics-cards}}
+                          (semantic.index/diagnose-row (semantic.env/get-pgvector-datasource!) semantic.tu/mock-index
+                                                       {:context :data-picker} "card" 1))))))))))))
 
-(deftest collection-based-visibility-search-model-claims-verified-test
-  (testing "every search-model registered with :denormalized-from traces to that model from :collection-id"
-    ;; Guards the `:denormalized-from` claim at `define-collection-based-visibility!` call sites against
-    ;; drift. We walk the join equality graph from `:collection-id` and require the claim to be a
-    ;; structural source — not merely any model mentioned in `:joins`. Without this, a stale claim can
-    ;; still pass if the model stays joined for an unrelated field.
-    (let [specs (search/specifications)]
-      (doseq [[search-model denormalized-from] (perms/collection-based-visibility-search-models)]
-        (testing (str search-model " traces :collection-id to " denormalized-from)
-          (let [spec    (get specs search-model)
-                reached (spec-trace/trace-collection-id-source-models spec)]
-            (is (some? spec)
-                (str "no search spec registered for " (pr-str search-model)))
-            (is (contains? reached denormalized-from)
-                (str (pr-str search-model) " claims :denormalized-from " (pr-str denormalized-from)
-                     " but tracing :collection-id through its join equalities only reaches "
-                     reached))))))))
-
-(deftest keyword-form-derived-search-models-trace-to-own-model-test
-  (testing "every keyword-form-derived search-model denormalizes :collection_id from its own t2-model"
-    ;; The string form of `define-collection-based-visibility!` carries an explicit `:denormalized-from`
-    ;; claim verified above. The keyword form has no such claim: sibling specs like "dataset"/"metric"
-    ;; are swept into the fast path purely because their `:model` is a registered t2-model. The fast path
-    ;; checks `can-read-via-parent-collection?` against the index row's `:collection_id`, so this is only
-    ;; correct if the spec's `:collection-id` is its own collection. Assert that structurally — tracing
-    ;; `:collection-id` through join equalities must reach the spec's own registered t2-model — so a future
-    ;; sibling sourcing `:collection-id` from a join (a different collection) fails here instead of
-    ;; silently gaining incorrect read semantics.
-    (let [specs                (search/specifications)
-          registered-t2-models (perms/collection-id-only-read-models)]
-      ;; Guard against a vacuous pass: if the registry is empty the `:when` filter below matches nothing
-      ;; and the only assertion never runs. A future refactor that breaks registry population should fail
-      ;; here rather than silently no-op.
-      (is (seq registered-t2-models)
-          "registry must be populated by search/specifications")
-      (doseq [[search-model spec] specs
-              :let [t2-model (:model spec)]
-              :when (contains? registered-t2-models t2-model)]
-        (testing (str search-model " traces :collection-id to its own model " t2-model)
-          (let [reached (spec-trace/trace-collection-id-source-models spec)]
-            (is (contains? reached t2-model)
-                (str (pr-str search-model) " is derived into the fast path via its registered t2-model "
-                     (pr-str t2-model) " but tracing :collection-id through its join equalities only reaches "
-                     reached " — its denormalized :collection_id is not its own collection"))))))))
-
-(deftest collection-id-only-search-models-cold-start-regression-test
-  (testing "derivation populates correctly even if registry is empty at first access"
-    ;; The derivation must call `search/specifications` before reading either registry — `t2/resolve-model`
-    ;; inside `specifications` loads the model namespaces that populate them.
-    ;; If the order flips, cold start caches an empty set for the JVM lifetime. Both the t2-model registry
-    ;; (dashboard) and the search-model registry (indexed-entity) must be covered.
-    (let [real-specs           (mt/original-fn #'search/specifications)
-          real-t2-registry     (mt/original-fn #'perms/collection-id-only-read-models)
-          real-search-registry (mt/original-fn #'perms/collection-based-visibility-search-models)
-          specs-loaded?        (atom false)]
-      (mt/with-dynamic-fn-redefs [search/specifications (fn []
-                                                          (reset! specs-loaded? true)
-                                                          (real-specs))
-                                  perms/collection-id-only-read-models (fn []
-                                                                         (if @specs-loaded?
-                                                                           (real-t2-registry)
-                                                                           #{}))
-                                  perms/collection-based-visibility-search-models (fn []
-                                                                                    (if @specs-loaded?
-                                                                                      (real-search-registry)
-                                                                                      {}))]
-        (let [result (#'semantic.index/compute-collection-id-only-search-models)]
-          (is (contains? result "dashboard") "keyword-form registry populated")
-          (is (contains? result "indexed-entity") "search-model registry populated"))))))
+(deftest filter-read-permitted-document-scoped-cards-test
+  (mt/with-premium-features #{:semantic-search}
+    (testing "card scoped to document is filtered by that document, though filter loads only few columns"
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-temp [:model/Collection {readable-coll :id}   {}
+                       :model/Collection {unreadable-coll :id} {}
+                       :model/Document   {readable-doc :id}    {:name          "Readable"
+                                                                :creator_id    (mt/user->id :crowberto)
+                                                                :collection_id readable-coll}
+                       :model/Document   {hidden-doc :id}      {:name          "Hidden"
+                                                                :creator_id    (mt/user->id :crowberto)
+                                                                :collection_id unreadable-coll}
+                       :model/Card       {plain :id}           {:collection_id readable-coll}
+                       :model/Card       {other-plain :id}     {:collection_id readable-coll}
+                       :model/Card       {in-readable-doc :id} {:collection_id readable-coll, :document_id readable-doc}
+                       :model/Card       {in-hidden-doc :id}   {:collection_id readable-coll, :document_id hidden-doc}]
+          (perms/grant-collection-read-permissions! (perms/all-users-group) readable-coll)
+          (mt/with-test-user :rasta
+            (let [ids          [plain in-readable-doc in-hidden-doc]
+                  filter-cards (fn [ids]
+                                 (mapv :id (#'semantic.index/filter-read-permitted
+                                            (for [id ids] {:id id :model "card" :collection_id readable-coll}))))
+                  query-count  (fn [ids]
+                                 (t2/with-call-count [call-count]
+                                   (filter-cards ids)
+                                   (call-count)))
+                  loaded       (atom [])
+                  instances    (mt/original-fn #'semantic-search.db/instances)
+                  recording    (fn [modelable pks]
+                                 (let [rows (instances modelable pks)]
+                                   (swap! loaded into rows)
+                                   rows))
+                  filtered-ids (mt/with-dynamic-fn-redefs [semantic-search.db/instances recording]
+                                 (filter-cards ids))]
+              (is (= [plain in-readable-doc]
+                     filtered-ids
+                     (into []
+                           (comp (filter mi/can-read?) (map :id))
+                           (t2/hydrate (t2/select :model/Card :id [:in ids] {:order-by [[:id :asc]]}) :can_read)))
+                  "verdicts match mi/can-read? on full rows")
+              (is (= (set queries/card-read-check-columns)
+                     (set (mapcat keys @loaded)))
+                  "filter loads only read-check columns")
+              (is (= (query-count [plain])
+                     (query-count [plain other-plain]))
+                  "cards outside document add no query each"))))))))
 
 (deftest to-boolean-test
   (testing "to-boolean function correctly converts various input types to booleans"

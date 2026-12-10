@@ -1,5 +1,6 @@
 ---
 title: Usage analytics
+summary: See how people use your Metabase with a ready-made collection of dashboards, questions, and models, and build your own reports from them.
 redirect-from:
     - /docs/latest/enterprise-guide/audit
     - /docs/latest/usage-and-performance-tools/audit
@@ -11,7 +12,7 @@ redirect-from:
 
 The **Usage analytics** collection is a special collection that contains view-only questions, dashboards, and models that help you understand how people are using your Metabase.
 
-![Usage analytics collection](./images/metabase-analytics.png)
+![Usage analytics collection](https://cdn.metabase.com/docs/82212d2d1edae80b71582a8aa63e426612e8791ceee61e9285426ca4852b63e0/metabase-analytics.png)
 
 You can find the **Usage analytics** collection under **collections** in the left navigation sidebar. You can also create custom reports.
 
@@ -41,9 +42,13 @@ To view usage analytics for a question, dashboard, or model:
 
 - Visit the item.
 - Click on the info button in the upper right.
-- Click **Insights**.
+- Click the **Insights** icon at the top of the info panel.
 
 Metabase will take you to the relevant usage dashboard and plug in the item's ID.
+
+## Turn on user data collection to see IP addresses and user agents
+
+To see IP addresses, user agents, embed paths, query parameters, the values people submit when they run an action, and Metabot conversation metadata in usage analytics, an admin needs to go to **Admin** > **Settings** > **General** and turn on [**Collect user data to display in usage analytics**](../configuring-metabase/settings.md#collect-user-data-to-display-in-usage-analytics). The setting is off by default. Metabase only logs this data while the setting is on, so activity from before you turn it on won't include this data.
 
 ## How long Metabase keeps usage data
 

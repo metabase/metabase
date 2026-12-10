@@ -18,9 +18,9 @@ import type {
   OnItemClick,
 } from "metabase/querying/components/DataReference/types";
 import { Box, Ellipsified, Text } from "metabase/ui";
-import { type SearchResult, isConcreteTableId } from "metabase-types/api";
+import type { SearchResult } from "metabase-types/api";
 
-import { useGetLibraryCollection } from "../../hooks/use-get-library-collection";
+import { useGetLibraryQuery } from "../../hooks/use-get-library-query";
 
 type DataReferenceLibraryPaneProps =
   DataReferencePaneProps<DataReferenceLibraryItem>;
@@ -38,7 +38,7 @@ export const DataReferenceLibraryPane = ({
     data: libraryCollection,
     isLoading: isLoadingCollection,
     error: libraryCollectionError,
-  } = useGetLibraryCollection();
+  } = useGetLibraryQuery();
 
   const {
     data: searchResponse,
@@ -162,7 +162,7 @@ const LibraryTableList = ({
                 <NodeListItemLink
                   disabled={isSyncing}
                   onClick={() => {
-                    if (isConcreteTableId(table.id)) {
+                    if (typeof table.id === "number") {
                       onItemClick({ type: "table", id: table.id });
                     }
                   }}

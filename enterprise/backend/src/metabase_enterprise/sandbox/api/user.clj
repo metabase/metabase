@@ -5,6 +5,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.tenants.core :as tenants]
+   [metabase.users.models.user :as user]
    [metabase.users.schema :as users.schema]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
@@ -13,7 +14,7 @@
 (def ^:private UserAttributes
   "Login attributes keyed by the attribute names the admin chose, so string-keyed; they are stored as JSON."
   (mu/with-api-error-message
-   users.schema/LoginAttributes
+   users.schema/LoginAttributesInput
    (deferred-tru "value must be a valid user attributes map (name -> value)")))
 
 ;; TODO - not sure we need this endpoint now that we're just letting you edit from the regular `PUT /api/user/:id
@@ -31,7 +32,8 @@
    {:keys [login_attributes]} :- [:map {:closed true}
                                   [:login_attributes {:optional true} [:maybe UserAttributes]]]]
   (api/check-404 (sandbox.db/personal-user id))
-  (pos? (sandbox.db/set-user-login-attributes! id login_attributes)))
+  (user/update-users! [{:id id :login_attributes login_attributes}])
+  true)
 
 (def ^:private max-login-attributes 5000)
 

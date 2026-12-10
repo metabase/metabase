@@ -9,7 +9,7 @@ summary: Add your own chart types to Metabase by uploading custom visualizations
 
 You can build new chart types and add them to Metabase. Here's a calendar heatmap:
 
-![Calendar heatmap custom visualization](../images/custom-viz-calendar-heatmap.png)
+![Calendar heatmap custom visualization](https://cdn.metabase.com/docs/7271f4abf3909daa021cdbe89c00ed7ac9d9a587a90415adabb251a19f8d48d7/custom-viz-calendar-heatmap.png)
 
 Here's the [code for that calendar heatmap viz](https://github.com/metabase/custom-viz-calendar-heatmap).
 
@@ -27,7 +27,7 @@ While custom visualizations are enabled, you can't turn **Restrict image domains
 
 To turn on custom visualizations, go to **Admin** > **Settings** > **Custom visualizations** and click **Enable custom visualizations**.
 
-You can also enable (or disable) custom visualizations with the [`MB_CUSTOM_VIZ_ENABLED`](../../configuring-metabase/environment-variables.md#mb_custom_viz_enabled) environment variable, or with the `custom-viz-enabled` key in a [configuration file](../../configuring-metabase/config-file.md).
+On self-hosted Metabases, you can also enable (or disable) custom visualizations with the [`MB_CUSTOM_VIZ_ENABLED`](../../configuring-metabase/environment-variables.md#mb_custom_viz_enabled) environment variable.
 
 ## Adding a custom visualization
 
@@ -45,7 +45,7 @@ Once you've [built the custom visualization](../../developers-guide/custom-visua
 
 On a question, dashboard or document card, open the visualization sidebar (the **Visualization** button), and look for the **Custom visualizations** section. Pick your visualization the same way you'd pick a line chart or a table, and voilà, there's that gondola line chart you needed:
 
-![Gondola line chart](../images/gondola-line-chart.png)
+![Gondola line chart](https://cdn.metabase.com/docs/02c80997e38cc86d020b3fa43b152e355975451a5afb604253f7863dd13cbd93/gondola-line-chart.png)
 
 If a custom visualization can't render the current query results (for example, if the query is missing a column the visualization needs), Metabase shows the error message from the custom visualization so you can adjust the query or pick a different chart.
 

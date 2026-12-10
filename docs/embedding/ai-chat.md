@@ -7,11 +7,11 @@ redirect_from:
 
 # Embed an AI chat
 
-![Embedded AI chat](./images/ai-chat.png)
+![Embedded AI chat](https://cdn.metabase.com/docs/8ef2c0ee86a30351b2d903626ca694cb7aa3332aba83ea81504b2a2b76c1f5d4/ai-chat.png)
 
 {% include plans-blockquote.html feature="AI chat component" convert_pro_link_to_embedding=true%}
 
-You can embed an AI chat in your app, so people can ask questions of their data in natural language. Embedded chat is a focused version of [Metabot](../ai/metabot.md): it builds a question in the query builder and charts the answer.
+Embedded chat is a focused version of [Metabot](../ai/metabot.md): it builds a question in the query builder and charts the answer.
 
 To build that question, embedded chat first searches your Metabase for the best thing to build on: a [metric](../data-modeling/semantic-layer/metrics.md), a [model](../data-modeling/models/models.md), a saved question, or a table (tables drop out once you [scope the chat to a collection](#set-up-ai-chat-in-metabase)). Then it writes a query against whatever it picked. So embedded chat does look through your saved content, but as raw material for a new question, not as results to hand back. What people get back is always a new question they can drill into, and save if you [turn saving on](#let-people-save-questions-metabot-creates).
 
@@ -152,7 +152,7 @@ If `MetabotQuestion`'s built-in layouts don't fit your app, use the `useMetabot`
 
 ### AI chat with inline charts
 
-![AI chat inline charts](./images/ai-chat-inline-chart.png)
+![AI chat inline charts](https://cdn.metabase.com/docs/56e264144bbc15e5bbe15f8f05a1040f05fec05146c659012b06ce682ac615d1/ai-chat-inline-chart.png)
 
 When an agent responds, the message can contain a `Chart` component. You can walk the agent's messages and render charts inline alongside the chat transcript:
 
@@ -162,7 +162,7 @@ When an agent responds, the message can contain a `Chart` component. You can wal
 
 ### AI chat with dedicated chart panel
 
-![AI chat dedicated chart](./images/ai-chat-dedicated-chart.png)
+![AI chat dedicated chart](https://cdn.metabase.com/docs/25c03c2f63ab14b7df615ee982d5ee2d430cc5b0b3343c156301fcc5b7274c5f/ai-chat-dedicated-chart.png)
 
 The `CurrentChart` component is bound to the latest chart the agent produced. Render `CurrentChart` once, and it will swap in new charts as the agent creates them. You'll want to filter chart messages out of the transcript so they don't render twice:
 

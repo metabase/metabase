@@ -14,9 +14,11 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-util :as lib.tu]
-   [metabase.models.serialization.resolve :as serdes.resolve]
-   [metabase.models.serialization.resolve.mp :as resolve.mp]
+   [metabase.query-processor :as qp]
+   [metabase.serialization.protocol :as protocol]
+   [metabase.serialization.protocol.mp :as protocol.mp]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.malli.registry :as mr]))
 
@@ -1185,6 +1187,15 @@
              (get (repair-in-stage {"aggregation" [["count-where" {} input]]}) "aggregation"))
           (pr-str input)))))
 
+(deftest ^:parallel whole-day-repair-returns-an-unchanged-query-test
+  (testing "a query with nothing to repair comes back as the same object"
+    ;; `filters` holds a whole-day comparison this pass would expand if it descended there, and
+    ;; a `default` month bound is widened to a date that leaves the comparison as written.
+    (let [query {"stages" [{"aggregation" [["count-where" {} [">=" {} created-at "2017-01-31"]]
+                                           ["count-where" {} [">=" {} created-at (abs-dt "2025-01" "default")]]]
+                            "filters"     [["=" {} created-at (abs-dt "2017-01-31" "day")]]}]}]
+      (is (identical? query (#'repair/repair-day-and-default-comparisons* query))))))
+
 (deftest ^:parallel between-a-whole-day-and-now-or-a-timestamp-test
   (doseq [unit ["day" "default"]
           [end end'] [[["now" {}] ["now" {}]]
@@ -1819,10 +1830,6 @@
 ;;; stamping the matching aggregation's `lib/uuid` if needed.
 ;;; ============================================================
 
-(defn- uuid-string? [x]
-  (and (string? x)
-       (try (java.util.UUID/fromString x) true (catch Exception _ false))))
-
 (defn- agg-uuid-of [stage idx]
   (get-in stage ["aggregation" idx 1 "lib/uuid"]))
 
@@ -1843,7 +1850,7 @@
           stage    (get-in repaired ["stages" 0])
           agg-uuid (agg-uuid-of stage 0)]
       (testing "the matched aggregation got a lib/uuid stamped into its options"
-        (is (uuid-string? agg-uuid)))
+        (is (u/uuid-string? agg-uuid)))
       (testing "order-by inner clause is now [\"aggregation\" {} <that-uuid>]"
         (is (= ["aggregation" {} agg-uuid]
                (get-in stage ["order-by" 0 2])))))))
@@ -1867,8 +1874,8 @@
           stage    (get-in repaired ["stages" 0])
           sum-uuid (agg-uuid-of stage 0)
           cnt-uuid (agg-uuid-of stage 1)]
-      (is (uuid-string? sum-uuid))
-      (is (uuid-string? cnt-uuid))
+      (is (u/uuid-string? sum-uuid))
+      (is (u/uuid-string? cnt-uuid))
       (is (not= sum-uuid cnt-uuid) "each aggregation gets its own uuid")
       (is (= ["aggregation" {} cnt-uuid] (get-in stage ["order-by" 0 2]))
           "first order-by (count) refers to the count aggregation")
@@ -2321,16 +2328,14 @@
 
 (deftest ^:parallel fill-from-candidates-unexportable-fk-test
   (let [fill     #'repair/fill-from-candidates
-        unused   #(throw (ex-info "unexpected resolver call" {}))
-        resolver (reify serdes.resolve/SerdesExportResolver
-                   (export-fk [_ _ _] (unused))
-                   (export-fk-keyed [_ _ _ _] (unused))
-                   (export-user [_ _] (unused))
-                   (export-table-fk [_ _] (unused))
-                   (export-field-fk [_ _] (throw (ex-info "boom" {}))))
+        store    (reify protocol/Store
+                   (select-by-pks [_ _ _ _] (throw (ex-info "boom" {})))
+                   (select-by-refs [_ _ _ _] (throw (ex-info "unexpected store call" {})))
+                   (select-by-parent-pks [_ _ _ _] (throw (ex-info "unexpected store call" {})))
+                   (transact [_ _ f] (f)))
         clause   ["field" {} ["DB" "PUBLIC" "PRODUCTS" "CATEGORY"]]
         run      (fn [strict?]
-                   (fill clause {} (nth clause 2) resolver [{:source-field-id 1}]
+                   (fill clause {} (nth clause 2) store [{:source-field-id 1}]
                          {:source-label "Orders by user" :target-table-id 2 :strict? strict?}))]
     (testing "a single candidate whose FK cannot be exported is its own error on a strict stage, not :no-fk-path"
       (let [e (try (run true) nil (catch clojure.lang.ExceptionInfo e e))]
@@ -2915,7 +2920,7 @@
             uuid     (get-in aggs [0 1 "lib/uuid"])]
         (if ordered?
           (do
-            (is (uuid-string? uuid))
+            (is (u/uuid-string? uuid))
             (is (= [["count" {"lib/uuid" uuid}]] aggs))
             (is (= ["aggregation" {"base-type" "type/BigInteger", "effective-type" "type/BigInteger"} uuid]
                    (get-in repaired ["stages" 0 "order-by" 0 2]))))
@@ -2957,7 +2962,7 @@
           count-agg (get-in repaired ["stages" 0 "aggregation" 1])
           ref-clause (get-in repaired ["stages" 0 "order-by" 0 2])]
       (testing "target aggregation clause got a lib/uuid stamped"
-        (is (uuid-string? (get-in count-agg [1 "lib/uuid"]))))
+        (is (u/uuid-string? (get-in count-agg [1 "lib/uuid"]))))
       (testing "ref last slot is the same UUID as the target aggregation"
         (is (= (get-in count-agg [1 "lib/uuid"])
                (nth ref-clause 2))))
@@ -3101,7 +3106,7 @@
           repaired (repair/repair trivial-mp q)
           stage1-agg-uuid (get-in repaired ["stages" 1 "aggregation" 0 1 "lib/uuid"])
           stage1-ref-uuid (get-in repaired ["stages" 1 "order-by" 0 2 2])]
-      (is (uuid-string? stage1-agg-uuid))
+      (is (u/uuid-string? stage1-agg-uuid))
       (is (= stage1-agg-uuid stage1-ref-uuid))
       (is (= "type/Float"
              (get-in repaired ["stages" 1 "order-by" 0 2 1 "base-type"]))))))
@@ -4027,7 +4032,7 @@
 (def ^:private card-content-store
   (let [cards [{:id 500 :database_id 1 :entity_id first-orders-card-eid}
                {:id 501 :database_id 1 :entity_id native-orders-card-eid}]]
-    (reify resolve.mp/ContentStore
+    (reify protocol.mp/ContentStore
       (card-by-entity-id    [_ eid] (some #(when (= eid (:entity_id %)) %) cards))
       (measure-by-entity-id [_ _] nil)
       (segment-by-entity-id [_ _] nil)
@@ -4394,7 +4399,7 @@
             m (message q)]
         (is (= [#{:plain? :other-table?}] (advice-flags q)))
         (is (str/includes? m "drop `join-alias`"))
-        (is (str/includes? m "set both `source-field`"))
+        (is (str/includes? m "replace `join-alias` with both `source-field`"))
         (is (not-any? #(str/includes? m %) ["display label" "grouped join" "add a join"]))))
     (testing "a ref to another table in a plain table join's own fields is told to join that table"
       (let [q (plain-join-fields people-id)
@@ -4413,7 +4418,33 @@
                                     "filters" [["not-null" {} (join-ref "First" "nope")]
                                                ["not-null" {} (join-ref "Plain" people-id)]]}))]
         (is (= [#{:named?} #{:plain? :other-table?}] (advice-flags q)))
-        (is (every? #(str/includes? (message q) %) ["display label" "grouped join" "set both `source-field`"]))))))
+        (is (every? #(str/includes? (message q) %) ["display label" "grouped join" "replace `join-alias` with both `source-field`"]))))))
+
+(deftest ^:parallel join-alias-advice-shape-runs-test
+  (testing "the ref the join-alias error advises runs, and the same ref keeping `join-alias` does not compile"
+    (let [mp     (lib-be/application-database-metadata-provider (mt/id))
+          run    (fn [opts]
+                   (mt/rows
+                    (qp/process-query
+                     (lib/query mp {:lib/type :mbql/query
+                                    :database (mt/id)
+                                    :stages   [{:lib/type     :mbql.stage/mbql
+                                                :source-table (mt/id :orders)
+                                                :joins        [{:lib/type   :mbql/join
+                                                                :alias      "Plain"
+                                                                :stages     [{:lib/type     :mbql.stage/mbql
+                                                                              :source-table (mt/id :orders)}]
+                                                                :conditions [[:= {}
+                                                                              [:field {} (mt/id :orders :id)]
+                                                                              [:field {:join-alias "Plain"} (mt/id :orders :id)]]]
+                                                                :fields     :none}]
+                                                :aggregation  [[:count {}]]
+                                                :breakout     [[:field opts (mt/id :people :source)]]}]}))))
+          via-fk {:source-field (mt/id :orders :user_id)}]
+      (is (= (run via-fk)
+             (run (assoc via-fk :source-field-join-alias "Plain"))))
+      (is (thrown? Exception
+                   (run (assoc via-fk :source-field-join-alias "Plain" :join-alias "Plain")))))))
 
 (deftest ^:parallel join-alias-field-type-idempotent-test
   (let [once (repair* first-order-query)]
@@ -4504,7 +4535,7 @@
       (is (=? {:error :unresolved-join-alias-field :problems [{:columns ["PEOPLE.ID"] :available ["ID" "USER_ID"]}]} e))
       (is (re-find #"join \"Narrow\" doesn't return \"PEOPLE.ID\" \(available: \"ID\", \"USER_ID\"\)" (:message e)))))
   (testing "a numeric field id target is reported by its table and field names"
-    (binding [serdes.resolve/*numeric-ids-allowed?* true]
+    (binding [repr.resolve/*numeric-ids-allowed?* true]
       (is (= [[0 "First" ["ORDERS.TOTAL"]]] (join-problems (first-orders-filtering (join-ref "First" 101))))))))
 
 (deftest ^:parallel join-alias-path-ref-with-source-field-is-skipped-test
@@ -4516,7 +4547,7 @@
   (testing "a path to no real field is left for the resolver to report"
     (is (nil? (repair-error (filtering-through "First" [first-orders-stage] "NOPE")))))
   (testing "a numeric id of no real field is left for the resolver to report"
-    (binding [serdes.resolve/*numeric-ids-allowed?* true]
+    (binding [repr.resolve/*numeric-ids-allowed?* true]
       (is (nil? (repair-error (first-orders-filtering (join-ref "First" 999))))))))
 
 ;;; ============================================================
@@ -4714,3 +4745,52 @@
                  (first (binning-error! (with-lhs joined (binned (text-users-ref 101))))))))
         (testing "a binned numeric column of the join passes"
           (is (nil? (binning-error! (with-lhs joined (binned (lib/with-join-alias (text-users-ref 201) alias)))))))))))
+
+;;; ============================================================
+;;; `repairs` - the passes that changed the query
+;;; ============================================================
+
+(defn- orders-query
+  "A query on ORDERS that follows the prompt contract, with `filter-clause` as its one filter."
+  [filter-clause]
+  {"lib/type" "mbql/query"
+   "stages"   [{"lib/type"     "mbql.stage/mbql"
+                "source-table" ["Sample" "PUBLIC" "ORDERS"]
+                "filters"      [filter-clause]}]})
+
+(deftest ^:parallel repairs-test
+  (let [field ["field" {} ["Sample" "PUBLIC" "ORDERS" "ID"]]]
+    (testing "a pass that changed the query is named, without the `*` of its function"
+      (is (= ["rewrite-operator-name-aliases"]
+             (repair/repairs (repair/repair trivial-mp (orders-query ["gte" {} field 10]))))))
+    (testing "the names are sorted, and each pass is named once"
+      (is (= ["ensure-clause-options" "rewrite-operator-name-aliases" "swap-between-bounds"]
+             (repair/repairs (repair/repair trivial-mp (orders-query ["or" {}
+                                                                      ["gte" {} field 10]
+                                                                      ["lte" {} field 20]
+                                                                      ["between" field 20 10]]))))))
+    (testing "a query that follows the prompt contract has no repairs"
+      (is (= []
+             (repair/repairs (repair/repair trivial-mp (orders-query [">=" {} field 10]))))))
+    (testing "a structural pass is not reported, though it changed the query"
+      (let [query    (orders-query [">=" {} field 10])
+            repaired (repair/repair trivial-mp query)]
+        (is (not (contains? query "database")))
+        (is (= "Sample" (get repaired "database")))
+        (is (= [] (repair/repairs repaired)))))
+    (testing "a second run on a repaired query has no repairs"
+      (let [repaired (repair/repair trivial-mp (orders-query ["gte" {} field 10]))]
+        (is (= [] (repair/repairs (repair/repair trivial-mp repaired))))))
+    (testing "a value that did not come from `repair` has none"
+      (is (nil? (repair/repairs (orders-query [">=" {} field 10])))))
+    (testing "the recording does not change the returned query or its stage indexes"
+      (let [repaired (repair/repair trivial-mp (orders-query ["gte" {} field 10]))]
+        (is (= (assoc (orders-query [">=" {} field 10]) "database" "Sample")
+               repaired))
+        (is (some? (:metabase.agent-lib.representations/original-stage-indexes (meta repaired))))))))
+
+(deftest ^:parallel structural-passes-are-pass-functions-test
+  (testing "each structural pass names a pass function, so a rename cannot leave a dead name in the set"
+    (doseq [pass-name @#'repair/structural-passes]
+      (is (some? (ns-resolve 'metabase.agent-lib.representations.repair (symbol (str pass-name "*"))))
+          pass-name))))

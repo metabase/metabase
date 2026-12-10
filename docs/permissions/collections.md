@@ -1,12 +1,13 @@
 ---
 title: Collection permissions
+summary: Control which groups can view and curate each collection, and how permissions flow to sub-collections.
 redirect_from:
   - /docs/latest/administration-guide/06-collections
 ---
 
 # Collection permissions
 
-![Collection detail](./images/collection-detail.png)
+![Collection detail](https://cdn.metabase.com/docs/8d9e62b19c442d73ea2f6d962e54745ccfcdb54b3f27cd8cb0f9434570c02892/collection-detail.png)
 
 You can use [collections](../exploration-and-organization/collections.md) to organize questions, dashboards, models, timelines, and other collections. You can set permissions on those collections to determine which groups of people can view and curate collections' items.
 
@@ -34,6 +35,8 @@ There are three permission levels for collections:
 
 The group can view, edit, move, delete, and pin items saved in this collection, and can save or move new items into it. The group can also create new sub-collections within this collection. The group can also create and edit [events and timelines](../exploration-and-organization/events-and-timelines.md).
 
+Curate access doesn't let people create or edit a model's actions. Only admins can do that. See [Who can use model actions](../data-modeling/models/actions/introduction.md#who-can-use-model-actions).
+
 ### View access
 
 The group can see all the questions, dashboards, and models in the collection, as well as [events and timelines](../exploration-and-organization/events-and-timelines.md). Note: Curate access includes View access.
@@ -48,25 +51,25 @@ Collection permissions only apply to viewing and curating existing questions, mo
 
 View access to a collection includes access to the query definition of each item saved in it, including the SQL of native questions. If a group can view a question, they can see how that question was built, including through the [Metabase API](../api.html). This is true even if they lack [Create queries](./data.md#create-queries-permissions) permissions for the underlying data, and even if they can't run the query themselves. If you don't want a group to see a query, don't give them access to the collection where that query is saved.
 
-When a group has their data permission set to [Blocked](./data.md#blocked-view-data-permission) for a database or table, the group won't be able to view questions based on that data, even if they have curate access to the collection where those questions are saved. 
+When a group has their data permission set to [Blocked](./data.md#blocked-view-data-permission) for a database or table, the group won't be able to view questions based on that data, even if they have curate access to the collection where those questions are saved.
 
 ## Dashboards with questions from multiple collections
 
 If a dashboard includes questions saved to other collections, the group will need view or curate access to all of those collections to view those questions. If not, Metabase will apologize and tell you that you lack permissions to see the cards saved to the other collections.
 
-![Dashboard with questions from multiple collections, where the person is not in a group with access to one of the collections](./images/dashboard-no-permissions.png)
+![Dashboard with questions from multiple collections, where the person is not in a group with access to one of the collections](https://cdn.metabase.com/docs/66919e771f2366d5933646fb9e8ba8aa04ae5702a9a8ff60e503d3b0a3247e0b/dashboard-no-permissions.png)
 
 In general, it's easier to manage permissions when keeping all of a dashboard's questions in the same collection.
 
 ## Setting permissions for collections
 
-You can set permissions on collections by clicking on the lock icon in the top-right of the screen while viewing the collection and clicking on **Edit permissions**. Only Administrators can edit collection permissions. Each [user group](./introduction.md) can have either View, Curate, or No access to a collection:
+Admins can set permissions on a collection by clicking on the three-dot menu (**...**) in the top-right of the screen while viewing the collection, and selecting **Edit permissions**. For the Usage analytics collection, click the lock icon instead. Each [group](./introduction.md) can have either View, Curate, or No access to a collection:
 
-![Permissions](./images/collection-permissions.png)
+![Permissions](https://cdn.metabase.com/docs/8b0f25e5fe63339ee1e5478f8cc9e8a608615f0da12dae7682fda109fb4b030f/collection-permissions.png)
 
 If you want to see the bigger picture of what permissions your user groups have for all your collections, just click the link that says **See all collection permissions**, which takes you to the Admin Panel. You'll see a list of your collections down along the left, and clicking on any of those will bring up a list of each group's permission settings for that collection.
 
-![Collection Permissions](./images/admin-panel-collections.png)
+![Collection Permissions](https://cdn.metabase.com/docs/937903d44df5ae707598a039dea23bf6536bfd07bf2a2d4a8502faf178539e83/admin-panel-collections.png)
 
 Just like with data access permissions, collection permissions are _additive_, meaning that if a user belongs to more than one group, if one of their groups has a more restrictive setting for a collection than another one of their groups, they'll be given the _more permissive_ setting. This is especially important to remember when dealing with the All Users group: since all users are members of this group, if you give the All Users group Curate access to a collection, then _all_ users will be given Curate access for that collection, even if they also belong to a group with _less_ access than that.
 
@@ -84,15 +87,15 @@ Just like with data access permissions, collection permissions are _additive_, m
 
 ## Deleting collections
 
-Users with curate permission for a collection can move collections to Trash, see [Delete and Restore](../exploration-and-organization/delete-and-restore.md).
+To move a collection to the Trash, people need Curate access to the collection _and_ to every sub-collection inside it, since trashing a collection also trashes everything in it. Moving a collection works the same way, plus people need Curate access to the new parent collection. See [Delete and Restore](../exploration-and-organization/delete-and-restore.md).
 
 ## Pinning items in collections
 
-![Pins](./images/pinned-items.png)
+![Pins](https://cdn.metabase.com/docs/c424abe8c4a2131666c629f569e36351d7b437f3d5757b4ee9d2c62e6358fd71/pinned-items.png)
 
 People in groups with Curate access to a collection can pin items in the collection. Pinning an item in a collection turns the item into a handsome card at the top of the collection.
 
-To pin an item, select the **pin icon** next to the item's name.
+To pin an item, click the item's three-dot menu (**...**) and select **Pin this**.
 
 Note that collections themselves can't be pinned. If you're running on a [Pro or Enterprise plan](https://www.metabase.com/pricing), admins can designate [Official Collections][official-collections].
 
@@ -104,13 +107,13 @@ The "Our analytics" collection and individual personal collections are invincibl
 
 ### Usage analytics
 
-See [Usage analytics](../usage-and-performance-tools/usage-analytics.md).
+The Usage analytics collection only has two access levels: View and No access. Even admins can't curate it. See [Usage analytics](../usage-and-performance-tools/usage-analytics.md#access-to-usage-analytics).
 
 ### Personal collections
 
 Each person has a personal collection where they're always allowed to save things, even if they don't have Curate permissions for any other collections.
 
-Administrators can see and edit the contents of every user's personal collection (even those belonging to other Administrators) by clicking on the **Other users' personal collections** link at the bottom of the sidebar when viewing "Our analytics".
+Administrators can see and edit the contents of every user's personal collection (even those belonging to other Administrators) by clicking on the **Other users' personal collections** link at the bottom of the **Collections** section in the left sidebar.
 
 A personal collection works just like any other collection except that its permissions are fixed and cannot be changed. If a sub-collection within a personal collection is moved to a different collection, the sub-collection will inherit the permissions of its new parent collection.
 
@@ -119,6 +122,18 @@ A personal collection works just like any other collection except that its permi
 See [Permissions for the Library and its subcollections](../data-modeling/semantic-layer/library.md#library-permissions).
 
 Do not use collection permissions for **Library > Data** to control access to data in published tables. Use [Data permissions](data.md) instead.
+
+The Data Analysts group always has Curate access to Library collections, and you can't change that.
+
+### Data app collections
+
+Each [data app](../data-apps/start.md) has its own collection. You don't set permissions on a data app's collection directly. Groups get View access to it when you [add them to the app](../data-apps/manage.md#choose-who-can-open-an-app), and no group can get Curate access to it.
+
+When [remote sync](../data-modeling/semantic-layer/remote-sync.md#remote-sync-has-two-modes-for-different-roles) is in Read-only mode, no one, not even an admin, can edit a data app's collection or its items in Metabase. Changes come from the app's Git repository.
+
+### Data actions folders
+
+Data actions folders can only be set to View or No access, not Curate, because only admins can create and edit [data actions](../data-modeling/data-actions.md). Groups with View access can run the actions in the folder. See [Data action permissions](../data-modeling/data-actions.md#data-action-permissions).
 
 ### External collections
 

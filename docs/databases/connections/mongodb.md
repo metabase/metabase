@@ -1,5 +1,6 @@
 ---
 title: MongoDB
+summary: Connect Metabase to MongoDB using either individual fields or a connection string, including Atlas clusters.
 redirect_from:
   - /docs/latest/administration-guide/databases/mongodb
 ---
@@ -74,13 +75,13 @@ If you are using Metabase Cloud, you'll need to whitelist [Metabase Cloud IP add
 
 2. Select the cluster you want to connect to, and click **Connect**.
 
-   ![Your cluster screengrab](../images/atlas-connect.png)
+   ![Your cluster screengrab](https://cdn.metabase.com/docs/48af8d6640ee0612ca834bc572abdd7386a275dd8d9b29eacf05bc9233565c06/atlas-connect.png)
 
 3. Select **Drivers**.
 
 4. Copy the connection string from **Add your connection string into your application code** section.
 
-   ![Connect screengrab](../images/connection-string.png)
+   ![Connect screengrab](https://cdn.metabase.com/docs/6e45831d3b4471ffef36769b5c6ca304c8fd179a580737dc2b601884c1a0a3cc/connection-string.png)
 
 5. In Metabase, go to Admin -> Databases, and click the **Add database** button.
 6. Select MongoDB from the dropdown, and enter a **Display name** for this database.
@@ -115,6 +116,8 @@ Learn more about [configuring SSL with MongoDB](https://mongodb.github.io/mongo-
 ## How Metabase syncs data in MongoDB
 
 Because MongoDB contains unstructured data, Metabase takes a different approach to syncing your database's metadata. To get a sense of the schema, Metabase will query the first and last 500 documents (most of the calculation is done in MongoDB). This sampling helps Metabase do things like differentiate datetime fields from string fields, and provide people with pre-populated filters. Metabase also syncs 1,000 leaf fields (fields at the deepest nesting level) per MongoDB collection. The reason Metabase only scans a sample of the documents is because scanning every document in every collection on every sync would put too much strain on your database. And while the sampling does a pretty good job keeping Metabase up to date, it can also mean that new fields can sometimes fall through the cracks, leading to visualization issues, or even fields failing to appear in your results. For more info, check out our [troubleshooting guide](../../troubleshooting-guide/db-connection.md).
+
+On self-hosted Metabases, you can change the number of leaf fields Metabase syncs per collection with the [`MB_SYNC_LEAF_FIELDS_LIMIT`](../../configuring-metabase/environment-variables.md#mb_sync_leaf_fields_limit) environment variable.
 
 ## General connectivity concerns
 
