@@ -119,22 +119,17 @@
               (mt/with-data-analyst-role! (mt/user->id :lucky) (permissions))
               (permissions))))))))
 
-(defn- allowed
-  [& ks]
-  (merge {:read false :read-pk false :run false :create false :update false :write false :write-pk false}
-         (zipmap ks (repeat true))))
-
 (deftest segment-test-permissions-test
   (testing "no access to the segment's table: nothing"
-    (is (= (allowed) (permissions-of-lucky! :blocked :no false))))
+    (is (= (data-testing.test-util/allowed) (permissions-of-lucky! :blocked :no false))))
   (testing "a user who may read the segment and write native queries: read, run and create"
-    (is (= (allowed :read :read-pk :run :create) (permissions-of-lucky! :unrestricted :query-builder-and-native false))))
+    (is (= (data-testing.test-util/allowed :read :read-pk :run :create) (permissions-of-lucky! :unrestricted :query-builder-and-native false))))
   (testing "a reader of the segment without native queries: read only"
-    (is (= (allowed :read :read-pk) (permissions-of-lucky! :unrestricted :query-builder false))))
+    (is (= (data-testing.test-util/allowed :read :read-pk) (permissions-of-lucky! :unrestricted :query-builder false))))
   (testing "a data analyst who may edit the segment and write native queries: everything"
-    (is (= (allowed :read :read-pk :run :create :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder-and-native true))))
+    (is (= (data-testing.test-util/allowed :read :read-pk :run :create :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder-and-native true))))
   (testing "a data analyst who may edit the segment, without native queries: everything but run and create"
-    (is (= (allowed :read :read-pk :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder true)))))
+    (is (= (data-testing.test-util/allowed :read :read-pk :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder true)))))
 
 (deftest moving-a-segment-test-to-a-missing-segment-is-refused-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
@@ -193,7 +188,7 @@
 
                    :model/SegmentTest {test-eid :entity_id}
                    {:segment_id segment-id :name "A test"}]
-      (data-testing.test-util/empty-segment-definition! segment-id)
+      (data-testing.test-util/empty-definition! :model/Segment segment-id)
       (is (=? [[{:label "databases"} {:label string?} {:label "schemas"} {:label string?}
                 {:label "tables"} {:label #"(?i)people"} {:label "segments"} {:label "Empty" :key segment-eid}
                 {:label "A test" :key test-eid}]]

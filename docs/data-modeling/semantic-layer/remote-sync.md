@@ -196,13 +196,13 @@ A Read-only Metabase doesn’t create a Library of its own. It gets the Library 
 
 At this point, you should be all set up. Exit Admin, then reload your browser. You should see the Library in your production Metabase.
 
-On self-hosted Metabases, you can also set up remote sync on a production Metabase with the environment variables [`MB_REMOTE_SYNC_URL`](../../configuring-metabase/environment-variables.md#mb_remote_sync_url), [`MB_REMOTE_SYNC_TYPE`](../../configuring-metabase/environment-variables.md#mb_remote_sync_type), [`MB_REMOTE_SYNC_TOKEN`](../../configuring-metabase/environment-variables.md#mb_remote_sync_token), [`MB_REMOTE_SYNC_BRANCH`](../../configuring-metabase/environment-variables.md#mb_remote_sync_branch), [`MB_REMOTE_SYNC_AUTO_IMPORT`](../../configuring-metabase/environment-variables.md#mb_remote_sync_auto_import), and [`MB_REMOTE_SYNC_AUTO_IMPORT_RATE`](../../configuring-metabase/environment-variables.md#mb_remote_sync_auto_import_rate).
+On self-hosted Metabases, you can also set up remote sync on a production Metabase with the environment variables [`MB_GIT_SYNC_URL`](../../configuring-metabase/environment-variables.md#mb_git_sync_url), [`MB_GIT_SYNC_TYPE`](../../configuring-metabase/environment-variables.md#mb_git_sync_type), [`MB_GIT_SYNC_TOKEN`](../../configuring-metabase/environment-variables.md#mb_git_sync_token), [`MB_GIT_SYNC_BRANCH`](../../configuring-metabase/environment-variables.md#mb_git_sync_branch), [`MB_GIT_SYNC_AUTO_IMPORT`](../../configuring-metabase/environment-variables.md#mb_git_sync_auto_import), and [`MB_GIT_SYNC_AUTO_IMPORT_RATE`](../../configuring-metabase/environment-variables.md#mb_git_sync_auto_import_rate). Metabase still reads the old `MB_REMOTE_SYNC_*` names of these variables, and logs a warning for each one that is set.
 
 ## Syncing transforms
 
 Remote sync versions your [transforms](../transforms/transforms-overview.md), including their tags, tests, folders, and Python libraries. Some things to keep in mind:
 
-- **Jobs don't sync.** Each Metabase keeps its own jobs. Tag your transforms with the built-in hourly, daily, weekly, or monthly tags so the matching built-in jobs run them on every Metabase, or create the jobs you need on each Metabase.
+- **Jobs don't sync.** Each Metabase keeps its own jobs. Tag your transforms with the built-in hourly, daily, weekly, or monthly tags so the matching built-in jobs can run them on every Metabase, or create the jobs you need on each Metabase. On a new Metabase, the built-in jobs start disabled, and pulling transforms doesn't enable them. [Re-enable](../transforms/jobs-and-runs.md#re-enable-jobs) the jobs you need on each Metabase.
 - **Built-in tags and the default `common.py` don't sync.** Only custom tags and Python libraries you've changed are tracked.
 - **Transform syncing is all or nothing.** Metabase syncs your entire transforms namespace. You can't selectively sync specific transform folders.
 - **You can't edit transforms in Read-only mode.** Keeping transforms read-only prevents unintended overwrites on subsequent pulls.
@@ -325,6 +325,8 @@ Remote sync uses the same serialization format as the [Metabase CLI serializatio
 - Transforms, including tags, tests, folders, and Python libraries
 
 If you [sync other collections](#syncing-other-collections), Metabase also syncs the questions, models, dashboards, documents, timelines, and events in those collections.
+
+If a synced question, model, or metric has tests, Metabase syncs its tests with it.
 
 **What doesn't sync:**
 

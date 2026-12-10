@@ -1,5 +1,5 @@
 import { getUserIsAdmin } from "metabase/current-user";
-import { PLUGIN_COLLECTION_COMPONENTS } from "metabase/plugins";
+import { PLUGIN_OFFICIAL_COLLECTIONS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 
 export function FormAuthorityLevelField() {
@@ -9,6 +9,6 @@ export function FormAuthorityLevelField() {
   }
 
   return (
-    <PLUGIN_COLLECTION_COMPONENTS.FormCollectionAuthorityLevelPicker name="authority_level" />
+    <PLUGIN_OFFICIAL_COLLECTIONS.FormCollectionAuthorityLevelPicker name="authority_level" />
   );
 }

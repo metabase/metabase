@@ -360,19 +360,20 @@
 (mu/defn move-descendant-collections!
   "Move the Collections under the old children locations of `moves`, each `{:old-location :new-location
   :remote-synced?}`, to the new ones and set their `is_remote_synced`, except the Collections with `except-ids`, which
-  a Collection under more than one location follows the nearest of, in one statement, returning the number updated."
+  a Collection under more than one location follows the nearest of, in one statement, returning the number updated. It
+  assigns `location` last, since MySQL assigns left to right and the other column reads the old location."
   [moves      :- [:sequential [:map [:old-location :string] [:new-location :string] [:remote-synced? :boolean]]]
    except-ids :- [:sequential ::lib.schema.id/collection]]
   (let [nearest-first (sort-by (comp - count :old-location) moves)]
     (t2/query-one {:update (t2/table-name :model/Collection)
-                   :set    {:location         (into [:case]
+                   :set    {:is_remote_synced (into [:case]
+                                                    (mapcat (fn [{:keys [old-location remote-synced?]}]
+                                                              [(location-below old-location) remote-synced?]))
+                                                    nearest-first)
+                            :location         (into [:case]
                                                     (mapcat (fn [{:keys [old-location new-location]}]
                                                               [(location-below old-location)
                                                                [:replace :location old-location new-location]]))
-                                                    nearest-first)
-                            :is_remote_synced (into [:case]
-                                                    (mapcat (fn [{:keys [old-location remote-synced?]}]
-                                                              [(location-below old-location) remote-synced?]))
                                                     nearest-first)}
                    :where  [:and
                             (into [:or] (map (comp location-below :old-location)) moves)
@@ -585,6 +586,12 @@
                                      :where           [:and
                                                        [:= :archived false]
                                                        [:in :collection_id %]]})
+                         collection-ids))
+
+(defn sample-collection-ids-in
+  "The ids of the Collections with `collection-ids` that are part of the sample content (`is_sample`)."
+  [collection-ids]
+  (app-db/select-batched #(t2/select-pks-vec :model/Collection :id [:in %] :is_sample true)
                          collection-ids))
 
 (defn unarchived-dashboard-collection-ids-in

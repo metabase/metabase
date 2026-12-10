@@ -121,6 +121,8 @@ config:
     custom-homepage-dashboard: null
     custom-viz-enabled: false
     dashboards-save-last-used-parameters: true
+    data-test-run-result-retention-days: 30
+    data-test-run-retention-days: 180
     db-connection-timeout-ms: 10000
     db-query-timeout-minutes: 20
     default-maps-enabled: true
@@ -159,6 +161,15 @@ config:
     explorations-worker-count: 2
     fingerprint-max-fields-per-table: 10000
     follow-up-email-sent: false
+    git-sync-auto-import: false
+    git-sync-auto-import-rate: 5
+    git-sync-branch: null
+    git-sync-branch-read-only: false
+    git-sync-task-time-limit-ms: 300000
+    git-sync-timeout-seconds: 60
+    git-sync-token: null
+    git-sync-type: read-only
+    git-sync-url: null
     google-auth-auto-create-accounts-domain: null
     google-auth-client-id: null
     google-auth-enabled: null
@@ -304,14 +315,6 @@ config:
     queue-max-retries: 5
     queue-no-listener-max-age-ms: 86400000
     redirect-all-requests-to-https: false
-    remote-sync-auto-import: false
-    remote-sync-auto-import-rate: 5
-    remote-sync-branch: null
-    remote-sync-git-timeout-seconds: 60
-    remote-sync-task-time-limit-ms: 300000
-    remote-sync-token: null
-    remote-sync-type: read-only
-    remote-sync-url: null
     report-timezone: null
     reset-token-ttl-hours: 48
     retry-initial-interval: 500

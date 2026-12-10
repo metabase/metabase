@@ -101,6 +101,28 @@
    api/*is-superuser?*
    db))
 
+(defenterprise unroutable-database-ids
+  "Enterprise version. The ids among `database-ids` of the Router Databases that give the current user no connection,
+  as [[router-db->destination-db-id]] would refuse them: a non-admin lacks the routing attribute, or the attribute
+  names neither the router itself nor one of its Destination Databases. An admin with no user attributes costs no
+  statement; anyone else costs one for all of `database-ids`, and one more for each router whose attribute they have."
+  :feature :none
+  [database-ids]
+  (let [attributes (when api/*current-user-id* (api/current-user-attributes))]
+    (if (and api/*is-superuser?* (empty? attributes))
+      #{}
+      (into #{}
+            (keep (fn [[router-id attribute-name]]
+                    (let [database-name (get attributes attribute-name)]
+                      (when (cond
+                              (= database-name "__METABASE_ROUTER__") false
+                              (nil? database-name)                    (not api/*is-superuser?*)
+                              (not (string? database-name))           true
+                              :else                                   (nil? (database-routing.db/destination-database-id
+                                                                             router-id database-name)))
+                        router-id))))
+            (database-routing.db/router-user-attributes-by-database (vec database-ids))))))
+
 (defenterprise routed-database
   "Enterprise version. The Lib metadata of the destination Database that the current user's connections to `database`
   go to, or nil when

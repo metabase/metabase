@@ -61,6 +61,16 @@ If you see this error message in the [logs](./server-logs.md) (**Admin** > **Too
 
 The version of Metabase you're using to connect to your data warehouse must support your database's version. For example, Metabase versions older than 46 lack support for Microsoft SQL Server 2022.
 
+### Connection detail may not contain `? & ; #`
+
+If you see an error like `Connection detail dbname may not contain ? & ; #`, a connection field that Metabase builds into the database's connection URL, like the host, port, or database name, contains `?`, `&`, `;`, or `#`. Metabase refuses these characters in those fields, even when they're percent-encoded, like `%3B` for `;`. The error names the field by its internal name, like `dbname` for **Database name** or `host` for **Host**.
+
+Metabase checks these fields when you test or save a connection. For most databases, Metabase also checks them when it connects, so a database that you saved earlier with one of these characters stops connecting until you fix the field.
+
+1. Go to **Admin** > **Databases** and select your database.
+2. Remove the character from the field that the error names.
+3. Click **Save**.
+
 ## Testing a database connection
 
 As you work through the troubleshooting steps in this guide, you can check if each component is working as expected:

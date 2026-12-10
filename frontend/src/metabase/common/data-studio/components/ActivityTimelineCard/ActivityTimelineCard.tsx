@@ -47,7 +47,11 @@ function ActivityTimeline({
 
   const events = useMemo(
     () =>
-      getActivityTimelineEvents({ revisions, moderationReviews, currentUser }),
+      getActivityTimelineEvents({
+        revisions,
+        moderationReviews,
+        currentUser,
+      }),
     [moderationReviews, revisions, currentUser],
   );
 

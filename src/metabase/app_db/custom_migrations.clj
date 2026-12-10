@@ -2351,3 +2351,46 @@
     (t2/query {:update :dashboardcard_series
                :set    {:position position}
                :where  [:= :id id]})))
+
+(def ^:private remote-sync-setting-renames
+  "The keys of the git integration settings before they were renamed, each mapped to its key after."
+  {"remote-sync-branch"              "git-sync-branch"
+   "remote-sync-token"               "git-sync-token"
+   "remote-sync-url"                 "git-sync-url"
+   "remote-sync-type"                "git-sync-type"
+   "remote-sync-branch-read-only"    "git-sync-branch-read-only"
+   "remote-sync-auto-import"         "git-sync-auto-import"
+   "remote-sync-auto-import-rate"    "git-sync-auto-import-rate"
+   "remote-sync-task-time-limit-ms"  "git-sync-task-time-limit-ms"
+   "remote-sync-git-timeout-seconds" "git-sync-timeout-seconds"})
+
+(defn- value-with-aad-for-key
+  "`value-with-aad`, a `setting.value_with_aad` stored under the key `from-key`, in the form to store under the key
+  `to-key`. With MB_ENCRYPTION_SECRET_KEY set, a value shaped like ciphertext is decrypted under the AAD of `from-key`,
+  throwing when it does not decrypt, and encrypted under the AAD of `to-key`; any other value, and every value without
+  MB_ENCRYPTION_SECRET_KEY, is returned unchanged."
+  [value-with-aad from-key to-key]
+  (if (and (encryption/default-encryption-enabled?)
+           (encryption/possibly-encrypted-string? value-with-aad))
+    (-> value-with-aad
+        (encryption/decrypt {:aad (mdb.setting/setting-aad from-key)})
+        (encryption/encrypt {:aad (mdb.setting/setting-aad to-key)}))
+    value-with-aad))
+
+(defn- rename-setting-rows!
+  "Move the setting row of each key of `renames` to the key it maps to, replacing any row stored there. The legacy
+  `value` moves unchanged, ciphertext or plaintext alike; `value_with_aad` is rebound with [[value-with-aad-for-key]]."
+  [renames]
+  (doseq [{old-key :key, value-with-aad :value_with_aad} (t2/query {:select [:key :value_with_aad]
+                                                                    :from   [:setting]
+                                                                    :where  [:in :key (keys renames)]})
+          :let [new-key (renames old-key)]]
+    (t2/query {:delete-from :setting :where [:= :key new-key]})
+    (t2/query {:update :setting
+               :set    {:key            new-key
+                        :value_with_aad (value-with-aad-for-key value-with-aad old-key new-key)}
+               :where  [:= :key old-key]})))
+
+(define-reversible-migration RenameRemoteSyncSettingsToGitSync
+  (rename-setting-rows! remote-sync-setting-renames)
+  (rename-setting-rows! (set/map-invert remote-sync-setting-renames)))

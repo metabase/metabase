@@ -38,7 +38,9 @@
                 (is (= "Test Description" (:description response)))
                 (is (= "0 0 0 * * ?" (:schedule response)))
                 (is (= "cron/builder" (:ui_display_type response)))
-                (is (= (set [(:id tag1) (:id tag2)]) (set (:tag_ids response))))))
+                (is (= (set [(:id tag1) (:id tag2)]) (set (:tag_ids response))))
+                (is (true? (:can_run response)))
+                (is (not (contains? response :can_execute)))))
             (testing "Validates cron expression"
               (let [response (mt/user-http-request user :post 400 "transform-job"
                                                    {:name     "Bad Cron Job"
@@ -171,7 +173,9 @@
                   (is (= "Updated" (:name response)))
                   (is (= "New Description" (:description response)))
                   (is (= "0 0 */2 * * ?" (:schedule response)))
-                  (is (= (set [(:id tag1) (:id tag2)]) (set (:tag_ids response))))))
+                  (is (= (set [(:id tag1) (:id tag2)]) (set (:tag_ids response))))
+                  (is (true? (:can_run response)))
+                  (is (not (contains? response :can_execute)))))
               (testing "Validates cron expression"
                 (let [response (mt/user-http-request user :put 400 (str "transform-job/" (:id job))
                                                      {:schedule "invalid"})]
@@ -346,7 +350,7 @@
               (is (nil? (:job_run_id response))))))
         (testing "refuses job without tags and starts nothing"
           (mt/with-temp [:model/TransformJob job {:name "Untagged Job" :schedule "0 0 0 * * ?"}]
-            (is (false? (:can_execute (mt/user-http-request user :get 200 (str "transform-job/" (:id job))))))
+            (is (false? (:can_run (mt/user-http-request user :get 200 (str "transform-job/" (:id job))))))
             (mt/user-http-request user :post 403 (str "transform-job/" (:id job) "/run"))
             (is (not (t2/exists? :model/TransformJobRun :job_id (:id job))))))
         (testing "returns a nil run id when the job is already running"
@@ -379,13 +383,13 @@
     (worktree.tu/with-worktree [worktree-id]
       (mt/with-additional-premium-features #{:transforms-basic}
         (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-          (testing "job in default worktree has can_execute true"
+          (testing "job in default worktree has can_run true"
             (mt/with-temp [:model/TransformTag             {main-tag-id :id} {}
                            :model/TransformJob             {main-job-id :id} {}
                            :model/TransformJobTransformTag _                 {:job_id   main-job-id
                                                                               :tag_id   main-tag-id
                                                                               :position 0}]
-              (is (=? {:id main-job-id :can_execute true}
+              (is (=? {:id main-job-id :can_run true}
                       (mt/user-http-request :crowberto :get 200 (str "transform-job/" main-job-id))))))
           (mdb/with-worktree-scope worktree-id
             (mt/with-temp [:model/TransformTag             {tag-id :id} {}
@@ -393,9 +397,9 @@
                            :model/TransformJobTransformTag _            {:job_id job-id :tag_id tag-id :position 0}]
               (let [opts (worktree.tu/worktree-request-options worktree-id)]
                 (testing "worktree job can be read but not run"
-                  (is (=? {:id job-id :can_execute false}
+                  (is (=? {:id job-id :can_run false}
                           (mt/user-http-request :crowberto :get 200 (str "transform-job/" job-id) opts)))
-                  (is (=? [{:id job-id :can_execute false}]
+                  (is (=? [{:id job-id :can_run false}]
                           (filter #(= job-id (:id %))
                                   (mt/user-http-request :crowberto :get 200 "transform-job" opts)))))
                 (testing "run in worktree is refused and starts nothing"
@@ -677,9 +681,9 @@
                (testing "premise: the analyst cannot write the job"
                  (mt/user-http-request :lucky :put 403 (str "transform-job/" job-id) {:name "Renamed"}))
                (testing "responses say the analyst may run the job"
-                 (is (true? (:can_execute (mt/user-http-request :lucky :get 200 (str "transform-job/" job-id)))))
-                 (is (true? (:can_execute (some #(when (= job-id (:id %)) %)
-                                                (mt/user-http-request :lucky :get 200 "transform-job"))))))
+                 (is (true? (:can_run (mt/user-http-request :lucky :get 200 (str "transform-job/" job-id)))))
+                 (is (true? (:can_run (some #(when (= job-id (:id %)) %)
+                                            (mt/user-http-request :lucky :get 200 "transform-job"))))))
                (testing "an analyst who reads the job, on an instance where remote sync keeps synced content read-only"
                  (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
                    (mt/user-http-request :lucky :post 204 (str "transform-job/" job-id "/runs/" run-id "/cancel"))
@@ -698,7 +702,7 @@
         (mt/with-test-user :crowberto
           (let [count-list (fn []
                              (t2/with-call-count [call-count]
-                               (doall (t2/hydrate (vec (t2/select :model/TransformJob)) :tag_ids :last_run :can_execute))
+                               (doall (t2/hydrate (vec (t2/select :model/TransformJob)) :tag_ids :last_run :can_run))
                                (call-count)))
                 few        (count-list)]
             (mt/with-temp [:model/TransformJob _ {:name "Count 4" :schedule "0 0 0 * * ?"}

@@ -39,6 +39,11 @@
   []
   (t2/select-pks-set :model/Collection :authority_level :official))
 
+(mu/defn remote-synced-collection-ids
+  "The IDs of the remote-synced Collections."
+  []
+  (t2/select-pks-set :model/Collection :is_remote_synced true))
+
 (mu/defn unarchived-dashboard-ids-in-collections-reducible
   "Reducible `:id` rows of the unarchived Dashboards in the Collections with `collection-ids`."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]

@@ -85,7 +85,7 @@ OIDC doesn't define a standard groups claim. You'll need to configure your IdP t
 
 Metabase saves each mapping as soon as you add, edit, or remove the mapping. To edit a mapping, hover over the mapping and click the pencil icon.
 
-![OIDC group mapping](images/oidc-group-mapping.png)
+![OIDC group mapping](https://cdn.metabase.com/docs/fd4e98d354260ffd9826bde3c5d06aa2328ae6a13b067002890020136e4a4093/oidc-group-mapping.png)
 
 ### How group mapping works
 
@@ -122,9 +122,12 @@ You can turn auto-provisioning off under **Admin** > **Settings** > **Authentica
 
 ### How auto-provisioning works
 
-If auto-provisioning is on, when someone logs in via OIDC, Metabase will look up the account by email (case-insensitive). If an account with that email already exists, Metabase links the OIDC identity to that existing account, and the account [keeps its password](./managing.md#signing-in-via-sso-keeps-your-password-login). On each OIDC login, Metabase updates the account's name from the IdP's claims. Otherwise, Metabase will automatically create a new account.
+If auto-provisioning is on, when someone logs in via OIDC, Metabase looks up the account by email (case-insensitive):
 
-If auto-provisioning is off, and no matching account exists, the person gets an error, and can't log in.
+- If the account exists, Metabase links the OIDC identity to it and updates the account's name from the IdP's claims on each login. The account [keeps its password](./managing.md#signing-in-via-sso-keeps-your-password-login). If the account is deactivated, Metabase [reactivates it](./managing.md#deactivating-an-account).
+- If no account exists, Metabase creates one.
+
+If auto-provisioning is off, people without accounts or with deactivated accounts get an error, and can't log in.
 
 ## Environment variables
 

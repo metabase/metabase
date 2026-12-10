@@ -103,6 +103,11 @@
                                              :id [:in %])
                           user-ids))
 
+(mu/defn active-user-ids :- [:maybe [:set ::lib.schema.id/user]]
+  "The IDs of the active Users among `user-ids`, or nil when there are none."
+  [user-ids :- [:set ::lib.schema.id/user]]
+  (mdb/select-batched-set #(t2/select-pks-set :model/User :id [:in %] :is_active true) user-ids))
+
 (mu/defn group-queryable-databases :- [:sequential [:map [:id ms/PositiveInt] [:name :string]]]
   "The id and name, in name order, of the databases other than the Sample Database that the group with `group-id` can
   query in any way: a create-queries permission other than `:no` on the database or on one of its tables."

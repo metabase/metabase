@@ -50,6 +50,13 @@
    members :- ::data-testing.schema/test-suite-run.stored-members]
   (data-testing.db/add-members-to-ended-suite-run! run-id members))
 
+(mu/defn delete-test-suite-runs! :- :int
+  "Delete the TestSuiteRuns with `ids`, and return how many rows were deleted."
+  [ids :- [:sequential ms/PositiveInt]]
+  (if (seq ids)
+    (data-testing.db/delete-test-suite-runs! (vec ids))
+    0))
+
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
 (defmethod app-db-copy/spec :model/TestSuiteRun [_model]

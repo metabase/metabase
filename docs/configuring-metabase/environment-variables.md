@@ -456,6 +456,22 @@ When true, the analyze phase of sync labels every unlabeled field with a data_se
 Scans run with the scheduled analyze pass and with Sync database schema now on a database's admin
   page. Fields that already carry a label, including PUBLIC, are not rescanned.
 
+### `MB_DATA_TEST_RUN_RESULT_RETENTION_DAYS`
+
+- Type: integer
+- Default: `30`
+
+How many days a test run keeps its stored result. Older results are cleared daily; the runs stay in the history
+  until `data-test-run-retention-days` removes them. Set to 0 to keep every result.
+
+### `MB_DATA_TEST_RUN_RETENTION_DAYS`
+
+- Type: integer
+- Default: `180`
+
+How many days finished test runs and suite runs stay in the history. Older ones are deleted daily, except the
+  newest run of each test that still exists. Set to 0 to keep every run.
+
 ### `MB_DB_CONNECTION_TIMEOUT_MS`
 
 - Type: integer
@@ -872,6 +888,108 @@ Options:
 Defaults to external-only on Metabase Cloud and allow-private when self-hosted.
 
 Set this when custom maps must load GeoJSON from a server on this machine (allow-all), or to restrict them to public hosts (external-only). Defaults to external-only on Metabase Cloud and allow-private when self-hosted. Metabase refuses to start if this is set to anything but one of the three policies.
+
+### `MB_GIT_SYNC_AUTO_IMPORT`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: boolean
+- Default: `false`
+- [Configuration file name](./config-file.md): `git-sync-auto-import`
+
+Whether a read-only instance pulls changes from the repository on a schedule.
+
+### `MB_GIT_SYNC_AUTO_IMPORT_RATE`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: integer
+- Default: `5`
+- [Configuration file name](./config-file.md): `git-sync-auto-import-rate`
+
+How often, in minutes, a read-only instance that pulls automatically checks the repository for changes.
+
+### `MB_GIT_SYNC_BRANCH`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: string
+- Default: `null`
+- [Configuration file name](./config-file.md): `git-sync-branch`
+
+The branch of the repository to sync with, such as `main`. The `folder` mode ignores it.
+
+### `MB_GIT_SYNC_BRANCH_READ_ONLY`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: boolean
+- Default: `false`
+- [Configuration file name](./config-file.md): `git-sync-branch-read-only`
+
+Whether a read-write instance keeps the synced branch read-only: synced content is edited in worktrees, which push other branches, and changes reach the synced branch only through a reviewed pull request.
+
+### `MB_GIT_SYNC_MODE`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: keyword
+- Default: `git`
+- Environment variable only: you can't set this in the Admin settings or in a [configuration file](./config-file.md).
+
+Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `folder`, it never pushes, and pulls from the folder at the file URL in `git-sync-url`; that folder must exist. Any other value means `git`.
+
+Only this environment variable sets it: the admin settings and the API can't change it.
+
+### `MB_GIT_SYNC_TASK_TIME_LIMIT_MS`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: integer
+- Default: `300000`
+- [Configuration file name](./config-file.md): `git-sync-task-time-limit-ms`
+
+How long, in milliseconds, a git integration task can go without a sign that it is still running before Metabase ends it.
+
+### `MB_GIT_SYNC_TIMEOUT_SECONDS`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: integer
+- Default: `60`
+- [Configuration file name](./config-file.md): `git-sync-timeout-seconds`
+
+How long, in seconds, git integration waits for the git repository to respond.
+
+### `MB_GIT_SYNC_TOKEN`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: string
+- Default: `null`
+- [Configuration file name](./config-file.md): `git-sync-token`
+
+An access token for the git repository, such as a personal access token.
+
+### `MB_GIT_SYNC_TYPE`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: keyword
+- Default: `read-only`
+- [Configuration file name](./config-file.md): `git-sync-type`
+
+Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only). An instance in the `folder` mode only pulls, whatever this setting says.
+
+### `MB_GIT_SYNC_URL`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: string
+- Default: `null`
+- [Configuration file name](./config-file.md): `git-sync-url`
+
+The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`. In the `folder` mode, the file URL of a folder on the server, such as `file:///srv/metabase`.
 
 ### `MB_GOOGLE_AUTH_AUTO_CREATE_ACCOUNTS_DOMAIN`
 
@@ -2297,86 +2415,6 @@ How long (in milliseconds) a Quartz queue message with no listener anywhere in t
 - [Configuration file name](./config-file.md): `redirect-all-requests-to-https`
 
 Force all traffic to use HTTPS via a redirect, if the site URL is HTTPS.
-
-### `MB_REMOTE_SYNC_AUTO_IMPORT`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: boolean
-- Default: `false`
-- [Configuration file name](./config-file.md): `remote-sync-auto-import`
-
-Whether a read-only instance pulls changes from the repository on a schedule.
-
-### `MB_REMOTE_SYNC_AUTO_IMPORT_RATE`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: integer
-- Default: `5`
-- [Configuration file name](./config-file.md): `remote-sync-auto-import-rate`
-
-How often, in minutes, a read-only instance that pulls automatically checks the repository for changes.
-
-### `MB_REMOTE_SYNC_BRANCH`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: string
-- Default: `null`
-- [Configuration file name](./config-file.md): `remote-sync-branch`
-
-The branch of the repository to sync with, such as `main`.
-
-### `MB_REMOTE_SYNC_GIT_TIMEOUT_SECONDS`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: integer
-- Default: `60`
-- [Configuration file name](./config-file.md): `remote-sync-git-timeout-seconds`
-
-How long, in seconds, git integration waits for the git repository to respond.
-
-### `MB_REMOTE_SYNC_TASK_TIME_LIMIT_MS`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: integer
-- Default: `300000`
-- [Configuration file name](./config-file.md): `remote-sync-task-time-limit-ms`
-
-How long, in milliseconds, a git integration task can go without a sign that it is still running before Metabase ends it.
-
-### `MB_REMOTE_SYNC_TOKEN`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: string
-- Default: `null`
-- [Configuration file name](./config-file.md): `remote-sync-token`
-
-An access token for the git repository, such as a personal access token.
-
-### `MB_REMOTE_SYNC_TYPE`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: keyword
-- Default: `read-only`
-- [Configuration file name](./config-file.md): `remote-sync-type`
-
-Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only).
-
-### `MB_REMOTE_SYNC_URL`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: string
-- Default: `null`
-- [Configuration file name](./config-file.md): `remote-sync-url`
-
-The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`.
 
 ### `MB_REPORT_TIMEZONE`
 
