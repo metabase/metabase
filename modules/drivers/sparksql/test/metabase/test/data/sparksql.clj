@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [metabase.driver :as driver]
    [metabase.driver.ddl.interface :as ddl.i]
+   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.util :as sql.u]
    [metabase.test.data.interface :as tx]
@@ -11,6 +12,7 @@
    [metabase.test.data.sql-jdbc :as sql-jdbc.tx]
    [metabase.test.data.sql-jdbc.execute :as execute]
    [metabase.test.data.sql-jdbc.load-data :as load-data]
+   [metabase.test.data.sql-jdbc.spec :as spec]
    [metabase.test.data.sql.ddl :as ddl]
    [metabase.util :as u]
    [metabase.util.log :as log]))
@@ -102,6 +104,21 @@
         (log/infof "Error inserting data: %s" (u/pprint-to-str 'red statements))
         (jdbc/print-sql-exception-chain e)
         (throw e)))))
+
+(defmethod tx/create-db! :sparksql
+  [driver {:keys [database-name] :as dbdef} & options]
+  (apply load-data/create-db! driver dbdef options)
+  (when (= database-name "test-data")
+    ;; Each VALUES batch writes one small file per executor thread. Compact the static orders fixture
+    ;; before sync so queries over its 18,760 rows need only four input tasks.
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver (spec/dbdef->spec driver :db dbdef) {:write? true}
+     (fn [conn]
+       (doseq [sql ["CREATE TABLE orders_compact LIKE orders"
+                    "INSERT INTO orders_compact SELECT /*+ COALESCE(4) */ * FROM orders"
+                    "DROP TABLE orders"
+                    "ALTER TABLE orders_compact RENAME TO orders"]]
+         (execute/execute-sql! driver conn sql))))))
 
 (defmethod load-data/row-xform :sparksql
   [_driver _dbdef tabledef]
