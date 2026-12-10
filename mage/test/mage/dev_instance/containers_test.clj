@@ -18,7 +18,8 @@
   Docker daemon answers (`:docker` is `:up`, `:down` or `:missing`), how many more connection checks fail
   (`:refusals`), the version `:lookups`, and the `:events` whose order a test checks."
   []
-  (atom {:containers {} :calls [] :docker :up :refusals 0 :lookups [] :events [] :backend-running? false}))
+  (atom {:containers {} :calls [] :docker :up :refusals 0 :lookups [] :events [] :backend-running? false
+         :local-images #{} :missing-images #{}}))
 
 (defn- arg-values
   "The values that follow each `flag` in `args`."
@@ -48,11 +49,21 @@
           "run"       (let [container (first (arg-values args "--name"))]
                         (if (contains? (:containers @world) container)
                           {:exit 125 :out "" :err (str "Conflict. The container name " container " is in use.")}
-                          (do (swap! world assoc-in [:containers container]
-                                     {:running? true
-                                      :image    (last args)
-                                      :labels   (into {} (map #(str/split % #"=" 2)) (arg-values args "--label"))})
+                          (do (swap! world #(-> %
+                                                (update :local-images conj (last args))
+                                                (assoc-in [:containers container]
+                                                          {:running? true
+                                                           :image    (last args)
+                                                           :labels   (into {}
+                                                                           (map (fn [label] (str/split label #"=" 2)))
+                                                                           (arg-values args "--label"))})))
                               ok)))
+          "image"     (if (contains? (:local-images @world) (last args))
+                        ok
+                        {:exit 1 :out "" :err (str "Error response from daemon: No such image: " (last args))})
+          "manifest"  (if (contains? (:missing-images @world) (last args))
+                        {:exit 1 :out "" :err (str "no such manifest: docker.io/library/" (last args))}
+                        ok)
           "start"     (if exists? (do (swap! world assoc-in [:containers container :running?] true) ok) missing)
           "stop"      (if exists? (do (swap! world assoc-in [:containers container :running?] false) ok) missing)
           "rm"        (if exists? (do (swap! world update :containers dissoc container) ok) missing)
@@ -70,6 +81,8 @@
                                                    :postgres {:latest "19"}}
                                                   [database version])
                                           (throw (ex-info "the lookup failed" {}))))
+              :supported-versions   (fn [database]
+                                      (get {:mysql ["9.7" "9.6" "8.4"] :mongo ["9.0"] :postgres ["19" "18"]} database))
               :accepts-connections? (fn [engine _ports]
                                       (swap! world update :events conj [:check engine])
                                       (neg? (:refusals (swap! world update :refusals dec))))}]
@@ -247,6 +260,41 @@
           (is (= ["run" "run"] (map first (calls world "run" "start" "rm"))))
           (is (= {"mysql" "mysql:9.7" "mongo" "mongo:9.0"} (images world)))
           (is (= (+ 13306 other-slot) (:port (component-status! root world "mysql"))))))
+      (mage! root world "down"))))
+
+(deftest a-looked-up-version-has-an-image-test
+  (fs/with-temp-dir [root {}]
+    (let [world (new-world)
+          slot  (str (first (free-slots)))]
+      (testing "latest is the newest supported version that has an image, and up says when that is not the newest"
+        (swap! world assoc :missing-images #{"mysql:9.7"})
+        (let [output (mage! root world "up" "--with" "mysql" "--with" "mongo:latest" "--slot" slot)]
+          (is (str/includes? output "mysql: the image mysql:9.7 does not exist, so latest is 9.6"))
+          (is (not (str/includes? output "mongo: the image"))))
+        (is (= {"mysql" "mysql:9.6" "mongo" "mongo:9.0"} (images world))))
+      (testing "the version found is the one saved with the container"
+        (swap! world assoc :missing-images #{})
+        (mage! root world "up")
+        (is (= "9.6" (:version (component-status! root world "mysql")))))
+      (mage! root world "down")
+      (testing "up fails, and creates nothing, when no supported version has an image"
+        (swap! world assoc :missing-images #{"mysql:9.7" "mysql:9.6" "mysql:8.4"} :local-images #{})
+        (is (re-find #"Could not configure mysql: .*mysql:9\.7 does not exist.*Give a version, as in mysql:<version>"
+                     (error-message! root world "up" "--with" "mysql" "--slot" slot)))
+        (is (re-find #"Could not configure mysql: .*mysql:8\.4 does not exist.*Give a version, as in mysql:<version>"
+                     (error-message! root world "up" "--with" "mysql:oldest" "--slot" slot)))
+        (is (empty? (:containers @world)))))))
+
+(deftest up-says-when-docker-pulls-an-image-test
+  (fs/with-temp-dir [root {}]
+    (let [world (new-world)
+          slot  (str (first (free-slots)))]
+      (testing "an image that is not on this machine"
+        (is (str/includes? (mage! root world "up" "--app-db" "postgres:17" "--slot" slot)
+                           "app-db: pulling the image postgres:17\n")))
+      (mage! root world "down")
+      (testing "an image that is on this machine"
+        (is (not (str/includes? (mage! root world "up" "--app-db" "postgres:17" "--slot" slot) "pulling"))))
       (mage! root world "down"))))
 
 (deftest a-later-with-keeps-the-saved-services-test

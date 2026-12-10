@@ -99,6 +99,18 @@
     (fetch-oldest-supported-version database db-info)
     (fetch-latest-supported-version database db-info)))
 
+(defn supported-versions
+  "The supported versions of `database`, a key of [[db-info]], newest first, as tags of the database's Docker
+  image. Asks endoflife.date. Empty for a database that the site does not list."
+  [database]
+  (let [info (get db-info database)]
+    (when (:eol-url info)
+      (->> (all-versions info)
+           (filter supported?)
+           (sort-by (fn [{:keys [releaseDate]}] (java.time.LocalDate/parse releaseDate)))
+           reverse
+           (map :cycle)))))
+
 (defn supported-version
   "The version of `database`, a key of [[db-info]], that `version` stands for: `:oldest` is the oldest supported
   version, and `:latest` the newest supported one. Returns it as a tag of the database's Docker image. Asks
@@ -108,11 +120,7 @@
   (let [info (or (get db-info database)
                  (throw (ex-info (str "No versions are known for " (name database) ".") {:database database})))]
     (if (and (= version :latest) (:eol-url info))
-      (->> (all-versions info)
-           (filter supported?)
-           (sort-by (fn [{:keys [releaseDate]}] (java.time.LocalDate/parse releaseDate)))
-           last
-           :cycle)
+      (first (supported-versions database))
       (resolve-version info database version))))
 
 ;; Docker stuff:

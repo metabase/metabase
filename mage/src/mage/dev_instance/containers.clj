@@ -12,7 +12,8 @@
    [clojure.edn :as edn]
    [clojure.string :as str]
    [mage.dev-instance.ports :as ports]
-   [mage.start-db :as start-db])
+   [mage.start-db :as start-db]
+   [medley.core :as m])
   (:import
    (java.net InetSocketAddress Socket)))
 
@@ -132,11 +133,42 @@
 
 ;;; Versions
 
+(defn- image-of [engine version]
+  (str (:image (engines engine)) ":" version))
+
+(defn- image-exists?
+  "False when Docker says that no registry has `image`. True when the image is on this machine or in a
+  registry, and also when Docker cannot tell, so that only a known absence counts."
+  [docker image]
+  (or (zero? (:exit (docker ["image" "inspect" image] nil)))
+      (not (re-find #"(?i)no such manifest|manifest unknown" (str (:err (docker ["manifest" "inspect" image] nil)))))))
+
+(defn- supported
+  "Calls `look-up`, which asks `mage.start-db` about the supported versions of `engine`. Throws, with a message
+  for the user, when it fails or finds nothing."
+  [engine word look-up]
+  (or (try
+        (look-up)
+        (catch Exception e
+          (throw (ex-info (str "Could not look up the " word " supported version of " engine ": "
+                               (ex-message e) ". Give a version instead, as in " engine ":<version>.")
+                          {}
+                          e))))
+      (throw (ex-info (str "Found no supported version of " engine ". Give a version, as in " engine
+                           ":<version>.")
+                      {}))))
+
 (defn- look-up-version
-  "The image tag that `word`, \"oldest\" or \"latest\", stands for with `engine`. `supported-version` looks up the
-  versions that `mage.start-db` knows."
-  [supported-version engine word]
-  (let [{:keys [default-version]} (engines engine)]
+  "The image tag that `word`, \"oldest\" or \"latest\", stands for with `engine`: a supported version whose
+  image exists. The newest supported version can be one that has no image yet, and then \"latest\" is the
+  newest one that has, which this function prints for the component named `component-name`."
+  [{:keys [docker supported-version supported-versions]} component-name engine word]
+  (let [{:keys [default-version]} (engines engine)
+        exists?                   #(image-exists? docker (image-of engine %))
+        no-image                  #(throw (ex-info (str "The " word " supported version of " engine " is " %
+                                                        ", and the image " (image-of engine %) " does not exist."
+                                                        " Give a version, as in " engine ":<version>.")
+                                                   {}))]
     (cond
       (and default-version (= "latest" word))
       default-version
@@ -147,16 +179,20 @@
                       {}))
 
       :else
-      (or (try
-            (supported-version (keyword engine) (keyword word))
-            (catch Exception e
-              (throw (ex-info (str "Could not look up the " word " supported version of " engine ": "
-                                   (ex-message e) ". Give a version instead, as in " engine ":<version>.")
-                              {}
-                              e))))
-          (throw (ex-info (str "Found no supported version of " engine ". Give a version, as in " engine
-                               ":<version>.")
-                          {}))))))
+      (let [version (supported engine word #(supported-version (keyword engine) (keyword word)))]
+        (cond
+          (exists? version)
+          version
+
+          (= "latest" word)
+          (let [older (or (m/find-first exists? (remove #{version} (supported-versions (keyword engine))))
+                          (no-image version))]
+            (println (str component-name ": the image " (image-of engine version) " does not exist, so latest is "
+                          older))
+            older)
+
+          :else
+          (no-image version))))))
 
 (defn- split-value
   "The engine and the version of an option value such as \"postgres:17\". The version is nil when none is given."
@@ -239,13 +275,13 @@
   "The `:requested` and `:version` of the container of `engine`: those of the container `existing` when it runs
   that engine and the user asked for no other version, and otherwise the version the user asked for, with
   \"oldest\" and \"latest\" looked up. Without `requested`, a new container gets the latest."
-  [supported-version existing engine requested]
+  [opts component-name existing engine requested]
   (if (and (= engine (:engine existing)) (same-version? existing requested))
     (select-keys existing [:version :requested])
     (let [requested (or requested "latest")]
       {:requested requested
        :version   (if (#{"oldest" "latest"} requested)
-                    (look-up-version supported-version engine requested)
+                    (look-up-version opts component-name engine requested)
                     requested)})))
 
 (defn- settle
@@ -253,18 +289,18 @@
   user asked for (`requested` is nil when no version was given) and the container that exists. An existing
   container keeps its version. One that differs in engine, version or host ports from what this run asks for is
   refused."
-  [{:keys [docker supported-version]} settings component-name engine requested host-ports]
+  [{:keys [docker] :as opts} settings component-name engine requested host-ports]
   (let [container (container-name settings component-name)
         existing  (inspect docker container)
         differs   (when existing (difference existing engine requested host-ports))
         wanted    (merge {:container container :engine engine :ports host-ports}
-                         (settle-version supported-version existing engine requested))]
+                         (settle-version opts component-name existing engine requested))]
     (when differs
       (throw (ex-info (str component-name " has a " (describe existing) " container" differs
                            ". up does not change a container that exists. To change it, run ./bin/mage"
                            " dev-instance down first, which removes the instance's containers and data.")
                       {})))
-    (assoc wanted :image (str (:image (engines engine)) ":" (:version wanted)))))
+    (assoc wanted :image (image-of engine (:version wanted)))))
 
 (defn- configure
   "Returns `settings` with the container of the component named `component-name` described under `:containers`,
@@ -282,9 +318,14 @@
    {:restart-on (fn [settings]
                   (get-in settings [:containers component-name]))
     :start      (fn [{:keys [settings]}]
-                  (let [{:keys [container] :as wanted} (get-in settings [:containers component-name])
+                  (let [{:keys [container image] :as wanted} (get-in settings [:containers component-name])
                         existing                       (inspect docker container)
-                        create!                        #(docker! docker (run-args settings component-name wanted))]
+                        create!                        (fn []
+                                                         (when-not (zero? (:exit (docker ["image" "inspect" image]
+                                                                                         nil)))
+                                                           (println (str component-name ": pulling the image "
+                                                                         image)))
+                                                         (docker! docker (run-args settings component-name wanted)))]
                     (cond
                       (nil? existing)       (create!)
                       (:running? existing)  nil
@@ -350,6 +391,7 @@
 (defn- default-opts [opts]
   (merge {:docker               run-docker
           :supported-version    start-db/supported-version
+          :supported-versions   start-db/supported-versions
           :accepts-connections? accepts-connections?}
          opts))
 
@@ -368,7 +410,8 @@
 
   `opts` replaces what the component reaches outside with; tests pass these. `:docker` is a function of the
   arguments of a `docker` command and an options map that returns `:exit`, `:out` and `:err`.
-  `:supported-version` replaces `mage.start-db/supported-version`.
+  `:supported-version` replaces `mage.start-db/supported-version`, and `:supported-versions`
+  `mage.start-db/supported-versions`.
   `:accepts-connections?` is a function of an engine and its host ports."
   ([] (app-db nil))
   ([opts]
