@@ -36,6 +36,7 @@ import {
   setDashboardMode,
   useDashboardMode,
 } from "../DashboardMode";
+import { useCardShortcuts } from "../DashboardMode/use-card-shortcuts";
 import { DashboardParameterPanel } from "../DashboardParameterPanel";
 import { DashboardSidebars } from "../DashboardSidebars";
 import { DashboardTabs } from "../DashboardTabs";
@@ -61,6 +62,7 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
   const hasDockedSidebar = isSharing || sidebar.name === SIDEBAR_NAME.events;
 
   useDashboardChartPaste();
+  useCardShortcuts();
   useDashboardTimelines();
 
   // PROTOTYPE: a dashboard is edited in Build and Style modes. Editing always
