@@ -628,7 +628,7 @@
               (is (= (header-with-auto-pk ["Dirección" "País"])
                      (column-display-names-for-table table))))))))))
 
-(deftest detect-charset-test
+(deftest ^:parallel detect-charset-test
   (doseq [[encoding filename] [["UTF-8" "csv/utf-8.csv"]
                                ["UTF-8" "csv/48945-1.csv"]
                                ["UTF-8" "csv/48945-2.csv"]
@@ -669,7 +669,7 @@
 (defn- infer-separator [rows]
   (#'upload/infer-separator (reusable-string-reader (str/join "\n" rows))))
 
-(deftest infer-separator-test
+(deftest ^:parallel infer-separator-test
   (testing "doesn't error when checking alternative separators (#44034)"
     (let [rows ["\"c1\",\"c2\""
                 "\"a,b,c\",\"d\""]]
@@ -685,7 +685,7 @@
     (testing "will defer data width errors to insertion time if other separators are degenerate"
       (is (= \, (infer-separator lines))))))
 
-(deftest infer-separator-priority-test
+(deftest ^:parallel infer-separator-priority-test
   (testing "Multiple header columns"
     ;; Despite inconsistent counts, we pick \;
     (is (= \; (infer-separator ["a;b" "1"]))))
@@ -708,7 +708,7 @@
     (is (= \; (infer-separator ["a\tb;c"
                                 "1\t2;3"])))))
 
-(deftest infer-separator-multiline-test
+(deftest ^:parallel infer-separator-multiline-test
   (testing "it picks the only viable separator forced by a quote"
     (is (= \; (infer-separator ["name, first;surname"
                                 "bond, james;bond"
@@ -2657,7 +2657,7 @@
              (map u/lower-case-en
                   (#'upload/derive-display-names ::short-column-test-driver original)))))))
 
-(deftest allow-lists-transitivity-test
+(deftest ^:parallel allow-lists-transitivity-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
     (testing "driver allow lists should be transitively closed."
       ;; Imagine it was possible to go from (int -> float) and (bool -> int) - but not (bool -> float).

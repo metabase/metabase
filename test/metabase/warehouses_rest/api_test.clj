@@ -1734,7 +1734,7 @@
                 (testing "DB should still come back, even though driver is invalid :shrug:"
                   (is (contains? db-ids db-id)))))))))))
 
-(deftest ^:mb/driver-tests db-metadata-tables-have-non-nil-schemas
+(deftest ^:parallel ^:mb/driver-tests db-metadata-tables-have-non-nil-schemas
   (mt/test-drivers (mt/normal-drivers)
     (is (every? some?
                 (->> (mt/user-http-request :crowberto :get 200

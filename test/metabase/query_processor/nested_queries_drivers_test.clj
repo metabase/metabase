@@ -334,7 +334,7 @@
   (try (driver/column-name-length-limit driver)
        (catch Exception _ nil)))
 
-(deftest card-id-native-source-query-with-long-alias-test
+(deftest ^:parallel card-id-native-source-query-with-long-alias-test
   (testing "nested card with native query and long column alias (#47584)"
     (mt/test-drivers (set/intersection (mt/normal-drivers-with-feature :nested-queries)
                                        (descendants driver/hierarchy :sql))

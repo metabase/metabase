@@ -98,7 +98,7 @@
                                  (fingerprinters/fingerprinter (mi/instance :model/Field {:base_type :type/Text :effective_type :type/Temporal}))
                                  ["2007-12-03T10:15:30.00Z" "1970-01-01T00:00:01.234Z"])))))))))))
 
-(deftest ^:mb/driver-tests fingerprint-temporal-ignores-non-temporal-values-test
+(deftest ^:parallel ^:mb/driver-tests fingerprint-temporal-ignores-non-temporal-values-test
   (mt/test-driver :h2
     (testing "booleans and other objects in a temporal field are skipped instead of throwing"
       (is (= {:global {:distinct-count 3

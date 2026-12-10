@@ -82,7 +82,7 @@
                 ["5" "May 5, 2013"        "" "3" "49"]]
                (parse-and-sort-csv result)))))))
 
-(deftest ^:mb/driver-tests datetime-fields-are-untouched-when-exported
+(deftest ^:parallel ^:mb/driver-tests datetime-fields-are-untouched-when-exported
   (mt/test-drivers (mt/normal-drivers)
     (let [result (mt/user-http-request :crowberto :post 200 "dataset/csv"
                                        {:query       (mt/mbql-query users {:order-by [[:asc $id]], :limit 5})

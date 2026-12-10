@@ -402,7 +402,7 @@
                           ((fn [m] (update-vals m #(into #{} (mapv first %)))))
                           (apply concat)))))))))))
 
-(deftest pivot-export-currency-in-header-default-test
+(deftest ^:parallel pivot-export-currency-in-header-default-test
   (mt/test-drivers #{:h2 :postgres}
     (testing "Currency symbols are shown inline in pivot exports even with the default `currency_in_header` (UXW-4499).
               Pivot measures have no column header to carry the symbol, matching the in-app pivot table."
@@ -452,7 +452,7 @@
               (is (every? #(str/includes? % "[$$]") measure-formats))
               (is (seq measure-formats)))))))))
 
-(deftest pivot-export-of-filter-only-stage-test
+(deftest ^:parallel pivot-export-of-filter-only-stage-test
   (testing "Pivoted exports of a pivot card whose last stage only filters export its rows as a table (#79651)"
     (mt/dataset test-data
       (let [mp      (mt/metadata-provider)
@@ -750,7 +750,7 @@
                 (is (= "Grand totals"
                        (first (last result))))))))))))
 
-(deftest ^:mb/driver-tests multi-measure-pivot-tables-headers-test
+(deftest ^:parallel ^:mb/driver-tests multi-measure-pivot-tables-headers-test
   (testing "Pivot tables with multiple measures correctly include the measure titles in the final header row."
     (mt/test-drivers #{:h2 :postgres}
       (mt/dataset test-data
@@ -1252,7 +1252,7 @@
           (is (= [["Discount"] ["[$$]6.42"]]
                  (card-download card {:export-format :xlsx :format-rows true}))))))))
 
-(deftest clean-errors-test
+(deftest ^:parallel clean-errors-test
   (testing "Queries that error should not include visualization settings (metabase-private #233)"
     (mt/with-dynamic-fn-redefs [formatter/number-formatter (fn [& _args] (fn [_] (throw (Exception. "Test Exception"))))]
       (mt/with-temp [:model/Card {card-id :id} {:display                :table
@@ -1292,7 +1292,7 @@
                   (testing (format "String \"%s\" is not in the error message." illegal)
                     (is (not (str/includes? results-string illegal)))))))))))))
 
-(deftest ^:mb/driver-tests unpivoted-pivot-results-do-not-include-pivot-grouping
+(deftest ^:parallel ^:mb/driver-tests unpivoted-pivot-results-do-not-include-pivot-grouping
   (testing "If a pivot question is downloaded or exported unpivoted, the results do not include 'pivot-grouping' column"
     (mt/test-drivers #{:h2 :postgres}
       (doseq [export-format ["csv" "xlsx" "json"]]
@@ -1316,7 +1316,7 @@
                 (is (= 2
                        (count (second data))))))))))))
 
-(deftest ^:mb/driver-tests unpivoted-pivot-results-use-correct-formatters-in-xlsx
+(deftest ^:parallel ^:mb/driver-tests unpivoted-pivot-results-use-correct-formatters-in-xlsx
   (testing "If a pivot question is downloaded or exported unpivoted as XLSX, the formatters are set up properly (#48158)"
     (mt/test-drivers #{:h2 :postgres}
       (mt/dataset test-data
@@ -1743,7 +1743,7 @@
                       ["Grand totals" "25" "490" "19.6" "-5" "55"]]
                      (normalize-nums result))))))))))
 
-(deftest table-exports-with-non-integral-scale
+(deftest ^:parallel table-exports-with-non-integral-scale
   (testing "Non integral scale values should be respected in table exports (csv, xlsx, json)"
     (mt/dataset test-data
       (mt/with-temp [:model/Card card-scaled  {:display                :table
@@ -1857,7 +1857,7 @@
             (is (= "Custom Title"
                    (second (first res))))))))))
 
-(deftest ^:mb/driver-tests pivot-subtotal-formatting-in-xlsx-test
+(deftest ^:parallel ^:mb/driver-tests pivot-subtotal-formatting-in-xlsx-test
   (testing "Pivot table subtotals in XLSX exports use formatted values as strings rather than XLSX formatting codes (#57442)"
     (mt/test-drivers #{:h2 :postgres}
       (mt/dataset test-data
