@@ -350,6 +350,46 @@
    subject-ids    :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec model subject-column [:in %]) subject-ids))
 
+(mu/defn transform-ids-of-databases :- [:sequential ::lib.schema.id/transform]
+  "The ids of the Transforms whose source is in one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (app-db/select-batched #(t2/select-pks-vec :model/Transform :source_database_id [:in %]) database-ids))
+
+(mu/defn card-ids-of-databases :- [:sequential ::lib.schema.id/card]
+  "The ids of the Cards whose query is on one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (app-db/select-batched #(t2/select-pks-vec :model/Card :database_id [:in %]) database-ids))
+
+(mu/defn- ids-on-tables-of-databases :- [:sequential ms/PositiveInt]
+  "The ids of the rows of `model`, whose `table_id` names a Table, on a Table of one of the Databases with
+  `database-ids`."
+  [model        :- [:enum :model/Segment :model/Measure]
+   database-ids :- [:sequential ::lib.schema.id/database]]
+  (app-db/select-batched #(t2/select-pks-vec model {:join  [[(t2/table-name :model/Table) :table]
+                                                            [:= :table.id (u/qualified-key (t2/table-name model) :table_id)]]
+                                                    :where [:in :table.db_id %]})
+                         database-ids))
+
+(mu/defn segment-ids-of-databases :- [:sequential ::lib.schema.id/segment]
+  "The ids of the Segments on a Table of one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (ids-on-tables-of-databases :model/Segment database-ids))
+
+(mu/defn measure-ids-of-databases :- [:sequential ::lib.schema.id/measure]
+  "The ids of the Measures on a Table of one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (ids-on-tables-of-databases :model/Measure database-ids))
+
+(mu/defn model-implicit-action-ids-of-databases :- [:sequential ::lib.schema.id/action]
+  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (app-db/select-batched #(t2/select-pks-vec :model/Action {:join  [[(t2/table-name :model/Card) :card]
+                                                                    [:= :card.id (u/qualified-key (t2/table-name :model/Action) :model_id)]]
+                                                            :where [:and
+                                                                    [:= (u/qualified-key (t2/table-name :model/Action) :type) "implicit"]
+                                                                    [:in :card.database_id %]]})
+                         database-ids))
+
 (mu/defn saved-tests-with-inputs-containing :- [:sequential [:map
                                                              [:id ms/PositiveInt]
                                                              [:name :string]

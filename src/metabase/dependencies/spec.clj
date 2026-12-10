@@ -40,8 +40,9 @@
   - `:dependency-columns-of`, `{entity-type columns}`: an update of an entity of `entity-type` that changes one of
     `columns`, or any update of one written with its parts, has the dependency job compute again the dependencies of
     the entities of this model that depend on it.
-  - `:reads-default-schema?`, true for an entity whose dependencies read the default schema of a Database. A change of
-    any Database's default schema has the dependency job compute again the dependencies of every such entity.
+  - `:reads-default-schema-of`, a fn of Database ids returning `{entity-type #{entity-id}}`: the entities whose
+    dependencies read the default schema of one of those Databases. A change of that default schema has the dependency
+    job compute their dependencies again.
   - `:named-by`, a fn of a vector of rows of the model, created or deleted, returning `{entity-type #{entity-id}}`:
     the entities that may name one of the rows without a foreign key. The dependency job computes their dependencies
     again."
@@ -73,7 +74,7 @@
                                                 [:via  {:optional true} [:tuple :keyword :keyword]]]]
    [:part-columns             {:optional true} [:set :keyword]]
    [:dependency-columns-of    {:optional true} [:map-of :keyword [:set :keyword]]]
-   [:reads-default-schema?    {:optional true} :boolean]
+   [:reads-default-schema-of  {:optional true} ifn?]
    [:named-by                 {:optional true} ifn?]])
 
 (defmulti spec

@@ -152,6 +152,19 @@
                     [entity-type ids])))
           test-type->entity-type)))
 
+(mu/defn- saved-tests-on-databases :- [:map-of :keyword [:set ms/PositiveInt]]
+  "Returns the saved tests of `model`, as `{entity-type #{id}}`, whose runs send SQL to one of the Databases with
+  `database-ids`."
+  [model                                                       :- :keyword
+   {:keys [test-type subject-key subject-ids-of-databases]}   :- :map
+   database-ids                                                :- [:sequential ms/PositiveInt]]
+  (let [subject-ids (vec (distinct (subject-ids-of-databases database-ids)))
+        ids         (when (seq subject-ids)
+                      (data-testing.db/saved-test-ids-of-subjects model subject-key subject-ids))]
+    (if (seq ids)
+      {(test-type->entity-type test-type) (set ids)}
+      {})))
+
 (mu/defn saved-test-spec :- dependencies/Spec
   "The dependencies spec of the saved-test model `model`, whose saved-test spec is `test-spec`."
   [model                                                          :- :keyword
@@ -164,4 +177,4 @@
    :dependencies          saved-test-dependencies
    :dependency-columns    #{subject-key :inputs}
    :dependency-columns-of {test-type database-columns}
-   :reads-default-schema? true})
+   :reads-default-schema-of #(saved-tests-on-databases model test-spec %)})

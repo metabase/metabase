@@ -652,6 +652,33 @@
        (is (= #{[:card card-id] [:table table-id]}
               (edges-from :card-test test-id)))))))
 
+(defn- dependency-stale
+  "The `stale` count of the DependencyStatus of the entity `entity-type` `entity-id`."
+  [entity-type entity-id]
+  (t2/select-one-fn :stale :model/DependencyStatus :entity_type (name entity-type) :entity_id entity-id))
+
+(deftest ^:synchronized default-schema-change-marks-only-saved-tests-on-that-database-test
+  (mt/with-premium-features #{:dependencies :transforms-testing}
+    (mt/with-temp [:model/Database {db-a :id} {:engine :h2 :default_schema nil :details {}}
+                   :model/Database {db-b :id} {:engine :h2 :default_schema nil :details {}}
+                   :model/Card     {card-a :id} {:database_id   db-a
+                                                 :dataset_query {:database db-a :type :native
+                                                                 :native   {:query "SELECT * FROM ORDERS"}}}
+                   :model/Card     {card-b :id} {:database_id   db-b
+                                                 :dataset_query {:database db-b :type :native
+                                                                 :native   {:query "SELECT * FROM ORDERS"}}}]
+      (mt/with-model-cleanup [:model/CardTest :model/Dependency :model/DependencyStatus]
+        (let [test-a (create-card-test! card-a "on a" [(rows-input {:name "ORDERS"})])
+              test-b (create-card-test! card-b "on b" [(rows-input {:name "ORDERS"})])]
+          (deps.test/synchronously-run-dependency-job!)
+          (testing "premise: the dependency job leaves both saved tests up to date"
+            (is (= [0 0] [(dependency-stale :card-test test-a) (dependency-stale :card-test test-b)])))
+          (database/update-databases! [{:id db-a :default_schema "PUBLIC"}])
+          (testing "a change of the default schema of database A marks the saved test on A for recomputation"
+            (is (pos? (dependency-stale :card-test test-a))))
+          (testing "and leaves the saved test on database B up to date"
+            (is (zero? (dependency-stale :card-test test-b)))))))))
+
 (deftest ^:synchronized schemaless-input-without-default-schema-edge-test
   (schemaless-input-edges!
    nil

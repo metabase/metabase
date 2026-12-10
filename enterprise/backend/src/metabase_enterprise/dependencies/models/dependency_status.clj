@@ -64,11 +64,6 @@
    entity-ids     :- [:set ms/PositiveInt]]
   (dependencies.db/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids))
 
-(mu/defn mark-type-dependency-statuses-stale!
-  "Mark the DependencyStatuses of every entity of `entity-type` stale."
-  [entity-type :- ::dependencies.schema/entity-type]
-  (dependencies.db/mark-type-dependency-statuses-stale! entity-type))
-
 (mu/defn mark-data-app-dependency-statuses-stale!
   "Mark the DependencyStatuses of the DataApps whose resource collection is one of the Collections with
   `collection-ids` stale, in one UPDATE for each partition of them."

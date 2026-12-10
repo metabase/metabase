@@ -660,13 +660,6 @@
    entity-ids     :- [:set ms/PositiveInt]]
   (mark-dependents-stale! :model/DependencyStatus entity-type entity-ids dependent-type))
 
-(mu/defn mark-type-dependency-statuses-stale!
-  "Mark the DependencyStatuses of every entity of `entity-type` stale, in one UPDATE."
-  [entity-type :- ::dependencies.schema/entity-type]
-  (t2/query {:update (t2/table-name :model/DependencyStatus)
-             :set    (assoc fresh-attempts :stale one-more-write)
-             :where  [:= :entity_type (name entity-type)]}))
-
 (mu/defn mark-data-app-dependency-statuses-stale!
   "Mark the DependencyStatuses of the DataApps whose resource collection is one of the Collections with
   `collection-ids` stale, in one UPDATE for each `mdb/update-partition-size` of them."

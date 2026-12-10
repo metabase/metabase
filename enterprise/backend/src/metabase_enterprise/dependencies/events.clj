@@ -59,8 +59,8 @@
   dependent goes stale, as `{entity-type [entity]}`; `:dependents`, the entities whose direct dependents go stale;
   `:data-app-collections`, the resource collections of the data apps whose dependencies go stale;
   `:dependents-of-changes`, as `{dependent-type {entity-type #{entity-id}}}`, the entities whose dependents of
-  `dependent-type` have their dependencies computed again; `:default-schema-changed?`, whether a Database's default
-  schema changed; `:named`, as `{model [row]}`, the created and deleted rows of the models with `:named-by`;
+  `dependent-type` have their dependencies computed again; `:default-schema-databases`, the ids of the Databases whose
+  default schema changed; `:named`, as `{model [row]}`, the created and deleted rows of the models with `:named-by`;
   `:remapped-tables` and `:remap-targets`."
   [:fn {:error/message "an atom"} #(instance? clojure.lang.IAtom %)])
 
@@ -311,7 +311,7 @@
     (or dependency? parts? analysis? output? part? data-apps? dependents?
         (case model
           :model/Database    (boolean (when (u.events/changed? event :default_schema)
-                                        (swap! batched assoc :default-schema-changed? true)
+                                        (swap! batched update :default-schema-databases (fnil conj #{}) (:id object))
                                         true))
           :model/Dimension   (boolean (when (u.events/changed-any? event dimension-columns)
                                         (run! #(mark-dimension! batched lookups %) (distinct [previous-object object]))
@@ -324,7 +324,7 @@
   hold: the entities' own, the transitive dependents of the measures and snippets, the dependents, the data apps of the
   resource collections, the dependents of changes, the entities that read default schemas, the entities that name
   the created and deleted rows, the remapped Tables and the remap targets."
-  [{:keys [dependency analysis transitive dependents data-app-collections dependents-of-changes default-schema-changed?
+  [{:keys [dependency analysis transitive dependents data-app-collections dependents-of-changes default-schema-databases
            named remapped-tables remap-targets]}]
   (when (seq dependency)
     (models.dependency-status/mark-dependency-statuses-stale! dependency))
@@ -343,10 +343,13 @@
   (doseq [[dependent-type type->ids] dependents-of-changes
           [entity-type entity-ids]   type->ids]
     (models.dependency-status/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids))
-  (when default-schema-changed?
+  (when (seq default-schema-databases)
     (doseq [entity-type (dependencies/entity-types)
-            :when       (:reads-default-schema? (dependencies/entity-spec entity-type))]
-      (models.dependency-status/mark-type-dependency-statuses-stale! entity-type)))
+            :let        [reads-default-schema-of (:reads-default-schema-of (dependencies/entity-spec entity-type))]
+            :when       reads-default-schema-of
+            :let        [type->ids (reads-default-schema-of (vec default-schema-databases))]
+            :when       (seq type->ids)]
+      (models.dependency-status/mark-dependency-statuses-stale! type->ids)))
   (doseq [[model rows] named
           :let         [type->ids ((:named-by (dependencies/spec model)) rows)]
           :when        (seq type->ids)]

@@ -116,6 +116,7 @@
    :subjects          data-testing.db/cards-by-ids
    :database-id       card-database-id
    :database-columns  #{:dataset_query}
+   :subject-ids-of-databases data-testing.db/card-ids-of-databases
    :validate-test     validate-test
    :check-testable    data-testing.subject.card/check-testable
    :refuses-archived? true})
