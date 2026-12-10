@@ -454,7 +454,8 @@ class DashboardGridInner extends Component<
   copyDrag: {
     id: DashCardId;
     element: HTMLElement;
-    ghost: HTMLElement;
+    // made when copying starts: a press without a drag changes nothing on the page
+    ghost: HTMLElement | null;
     isCopy: boolean;
   } | null = null;
 
@@ -464,7 +465,17 @@ class DashboardGridInner extends Component<
       return;
     }
     copyDrag.isCopy = isCopy;
-    copyDrag.ghost.style.display = isCopy ? "" : "none";
+    if (isCopy && copyDrag.ghost == null) {
+      const ghost = copyDrag.element.cloneNode(true);
+      if (ghost instanceof HTMLElement) {
+        ghost.classList.add(DashCardS.CopyDragGhost);
+        copyDrag.element.before(ghost);
+        copyDrag.ghost = ghost;
+      }
+    }
+    if (copyDrag.ghost != null) {
+      copyDrag.ghost.style.display = isCopy ? "" : "none";
+    }
     // styles, not classes: the grid sets the classes of its items on each render
     copyDrag.element.style.cursor = isCopy ? "copy" : "";
   };
@@ -487,18 +498,13 @@ class DashboardGridInner extends Component<
     const dashcard = this.getVisibleCards().find(
       (card) => String(card.id) === oldItem.i,
     );
-    const ghost = element.cloneNode(true);
-    if (
-      !this.props.canCopyByDragging ||
-      dashcard == null ||
-      !(ghost instanceof HTMLElement)
-    ) {
+    // a drag that never stopped leaves nothing behind
+    this.copyDrag?.ghost?.remove();
+    this.copyDrag = null;
+    if (!this.props.canCopyByDragging || dashcard == null) {
       return;
     }
-    ghost.classList.add(DashCardS.CopyDragGhost);
-    ghost.style.display = "none";
-    element.before(ghost);
-    this.copyDrag = { id: dashcard.id, element, ghost, isCopy: false };
+    this.copyDrag = { id: dashcard.id, element, ghost: null, isCopy: false };
     this.setCopyMode(event.altKey);
     window.addEventListener("keydown", this.onCopyKey);
     window.addEventListener("keyup", this.onCopyKey);
@@ -527,7 +533,7 @@ class DashboardGridInner extends Component<
       !copyDrag.isCopy ||
       (oldItem.x === newItem.x && oldItem.y === newItem.y)
     ) {
-      ghost.remove();
+      ghost?.remove();
       return;
     }
     // The dragged card is hidden and goes back to its place at once, under its picture. The copy
@@ -544,7 +550,7 @@ class DashboardGridInner extends Component<
         position: { col: newItem.x, row: newItem.y },
       });
       setTimeout(() => {
-        ghost.remove();
+        ghost?.remove();
         element.style.visibility = "";
         element.style.transition = "";
       }, 150);

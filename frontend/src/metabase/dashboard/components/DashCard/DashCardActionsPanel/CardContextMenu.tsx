@@ -54,6 +54,8 @@ interface Props {
   onRemove: (dashcard: DashboardCard) => void;
   onAddClickBehavior: () => void;
   onAddParameter: (options: NewParameterOpts) => void;
+  /** Starts editing an embed or a link card */
+  onEditContent?: () => void;
 }
 
 const capitalize = (text: string) =>
@@ -77,6 +79,7 @@ export function CardContextMenu({
   onRemove,
   onAddClickBehavior,
   onAddParameter,
+  onEditContent,
 }: Props) {
   const dispatch = useDispatch();
   const draft = useCardDraft(dashcard);
@@ -157,6 +160,12 @@ export function CardContextMenu({
             />
             <Menu.Divider />
           </>
+        )}
+        {onEditContent != null && (
+          <Menu.Item
+            leftSection={<Icon name="pencil" />}
+            onClick={onEditContent}
+          >{t`Edit`}</Menu.Item>
         )}
         <Menu.Item
           leftSection={<PrototypeIcon name="copy" />}
