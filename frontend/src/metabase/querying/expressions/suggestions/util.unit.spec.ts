@@ -6,10 +6,11 @@ describe("hasLettersInOrder", () => {
     expect(hasLettersInOrder("datetimeDiff", "fdd")).toBe(false);
   });
 
-  it("should match a one-letter word only at the start of the label or of a column name", () => {
-    expect(hasLettersInOrder("True", "t")).toBe(true);
-    expect(hasLettersInOrder("[Title]", "t")).toBe(true);
+  it("should match a one-letter word only at the start of a word of the label", () => {
+    expect(hasLettersInOrder("abs", "a")).toBe(true);
+    expect(hasLettersInOrder("datetimeAdd", "a")).toBe(true);
+    expect(hasLettersInOrder("[Created At]", "a")).toBe(true);
+    expect(hasLettersInOrder("[Category]", "a")).toBe(false);
     expect(hasLettersInOrder("True", "u")).toBe(false);
-    expect(hasLettersInOrder("[Subtotal]", "t")).toBe(false);
   });
 });

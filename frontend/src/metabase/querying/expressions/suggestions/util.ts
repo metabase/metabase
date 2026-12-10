@@ -109,13 +109,27 @@ export function isFieldReference(token: Token | null) {
 }
 
 /**
- * True when the label has the letters of the word in order. Like CodeMirror's own filter, a
- * one-letter word only matches the start of the label, here also after the `[` of a column.
+ * The words of a label in lower case, with camelCase split: "datetimeAdd" gives "datetime" and
+ * "add".
+ */
+function getWords(label: string) {
+  return label
+    .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((labelWord) => labelWord.length > 0);
+}
+
+/**
+ * True when the label has the letters of the word in order. A one-letter word only matches the
+ * start of a word of the label, like "a" in "Created At" or in "datetimeAdd".
  */
 export function hasLettersInOrder(label: string, word: string) {
   const text = label.toLowerCase();
   if (word.length === 1) {
-    return text.replace(/^\[/, "").startsWith(word.toLowerCase());
+    return getWords(label).some((labelWord) =>
+      labelWord.startsWith(word.toLowerCase()),
+    );
   }
   let position = 0;
   for (const letter of word.toLowerCase()) {
