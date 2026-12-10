@@ -18,8 +18,8 @@
   [[sql.qp/apply-top-level-clause]] `:limit` transform (notably SQL Server's `TOP N` rewrite,
   which reads from `:select` and doesn't see `:select-distinct`).
 
-  The cast goes through [[sql.qp/cast-to-text]] so each driver picks its native text type
-  (Oracle's `VARCHAR2`, SQL Server's `VARCHAR(MAX)`, Spark SQL's `STRING`, etc.). The LIMIT
+  The cast is the `::sql.qp/cast-to-text` clause, so each driver picks its native text type
+  (Oracle's `VARCHAR2`, SQL Server's `VARCHAR(256)`, Spark SQL's `STRING`, etc.). The LIMIT
   goes through [[sql.qp/apply-top-level-clause]] so Oracle gets `WHERE rownum <= N` and
   SQL Server gets `SELECT TOP N`.
 
@@ -83,14 +83,17 @@
                        (h2x/identifier :table name))))
 
 (defn- cast-to-text-honeysql
-  "Driver-correct HoneySQL fragment for `CAST(col AS <driver's text type>)`."
-  [driver col-name]
-  (sql.qp/->honeysql driver [::sql.qp/cast-to-text {} (h2x/identifier :field col-name)]))
+  "Driver-correct HoneySQL that casts `field`'s column (its `:name`) to the driver's text type. Gives the driver
+  `field`'s `:database_type`, so that a driver can cast a type whose plain cast does not give readable text."
+  [driver field]
+  (sql.qp/->honeysql driver [::sql.qp/cast-to-text
+                             {:database-type (:database_type field)}
+                             (h2x/identifier :field (:name field))]))
 
 (defn- build-arm
   "HoneySQL for one UNION arm. `idx` is the field's position in the batch and becomes the arm's tag."
   [driver table field idx]
-  (let [cast-expr (cast-to-text-honeysql driver (:name field))
+  (let [cast-expr (cast-to-text-honeysql driver field)
         inner     {:select   [[[:inline idx] :field_idx]
                               [cast-expr :value_out]]
                    ;; `:from` wraps the identifier expression in an extra vector — `[[expr]]` so HoneySQL
