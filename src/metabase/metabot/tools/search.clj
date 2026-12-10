@@ -3,6 +3,8 @@
   (:require
    [clojure.string :as str]
    [medley.core :as m]
+   [metabase.analytics-interface.core :as analytics]
+   [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
    [metabase.collections.core :as collections]
    [metabase.global-system.system :as system]
@@ -328,20 +330,34 @@
   5)
 
 (def ^:private search-turns
-  "Turns for running a search, as `{:permits semaphore, :wait-ms ms}`.
+  "Turns for running a search, as `{:permits semaphore, :limit n, :wait-ms ms}`.
   Each search holds an app-DB connection, so one limit shared by every call keeps concurrent Metabot searches from
   taking the whole pool. A search waits at most `:wait-ms` for a turn, the app-DB pool's checkout timeout."
   (system/mutable-component-handle ::search-turns
                                    (constantly {:permits (Semaphore. max-concurrent-searches true)
+                                                :limit   max-concurrent-searches
                                                 :wait-ms 30000})))
 
+(defmethod analytics.core/pull-collector ::search-turns [_]
+  ;; Reading the semaphore is cheap, so every scrape refreshes the gauges.
+  {:min-interval-s 0
+   :f (fn []
+        (let [{:keys [^Semaphore permits limit]} @search-turns]
+          (analytics/set-gauge! :metabase-search/permits-in-use (- limit (.availablePermits permits)))
+          (analytics/set-gauge! :metabase-search/permits-waiting (.getQueueLength permits))))})
+
 (defn- with-search-turn
-  "Call `thunk` while holding a turn from [[search-turns]], or throw if none frees up in time."
-  [query models thunk]
+  "Call `thunk` while holding a turn from [[search-turns]], or throw if none frees up in time.
+  The wait is the `:queue` stage of `telemetry-caller`."
+  [telemetry-caller query models thunk]
   (let [{:keys [^Semaphore permits wait-ms]} @search-turns
         acquired? (volatile! false)]
     (try
-      (search/with-stage {:telemetry-engine :shared, :search-string query, :models models} :queue
+      (search/with-stage {:telemetry-engine :shared
+                          :telemetry-caller telemetry-caller
+                          :search-string    query
+                          :models           models}
+        :queue
         #(when-not (search/with-permit-attempt
                      (fn [] (vreset! acquired? (.tryAcquire permits wait-ms TimeUnit/MILLISECONDS))))
            (throw (ex-info "Too many searches are running; try again shortly." {:status-code 503}))))
@@ -361,10 +377,10 @@
   The outcome of a query that fails or cannot get a turn is `{:error e}`.
   An interrupt stops the search: it throws `InterruptedException` with the interrupt flag set, and cancels the
   workers."
-  [search-fn search-engine all-queries models]
+  [telemetry-caller search-fn search-engine all-queries models]
   (let [attempt (fn [query]
                   (try
-                    (with-search-turn query models #(search-fn query search-engine))
+                    (with-search-turn telemetry-caller query models #(search-fn query search-engine))
                     (catch InterruptedException e
                       (throw e))
                     (catch Exception e
@@ -520,7 +536,9 @@
                                 ;; An engine may fold the queries into one search; a failure is then charged to
                                 ;; every query that search held.
                                 covered  (if (= 1 (count searches)) [queries] (map vector queries))]
-                            (mapv #(assoc %1 :queries %2) (run-searches ranked-fn search-engine searches search-models) covered)))
+                            (mapv #(assoc %1 :queries %2)
+                                  (run-searches telemetry-caller ranked-fn search-engine searches search-models)
+                                  covered)))
         ;; NOTE: if we add more semantic engines, e.g. 3rd party vector dbs, we'll need to make this more maintainable
         semantic?       #{:search.engine/semantic}
         semantic-engine (u/seek semantic? (search.engine/active-engines))
@@ -531,7 +549,7 @@
                           (and filters-only?
                                (empty? terms)
                                (empty? phrases))
-                          [[(with-search-turn nil search-models #(ranked-fn nil nil))]]
+                          [[(with-search-turn telemetry-caller nil search-models #(ranked-fn nil nil))]]
 
                           ;; Perform semantic and non-semantic search respectively, then fuse results.
                           semantic-engine
@@ -572,6 +590,7 @@
                                                                    :is-superuser?   api/*is-superuser?*
                                                                    :offset          (or offset 0)
                                                                    :limit           limit}))
+                               :telemetry-caller telemetry-caller
                                :telemetry-query-length (reduce max 0 (map count (concat terms phrases)))
                                :telemetry-engine (case (count page-engines)
                                                    0 :unknown

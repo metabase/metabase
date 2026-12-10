@@ -197,10 +197,12 @@
    (prometheus/gauge :metabase-search/queue-size
                      {:description "Number of updates on the search indexing queue."})
    (prometheus/histogram :metabase-search/operation-duration-ms
-                         {:description (str "Search duration in milliseconds, once per API search or Metabot search "
-                                            "that reaches its handler, searches with no query text included. MCP and "
-                                            "Agent API searches are not counted. The caller is `api` or `metabot`. "
-                                            "`metabase-search/operations` counts the same searches by outcome.")
+                         {:description (str "Search duration in milliseconds, once per API search, Metabot search or "
+                                            "ranked MCP search that reaches its handler, searches with no query text "
+                                            "included; for MCP the timer covers the search and its collection paths, "
+                                            "not the response built from them. Agent API searches are not counted. The "
+                                            "caller is `api`, `metabot` or `mcp`. `metabase-search/operations` counts "
+                                            "the same searches by outcome.")
                           :labels      [:caller]
                           ;; Few edges, to keep the series count down. 30000 is the search-permit timeout and the
                           ;; default app-DB pool checkout timeout, so the share of searches that took longer than 30 s
@@ -212,22 +214,40 @@
                                           "although some of its queries failed, for example by timing out waiting "
                                           "for a shared search permit, even if it found nothing), `rejected` (the "
                                           "handler threw a 4xx error) or `error`. A Metabot search where no query "
-                                          "succeeds takes the outcome of its first failure, and a permit timeout is "
-                                          "`error`.")
+                                          "succeeds, and an MCP search where any query fails, take the outcome of the "
+                                          "first failure, and a permit timeout is `error`.")
                         :labels      [:caller :outcome]})
    (prometheus/histogram :metabase-search/rank-duration-ms
                          {:description (str "Duration in milliseconds of successful rank stages, by engine (`appdb`, "
-                                            "`in-place` or `semantic`), for nonblank API and Metabot queries. Includes "
-                                            "engine execution and permission filtering, and on the semantic engine any "
-                                            "keyword fallback. One Metabot search can execute several ranks in "
-                                            "parallel.")
+                                            "`in-place` or `semantic`), for nonblank API, Metabot and MCP queries. "
+                                            "Includes engine execution and permission filtering, and on the semantic "
+                                            "engine any keyword fallback. One Metabot or MCP search can execute "
+                                            "several ranks in parallel.")
                           :labels      [:engine]
                           :buckets     [10 50 100 250 1000 2500 10000 30000]})
+   (prometheus/counter :metabase-search/stage-ms
+                       {:description (str "Total milliseconds spent in each search stage, by caller, failures and "
+                                          "searches with no query text included. Every caller records `rank` and "
+                                          "`page`; API searches add `model-set` when they count available models, and "
+                                          "Metabot and MCP searches add `queue` (waiting for a shared search permit) "
+                                          "and `enrich`. Stages do not nest, but Metabot and MCP searches queue and "
+                                          "rank their queries on parallel workers, so their `queue` and `rank` totals "
+                                          "are worker time and can exceed wall-clock time. Agent API searches are not "
+                                          "counted.")
+                        :labels      [:caller :stage]})
    (prometheus/counter :metabase-search/permit-attempts
                        {:description (str "Attempts to take one of the search permits shared by Metabot, MCP and Agent "
                                           "API searches, by outcome: `acquired`, `timeout`, `interrupted` or `error`. "
                                           "API searches take no permit.")
                         :labels      [:outcome]})
+   ;; Refreshed at scrape time by the `pull-collector` in `metabase.metabot.tools.search`. They sample the permits, so
+   ;; they miss a burst between two scrapes. The attempts counter sees every attempt, and the `queue` stage of
+   ;; `stage-ms` sums the waits of Metabot and MCP searches.
+   (prometheus/gauge :metabase-search/permits-in-use
+                     {:description "Shared search permits held now. One Metabot or MCP search can hold all of them."})
+   (prometheus/gauge :metabase-search/permits-waiting
+                     {:description (str "Search workers waiting now for a shared search permit, an estimate. One "
+                                        "Metabot or MCP search runs up to one worker per permit.")})
    (prometheus/counter :metabase-search/response-ok
                        {:description "Number of successful search requests."})
    (prometheus/counter :metabase-search/response-error

@@ -2,6 +2,8 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.analytics-interface.core :as analytics]
+   [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
    [metabase.collections.models.collection :as collection]
    [metabase.dashboards.models.dashboard :as dashboard]
@@ -33,7 +35,7 @@
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2])
   (:import
-   (java.util.concurrent Semaphore)))
+   (java.util.concurrent Semaphore TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -531,7 +533,7 @@
   "Call `(thunk permits)` with Metabot's search turns bound to a fresh fair semaphore of `n` permits and `wait-ms`."
   [n wait-ms thunk]
   (let [permits (Semaphore. n true)]
-    (mc/with-bindings* {@#'search/search-turns {:permits permits, :wait-ms wait-ms}} thunk permits)))
+    (mc/with-bindings* {@#'search/search-turns {:permits permits, :limit n, :wait-ms wait-ms}} thunk permits)))
 
 (defn- term-search!
   "Start a keyword search for `queries` on another thread."
@@ -1849,16 +1851,46 @@
 
 (deftest queue-timeout-metrics-test
   (mt/with-test-user :rasta
-    (mt/with-prometheus-system! [_ system]
-      (do-with-search-turns
-       0 0
-       (fn [_]
-         (do-with-search-stub!
-          [:search.engine/appdb] {}
-          (fn []
-            (doseq [args [{:term-queries ["orders"]} {:filters-only? true}]]
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args))))
-            (is (= 2.0 (mt/metric-value system :metabase-search/permit-attempts {:outcome "timeout"}))))))))))
+    (do-with-search-turns
+     0 0
+     (fn [_]
+       (do-with-search-stub!
+        [:search.engine/appdb] {}
+        (fn []
+          (let [counted (atom [])
+                counts  (fn [metric] (filter #(= metric (first %)) @counted))]
+            (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
+              ;; One search per path that takes a permit: a ranked query, as MCP runs, and a listing over the
+              ;; filters. Each caller label comes from the test.
+              (doseq [args [{:term-queries ["orders"], :telemetry-caller :mcp}
+                            {:filters-only? true, :telemetry-caller :metabot}]]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args)))))
+            (is (=? [[:metabase-search/stage-ms {:caller "mcp", :stage "queue"} #(<= 0 %)]
+                     [:metabase-search/stage-ms {:caller "metabot", :stage "queue"} #(<= 0 %)]]
+                    (counts :metabase-search/stage-ms)))
+            (is (= [[:metabase-search/permit-attempts {:outcome "timeout"} 1]
+                    [:metabase-search/permit-attempts {:outcome "timeout"} 1]]
+                   (counts :metabase-search/permit-attempts))))))))))
+
+(deftest search-permit-gauges-test
+  (mt/with-prometheus-system! [_ system]
+    (do-with-search-turns
+     3 60000
+     (fn [^Semaphore permits]
+       (let [gauges (fn []
+                      ((:f (analytics.core/pull-collector ::search/search-turns)))
+                      {:in-use  (mt/metric-value system :metabase-search/permits-in-use)
+                       :waiting (mt/metric-value system :metabase-search/permits-waiting)})]
+         (.acquire permits 2)
+         (is (= {:in-use 2.0, :waiting 0.0} (gauges)))
+         (.acquire permits 1)
+         (let [waiter (future (.tryAcquire permits 30 TimeUnit/SECONDS))]
+           (try
+             (is (u/poll {:thunk #(.hasQueuedThreads permits), :done? true?, :timeout-ms 5000}))
+             (is (= {:in-use 3.0, :waiting 1.0} (gauges)))
+             (finally
+               (.release permits 3)
+               @waiter))))))))
 
 (deftest interrupted-search-stops-its-workers-test
   (testing "interrupting a search cancels its workers, and they take no further queries"

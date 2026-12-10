@@ -1617,6 +1617,7 @@
            queries
            query-processor
            request
+           search
            segments.schema
            server
            session

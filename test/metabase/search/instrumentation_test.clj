@@ -54,6 +54,21 @@
       (is (re-find #"metabase_search_rank_duration_ms_count\{[^}]*engine=\"appdb\""
                    (slurp (str "http://localhost:" port "/metrics")))))))
 
+(deftest stage-counter-test
+  (let [counted (atom [])
+        ctx     (fn [caller] (assoc (search-context :search.engine/appdb) :telemetry-caller caller))]
+    (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
+      (instrumentation/with-stage (ctx :mcp) :page (constantly {:data []}))
+      (is (thrown? ArithmeticException (instrumentation/with-stage (ctx :metabot) :enrich #(/ 1 0))))
+      (instrumentation/with-stage (ctx :metabot) :queue (constantly nil))
+      ;; Not counted: stages that overlap the summed ones, and a search with no instrumented caller.
+      (instrumentation/with-stage (ctx :api) :request (constantly {:data []}))
+      (instrumentation/with-stage (ctx nil) :rank (constantly [])))
+    (is (=? [[:metabase-search/stage-ms {:caller "mcp", :stage "page"} #(<= 0 %)]
+             [:metabase-search/stage-ms {:caller "metabot", :stage "enrich"} #(<= 0 %)]
+             [:metabase-search/stage-ms {:caller "metabot", :stage "queue"} #(<= 0 %)]]
+            @counted))))
+
 (deftest permit-attempts-test
   (mt/with-prometheus-system! [_ system]
     (is (true? (instrumentation/with-permit-attempt (constantly true))))
