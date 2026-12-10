@@ -128,6 +128,7 @@ export function getDataStudioTableRoutes() {
           <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
         </Route>
       )}
+      {PLUGIN_DATA_TESTING.getPublishedTableMeasureTestRoutes()}
       {PLUGIN_DEPENDENCIES.isEnabled && (
         <Route path=":tableId/dependencies" lazy={tableDependenciesPage}>
           <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />

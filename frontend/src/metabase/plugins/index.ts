@@ -41,11 +41,6 @@ export {
 export {
   PLUGIN_CONTENT_VERIFICATION,
   type EntityModerationIconProps,
-  type MetabotVerifiedContentConfigurationPaneProps,
-  type MetricFilterControlsProps,
-  type MetricFilterSettings,
-  type ModelFilterControlsProps,
-  type ModelFilterSettings,
   type ModerationReviewTextForDashboardProps,
   type ModerationReviewTextForQuestionProps,
   type ModerationStatusIconProps,
@@ -90,6 +85,7 @@ export {
 } from "./oss/library";
 export {
   PLUGIN_METABOT,
+  PLUGIN_METABOT_DOCTOR,
   type MetabaseAIProviderSetupProps,
 } from "./oss/metabot";
 export { PLUGIN_MODEL_PERSISTENCE } from "./oss/model-persistence";

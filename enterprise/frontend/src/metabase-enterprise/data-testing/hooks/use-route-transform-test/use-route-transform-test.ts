@@ -21,10 +21,11 @@ export function useRouteTransformTest() {
     error: transformError,
   } = useGetTransformQuery(transformId ?? skipToken);
   const {
-    data: test,
-    isLoading: isLoadingTest,
+    currentData: test,
+    isFetching: isFetchingTest,
     error: testError,
   } = useGetTransformTestQuery(testId ?? skipToken);
+  const isLoadingTest = isFetchingTest && test === undefined;
   const { readOnly, isLoadingDatabases, databasesError } =
     useTransformPermissions({ transform });
 

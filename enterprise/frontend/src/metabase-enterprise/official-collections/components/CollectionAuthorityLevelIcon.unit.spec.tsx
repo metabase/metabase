@@ -64,18 +64,18 @@ describe("CollectionAuthorityLevelIcon", () => {
       expect(queryOfficialIcon()).toBeInTheDocument();
     });
 
-    it("doesn't render when remote sync is enabled", () => {
+    it("renders when remote sync is enabled", () => {
       renderWithProviders(
         <CollectionAuthorityLevelIcon collection={OFFICIAL_COLLECTION} />,
         {
           storeInitialState: createMockState({
-            settings: mockSettings({ "remote-sync-enabled": true }),
+            settings: mockSettings({ "git-sync-enabled": true }),
           }),
         },
       );
       expect(
-        screen.queryByLabelText("official_collection icon"),
-      ).not.toBeInTheDocument();
+        screen.getByLabelText("official_collection icon"),
+      ).toBeInTheDocument();
     });
 
     it(`displays a tooltip by default`, async () => {

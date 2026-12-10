@@ -14,4 +14,4 @@
                                                org.ow2.asm/asm]}
   ;; original org.lz4:lz4-java project is discontinued, this is the maintained fork
   at.yawk.lz4/lz4-java {:mvn/version "1.11.4"}
-  com.github.luben/zstd-jni {:mvn/version "1.5.7-23"}}}
+  com.github.luben/zstd-jni {:mvn/version "1.5.7-29"}}}

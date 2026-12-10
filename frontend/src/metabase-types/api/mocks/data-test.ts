@@ -6,6 +6,7 @@ import type {
   DataTestFixtureData,
   DataTestRowsData,
   DataTestSqlData,
+  MeasureTest,
   SegmentTest,
   TransformTest,
 } from "metabase-types/api";
@@ -162,6 +163,32 @@ export function createMockActionTest(opts?: Partial<ActionTest>): ActionTest {
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     last_run: null,
+    ...opts,
+  };
+}
+
+export function createMockMeasureTest(
+  opts?: Partial<MeasureTest>,
+): MeasureTest {
+  return {
+    id: 1,
+    entity_id: "measure-test-1",
+    measure_id: 1,
+    creator_id: 1,
+    name: "Test",
+    description: null,
+    now: null,
+    inputs: [
+      {
+        table: { schema: "public", name: "orders" },
+        ...createMockDataTestRowsData(),
+      },
+    ],
+    expectations: [createMockDataTestEqualsExpectation()],
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    last_run: null,
+    can_run: true,
     ...opts,
   };
 }

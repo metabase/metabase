@@ -229,5 +229,14 @@ export type MeasureTest = {
   expectations: DataTestExpectation[];
   created_at: string;
   updated_at: string;
+  last_run: DataTestRun | null;
+  can_run: boolean;
   measure?: Measure;
 };
+
+export type ListMeasureTestsRequest = {
+  "measure-id"?: MeasureId;
+  "include-archived"?: boolean;
+};
+
+export type RunMeasureTestResponse = RunTransformTestResponse;

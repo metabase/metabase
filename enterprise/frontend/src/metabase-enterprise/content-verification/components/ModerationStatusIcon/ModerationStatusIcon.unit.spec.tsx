@@ -20,12 +20,12 @@ describe("ModerationStatusIcon", () => {
     expect(queryIcon("verified")).not.toBeInTheDocument();
   });
 
-  it("should not show icon when remote sync is enabled", () => {
+  it("should show an icon when remote sync is enabled", () => {
     renderWithProviders(<ModerationStatusIcon status="verified" />, {
       storeInitialState: createMockState({
-        settings: mockSettings({ "remote-sync-enabled": true }),
+        settings: mockSettings({ "git-sync-enabled": true }),
       }),
     });
-    expect(queryIcon("verified")).not.toBeInTheDocument();
+    expect(getIcon("verified")).toBeInTheDocument();
   });
 });
