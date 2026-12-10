@@ -18,6 +18,8 @@ import { Route } from "metabase/router";
 import {
   createMockDatabase,
   createMockTokenFeatures,
+  createMockUser,
+  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { getPythonTransformsRoutes, getPythonUpsellRoutes } from "./routes";
@@ -44,6 +46,12 @@ describe("python transform routes", () => {
 
     function setup() {
       const state = createMockState({
+        currentUser: createMockUser({
+          permissions: createMockUserPermissions({
+            can_access_transforms: true,
+            can_create_transforms: true,
+          }),
+        }),
         settings: mockSettings({
           "transforms-enabled": true,
           "token-features": createMockTokenFeatures({

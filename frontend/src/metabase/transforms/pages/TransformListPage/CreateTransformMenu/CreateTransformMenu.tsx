@@ -7,8 +7,10 @@ import { UpsellGem } from "metabase/common/components/upsells/components/UpsellG
 import { useHasTokenFeature } from "metabase/common/hooks";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
-import { getShouldShowPythonTransformsUpsell } from "metabase/transforms/selectors";
+import {
+  canCreateTransforms,
+  getShouldShowPythonTransformsUpsell,
+} from "metabase/transforms/selectors";
 import { Button, Center, Icon, Loader, Menu, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
@@ -36,7 +38,7 @@ export const CreateTransformMenu = () => {
   });
   const shouldShowPythonScriptOption =
     hasPythonTransformsFeature || shouldShowPythonTransformsUpsell;
-  const { remoteSyncReadOnly } = useTransformPermissions();
+  const canCreate = useSelector(canCreateTransforms);
 
   const handlePythonClick = () => {
     navigate(Urls.newPythonTransform()); // Route will show upsell modal if feature is not enabled
@@ -46,7 +48,7 @@ export const CreateTransformMenu = () => {
     }
   };
 
-  if (remoteSyncReadOnly) {
+  if (!canCreate) {
     return (
       <Tooltip
         label={t`Transforms can't be created while synced content is read-only here`}

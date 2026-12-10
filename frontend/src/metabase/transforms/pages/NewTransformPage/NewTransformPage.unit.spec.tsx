@@ -36,6 +36,8 @@ import {
   createMockTable,
   createMockTokenFeatures,
   createMockTransform,
+  createMockUser,
+  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 import {
   SAMPLE_DB_ID,
@@ -177,6 +179,12 @@ function setup({
   }
 
   const state = createMockState({
+    currentUser: createMockUser({
+      permissions: createMockUserPermissions({
+        can_access_transforms: true,
+        can_create_transforms: true,
+      }),
+    }),
     settings: mockSettings({
       "transforms-enabled": true,
       "token-features": createMockTokenFeatures({

@@ -38,7 +38,7 @@ interface SetupOpts {
 export const setup = ({
   remoteSyncBranch = null,
   isAdmin = true,
-  canAccessTransforms = false,
+  canAccessTransforms = isAdmin,
   isNavbarOpened = true,
   enterprisePlugins,
   tokenFeatures,

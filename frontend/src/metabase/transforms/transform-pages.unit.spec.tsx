@@ -47,6 +47,7 @@ import {
   createMockTransform,
   createMockTransformTag,
   createMockUser,
+  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 import {
   ORDERS_ID,
@@ -108,8 +109,15 @@ function setup({
   extraDatabases = [],
   sampleDatabaseTransformsPermission = "write",
   transforms = [TRANSFORM],
-  currentUser = createMockUser({ is_superuser: true }),
+  currentUser = createMockUser({
+    is_superuser: true,
+    permissions: createMockUserPermissions({
+      can_access_transforms: true,
+      can_create_transforms: !(isRemoteSyncEnabled && isRemoteSyncReadOnly),
+    }),
+  }),
 }: SetupOpts) {
+  const isReadOnlyHere = isRemoteSyncEnabled && isRemoteSyncReadOnly;
   // The transform list is virtualized and renders no rows without a size
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const database = createSampleDatabase({
@@ -131,14 +139,20 @@ function setup({
   setupSnippetCollectionsEndpoint();
   setupLibraryEndpoints();
   setupCustomVizPluginListEndpoint([]);
-  setupListTransformsEndpoint(transforms);
-  transforms.forEach((transform) => setupGetTransformEndpoint(transform));
+  const visibleTransforms = transforms.map((transform) =>
+    isReadOnlyHere ? { ...transform, can_write: false } : transform,
+  );
+  setupListTransformsEndpoint(visibleTransforms);
+  visibleTransforms.forEach((transform) =>
+    setupGetTransformEndpoint(transform),
+  );
   setupListTransformTagsEndpoint([createMockTransformTag({ name: "daily" })]);
   setupUserMetabotPermissionsEndpoint();
   setupUsersEndpoints([]);
   setupGetPythonLibraryEndpoint({
     path: "common.py",
     source: "def shared():\n    return 42\n",
+    can_write: !isReadOnlyHere,
   });
 
   const settings = mockSettings({
@@ -570,7 +584,14 @@ describe("new transform page (GDGT-2429)", () => {
 });
 
 // The e2e tests ran as a data analyst who is not an admin
-const ANALYST = createMockUser({ is_superuser: false, is_data_analyst: true });
+const ANALYST = createMockUser({
+  is_superuser: false,
+  is_data_analyst: true,
+  permissions: createMockUserPermissions({
+    can_access_transforms: true,
+    can_create_transforms: true,
+  }),
+});
 
 const QUERY_TRANSFORM = createMockTransform({
   id: 8,
@@ -617,7 +638,7 @@ describe("transform page and the transforms permission", () => {
       initialRoute: `/data-studio/transforms/${QUERY_TRANSFORM.id}`,
       isRemoteSyncReadOnly: false,
       isRemoteSyncEnabled: false,
-      transforms: [TRANSFORM, QUERY_TRANSFORM],
+      transforms: [TRANSFORM, { ...QUERY_TRANSFORM, can_write: false }],
       currentUser: ANALYST,
       sampleDatabaseTransformsPermission: "none",
       // the user may write transforms on another database only

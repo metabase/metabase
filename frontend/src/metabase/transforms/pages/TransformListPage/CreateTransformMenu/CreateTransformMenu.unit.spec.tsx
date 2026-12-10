@@ -23,6 +23,8 @@ import {
   createMockCollectionItem,
   createMockDatabase,
   createMockTokenFeatures,
+  createMockUser,
+  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 import {
   SAMPLE_DB_ID,
@@ -31,6 +33,13 @@ import {
 
 import { CreateTransformMenu } from "./CreateTransformMenu";
 
+const USER = createMockUser({
+  permissions: createMockUserPermissions({
+    can_access_transforms: true,
+    can_create_transforms: true,
+  }),
+});
+
 describe("CreateTransformMenu", () => {
   afterEach(() => {
     jest.restoreAllMocks();
@@ -38,7 +47,10 @@ describe("CreateTransformMenu", () => {
 
   it("shows the SQL query item", async () => {
     setupDatabasesEndpoints([createMockDatabase()]);
-    renderWithProviders(<CreateTransformMenu />, { withRouter: true });
+    renderWithProviders(<CreateTransformMenu />, {
+      withRouter: true,
+      storeInitialState: createMockState({ currentUser: USER }),
+    });
 
     await userEvent.click(
       await screen.findByRole("button", { name: "Create a transform" }),
@@ -59,6 +71,7 @@ describe("CreateTransformMenu", () => {
     async ({ hasTransformFeature, showsPython }) => {
       setupDatabasesEndpoints([createMockDatabase()]);
       const state = createMockState({
+        currentUser: USER,
         settings: mockSettings({
           "transforms-enabled": true,
           "token-features": createMockTokenFeatures({
@@ -137,6 +150,7 @@ describe("CreateTransformMenu", () => {
       ],
     });
     const state = createMockState({
+      currentUser: USER,
       settings: mockSettings({
         "transforms-enabled": true,
         "token-features": createMockTokenFeatures({

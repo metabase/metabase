@@ -18,8 +18,10 @@ import { useMetadataProvider } from "metabase/metadata-store";
 import { loadQueryEditorWithParameters } from "metabase/parameters/components/QueryEditorWithParameters";
 import { PLUGIN_TRANSFORMS_PYTHON } from "metabase/plugins";
 import { getInitialUiState } from "metabase/querying/editor/components/QueryEditor";
+import { useSelector } from "metabase/redux";
 import { type Location, useNavigate, useParams } from "metabase/router";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
+import { useTransformSourceDatabases } from "metabase/transforms/hooks/use-transform-source-databases";
+import { canCreateTransforms } from "metabase/transforms/selectors";
 import { Box, Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import * as Lib from "metabase-lib";
@@ -48,16 +50,16 @@ type NewTransformPageProps = {
 
 function NewTransformPage({ initialSource }: NewTransformPageProps) {
   const {
-    transformsDatabases,
-    remoteSyncReadOnly,
-    isLoadingDatabases,
-    databasesError: error,
-  } = useTransformPermissions();
+    databases,
+    isLoading: isLoadingDatabases,
+    error,
+  } = useTransformSourceDatabases();
+  const canCreate = useSelector(canCreateTransforms);
 
   const isEditorLoaded = useQueryEditorChunk();
   const isLoading = isLoadingDatabases || !isEditorLoaded;
 
-  if (isLoading || error != null || transformsDatabases == null) {
+  if (isLoading || error != null || databases == null) {
     return (
       <Center h="100%">
         <LoadingAndErrorWrapper loading={isLoading} error={error} />
@@ -65,7 +67,7 @@ function NewTransformPage({ initialSource }: NewTransformPageProps) {
     );
   }
 
-  if (remoteSyncReadOnly) {
+  if (!canCreate) {
     return (
       <PageContainer pos="relative" data-testid="transform-query-editor">
         <PaneHeader
@@ -83,10 +85,7 @@ function NewTransformPage({ initialSource }: NewTransformPageProps) {
   }
 
   return (
-    <NewTransformPageBody
-      initialSource={initialSource}
-      databases={transformsDatabases}
-    />
+    <NewTransformPageBody initialSource={initialSource} databases={databases} />
   );
 }
 
