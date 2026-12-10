@@ -20,6 +20,10 @@
 
 (def ^:private end-marker "# <<< dev-instance")
 
+;; A line of the block in a file that the component created. Only such a file is deleted with its block.
+(def ^:private created-marker
+  "# dev-instance created this file, and deletes it when no other line is left in it.")
+
 (defn- mise-file [settings]
   (str (fs/path (:root settings) "mise.local.toml")))
 
@@ -28,18 +32,19 @@
   [line]
   (second (re-matches #"\s*\[\[?\s*([^\[\]]+?)\s*\]\]?\s*(?:#.*)?" line)))
 
-(defn- without-block
-  "`lines` without the block that this component wrote. Throws when the block has no end."
+(defn- split-block
+  "Splits `lines` into `:block`, the lines of the block that this component wrote, and `:others`, the lines
+  without the block. `:block` is nil when `lines` have no block. Throws when the block has no end."
   [file lines]
-  (let [[before from-begin] (split-with #(not= begin-marker %) lines)]
-    (if (empty? from-begin)
-      lines
-      (let [[_block from-end] (split-with #(not= end-marker %) from-begin)]
-        (when (empty? from-end)
-          (throw (ex-info (str file " has the line that begins the dev-instance block and not the line \""
-                               end-marker "\" that ends it. Remove what is left of the block by hand.")
-                          {:file file})))
-        (concat before (rest from-end))))))
+  (let [[before from-begin] (split-with #(not= begin-marker %) lines)
+        [block from-end]    (split-with #(not= end-marker %) from-begin)]
+    (cond
+      (empty? from-begin) {:others lines}
+      (empty? from-end)   (throw (ex-info (str file " has the line that begins the dev-instance block and not the"
+                                               " line \"" end-marker "\" that ends it. Remove what is left of the"
+                                               " block by hand.")
+                                          {:file file}))
+      :else               {:block block :others (concat before (rest from-end))})))
 
 (defn- toml-string [value]
   (str "\""
@@ -60,13 +65,14 @@
 (defn- with-block
   "`lines`, which have no block, with a block that sets the variables of `env` in the `[env]` table. Throws
   when the file already sets one of the variables, or sets `env` in a form that a block cannot extend."
-  [file lines env]
+  [file lines env created?]
   (let [[before from-env] (split-with #(not= "env" (table-header %)) lines)
         env-lines         (take-while #(nil? (table-header %)) (rest from-env))
         top-level-lines   (take-while #(nil? (table-header %)) lines)
         taken             (sort (filter (set (keep key-of env-lines)) (keys env)))
         entries           (for [[variable value] (sort env)]
-                            (str variable " = " (toml-string value)))]
+                            (str variable " = " (toml-string value)))
+        begin             (cond-> [begin-marker] created? (conj created-marker))]
     (when (seq taken)
       (throw (ex-info (str file " already sets " (str/join ", " taken) " in [env]. Remove "
                            (if (next taken) "those lines" "that line") ", or run without the mise component.")
@@ -77,30 +83,31 @@
       (throw (ex-info (str file " sets env without an [env] table, which the mise component cannot add to."
                            " Move those settings into an [env] table, or run without the mise component.")
                       {:file file})))
-    (if (seq from-env)
-      (concat before [(first from-env) begin-marker] entries [end-marker] (rest from-env))
-      (concat lines [begin-marker "[env]"] entries [end-marker]))))
+    (cond
+      (seq from-env)       (concat before [(first from-env)] begin entries [end-marker] (rest from-env))
+      ;; The last line is empty when the file ends with a line break, and the block goes before that break.
+      (= "" (last lines))  (concat (butlast lines) begin ["[env]"] entries [end-marker ""])
+      :else                (concat lines begin ["[env]"] entries [end-marker]))))
 
-(defn- read-lines [file]
-  (if (fs/exists? file)
-    (str/split-lines (slurp file))
-    []))
+(defn- read-lines
+  "The lines of `file`, such that [[write-lines!]] given the same lines writes the same content."
+  [file]
+  (str/split (slurp file) #"\n" -1))
 
 (defn- write-lines!
-  "Makes `lines` the content of `file`. A new file is readable by its owner only. Deletes the file when
-  `lines` has nothing but blank lines."
+  "Makes `lines` the content of `file`. A new file is readable by its owner only."
   [file lines]
-  (if (every? str/blank? lines)
-    (fs/delete-if-exists file)
-    (do
-      (when-not (fs/exists? file)
-        (spit file "")
-        (fs/set-posix-file-permissions file "rw-------"))
-      (spit file (str (str/join "\n" lines) "\n")))))
+  (when-not (fs/exists? file)
+    (spit file "")
+    (fs/set-posix-file-permissions file "rw-------"))
+  (spit file (str/join "\n" lines)))
 
 (defn- start! [{:keys [settings]}]
-  (let [file (mise-file settings)]
-    (write-lines! file (with-block file (without-block file (read-lines file)) (process/full-env settings)))
+  (let [file                   (mise-file settings)
+        new?                   (not (fs/exists? file))
+        {:keys [block others]} (split-block file (if new? [""] (read-lines file)))
+        created?               (boolean (or new? (some #{created-marker} block)))]
+    (write-lines! file (with-block file others (process/full-env settings) created?))
     {:file file}))
 
 (defn- recorded?
@@ -118,16 +125,18 @@
                          (catch java.io.IOException e
                            (when (recorded? ctx)
                              (throw e))))]
-        (let [cleaned (without-block file lines)]
-          (when (not= lines cleaned)
-            (write-lines! file cleaned)))))))
+        (let [{:keys [block others]} (split-block file lines)]
+          (cond
+            (nil? block)                                                 nil
+            (and (some #{created-marker} block) (every? str/blank? others)) (fs/delete file)
+            :else                                                        (write-lines! file others)))))))
 
 (def component
   "The mise component. `up --with mise` turns it on. Its start step writes the instance's environment, the
   `:env` and the `:secret-env` of the settings, as a block in the `[env]` table of `<root>/mise.local.toml`, and creates the file or
   the table when it is missing. It fails, and writes nothing, when the file already sets one of the variables
-  in `[env]`. Its stop step removes the block, on `stop` as well as on `down`, and deletes the file when
-  nothing else is left in it. It rewrites the block when the environment changes.
+  in `[env]`. Its stop step removes the block, on `stop` as well as on `down`, and deletes a file that
+  the component created when nothing else is left in it. It rewrites the block when the environment changes.
 
   `stop` and `down` look for the block in the file whether or not the component is on, and whether or not the
   instance's saved files exist. Nothing else reads the file while the component is off, and nothing writes

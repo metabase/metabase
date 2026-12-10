@@ -122,7 +122,25 @@
       (testing "only the owner can read the new file, because the environment can hold a licence token"
         (is (= "rw-------" (fs/posix->str (fs/posix-file-permissions file)))))
       (mage! root components "down")
-      (is (not (fs/exists? file))))))
+      (is (not (fs/exists? file)))
+      (testing "also after a rerun rewrote the block, and without the saved files"
+        (mage! root components "up" "--with" "mise")
+        (mage! root components "restart" "mise")
+        (fs/delete-tree (fs/path root "local" "dev-instance"))
+        (mage! root components "down")
+        (is (not (fs/exists? file)))))))
+
+(deftest down-keeps-a-file-that-the-component-did-not-create-test
+  (doseq [content ["" "\n\n"]]
+    (testing (str "a file that held " (pr-str content))
+      (fs/with-temp-dir [root {}]
+        (let [file       (mise-file root)
+              components (components (atom instance-env))]
+          (spit file content)
+          (mage! root components "up" "--with" "mise")
+          (is (= instance-env (bot.env/read-mise-local-toml (str root))))
+          (mage! root components "down")
+          (is (= content (slurp file))))))))
 
 (deftest up-adds-an-env-table-to-a-file-without-one-test
   (fs/with-temp-dir [root {}]
