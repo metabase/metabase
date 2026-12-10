@@ -6,6 +6,7 @@ import {
 import type { Extension } from "@codemirror/state";
 
 import { isNotNull } from "metabase/utils/types";
+import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
 
@@ -119,7 +120,7 @@ function combine(sources: SyncCompletionSource[]) {
 function withOwnFilter(source: SyncCompletionSource): SyncCompletionSource {
   return (context) => {
     const result = source(context);
-    if (result == null || result.filter === false) {
+    if (isEmpty(result) || result.filter === false) {
       return result;
     }
     const word = context.state.sliceDoc(result.from, context.pos);
@@ -136,7 +137,7 @@ function withOwnFilter(source: SyncCompletionSource): SyncCompletionSource {
 function quietOnPlaceholder(
   source: SyncCompletionSource | null,
 ): SyncCompletionSource | null {
-  if (source == null) {
+  if (isEmpty(source)) {
     return null;
   }
   return (context) => (isOnPlaceholder(context.state) ? null : source(context));

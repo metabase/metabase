@@ -1,5 +1,7 @@
 import type { CompletionSection } from "@codemirror/autocomplete";
 
+import { isEmpty } from "metabase/utils/validate";
+
 import type { ExpressionSuggestion, SyncCompletionSource } from "./types";
 
 /**
@@ -14,10 +16,10 @@ export const SUGGESTION_SECTIONS = {
 } satisfies Record<string, CompletionSection>;
 
 function getSection(option: Partial<ExpressionSuggestion>): CompletionSection {
-  if (option.clauseName != null) {
+  if (!isEmpty(option.clauseName)) {
     return SUGGESTION_SECTIONS.functions;
   }
-  if (option.column != null) {
+  if (!isEmpty(option.column)) {
     return SUGGESTION_SECTIONS.columns;
   }
   return SUGGESTION_SECTIONS.other;
@@ -30,7 +32,7 @@ export function getSectionName({ section }: ExpressionSuggestion) {
 export function inSections(source: SyncCompletionSource): SyncCompletionSource {
   return (context) => {
     const result = source(context);
-    if (result == null) {
+    if (isEmpty(result)) {
       return null;
     }
     return {

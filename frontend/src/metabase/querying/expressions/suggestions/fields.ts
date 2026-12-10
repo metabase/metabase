@@ -1,6 +1,7 @@
 import type { CompletionContext } from "@codemirror/autocomplete";
 
 import { getColumnIcon } from "metabase/common/utils/columns";
+import { isEmpty } from "metabase/utils/validate";
 import * as Lib from "metabase-lib";
 
 import { EDITOR_FK_SYMBOLS, formatIdentifier } from "../identifier";
@@ -47,7 +48,7 @@ export function suggestFields({
     const fits = hasCodeAssistance
       ? getArgumentColumnFilter(source, pos)
       : null;
-    return fits != null
+    return !isEmpty(fits)
       ? columns.filter((option) => fits(option.column))
       : columns;
   }
@@ -116,7 +117,7 @@ function getMatchedText(
   const namesJoin = EDITOR_FK_SYMBOLS.symbols.some((symbol) =>
     word.includes(symbol.trim()),
   );
-  if (namesJoin || name == null) {
+  if (namesJoin || isEmpty(name)) {
     return option.displayLabel ?? option.label;
   }
   return name;

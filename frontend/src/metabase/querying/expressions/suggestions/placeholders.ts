@@ -15,6 +15,7 @@ import {
 } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 
+import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 
 import { tokenAtPos } from "../position";
@@ -188,9 +189,9 @@ function argumentsOnOpeningParenthesis(
         return false;
       }
       const name = FUNCTION_NAME_BEFORE_CURSOR.exec(token.text)?.[0];
-      const clause = name != null ? getClause(name) : undefined;
-      const template = clause != null ? argumentsSnippet(clause) : null;
-      if (template == null || !template.includes("${")) {
+      const clause = !isEmpty(name) ? getClause(name) : undefined;
+      const template = !isEmpty(clause) ? argumentsSnippet(clause) : null;
+      if (isEmpty(template) || !template.includes("${")) {
         return false;
       }
       insertWithPlaceholders(view, template, from, to);

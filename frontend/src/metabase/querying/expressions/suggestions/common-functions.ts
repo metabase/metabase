@@ -7,6 +7,7 @@ import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { t } from "ttag";
 
+import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
 
@@ -33,7 +34,7 @@ export function suggestCommonFunctions({ expressionMode, database }: Options) {
   const supported = getSupportedClauses({ expressionMode, database });
   const options = COMMON_FUNCTIONS.flatMap((name) => {
     const clause = supported.find((clause) => clause.name === name);
-    return clause != null
+    return !isEmpty(clause)
       ? [
           expressionClauseCompletion(clause, {
             type: "function",
@@ -48,14 +49,14 @@ export function suggestCommonFunctions({ expressionMode, database }: Options) {
   options[0] = { ...options[0], heading: t`Suggested` };
 
   return function (context: CompletionContext): CompletionResult | null {
-    if (!isEmpty(context.state)) {
+    if (!isEmptyDocument(context.state)) {
       return null;
     }
     return { from: context.pos, to: context.pos, options, filter: false };
   };
 }
 
-function isEmpty(state: EditorState) {
+function isEmptyDocument(state: EditorState) {
   return state.doc.toString().trim() === "";
 }
 
@@ -63,7 +64,9 @@ export function openWhenEmpty() {
   return EditorView.updateListener.of((update) => {
     const { view, state } = update;
     const canOpen = (state: EditorState) =>
-      view.hasFocus && isEmpty(state) && completionStatus(state) == null;
+      view.hasFocus &&
+      isEmptyDocument(state) &&
+      isEmpty(completionStatus(state));
     const mayOpen =
       update.docChanged ||
       update.focusChanged ||

@@ -1,5 +1,7 @@
 import _ from "underscore";
 
+import { isEmpty } from "metabase/utils/validate";
+
 import { getClauseDefinition } from "../clause";
 
 import type { ExpressionSuggestion } from "./types";
@@ -8,7 +10,7 @@ import { fuzzyMatcher, hasLettersInOrder } from "./util";
 const MIN_ALIAS_PREFIX_LENGTH = 3;
 
 function getAliases(option: ExpressionSuggestion) {
-  return option.clauseName != null
+  return !isEmpty(option.clauseName)
     ? getClauseDefinition(option.clauseName).aliases
     : [];
 }
@@ -37,7 +39,7 @@ export function functionMatcher(options: ExpressionSuggestion[]) {
     const byAlias = (isMatch: (alias: string) => boolean) =>
       options.flatMap((option) => {
         const alias = getAliases(option).find(isMatch);
-        return alias != null
+        return !isEmpty(alias)
           ? [{ ...option, matches: undefined, matchedAlias: alias }]
           : [];
       });

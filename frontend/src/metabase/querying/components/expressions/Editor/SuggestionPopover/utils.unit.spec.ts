@@ -1,4 +1,5 @@
 import { enclosingFunction } from "metabase/querying/expressions";
+import { isEmpty } from "metabase/utils/validate";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
@@ -25,7 +26,7 @@ function setup(label: string, matches?: [number, number][]) {
     (column) => Lib.displayInfo(query, 0, column).longDisplayName === label,
   );
   expect(column).toBeDefined();
-  if (column == null) {
+  if (isEmpty(column)) {
     return null;
   }
   return getColumnParts(

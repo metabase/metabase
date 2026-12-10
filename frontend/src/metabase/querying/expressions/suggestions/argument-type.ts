@@ -1,3 +1,4 @@
+import { isEmpty } from "metabase/utils/validate";
 import * as Lib from "metabase-lib";
 
 import { getClauseDefinition } from "../clause";
@@ -38,8 +39,11 @@ export function getArgumentColumnFilter(
   pos: number,
 ): ColumnFilter | null {
   const fn = enclosingFunction(source, pos);
-  const clause = fn?.arg != null ? getClauseDefinition(fn.name) : undefined;
-  if (fn?.arg == null || clause == null) {
+  if (isEmpty(fn) || isEmpty(fn.arg)) {
+    return null;
+  }
+  const clause = getClauseDefinition(fn.name);
+  if (isEmpty(clause)) {
     return null;
   }
   const arg = getArgumentDefinition(clause, fn.arg.index);

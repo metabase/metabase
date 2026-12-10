@@ -4,13 +4,14 @@ import {
   getArgumentDefinition,
   getClauseDefinition,
 } from "metabase/querying/expressions";
+import { isEmpty } from "metabase/utils/validate";
 import * as Lib from "metabase-lib";
 
 /** Arguments from the "…" one on take its description, which is about any more argument. */
 export function getArgumentDescription(
   fn: ReturnType<typeof enclosingFunction>,
 ) {
-  if (fn?.arg == null) {
+  if (isEmpty(fn) || isEmpty(fn.arg)) {
     return undefined;
   }
   const clause = getClauseDefinition(fn.name);

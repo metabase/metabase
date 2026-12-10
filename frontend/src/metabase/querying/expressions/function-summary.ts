@@ -1,3 +1,4 @@
+import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
 
@@ -17,7 +18,7 @@ export function getFunctionSummary(
     database ?? {},
     reportTimezone,
   );
-  if (description == null) {
+  if (isEmpty(description)) {
     return undefined;
   }
   return getFirstSentence(description).replace(/[`$]/g, "").trim();

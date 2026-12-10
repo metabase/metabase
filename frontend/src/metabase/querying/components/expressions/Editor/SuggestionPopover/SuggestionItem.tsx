@@ -8,6 +8,7 @@ import {
   getFunctionSummary,
 } from "metabase/querying/expressions";
 import { Icon } from "metabase/ui";
+import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 
 import { MatchText } from "../Listbox";
@@ -46,13 +47,12 @@ export function SuggestionItem({
     onClick(index);
   };
 
-  const column =
-    option.column != null
-      ? getColumnParts(query, stageIndex, option, option.column)
-      : null;
+  const column = !isEmpty(option.column)
+    ? getColumnParts(query, stageIndex, option, option.column)
+    : null;
   const description =
     column?.source ??
-    (option.clauseName != null
+    (!isEmpty(option.clauseName)
       ? getFunctionSummary(option.clauseName, { database, reportTimezone })
       : undefined);
 
@@ -66,11 +66,11 @@ export function SuggestionItem({
     >
       <span
         className={cx(S.name, {
-          [S.withDescription]: description != null,
-          [S.columnName]: column != null,
+          [S.withDescription]: !isEmpty(description),
+          [S.columnName]: !isEmpty(column),
         })}
       >
-        {option.column != null && (
+        {!isEmpty(option.column) && (
           <QueryColumnInfoIcon
             query={query}
             stageIndex={stageIndex}
@@ -79,11 +79,11 @@ export function SuggestionItem({
             className={cx(S.icon, S.columnIcon)}
           />
         )}
-        {option.column == null && (
+        {isEmpty(option.column) && (
           <Icon
-            name={option.clauseName != null ? "function" : option.icon}
+            name={!isEmpty(option.clauseName) ? "function" : option.icon}
             className={cx(S.icon, {
-              [S.functionIcon]: option.clauseName != null,
+              [S.functionIcon]: !isEmpty(option.clauseName),
             })}
           />
         )}
@@ -93,13 +93,13 @@ export function SuggestionItem({
             text={column?.name ?? option.displayLabel ?? option.label}
             ranges={column?.matches ?? option.matches}
           />
-          {option.clauseName != null && <span className={S.parens}>()</span>}
+          {!isEmpty(option.clauseName) && <span className={S.parens}>()</span>}
         </span>
       </span>
-      {description != null && (
+      {!isEmpty(description) && (
         <span className={S.description}>{description}</span>
       )}
-      {option.matchedAlias != null && (
+      {!isEmpty(option.matchedAlias) && (
         <span className={S.hint}>{option.matchedAlias}</span>
       )}
     </li>

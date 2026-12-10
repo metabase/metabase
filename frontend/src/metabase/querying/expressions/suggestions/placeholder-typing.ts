@@ -12,6 +12,8 @@ import {
 } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
+import { isEmpty } from "metabase/utils/validate";
+
 import { enclosingFunction } from "../position";
 import { GROUP, GROUP_CLOSE, lexify } from "../pratt";
 
@@ -54,7 +56,7 @@ const insertedClosers = /* #__PURE__ */ StateField.define<readonly number[]>({
   update(positions, transaction) {
     const mapped = positions.flatMap((pos) => {
       const next = transaction.changes.mapPos(pos, 1, MapMode.TrackAfter);
-      return next == null ? [] : [next];
+      return isEmpty(next) ? [] : [next];
     });
     const removed = transaction.effects.flatMap((effect) =>
       effect.is(removeCloser) ? [effect.value] : [],
@@ -73,7 +75,7 @@ const insertedClosers = /* #__PURE__ */ StateField.define<readonly number[]>({
 const bracketReplacesPlaceholder = /* #__PURE__ */ typingHandler(
   (view, from, to, text) => {
     const closing = CLOSING_BRACKETS[text];
-    if (closing == null || !isOnPlaceholder(view.state)) {
+    if (isEmpty(closing) || !isOnPlaceholder(view.state)) {
       return false;
     }
     view.dispatch({
@@ -150,11 +152,11 @@ const commaMovesToPlaceholder = /* #__PURE__ */ typingHandler(
     }
     const fn = enclosingFunction(state.doc.toString(), from);
     const separator = NEXT_ARGUMENT.exec(state.sliceDoc(from));
-    if (fn?.arg?.to !== from || separator == null) {
+    if (fn?.arg?.to !== from || isEmpty(separator)) {
       return false;
     }
     const placeholder = getPlaceholderAt(state, from + separator[0].length);
-    if (placeholder == null) {
+    if (isEmpty(placeholder)) {
       return false;
     }
     // Keeps the snippet of the function, so that Tab still moves through its arguments.

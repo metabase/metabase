@@ -5,6 +5,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { FunctionSummaryOptions } from "metabase/querying/expressions";
+import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 
 import { HelpText } from "../HelpText";
@@ -37,11 +38,11 @@ export function useFunctionHover({
     () =>
       hoverTooltip(
         (view, pos) => {
-          if (completionStatus(view.state) != null) {
+          if (!isEmpty(completionStatus(view.state))) {
             return null;
           }
           const fn = getFunctionAtPos(view.state.doc.toString(), pos);
-          if (fn == null || !hasReference(fn.name, database, expressionMode)) {
+          if (isEmpty(fn) || !hasReference(fn.name, database, expressionMode)) {
             return null;
           }
           return {
@@ -66,20 +67,19 @@ export function useFunctionHover({
     [database, expressionMode],
   );
 
-  const portal =
-    card != null
-      ? createPortal(
-          <div className={S.card} data-testid="expression-function-reference">
-            <HelpText
-              enclosingFunction={{ name: card.name, arg: null }}
-              database={database}
-              reportTimezone={reportTimezone}
-              expressionMode={expressionMode}
-            />
-          </div>,
-          card.container,
-        )
-      : null;
+  const portal = !isEmpty(card)
+    ? createPortal(
+        <div className={S.card} data-testid="expression-function-reference">
+          <HelpText
+            enclosingFunction={{ name: card.name, arg: null }}
+            database={database}
+            reportTimezone={reportTimezone}
+            expressionMode={expressionMode}
+          />
+        </div>,
+        card.container,
+      )
+    : null;
 
   return [extension, portal];
 }

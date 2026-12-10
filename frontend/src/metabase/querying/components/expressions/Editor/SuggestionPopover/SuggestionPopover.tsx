@@ -8,6 +8,7 @@ import {
   enclosingFunction,
 } from "metabase/querying/expressions";
 import { Popover } from "metabase/ui";
+import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 
 import { useCompletions } from "../Listbox";
@@ -37,7 +38,7 @@ export function SuggestionPopover({
 
   const { options } = useCompletions(state);
   const hasOptions = options.length > 0;
-  const hasFunctions = options.some((option) => option.clauseName != null);
+  const hasFunctions = options.some((option) => !isEmpty(option.clauseName));
 
   return (
     <Popover

@@ -6,6 +6,7 @@ import {
   tokenAtPos,
 } from "metabase/querying/expressions";
 import { CALL } from "metabase/querying/expressions/pratt";
+import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
 
@@ -25,7 +26,7 @@ export function getFunctionAtPos(
     return null;
   }
   const name = getMBQLName(token.text);
-  if (name == null) {
+  if (isEmpty(name)) {
     return null;
   }
   return { name, from: token.start, to: token.end };
@@ -37,7 +38,7 @@ export function hasReference(
   expressionMode: Lib.ExpressionMode,
 ) {
   return (
-    database != null &&
+    !isEmpty(database) &&
     hasRequiredFeature(database, getClauseDefinition(name).requiresFeature) &&
     expressionModeSupportsClause(expressionMode, name)
   );

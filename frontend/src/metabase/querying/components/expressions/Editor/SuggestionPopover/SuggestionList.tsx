@@ -11,6 +11,7 @@ import {
   getSectionName,
 } from "metabase/querying/expressions";
 import { DelayGroup, ScrollArea } from "metabase/ui";
+import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 
 import { useCompletions } from "../Listbox";
@@ -45,7 +46,7 @@ export function SuggestionList({
 
   return (
     <>
-      {heading != null && <div className={S.heading}>{heading}</div>}
+      {!isEmpty(heading) && <div className={S.heading}>{heading}</div>}
       <ScrollArea
         className={S.scrollArea}
         classNames={{ viewport: S.viewport }}
@@ -57,14 +58,14 @@ export function SuggestionList({
             {options.map((option, index) => {
               const previous = options[index - 1];
               const isNewSection =
-                previous != null &&
+                !isEmpty(previous) &&
                 getSectionName(option) !== getSectionName(previous);
               return (
                 <Fragment key={option.displayLabel ?? option.label}>
                   {isNewSection && (
                     <li role="presentation" className={S.divider} />
                   )}
-                  {option.heading != null && (
+                  {!isEmpty(option.heading) && (
                     <li role="presentation" className={S.section}>
                       {option.heading}
                     </li>
