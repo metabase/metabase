@@ -502,6 +502,12 @@
     (let [fmt (common/response-format args)]
       (mapv #(projections/project :search-result fmt %) rows))))
 
+(defn- validate-fields!
+  "Throw the teaching error [[project-rows]] would throw for `:fields`, before the search runs."
+  [args]
+  (when-let [fields (:fields args)]
+    (common/select-fields :search-result {} fields {:response-format (:response_format args)})))
+
 (defn- weak-lines
   "The lines that explain a page's weak rows, the ones semantic search found only loosely related by meaning, or
   none when the page has none. Whether anything close was found is a fact about the whole search, not the page: a
@@ -566,7 +572,8 @@
            (cond-> [] floor-line (conj floor-line))))
         ;; `validate-filters!` has already rejected snippet alongside any other type, so these
         ;; two listings are mutually exclusive and each pages on its own terms.
-        (let [caller-types       (into [] (distinct) type)
+        (let [_                  (validate-fields! args)
+              caller-types       (into [] (distinct) type)
               {:keys [rows total total-floor? strong-total]}
               (if (contains? (set caller-types) "snippet")
                 (let [snippets (snippet-rows (concat term_queries semantic_queries) archived)]

@@ -523,6 +523,23 @@
              (outcomes system)))
       (is (= 2.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller "mcp"})))))))
 
+(deftest invalid-fields-fail-before-searching-test
+  (mt/with-prometheus-system! [_ system]
+    (let [searched? (atom false)]
+      (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_ctx]
+                                                          (reset! searched? true)
+                                                          (with-meta [] {:total 0}))]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (doseq [[args error] [[{:term_queries ["orders"], :fields ["no_such_field"]}
+                                 #"Unknown field path \"no_such_field\""]
+                                [{:term_queries ["orders"], :fields ["name"], :response_format "detailed"}
+                                 #"not both"]]]
+            (let [{:keys [result]} (registry/call-tool #{"agent:content:read"} "test-session" "search" args)]
+              (is (:isError result))
+              (is (re-find error (-> result :content first :text)))))))
+      (is (false? @searched?))
+      (is (= 0.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller "mcp"})))))))
+
 (deftest search-has-no-transform-type-test
   (testing "GHY-4746: MCP v2 has no transforms. search refuses the type, and a search that omits type never asks
             the engine for transforms — not even for an admin, who can search them in the app"
