@@ -23,7 +23,7 @@
     (let [handle (search.index/indexes-handle)
           root   @handle]
       (is (some? (get-in root [mdb/default-worktree-id :next-sync-at])))
-      (is (= {:inside nil, :root-after root}
+      (is (= {:inside {}, :root-after root}
              {:inside     (mc/with-bindings {handle {mdb/default-worktree-id {:active ::bound-active, :pending nil}}}
                             (search.engine/reset-tracking! :search.engine/appdb)
                             @handle)

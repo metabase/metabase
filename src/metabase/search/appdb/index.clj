@@ -56,7 +56,7 @@
 (def ^:private ^:dynamic *mocking-tables* false)
 
 (defmethod search.engine/reset-tracking! :search.engine/appdb [_]
-  (mc/reset! indexes-component nil))
+  (mc/reset! indexes-component {}))
 
 ;; A thread works in every worktree only while the default worktree is the only one.
 (defn- index-worktree-id
