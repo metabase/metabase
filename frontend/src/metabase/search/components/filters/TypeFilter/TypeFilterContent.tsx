@@ -48,11 +48,13 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
       value ?? [],
     );
 
-    // The deprecated in-place engine lists the types without counts.
+    // Types past the result cap, and every type on the deprecated in-place engine, come without a count.
     const modelCounts = response?.model_counts;
-    const availableModels: string[] = modelCounts
-      ? Object.keys(modelCounts)
-      : (response?.available_models ?? []);
+    const availableModels: string[] = [
+      ...Object.keys(modelCounts ?? {}),
+      ...(response?.available_models ?? []),
+    ];
+    const countSuffix = response?.model_counts_capped ? "+" : "";
     // A selected type stays listed without results, so it can be cleared.
     const typeFilters = enabledSearchTypes.filter(
       (type) => availableModels.includes(type) || value?.includes(type),
@@ -94,7 +96,7 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
                           c="text-secondary"
                           data-testid="type-count"
                         >
-                          {count}
+                          {`${count}${countSuffix}`}
                         </Text>
                       )}
                     </Group>

@@ -1890,6 +1890,27 @@
                      :model_counts
                      (select-keys [:card :dashboard])))))))))
 
+(deftest model-counts-past-the-result-cap-test
+  (let [search-term "Capped counts"]
+    (with-search-items-in-root-collection search-term
+      (let [all-models (set (keys (result-model-counts search-term :search_engine "appdb")))]
+        (testing "under the cap, the counts are exact and every type has one"
+          (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine "appdb"
+                                               :include_model_counts true)]
+            (is (= all-models (set (map name (keys (:model_counts response))))))
+            (is (not (contains? response :model_counts_capped)))))
+        (testing "at the cap, the counts are lower bounds and the types the cap left out are still listed"
+          (with-redefs [search.config/*db-max-results* 2]
+            (doseq [context ["search-app" "type-filter"]]
+              (testing context
+                (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                                     :search_engine "appdb" :include_model_counts true
+                                                     :context context)]
+                  (is (=? {:model_counts_capped true
+                           :model_counts        #(<= (reduce + (vals %)) 2)
+                           :available_models    #(= all-models (disj (set %) "document"))}
+                          response)))))))))))
+
 (deftest type-filter-context-test
   (let [search-term "Type filter models"]
     (with-search-items-in-root-collection search-term

@@ -60,6 +60,8 @@ export type SearchResponse<
   available_models: SearchModel[];
   /** The number of results of each model, on request or for the `type-filter` context. */
   model_counts?: Partial<Record<SearchModel, number>>;
+  /** The search stopped at the result cap, so `model_counts` are lower bounds and some types have no count. */
+  model_counts_capped?: boolean;
   table_db_id: DatabaseId | null;
   engine: string;
 } & PaginationResponse;

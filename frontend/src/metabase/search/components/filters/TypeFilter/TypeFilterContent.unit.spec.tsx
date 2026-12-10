@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 import { useState } from "react";
 
 import { setupSearchEndpoints } from "__support__/server-mocks";
@@ -221,6 +222,33 @@ describe("TypeFilterContent", () => {
       "card",
     ]);
     expect(screen.getByLabelText("Question")).toBeChecked();
+  });
+
+  it("should mark counts as lower bounds and still list uncounted types when the search reached its cap", async () => {
+    fetchMock.get("path:/api/search", {
+      data: [],
+      total: 1000,
+      models: [],
+      available_models: ["dashboard", "card"],
+      model_counts: { card: 1000 },
+      model_counts_capped: true,
+      limit: 50,
+      offset: 0,
+      table_db_id: null,
+      engine: "search.engine/appdb",
+    });
+
+    renderWithProviders(
+      <TestTypeFilterComponent onChangeFilters={jest.fn()} />,
+      { withRouter: true, initialRoute: "/search?q=orders" },
+    );
+    await waitForLoaderToBeRemoved();
+
+    expect(getCheckboxes().map((option) => option.value)).toEqual([
+      "dashboard",
+      "card",
+    ]);
+    expect(screen.getByTestId("type-count")).toHaveTextContent("1000+");
   });
 
   it("should only display available types", async () => {
