@@ -28,7 +28,7 @@ The receiver answers with an error (an HTTP status in the error of the send)
 
 Metabase cannot reach the receiver (connection refused, timeout or unknown host in the error)
 - Self-hosted: a firewall or proxy blocks the Metabase server from the receiver.
-- "URLs referring to hosts that supply internal hosting metadata are prohibited": the webhook network policy refuses the host. With `external-only`, Metabase does not call hosts on a private network or on the Metabase server.
+- "URLs referring to hosts that supply internal hosting metadata are prohibited": the webhook network policy refuses the host. With `external-only`, Metabase does not call hosts on a private network or on the Metabase server (localhost). With `allow-private`, it does not call hosts on the Metabase server. Only `allow-all` lets it call them.
 
 It is turned off or deleted
 - `alerts_and_subscriptions` shows it. Its output says when Metabase turns off or deletes one by itself, and whom it emails about it, so ask whether someone got such an email.
