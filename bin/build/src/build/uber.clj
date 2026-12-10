@@ -247,10 +247,14 @@
   "Build an uberjar like `clojure.tools.build.api/uber`, with these differences:
 
   - `:manifest` is the `java.util.jar.Manifest` to write, as is. `b/uber` takes attributes to add to its own.
+  - `:resource-dir` is an optional second directory for non-class resources, visited right after `:class-dir` so AOT
+    output in `:class-dir` can stay free of copied resources.
   - `:extra-files` is a seq of `[path file]` written into the uberjar after everything else, where nothing may be yet.
     It is for files that must skip the exclusions, like sources that `b/uber` strips."
-  [{:keys [basis class-dir uber-file manifest extra-files] :as params}]
-  (let [{:keys [out-dir zips] :as ctx} (context params)]
+  [{:keys [basis class-dir resource-dir uber-file manifest extra-files] :as params}]
+  (let [{:keys [out-dir zips] :as ctx} (context params)
+        local-paths (cond-> [(b/resolve-path class-dir)]
+                      resource-dir (conj (b/resolve-path resource-dir)))]
     (try
       (reduce (fn [state [lib coord]]
                 (reduce (fn [state path]
@@ -259,7 +263,7 @@
                         (:paths coord)))
               nil
               ;; the same map `b/uber` builds, so libs are visited in the same order
-              (assoc (remove-optional (:libs basis)) nil {:paths [(b/resolve-path class-dir)]}))
+              (assoc (remove-optional (:libs basis)) nil {:paths local-paths}))
       (doseq [[path ^File file] extra-files]
         (when (or (.containsKey ^Map (:entries ctx) path) (.contains ^HashSet (:dirs ctx) path))
           (throw (ex-info (format "%s is already in the uberjar" path) {:path path, :file file})))

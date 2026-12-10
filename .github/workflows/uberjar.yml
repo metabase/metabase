@@ -121,24 +121,65 @@ jobs:
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ inputs.commit }}
+      - name: Uberjar build cache spec
+        id: build-cache-spec
+        env:
+          JAVA_VERSION: "${{ needs.setup.outputs.java_version || '25' }}"
+          NODE_VERSION: "${{ needs.setup.outputs.node_version || '22' }}"
+        run: .github/scripts/uberjar-cache-keys.sh | tee -a "$GITHUB_OUTPUT"
+      - name: Restore translations cache
+        id: translations-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.build-cache-spec.outputs.translations-path }}
+          key: ${{ steps.build-cache-spec.outputs.translations-key }}
+      - name: Restore frontend build cache
+        id: frontend-cache
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.build-cache-spec.outputs.frontend-path }}
+          key: ${{ steps.build-cache-spec.outputs.frontend-key }}
+      - name: Restore AOT classes cache
+        id: classes-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.build-cache-spec.outputs.classes-path }}
+          key: ${{ steps.build-cache-spec.outputs.classes-key }}
+      # Skip Node/Bun setup and bun install when the built frontend is cached and licenses are skipped (PRs).
       - name: Prepare front-end environment
+        if: ${{ steps.frontend-cache.outputs.cache-hit != 'true' || env.SKIP_LICENSES != 'true' }}
         uses: ./.github/actions/prepare-frontend
         with:
           node-version: "${{ needs.setup.outputs.node_version || '22' }}"
       - name: Cache spec
+        if: ${{ steps.frontend-cache.outputs.cache-hit != 'true' }}
         id: cache-spec
         run: .github/scripts/cache-keys.sh | tee -a "$GITHUB_OUTPUT"
       - name: Restore font subsets cache
+        if: ${{ steps.frontend-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/restore@v5
         with:
           path: ${{ steps.cache-spec.outputs.font-subsets-path }}
           key: ${{ steps.cache-spec.outputs.font-subsets-key }}
           restore-keys: ${{ steps.cache-spec.outputs.font-subsets-restore-key }}
+      - name: Restore CLJS release cache
+        id: cljs-cache
+        if: ${{ steps.frontend-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.build-cache-spec.outputs.cljs-release-path }}
+          key: ${{ steps.build-cache-spec.outputs.cljs-release-key }}
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
         with:
           java-version: "${{ needs.setup.outputs.java_version || 25 }}"
       - name: Build
+        env:
+          SKIP_TRANSLATIONS: ${{ steps.translations-cache.outputs.cache-hit == 'true' }}
+          SKIP_FRONTEND: ${{ steps.frontend-cache.outputs.cache-hit == 'true' }}
+          SKIP_CLJS: ${{ steps.cljs-cache.outputs.cache-hit == 'true' }}
+          SKIP_AOT: ${{ steps.classes-cache.outputs.cache-hit == 'true' }}
         run: ./bin/build.sh
       - name: Upload bundle stats
         if: ${{ matrix.edition == 'ee' && env.EMIT_BUNDLE_STATS == 'true' }}
@@ -199,3 +240,86 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api --method DELETE "repos/${{ github.repository }}/actions/artifacts/${{ steps.upload-jar.outputs.artifact-id }}"
+      # Single-writer cache saves on trunk/release pushes after the uberjar boots healthy.
+      # Edition-independent caches save only from the `ee` leg so matrix jobs do not race on the same key.
+      - name: Save translations cache
+        if: >-
+          github.repository == 'metabase/metabase'
+          && github.event_name == 'push'
+          && (github.ref_name == 'master' || startsWith(github.ref_name, 'release-'))
+          && inputs.commit == ''
+          && matrix.edition == 'ee'
+          && steps.translations-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.build-cache-spec.outputs.translations-path }}
+          key: ${{ steps.build-cache-spec.outputs.translations-key }}
+      - name: Save CLJS release cache
+        if: >-
+          github.repository == 'metabase/metabase'
+          && github.event_name == 'push'
+          && (github.ref_name == 'master' || startsWith(github.ref_name, 'release-'))
+          && inputs.commit == ''
+          && matrix.edition == 'ee'
+          && steps.frontend-cache.outputs.cache-hit != 'true'
+          && steps.cljs-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.build-cache-spec.outputs.cljs-release-path }}
+          key: ${{ steps.build-cache-spec.outputs.cljs-release-key }}
+      - name: Save frontend build cache
+        if: >-
+          github.repository == 'metabase/metabase'
+          && github.event_name == 'push'
+          && (github.ref_name == 'master' || startsWith(github.ref_name, 'release-'))
+          && inputs.commit == ''
+          && !startsWith(github.ref, 'refs/tags/')
+          && steps.frontend-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.build-cache-spec.outputs.frontend-path }}
+          key: ${{ steps.build-cache-spec.outputs.frontend-key }}
+      - name: Save AOT classes cache
+        if: >-
+          github.repository == 'metabase/metabase'
+          && github.event_name == 'push'
+          && (github.ref_name == 'master' || startsWith(github.ref_name, 'release-'))
+          && inputs.commit == ''
+          && steps.classes-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.build-cache-spec.outputs.classes-path }}
+          key: ${{ steps.build-cache-spec.outputs.classes-key }}
+      - name: Prune older uberjar build caches
+        if: >-
+          github.repository == 'metabase/metabase'
+          && github.event_name == 'push'
+          && (github.ref_name == 'master' || startsWith(github.ref_name, 'release-'))
+          && inputs.commit == ''
+          && (steps.translations-cache.outputs.cache-hit != 'true'
+              || steps.frontend-cache.outputs.cache-hit != 'true'
+              || steps.classes-cache.outputs.cache-hit != 'true')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIXES: |
+            ${{ matrix.edition == 'ee' && steps.build-cache-spec.outputs.translations-prune-prefix || '' }}
+            ${{ matrix.edition == 'ee' && steps.build-cache-spec.outputs.cljs-release-prune-prefix || '' }}
+            ${{ steps.build-cache-spec.outputs.frontend-prune-prefix }}
+            ${{ steps.build-cache-spec.outputs.classes-prune-prefix }}
+        run: |
+          set -euo pipefail
+          for prefix in $PREFIXES; do
+            gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$prefix" \
+              --sort created_at --order desc --limit 100 --json id,key,lastAccessedAt \
+              --jq '.[1:][] | select(now - (.lastAccessedAt | sub("\\.[0-9]+Z$"; "Z") | fromdate) > 1800) | "\(.id) \(.key)"' |
+              while read -r id key; do
+                echo "Deleting $key ($id)"
+                gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
+              done
+          done

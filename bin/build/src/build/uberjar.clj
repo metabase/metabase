@@ -19,6 +19,10 @@
 (def ^:private class-dir
   (u/filename u/project-root-directory "target" "classes"))
 
+(def ^:private resources-dir
+  "Staging directory for non-class resources so `target/classes` stays pure AOT output and can be cached cleanly."
+  (u/filename u/project-root-directory "target" "resources"))
+
 (def ^:private uberjar-dir
   "Canonical directory for all uberjar builds."
   (u/filename u/project-root-directory "target" "uberjar"))
@@ -62,6 +66,7 @@
 (defn- clean! []
   (u/step "Clean"
     (delete! class-dir)
+    (delete! resources-dir)
     (delete! uberjar-filename)))
 
 ;; Build the `MapDependencyGraph` directly instead of calling `ns.deps/depend` per edge.
@@ -169,12 +174,13 @@
 
 (defn- copy-resources! [basis]
   (u/step "Copy resources"
+    (delete! resources-dir)
     ;; put module config file on classpath for log team attribution
     (b/copy-file {:src ".clj-kondo/config/modules/config.edn"
                   :target "resources/metabase/config/modules.edn"})
     (doseq [path (all-paths basis)]
       (u/step (format "Copy resources from %s" path)
-        (b/copy-dir {:target-dir class-dir
+        (b/copy-dir {:target-dir resources-dir
                      :src-dirs   [path]
                      :ignores    resource-ignore-patterns})))))
 
@@ -259,6 +265,7 @@
   (u/step "Create uberjar"
     (with-duration-ms [duration-ms]
       (uber/uber {:class-dir         class-dir
+                  :resource-dir      resources-dir
                   :uber-file         uberjar-filename
                   :conflict-handlers conflict-handlers
                   :basis             basis
@@ -266,6 +273,11 @@
                   :manifest          (manifest)
                   :extra-files       (non-aot-driver-sources)})
       (u/announce "Created uberjar in %.1f seconds." (/ duration-ms 1000.0)))))
+
+(defn- assert-cached-classes! [edition]
+  (u/assert-file-exists (u/filename class-dir "metabase" "core" "bootstrap__init.class"))
+  (when (= edition :ee)
+    (u/assert-file-exists (u/filename class-dir "metabase_enterprise" "core" "dummy_namespace__init.class"))))
 
 (defn compile!
   "Clean the build output and AOT-compile the Clojure sources for `edition`. Returns the basis to pass to
@@ -287,13 +299,19 @@
     (u/announce "Built %s in %.1f seconds." uberjar-filename (/ duration-ms 1000.0))))
 
 (defn uberjar
-  "Build just the uberjar (no i18n, FE, or anything else). You can run this from the CLI like:
+  "Build just the uberjar (no i18n, FE, or anything else). Pass `:skip-aot? true` to reuse pre-compiled classes in
+  `target/classes`. You can run this from the CLI like:
 
     clojure -X:build:build/uberjar
     clojure -X:build:build/uberjar :edition :ee"
-  [{:keys [edition], :or {edition :oss}}]
+  [{:keys [edition skip-aot?], :or {edition :oss}}]
   (u/step (format "Build %s uberjar" edition)
-    (package! (compile! edition))))
+    (if skip-aot?
+      (do
+        (u/announce "Skipping AOT compilation and reusing %s" class-dir)
+        (assert-cached-classes! edition)
+        (package! (create-basis edition)))
+      (package! (compile! edition)))))
 
 (defn detect-class-conflicts
   "Run [[uber/uber]] against `basis` (no AOT, no resources) and return a seq of

@@ -99,3 +99,26 @@
                         :when (and (contains? ns-set dep)
                                    (>= (pos dep) (pos ns-sym)))]
                     [ns-sym dep]))))))
+
+(deftest assert-cached-classes-test
+  (testing "fails loudly when required sentinel classes are missing"
+    (let [tmp-path (java.nio.file.Files/createTempDirectory
+                    "uberjar-classes-test"
+                    (make-array java.nio.file.attribute.FileAttribute 0))
+          tmp-dir  (str tmp-path)]
+      (try
+        (with-redefs [uberjar/class-dir tmp-dir]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"bootstrap__init\.class"
+                                (#'uberjar/assert-cached-classes! :oss)))
+          (let [bootstrap (io/file tmp-dir "metabase" "core" "bootstrap__init.class")]
+            (io/make-parents bootstrap)
+            (spit bootstrap "")
+            (is (nil? (#'uberjar/assert-cached-classes! :oss)))
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"dummy_namespace__init\.class"
+                                  (#'uberjar/assert-cached-classes! :ee)))
+            (let [ee-sentinel (io/file tmp-dir "metabase_enterprise" "core" "dummy_namespace__init.class")]
+              (io/make-parents ee-sentinel)
+              (spit ee-sentinel "")
+              (is (string? (#'uberjar/assert-cached-classes! :ee))))))
+        (finally
+          (run! io/delete-file (reverse (file-seq (.toFile tmp-path)))))))))

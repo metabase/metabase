@@ -152,6 +152,27 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"already in the uberjar"
                             (build! [["dup/Same.class" extra]]))))))
 
+(deftest resource-dir-test
+  (testing "separating resources into `:resource-dir` produces the same uberjar as placing them in `:class-dir`"
+    (let [{:keys [dir class-dir basis params]} (fixture!)
+          split-classes   (doto (io/file dir "split-classes") .mkdirs)
+          split-resources (doto (io/file dir "split-resources") .mkdirs)
+          expected        (io/file dir "combined.jar")
+          actual          (io/file dir "split.jar")]
+      (spit (doto (io/file split-classes "app" "core.class") io/make-parents) "app")
+      (spit (io/file split-resources "data_readers.clj") "{app/x app/read-x}")
+      (spit (io/file split-resources "shared.txt") "from the class dir")
+      (uber/uber (merge params {:basis     basis
+                                :class-dir class-dir
+                                :uber-file (str expected)
+                                :manifest  (Manifest.)}))
+      (uber/uber (merge params {:basis        basis
+                                :class-dir    (str split-classes)
+                                :resource-dir (str split-resources)
+                                :uber-file    (str actual)
+                                :manifest     (Manifest.)}))
+      (is (= (jar-contents expected) (jar-contents actual))))))
+
 (deftest parent-is-a-file-test
   (testing "a path under a file another lib wrote fails, as it does in `b/uber`"
     (let [dir   (temp-dir)
