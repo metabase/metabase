@@ -14,6 +14,7 @@ import {
 } from "metabase/common/data-studio/components/PaneHeader";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useNavigate } from "metabase/router";
+import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import {
   Box,
   Card,
@@ -34,9 +35,22 @@ import type { TestSuite } from "metabase-types/api";
 import { MB_CLI_NAME } from "../constants";
 import { formatDataTestRunStatus, isFailedDataTestRunStatus } from "../utils";
 
+import { isRunInProgress } from "./utils";
+
 export function TestSuiteListPage() {
   usePageTitle(t`Test suites`);
-  const { data: suites, isLoading, error } = useListTestSuitesQuery();
+  const { data: cachedSuites } = useListTestSuitesQuery();
+  const {
+    data: suites,
+    isLoading,
+    error,
+  } = useListTestSuitesQuery(undefined, {
+    pollingInterval: cachedSuites?.some((suite) =>
+      isRunInProgress(suite.last_run),
+    )
+      ? POLLING_INTERVAL
+      : undefined,
+  });
 
   return (
     <PageContainer data-testid="test-suite-list">

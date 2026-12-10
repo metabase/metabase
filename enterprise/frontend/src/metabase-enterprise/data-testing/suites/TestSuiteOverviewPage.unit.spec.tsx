@@ -8,6 +8,7 @@ import {
   setupRunTestSuiteEndpointError,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -17,6 +18,7 @@ import {
 import type * as Analytics from "metabase/analytics";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { Route } from "metabase/router";
+import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import * as Urls from "metabase/urls";
 import type {
   Measure,
@@ -49,9 +51,16 @@ type SetupOpts = {
   lastRun?: TestSuiteRun;
   measureTests?: MeasureTest[];
   measures?: Measure[];
+  initialRoute?: string;
 };
 
-function setup({ suite, lastRun, measureTests, measures }: SetupOpts) {
+function setup({
+  suite,
+  lastRun,
+  measureTests,
+  measures,
+  initialRoute = Urls.dataStudioTestSuite(suite.id),
+}: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupSuiteTestCatalog({ measureTests, measures });
   setupGetTestSuiteEndpoint(suite);
@@ -71,7 +80,7 @@ function setup({ suite, lastRun, measureTests, measures }: SetupOpts) {
       />
       <Route path="*" element={<div>Other page</div>} />
     </>,
-    { withRouter: true, initialRoute: Urls.dataStudioTestSuite(suite.id) },
+    { withRouter: true, initialRoute },
   );
 }
 
@@ -136,6 +145,91 @@ function getResultCell(testName: string | RegExp) {
 describe("TestSuiteOverviewPage", () => {
   beforeEach(() => {
     jest.mocked(trackSimpleEvent).mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("asks for the tests of archived subjects too", async () => {
+    setup({ suite: SUITE, lastRun: LAST_RUN });
+
+    await screen.findByRole("row", { name: /Keeps only paid orders/ });
+    ["card-test", "segment-test", "action-test", "measure-test"].forEach(
+      (path) =>
+        expect(
+          fetchMock.callHistory.called(`path:/api/ee/${path}`, {
+            method: "GET",
+            query: { "include-archived": "true" },
+          }),
+        ).toBe(true),
+    );
+  });
+
+  it("names a test it has no link for with the name from the suite", async () => {
+    setup({
+      suite: {
+        ...SUITE,
+        last_run: null,
+        members: [
+          createMockTestSuiteMember({
+            test_type: "card",
+            test_entity_id: "unlisted-test",
+            test_id: 3,
+            name: "Counts active customers",
+          }),
+        ],
+      },
+    });
+
+    const row = await screen.findByRole("row", {
+      name: /Counts active customers/,
+    });
+    expect(row).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Counts active customers/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("updates the run and the results when a run in progress ends", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    const startedRun = {
+      ...LAST_RUN,
+      status: "started" as const,
+      members: null,
+    };
+    setup({
+      suite: {
+        ...SUITE,
+        last_run: createMockTestSuiteLastRun({
+          id: LAST_RUN.id,
+          status: "started",
+        }),
+      },
+      lastRun: startedRun,
+    });
+    expect(
+      await screen.findByRole("button", { name: /Running now/ }),
+    ).toBeDisabled();
+
+    setupGetTestSuiteEndpoint(SUITE);
+    setupGetTestSuiteRunEndpoint(LAST_RUN);
+    act(() => jest.advanceTimersByTime(POLLING_INTERVAL));
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeEnabled();
+    await waitFor(() =>
+      expect(getResultCell(/Counts refunds as revenue/)).toHaveTextContent(
+        "Failed",
+      ),
+    );
+  });
+
+  it("says a suite with an id that isn't a number is not found", async () => {
+    setup({ suite: SUITE, initialRoute: "/data-studio/test-suites/abc" });
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
   });
 
   it("says when the last run failed and links to the runs", async () => {
@@ -238,8 +332,12 @@ describe("TestSuiteOverviewPage", () => {
     expect(screen.queryByRole("row")).not.toBeInTheDocument();
   });
 
-  it("runs the suite and tracks the run", async () => {
+  it("runs the suite, tracks the run and shows its results", async () => {
     setup({ suite: { ...SUITE, last_run: null } });
+    await screen.findByRole("row", { name: /Counts refunds as revenue/ });
+    expect(getResultCell(/Counts refunds as revenue/)).toHaveTextContent("—");
+    setupGetTestSuiteEndpoint(SUITE);
+    setupGetTestSuiteRunEndpoint(LAST_RUN);
     setupRunTestSuiteEndpoint({
       id: 8,
       suite_id: SUITE.id,
@@ -251,9 +349,11 @@ describe("TestSuiteOverviewPage", () => {
       await screen.findByRole("button", { name: /Run now/ }),
     );
 
-    expect(
-      fetchMock.callHistory.calls(`path:/api/ee/test-suite/${SUITE.id}/run`),
-    ).toHaveLength(1);
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(`path:/api/ee/test-suite/${SUITE.id}/run`),
+      ).toHaveLength(1),
+    );
     expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
     expect(trackSimpleEvent).toHaveBeenCalledWith({
       event: "data_test_suite_trigger_manual_run",
@@ -261,12 +361,11 @@ describe("TestSuiteOverviewPage", () => {
       triggered_from: "suite_overview",
     });
     await waitFor(() =>
-      expect(
-        fetchMock.callHistory.calls(`path:/api/ee/test-suite/${SUITE.id}`, {
-          method: "GET",
-        }),
-      ).toHaveLength(2),
+      expect(getResultCell(/Counts refunds as revenue/)).toHaveTextContent(
+        "Failed",
+      ),
     );
+    expect(screen.getByText(/Last run failed/)).toBeInTheDocument();
   });
 
   it("shows the server's reason when the suite can't run", async () => {

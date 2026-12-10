@@ -6,31 +6,40 @@ import { PageContainer } from "metabase/common/data-studio/components/PageContai
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useParams } from "metabase/router";
 import { Box, Card, Center, Flex, Stack, Text, Title } from "metabase/ui";
-import { useGetTestSuiteRunQuery } from "metabase-enterprise/api";
 import type { TestSuite, TestSuiteRun } from "metabase-types/api";
 
 import { DataTestRunInfo } from "../components/DataTestRunInfo";
 
 import { type SuiteMemberRow, SuiteMemberTable } from "./SuiteMemberTable";
 import { SuiteHeader } from "./components";
-import { useRouteTestSuite } from "./use-route-test-suite";
+import {
+  parseRouteId,
+  useRouteTestSuite,
+  useTestSuiteRunWithPolling,
+} from "./use-route-test-suite";
 import { getSuiteTestKey, useSuiteTestCatalog } from "./use-suite-test-catalog";
 
 export function TestSuiteRunPage() {
-  const { runId } = useParams<{ runId: string }>();
+  const runId = parseRouteId(useParams<{ runId: string }>().runId);
   const { suite, isLoading, error } = useRouteTestSuite();
   const catalog = useSuiteTestCatalog();
   const {
     data: run,
     isLoading: isLoadingRun,
     error: runError,
-  } = useGetTestSuiteRunQuery(
-    suite !== undefined ? { id: suite.id, runId: Number(runId) } : skipToken,
+  } = useTestSuiteRunWithPolling(
+    suite !== undefined && runId !== undefined
+      ? { id: suite.id, runId }
+      : skipToken,
   );
   usePageTitle(suite?.name ?? t`Test suite`);
 
   const isPageLoading = isLoading || isLoadingRun || catalog.isLoading;
-  const pageError = error ?? runError ?? catalog.error;
+  const pageError =
+    error ??
+    runError ??
+    catalog.error ??
+    (runId === undefined ? t`Not found.` : undefined);
   if (
     suite === undefined ||
     run === undefined ||
@@ -81,22 +90,21 @@ function getRunMemberRows(
   run: TestSuiteRun,
   suite: TestSuite,
 ): SuiteMemberRow[] {
-  const suiteMemberStatuses = new Map(
+  const suiteMembers = new Map(
     suite.members.map((member) => [
       getSuiteTestKey(member.test_type, member.test_entity_id),
-      member.status,
+      member,
     ]),
   );
   return (run.members ?? []).map((outcome) => {
     const key = getSuiteTestKey(outcome.test_type, outcome.test_entity_id);
+    const suiteMember = suiteMembers.get(key);
     return {
       id: key,
       testType: outcome.test_type,
       testEntityId: outcome.test_entity_id,
-      memberStatus:
-        outcome.status === "forbidden"
-          ? "unreadable"
-          : (suiteMemberStatuses.get(key) ?? "missing"),
+      name: suiteMember?.name,
+      memberStatus: suiteMember?.status,
       outcome,
     };
   });
