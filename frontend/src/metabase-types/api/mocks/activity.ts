@@ -44,12 +44,12 @@ export const createMockRecentCollectionItem = (
 });
 
 export const createMockRecentModel = (
-  model: Partial<RecentModel>,
+  opts?: Partial<RecentModel>,
 ): RecentModel => ({
-  ...createMockRecentCollectionItem(model),
-  ...model,
+  ...createMockRecentCollectionItem(),
+  curated: false,
+  ...opts,
   model: "dataset",
-  curated: model.curated ?? false,
 });
 
 export const createMockPopularTableItem = (
