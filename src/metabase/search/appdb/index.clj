@@ -58,9 +58,10 @@
 (defmethod search.engine/reset-tracking! :search.engine/appdb [_]
   (mc/reset! indexes-component nil))
 
+;; A thread works in every worktree only while the default worktree is the only one.
 (defn- index-worktree-id
   "The id of the worktree whose indexes this thread uses: the one it works in, or the default one when it works in every
-  worktree, which it does only while there is no other."
+  worktree."
   []
   (or (mdb/worktree-id) mdb/default-worktree-id))
 
@@ -69,11 +70,16 @@
   []
   (get @indexes-component (index-worktree-id)))
 
+(defn- swap-tracked-vals!
+  "Apply `f` to the state of the indexes of the worktree this thread works in, and return `[old new]`."
+  [f]
+  (let [worktree-id (index-worktree-id)]
+    (mapv #(get % worktree-id) (mc/swap-vals! indexes-component update worktree-id f))))
+
 (defn- swap-tracked!
   "Apply `f` to the state of the indexes of the worktree this thread works in, and return the new state."
   [f]
-  (let [worktree-id (index-worktree-id)]
-    (get (mc/swap! indexes-component update worktree-id f) worktree-id)))
+  (second (swap-tracked-vals! f)))
 
 (defn- track-tables!
   "Replace the tracked index tables with `tables`, keeping the time of the next sync. Returns the new state."
@@ -83,7 +89,8 @@
 (declare exists?)
 
 (defn- sync-tracking-atoms!
-  "Sync the tracked index tables with the current database metadata state."
+  "Sync the tracked index tables of the worktree this thread works in with the current database metadata state.
+  Returns the new state."
   []
   ;; Locks the indexes so the reset! doesn't lose data written to the db by a different thread between the read and write
   (mc/with-slot-lock indexes-component
@@ -97,9 +104,9 @@
       (track-tables! indexes))))
 
 (defn sync-from-restored-db!
-  "Re-sync the tracked index tables with the current database state.
-   Used after snapshot restore where the index tables are already present.
-   Forgets the tables of every worktree, so each syncs on its next read."
+  "Forget the tracked index tables of every worktree, so each syncs on its next read, and sync those of the worktree
+  this thread works in now.
+  Used after a snapshot restore, where the index tables are already present."
   []
   (mc/reset! indexes-component {})
   (sync-tracking-atoms!))
@@ -129,13 +136,9 @@
   [now-ns]
   (and (.compareAndSet claiming-sync? false true)
        (try
-         (let [worktree-id (index-worktree-id)
-               [old]       (mc/swap-vals! indexes-component
-                                          update worktree-id
-                                          (fn [state]
-                                            (cond-> state
-                                              (stale? now-ns state) (assoc :next-sync-at (+ now-ns sync-tracking-period)))))]
-           (stale? now-ns (get old worktree-id)))
+         (let [[old] (swap-tracked-vals! #(cond-> %
+                                            (stale? now-ns %) (assoc :next-sync-at (+ now-ns sync-tracking-period))))]
+           (stale? now-ns old))
          (finally
            (.set claiming-sync? false)))))
 

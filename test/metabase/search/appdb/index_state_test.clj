@@ -57,7 +57,8 @@
     (let [handle  (search.index/indexes-handle)
           release (promise)
           held    (promise)]
-      (mc/with-bindings {handle {mdb/default-worktree-id {:active ::active, :pending nil, :next-sync-at Long/MAX_VALUE}}}
+      (mc/with-bindings {handle {mdb/default-worktree-id
+                                 {:active ::active, :pending nil, :next-sync-at Long/MAX_VALUE}}}
         (let [holder (future (mc/with-slot-lock handle
                                (deliver held true)
                                @release))]
