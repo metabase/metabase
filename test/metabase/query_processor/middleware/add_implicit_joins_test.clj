@@ -1177,3 +1177,69 @@
                ;; `:source-field-name`
                ]
               (get-in (qp.preprocess/preprocess q) [:stages 0 :fields]))))))
+
+(deftest ^:parallel implicit-join-via-explicit-join-in-fixed-output-stage-is-not-reused-test
+  (testing (str "An implicit join through an explicit join in a stage with fixed output is not reused"
+                " for an implicit join through the same FK from the source table (#89432)")
+    (let [mp        meta/metadata-provider
+          base      (-> (lib/query mp (meta/table-metadata :orders))
+                        (lib/join (-> (lib/join-clause (meta/table-metadata :orders)
+                                                       [(lib/= (meta/field-metadata :orders :id)
+                                                               (meta/field-metadata :orders :id))])
+                                      (lib/with-join-alias "O2")
+                                      (lib/with-join-fields :none))))
+          cols      (lib/breakoutable-columns base)
+          source    (fn [fk-join-alias]
+                      (m/find-first #(and (= (:id %) (meta/id :people :source))
+                                          (= (:fk-field-id %) (meta/id :orders :user-id))
+                                          (= (:fk-join-alias %) fk-join-alias))
+                                    cols))
+          two-stage (fn [stage-0]
+                      (let [query   (-> stage-0
+                                        (lib/aggregate (lib/count))
+                                        (lib/breakout (m/find-first #(and (= (:id %) (meta/id :orders :user-id))
+                                                                          (not (:lib/join-alias %)))
+                                                                    cols))
+                                        lib/append-stage)
+                            address (m/find-first #(= (:id %) (meta/id :people :address))
+                                                  (lib/visible-columns query))]
+                        (-> query
+                            ;; Lib offers PEOPLE.ADDRESS in the second stage only while the first stage returns no
+                            ;; PEOPLE column, so filter on it first and add the breakout on PEOPLE.SOURCE to the first
+                            ;; stage afterwards.
+                            (lib/filter (lib/= address "x"))
+                            (lib/breakout 0 (source "O2")))))
+          stage-1   {:joins   [{:alias "PEOPLE__via__USER_ID"}]
+                     :filters [[:= {} [:field {:join-alias "PEOPLE__via__USER_ID"} (meta/id :people :address)]
+                                [:value {} "x"]]]}]
+      (testing "the first stage has no join with the alias of the join of the second stage"
+        (is (=? {:stages [{:joins [{:alias "O2"}
+                                   {:alias "PEOPLE__via__USER_ID__via__O2"}]}
+                          stage-1]}
+                (qp.preprocess/preprocess (two-stage base)))))
+      (testing "the first stage has a join with that alias, but returns no column of it"
+        (is (=? {:stages [{:joins [{:alias "O2"}
+                                   {:alias "PEOPLE__via__USER_ID"}
+                                   {:alias "PEOPLE__via__USER_ID__via__O2"}]}
+                          stage-1]}
+                (qp.preprocess/preprocess (two-stage (lib/filter base (lib/= (source nil) "Twitter"))))))))))
+
+(deftest ^:parallel implicit-join-in-fixed-output-stage-is-reused-only-for-returned-columns-test
+  (testing (str "An implicit join in a stage with fixed output is not reused for a column"
+                " that the stage does not return (#89432)")
+    (let [mp      (lib.tu/remap-metadata-provider (mt/metadata-provider)
+                                                  (mt/id :orders :user_id) (mt/id :people :name))
+          col     (fn [query field-id]
+                    (m/find-first #(= (:id %) field-id) (lib/visible-columns query)))
+          summary (as-> (lib/query mp (lib.metadata/table mp (mt/id :orders))) $q
+                    (lib/aggregate $q (lib/count))
+                    (lib/breakout $q (col $q (mt/id :orders :user_id)))
+                    (lib/append-stage $q))
+          query   (lib/filter summary (lib/= (col summary (mt/id :people :address)) "761 Fish Hill Road"))]
+      (is (=? {:stages [{:joins [{:alias "PEOPLE__via__USER_ID"}]}
+                        {:joins [{:alias "PEOPLE__via__USER_ID"}]}]}
+              (qp.preprocess/preprocess query)))
+      (mt/with-native-query-testing-context query
+        ;; [user-id, count, people.name]
+        (is (= [[5 1 "Dominique Leffler"]]
+               (mt/rows (qp/process-query query))))))))
