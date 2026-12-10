@@ -13,10 +13,8 @@
 (deftest recent-model-curation-test
   (collections.tu/with-library [{data :data}]
     (mt/with-temp [:model/Collection {official-id :id} {:authority_level "official"}
-                   :model/Collection {synced-id :id} {:is_remote_synced true}
                    :model/Card {library-id :id} {:type :model, :collection_id (:id data)}
                    :model/Card {official-card-id :id} {:type :model, :collection_id official-id}
-                   :model/Card {synced-card-id :id} {:type :model, :collection_id synced-id}
                    :model/Card {verified-id :id} {:type :model}
                    :model/Card {plain-id :id} {:type :model}]
       (mt/with-verified! {:card [verified-id]}
@@ -24,13 +22,12 @@
           (doseq [[features expected] [[#{} #{}]
                                        [#{:library} #{library-id}]
                                        [#{:official-collections} #{official-card-id}]
-                                       [#{:remote-sync} #{synced-card-id}]
                                        [#{:content-verification} #{verified-id}]
-                                       [#{:content-verification :library :official-collections :remote-sync}
-                                        #{library-id official-card-id synced-card-id verified-id}]]]
+                                       [#{:content-verification :library :official-collections}
+                                        #{library-id official-card-id verified-id}]]]
             (testing (str features)
               (mt/with-premium-features features
-                (let [models (recent-views/load-cards [library-id official-card-id synced-card-id verified-id plain-id])]
+                (let [models (recent-views/load-cards [library-id official-card-id verified-id plain-id])]
                   (is (= expected (into #{} (comp (filter :curated) (map :id)) models)))
                   (is (= expected
                          (into #{}
@@ -38,6 +35,26 @@
                                      (filter :curated)
                                      (map :id))
                                models))))))))))))
+
+;; Kept apart from the Library: a Library made by `create-library-collection!`, which `with-library` reuses, is
+;; itself remote-synced, so its Models would count here too.
+(deftest recent-remote-synced-model-curation-test
+  (mt/with-temp [:model/Collection {synced-id :id} {:is_remote_synced true}
+                 :model/Card {synced-card-id :id} {:type :model, :collection_id synced-id}
+                 :model/Card {plain-id :id} {:type :model}]
+    (mt/with-test-user :crowberto
+      (doseq [[features expected] [[#{} #{}]
+                                   [#{:remote-sync} #{synced-card-id}]]]
+        (testing (str features)
+          (mt/with-premium-features features
+            (let [models (recent-views/load-cards [synced-card-id plain-id])]
+              (is (= expected (into #{} (comp (filter :curated) (map :id)) models)))
+              (is (= expected
+                     (into #{}
+                           (comp (map #(recent-views/render-model % {:model_id (:id %)}))
+                                 (filter :curated)
+                                 (map :id))
+                           models))))))))))
 
 (deftest recent-document-owned-model-is-not-curated-test
   (mt/with-premium-features #{:library}
