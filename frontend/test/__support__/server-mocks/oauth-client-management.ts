@@ -1,6 +1,11 @@
 import fetchMock from "fetch-mock";
 
-import type { OAuthClient, OAuthClientListResponse } from "metabase-types/api";
+import type {
+  OAuthClient,
+  OAuthClientDetail,
+  OAuthClientId,
+  OAuthClientListResponse,
+} from "metabase-types/api";
 
 export const setupListOAuthClientsEndpoint = (
   clients: OAuthClient[] = [],
@@ -18,4 +23,19 @@ export const setupListOAuthClientsEndpoint = (
 
 export const setupListOAuthClientsErrorEndpoint = () => {
   fetchMock.get("path:/api/ee/oauth-client-management", { status: 500 });
+};
+
+export const setupGetOAuthClientEndpoint = (client: OAuthClientDetail) => {
+  fetchMock.get(
+    `path:/api/ee/oauth-client-management/${client.client_id}`,
+    client,
+  );
+};
+
+export const setupGetOAuthClientNotFoundEndpoint = (
+  clientId: OAuthClientId,
+) => {
+  fetchMock.get(`path:/api/ee/oauth-client-management/${clientId}`, {
+    status: 404,
+  });
 };

@@ -454,7 +454,10 @@ describe("monitor routes", () => {
         ).not.toBeInTheDocument();
       });
 
-      it.each([Urls.monitorOAuthClients()])(
+      it.each([
+        Urls.monitorOAuthClients(),
+        `${Urls.monitorOAuthClients()}/some-id`,
+      ])(
         "renders the page at %s with the session-management feature",
         async (initialRoute) => {
           setupOAuthClientManagement({ hasFeature: true });

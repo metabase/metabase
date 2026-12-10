@@ -312,6 +312,7 @@
   "notificationApi:unsubscribeFromNotificationByEmail",
   "notificationApi:updateNotification",
   "oauthApi:listOAuthAuthorizations",
+  "oauthClientManagementApi:getOAuthClient",
   "parametersApi:getParameterValues",
   "parametersApi:searchParameterValues",
   "permissionApi:createMembership",
