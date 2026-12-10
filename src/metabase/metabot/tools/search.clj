@@ -3,6 +3,8 @@
   (:require
    [clojure.string :as str]
    [medley.core :as m]
+   [metabase.analytics-interface.core :as analytics]
+   [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
    [metabase.global-system.system :as system]
    [metabase.metabot.agent.streaming :as streaming]
@@ -331,6 +333,15 @@
   (system/mutable-component-handle ::search-turns
                                    (constantly {:permits (Semaphore. max-concurrent-searches true)
                                                 :wait-ms 30000})))
+
+(defmethod analytics.core/pull-collector ::search-turns [_]
+  ;; Reading the semaphore is cheap, so every scrape refreshes the gauges.
+  {:min-interval-s 0
+   :f (fn []
+        (let [^Semaphore permits (:permits @search-turns)]
+          (analytics/set-gauge! :metabase-metabot/search-permits-in-use
+                                (- max-concurrent-searches (.availablePermits permits)))
+          (analytics/set-gauge! :metabase-metabot/search-permits-waiting (.getQueueLength permits))))})
 
 (defn- with-search-turn
   "Call `thunk` while holding a turn from [[search-turns]], or throw if none frees up in time."

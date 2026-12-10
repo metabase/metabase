@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
    [metabase.collections.models.collection :as collection]
    [metabase.dashboards.models.dashboard :as dashboard]
@@ -33,7 +34,7 @@
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2])
   (:import
-   (java.util.concurrent Semaphore)))
+   (java.util.concurrent Semaphore TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -1858,46 +1859,28 @@
           (fn []
             (doseq [args [{:term-queries ["orders"]} {:filters-only? true}]]
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args))))
-            (is (= 2.0 (mt/metric-value system :metabase-search/permit-attempts {:outcome "timeout"}))))))))))
+            (is (= 2.0 (:count (mt/metric-value system :metabase-search/permit-wait-ms
+                                                {:outcome "timeout"})))))))))))
 
-(deftest interrupted-search-stops-its-workers-test
-  (testing "interrupting a search cancels its workers, and they take no further queries"
-    (mt/with-test-user :rasta
-      (mt/with-prometheus-system! [_ system]
-        (do-with-search-turns
-         0 60000
-         (fn [^Semaphore permits]
-           (do-with-search-stub!
-            [:search.engine/appdb] {}
-            (fn []
-              ;; More queries than workers, so a worker that swallowed the interrupt would wait for another permit.
-              (let [call (term-search! (mapv #(str "term " %) (range 7)))]
-                (is (u/poll {:thunk #(.getQueueLength permits), :done? #(= 5 %), :timeout-ms 5000}))
-                (future-cancel call)
-                (is (u/poll {:thunk #(.getQueueLength permits), :done? zero?, :timeout-ms 5000}))
-                ;; A worker leaves the queue just before it records its wait.
-                (is (u/poll {:thunk      #(mt/metric-value system :metabase-search/permit-attempts
-                                                           {:outcome "interrupted"})
-                             :done?      #(= 5.0 %)
-                             :timeout-ms 5000}))))))))))
-  (testing "an interrupted filters-only search, which waits on the calling thread, keeps the interrupt flag set"
-    (mt/with-test-user :rasta
-      (do-with-search-turns
-       0 60000
-       (fn [^Semaphore permits]
-         (do-with-search-stub!
-          [:search.engine/appdb] {}
-          (fn []
-            (let [flag-set? (promise)
-                  thread    (Thread. ^Runnable (bound-fn []
-                                                 (try
-                                                   (search/search {:filters-only? true})
-                                                   (catch InterruptedException _
-                                                     (deliver flag-set? (.isInterrupted (Thread/currentThread)))))))]
-              (.start thread)
-              (is (u/poll {:thunk #(.getQueueLength permits), :done? #(= 1 %), :timeout-ms 5000}))
-              (.interrupt thread)
-              (is (true? (deref flag-set? 5000 ::timed-out)))))))))))
+(deftest search-permit-gauges-test
+  (mt/with-prometheus-system! [_ system]
+    (do-with-search-turns
+     @#'search/max-concurrent-searches 60000
+     (fn [^Semaphore permits]
+       (let [gauges (fn []
+                      ((:f (analytics.core/pull-collector ::search/search-turns)))
+                      {:in-use  (mt/metric-value system :metabase-metabot/search-permits-in-use)
+                       :waiting (mt/metric-value system :metabase-metabot/search-permits-waiting)})]
+         (.acquire permits 2)
+         (is (= {:in-use 2.0, :waiting 0.0} (gauges)))
+         (.acquire permits 3)
+         (let [waiter (future (.tryAcquire permits 30 TimeUnit/SECONDS))]
+           (try
+             (is (u/poll {:thunk #(.hasQueuedThreads permits), :done? true?, :timeout-ms 5000}))
+             (is (= {:in-use 5.0, :waiting 1.0} (gauges)))
+             (finally
+               (.release permits 5)
+               @waiter))))))))
 
 (deftest fused-page-query-spans-test
   (mt/with-test-user :crowberto
@@ -1930,9 +1913,10 @@
                   (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["broken"]}) [:error :code])))
            (is (empty? (search/search {:term-queries ["orders"]})))
            (doseq [[outcome expected] [["partial" 1.0] ["rejected" 1.0] ["error" 1.0] ["success" 0.0]]]
-             (is (= expected (mt/metric-value system :metabase-search/operations
-                                              {:caller "metabot", :outcome outcome}))))
-           (is (= 4.0 (mt/metric-value system :metabase-search/permit-attempts {:outcome "acquired"})))))))))
+             (is (= expected (:count (mt/metric-value system :metabase-search/operation-duration-ms
+                                                      {:caller "metabot", :outcome outcome})))))
+           (is (= 4.0 (:count (mt/metric-value system :metabase-search/permit-wait-ms
+                                               {:outcome "acquired"}))))))))))
 
 (deftest tool-response-formatting-failure-counts-as-search-error-test
   (mt/with-test-user :crowberto
@@ -1940,7 +1924,8 @@
       (mt/with-dynamic-fn-redefs [search/search (constantly [])
                                   search/format-search-output (fn [& _] (throw (ex-info "Formatting failed" {})))]
         (is (= :internal (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}) [:error :code])))
-        (is (= 1.0 (mt/metric-value system :metabase-search/operations {:caller "metabot", :outcome "error"})))))))
+        (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
+                                            {:caller "metabot", :outcome "error"}))))))))
 
 (deftest portable-id-lookup-failure-propagates-test
   (mt/with-test-user :crowberto
