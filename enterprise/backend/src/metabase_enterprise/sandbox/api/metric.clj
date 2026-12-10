@@ -3,6 +3,7 @@
    Overrides `metabase.permissions.metric/sandbox-restricted-fields` to restrict
    dimensions from sandboxed tables to only fields in the sandbox source card."
   (:require
+   [metabase-enterprise.sandbox.api.column-filter :as column-filter]
    [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
@@ -44,16 +45,14 @@
       (into {} (map (fn [{:keys [table_id]}] [table_id #{}])) sandboxes)
       ;; Feature available — resolve allowed fields from source cards
       (let [card-ids    (into #{} (keep :card_id) sandboxes)
-            cards-by-id (when (seq card-ids)
+            cards-by-id (if (seq card-ids)
                           (update-vals (sandbox.db/cards-result-metadata (vec card-ids))
-                                       (fn [result-metadata] {:result_metadata result-metadata})))]
+                                       (fn [result-metadata] {:result_metadata result-metadata}))
+                          {})]
         (not-empty
          (into {}
-               (keep (fn [{:keys [table_id card_id]}]
-                       (if-not card_id
-                         ;; Attribute-only sandbox — no column restriction
-                         nil
-                         ;; Source-card sandbox — resolve allowed fields, or block all if unresolvable
-                         [table_id (or (source-card-allowed-field-ids table_id (get cards-by-id card_id))
-                                       #{})])))
+               (keep (fn [{:keys [table_id] :as sandbox}]
+                       ;; nil card: attribute-only sandbox, no column restriction
+                       (when-let [card (column-filter/sandbox-source-card sandbox cards-by-id)]
+                         [table_id (or (source-card-allowed-field-ids table_id card) #{})])))
                sandboxes))))))
