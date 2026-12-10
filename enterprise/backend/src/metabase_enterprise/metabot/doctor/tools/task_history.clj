@@ -159,9 +159,11 @@
                        " Each send has one notification-send row; when messages failed, its "
                        "task_details.ex-data.failed-handlers lists them. Each message that Metabase tried to deliver "
                        "has a channel-send row in the same run, so a failed handler with no channel-send row failed "
-                       "before the send. A success means the channel accepted the message, not that it arrived. With "
-                       "no SMTP host or Slack app token, Metabase writes no row: call notification_channels. Errors "
-                       "outside one send show only in read_logs, namespace metabase.notification.")
+                       "before the send. A success means the channel accepted the message, not that it arrived: with "
+                       "no SMTP host, an email channel-send shows success although no email went out. With no Slack "
+                       "app token, the send fails with \"Assert failed: (channel.settings/slack-configured?)\". "
+                       "notification_channels shows both. Errors outside one send show only in read_logs, namespace "
+                       "metabase.notification.")
      :scope       doctor.common/agent-doctor-read
      :args        (into [:map {:closed true}] filter-args)})
   (handle [_ args _ctx]

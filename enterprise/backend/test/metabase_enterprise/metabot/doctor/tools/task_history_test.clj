@@ -198,3 +198,32 @@
                                    (= "cannot build the message"
                                       (-> rs first :task_details :ex-data :failed-handlers first :message))))
                             by-run)))))))))))
+
+(defn- send-with-channel-off!
+  "Send a real alert once to `handler` with no setup of its channel, and return the rows of the alert that
+  `notification_task_history` gives. The texts of the doctor tools say what such a send records, so this checks them."
+  [handler]
+  (notification.tu/with-notification-testing-setup!
+    (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+      (notification.tu/with-javascript-visualization-stub
+        (notification.tu/with-card-notification [n {:card {:name "Plover counts"} :handlers [handler]}]
+          (u/ignore-exceptions (notification/send-notification! n :notification/sync? true))
+          (rows (run-tool doctor.task-history/notification-task-history-tool
+                          {:run_type "alert" :notification_id (:id n)})))))))
+
+(deftest notification-task-history-channel-off-test
+  (testing "with no SMTP host, the email channel-send shows success although no email went out"
+    (mt/with-temporary-setting-values [email-smtp-host nil]
+      (is (=? [{:task "channel-send" :status "success" :task_details {:channel_type "channel/email"}}
+               {:task "notification-send" :status "success"}]
+              (send-with-channel-off! {:channel_type :channel/email
+                                       :recipients   [{:type    :notification-recipient/raw-value
+                                                       :details {:value "plover@example.com"}}]})))))
+  (testing "with no Slack app token, the send fails with the error that notification_channels names"
+    (mt/with-temporary-setting-values [slack-app-token nil]
+      (is (=? [{:task         "notification-send"
+                :status       "failed"
+                :task_details {:message "Assert failed: (channel.settings/slack-configured?)"}}]
+              (send-with-channel-off! {:channel_type :channel/slack
+                                       :recipients   [{:type    :notification-recipient/raw-value
+                                                       :details {:value "#plovers"}}]}))))))

@@ -45,8 +45,8 @@
      ["Email:"
       (if (channel.settings/email-configured?)
         "- SMTP host set: yes"
-        (str "- SMTP host set: no. Metabase sends no email. It skips each email of an alert or a dashboard "
-             "subscription, and writes no task history row for it."))]
+        (str "- SMTP host set: no. Metabase sends no email, but its task history still shows each email of an "
+             "alert or a dashboard subscription as a successful channel-send."))]
      (when (premium-features/is-hosted?)
        [(str "- Custom SMTP server of Metabase Cloud in use: " (yes-no override?))])
      (let [[port security user password]
@@ -73,8 +73,10 @@
                         "about an earlier token when the token comes from the MB_SLACK_APP_TOKEN environment variable.")
              true  "no, the token was valid when it was saved"
              nil   "not known, no request has said so"))]
-     [(str "- Slack app token set: no. Metabase sends no Slack message. It skips each Slack message of an alert or a "
-           "dashboard subscription, and writes no task history row for it.")])))
+     [(str "- Slack app token set: no. Metabase sends no Slack message. Each send of an alert or a dashboard "
+           "subscription with a Slack channel fails, and its notification-send row has the error \"Assert failed: "
+           "(channel.settings/slack-configured?)\". The send stops there, so its channels after the Slack one get "
+           "nothing either.")])))
 
 (defn- parse-url
   "`url` as a `java.net.URL`, or nil when it is not a URL. The webhook send reads the URL the same way, so a host that
