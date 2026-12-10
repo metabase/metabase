@@ -8,8 +8,9 @@ import {
   canManageSubscriptions as canManageSubscriptionsSelector,
   useUserAcknowledgement,
 } from "metabase/current-user";
+import { QuestionAlertsMenuItem } from "metabase/notifications/NotificationsActionsMenu/QuestionAlertsMenuItem";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { MODAL_TYPES } from "metabase/querying/constants";
 import { useDispatch, useSelector } from "metabase/redux";
 import type {
@@ -34,7 +35,6 @@ import { DatasetMetadataStrengthIndicator } from "../../../../sidebars/DatasetMa
 import { shouldShowQuestionSettingsSidebar } from "../../../../sidebars/QuestionSettingsSidebar";
 
 import QuestionActionsS from "./QuestionActions.module.css";
-import { QuestionAlertsMenuItem } from "./QuestionAlertsMenuItem";
 
 const ADD_TO_DASH_TESTID = "add-to-dashboard-button";
 const MOVE_TESTID = "move-button";
@@ -135,7 +135,7 @@ export const QuestionMoreActionsMenu = ({
         onClick={() => onOpenModal(MODAL_TYPES.CREATE_ALERT)}
       />
     ),
-    ...PLUGIN_MODERATION.useCardMenuItems(question.card(), reload),
+    ...PLUGIN_CONTENT_VERIFICATION.useCardMenuItems(question.card(), reload),
     hasCollectionPermissions && isModelOrMetric && hasDataPermissions && (
       <Menu.Item
         key="edit_definition"

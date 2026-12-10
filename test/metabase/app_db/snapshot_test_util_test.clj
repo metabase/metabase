@@ -43,10 +43,16 @@
       (is (= [stmts []]
              (#'snapshot/load-order :postgres stmts))))))
 
+(defn- one-statement-file []
+  (doto (java.io.File/createTempFile "snapshot" ".sql")
+    (.deleteOnExit)
+    (spit "SELECT 1")))
+
 (deftest load-snapshot-restores-session-guards-test
   (testing "a failing guard still runs the statements that undo the guards, so the connection is not left relaxed"
     (impl/with-temp-empty-app-db [conn :h2]
-      (mt/with-dynamic-fn-redefs [snapshot/session-guards (fn [_flavor]
+      (mt/with-dynamic-fn-redefs [snapshot/snapshot-file   (constantly (one-statement-file))
+                                  snapshot/session-guards (fn [_flavor]
                                                             [["SET @MB_RELAXED = 1" "NOT VALID SQL"]
                                                              ["SET @MB_RESTORED = 1"]])]
         (is (thrown? Exception (snapshot/load-snapshot! conn :h2))))
@@ -56,7 +62,8 @@
 (deftest load-snapshot-keeps-the-first-failure-test
   (testing "when restoring the guards fails too, the error that stopped the load is the one thrown"
     (impl/with-temp-empty-app-db [conn :h2]
-      (mt/with-dynamic-fn-redefs [snapshot/session-guards (fn [_flavor]
+      (mt/with-dynamic-fn-redefs [snapshot/snapshot-file   (constantly (one-statement-file))
+                                  snapshot/session-guards (fn [_flavor]
                                                             [["NOT VALID SQL"]
                                                              ["ALSO NOT VALID"]])]
         (let [e (try
@@ -72,7 +79,8 @@
 (deftest load-snapshot-keeps-the-first-failure-on-a-dead-connection-test
   (testing "when the connection dies before autocommit is restored, the error that stopped the load is the one thrown"
     (impl/with-temp-empty-app-db [conn :h2]
-      (mt/with-dynamic-fn-redefs [snapshot/session-guards (fn [_flavor]
+      (mt/with-dynamic-fn-redefs [snapshot/snapshot-file   (constantly (one-statement-file))
+                                  snapshot/session-guards (fn [_flavor]
                                                             [["NOT VALID SQL"]
                                                              ["SHUTDOWN IMMEDIATELY"]])]
         (let [e (try
@@ -105,3 +113,66 @@
       (testing "it is never used with an encryption key, since it was generated without one"
         (encryption-test/with-secret-key "dont-tell-anyone-about-this"
           (is (nil? (snapshot/version-for-start conn :h2 after-boundary))))))))
+
+(defn- do-with-empty-fetch-state [thunk]
+  (let [fetched  @#'snapshot/fetched
+        offline? @#'snapshot/offline?
+        before   [@fetched @offline?]]
+    (try
+      (reset! fetched {})
+      (reset! offline? false)
+      (thunk offline?)
+      (finally
+        (reset! fetched (first before))
+        (reset! offline? (second before))))))
+
+(deftest snapshot-file-never-throws-test
+  (testing "a fetch failure makes the snapshot unavailable, so tests migrate from scratch"
+    (testing "the fetch script cannot run"
+      (do-with-empty-fetch-state
+       (fn [offline?]
+         (mt/with-dynamic-fn-redefs [snapshot/fetch-script (constantly (java.io.File. "/no/such/fetch"))]
+           (is (nil? (snapshot/snapshot-file "v65" :h2)))
+           (is (false? @offline?))))))
+    (testing "the fetch script fails, for example with a checksum mismatch, and is not run again for that file"
+      (do-with-empty-fetch-state
+       (fn [offline?]
+         (let [runs (atom 0)]
+           (mt/with-dynamic-fn-redefs [snapshot/run-fetch-script (fn [_path]
+                                                                   (swap! runs inc)
+                                                                   {:exit 1, :err "Checksum mismatch"})]
+             (is (nil? (snapshot/snapshot-file "v65" :h2)))
+             (is (nil? (snapshot/snapshot-file "v65" :h2)))
+             (is (= 1 @runs))
+             (is (false? @offline?)))))))
+    (testing "the CDN cannot be reached, so this JVM uses only the cache"
+      (do-with-empty-fetch-state
+       (fn [offline?]
+         (mt/with-dynamic-fn-redefs [snapshot/run-fetch-script (constantly {:exit 2, :err "Could not download"})]
+           (is (nil? (snapshot/snapshot-file "v65" :h2)))
+           (is (true? @offline?))))))))
+
+(deftest published-versions-test
+  (testing "a version is published once its meta.edn has a :generated-at, and keeps the :executed-at a person set"
+    (mt/with-dynamic-fn-redefs [snapshot/all-versions  (constantly ["v65" "v67"])
+                                snapshot/snapshot-meta {"v65" {:executed-at  "2026-10-26T00:00:00Z"
+                                                               :generated-at "2026-11-30T00:00:00Z"}
+                                                        "v67" {:executed-at "2027-01-15T00:00:00Z"}}]
+      (is (= ["v67"] (snapshot/pending-versions)))
+      (is (= (java.time.OffsetDateTime/parse "2026-10-26T00:00:00Z")
+             (snapshot/executed-at "v65")))))
+  (testing "regenerating writes each meta.edn with the same text, apart from :generated-at"
+    (doseq [version snapshot/snapshot-versions
+            :let    [meta-file (str "test_resources/app_db_snapshots/" version "/meta.edn")
+                     current   (slurp meta-file)
+                     generated (second (re-find #":generated-at\s+\"([^\"]+)\"" current))]]
+      (is (= current
+             (generate/meta-content version (java.time.Instant/parse generated)))
+          version)))
+  (testing "a time at a whole minute keeps its seconds"
+    (is (re-find #"\"2027-01-15T00:00:00Z\"}"
+                 (generate/meta-content "v65" (java.time.Instant/parse "2027-01-15T00:00:00Z")))))
+  (testing "a meta.edn without :executed-at gives a clear error"
+    (mt/with-dynamic-fn-redefs [snapshot/snapshot-meta (constantly {:through-changeset-id "v67.2027-01-15T00:00:00"})]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"needs an :executed-at"
+                            (snapshot/executed-at "v67"))))))

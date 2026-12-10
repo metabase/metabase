@@ -56,10 +56,12 @@
 
   & .ControlGroup {
     flex-grow: 1;
+    flex-shrink: 1;
   }
 
   & .ControlGroup > * {
     flex-grow: 1;
+    flex-shrink: 1 !important;
   }
 
   /* AutoWidthSelect sets an inline width on the input wrapper;

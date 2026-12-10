@@ -234,16 +234,17 @@
                  (native-transform-write-allowed? instance (:source_database_id instance) db-perms))))))
 
 (defn- transform-deletable?
-  "Whether the current user can write `instance` as a whole, which nobody can when a read-only instance syncs it."
+  "Whether the current user can write `instance` as a whole, which nobody can when it is synced
+  where synced content is read-only."
   ([instance]
    (transform-deletable? instance nil nil))
   ([instance models-cache db-perms]
-   (and (not (remote-sync/read-only?))
+   (and (not (remote-sync/current-worktree-read-only?))
         (transform-writable? instance models-cache db-perms))))
 
 (defn- unsynced-change-writable?
-  "Whether the current user can apply `changes` that touch no synced column of `instance`, which a read-only instance
-  still accepts."
+  "Whether the current user can apply `changes` that touch no synced column of `instance`, which is still accepted where
+  synced content is read-only."
   [instance changes]
   (and (not (remote-sync/synced-changes? :model/Transform instance changes))
        (transform-writable? instance)))
@@ -257,9 +258,9 @@
 (defmethod mi/can-create? :model/Transform
   [_model instance]
   ;; Inline can-write? logic since instance is a plain map without model metadata.
-  ;; can-write? requires: not a read-only remote sync instance, can-read? and user-has-transforms-permission-for-database?
+  ;; can-write? requires: synced content not read-only here, can-read? and user-has-transforms-permission-for-database?
   ;; can-read? requires: is-superuser? OR (entitled-data-analyst? AND source-tables-readable?)
-  (and (not (remote-sync/read-only?))
+  (and (not (remote-sync/current-worktree-read-only?))
        (transforms.u/check-feature-enabled (transforms.u/->definition instance))
        (or api/*is-superuser?*
            (let [source-db-id (or (:source_database_id instance) (transforms-base.i/source-db-id instance))]
@@ -779,7 +780,7 @@
                          :source             transforms.serialization/source-transform
                          :target             transforms.serialization/target-transform}
    :insert!             create-transforms!
-   :update!             #(update-transforms! % {:writer :import})
+   :update!             #(do (update-transforms! % {:writer :import}) %)
    :delete!             delete-transforms!
    :children            {:tags    :model/TransformTransformTag
                          :indexes :model/TableIndex}

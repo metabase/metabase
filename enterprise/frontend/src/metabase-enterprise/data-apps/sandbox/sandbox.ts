@@ -69,6 +69,25 @@ function isDataAppFactory(value: unknown): value is DataAppFactory {
   return typeof value === "function";
 }
 
+const SDK_EXPORTS_UNAVAILABLE_IN_DATA_APPS = [
+  "StaticDashboard",
+  "InteractiveDashboard",
+  "EditableDashboard",
+  "CreateDashboardModal",
+  "useCreateDashboardApi",
+  "MetabotQuestion",
+  "useMetabot",
+];
+
+const UNAVAILABLE_SDK_EXPORTS = Object.fromEntries(
+  SDK_EXPORTS_UNAVAILABLE_IN_DATA_APPS.map((name) => [
+    name,
+    () => {
+      throw new Error(`${name} isn't available in data apps.`);
+    },
+  ]),
+);
+
 export async function createDataAppSandbox({
   label = "",
   targetWindow = window,
@@ -110,6 +129,7 @@ export async function createDataAppSandbox({
       }),
       [DATA_APP_GLOBAL_NAMES.sdk]: {
         ...endowments.sdkExports,
+        ...UNAVAILABLE_SDK_EXPORTS,
         // Below we can set fallbacks to `sdkExports` exports that were renamed/removed to prevent breaking changes
       },
       [DATA_APP_GLOBAL_NAMES.dataApp]: {
@@ -155,9 +175,6 @@ export async function createDataAppSandbox({
   // document may create another realm, whichever React renders it.
   hostRealmElementGuard.install(targetWindow);
 
-  // Let the chart PNG export create html2canvas's transient clone <iframe> despite
-  // the guard above — safe because the distortion collapses that iframe's realm to
-  // the gated realm, so the guest can't reach it.
   setChartExportIframeGrant(hostRealmElementGuard.withIframeGrant);
 
   return {

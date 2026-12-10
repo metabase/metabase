@@ -6,7 +6,7 @@
   Some primitives below are duplicated from [[metabase.util.malli.schema]] since that's not `.cljc`. Other stuff is
   copied from [[metabase.legacy-mbql.schema]] so this can exist completely independently; hopefully at some point in the
   future we can deprecate that namespace and eventually do away with it entirely."
-  (:refer-clojure :exclude [ref every? some select-keys empty? get-in])
+  (:refer-clojure :exclude [ref every? some select-keys empty? get-in update-keys])
   (:require
    [medley.core :as m]
    [metabase.lib.options :as lib.options]
@@ -37,7 +37,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [every? select-keys some empty? get-in]]))
+   [metabase.util.performance :refer [every? select-keys some empty? get-in update-keys]]))
 
 (comment metabase.lib.schema.expression.arithmetic/keep-me
          metabase.lib.schema.expression.conditional/keep-me
@@ -767,7 +767,7 @@
    [:qp/compiled        {:optional true} [:ref ::compiled-native-query]]
    [:qp/compiled-inline {:optional true} [:ref ::compiled-native-query]]
    ;; the MBQL stages a native-only query was compiled from, added by [[metabase.query-processor.execute]] when it
-   ;; hands a compiled query to a driver that supports `:mbql-5-native-query-execution`
+   ;; hands a compiled query to a driver
    [:qp/original-stages {:optional true} [:ref ::stages]]
    [:qp/source-card-id {:optional true} [:ref ::id/card]]
    [:qp/skip-result-metadata-persistence {:optional true} :boolean]
@@ -868,7 +868,7 @@
    [:columns.person :string]
    [:columns.timestamp :string]
    [:habit.active {:optional true} [:maybe [:map
-                                            [:name :string]
+                                            [:name [:maybe :string]]
                                             [:conditions [:sequential {:min 1}
                                                           ::expression/boolean]]]]]
    [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
@@ -876,4 +876,9 @@
    ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
    ;; analysis's color slot.
    [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
-   [:display.colors {:optional true} [:map-of :string :string]]])
+   [:display.colors {:optional true} [:map-of
+                                      ;; The keys are color slot names like "series", so they are strings. The
+                                      ;; Card model reads its JSON with keyword keys, so without this an analysis
+                                      ;; with a picked color wouldn't match its own schema once it's read.
+                                      {:decode/normalize #(cond-> % (map? %) (update-keys common/normalize-string-key))}
+                                      :string :string]]])

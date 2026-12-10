@@ -34,7 +34,7 @@
 (def ^:private created-by-types
   "Types whose search model indexes a creator (`in_place/filter.clj`'s created-by methods);
    `created_by` with any other type is a teaching error rather than the engine's silent narrowing."
-  #{"question" "model" "metric" "dashboard" "document" "measure" "action"})
+  #{"question" "model" "metric" "dashboard" "document" "measure" "segment" "action"})
 
 (def ^:private collectionless-types
   "Types the collection filter can never serve — they don't live in collections."
@@ -63,7 +63,8 @@
 ;;; ------------------------------------------------ Projections ---------------------------------------------------
 
 (def ^:private concise-row-keys
-  #{:type :id :name :collection_path :description})
+  ;; `weak_match` is only ever true: a row semantic search found far by meaning, which a client should check.
+  #{:type :id :name :collection_path :description :weak_match})
 
 (projections/register-projection!
  :search-result
@@ -94,7 +95,6 @@
              :verified               true
              :official               true
              :curated                true
-             :data_authority         "x"
              :data_layer             "x"
              :model_id               1
              :table_id               1
@@ -106,7 +106,8 @@
              :base_table_schema      "x"
              :source_card_id         1
              :source_card_name       "x"
-             :source_unavailable     true}})
+             :source_unavailable     true
+             :weak_match             true}})
 
 ;;; --------------------------------------------- Collection paths -------------------------------------------------
 
@@ -208,13 +209,6 @@
                         "term_queries or semantic_queries. To browse without a query, use %s.")]
                   target))))
 
-(def ^:private max-queries-per-list
-  "Cap on term_queries/semantic_queries entries. Each entry fans out into its own subsearch (a full
-   ranked-pool fetch, plus an embedding call for a semantic query), and the MCP throttler counts
-   requests, not the queries inside one — so an uncapped list turns one call into many concurrent
-   searches."
-  10)
-
 (def ^:private max-query-length
   "Cap on each query string, in characters — a long query wastes embedding tokens and slows the
    full-text scan without adding signal."
@@ -226,12 +220,13 @@
     (common/throw-teaching-error
      (message/msg [(str "A blank query matches everything — every term_queries and "
                         "semantic_queries entry must be non-empty. Drop the blank entry.")])))
-  (when (or (> (count term_queries) max-queries-per-list)
-            (> (count semantic_queries) max-queries-per-list))
+  ;; The shared search enforces this cap too, with a plain 400; checking it here first gives the model a fix.
+  (when (or (> (count term_queries) metabot.search/max-queries-per-list)
+            (> (count semantic_queries) metabot.search/max-queries-per-list))
     (common/throw-teaching-error
      (message/msg [(str "Too many queries — pass at most %d entries each in term_queries "
                         "and semantic_queries. Combine related queries or drop some.")]
-                  max-queries-per-list)))
+                  metabot.search/max-queries-per-list)))
   (when (some #(> (count %) max-query-length) (concat term_queries semantic_queries))
     (common/throw-teaching-error
      (message/msg ["A query is too long — each term_queries/semantic_queries entry must be at most %d characters."]
@@ -433,9 +428,9 @@
 ;;; ------------------------------------------------ Search mode ---------------------------------------------------
 
 (defn- engine-results
-  "Run the shared metabot search pipeline and return `{:rows [...] :total <int>}`. Rows are the
-   postprocessed+enriched results with `:collection_path` attached; `total` is the engine's match
-   count for the (fused) result set."
+  "Return the shared Metabot search results in `:rows`, with `:collection_path` added.
+  `:total` counts all fused matches and `:strong-total` counts strong matches before pagination.
+  An empty `entity-types` returns empty rows and zero total."
   [{:keys [term_queries semantic_queries created_by archived]} entity-types collection-id limit offset]
   ;; The tool redirects query-less listings to browse_*, so engine-results only ever runs with a
   ;; query present — no :filters-only? branch to trip.
@@ -451,8 +446,9 @@
                             :offset           offset}
                      created_by    (assoc :created-by #{api/*current-user-id*})
                      collection-id (assoc :collection-id collection-id)))]
-      {:rows  (add-collection-paths (vec results))
-       :total (:total (meta results))})))
+      {:rows         (add-collection-paths (vec results))
+       :total        (:total (meta results))
+       :strong-total (:strong-total (meta results))})))
 
 ;;; -------------------------------------------------- The tool ----------------------------------------------------
 
@@ -477,7 +473,7 @@
              [:int {:description "Numeric collection id."}]
              [:string {:description "A 21-character entity_id, or \"root\" for no scoping."}]]]]
    [:created_by {:optional true}
-    [:maybe [:enum {:description "\"me\" restricts results to items you created. Only question, model, metric, dashboard, document, measure, and action index a creator."} "me"]]]
+    [:maybe [:enum {:description "\"me\" restricts results to items you created. Only question, model, metric, dashboard, document, measure, segment, and action index a creator."} "me"]]]
    [:archived {:optional true}
     [:maybe [:boolean {:description "true searches the trash instead of active content."}]]]
    [:limit {:optional true}
@@ -485,27 +481,43 @@
    [:offset {:optional true}
     [:maybe [:int {:min 0 :description "Number of results to skip, for paging (default 0)."}]]]
    [:response_format {:optional true}
-    [:maybe [:enum {:description "concise (default) returns {type, id, name, collection_path, description} rows; detailed returns the full search-result rows."} "concise" "detailed"]]]
+    [:maybe [:enum {:description "concise (default) returns {type, id, name, collection_path, description} rows, plus weak_match: true on a row semantic search found only loosely related by meaning; detailed returns the full search-result rows."} "concise" "detailed"]]]
    [:fields {:optional true}
     [:maybe [:sequential [:string {:min 1 :description "Dot-paths picked from the detailed row shape, item-relative (e.g. \"collection.name\"). Mutually exclusive with response_format."}]]]]])
 
 (defn- project-rows
   [args rows]
   (if-let [fields (:fields args)]
-    (common/select-fields :search-result
-                          (mapv #(projections/project :search-result :detailed %) rows)
-                          fields
-                          {:response-format (:response_format args)})
+    ;; A field selection keeps `weak_match` whatever it names, since a weak row read as a match misleads.
+    (mapv (fn [row selected] (cond-> selected (:weak_match row) (assoc :weak_match true)))
+          rows
+          (common/select-fields :search-result
+                                (mapv #(projections/project :search-result :detailed %) rows)
+                                fields
+                                {:response-format (:response_format args)}))
     (let [fmt (common/response-format args)]
       (mapv #(projections/project :search-result fmt %) rows))))
 
-(defn- append-lines
-  "Append extra lines, messages such as a disclosure or a floor line, to the text block of an already-built MCP
-   response, after whatever steering line `common/list-content` appended."
-  [content lines]
-  (if (seq lines)
-    (update-in content [:content 0 :text] str "\n" (str/join "\n" (map message/render lines)))
-    content))
+(defn- weak-lines
+  "The lines that explain a page's weak rows, the ones semantic search found only loosely related by meaning, or
+  none when the page has none. Whether anything close was found is a fact about the whole search, not the page: a
+  page past the close matches holds only weak rows. `strong-total` counts the close matches in the ranked pool,
+  before rows the user can no longer read are dropped, so it is worded as a count of that pool."
+  [rows strong-total]
+  (cond
+    (not-any? :weak_match rows)
+    []
+
+    (not (pos? (or strong-total 0)))
+    [(message/msg [(str "None of these results is close in meaning to the semantic queries; they are the nearest "
+                        "ones found. Use one only if its name or description fits, or search again with other "
+                        "terms.")])]
+
+    :else
+    [(message/msg [(str "Rows with weak_match: true are only loosely related by meaning to the semantic queries. "
+                        "Close matches in the retrieved pool: %s, all ranked before the weak rows. Check a weak "
+                        "row's name and description before using it.")]
+                  strong-total)]))
 
 (registry/deftool search-tool
   "Find content across the Metabase instance by relevance. Two modes: (1) ranked search — term_queries (keywords)
@@ -514,8 +526,10 @@
   for mode (1): to browse or list without one (a collection's contents, a database's tables, your content in a
   collection), use browse_collection or browse_data instead — this tool redirects query-less listings there.
   type: [\"snippet\"] searches SQL snippets you can read by name and must be requested on its own, not alongside
-  other types. Returns {data, returned, total}; total is the number of matches, capped at the search ranking
-  limit — so a large total is a floor (the response says \"at least N\"). An empty {data: [], total: 0} means no
+  other types. Returns {data, returned, total}; total is the number of results, capped at the search ranking
+  limit — so a large total is a floor (the response says \"at least N\"). A row with weak_match: true is a result
+  semantic search found only loosely related by meaning; such rows come after the others, and the response says how
+  many close matches there are. An empty {data: [], total: 0} means no
   match against the search index, which on a freshly started instance can still be building — if content you can
   reach with browse_collection or browse_data does not turn up here, prefer those over concluding it is absent."  {:name "search"
                                                                                                                    :default-access :allowed
@@ -543,13 +557,13 @@
               ;; already-filtered set) is a floor on how much the user has actually viewed, never
               ;; an exact count.
               floor-line (recents-floor-line {:returned (count rows) :total total :offset offset :limit limit})]
-          (append-lines
+          (common/append-lines
            (common/list-content rows total {:param :type :offset offset :limit limit :total-floor? true})
            (cond-> [] floor-line (conj floor-line))))
         ;; `validate-filters!` has already rejected snippet alongside any other type, so these
         ;; two listings are mutually exclusive and each pages on its own terms.
         (let [caller-types       (into [] (distinct) type)
-              {:keys [rows total total-floor?]}
+              {:keys [rows total total-floor? strong-total]}
               (if (contains? (set caller-types) "snippet")
                 (let [snippets (snippet-rows (concat term_queries semantic_queries) archived)]
                   {:rows         (into [] (comp (drop offset) (take limit)) snippets)
@@ -568,8 +582,11 @@
                       engine        (engine-results args engine-types collection-id limit offset)]
                   ;; The engine total is the size of the ranked pool, capped at the search ranking
                   ;; limit — so it is a floor, not an exact count, when the cap is hit.
-                  {:rows (vec (:rows engine)) :total (:total engine) :total-floor? true}))]
-          (append-lines
+                  {:rows         (vec (:rows engine))
+                   :total        (:total engine)
+                   :total-floor? true
+                   :strong-total (:strong-total engine)}))]
+          (common/append-lines
            (common/list-content (project-rows args rows) total
                                 {:param :type :offset offset :limit limit :total-floor? total-floor?})
-           disclosures))))))
+           (into (vec disclosures) (weak-lines rows strong-total))))))))
