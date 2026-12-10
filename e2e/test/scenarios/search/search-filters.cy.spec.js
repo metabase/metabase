@@ -177,22 +177,20 @@ describe("scenarios > search", () => {
 
         cy.findByTestId("type-search-filter").click();
         H.popover().within(() => {
-          cy.findAllByRole("checkbox").should(
-            "have.length",
-            typeFilters.length,
-          );
           // Without overflow this test passes whether or not the list scrolls
-          cy.findByTestId("type-filter-checkbox-group")
-            .parent()
-            .should(($content) => {
-              expect($content[0].scrollHeight).to.be.greaterThan(
-                $content[0].clientHeight,
-              );
-            });
-          cy.findAllByRole("checkbox").each((checkbox) => {
-            cy.wrap(checkbox).click();
+          cy.findByTestId("search-filter-content").should(($content) => {
+            expect($content[0].scrollHeight).to.be.greaterThan(
+              $content[0].clientHeight,
+            );
           });
-          cy.findByText("Apply").click();
+          // Before any click, since Cypress scrolls a clipped target into view
+          cy.findByRole("button", { name: "Apply" }).should("be.visible");
+          cy.findAllByRole("checkbox")
+            .should("have.length", typeFilters.length)
+            .each((checkbox) => {
+              cy.wrap(checkbox).click();
+            });
+          cy.findByRole("button", { name: "Apply" }).click();
         });
 
         typeFilters.forEach(({ type }) => {

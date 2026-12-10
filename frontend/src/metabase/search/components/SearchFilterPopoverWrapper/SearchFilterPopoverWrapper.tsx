@@ -48,7 +48,9 @@ export const SearchFilterPopoverWrapper = ({
   return (
     <FocusTrap active>
       <Stack className={CS.overflowHidden} w="100%" gap={0} {...stackProps}>
-        <Box className={S.content}>{children}</Box>
+        <Box className={S.content} data-testid="search-filter-content">
+          {children}
+        </Box>
         <Box component="hr" className={S.divider} w="100%" />
         <Group
           className={S.footer}
