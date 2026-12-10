@@ -85,14 +85,24 @@
 (defn- with-session-timeout
   [conn read-sql set-sql maximum unlimited? thunk]
   (let [previous (read-session-timeout conn read-sql)
-        timeout  (if (unlimited? previous) maximum (min maximum previous))]
+        timeout  (if (unlimited? previous) maximum (min maximum previous))
+        restore! #(set-session-timeout! conn set-sql previous)]
     (if (= timeout previous)
       (thunk)
-      (try
+      (do
         (set-session-timeout! conn set-sql timeout)
-        (thunk)
-        (finally
-          (set-session-timeout! conn set-sql previous))))))
+        (let [result (try
+                       (thunk)
+                       (catch Throwable e
+                         ;; The caller may catch this and keep using the connection. After a database error inside a
+                         ;; PostgreSQL transaction the restore fails, and the rollback drops the limit instead.
+                         (try
+                           (restore!)
+                           (catch Throwable restore-error
+                             (.addSuppressed e restore-error)))
+                         (throw e)))]
+          (restore!)
+          result)))))
 
 (defn- do-with-postgres-lock-timeout
   [^Connection conn timeout-ms thunk]
@@ -101,25 +111,8 @@
      conn (fn [conn] (do-with-postgres-lock-timeout conn timeout-ms thunk)))
     ;; SET LOCAL ends with the transaction, so a transaction-pooling proxy such as PgBouncer applies the limit to the
     ;; server connection that runs the statements and never hands it to another client.
-    (let [previous (read-session-timeout conn "SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'")
-          timeout  (if (zero? previous) timeout-ms (min timeout-ms previous))
-          restore! #(set-session-timeout! conn "SET LOCAL lock_timeout = " previous)]
-      (if (= timeout previous)
-        (thunk)
-        (do
-          (set-session-timeout! conn "SET LOCAL lock_timeout = " timeout)
-          (let [result (try
-                         (thunk)
-                         (catch Throwable e
-                           ;; The caller may catch this and keep using the transaction. After a database error the
-                           ;; transaction is aborted, the restore fails, and the rollback drops the limit instead.
-                           (try
-                             (restore!)
-                             (catch Throwable restore-error
-                               (.addSuppressed e restore-error)))
-                           (throw e)))]
-            (restore!)
-            result))))))
+    (with-session-timeout conn "SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'"
+      "SET LOCAL lock_timeout = " timeout-ms zero? thunk)))
 
 (defn do-with-lock-timeout
   "Run `thunk` with the app DB's native lock wait limited to `timeout-ms`.
