@@ -85,6 +85,16 @@ const IS_EMPTY: FilterOperator = {
   displayName: "is empty",
   valueKind: "none",
 };
+const RELATIVE: FilterOperator = {
+  operator: "relative",
+  displayName: "in",
+  valueKind: "picker",
+};
+const SPECIFIC: FilterOperator = {
+  operator: "specific",
+  displayName: "is",
+  valueKind: "picker",
+};
 
 const mockPill = (filter: MockFilter) =>
   pillToken(filter, MOCK_ADAPTER.tree(0).toPill(filter));
@@ -358,6 +368,21 @@ describe("draft actions", () => {
       pickOperator(context, editor, START, operator);
       expect(read()).toMatchObject({ step: "value", values });
     });
+
+    it.each([
+      { operator: RELATIVE, values: ["previous 3 days"] },
+      { operator: SPECIFIC, values: [] },
+    ])(
+      "keeps picked values only for the same picker operator: $values for $operator.operator",
+      ({ operator, values }) => {
+        const { editor, context, read } = setupPill(
+          mockFilter("created-at", "relative", "previous 3 days"),
+        );
+        editPill(context, editor, 0, "operator");
+        pickOperator(context, editor, START, operator);
+        expect(read()).toMatchObject({ step: "value", values });
+      },
+    );
 
     it("commits an operator with no values right away", () => {
       const { editor } = setup(STATUS, IS_EMPTY);

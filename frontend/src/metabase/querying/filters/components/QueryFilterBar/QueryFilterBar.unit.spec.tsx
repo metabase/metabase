@@ -35,6 +35,7 @@ import {
 
 import {
   createQuery,
+  createQueryWithExcludeDateFilter,
   createQueryWithNumberFilter,
   createQueryWithSpecificDateFilter,
   createSummarizedQuery,
@@ -270,6 +271,21 @@ describe("QueryFilterBar", () => {
       await userEvent.click(screen.getByRole("option", { name }));
     };
 
+    const setupBeforePill = () => {
+      const { query } = createQueryWithSpecificDateFilter({
+        operator: "<",
+        values: [new Date(2020, 1, 15)],
+      });
+      return setup({ query });
+    };
+
+    const pickEditedPillOperator = async (name: string) => {
+      await editPill(0);
+      await screen.findByRole("tab", { name: "Before" });
+      await userEvent.click(within(getEditor()).getByText("before"));
+      await userEvent.click(await screen.findByRole("option", { name }));
+    };
+
     it("lists the options of the standard date picker as operators", async () => {
       await setup();
       await pickCreatedAt();
@@ -335,11 +351,7 @@ describe("QueryFilterBar", () => {
     });
 
     it("opens the picker of a date pill with its value", async () => {
-      const { query } = createQueryWithSpecificDateFilter({
-        operator: "<",
-        values: [new Date(2020, 1, 15)],
-      });
-      await setup({ query });
+      await setupBeforePill();
       expect(getPillTexts()).toEqual(["Created AtbeforeFebruary 15, 2020"]);
 
       await editPill(0);
@@ -347,6 +359,63 @@ describe("QueryFilterBar", () => {
       expect(
         await screen.findByRole("tab", { name: "Before" }),
       ).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("drops the date of an edited pill when another date picker is picked", async () => {
+      await setupBeforePill();
+
+      await pickEditedPillOperator("Relative date range…");
+
+      expect(
+        await screen.findByRole("tab", { name: "Previous" }),
+      ).toBeInTheDocument();
+      expect(getEditor()).not.toHaveTextContent("February 15, 2020");
+    });
+
+    it("keeps the date of an edited pill when its date picker is picked again", async () => {
+      await setupBeforePill();
+
+      await pickEditedPillOperator("Fixed date range…");
+
+      expect(
+        await screen.findByRole("tab", { name: "Before" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expect(getEditor()).toHaveTextContent("February 15, 2020");
+    });
+
+    it.each([
+      [
+        "Relative date range…",
+        () => screen.getByRole("tab", { name: "Previous" }),
+      ],
+      [
+        "Exclude…",
+        () => screen.getByRole("button", { name: "Days of the week…" }),
+      ],
+    ])(
+      "focuses the first option of the %s picker rather than Back",
+      async (name, getFirstOption) => {
+        await setup();
+        await pickDateOperator(name);
+
+        await waitFor(() => expect(getFirstOption()).toHaveFocus());
+      },
+    );
+
+    it("focuses Select all in the picker of an exclude pill rather than Back", async () => {
+      const { query } = createQueryWithExcludeDateFilter({
+        values: [1, 2],
+        unit: "day-of-week",
+      });
+      await setup({ query });
+
+      await editPill(0);
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("checkbox", { name: "Select all" }),
+        ).toHaveFocus(),
+      );
     });
 
     it("adds a shortcut filter at once and shows it as the operator", async () => {

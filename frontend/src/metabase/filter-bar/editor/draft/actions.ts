@@ -163,7 +163,11 @@ export const pickOperator = <F>(
     values: previousValues,
   } = readDraft(draft);
   const previous = operatorPart?.operator;
-  const keepsValues = previous?.valueKind === operator.valueKind;
+  // picker values are opaque to the Bar, so only the operator that picked them keeps them
+  const keepsValues =
+    previous?.valueKind === operator.valueKind &&
+    (operator.valueKind !== "picker" ||
+      previous.operator === operator.operator);
   const values = keepsValues ? previousValues : [];
   placeDraftInput(
     editor,

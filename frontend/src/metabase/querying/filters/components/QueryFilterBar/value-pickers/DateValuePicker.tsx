@@ -23,7 +23,7 @@ type DateValuePickerProps = {
   stageIndex: number;
   column: Lib.ColumnMetadata;
   type: DatePickerValueType;
-  /** possibly incompatible value (kept after operator change) */
+  /** the value picked before, e.g. in the pill being edited */
   value: unknown;
   onChange: (value: DatePickerValue) => void;
   onBack: () => void;

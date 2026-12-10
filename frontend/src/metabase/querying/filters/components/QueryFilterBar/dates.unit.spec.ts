@@ -166,8 +166,8 @@ describe("QueryFilterBar date operators", () => {
     ["=", "on", [DATE]],
     ["between", "between", [DATE, END_DATE]],
   ] as const)(
-    "shows a specific %s filter with the unlisted %s operator and writes it back",
-    (operator, key, dates) => {
+    "shows a specific %s filter with the specific operator as %j and writes it back",
+    (operator, displayName, dates) => {
       const { query, filter } = createQueryWithSpecificDateFilter({
         operator,
         values: [...dates],
@@ -175,7 +175,8 @@ describe("QueryFilterBar date operators", () => {
       const { adapter, parts } = readPill(query, filter);
 
       expect(parts.operator).toMatchObject({
-        operator: key,
+        operator: "specific",
+        displayName,
         valueKind: "picker",
       });
       expect(parts.values).toEqual([
@@ -219,7 +220,7 @@ describe("QueryFilterBar date operators", () => {
       operator: ">",
     });
     expect(adapter.toPill(nextFilter)).toMatchObject({
-      parts: { operator: { operator: "after" } },
+      parts: { operator: { operator: "specific", displayName: "after" } },
     });
   });
 
