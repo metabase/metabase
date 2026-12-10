@@ -495,6 +495,8 @@
             (assoc updates :archived false :archived_directly false)))))
 
 ;; Possessive repeats keep quoted tokens from recursing through long literals.
+;; An unclosed dollar quote runs to the end of the SQL: a scan that failed at each of many distinct unclosed tags
+;; would take time quadratic in the SQL length.
 (def ^:private sql-comments-and-quoted-text
   #"(?sx)
     (--[^\r\n]*|/\*.*?(?:\*/|$))
@@ -502,7 +504,7 @@
     | '(?:''|[^']++)*+'
     | \"(?:\"\"|[^\"]++)*+\"
     | `(?:``|[^`]++)*+`
-    | (?<![\w$])(\$(?:[A-Za-z_]\w*)?\$).*?\2")
+    | (?<![\w$])(\$(?:[A-Za-z_]\w*)?\$).*?(?:\2|\z)")
 
 (def ^:private template-tag-use-pattern
   #"\{\{\s*([A-Za-z0-9_.]+)\s*\}\}")

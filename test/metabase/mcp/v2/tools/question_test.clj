@@ -466,6 +466,16 @@
           (is (str/includes? (-> updated :content first :text) "outside quotes"))
           (is (= (lib/raw-native-query query) (lib/raw-native-query saved))))))))
 
+(deftest ^:parallel unclosed-dollar-quote-runs-to-end-test
+  (let [invalid-use #'v2.question/invalid-field-filter-use]
+    (is (= [nil
+            {:type :quoted, :tag-name "d"}
+            {:type :quoted, :tag-name "d"}]
+           (mapv #(invalid-use % #{"d"})
+                 ["SELECT $a$ {{x}} $a$ FROM orders WHERE {{d}}"
+                  "SELECT $a$ {{x}} $b$ FROM orders WHERE {{d}}"
+                  "SELECT $a$ $b$ $c$ FROM orders WHERE {{d}}"])))))
+
 (deftest update-native-sql-via-query-handle-keeps-field-filter-test
   (mt/with-model-cleanup [:model/McpQueryHandle]
     (mt/with-current-user (mt/user->id :crowberto)
