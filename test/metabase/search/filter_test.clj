@@ -243,3 +243,24 @@
                          (search.tu/search-results "inplace" {:search-engine "in-place"
                                                               :models        #{"measure" "segment"}
                                                               :curated       true}))))))))))
+
+(deftest curated-document-search-test
+  (testing "a curated search keeps documents in a Library collection tree and drops the rest, on every engine"
+    (mt/with-premium-features #{:library}
+      (collections.tu/with-library [{:keys [library]}]
+        (let [doc (fn [coll-id] {:document      "{\"type\":\"doc\"}"
+                                 :collection_id coll-id
+                                 :creator_id    (mt/user->id :crowberto)})]
+          (mt/with-temp [:model/Collection {untyped-id :id} {:location (str "/" (:id library) "/")}
+                         :model/Collection {plain-id :id}   {}
+                         :model/Document _ (assoc (doc (:id library)) :name "curateddoc library root")
+                         :model/Document _ (assoc (doc untyped-id)    :name "curateddoc library untyped child")
+                         :model/Document _ (assoc (doc plain-id)      :name "curateddoc plain collection")
+                         :model/Document _ (assoc (doc nil)           :name "curateddoc root collection")]
+            (search.tu/with-appdb-search-and-legacy-search
+              (is (= #{"curateddoc library root" "curateddoc library untyped child"}
+                     (into #{} (map :name)
+                           (search.tu/search-results "curateddoc" {:models #{"document"}
+                                                                   :curated true}))))
+              (testing "without the curated filter all of them are found"
+                (is (= 4 (count (into [] (search.tu/search-results "curateddoc" {:models #{"document"}})))))))))))))

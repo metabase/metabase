@@ -197,7 +197,8 @@
 ;; The legacy in-place engine has no such column, so it approximates the rule in SQL over the signals that are
 ;; tractable here: verified + official or remote-synced collection for card-like models, and published-at-final-layer
 ;; for tables.
-;; Library-membership-by-root-collection-type is not enforced here; the legacy engine is being retired.
+;; Library-membership-by-root-collection-type is not enforced here for cards, dashboards and tables; the legacy
+;; engine is being retired. Documents carry no other curation signal, so for them it is the whole rule and is applied.
 ;; Keep in sync with [[curated?]].
 
 (defn- curated-card-like-query
@@ -241,6 +242,27 @@
                               [:= :table_settings.is_published true]
                               [:= (search.config/column-with-model-alias model :data_layer) "final"]]
                              false-clause)))
+
+;; Documents have no verification, and the appdb and semantic engines index no official or remote-synced signal for
+;; them, so a document is curated exactly when it sits in a Library collection tree.
+(defmethod build-optional-filter-query [:curated "document"]
+  [_filter _model query curated?]
+  (assert (true? curated?) "filter for non-curated content is not supported")
+  ;; The document query joins its collection as `collection` (see add-collection-join-and-where-clauses). A Library
+  ;; collection is the root itself (it has the type) or sits below one: an untyped child has the root's id in its
+  ;; location, so look the root up from there, as `collection/root-collection-types` does for the index.
+  (let [library-types (mapv name collection/library-collection-types)]
+    (sql.helpers/where query
+                       (if (premium-features/has-feature? :library)
+                         [:or
+                          [:in :collection.type library-types]
+                          [:exists ^:allow-subquery {:select [[[:inline 1]]]
+                                                     :from   [[(t2/table-name :model/Collection) :cur_root]]
+                                                     :where  [:and
+                                                              [:in :cur_root.type library-types]
+                                                              [:like :collection.location
+                                                               [:concat [:inline "/"] :cur_root.id [:inline "/%"]]]]}]]
+                         false-clause))))
 
 (doseq [model ["measure" "segment"]]
   (defmethod build-optional-filter-query [:curated model]

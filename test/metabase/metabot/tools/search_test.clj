@@ -860,11 +860,17 @@
     (mt/with-premium-features #{:library}
       (search.tu/with-appdb-search-if-available-without-fallback
         (mt/with-temp [:model/Collection {library-id :id} {:type collection/library-dashboards-collection-type}
+                       :model/Collection {child-id :id}   {:location (str "/" library-id "/")}
                        :model/Collection {plain-id :id}   {}
                        :model/Document {library-doc-id :id} {:name          "MembershipScope Birch"
                                                              :collection_id library-id
                                                              :document      "{\"type\":\"doc\"}"
                                                              :creator_id    (mt/user->id :crowberto)}
+                       ;; the child has no type of its own: its Library root is found from its location
+                       :model/Document {child-doc-id :id} {:name          "MembershipScope Hazel"
+                                                           :collection_id child-id
+                                                           :document      "{\"type\":\"doc\"}"
+                                                           :creator_id    (mt/user->id :crowberto)}
                        :model/Document {plain-doc-id :id} {:name          "MembershipScope Alder"
                                                            :collection_id plain-id
                                                            :document      "{\"type\":\"doc\"}"
@@ -872,10 +878,13 @@
           (search-core/reindex! {:async? false, :in-place? true})
           (let [result (invoke-search [#'search/search-tool] {:keyword_queries ["MembershipScope"]
                                                               :entity_types    ["document"]})]
-            (is (= {library-doc-id {:in_library true,  :curated true}
-                    plain-doc-id   {:in_library false, :curated false}}
-                   (u/for-map [hit (get-in result [:structured-output :data])]
-                     [(:id hit) (select-keys hit [:in_library :curated])])))))))))
+            ;; in_library reads the result's own collection type, which a real child inherits from its root
+            ;; (the fixture skips that hook), so only curated, from the root found via the location, is asserted for it
+            (is (=? {library-doc-id {:in_library true,  :curated true}
+                     child-doc-id   {:curated true}
+                     plain-doc-id   {:in_library false, :curated false}}
+                    (u/for-map [hit (get-in result [:structured-output :data])]
+                      [(:id hit) (select-keys hit [:in_library :curated])])))))))))
 
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"

@@ -75,10 +75,12 @@
   "Search models that can carry a curation signal, so the `:curated?` filter restricts to these (and
   keeps them consistent across the appdb and in-place engines). Includes `table`, which is exactly why
   curated content stays visible where the older verified-only filter dropped it (BOT-1536).
-  Measures and segments count as curated when their parent table is published into the Library."
+  Measures and segments count as curated when their parent table is published into the Library.
+  Documents count as curated when they sit in a Library collection tree."
   #{"card"
     "dashboard"
     "dataset"
+    "document"
     "measure"
     "metric"
     "segment"
