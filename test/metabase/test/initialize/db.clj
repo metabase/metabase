@@ -37,24 +37,25 @@
           [_ to] (re-find #"TO \('([^']+)'\)" bound)]
       (partitions/create-partition conn (assoc catch-all-partition :from to)))))
 
-(defn- load-snapshot-if-empty!
+(defn load-snapshot-if-empty!
   "Seed a not-yet-migrated test app DB from the pinned snapshot, so the Liquibase run that follows only applies
   what the snapshot does not record.
   It does nothing when the DB already has tables (a reused app DB), when no snapshot is available for this server's
   dialect, for example without network (see [[snapshot/loadable?]]), or when this JVM does not set up an app DB the
   way the snapshot was made (see [[snapshot/matches-environment?]]).
   On Postgres it then creates one `query_execution` partition from the end of the snapshot's newest one to 2099."
-  []
-  (let [db-type (mdb/db-type)]
-    (with-open [conn (.getConnection (mdb/data-source))]
-      (when (and (snapshot/matches-environment?)
-                 (empty? (snapshot/user-tables conn db-type))
-                 (snapshot/loadable? conn db-type))
-        (log/info (u/format-color 'blue "Loading %s app DB snapshot %s (migrated through %s)..."
-                                  (snapshot/flavor conn db-type) snapshot/snapshot-version
-                                  (snapshot/through-changeset-id)))
-        (snapshot/load-snapshot! conn db-type)
-        (create-catch-all-partition! conn db-type)))))
+  ([]
+   (load-snapshot-if-empty! (mdb/db-type) (mdb/data-source)))
+  ([db-type ^javax.sql.DataSource data-source]
+   (with-open [conn (.getConnection data-source)]
+     (when (and (snapshot/matches-environment?)
+                (empty? (snapshot/user-tables conn db-type))
+                (snapshot/loadable? conn db-type))
+       (log/info (u/format-color 'blue "Loading %s app DB snapshot %s (migrated through %s)..."
+                                 (snapshot/flavor conn db-type) snapshot/snapshot-version
+                                 (snapshot/through-changeset-id)))
+       (snapshot/load-snapshot! conn db-type)
+       (create-catch-all-partition! conn db-type)))))
 
 ;; The initialized marker is global, so setting up a temporarily bound DB (e.g. inside `with-temp-empty-app-db`) would
 ;; leave the shared one empty for every later test.
