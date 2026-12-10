@@ -326,6 +326,176 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: trust
     steps: *app-db-test-steps
 
+  be-tests-mysql-runner-bench:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/app-db-hawk-pool-and-weighted-sharding' }}
+    runs-on: ${{ fromJSON('"blacksmith-8vcpu-ubuntu-2604"') }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: stock-p2
+            build-static-viz: true
+            cross-ns-parallel: 'false'
+            max-pool-size: ''
+            test-args: >-
+              :only '"test"'
+              :partition/total 2
+              :partition/index 0
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test :mb/app-db-migrations-test]'
+          - name: stock-p3
+            build-static-viz: true
+            cross-ns-parallel: 'false'
+            max-pool-size: ''
+            test-args: >-
+              :only '"test"'
+              :partition/total 2
+              :partition/index 1
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test :mb/app-db-migrations-test]'
+          - name: crossns-p2
+            build-static-viz: true
+            cross-ns-parallel: 'true'
+            max-pool-size: '30'
+            test-args: >-
+              :only '"test"'
+              :partition/total 2
+              :partition/index 0
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test :mb/app-db-migrations-test]'
+          - name: crossns-p3
+            build-static-viz: true
+            cross-ns-parallel: 'true'
+            max-pool-size: '30'
+            test-args: >-
+              :only '"test"'
+              :partition/total 2
+              :partition/index 1
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test :mb/app-db-migrations-test]'
+          - name: weighted2-p0
+            build-static-viz: true
+            cross-ns-parallel: 'true'
+            max-pool-size: '30'
+            test-args: >-
+              :only '"test"'
+              :partition/total 2
+              :partition/index 0
+              :partition/weights-file '"test_config/partition-weights-mysql.edn"'
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test :mb/app-db-migrations-test]'
+          - name: weighted2-p1
+            build-static-viz: true
+            cross-ns-parallel: 'true'
+            max-pool-size: '30'
+            test-args: >-
+              :only '"test"'
+              :partition/total 2
+              :partition/index 1
+              :partition/weights-file '"test_config/partition-weights-mysql.edn"'
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test :mb/app-db-migrations-test]'
+          - name: weighted3-p0
+            build-static-viz: true
+            cross-ns-parallel: 'true'
+            max-pool-size: '30'
+            test-args: >-
+              :only '"test"'
+              :partition/total 3
+              :partition/index 0
+              :partition/weights-file '"test_config/partition-weights-mysql.edn"'
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test :mb/app-db-migrations-test]'
+          - name: weighted3-p1
+            build-static-viz: true
+            cross-ns-parallel: 'true'
+            max-pool-size: '30'
+            test-args: >-
+              :only '"test"'
+              :partition/total 3
+              :partition/index 1
+              :partition/weights-file '"test_config/partition-weights-mysql.edn"'
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test :mb/app-db-migrations-test]'
+          - name: weighted3-p2
+            build-static-viz: true
+            cross-ns-parallel: 'true'
+            max-pool-size: '30'
+            test-args: >-
+              :only '"test"'
+              :partition/total 3
+              :partition/index 2
+              :partition/weights-file '"test_config/partition-weights-mysql.edn"'
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test :mb/app-db-migrations-test]'
+          - name: ent-stock
+            build-static-viz: false
+            cross-ns-parallel: 'false'
+            max-pool-size: ''
+            test-args: >-
+              :only '"enterprise/backend/test"'
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test]'
+          - name: ent-p0
+            build-static-viz: false
+            cross-ns-parallel: 'false'
+            max-pool-size: ''
+            test-args: >-
+              :only '"enterprise/backend/test"'
+              :partition/total 2
+              :partition/index 0
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test]'
+          - name: ent-p1
+            build-static-viz: false
+            cross-ns-parallel: 'false'
+            max-pool-size: ''
+            test-args: >-
+              :only '"enterprise/backend/test"'
+              :partition/total 2
+              :partition/index 1
+              :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test]'
+    services:
+      mysql:
+        image: mysql:9
+        options: --tmpfs /var/lib/mysql:rw
+        ports:
+          - "3306:3306"
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: true
+          MYSQL_DATABASE: mb_test
+    env:
+      CI: 'true'
+      MB_APP_DB_SNAPSHOT_DRIFT_TEST: 'false'
+      MB_TEST_CROSS_NS_PARALLEL: ${{ matrix.cross-ns-parallel }}
+      MB_APPLICATION_DB_MAX_CONNECTION_POOL_SIZE: ${{ matrix.max-pool-size }}
+      DRIVERS: mysql
+      MB_DB_TYPE: mysql
+      MB_DB_HOST: localhost
+      MB_DB_PORT: 3306
+      MB_DB_DBNAME: mb_test
+      MB_DB_USER: root
+      MB_MYSQL_TEST_USER: root
+      MB_MYSQL_SSL_TEST_SSL: 'true'
+      MB_MYSQL_SSL_TEST_HOST: ${{ secrets.MYSQL_RDS_SSL_INSTANCE_HOST }}
+      MB_MYSQL_SSL_TEST_ADDITIONAL_OPTIONS: 'verifyServerCertificate=true'
+      MB_MYSQL_SSL_TEST_SSL_CERT: ${{ secrets.MB_MYSQL_SSL_TEST_SSL_CERT }}
+      MB_MYSQL_SSL_TEST_USER: metabase
+      MB_MYSQL_SSL_TEST_PASSWORD: ${{ secrets.MYSQL_RDS_SSL_INSTANCE_PASSWORD }}
+      MB_MYSQL_AWS_IAM_TEST: 'true'
+      MB_MYSQL_AWS_IAM_TEST_HOST: ${{ secrets.MYSQL_AURORA_IAM_INSTANCE_HOST }}
+      MB_MYSQL_AWS_IAM_TEST_PORT: 3306
+      MB_MYSQL_AWS_IAM_TEST_USER: my_iam_user
+      MB_MYSQL_AWS_IAM_TEST_DBNAME: test_db
+      MB_MYSQL_AWS_IAM_TEST_SSL_CERT: trust
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_AURORA_IAM_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_AURORA_IAM_SECRET_ACCESS_KEY }}
+    name: "MySQL 9 Runner Bench (${{ matrix.name }})"
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Log runner hardware
+        run: |
+          lscpu
+          free -h
+      - name: Test MySQL 9 (${{ matrix.name }})
+        id: test-driver
+        uses: ./.github/actions/test-driver
+        with:
+          build-static-viz: ${{ matrix.build-static-viz }}
+          junit-name: be-tests-mysql-9-ee-runner-bench
+          artifact-suffix: ${{ matrix.name }}
+          test-args: ${{ matrix.test-args }}
+
   app-db-tests-result:
     needs:
       - gate
