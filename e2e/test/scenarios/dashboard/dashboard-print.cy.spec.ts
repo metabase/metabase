@@ -13,7 +13,7 @@ describe("scenarios > dashboard > print", () => {
 
   it("should not print the main navbar beside the dashboard (metabase#47483)", () => {
     H.visitDashboard(ORDERS_DASHBOARD_ID);
-    H.navigationSidebar().should("be.visible");
+    H.openNavigationSidebar();
 
     H.emulatePrintMedia();
     H.navigationSidebar().should("not.be.visible");
