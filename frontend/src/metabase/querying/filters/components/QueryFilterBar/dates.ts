@@ -102,6 +102,7 @@ export const getDateOperatorGroups = (): FilterOperator[][] => [
         displayName: getShortcutDisplayName(shortcut),
         menuLabel: label,
         valueKind: "none",
+        displayAsValue: true,
       }),
     ),
   ),

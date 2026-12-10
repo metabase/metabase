@@ -16,7 +16,7 @@ const readPill = (query: Lib.Query, filter: Lib.FilterClause) => {
 };
 
 describe("QueryFilterBar boolean operators", () => {
-  it("lists is true and is false instead of a value operator", () => {
+  it("lists is true and is false, styled as values, instead of a value operator", () => {
     const column = findBooleanColumn(createQuery());
     const operators = createQueryAdapter(createQuery())
       .tree(0)
@@ -24,20 +24,21 @@ describe("QueryFilterBar boolean operators", () => {
 
     expect(
       operators.map((group) =>
-        group.map(({ operator, displayName, valueKind }) => [
+        group.map(({ operator, displayName, valueKind, displayAsValue }) => [
           operator,
           displayName,
           valueKind,
+          displayAsValue ?? false,
         ]),
       ),
     ).toEqual([
       [
-        ["true", "is true", "none"],
-        ["false", "is false", "none"],
+        ["true", "is true", "none", true],
+        ["false", "is false", "none", true],
       ],
       [
-        ["is-null", "Is empty", "none"],
-        ["not-null", "Not empty", "none"],
+        ["is-null", "Is empty", "none", false],
+        ["not-null", "Not empty", "none", false],
       ],
     ]);
   });

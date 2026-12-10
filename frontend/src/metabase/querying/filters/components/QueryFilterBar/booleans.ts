@@ -11,8 +11,18 @@ import {
 
 export const getBooleanOperatorGroups = (): FilterOperator[][] => [
   [
-    { operator: "true", displayName: t`is true`, valueKind: "none" },
-    { operator: "false", displayName: t`is false`, valueKind: "none" },
+    {
+      operator: "true",
+      displayName: t`is true`,
+      valueKind: "none",
+      displayAsValue: true,
+    },
+    {
+      operator: "false",
+      displayName: t`is false`,
+      valueKind: "none",
+      displayAsValue: true,
+    },
   ],
   [
     { operator: "is-null", displayName: t`is empty`, valueKind: "none" },

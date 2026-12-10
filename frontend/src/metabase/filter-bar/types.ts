@@ -28,6 +28,8 @@ export type FilterOperator = {
   menuLabel?: string;
   symbol?: string;
   valueKind: ValueKind;
+  /** Styled like a value in a complete pill, for operators that carry their value, e.g. "is today" */
+  displayAsValue?: boolean;
 };
 
 export type FilterOperatorGroup = readonly FilterOperator[];
