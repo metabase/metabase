@@ -504,7 +504,7 @@
   (let [seen-caller (atom nil)
         outcomes    (fn [system]
                       (into {}
-                            (for [outcome ["success" "partial" "error"]]
+                            (for [outcome ["success" "error"]]
                               [outcome (:count (mt/metric-value system :metabase-search/operation-duration-ms
                                                                 {:caller "mcp", :outcome outcome}))])))]
     (mt/with-prometheus-system! [_ system]
@@ -512,8 +512,6 @@
                                                           (reset! seen-caller (:telemetry-caller ctx))
                                                           (with-meta [] {:total 0}))]
         (engine-results {:term_queries ["orders"]} ["question"] nil 20 0))
-      (mt/with-dynamic-fn-redefs [metabot.search/search (constantly (with-meta [] {:total 0, :failed-queries ["x"]}))]
-        (engine-results {:term_queries ["orders" "x"]} ["question"] nil 20 0))
       (testing "a failure after the search, while adding collection paths, is still an error"
         (mt/with-dynamic-fn-redefs [metabot.search/search               (constantly (with-meta [{:collection {:id 1}}]
                                                                                                {:total 1}))
@@ -521,7 +519,7 @@
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"lookup failed"
                                 (engine-results {:term_queries ["orders"]} ["question"] nil 20 0)))))
       (is (= :mcp @seen-caller))
-      (is (= {"success" 1.0, "partial" 1.0, "error" 1.0}
+      (is (= {"success" 1.0, "error" 1.0}
              (outcomes system))))))
 
 (deftest search-has-no-transform-type-test

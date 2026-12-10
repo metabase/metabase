@@ -450,11 +450,9 @@
                                 :telemetry-caller :mcp}
                          created_by    (assoc :created-by #{api/*current-user-id*})
                          collection-id (assoc :collection-id collection-id)))]
-          ;; The operation's outcome reads failed queries from the result's metadata.
-          (with-meta {:rows         (add-collection-paths (vec results))
-                      :total        (:total (meta results))
-                      :strong-total (:strong-total (meta results))}
-                     (select-keys (meta results) [:failed-queries])))))))
+          {:rows         (add-collection-paths (vec results))
+           :total        (:total (meta results))
+           :strong-total (:strong-total (meta results))})))))
 
 ;;; -------------------------------------------------- The tool ----------------------------------------------------
 

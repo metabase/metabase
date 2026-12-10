@@ -29,9 +29,8 @@
 (def ^:private instrumented-caller? #{:api :metabot :mcp})
 
 ;; Stages whose time is summed per caller. They do not nest, so their totals add up. The others overlap them:
-;; `:request` wraps rank and page, `:query` runs inside `:rank`, and `:queue` is the permit wait, which has its own
-;; histogram.
-(def ^:private summed-stage? #{:rank :page :enrich :model-set})
+;; `:request` wraps rank and page, and `:query` runs inside `:rank`.
+(def ^:private summed-stage? #{:queue :rank :page :enrich :model-set})
 
 (defn- exception-outcome [e]
   (let [status (:status-code (ex-data e))]
@@ -74,7 +73,8 @@
 (mu/defn with-stage :- :any
   "Run `thunk` in a `search.<stage>` span, named `search.execute` for `:request`, and return its result.
   The engine label comes from `:telemetry-engine` when the context sets it, and from `:search-engine` otherwise.
-  For an API, Metabot or MCP caller, a rank, page, enrich or model-set stage adds to the stage total, failures included.
+  For an API, Metabot or MCP caller, a queue, rank, page, enrich or model-set stage adds to the stage total, failures
+  included.
   A rank of a nonblank query is also observed in the rank histogram, labeled with its outcome.
   A failure to record a metric is logged, and never fails the search."
   [{:keys [search-engine telemetry-engine search-string telemetry-caller telemetry-query-length models]} :- :map

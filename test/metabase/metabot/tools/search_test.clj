@@ -532,7 +532,7 @@
   "Call `(thunk permits)` with Metabot's search turns bound to a fresh fair semaphore of `n` permits and `wait-ms`."
   [n wait-ms thunk]
   (let [permits (Semaphore. n true)]
-    (mc/with-bindings* {@#'search/search-turns {:permits permits, :wait-ms wait-ms}} thunk permits)))
+    (mc/with-bindings* {@#'search/search-turns {:permits permits, :limit n, :wait-ms wait-ms}} thunk permits)))
 
 (defn- term-search!
   "Start a keyword search for `queries` on another thread."
@@ -1865,21 +1865,21 @@
 (deftest search-permit-gauges-test
   (mt/with-prometheus-system! [_ system]
     (do-with-search-turns
-     @#'search/max-concurrent-searches 60000
+     3 60000
      (fn [^Semaphore permits]
        (let [gauges (fn []
                       ((:f (analytics.core/pull-collector ::search/search-turns)))
-                      {:in-use  (mt/metric-value system :metabase-metabot/search-permits-in-use)
-                       :waiting (mt/metric-value system :metabase-metabot/search-permits-waiting)})]
+                      {:in-use  (mt/metric-value system :metabase-search/permits-in-use)
+                       :waiting (mt/metric-value system :metabase-search/permits-waiting)})]
          (.acquire permits 2)
          (is (= {:in-use 2.0, :waiting 0.0} (gauges)))
-         (.acquire permits 3)
+         (.acquire permits 1)
          (let [waiter (future (.tryAcquire permits 30 TimeUnit/SECONDS))]
            (try
              (is (u/poll {:thunk #(.hasQueuedThreads permits), :done? true?, :timeout-ms 5000}))
-             (is (= {:in-use 5.0, :waiting 1.0} (gauges)))
+             (is (= {:in-use 3.0, :waiting 1.0} (gauges)))
              (finally
-               (.release permits 5)
+               (.release permits 3)
                @waiter))))))))
 
 (deftest fused-page-query-spans-test
