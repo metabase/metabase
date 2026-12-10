@@ -3,12 +3,12 @@ import type { CompletionContext } from "@codemirror/autocomplete";
 import { getColumnIcon } from "metabase/common/utils/columns";
 import * as Lib from "metabase-lib";
 
-import { formatIdentifier } from "../identifier";
+import { EDITOR_FK_SYMBOLS, formatIdentifier } from "../identifier";
 
 import { getArgumentColumnFilter } from "./argument-type";
 import { isOnPlaceholder } from "./placeholders";
 import type { CompletionResult, ExpressionSuggestion } from "./types";
-import { fuzzyMatcher, referenceTokenMatcher } from "./util";
+import { fuzzyMatcher, hasLettersInOrder, referenceTokenMatcher } from "./util";
 
 export type Options = {
   query: Lib.Query;
@@ -24,8 +24,10 @@ export function suggestFields({
   availableColumns,
   hasCodeAssistance = false,
 }: Options) {
+  const columnNames = new Map<Lib.ColumnMetadata, string>();
   const columns = availableColumns.map((column) => {
     const displayInfo = Lib.displayInfo(query, stageIndex, column);
+    columnNames.set(column, displayInfo.displayName);
     return {
       type: "field",
       label: formatIdentifier(displayInfo.longDisplayName),
@@ -81,12 +83,44 @@ export function suggestFields({
         : fuzzyMatcher(fittingColumns);
     const options = matcher(word);
 
+    if (!hasCodeAssistance) {
+      return { from: token.start, to: token.end, options };
+    }
     return {
       from: token.start,
       to: token.end,
-      options,
+      options: options.filter((option) =>
+        hasLettersInOrder(
+          getMatchedText(
+            option,
+            option.column && columnNames.get(option.column),
+            word,
+          ),
+          word,
+        ),
+      ),
+      filter: false,
     };
   };
+}
+
+/**
+ * The text of a column that the typed word must match: only the column's own name, so that
+ * "date" doesn't match "Product → Category" through letters of the join name. A word that names
+ * the join too, like "Product → Cat", matches the whole label.
+ */
+function getMatchedText(
+  option: ExpressionSuggestion,
+  name: string | undefined,
+  word: string,
+) {
+  const namesJoin = EDITOR_FK_SYMBOLS.symbols.some((symbol) =>
+    word.includes(symbol.trim()),
+  );
+  if (namesJoin || name == null) {
+    return option.displayLabel ?? option.label;
+  }
+  return name;
 }
 
 /** A placeholder isn't a search word: every fitting column can replace it. */

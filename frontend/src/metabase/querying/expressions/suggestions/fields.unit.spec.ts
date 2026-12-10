@@ -183,9 +183,9 @@ describe("suggestFields", () => {
   });
 
   describe("with code assistance", () => {
-    async function getLabels(doc: string) {
+    async function getLabels(doc: string, tableId = PRODUCTS_ID) {
       const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
-        stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+        stages: [{ source: { type: "table", id: tableId } }],
       });
       const source = suggestFields({
         query,
@@ -200,6 +200,18 @@ describe("suggestFields", () => {
       const result = await complete(source, doc);
       return result?.options.map((option) => option.displayLabel);
     }
+
+    it("should match a typed word against the name of a column, not its join", async () => {
+      expect(await getLabels("date|", ORDERS_ID)).toEqual([
+        "User → Birth Date",
+      ]);
+    });
+
+    it("should match the join of a column when the word names it", async () => {
+      expect(await getLabels("[Product → Categ|", ORDERS_ID)).toEqual([
+        "Product → Category",
+      ]);
+    });
 
     it("should suggest only the columns of the type a function argument takes", async () => {
       expect(await getLabels("lower([|")).toEqual([
