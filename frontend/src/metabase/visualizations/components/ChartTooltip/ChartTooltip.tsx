@@ -99,6 +99,8 @@ const ChartTooltip = ({
       <Tooltip
         opened={isOpen}
         label={display?.content ?? null}
+        // The anchor is a fixed proxy, so "detached" can only mean off-screen
+        hideDetached={false}
         styles={{ tooltip: { maxWidth: "unset" } }}
       >
         <Box
