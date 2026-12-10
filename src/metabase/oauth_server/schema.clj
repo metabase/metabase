@@ -93,6 +93,7 @@
    :client_type                    [:or :keyword :string]
    :application_type               [:or :keyword :string]
    :registration_access_token_hash :string
+   :last_used_at                   ms/TemporalInstant
    :created_at                     ms/TemporalInstant
    :updated_at                     ms/TemporalInstant})
 
@@ -103,7 +104,8 @@
    {:required [:id]
     :optional [:client_id :client_secret_hash :redirect_uris :grant_types :response_types :scopes
                :token_endpoint_auth_method :client_name :client_uri :logo_uri :contacts :registration_type
-               :client_type :application_type :registration_access_token_hash :created_at :updated_at]}))
+               :client_type :application_type :registration_access_token_hash :last_used_at :created_at
+               :updated_at]}))
 
 (mr/def ::oauth-client.update
   "What an update of an OAuthClient takes: its `:id` and every other column of `:oauth_client`, all optional."
