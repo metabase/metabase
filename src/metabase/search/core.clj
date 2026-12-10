@@ -195,24 +195,34 @@
 (defmethod startup/def-startup-validation! ::check-for-removed-env-vars [_]
   (check-for-removed-env-vars!))
 
+(defn- reset-order
+  "The order to reset `engines` in. A forced reset takes the app-DB engine first: its lease is the one the hourly
+  reindex holds, and its rebuild costs only database work. A semantic reset replaces the index and re-embeds every
+  document, so it runs only once the app-DB reset has gone through."
+  [engines]
+  (sort-by #(if (= :search.engine/appdb %) 0 1) engines))
+
 (defn init-index!
-  "Ensure there is an index ready to be populated. A contended force-reset request throws `::index-busy`."
+  "Ensure there is an index ready to be populated. A contended force-reset request throws `::index-busy`, after
+  resetting only the engines ordered before the busy one by [[reset-order]]."
   [& {:as opts}]
   (search.engine/log-resolution!)
-  (when-let [engines (seq (search.engine/active-engines))]
+  (when-let [engines (seq (cond-> (search.engine/active-engines)
+                            (:force-reset? opts) reset-order))]
     (log/info "Initializing search indexes")
     (tracing/with-span :search "search.init-index" {}
       (lib-be/with-metadata-provider-cache
         ;; If there are multiple indexes, return the peak inserted for each type. In practice, they should all be the same.
         (try
           (let [timer    (u/start-timer)
-                outcomes (for [engine engines]
-                           (let [outcome (with-engine-lease engine "initialization"
-                                           #(search.engine/init! engine opts))]
-                             (when (and (:force-reset? opts) (not (:acquired? outcome)))
-                               (throw (ex-info "Search index reset is busy; retry after the current operation finishes"
-                                               {:engine engine, :type ::index-busy})))
-                             outcome))
+                outcomes (mapv (fn [engine]
+                                 (let [outcome (with-engine-lease engine "initialization"
+                                                 #(search.engine/init! engine opts))]
+                                   (when (and (:force-reset? opts) (not (:acquired? outcome)))
+                                     (throw (ex-info "Search index reset is busy; retry after the current operation finishes"
+                                                     {:engine engine, :type ::index-busy})))
+                                   outcome))
+                               engines)
                 acquired? (some :acquired? outcomes)
                 report   (reduce (partial merge-with max)
                                  nil

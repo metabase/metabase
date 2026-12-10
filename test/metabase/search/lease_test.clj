@@ -927,6 +927,28 @@
                       (search/init-index! :force-reset? true)
                       (catch Exception e e)))))))
 
+(deftest explicit-reset-takes-the-app-db-engine-first-test
+  (let [attempts (atom [])
+        force-reset! (fn [busy]
+                       (reset! attempts [])
+                       (mt/with-dynamic-fn-redefs [search.engine/active-engines
+                                                   (constantly [:search.engine/semantic :search.engine/appdb])
+                                                   search/with-engine-lease
+                                                   (fn [engine _operation _thunk]
+                                                     (swap! attempts conj engine)
+                                                     {:acquired? (not= busy engine)})]
+                         (ex-data (try
+                                    (search/init-index! :force-reset? true)
+                                    (catch Exception e e)))))]
+    (testing "a busy app-DB engine stops the reset before the semantic index is replaced"
+      (is (= {:engine :search.engine/appdb, :type ::search/index-busy}
+             (force-reset! :search.engine/appdb)))
+      (is (= [:search.engine/appdb] @attempts)))
+    (testing "a busy semantic engine is found after the app-DB reset"
+      (is (= {:engine :search.engine/semantic, :type ::search/index-busy}
+             (force-reset! :search.engine/semantic)))
+      (is (= [:search.engine/appdb :search.engine/semantic] @attempts)))))
+
 (deftest release-restore-wait-is-bounded-test
   (let [coordinate (coordinate)
         claim      (lease/try-acquire! coordinate)
