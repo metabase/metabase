@@ -1,0 +1,16 @@
+.input {
+  field-sizing: content;
+  min-width: 50px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: text;
+
+  &::placeholder {
+    color: var(--mb-color-text-disabled-inverse);
+  }
+}

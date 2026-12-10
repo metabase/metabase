@@ -95,6 +95,7 @@ export function NotebookEditorProvider({
   const value = useMemo(
     () => ({
       activeEditor,
+      isDirty,
       openEditor,
       closeEditor,
       setIsDirty,
@@ -103,6 +104,7 @@ export function NotebookEditorProvider({
     }),
     [
       activeEditor,
+      isDirty,
       openEditor,
       closeEditor,
       setIsDirty,

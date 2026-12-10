@@ -163,7 +163,9 @@ async function openNewColumn() {
 
 async function openNewColumnInStep() {
   await userEvent.click(
-    within(getExpressionStep()).getByRole("img", { name: "add icon" }),
+    within(getExpressionStep()).getByRole("button", {
+      name: "Add a custom column",
+    }),
   );
   return getInput();
 }
@@ -185,8 +187,8 @@ async function run() {
 }
 
 function getRemoveIcon(name: string) {
-  return within(within(getExpressionStep()).getByText(name)).getByRole("img", {
-    name: "close icon",
+  return within(getExpressionStep()).getByRole("button", {
+    name: `Remove ${name}`,
   });
 }
 
@@ -394,10 +396,9 @@ describe("Notebook > custom column editor", () => {
     const input = await openColumn("Tax plus one");
     await typeFormula(input, "[Tax] + 2");
     await userEvent.click(
-      within(within(getExpressionStep()).getByText("Tax plus one")).getByRole(
-        "img",
-        { name: "close icon" },
-      ),
+      within(getExpressionStep()).getByRole("button", {
+        name: "Remove Tax plus one",
+      }),
     );
     await userEvent.click(
       await screen.findByRole("button", { name: "Discard changes" }),
@@ -491,10 +492,9 @@ describe("Notebook > custom column editor", () => {
     expect(getDatasetRequestBodies()[1]).toContain("Subtotal + 5");
 
     await userEvent.click(
-      within(within(getExpressionStep()).getByText("Subtotal + 5")).getByRole(
-        "img",
-        { name: "close icon" },
-      ),
+      within(getExpressionStep()).getByRole("button", {
+        name: "Remove Subtotal + 5",
+      }),
     );
     await userEvent.click(
       await screen.findByRole("button", { name: "Discard changes" }),

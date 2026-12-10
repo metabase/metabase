@@ -140,9 +140,9 @@ async function addCustomColumn(formula: string) {
   await userEvent.click(await screen.findByRole("button", { name: "Done" }));
   await waitFor(() => expect(queryExpressionWidget()).not.toBeInTheDocument());
   const pills = within(getStep("step-expression-0-0")).getAllByTestId(
-    "notebook-cell-item",
+    "expression-pill",
   );
-  return checkNotNull(pills.at(-2)?.textContent);
+  return checkNotNull(pills.at(-1)?.getAttribute("aria-label"));
 }
 
 async function openFilterColumn(columnName: string) {

@@ -169,13 +169,22 @@ export function ClauseStepDndContext<T>({
 }
 
 type ClauseStepDndItemProps = {
+  className?: string;
   index: number;
   readOnly: boolean;
+  /** False when the item inside takes the keyboard focus itself. */
+  isFocusable?: boolean;
   children: ReactNode;
 };
 
 export const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
-  { index, readOnly, children }: ClauseStepDndItemProps,
+  {
+    className,
+    index,
+    readOnly,
+    isFocusable = true,
+    children,
+  }: ClauseStepDndItemProps,
   ref: Ref<HTMLDivElement>,
 ) {
   const { attributes, listeners, setNodeRef, transform, transition } =
@@ -191,7 +200,8 @@ export const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
   return (
     <div
       ref={mergedRef}
-      {...attributes}
+      className={className}
+      {...(isFocusable ? attributes : undefined)}
       {...listeners}
       style={{
         transition,

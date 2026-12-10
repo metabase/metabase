@@ -48,6 +48,8 @@ export type InlineExpressionEditorProps = {
   query: Lib.Query;
   stageIndex: number;
   target: NotebookEditorTarget;
+  /** The name the user gave a new column before it is added. */
+  customName?: string;
   reportTimezone: string;
   draftPreview: NotebookStepDraftPreview | undefined;
   updateQuery: (query: Lib.Query) => Promise<void>;
@@ -58,6 +60,7 @@ export function InlineExpressionEditor({
   query,
   stageIndex,
   target,
+  customName,
   reportTimezone,
   draftPreview,
   updateQuery,
@@ -88,6 +91,7 @@ export function InlineExpressionEditor({
     query,
     stageIndex,
     target,
+    customName,
     expressionIndex,
     availableColumns,
     database,
