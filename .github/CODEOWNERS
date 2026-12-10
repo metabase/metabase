@@ -126,12 +126,6 @@ enterprise/backend/src/metabase_enterprise/data_apps.* @metabase/data-apps
 enterprise/backend/test/metabase_enterprise/data_apps @metabase/data-apps
 enterprise/backend/test/metabase_enterprise/data_apps_test.* @metabase/data-apps
 
-# enterprise/data-studio (Data Apps)
-enterprise/backend/src/metabase_enterprise/data_studio @metabase/data-apps
-enterprise/backend/src/metabase_enterprise/data_studio.* @metabase/data-apps
-enterprise/backend/test/metabase_enterprise/data_studio @metabase/data-apps
-enterprise/backend/test/metabase_enterprise/data_studio_test.* @metabase/data-apps
-
 # enterprise/dependencies (Data Apps)
 enterprise/backend/src/metabase_enterprise/dependencies @metabase/data-apps
 enterprise/backend/src/metabase_enterprise/dependencies.* @metabase/data-apps
@@ -186,12 +180,6 @@ src/metabase/data_apps.* @metabase/data-apps
 test/metabase/data_apps @metabase/data-apps
 test/metabase/data_apps_test.* @metabase/data-apps
 
-# data-studio (Data Apps)
-src/metabase/data_studio @metabase/data-apps
-src/metabase/data_studio.* @metabase/data-apps
-test/metabase/data_studio @metabase/data-apps
-test/metabase/data_studio_test.* @metabase/data-apps
-
 # dependencies (Data Apps)
 src/metabase/dependencies @metabase/data-apps
 src/metabase/dependencies.* @metabase/data-apps
@@ -221,12 +209,6 @@ src/metabase/embedding_rest @metabase/embedding
 src/metabase/embedding_rest.* @metabase/embedding
 test/metabase/embedding_rest @metabase/embedding
 test/metabase/embedding_rest_test.* @metabase/embedding
-
-# util.graph (Data Apps)
-src/metabase/graph @metabase/data-apps
-src/metabase/graph.* @metabase/data-apps
-test/metabase/graph @metabase/data-apps
-test/metabase/graph_test.* @metabase/data-apps
 
 # public-sharing (Embedding)
 src/metabase/public_sharing @metabase/embedding
