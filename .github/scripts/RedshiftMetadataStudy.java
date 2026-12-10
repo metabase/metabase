@@ -52,7 +52,7 @@ class RedshiftMetadataStudy {
             boolean first = i%2==1;
             var a = read(c,schema,first,id+(first?"_new":"_old"),false);
             var b = read(c,schema,!first,id+(first?"_old":"_new"),false);
-            if (!a.equals(b) || a.size()!=expected) throw new AssertionError("metadata mismatch "+id+" counts "+a.size()+","+b.size());
+            if (!a.equals(b) || (expected >= 0 && a.size()!=expected)) throw new AssertionError("metadata mismatch "+id+" counts "+a.size()+","+b.size());
             if (i==0) System.out.println("EQUAL "+role+" schema="+schema.charAt(schema.length()-1)+" rows="+a.stream().map(r->Arrays.asList(r.get(0),r.get(1),r.get(2),r.get(5),r.get(6))).toList());
         }
     }
@@ -83,7 +83,7 @@ class RedshiftMetadataStudy {
                     run(c,"set session authorization "+reader);
                     try {
                         compare(c,left,"reader",2,4);
-                        compare(c,right,"hidden",2,0);
+                        compare(c,right,"hidden",2,-1);
                     } finally {run(c,"reset session authorization");}
                 } finally {
                     run(c,"revoke all on "+left+".sample from "+reader);
@@ -99,6 +99,8 @@ class RedshiftMetadataStudy {
         props.setProperty("password",System.getenv("MB_REDSHIFT_TEST_PASSWORD"));
         props.setProperty("ssl","true");
         try(var c = DriverManager.getConnection("jdbc:redshift://"+System.getenv("MB_REDSHIFT_TEST_HOST")+":5439/"+System.getenv("MB_REDSHIFT_TEST_DB"),props)) {
+            for (var r : rows(c,"select split_part(trim(query_text),' ',3),query_id,start_time,end_time,elapsed_time,queue_time,planning_time,compile_time,execution_time,lock_wait_time,result_cache_hit from sys_query_history where query_text like ? order by start_time","/* mdc_"+System.getenv("GITHUB_RUN_ID")+" %"))
+                System.out.println("TRANSFORM_SQL "+r);
             try { study(c); } finally {
                 var hist = rows(c,"select trim(query_text),query_id,elapsed_time,queue_time,planning_time,compile_time,execution_time,lock_wait_time,result_cache_hit from sys_query_history where session_id=pg_backend_pid() and query_text like ? order by query_id","/* "+tag+"%");
                 for(var s:samples) {

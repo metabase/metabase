@@ -82,6 +82,9 @@
         (thunk))
       (finally
         (let [labels {:driver (name driver) :read read-name}]
+          (when (and (= driver :redshift) (= read-name "describe-table-fields")
+                     (some->> (:sync/table span-attrs) (re-find #"^(incremental_twice|switch_incr_to_non_incr|switch_non_incr_to_incr)_")))
+            (log/infof "CATALOG_READ %s %s %s" (:sync/table span-attrs) (System/currentTimeMillis) (u/since-ms timer)))
           (analytics/inc! :metabase-sync/catalog-reads labels)
           (analytics/inc! :metabase-sync/catalog-read-ms labels (u/since-ms timer)))))))
 

@@ -287,7 +287,7 @@
   ;; The `database-is-auto-increment` and `database-required` columns are currently missing because they are only
   ;; needed for actions, which redshift doesn't support yet.
   [driver & {:keys [schema-names table-names]}]
-  (sql/format {:select [[:c.column_name :name]
+  (let [query (sql/format {:select [[:c.column_name :name]
                         [:c.data_type :database-type]
                         [[:- :c.ordinal_position [:inline 1]] :database-position]
                         [:c.table_schema :table-schema]
@@ -306,7 +306,7 @@
                                      [:= :tc.table_schema :kc.table_schema]
                                      [:= :tc.table_name :kc.table_name]]]
                              :where (cond-> [:and [:= :tc.constraint_type [:inline "PRIMARY KEY"]]]
-                                      (and (= 1 (count schema-names)) (= 1 (count table-names)))
+                                      (and (not= "baseline" (System/getenv "CATALOG_VARIANT")) (= 1 (count schema-names)) (= 1 (count table-names)))
                                       (into [[:= :tc.table_schema (u/lower-case-en (first schema-names))]
                                              [:= :tc.table_name (u/lower-case-en (first table-names))]
                                              [:= :kc.table_schema (u/lower-case-en (first schema-names))]
@@ -321,7 +321,10 @@
                        (when schema-names [:in :c.table_schema (map u/lower-case-en schema-names)])
                        (when table-names [:in :c.table_name (map u/lower-case-en table-names)])]
                :order-by [:table-schema :table-name :database-position]}
-              :dialect (sql.qp/quote-style driver)))
+              :dialect (sql.qp/quote-style driver))]
+    (if-let [target (some->> (first table-names) (re-matches #"(?:incremental_twice|switch_incr_to_non_incr|switch_non_incr_to_incr)_[a-z0-9_]+"))]
+      (update query 0 #(str "/* mdc_" (System/getenv "GITHUB_RUN_ID") " " target " */ " %))
+      query)))
 
 (defmethod driver/db-start-of-week :redshift
   [_]

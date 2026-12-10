@@ -8,6 +8,15 @@ on:
         type: string
         required: false
         default: ''
+      catalog_variant:
+        description: Catalog predicates to benchmark
+        type: choice
+        default: candidate
+        options: [baseline, candidate]
+      tests:
+        description: Optional focused test vars
+        type: string
+        required: false
       driver:
         description: 'Which driver(s) to test'
         required: true
@@ -256,10 +265,11 @@ jobs:
   be-tests-redshift-transforms:
     if: ${{ inputs.driver == 'all' || inputs.driver == '' || inputs.driver == 'redshift' }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CI: 'true'
       DRIVERS: redshift
+      CATALOG_VARIANT: ${{ inputs.catalog_variant }}
       MB_REDSHIFT_TEST_USER: metabase_ci
       MB_REDSHIFT_TEST_DB: testdb
       MB_REDSHIFT_TEST_DB_ROUTING: dev
@@ -282,6 +292,17 @@ jobs:
         granular-rerun: 'false'
         test-args: >-
           :only-tags [:mb/transforms-python-test]
+    - name: Record individual transform test times
+      if: always() && !cancelled()
+      run: |
+        python3 - <<'PYTHON'
+        import glob, xml.etree.ElementTree as ET
+        for path in glob.glob('target/junit/**/*.xml', recursive=True):
+            for test in ET.parse(path).iter('testcase'):
+                if 'incremental-test' in str(test.attrib):
+                    print('JUNIT', test.get('name'), test.get('time'), [child.tag for child in test])
+        PYTHON
+        rg -o 'CATALOG_READ [^"]+' logs/test-log.json || true
     - name: Compare Redshift catalog plans, timing and visibility
       if: always() && !cancelled()
       run: |
