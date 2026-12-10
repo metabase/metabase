@@ -96,18 +96,25 @@
     (lib/with-fields query -1 kept)))
 
 (defn- add-breakout-window [query breakout person-column timestamp-column]
-  (let [window (lib/window (lib/first-value breakout)
+  ;; Any temporal bucket or binning on `breakout` should applied downstream where the actors stage groups by the
+  ;; window's column, not inside the "breakout" expression.
+  (let [raw (-> breakout (lib/with-temporal-bucket nil) (lib/with-binning nil))
+        window (lib/window (lib/first-value raw)
                            {:partition-by [(lib/ref person-column)]
-                            :order-by [[(lib/is-null (lib/fresh-uuids breakout)) :asc]
+                            :order-by [[(lib/is-null (lib/fresh-uuids raw)) :asc]
                                        [(lib/ref timestamp-column) :asc]]})]
     (-> query
         (lib/expression "breakout" window)
         (lib/append-stage))))
 
-(defn- add-breakout [query column-name]
-  (let [[col] (filter #(= column-name (:lib/original-name %))
-                      (lib/breakoutable-columns query))]
-    (lib/breakout query col)))
+(defn- add-breakout [query column-name source-ref]
+  (let [[col]   (filter #(= column-name (:lib/original-name %))
+                        (lib/breakoutable-columns query))
+        bucket  (some-> source-ref lib/temporal-bucket)
+        binning (some-> source-ref lib/binning)]
+    (lib/breakout query (cond-> col
+                          bucket  (lib/with-temporal-bucket bucket)
+                          binning (lib/with-binning binning)))))
 
 (defn- drill->mbql
   "The query `drill` asks for, from `actors-query`, whose last stage has a row per actor and the columns the drill's
@@ -136,11 +143,11 @@
                                                 (lib/with-temporal-bucket timestamp-column granularity))
                                                "periods"))
                          (lib/breakout person-column)
-                         (cond-> breakout (add-breakout "breakout"))
+                         (cond-> breakout (add-breakout "breakout" breakout))
                          lib/append-stage)]
     (if drill
       (drill->mbql actors-query drill)
       (-> actors-query
           (lib/aggregate (named (habit-period-aggregation habit-values) "people"))
-          (add-breakout "periods")
-          (cond-> breakout (add-breakout "breakout"))))))
+          (add-breakout "periods" nil)
+          (cond-> breakout (add-breakout "breakout" breakout))))))

@@ -198,6 +198,25 @@
       (is (=? [:field {} "breakout"]
               (-> stage2 :breakout second))))))
 
+(deftest ^:parallel binned-breakout-test
+  (testing "binning on the breakout is kept off first-value and re-applied at each stage that breaks out by it"
+    (let [analysis (make-analysis)
+          columns  (m/index-by :name (lib/returned-columns (:base-query analysis)))
+          binning  {:strategy :num-bins, :num-bins 10}
+          binned   (lib/with-binning (lib/ref (columns "DISCOUNT")) binning)
+          analysis (assoc analysis :breakout binned)
+          [stage0 stage1 stage2] (:stages (analysis/->mbql analysis))]
+      (testing "the ref inside first-value carries no binning"
+        (let [[_window _opts [_first-value _fv-opts [_field opts _id]] _spec]
+              (-> stage0 :expressions first)]
+          (is (not (contains? opts :binning)))))
+      (testing "the breakout in stage 1 carries the binning back"
+        (is (=? [:field {:binning binning} "breakout"]
+                (-> stage1 :breakout second))))
+      (testing "the breakout in stage 2 carries the binning back"
+        (is (=? [:field {:binning binning} "breakout"]
+                (-> stage2 :breakout second)))))))
+
 (deftest ^:parallel breakout-with-habit-active-test
   (testing "the breakout window is computed after the habit.active filter"
     (let [base     (orders-query)
