@@ -1802,3 +1802,76 @@ describe("issue 49642", () => {
     H.popover().within(() => cy.findByText(column).click());
   };
 });
+
+describe("issue 82119", () => {
+  const LONG_COLUMN_NAME =
+    "A very long column name that is much wider than a small card";
+
+  const parameterDetails = createMockParameter({
+    id: "82119",
+    name: "Category",
+    slug: "category",
+    type: "string/=",
+  });
+
+  beforeEach(() => {
+    H.restore();
+    cy.signInAsAdmin();
+    cy.request("PUT", `/api/field/${PRODUCTS.CATEGORY}`, {
+      display_name: LONG_COLUMN_NAME,
+    });
+  });
+
+  it("should keep the disconnect button inside a small card when the mapped column has a long name (metabase#82119)", () => {
+    H.createQuestion({
+      name: "Issue 82119",
+      query: { "source-table": PRODUCTS_ID },
+    }).then(({ body: question }) => {
+      H.createDashboard({ parameters: [parameterDetails] }).then(
+        ({ body: dashboard }) => {
+          cy.request("PUT", `/api/dashboard/${dashboard.id}`, {
+            dashcards: [
+              createMockDashboardCard({
+                card_id: question.id,
+                size_x: 2,
+                size_y: 4,
+                parameter_mappings: [
+                  {
+                    card_id: question.id,
+                    parameter_id: parameterDetails.id,
+                    target: ["dimension", ["field", PRODUCTS.CATEGORY, null]],
+                  },
+                ],
+              }),
+            ],
+          });
+          H.visitDashboard(dashboard.id);
+        },
+      );
+    });
+
+    H.editDashboard();
+    cy.findByTestId("fixed-width-filters").findByText("Category").click();
+
+    H.getDashboardCard().then(($card) => {
+      const cardRect = $card[0].getBoundingClientRect();
+      H.getDashboardCard()
+        .findByRole("button", { name: /A very long column name/ })
+        .then(($mappingButton) => {
+          const mappingButtonRect = $mappingButton[0].getBoundingClientRect();
+          cy.wrap($mappingButton)
+            .findByLabelText("Disconnect")
+            .should(($disconnect) => {
+              const disconnectRect = $disconnect[0].getBoundingClientRect();
+              expect(disconnectRect.left).to.be.gte(cardRect.left);
+              expect(disconnectRect.right).to.be.lte(cardRect.right);
+              expect(disconnectRect.left).to.be.gte(mappingButtonRect.left);
+              expect(disconnectRect.right).to.be.lte(mappingButtonRect.right);
+            });
+        });
+    });
+
+    H.getDashboardCard().findByLabelText("Disconnect").click();
+    H.getDashboardCard().findByText("Select…").should("exist");
+  });
+});

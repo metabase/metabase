@@ -496,40 +496,6 @@ describe("DashCardCardParameterMapper", () => {
     expect(screen.getByText(/unknown field/i)).toBeInTheDocument();
   });
 
-  it("should set the width rules that let a long mapped column name truncate (metabase#82119)", () => {
-    const card = createMockCard({ dataset_query: ORDERS_QUERY });
-    setup({
-      card,
-      dashcard: createMockDashboardCard({ card, size_x: 2, size_y: 3 }),
-      mappingOptions: [
-        {
-          ...DEFAULT_MAPPING_OPTIONS[0],
-          name: "A very long column name that is wider than a small card",
-        },
-      ],
-      target: ["dimension", ["field", 1, null]],
-    });
-
-    // jsdom computes no layout, so this checks the width rules only. The name
-    // does not wrap: without them the mapper column cannot shrink below it and
-    // the button row has no cap, so the button grows past the card. A column
-    // sized by its own content, not `width: 100%`, keeps cards with series
-    // from splitting the space equally.
-    const mappingButton = screen.getByRole("button", {
-      name: /A very long column name/,
-    });
-    // eslint-disable-next-line testing-library/no-node-access -- the rules under test are on the button's containers, which have no role
-    const buttonRow = mappingButton.parentElement;
-    // eslint-disable-next-line testing-library/no-node-access -- see above
-    const mapperColumn = buttonRow?.parentElement;
-
-    expect(mappingButton).toHaveStyle({ maxWidth: "100%" });
-    expect(buttonRow).toHaveStyle({ maxWidth: "100%" });
-    // Mantine writes the zero in rem
-    expect(parseFloat(mapperColumn?.style.minWidth ?? "")).toBe(0);
-    expect(mapperColumn).toHaveStyle({ flex: "0 1 auto" });
-  });
-
   it("should render an error state when mapping to a native model", () => {
     const card = createMockCard({
       type: "model",
@@ -851,20 +817,6 @@ describe("DashCardParameterMapper connected to the dashboard store", () => {
     expect(screen.getByText(/Models are data sources/)).toBeInTheDocument();
     expect(screen.queryByText("Select…")).not.toBeInTheDocument();
     expect(screen.queryByText(/Column to filter on/)).not.toBeInTheDocument();
-  });
-
-  it("should keep the mapper container's side spacing inside the card width (metabase#82119)", () => {
-    setupConnected(STRUCTURED_MODEL);
-
-    // Box sizing is border-box, so padding counts toward `max-width: 100%`:
-    // the container never exceeds the card, and a truncated button keeps
-    // 2rem from each card edge. A margin would sit outside the max-width.
-    const container = screen.getByTestId("parameter-mapper-container");
-    expect(container).toHaveStyle({ maxWidth: "100%" });
-    for (const property of ["margin-left", "margin-right", "margin-inline"]) {
-      expect(container.style.getPropertyValue(property)).toBe("");
-    }
-    expect(container.style.getPropertyValue("padding-inline")).toBe("2rem");
   });
 
   it("should let the same dashboard filter map to a structured model", async () => {
