@@ -1,5 +1,8 @@
+import { useMemo } from "react";
+
 import { QueryFilterBar } from "metabase/querying/filters/components/QueryFilterBar";
 import { Box } from "metabase/ui";
+import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
@@ -18,6 +21,11 @@ export const QuestionFilterBarHeader = ({
   updateQuestion,
 }: QuestionFilterBarHeaderProps) => {
   const { handleChange } = useAutoRun({ question, updateQuestion });
+  const query = useMemo(
+    () => Lib.ensureFilterStage(question.query()),
+    [question],
+  );
+  const stageIndexes = useMemo(() => Lib.stageIndexes(query), [query]);
 
   if (!expanded) {
     return null;
@@ -28,7 +36,11 @@ export const QuestionFilterBarHeader = ({
       className={ViewTitleHeaderS.FilterPanel}
       data-testid="qb-filters-panel"
     >
-      <QueryFilterBar query={question.query()} onChange={handleChange} />
+      <QueryFilterBar
+        query={query}
+        stageIndexes={stageIndexes}
+        onChange={handleChange}
+      />
     </Box>
   );
 };

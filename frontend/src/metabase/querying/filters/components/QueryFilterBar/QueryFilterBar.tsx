@@ -5,12 +5,18 @@ import { useQueryFilterBar } from "./use-query-filter-bar";
 
 type QueryFilterBarProps = {
   query: Lib.Query;
+  stageIndexes: number[];
   onChange: (query: Lib.Query) => void;
 };
 
-export const QueryFilterBar = ({ query, onChange }: QueryFilterBarProps) => {
+export const QueryFilterBar = ({
+  query,
+  stageIndexes,
+  onChange,
+}: QueryFilterBarProps) => {
   const { ref, defaultValue, adapter, handleChange } = useQueryFilterBar({
     query,
+    stageIndexes,
     onChange,
   });
 
