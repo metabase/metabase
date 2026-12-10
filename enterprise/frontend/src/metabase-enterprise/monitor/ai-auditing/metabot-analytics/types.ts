@@ -2,6 +2,7 @@ import type { MetabotProfileId } from "metabase/metabot/constants";
 import type { ParentedMessage } from "metabase/metabot/utils/message-tree";
 import type {
   DatasetQuery,
+  LlmProviderTypeName,
   MetabotFeedback,
   VisualizationDisplay,
 } from "metabase-types/api";
@@ -94,7 +95,8 @@ export type LlmCallTiming = {
   id: number;
   iteration: number | null;
   attempt: number;
-  provider: string | null;
+  /** The type of the provider connection that served the call. */
+  provider: LlmProviderTypeName | null;
   model: string | null;
   status: "running" | "ok" | "error" | "aborted";
   started_at: string;

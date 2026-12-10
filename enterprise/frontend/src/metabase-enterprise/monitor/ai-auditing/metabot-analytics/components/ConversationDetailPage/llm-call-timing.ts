@@ -5,8 +5,9 @@ import { formatDurationLong } from "metabase/utils/formatting/duration";
 import type { LlmCallTiming } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
 
 /**
- * The model of an LLM call split for display: the provider part of the
- * reference, up to and with its last `/`, and the model name after it.
+ * The model reference of an LLM call split for display: the part up to and
+ * with its last `/`, which starts with the connection key, and the model name
+ * after it.
  */
 export function getLlmCallModelLabel(call: LlmCallTiming): {
   prefix: string;

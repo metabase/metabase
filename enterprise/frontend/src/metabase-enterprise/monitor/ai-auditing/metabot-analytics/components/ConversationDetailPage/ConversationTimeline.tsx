@@ -1,4 +1,5 @@
 import { dayjs } from "metabase/dayjs";
+import { ProviderTypeMark } from "metabase/metabot/components/AIProviderConfigurationForm";
 import { useSetting } from "metabase/settings";
 import { Flex, Icon, Text, Tooltip } from "metabase/ui";
 import {
@@ -24,6 +25,8 @@ import {
   getToolCallTimingDetail,
   getToolCallTimingSummary,
 } from "./tool-call-timing";
+
+const PROVIDER_MARK_SIZE = 16;
 
 function getClockFormat(formatting?: DateFormattingSettings): string {
   return getTimeFormatFromStyle(
@@ -128,7 +131,13 @@ export function LlmCallRow({ call }: { call: LlmCallTiming }) {
       data-testid="llm-call-row"
     >
       <Flex align="center" gap="sm" miw={0}>
-        <Icon name="sparkles" c="text-secondary" flex="0 0 auto" />
+        <Flex flex="0 0 auto" data-testid="llm-call-provider-mark">
+          {call.provider ? (
+            <ProviderTypeMark type={call.provider} size={PROVIDER_MARK_SIZE} />
+          ) : (
+            <Icon name="ai" c="text-secondary" />
+          )}
+        </Flex>
         <Flex miw={0} title={`${prefix}${name}`} data-testid="llm-call-model">
           {prefix && (
             <Text c="text-secondary" truncate className={S.llmCallProvider}>

@@ -994,6 +994,27 @@ describe("ConversationDetailPage", () => {
         ).not.toBeInTheDocument();
       });
 
+      it("shows the logo of the provider of an LLM call, or the AI icon when the provider is unknown", async () => {
+        setup({
+          conversation: llmCallConversation([
+            { iteration: 1, provider: "openrouter" },
+            { iteration: 2, provider: null },
+          ]),
+        });
+
+        const [withProvider, withoutProvider] =
+          await screen.findAllByTestId("llm-call-row");
+        expect(
+          within(withProvider).getByRole("presentation"),
+        ).toBeInTheDocument();
+        expect(
+          within(withoutProvider).queryByRole("presentation"),
+        ).not.toBeInTheDocument();
+        expect(
+          within(withoutProvider).getByLabelText("ai icon"),
+        ).toBeInTheDocument();
+      });
+
       it("shows a failed LLM call with its error in a tooltip", async () => {
         setup({
           conversation: llmCallConversation([
