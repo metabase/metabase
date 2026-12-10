@@ -39,3 +39,20 @@
            #"Nested connection detail swaps are not supported"
            (driver.w/with-swapped-connection-details 1 {:user "inner"}
              nil))))))
+
+(deftest ^:parallel maybe-swap-details-database-name-test
+  (testing "swap of :db also replaces :dbname, which names the same database in the details of some Databases"
+    (are [details expected] (= expected
+                               (driver.w/with-swapped-connection-details 1 {:db "copy"}
+                                 (driver.w/maybe-swap-details 1 details)))
+      {:user "u" :db "source"}                  {:user "u" :db "copy"}
+      {:user "u" :dbname "source"}              {:user "u" :db "copy" :dbname "copy"}
+      {:user "u" :db "source" :dbname "source"} {:user "u" :db "copy" :dbname "copy"}))
+  (testing "swap that names :dbname itself is applied as it is"
+    (is (= {:db "a" :dbname "b"}
+           (driver.w/with-swapped-connection-details 1 {:db "a" :dbname "b"}
+             (driver.w/maybe-swap-details 1 {:dbname "source"})))))
+  (testing "swap without :db leaves :dbname alone"
+    (is (= {:user "v" :dbname "source"}
+           (driver.w/with-swapped-connection-details 1 {:user "v"}
+             (driver.w/maybe-swap-details 1 {:user "u" :dbname "source"}))))))

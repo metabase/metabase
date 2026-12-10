@@ -4,6 +4,7 @@
    `all-mappings-for-db`, `clear-mappings-for-db!`, and `add-transform-target-mapping!`."
   (:require
    [clojure.java.jdbc :as jdbc]
+   [clojure.set :as set]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.workspaces.core :as ws]
@@ -12,6 +13,8 @@
    [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.driver :as driver]
    [metabase.driver.connection.workspaces :as driver.conn.w]
+   [metabase.driver.mysql :as mysql]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
    [metabase.events.test-util :as events.tu]
    [metabase.sync.fetch-metadata :as fetch-metadata]
@@ -19,6 +22,7 @@
    [metabase.sync.sync-metadata.fields :as sync-fields]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
+   [metabase.test.data.interface :as tx]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -273,6 +277,47 @@
                    (pr-str @describe-calls)))
           (finally
             (ws.table-remapping/clear-mappings-for-db! db-id)))))))
+
+(defn- sync-mysql-copy-field-names!
+  "The names of the Fields of the Table `orders` in the MySQL database `source-db` after a sync that reads its
+  workspace copy `__orders` in `copy-db`. `db-key` is the key of the Database details that names `source-db`."
+  [db-key source-db copy-db]
+  (let [details (-> (tx/dbdef->connection-details :mysql :db {:database-name source-db})
+                    (set/rename-keys {:db db-key}))]
+    (mt/with-temp [:model/Database database {:engine :mysql :details details}
+                   :model/Table    table    {:db_id (:id database) :schema nil :name "orders"}]
+      (try
+        (ws.table-remapping/add-mapping! (:id database)
+                                         (ws.table-remapping/spec-for-table database table)
+                                         {:db copy-db :schema nil :table "__orders"})
+        (sync-metadata/sync-table-metadata! table)
+        (t2/select-fn-set :name :model/Field :table_id (:id table) :active true)
+        (finally
+          (ws.table-remapping/clear-mappings-for-db! (:id database)))))))
+
+(deftest sync-mysql-copy-with-json-column-test
+  (mt/test-driver :mysql
+    ;; MySQL syncs only the keys of a JSON column from the connected database, and MariaDB has no JSON type.
+    (when-not (mysql/mariadb? (mt/db))
+      (let [source-db "mb_ws_sync_source"
+            copy-db   "mb_ws_sync_copy"]
+        (try
+          (doseq [[db-name table-name json] [[source-db "orders" "{\"source_key\": 1}"]
+                                             [copy-db "__orders" "{\"copy_key\": 1}"]]
+                  :let [spec (sql-jdbc.conn/connection-details->spec
+                              :mysql (tx/dbdef->connection-details :mysql :db {:database-name db-name}))]]
+            (tx/drop-if-exists-and-create-db! :mysql db-name)
+            (jdbc/execute! spec [(format "CREATE TABLE `%s` (id INT PRIMARY KEY, payload JSON)" table-name)])
+            (jdbc/execute! spec [(format "INSERT INTO `%s` VALUES (1, '%s')" table-name json)]))
+          (doseq [db-key [:db :dbname]]
+            (testing (format "Sync reads the workspace copy when %s names the database in the details" db-key)
+              (is (= #{"id" "payload" "payload → copy_key"}
+                     (sync-mysql-copy-field-names! db-key source-db copy-db)))))
+          (finally
+            (let [spec (sql-jdbc.conn/connection-details->spec
+                        :mysql (tx/dbdef->connection-details :mysql :server nil))]
+              (doseq [db-name [source-db copy-db]]
+                (jdbc/execute! spec [(format "DROP DATABASE IF EXISTS `%s`" db-name)])))))))))
 
 (deftest workspace-remap-schema+name-mysql-fills-db-slot-test
   (testing "MySQL: hook receives `{:schema nil :name X}` from sync but must still match a remap row
