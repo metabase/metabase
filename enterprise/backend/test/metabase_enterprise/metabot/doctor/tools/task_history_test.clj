@@ -115,7 +115,7 @@
 (deftest task-history-no-match-test
   (testing "when no row matches, it lists the task names"
     (is (str/starts-with? (run-tool doctor.task-history/task-history-tool {:run_type        "alert"
-                                                                            :notification_id Integer/MAX_VALUE})
+                                                                           :notification_id Integer/MAX_VALUE})
                           "No rows match. The task names in the task history: "))))
 
 (deftest task-history-scrubs-secrets-test
@@ -144,7 +144,7 @@
                            (ex-info "Invalid webhook URL" {:url  "https://u:pw@hooks.example.com/T0K3N?key=abc"
                                                            :body "sent Bearer s3cret to hooks.example.com"})))
            (let [out (run-tool doctor.task-history/notification-task-history-tool {:run_type        "alert"
-                                                                                    :notification_id 42})]
+                                                                                   :notification_id 42})]
              (is (str/includes? out (str "Couldn't connect to host, port: [redacted], 587; 535 auth failed for "
                                          "[redacted] with [redacted]")))
              (is (str/includes? out "token [redacted] refused"))
