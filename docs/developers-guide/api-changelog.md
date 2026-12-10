@@ -69,6 +69,21 @@ summary: Breaking changes to the Metabase API, listed by release.
   - Returns `400 Bad Request` with an `error-code` and creates no copies if any question cannot be copied
     (`missing-question`, `circular-reference`, inlining errors, or `no-sandbox-questions` in a remote sync worktree).
 
+- New `POST /api/mt/gtap/translate` (superuser, Sandboxes feature; returns `200 OK`, writes nothing) translates card
+  references in a sandbox draft `query` between the draft's copies (`snapshot_ids`) and the original saved questions
+  they were copied from.
+  - **Request:** `query` (query map), `snapshot_ids` (list of copy card IDs held by the draft), and `to` (`"originals"`
+    or `"snapshots"`).
+  - **`to: "originals"`:** replaces each copy in `snapshot_ids` whose original question still exists (including archived
+    originals) with that original's ID; copies whose original was deleted keep their own ID, and other card IDs are left
+    unchanged. Returns `{"query": ..., "cards": [...]}` where each element of `cards` (`id`, `name`, `type`, `display`,
+    `database_id`, `table_id`, `dataset_query`, `result_metadata`) presents the replaced copy's frozen query and columns
+    under its original question's `id` and `name`.
+  - **`to: "snapshots"`:** replaces each original question ID that has a copy in `snapshot_ids` (even if the original
+    was deleted) with that copy's ID, leaving other ordinary question IDs untouched. Returns `{"query": ...}` (no
+    `cards` key), or `400 Bad Request` (`error-code` `foreign-reference`) if the resulting query directly references any
+    sandbox question not in `snapshot_ids` (another sandbox's copy, an unheld copy, or a sandbox's own top question).
+
 - Users with Settings access who are not admins can no longer read or write the following settings through the
   settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
   these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these
