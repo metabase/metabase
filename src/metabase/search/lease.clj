@@ -205,10 +205,12 @@
 (defn- acquire-claim! [coordinate owner lease-duration deadline-ns written?]
   (do-with-lifecycle-connection
    (fn [conn]
-     (with-remaining-lock-wait
-       conn deadline-ns
-       #(when-let [claim (write-claim! conn coordinate owner lease-duration deadline-ns written?)]
-          (confirm-owner! conn claim deadline-ns))))
+     ;; Confirm after the write commits. On PostgreSQL each bounded call is its own transaction.
+     (when-let [claim (with-remaining-lock-wait
+                        conn deadline-ns
+                        #(write-claim! conn coordinate owner lease-duration deadline-ns written?))]
+       ;; Past the deadline, confirm-owner! only removes the claim, so it still runs, with the shortest wait.
+       (mdb/do-with-lock-timeout conn (max 1 (time-left-ms deadline-ns)) #(confirm-owner! conn claim deadline-ns))))
    deadline-ns
    ::acquisition-timeout))
 

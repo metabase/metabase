@@ -102,14 +102,23 @@
     ;; SET LOCAL ends with the transaction, so a transaction-pooling proxy such as PgBouncer applies the limit to the
     ;; server connection that runs the statements and never hands it to another client.
     (let [previous (read-session-timeout conn "SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'")
-          timeout  (if (zero? previous) timeout-ms (min timeout-ms previous))]
+          timeout  (if (zero? previous) timeout-ms (min timeout-ms previous))
+          restore! #(set-session-timeout! conn "SET LOCAL lock_timeout = " previous)]
       (if (= timeout previous)
         (thunk)
         (do
           (set-session-timeout! conn "SET LOCAL lock_timeout = " timeout)
-          ;; A thunk that throws leaves the transaction to roll back, and the rollback drops the limit.
-          (let [result (thunk)]
-            (set-session-timeout! conn "SET LOCAL lock_timeout = " previous)
+          (let [result (try
+                         (thunk)
+                         (catch Throwable e
+                           ;; The caller may catch this and keep using the transaction. After a database error the
+                           ;; transaction is aborted, the restore fails, and the rollback drops the limit instead.
+                           (try
+                             (restore!)
+                             (catch Throwable restore-error
+                               (.addSuppressed e restore-error)))
+                           (throw e)))]
+            (restore!)
             result))))))
 
 (defn do-with-lock-timeout
