@@ -15,16 +15,17 @@ import {
 
 it("keeps a curated recent outside the first search page and excludes an uncurated recent", async () => {
   const settings = mockSettings({
-    "token-features": createMockTokenFeatures({ library: true }),
+    "token-features": createMockTokenFeatures({ remote_sync: true }),
     "browse-filter-only-verified-models": true,
   });
-  setupEnterpriseOnlyPlugin("content_verification");
+  setupEnterpriseOnlyPlugin("remote_sync");
   const { BrowseModels } = await import("./BrowseModels");
-  setupSearchEndpoints(
-    Array.from({ length: 50 }, (_, id) =>
-      createMockModelResult({ id, name: `Curated model ${id}` }),
-    ),
+  const searchResults = Array.from({ length: 50 }, (_, id) =>
+    createMockModelResult({ id, name: `Curated model ${id}` }),
   );
+  setupSearchEndpoints(searchResults, undefined, {
+    curatedIds: new Set(searchResults.map(({ id }) => id)),
+  });
   setupRecentViewsEndpoints([
     createMockRecentModel({
       id: 999,
