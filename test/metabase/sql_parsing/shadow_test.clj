@@ -147,11 +147,12 @@
         (protocol/referenced-fields parser "postgres" sql)
         (wait-for-comparisons system "referenced-tables" 3)
         (wait-for-comparisons system "referenced-fields" 1)
-        (is (= [(str "SQL parsing shadow: mismatch on referenced-tables (postgres) between sqlglot and sqlglot-java, "
+        ;; two background threads write the messages, so either can come first
+        (is (= [(str "SQL parsing shadow: mismatch on referenced-fields (postgres) between sqlglot and sqlglot-java, "
                      "caller thread " (.getName (Thread/currentThread)))
-                (str "SQL parsing shadow: mismatch on referenced-fields (postgres) between sqlglot and sqlglot-java, "
+                (str "SQL parsing shadow: mismatch on referenced-tables (postgres) between sqlglot and sqlglot-java, "
                      "caller thread " (.getName (Thread/currentThread)))]
-               @messages))
+               (sort @messages)))
         (is (not-any? #(re-find #"secret" %) @messages))))))
 
 (deftest difference-is-recorded-with-its-input-test
