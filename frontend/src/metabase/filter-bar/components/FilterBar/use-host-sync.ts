@@ -3,13 +3,13 @@ import { useCallback, useRef, useState } from "react";
 import { useLatest } from "react-use";
 
 import { readTokens, replaceDocument, tokensToContent } from "../../editor";
-import { isSameStages, tokensToTrees, treesToTokens } from "../../model";
-import type { FilterBarAdapter, FilterStages } from "../../types";
+import { isSameTokensByTree, tokensToTrees, treesToTokens } from "../../model";
+import type { FilterBarAdapter, FilterTrees } from "../../types";
 
 type HostSyncOptions<F> = {
-  defaultValue: FilterStages<F>;
+  defaultValue: FilterTrees<F>;
   adapter: FilterBarAdapter<F>;
-  onChange: (stages: FilterStages<F>) => void;
+  onChange: (trees: FilterTrees<F>) => void;
   onReplace: (editor: Editor) => void;
 };
 
@@ -32,17 +32,17 @@ export const useHostSync = <F>({
       if (result.type !== "ok") {
         return;
       }
-      const tokens = treesToTokens(result.stages, adapterRef.current);
-      if (!isSameStages(syncedTokensRef.current, tokens)) {
+      const tokens = treesToTokens(result.trees, adapterRef.current);
+      if (!isSameTokensByTree(syncedTokensRef.current, tokens)) {
         syncedTokensRef.current = tokens;
-        onChangeRef.current(result.stages);
+        onChangeRef.current(result.trees);
       }
     },
     [adapterRef, onChangeRef],
   );
 
   const setValue = useCallback(
-    (editor: Editor, value: FilterStages<F>) => {
+    (editor: Editor, value: FilterTrees<F>) => {
       const tokens = treesToTokens(value, adapterRef.current);
       syncedTokensRef.current = tokens;
       replaceDocument(editor, tokens, { emitUpdate: false });

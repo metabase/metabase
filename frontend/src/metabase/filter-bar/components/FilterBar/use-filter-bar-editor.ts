@@ -87,8 +87,8 @@ export const useFilterBarEditor = <F>({
 
   const context = useMemo(
     () => ({
-      formatValues: (stage: number, parts: FilterParts) =>
-        adapter.stage(stage).formatValues(parts),
+      formatValues: (treeIndex: number, parts: FilterParts) =>
+        adapter.tree(treeIndex).formatValues(parts),
     }),
     [adapter],
   );

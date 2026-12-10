@@ -16,7 +16,7 @@ const readValuePickerInfo = (editor: Editor): ValuePickerInfo | null => {
     return null;
   }
   return {
-    targetStage: column.targetStage,
+    targetTree: column.targetTree,
     parts: { column: column.column, operator: operator.operator, values },
     query: texts[caret.index] ?? "",
     inputIndex: caret.index,

@@ -10,9 +10,9 @@ import {
   or,
   pill,
 } from "../test-utils";
-import type { FilterBarAdapter, FilterStages } from "../types";
+import type { FilterBarAdapter, FilterTrees } from "../types";
 
-import type { TokenStages } from "./tokens";
+import type { TokensByTree } from "./tokens";
 import { treesToTokens } from "./tree-to-tokens";
 
 const A = pill("A");
@@ -22,7 +22,7 @@ const D = pill("D");
 const E = pill("E");
 
 describe("treesToTokens", () => {
-  it.each<[string, FilterStages<string>, TokenStages<string>]>([
+  it.each<[string, FilterTrees<string>, TokensByTree<string>]>([
     ["no filters", [], []],
     ["one filter", [leaf("A")], [[A]]],
     [
@@ -41,7 +41,7 @@ describe("treesToTokens", () => {
       [[A, AND, OPEN, B, OR, C, AND, OPEN, D, OR, E, CLOSE, CLOSE]],
     ],
     [
-      "ands are hidden while the stage has no or",
+      "ands are hidden while the tree has no or",
       [and(leaf("A"), leaf("B"), leaf("C"))],
       [[A, B, C]],
     ],
@@ -58,31 +58,31 @@ describe("treesToTokens", () => {
     ],
     ["empty groups are skipped", [and(leaf("A"), or(), and(or()))], [[A]]],
     [
-      "each stage on its own",
+      "each tree on its own",
       [or(leaf("A"), leaf("B")), leaf("C")],
       [[A, OR, B], [C]],
     ],
     [
-      "empty stages are kept, so the caret can get into them",
+      "empty trees are kept, so the caret can get into them",
       [leaf("A"), and(), and()],
       [[A], [], []],
     ],
-  ])("%s", (_, stages, expected) => {
-    expect(treesToTokens(stages, TEST_ADAPTER)).toEqual(expected);
+  ])("%s", (_, trees, expected) => {
+    expect(treesToTokens(trees, TEST_ADAPTER)).toEqual(expected);
   });
 
-  it("builds each pill with the adapter of its stage", () => {
+  it("builds each pill with the adapter of its tree", () => {
     const adapter: FilterBarAdapter<string> = {
       ...TEST_ADAPTER,
-      stage: (index) => ({
-        ...TEST_ADAPTER.stage(index),
+      tree: (index) => ({
+        ...TEST_ADAPTER.tree(index),
         toPill: (filter) => createTestPill(`${filter}@${index}`),
       }),
     };
 
-    const stages: FilterStages<string> = [leaf("A"), leaf("B"), leaf("C")];
+    const trees: FilterTrees<string> = [leaf("A"), leaf("B"), leaf("C")];
 
-    const tokens = treesToTokens(stages, adapter);
+    const tokens = treesToTokens(trees, adapter);
 
     expect(tokens).toEqual([
       [{ type: "pill", filter: "A", content: createTestPill("A@0") }],

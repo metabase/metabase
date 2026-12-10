@@ -31,7 +31,7 @@ import type {
   ExternalEditorProps,
   FilterBarAdapter,
   FilterBarHandle,
-  FilterStages,
+  FilterTrees,
   KeyHandler,
   ValuePickerProps,
 } from "../../types";
@@ -71,12 +71,12 @@ const MockValuePicker = ({ keys, onKeyDown }: MockValuePickerProps) => {
 const createAdapter = (
   renderValuePicker: (props: ValuePickerProps) => ReactNode,
 ): FilterBarAdapter<MockFilter> => ({
-  stage: (stage) => {
-    const mockStage = MOCK_ADAPTER.stage(stage);
+  tree: (treeIndex) => {
+    const mockTreeAdapter = MOCK_ADAPTER.tree(treeIndex);
     return {
-      ...mockStage,
+      ...mockTreeAdapter,
       columnGroups: () => [
-        ...mockStage.columnGroups(),
+        ...mockTreeAdapter.columnGroups(),
         {
           sections: [
             {
@@ -98,10 +98,10 @@ const createAdapter = (
   },
 });
 
-type Stages = FilterStages<MockFilter>;
+type Trees = FilterTrees<MockFilter>;
 
 type SetupOpts = {
-  value?: Stages;
+  value?: Trees;
   autoFocus?: boolean;
   onPickerKeyDown?: KeyHandler;
 };
@@ -111,7 +111,7 @@ const setup = async ({
   autoFocus,
   onPickerKeyDown = () => false,
 }: SetupOpts = {}) => {
-  const onChange = jest.fn<void, [Stages]>();
+  const onChange = jest.fn<void, [Trees]>();
   const renderValuePicker = jest.fn<ReactNode, [ValuePickerProps]>((props) =>
     props.parts.column.value === PICKER_COLUMN ? (
       <MockValuePicker {...props} onKeyDown={onPickerKeyDown} />
@@ -128,7 +128,7 @@ const setup = async ({
     />,
   );
   await act(() => Promise.resolve());
-  const sendValue = (next: Stages) =>
+  const sendValue = (next: Trees) =>
     act(async () => ref.current?.setValue(next));
   return { onChange, sendValue, renderValuePicker };
 };
@@ -259,9 +259,9 @@ describe("FilterBar", () => {
       expect(screen.getByLabelText("Clear all filters")).toBeInTheDocument();
     });
 
-    it.each<[string, Stages]>([
-      ["no stages", []],
-      ["only empty stages", [and(), and()]],
+    it.each<[string, Trees]>([
+      ["no trees", []],
+      ["only empty trees", [and(), and()]],
     ])("has no clear button with %s", async (_, value) => {
       await setup({ value });
 
@@ -272,7 +272,7 @@ describe("FilterBar", () => {
   });
 
   describe("host value", () => {
-    it("shows new stages from the host without calling onChange", async () => {
+    it("shows new trees from the host without calling onChange", async () => {
       const { onChange, sendValue } = await setup({
         value: [leaf(mockFilter("id", "=", "1"))],
       });
@@ -373,7 +373,7 @@ describe("FilterBar", () => {
       expect(getErrorElements()[0]).toHaveTextContent(")");
     });
 
-    it("hides a shown error when the host sends new stages", async () => {
+    it("hides a shown error when the host sends new trees", async () => {
       const { sendValue } = await setup({
         value: [leaf(mockSegment("Active users"))],
       });
@@ -526,7 +526,7 @@ describe("FilterBar", () => {
       expect(getPillTexts()).toEqual(["Statusis empty"]);
     });
 
-    it("puts a Summaries column into the next stage", async () => {
+    it("puts a Summaries column into the next tree", async () => {
       const { onChange } = await setup();
       await focusBar();
       await typeText("count");

@@ -12,11 +12,11 @@ import { P, match } from "ts-pattern";
 import {
   type PillToken,
   type Token,
-  type TokenStages,
+  type TokensByTree,
   applyImplicitAnds,
   isConnectorToken,
   isPillToken,
-  isSameStages,
+  isSameTokensByTree,
   join,
   normalizeTokens,
 } from "../model";
@@ -43,10 +43,12 @@ const tokenToNode = <F>(token: Token<F>): JSONContent =>
     .with(P.when(isConnectorToken), connectorContent)
     .exhaustive();
 
-export const tokensToContent = <F>(stages: TokenStages<F>): JSONContent => ({
+export const tokensToContent = <F>(
+  tokensByTree: TokensByTree<F>,
+): JSONContent => ({
   type: "doc",
   content: join(
-    stages.map((tokens) => tokens.map(tokenToNode)),
+    tokensByTree.map((tokens) => tokens.map(tokenToNode)),
     thenContent,
   ),
 });
@@ -61,51 +63,52 @@ const nodeToToken = <F>(node: PmNode): Token<F> | null =>
 export const documentToTokensWithPositions = <F>(
   doc: PmNode,
 ): DocumentToken<F>[][] => {
-  const stages: DocumentToken<F>[][] = [[]];
+  const tokensByTree: DocumentToken<F>[][] = [[]];
   doc.descendants((node, pos) => {
     const token = nodeToToken<F>(node);
     if (isThenNode(node)) {
-      stages.push([]);
+      tokensByTree.push([]);
     } else if (token) {
-      stages.at(-1)?.push({ token, pos });
+      tokensByTree.at(-1)?.push({ token, pos });
     }
   });
-  return stages;
+  return tokensByTree;
 };
 
-export const documentToTokens = <F>(doc: PmNode): TokenStages<F> =>
+export const documentToTokens = <F>(doc: PmNode): TokensByTree<F> =>
   documentToTokensWithPositions<F>(doc).map((items) =>
     items.map(({ token }) => token),
   );
 
-export const getStageAt = (doc: PmNode, pos: number) =>
+export const getTreeIndexAt = (doc: PmNode, pos: number) =>
   findChildren(doc, isThenNode).filter((then) => then.pos < pos).length;
 
-export const getNodeViewStage = ({
+export const getNodeViewTreeIndex = ({
   editor,
   getPos,
 }: Pick<NodeViewProps, "editor" | "getPos">) =>
-  getStageAt(editor.state.doc, getPos() ?? 0);
+  getTreeIndexAt(editor.state.doc, getPos() ?? 0);
 
-const findStageEnd = (doc: PmNode, stage: number) => {
+const findTreeEnd = (doc: PmNode, treeIndex: number) => {
   const thens = findChildren(doc, isThenNode);
-  const next = thens.at(stage);
+  const next = thens.at(treeIndex);
   return next
     ? { pos: next.pos, missingThens: 0 }
-    : { pos: doc.content.size, missingThens: stage - thens.length };
+    : { pos: doc.content.size, missingThens: treeIndex - thens.length };
 };
 
-export const insertAtStage = (
+export const insertAtTree = (
   transaction: Transaction,
   range: Range,
   node: PmNode,
-  targetStage: number,
+  targetTree: number,
 ) => {
   transaction.delete(range.from, range.to);
-  const isCaretStage = getStageAt(transaction.doc, range.from) === targetStage;
-  const target = isCaretStage
+  const isCaretTree =
+    getTreeIndexAt(transaction.doc, range.from) === targetTree;
+  const target = isCaretTree
     ? { pos: range.from, missingThens: 0 }
-    : findStageEnd(transaction.doc, targetStage);
+    : findTreeEnd(transaction.doc, targetTree);
   const { schema } = transaction.doc.type;
   const thens = Array.from({ length: target.missingThens }, () =>
     schema.nodeFromJSON(thenContent()),
@@ -118,12 +121,12 @@ export const placePill = <F>(
   editor: Editor,
   range: Range,
   token: PillToken<F>,
-  targetStage: number,
+  targetTree: number,
 ) => {
   const { state } = editor;
   const pill = state.schema.nodeFromJSON(pillContent(token));
   const transaction = state.tr;
-  const pos = insertAtStage(transaction, range, pill, targetStage);
+  const pos = insertAtTree(transaction, range, pill, targetTree);
   editor.view.dispatch(
     transaction.setSelection(
       TextSelection.create(transaction.doc, pos + pill.nodeSize),
@@ -137,7 +140,7 @@ export const readTokens = <F>(editor: Editor) =>
 
 export const replaceDocument = <F>(
   editor: Editor,
-  tokens: TokenStages<F>,
+  tokens: TokensByTree<F>,
   { emitUpdate = true }: { emitUpdate?: boolean } = {},
 ) => {
   editor.commands.setContent(tokensToContent(tokens), {
@@ -152,7 +155,8 @@ export const normalizeDocument = <F>(editor: Editor) => {
   const tokens = documentToTokens<F>(editor.state.doc);
   const normalized = normalizeTokens(tokens);
   const isNormalized =
-    isSameStages(normalized, tokens) && !hasLooseContent(editor.state.doc);
+    isSameTokensByTree(normalized, tokens) &&
+    !hasLooseContent(editor.state.doc);
   if (!isNormalized) {
     replaceDocument(editor, normalized);
   }
@@ -167,5 +171,5 @@ export const placePillAt = <F>(
   editor: Editor,
   pos: number,
   token: PillToken<F>,
-  targetStage: number,
-) => placePill(editor, getPillRangeAt(editor, pos), token, targetStage);
+  targetTree: number,
+) => placePill(editor, getPillRangeAt(editor, pos), token, targetTree);

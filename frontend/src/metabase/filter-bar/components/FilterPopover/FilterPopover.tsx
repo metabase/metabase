@@ -10,7 +10,7 @@ import {
   type DraftStep,
   type DraftSuggestion,
   findDraftStartingAt,
-  getStageAt,
+  getTreeIndexAt,
   readDraft,
 } from "../../editor";
 import { BOOL_OP_TEXT, PAREN_TEXT } from "../../model";
@@ -57,15 +57,15 @@ const getPopoverView = <F,>({
   const list = match(draft ? readDraft(draft) : null)
     .with(P.union(null, { step: "column" }), () =>
       getColumnSuggestions(
-        adapter.stage(getStageAt(doc, range.from)).columnGroups(),
+        adapter.tree(getTreeIndexAt(doc, range.from)).columnGroups(),
         query,
       ),
     )
     .with(
       { step: "operator", column: P.nonNullable },
-      ({ column: { column, targetStage } }) =>
+      ({ column: { column, targetTree } }) =>
         getOperatorSuggestions<F>(
-          adapter.stage(targetStage).operators(column),
+          adapter.tree(targetTree).operators(column),
           query,
         ),
     )

@@ -3,7 +3,7 @@ import { match } from "ts-pattern";
 
 import { pillToken } from "../../model";
 import type { FilterColumn, FilterOperator } from "../../types";
-import { getStageAt, placePill } from "../document";
+import { getTreeIndexAt, placePill } from "../document";
 import type { ExtensionContext } from "../extensions";
 import { getPillToken } from "../nodes/nodes";
 import { isPillNode } from "../nodes/types";
@@ -39,13 +39,10 @@ export const commitFilter = <F>(
   editor: Editor,
   range: Range,
   filter: F,
-  targetStage: number,
+  targetTree: number,
 ) => {
-  const token = pillToken(
-    filter,
-    getAdapter().stage(targetStage).toPill(filter),
-  );
-  placePill(editor, range, token, targetStage);
+  const token = pillToken(filter, getAdapter().tree(targetTree).toPill(filter));
+  placePill(editor, range, token, targetTree);
 };
 
 export const getValueStep = (draft: DraftState) => {
@@ -56,7 +53,7 @@ export const getValueStep = (draft: DraftState) => {
   const { operator } = operatorPart;
   return {
     column: column.column,
-    targetStage: column.targetStage,
+    targetTree: column.targetTree,
     operator,
     values:
       operator.valueKind === "multi" ? addListValues(values, text) : values,
@@ -73,7 +70,7 @@ export const commitDraft = <F>(
   if (!step) {
     return false;
   }
-  const { column, targetStage, operator, values } = step;
+  const { column, targetTree, operator, values } = step;
   const hasValues = match(operator.valueKind)
     .with("none", () => true)
     .with(
@@ -82,10 +79,10 @@ export const commitDraft = <F>(
     )
     .otherwise(() => values.length > 0);
   const filter = hasValues
-    ? getAdapter().stage(targetStage).toFilter({ column, operator, values })
+    ? getAdapter().tree(targetTree).toFilter({ column, operator, values })
     : null;
   if (filter) {
-    commitFilter(context, editor, getDraftRange(draft), filter, targetStage);
+    commitFilter(context, editor, getDraftRange(draft), filter, targetTree);
   }
   return true;
 };
@@ -95,10 +92,10 @@ export const pickColumn = <F>(
   editor: Editor,
   range: Range,
   column: FilterColumn,
-  targetStage: number,
+  targetTree: number,
 ) => {
-  const operators = getAdapter().stage(targetStage).operators(column);
-  const columnPart: ColumnPart = { type: "column", column, targetStage };
+  const operators = getAdapter().tree(targetTree).operators(column);
+  const columnPart: ColumnPart = { type: "column", column, targetTree };
   const draft = findDraftStartingAt(editor.state.doc, range.from);
   const parts = draft ? readDraft(draft) : null;
   if (!draft || !parts?.edited) {
@@ -126,13 +123,13 @@ export const pickExternalEditor = <F>(
   editor: Editor,
   range: Range,
   externalEditor: string,
-  targetStage: number,
+  targetTree: number,
 ) => {
   editor.commands.deleteRange(range);
   openExternalEditor({
     editor: externalEditor,
     pos: range.from,
-    targetStage,
+    targetTree,
   });
 };
 
@@ -179,7 +176,7 @@ export const editPill = <F>(
   if (!node || !token) {
     return false;
   }
-  const targetStage = getStageAt(editor.state.doc, pos);
+  const targetTree = getTreeIndexAt(editor.state.doc, pos);
   if (token.content.type !== "parts") {
     const externalEditor = token.content.editor;
     if (!externalEditor) {
@@ -189,7 +186,7 @@ export const editPill = <F>(
       editor: externalEditor,
       filter: token.filter,
       pos,
-      targetStage,
+      targetTree,
     });
     return true;
   }
@@ -199,7 +196,7 @@ export const editPill = <F>(
     { from: pos, to: pos + node.nodeSize },
     token,
     {
-      column: { type: "column", column, targetStage },
+      column: { type: "column", column, targetTree },
       operator: { type: "operator", operator },
       values,
     },

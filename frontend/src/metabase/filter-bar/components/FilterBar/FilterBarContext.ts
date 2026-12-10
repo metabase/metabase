@@ -3,7 +3,7 @@ import { createContext, useContext } from "react";
 import type { FilterParts } from "../../types";
 
 type FilterBarContextValue = {
-  formatValues: (stage: number, parts: FilterParts) => string;
+  formatValues: (treeIndex: number, parts: FilterParts) => string;
 };
 
 /*

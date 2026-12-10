@@ -15,7 +15,7 @@ export type ExternalEditorRequest<F> = {
   editor: string;
   filter?: F;
   pos: number;
-  targetStage: number;
+  targetTree: number;
 };
 
 export type DraftStep = "column" | "operator" | "value";
@@ -28,13 +28,13 @@ export const isDraftStep = (value: unknown): value is DraftStep =>
 export type ColumnPart = {
   type: "column";
   column: FilterColumn;
-  targetStage: number;
+  targetTree: number;
 };
 export type OperatorPart = { type: "operator"; operator: FilterOperator };
 export type ValuesPart = {
   type: "values";
   parts: FilterParts;
-  targetStage: number;
+  targetTree: number;
 };
 export type DraftPart = ColumnPart | OperatorPart | ValuesPart;
 
@@ -62,7 +62,7 @@ export type DraftPick<F> =
   | { type: "boolOp"; boolOp: BoolOpToken["type"] };
 
 export type ValuePickerInfo = {
-  targetStage: number;
+  targetTree: number;
   parts: FilterParts;
   query: string;
   inputIndex: number;

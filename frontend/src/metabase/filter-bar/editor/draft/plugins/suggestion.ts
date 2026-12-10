@@ -3,7 +3,7 @@ import Suggestion, { type SuggestionProps } from "@tiptap/suggestion";
 import { match } from "ts-pattern";
 
 import { insertBoolOp } from "../../commands";
-import { getStageAt } from "../../document";
+import { getTreeIndexAt } from "../../document";
 import type { ExtensionContext } from "../../extensions";
 import {
   commitFilter,
@@ -24,23 +24,23 @@ export type DraftSuggestion<F> = {
 export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
   const pick = (editor: Editor, range: Range, item: DraftPick<F>) => {
     const { doc } = editor.state;
-    const stage = getStageAt(doc, range.from);
+    const treeIndex = getTreeIndexAt(doc, range.from);
     match(item)
-      .with({ type: "column" }, ({ column, targetStage }) =>
-        pickColumn(context, editor, range, column, targetStage ?? stage),
+      .with({ type: "column" }, ({ column, targetTree }) =>
+        pickColumn(context, editor, range, column, targetTree ?? treeIndex),
       )
       .with({ type: "filter" }, ({ filter }) =>
-        commitFilter(context, editor, range, filter, stage),
+        commitFilter(context, editor, range, filter, treeIndex),
       )
       .with(
         { type: "externalEditor" },
-        ({ editor: externalEditor, targetStage }) =>
+        ({ editor: externalEditor, targetTree }) =>
           pickExternalEditor(
             context,
             editor,
             range,
             externalEditor,
-            targetStage ?? stage,
+            targetTree ?? treeIndex,
           ),
       )
       .with({ type: "operator" }, ({ operator }) =>

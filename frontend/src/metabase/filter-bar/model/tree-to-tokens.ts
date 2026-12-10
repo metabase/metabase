@@ -1,8 +1,8 @@
-import type { FilterBarAdapter, FilterBarStageAdapter } from "../types";
+import type { FilterBarAdapter, FilterBarTreeAdapter } from "../types";
 
 import {
   type Token,
-  type TokenStages,
+  type TokensByTree,
   applyImplicitAnds,
   boolOpToken,
   closeToken,
@@ -11,8 +11,8 @@ import {
 } from "./tokens";
 import {
   type BoolOp,
-  type FilterStages,
   type FilterTree,
+  type FilterTrees,
   PRECEDENCE,
   isEmptyTree,
   isLeafTree,
@@ -28,20 +28,20 @@ export const join = <T>(
 
 const treeToTokens = <F>(
   node: FilterTree<F>,
-  stageAdapter: FilterBarStageAdapter<F>,
+  treeAdapter: FilterBarTreeAdapter<F>,
   parentType?: BoolOp,
 ): Token<F>[] => {
   if (isLeafTree(node)) {
-    return [pillToken(node.filter, stageAdapter.toPill(node.filter))];
+    return [pillToken(node.filter, treeAdapter.toPill(node.filter))];
   }
 
   const children = node.children.filter((child) => !isEmptyTree(child));
   if (children.length === 1) {
-    return treeToTokens(children[0], stageAdapter, parentType);
+    return treeToTokens(children[0], treeAdapter, parentType);
   }
 
   const tokens = join(
-    children.map((child) => treeToTokens(child, stageAdapter, node.type)),
+    children.map((child) => treeToTokens(child, treeAdapter, node.type)),
     () => boolOpToken(node.type),
   );
   const needsParens =
@@ -51,11 +51,11 @@ const treeToTokens = <F>(
 };
 
 export const treesToTokens = <F>(
-  trees: FilterStages<F>,
+  trees: FilterTrees<F>,
   adapter: FilterBarAdapter<F>,
-): TokenStages<F> =>
+): TokensByTree<F> =>
   applyImplicitAnds(
-    trees.map((tree, stage) =>
-      isEmptyTree(tree) ? [] : treeToTokens(tree, adapter.stage(stage)),
+    trees.map((tree, treeIndex) =>
+      isEmptyTree(tree) ? [] : treeToTokens(tree, adapter.tree(treeIndex)),
     ),
   );

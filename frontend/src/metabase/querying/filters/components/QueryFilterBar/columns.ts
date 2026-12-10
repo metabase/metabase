@@ -7,7 +7,7 @@ import * as Lib from "metabase-lib";
 
 import { getFilterColumnGroups } from "../FilterPicker/FilterColumnPicker";
 
-import { toFilterClause } from "./query-to-stages";
+import { toFilterClause } from "./query-to-trees";
 
 export const CUSTOM_EXPRESSION_EDITOR_KEY = "custom-expression";
 export const FILTER_PICKER_EDITOR_KEY = "filter-picker";
@@ -50,7 +50,7 @@ export const getColumnGroups = (
           items: columnItems.map(({ column, displayName }) => ({
             type: "column",
             column: toFilterColumn(column, displayName),
-            targetStage: stageIndex,
+            targetTree: stageIndex,
           })),
         },
       ],

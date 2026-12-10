@@ -5,7 +5,7 @@ export type FilterTree<F> =
   | { type: "and"; children: readonly FilterTree<F>[] }
   | { type: "or"; children: readonly FilterTree<F>[] };
 
-export type FilterStages<F> = readonly FilterTree<F>[];
+export type FilterTrees<F> = readonly FilterTree<F>[];
 
 export type BoolOp = Exclude<FilterTree<unknown>["type"], "leaf">;
 
