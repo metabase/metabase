@@ -89,7 +89,7 @@
         (card/update-cards! [{:id            top-copy
                               :dataset_query (queries.tu/native-query (format "SELECT count(*) FROM {{#%d-model}} AS m"
                                                                               (copy-ids model)))}]
-                            nil)
+                            {:writer :sandbox})
         (is (=? {:changed #{top-copy}} (differences top-copy)))))))
 
 (deftest changed-source-question-test
