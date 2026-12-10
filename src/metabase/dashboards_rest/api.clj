@@ -433,14 +433,18 @@
   "Get Dashboard with ID."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]
-   {dashboard-load-id :dashboard_load_id} :- [:map {:closed true}
-                                              [:dashboard_load_id {:optional true} [:maybe ms/NonBlankString]]]
+   {dashboard-load-id :dashboard_load_id
+    record-view       :record_view
+    :or               {record-view true}} :- [:map {:closed true}
+                                              [:dashboard_load_id {:optional true} [:maybe ms/NonBlankString]]
+                                              [:record_view       {:optional true} ms/BooleanValue]]
    _body]
   (with-dashboard-load-id dashboard-load-id
     (let [resolved-id (eid-translation/->id-or-404 :model/Dashboard id)
           dashboard (get-dashboard resolved-id)]
       (u/prog1 (first (revisions/with-last-edit-info [dashboard] :dashboard))
-        (events/publish-event! :event/dashboard-read {:object-id (:id dashboard) :user-id api/*current-user-id*})))))
+        (when record-view
+          (events/publish-event! :event/dashboard-read {:object-id (:id dashboard) :user-id api/*current-user-id*}))))))
 
 (api.macros/defendpoint :post "/:id/pdf" :- :any
   "Render Dashboard with ID to a PDF (server-side, the same way dashboard subscriptions render charts) and stream it

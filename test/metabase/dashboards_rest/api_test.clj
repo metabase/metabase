@@ -694,6 +694,26 @@
                    (-> (dashboard-response (mt/user-http-request :rasta :get 200 (format "dashboard/%d" dashboard-id)))
                        :collection_authority_level)))))))))
 
+(deftest fetch-dashboard-record-view-test
+  (testing "GET /api/dashboard/:id"
+    ;; view_count is incremented asynchronously via grouper, so force synchronous batching.
+    (mt/with-temporary-setting-values [synchronous-batch-updates true]
+      (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Test Dashboard"}]
+        (letfn [(view-count []
+                  (t2/select-one-fn :view_count :model/Dashboard :id dashboard-id))]
+          (is (= 0 (view-count))
+              "view_count should be 0 before the dashboard is fetched")
+          (testing "records a view by default"
+            (mt/user-http-request :crowberto :get 200 (format "dashboard/%d" dashboard-id))
+            (is (= 1 (view-count))))
+          (testing "record_view=false does not record a view (#89545)"
+            (mt/user-http-request :crowberto :get 200 (format "dashboard/%d?record_view=false" dashboard-id))
+            (is (= 1 (view-count))
+                "a metadata-only read should not inflate view_count"))
+          (testing "record_view=true records a view"
+            (mt/user-http-request :crowberto :get 200 (format "dashboard/%d?record_view=true" dashboard-id))
+            (is (= 2 (view-count)))))))))
+
 (deftest fetch-dashboard-permissions-test
   (testing "GET /api/dashboard/:id"
     (testing "Fetch Dashboard with a series, should fail if the User doesn't have access to the Collection"
