@@ -768,7 +768,7 @@
 
 (defn drop-if-exists-and-create-roles!
   [driver details roles]
-  (let [spec (sql-jdbc.conn/connection-details->spec driver details)]
+  (jdbc/with-db-connection [spec (sql-jdbc.conn/connection-details->spec driver details)]
     (doseq [[role-name _table-perms] roles]
       (let [role-name (sql.tx/qualify-and-quote driver role-name)]
         (doseq [statement [(format "DROP USER IF EXISTS %s;" role-name)
@@ -790,7 +790,7 @@
 
 (defn grant-table-perms-to-roles!
   [driver details roles]
-  (let [spec (sql-jdbc.conn/connection-details->spec driver details)]
+  (jdbc/with-db-connection [spec (sql-jdbc.conn/connection-details->spec driver details)]
     (doseq [[role-name table-perms] roles]
       (let [role-name (sql.tx/qualify-and-quote driver role-name)]
         (doseq [schema (table-perms-schemas table-perms)]
@@ -809,10 +809,10 @@
 
 (defmethod tx/drop-roles! :redshift
   [driver details roles _user-name]
-  (let [spec           (sql-jdbc.conn/connection-details->spec driver details)
-        session-schema (unique-session-schema)]
+  (jdbc/with-db-connection [spec (sql-jdbc.conn/connection-details->spec driver details)]
     (doseq [[role-name table-perms] roles]
       (let [role-name      (sql.tx/qualify-and-quote driver role-name)
+            session-schema (unique-session-schema)
             shared-schemas (remove #{session-schema} (table-perms-schemas table-perms))
             shared-tables  (remove #(= session-schema (table-schema %)) (keys table-perms))
             statements     (concat
