@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import _ from "underscore";
 
 import { useSearchQuery } from "metabase/api";
@@ -53,9 +53,11 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
     const availableModels: string[] = modelCounts
       ? Object.keys(modelCounts)
       : (response?.available_models ?? []);
-    const typeFilters = enabledSearchTypes.filter((type) =>
-      availableModels.includes(type),
+    // A selected type stays listed without results, so it can be cleared.
+    const typeFilters = enabledSearchTypes.filter(
+      (type) => availableModels.includes(type) || value?.includes(type),
     );
+    const countIdPrefix = useId();
 
     return (
       <SearchFilterPopoverWrapper
@@ -73,6 +75,7 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
           <Stack gap="lg" p="lg" justify="center" align="flex-start">
             {typeFilters.map((model) => {
               const count = modelCounts?.[model];
+              const countId = `${countIdPrefix}-${model}-count`;
               return (
                 <Checkbox
                   wrapperProps={{
@@ -81,11 +84,16 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
                   key={model}
                   value={model}
                   aria-label={getTranslatedEntityName(model) ?? undefined}
+                  aria-describedby={count != null ? countId : undefined}
                   label={
                     <Group gap="sm" wrap="nowrap">
                       {getTranslatedEntityName(model)}
                       {count != null && (
-                        <Text c="text-secondary" data-testid="type-count">
+                        <Text
+                          id={countId}
+                          c="text-secondary"
+                          data-testid="type-count"
+                        >
                           {count}
                         </Text>
                       )}

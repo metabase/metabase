@@ -679,9 +679,11 @@
       (search-results (assoc search-ctx :calculate-available-models? true :model-counts? false)
                       search.engine/model-set
                       [])
-      (let [search-ctx (assoc search-ctx
-                              :models (set (search.filter/search-context->applicable-models
-                                            (assoc search-ctx :models search.config/all-models))))
+      ;; Paging does not apply, and a zero limit would skip scoring, which changes which results the cap keeps.
+      (let [search-ctx (-> search-ctx
+                           (dissoc :limit-int :offset-int)
+                           (assoc :models (set (search.filter/search-context->applicable-models
+                                                (assoc search-ctx :models search.config/all-models)))))
             ranked     (ranked-results search-ctx)]
         (search-results (assoc search-ctx :limit-int 0 :calculate-available-models? true :model-counts? true)
                         (fn [_] (into #{} (map :model) ranked))

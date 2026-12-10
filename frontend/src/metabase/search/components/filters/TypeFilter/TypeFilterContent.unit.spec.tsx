@@ -202,6 +202,27 @@ describe("TypeFilterContent", () => {
     ]);
   });
 
+  it("should keep a selected type listed when the search has no results of it, so it can be cleared", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+    ]);
+
+    renderWithProviders(
+      <TestTypeFilterComponent
+        onChangeFilters={jest.fn()}
+        initialValue={["card"]}
+      />,
+      { withRouter: true, initialRoute: "/search?q=revenue&type=card" },
+    );
+    await waitForLoaderToBeRemoved();
+
+    expect(getCheckboxes().map((option) => option.value)).toEqual([
+      "dashboard",
+      "card",
+    ]);
+    expect(screen.getByLabelText("Question")).toBeChecked();
+  });
+
   it("should only display available types", async () => {
     await setup({ availableModels: TEST_TYPE_SUBSET });
 
