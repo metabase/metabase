@@ -632,7 +632,12 @@
 
 (defonce ^:private ^ReentrantLock init-lock (ReentrantLock.))
 
-(defn- init! [setting-definition-or-name]
+(defn- init!
+  "The value of a Setting that has an `:init` and no value in this instance's cache: the stored one, if another
+  instance that shares the application database stored one since the cache was loaded, or else a new one, which this
+  stores. A stored value is never replaced, so that every instance has the same one. Nil when the Setting has no
+  `:init`, or when that returns nil."
+  [setting-definition-or-name]
   (let [{:keys [init] :as setting} (resolve-setting setting-definition-or-name)]
     (when init
       (when (not (app-db/db-is-set-up?))
@@ -646,7 +651,10 @@
             (read-setting setting)
             (when init
               (when-let [init-value (init)]
-                (metabase.settings.models.setting/set! setting init-value :bypass-read-only? true))))
+                (let [store! (partial set-value-of-type! (:type setting) (assoc setting ::keep-stored-value? true))]
+                  (metabase.settings.models.setting/set! (assoc setting :setter store!) init-value
+                                                         :bypass-read-only? true))
+                (read-setting setting))))
           (finally
             (.unlock init-lock)))))))
 
@@ -889,6 +897,12 @@
            (throw e))
          (update-setting! setting-name new-value))))
 
+(defn- store-unless-stored!
+  "Store `new-value` for the Setting named `setting-name`, unless the application database has a non-empty value for it."
+  [setting-name new-value]
+  (when (empty? (:value (settings.db/select-or-insert-setting! setting-name new-value)))
+    (update-setting! setting-name new-value)))
+
 (defn obfuscated-value?
   "Whether `v` looks like a value already obfuscated by [[obfuscate-value]], i.e. the client echoed back a masked
   value rather than entering a new one.
@@ -921,6 +935,7 @@
   (let [new-value                         (when (seq new-value)
                                             new-value)
         {:keys [sensitive? deprecated]
+         ::keys [keep-stored-value?]
          :as setting}                     (resolve-setting setting-definition-or-name)
         obfuscated?                       (and sensitive? (obfuscated-value? new-value))
         setting-name                      (setting-name setting)]
@@ -954,6 +969,10 @@
                     (delete-setting! deprecated-key)
                     (setting.cache/update-cache! deprecated-key nil))))
 
+              ;; a value that `init!` made does not replace one that another instance stored
+              keep-stored-value?
+              (store-unless-stored! setting-name new-value)
+
               ;; if there's a value in the cache then the row already exists in the DB; update that
               (contains? (setting.cache/cache) setting-name)
               (update-setting! setting-name new-value)
@@ -962,7 +981,9 @@
               :else
               (set-new-setting! setting-name new-value))
             ;; update cached value
-            (setting.cache/update-cache! setting-name new-value)
+            (setting.cache/update-cache! setting-name (if keep-stored-value?
+                                                        (settings.db/setting-value setting-name)
+                                                        new-value))
             ;; Record the fact that a Setting has been updated so eventually other instances (if applicable) find out
             ;; about it (For Settings that don't use the Cache, don't update the `last-updated` value, because it will
             ;; cause other instances to do needless reloading of the cache from the DB)

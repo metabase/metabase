@@ -99,6 +99,14 @@
   :init       (comp str random-uuid)
   :encryption :when-encryption-key-set)
 
+(def ^:private ^:dynamic *init-value* (comp str random-uuid))
+
+(defsetting test-setting-dynamic-init
+  "Test setting whose `:init` a test can replace - this only shows up in dev"
+  :type       :string
+  :init       (fn [] (*init-value*))
+  :encryption :when-encryption-key-set)
+
 (def ^:private ^:dynamic *enabled?* false)
 
 (defsetting test-enabled-setting-no-default
@@ -236,6 +244,45 @@
     (clear-setting-if-leak!)
     (setting/validate-settings-formatting!)
     (is (= nil (#'setting/read-setting :test-setting-custom-init)))))
+
+(deftest init-keeps-the-value-that-another-node-stored-test
+  (let [stored      #(db-fetch-setting :test-setting-custom-init)
+        ;; `f` on another node: it has the same app DB, and a settings cache of its own
+        call-on-new (fn [f]
+                      (mdb/with-application-db (assoc (mdb/app-db) :id (- (inc (rand-int Integer/MAX_VALUE))))
+                        (f)))]
+    (mt/with-temporary-raw-setting-values [test-setting-custom-init nil]
+      ;; a node checks its cache at most once a minute, so this node does not check it again in this test
+      (setting.cache/restore-cache-if-needed! :force-check? true)
+      (let [value (call-on-new test-setting-custom-init)]
+        (testing "precondition: another node stored a value, which this node's cache does not have"
+          (is (some? value))
+          (is (= value (stored)))
+          (is (not (contains? (setting.cache/cache) "test-setting-custom-init"))))
+        (testing "control: a node whose cache is loaded after that reads the stored value"
+          (is (= value (call-on-new test-setting-custom-init)))
+          (is (= value (stored))))
+        (testing "the first read on this node returns the stored value, and does not replace it"
+          (is (= value (test-setting-custom-init)))
+          (is (= value (stored))))))))
+
+(deftest init-keeps-a-value-stored-while-it-makes-its-own-test
+  (mt/with-temporary-raw-setting-values [test-setting-dynamic-init nil]
+    (testing "another node stores its value while this one makes its own"
+      (binding [*init-value* (fn []
+                               (t2/insert! :model/Setting :key "test-setting-dynamic-init" :value "theirs")
+                               "ours")]
+        (is (= "theirs" (test-setting-dynamic-init))))
+      (is (= "theirs" (db-fetch-setting :test-setting-dynamic-init)))
+      (is (= "theirs" (test-setting-dynamic-init))))))
+
+(deftest init-replaces-an-empty-stored-value-test
+  (mt/with-temporary-raw-setting-values [test-setting-dynamic-init nil]
+    (t2/insert! :model/Setting :key "test-setting-dynamic-init" :value "")
+    (setting.cache/restore-cache!)
+    (binding [*init-value* (constantly "ours")]
+      (is (= "ours" (test-setting-dynamic-init))))
+    (is (= "ours" (db-fetch-setting :test-setting-dynamic-init)))))
 
 (deftest init-requires-db-test
   (testing "We will fail instead of implicitly initializing a setting if the db is not ready"
