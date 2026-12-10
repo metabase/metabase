@@ -393,13 +393,13 @@ export const submitInput = createAsyncThunk<
 
       const command = parseSlashCommand(prompt);
       if (command) {
-        const { payload: isCommandHandled } = await dispatch(
+        const isCommandHandled = await dispatch(
           executeSlashCommand({
             command,
             conversationId,
           }),
-        );
-        if (isCommandHandled !== false) {
+        ).unwrap();
+        if (isCommandHandled) {
           return { prompt, success: true };
         }
       }

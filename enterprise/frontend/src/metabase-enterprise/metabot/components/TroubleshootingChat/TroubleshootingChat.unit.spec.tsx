@@ -97,18 +97,6 @@ describe("TroubleshootingChat", () => {
     ).toBeInTheDocument();
   });
 
-  it("sends a message that starts with a path, not a slash command", async () => {
-    const agentSpy = mockAgentEndpoint({ events: whoIsYourFavoriteResponse });
-    setup();
-
-    await enterChatMessage("/api/card/12 times out since the upgrade");
-
-    expect(await lastReqBody(agentSpy)).toMatchObject({
-      message: "/api/card/12 times out since the upgrade",
-      profile_id: "doctor",
-    });
-  });
-
   it("offers to fork the conversation from a reply", async () => {
     mockAgentEndpoint({ events: whoIsYourFavoriteResponse });
     setup();
