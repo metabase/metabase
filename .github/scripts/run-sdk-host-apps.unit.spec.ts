@@ -1513,7 +1513,7 @@ process.exit(${exitCode});
               testScript: variant1Fail,
             }),
             makeCombo(workspace, port, {
-              suite: "next-15-app-router-host-app-e2e",
+              suite: "next-16-app-router-host-app-e2e",
               environment: "production",
               appScript: serverScript,
               testScript: variant2Pass,
@@ -1590,7 +1590,7 @@ process.exit(${exitCode});
               testScript: variant1OtherSpec,
             }),
             makeCombo(workspace, port, {
-              suite: "next-15-app-router-host-app-e2e",
+              suite: "next-16-app-router-host-app-e2e",
               environment: "production",
               appScript: serverScript,
               testScript: variant2CompatSpec,
@@ -1668,7 +1668,7 @@ process.exit(${exitCode});
               testScript: variant1HookFail,
             }),
             makeCombo(workspace, port, {
-              suite: "next-15-app-router-host-app-e2e",
+              suite: "next-16-app-router-host-app-e2e",
               environment: "production",
               appScript: serverScript,
               testScript: variant2PassAll,
@@ -1924,7 +1924,7 @@ process.exit(1);
               testScript: crashedMidSpecScript,
             }),
             makeCombo(workspace, port, {
-              suite: "next-15-app-router-host-app-e2e",
+              suite: "next-16-app-router-host-app-e2e",
               environment: "production",
               appScript: serverScript,
               testScript: variant2Pass,
@@ -2242,10 +2242,10 @@ describe("buildCombinationsFromEnv", () => {
     expect(standard.map((c) => [c.suite, c.environment])).toEqual([
       ["vite-6-host-app-e2e", "production"],
       ["vite-6-host-app-e2e", "development"],
-      ["next-15-app-router-host-app-e2e", "production"],
-      ["next-15-app-router-host-app-e2e", "development"],
-      ["next-15-pages-router-host-app-e2e", "production"],
-      ["next-15-pages-router-host-app-e2e", "development"],
+      ["next-16-app-router-host-app-e2e", "production"],
+      ["next-16-app-router-host-app-e2e", "development"],
+      ["next-16-pages-router-host-app-e2e", "production"],
+      ["next-16-pages-router-host-app-e2e", "development"],
       ["angular-20-host-app-e2e", "production"],
       ["angular-20-host-app-e2e", "development"],
     ]);

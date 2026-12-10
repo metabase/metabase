@@ -226,6 +226,7 @@
            appearance
            core.version
            driver
+           global-system
            lib.be
            lib.schema
            models
@@ -631,6 +632,7 @@
                     :model/DashboardCard
                     :model/DashboardTab
                     :model/Database
+                    :model/NotificationHandler
                     :model/Permissions
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
@@ -646,7 +648,9 @@
            channel
            metabot.slackbot
            models
+           notification
            permissions
+           pulse
            settings
            system
            util
@@ -976,7 +980,6 @@
 
   data-studio
   {:team "Data Apps"
-   :codeowners true
    :api  #{metabase.data-studio.api}
    :uses #{api
            app-db
@@ -1617,6 +1620,7 @@
            queries
            query-processor
            request
+           search
            segments.schema
            server
            session
@@ -2663,6 +2667,11 @@
    :api #{metabase.pivot.core metabase.pivot.postprocess}
    :uses #{lib util}}
 
+  queue-listener
+  {:team "UX West"
+   :api  #{metabase.queue-listener.core}
+   :uses #{global-system util}}
+
   remote-sync
   {:team       "Data Apps"
    :codeowners true
@@ -2811,6 +2820,7 @@
            premium-features
            queries
            query-processor
+           queue-listener
            request
            revisions
            settings
@@ -3709,7 +3719,6 @@
 
   util.graph
   {:team "Data Apps"
-   :codeowners true
    :ns-prefix "metabase.graph"
    :api #{metabase.graph.core}
    :uses #{util}}
@@ -3971,6 +3980,7 @@
            lib.schema
            models
            query-processor
+           queue-listener
            sync
            util}
    :model-imports #{:model/Database
@@ -4329,7 +4339,6 @@
 
   enterprise/data-studio
   {:team "Data Apps"
-   :codeowners true
    :api  #{metabase-enterprise.data-studio.api}
    :uses #{api
            app-db
@@ -4694,11 +4703,18 @@
   enterprise/metabot.doctor
   {:team "Metabot"
    :api  #{metabase-enterprise.metabot.doctor.init}
-   :uses #{api-scope
+   :uses #{api
+           api-scope
+           app-db
+           driver
            metabot
            premium-features
+           queries
+           task.history
            util
-           util.config}}
+           util.config
+           warehouses
+           warehouses.schema}}
 
   enterprise/mfa
   {:team "Security"

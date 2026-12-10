@@ -5,6 +5,7 @@
    [java-time.api :as t]
    [metabase-enterprise.metabot.call-records]
    [metabase.metabot.call-records :as call-records]
+   [metabase.metabot.db :as metabot.db]
    [metabase.metabot.persistence :as metabot.persistence]
    [metabase.metabot.self :as self]
    [metabase.metabot.self.openrouter :as openrouter]
@@ -295,6 +296,81 @@
          (testing "a tool that ends after the turn writes its own end over aborted"
            (call-records/record-tool-call-end! tool-call-id {:result "12:00"})
            (is (=? [{:status "ok" :output "12:00"}] (tool-calls tracking-opts)))))))))
+
+(defn- run-turn-with-every-record!
+  "Run the turn of `tracking-opts` to its end, so that it has a record of every kind: an attempt that ended and the tool
+  call it made, an attempt that failed with no time from the provider's stream, and an attempt and a tool call that
+  the end of the turn aborted."
+  [{:keys [message-id] :as tracking-opts}]
+  (call-llm! #(test-util/mock-llm-response [get-time-call usage-part])
+             (select-keys test-util/TOOLS ["get-time"])
+             tracking-opts)
+  ;; an attempt that ends with no time from the provider's stream
+  (call-records/record-llm-call-end!
+   (call-records/record-llm-call-start! (assoc tracking-opts :model model) 2) {:status "error"})
+  ;; an attempt and a tool call that the end of the turn closes
+  (let [open-llm-call-id (call-records/record-llm-call-start! (assoc tracking-opts :model model) 3)]
+    (call-records/record-tool-call-submit! {:llm-call-id  open-llm-call-id
+                                            :message-id   message-id
+                                            :tool-call-id "call-2"
+                                            :tool-name    "get-time"
+                                            :input        (delay {:tz "UTC"})}))
+  (metabot.persistence/finalize-assistant-turn! message-id [] :finished? false))
+
+(defn- record-times
+  "The times of each LLM call and tool call record of a turn: one sequence per record, in the order of the record's
+  events, with no entry for a time that the record does not have."
+  [tracking-opts]
+  (concat (map #(remove nil? ((juxt :started_at :finished_at) %)) (llm-calls tracking-opts))
+          (map #(remove nil? ((juxt :created_at :started_at :finished_at) %)) (tool-calls tracking-opts))))
+
+(deftest times-of-the-app-database-clock-test
+  (testing "every time of a turn's rows is the app database's time, so the rows are in order when the clock of this
+            server differs from it"
+    (do-with-turn!
+     (fn [{:keys [message-id] :as tracking-opts}]
+       ;; an app database whose clock is two days behind this server's: more than the difference between any two
+       ;; zones, so no zone setting can hide it
+       (let [app-db-now (mt/original-fn #'metabot.db/app-db-now)
+             created-at (t/minus (t2/select-one-fn :created_at :model/MetabotMessage :id message-id) (t/days 2))]
+         (t2/update! :model/MetabotMessage :id message-id {:created_at created-at})
+         (mt/with-dynamic-fn-redefs [metabot.db/app-db-now #(t/minus (app-db-now) (t/days 2))]
+           (run-turn-with-every-record! tracking-opts))
+         (let [{:keys [created_at finished_at]} (t2/select-one :model/MetabotMessage :id message-id)
+               times (apply concat (record-times tracking-opts))]
+           (is (= [["ok" "error" "aborted"] ["ok" "aborted"]]
+                  [(map :status (llm-calls tracking-opts)) (map :status (tool-calls tracking-opts))]))
+           ;; the tool call that never ran has no start
+           (is (= 11 (count times)))
+           (is (some? finished_at))
+           (doseq [time times]
+             (is (not (t/before? time created_at))
+                 "no time of a record is before the start of the turn")
+             (is (not (t/after? time finished_at))
+                 "no time of a record is after the end of the turn"))))))))
+
+(deftest times-in-one-millisecond-keep-their-order-test
+  (testing "times that the app database gave within one millisecond are stored in the order of their reads"
+    (do-with-turn!
+     (fn [{:keys [message-id] :as tracking-opts}]
+       ;; an app database that gives each read a time 1 microsecond after the last one, from the start of the turn
+       (let [start (t/truncate-to (metabot.db/app-db-now) :millis)
+             reads (atom 0)]
+         (t2/update! :model/MetabotMessage :id message-id {:created_at start})
+         (mt/with-dynamic-fn-redefs [metabot.db/app-db-now #(t/plus start (t/micros (swap! reads inc)))]
+           (run-turn-with-every-record! tracking-opts))
+         (let [{:keys [created_at finished_at]} (t2/select-one :model/MetabotMessage :id message-id)
+               records (record-times tracking-opts)]
+           (is (= 11 (count (apply concat records))))
+           (is (t/before? created_at finished_at (t/plus created_at (t/millis 1)))
+               "premise: the turn ends in the millisecond it starts in")
+           (doseq [times records]
+             (is (= times (sort times))
+                 "no record has a time before an earlier event of its own")
+             (is (t/after? (first times) created_at)
+                 "no time of a record is before the start of the turn")
+             (is (not (t/after? (last times) finished_at))
+                 "no time of a record is after the end of the turn"))))))))
 
 (deftest source-with-no-message-test
   (testing "a structured call outside a conversation gets a row with no message and no conversation"

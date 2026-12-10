@@ -180,36 +180,72 @@
       (let [user-info          {:user-id (:id user) :is-superuser? false :is-data-analyst? false}
             permission-mapping {:perms/view-data      :unrestricted
                                 :perms/create-queries :query-builder}
-            visible            (fn [query]
-                                 (t2/select-pks-set :model/Table
-                                                    (update query :where (fn [w] [:and [:in :db_id [(:id db) (:id other-db)]] w]))))]
+            both-forms         (fn [query-fn]
+                                 (let [exists (query-fn false)]
+                                   (is (= exists (query-fn true)) "the grant-set form keeps the same tables")
+                                   exists))
+            visible            (fn [user-info active-only?]
+                                 (both-forms
+                                  (fn [use-grant-sets?]
+                                    (t2/select-pks-set :model/Table
+                                                       {:where [:and
+                                                                [:in :db_id [(:id db) (:id other-db)]]
+                                                                (perms/visible-tables-filter-clause
+                                                                 :id user-info permission-mapping
+                                                                 {:active-only?                      active-only?
+                                                                  :include-published-via-collection? false
+                                                                  :use-grant-sets?                   use-grant-sets?})]}))))]
         (testing "inactive table's own grant counts unless only active Tables are asked for"
           (is (= #{(:id granted-table) (:id inactive-table) (:id other-db-table)}
-                 (visible {:where (perms/visible-tables-filter-clause :id user-info permission-mapping
-                                                                      {:active-only? false, :include-published-via-collection? false})})))
+                 (visible user-info false)))
           (is (= #{(:id granted-table)}
-                 (visible {:where (perms/visible-tables-filter-clause
-                                   :id user-info permission-mapping
-                                   {:active-only? true, :include-published-via-collection? false})}))))
+                 (visible user-info true))))
         (testing "from inside a derived table"
           (is (= #{(:id granted-table)}
-                 (t2/select-pks-set :model/Table
-                                    {:select [:x.id]
-                                     :from   [[^:allow-subquery
-                                               {:select [:id]
-                                                :from   [(t2/table-name :model/Table)]
-                                                :where  [:and
-                                                         [:= :db_id (:id db)]
-                                                         (perms/visible-tables-filter-clause
-                                                          :id user-info permission-mapping
-                                                          {:active-only?                      true
-                                                           :include-published-via-collection? false})]}
-                                               :x]]}))))
+                 (both-forms
+                  (fn [use-grant-sets?]
+                    (t2/select-pks-set :model/Table
+                                       {:select [:x.id]
+                                        :from   [[^:allow-subquery
+                                                  {:select [:id]
+                                                   :from   [(t2/table-name :model/Table)]
+                                                   :where  [:and
+                                                            [:= :db_id (:id db)]
+                                                            (perms/visible-tables-filter-clause
+                                                             :id user-info permission-mapping
+                                                             {:active-only?                      true
+                                                              :include-published-via-collection? false
+                                                              :use-grant-sets?                   use-grant-sets?})]}
+                                                  :x]]}))))))
         (testing "a superuser gets a clause that keeps every table"
           (is (= #{(:id granted-table) (:id inactive-table) (:id ungranted-table) (:id other-db-table)}
-                 (visible {:where (perms/visible-tables-filter-clause
-                                   :id (assoc user-info :is-superuser? true) permission-mapping
-                                   {:active-only? false, :include-published-via-collection? false})}))))))))
+                 (visible (assoc user-info :is-superuser? true) false))))))))
+
+(deftest visible-tables-filter-clause-grant-sets-under-not-test
+  (testing "Database-level rows, whose table_id is NULL, don't hide tables when the grant-set form is negated"
+    (mt/with-temp [:model/Database db {}
+                   :model/Database blocked-db {}
+                   :model/Table table {:db_id (:id db) :active true}
+                   :model/Table _ {:db_id (:id blocked-db) :active true}
+                   :model/PermissionsGroup group {}
+                   :model/User user {}
+                   :model/PermissionsGroupMembership _ {:user_id (:id user) :group_id (:id group)}]
+      (t2/delete! :model/DataPermissions :db_id [:in [(:id db) (:id blocked-db)]])
+      (perms/set-database-permission! (:id group) (:id db) :perms/view-data :legacy-no-self-service)
+      (perms/set-database-permission! (:id group) (:id blocked-db) :perms/view-data :blocked)
+      (let [visible (fn [use-grant-sets?]
+                      (t2/select-pks-set :model/Table
+                                         {:where [:and
+                                                  [:in :db_id [(:id db) (:id blocked-db)]]
+                                                  (perms/visible-tables-filter-clause
+                                                   :id
+                                                   {:user-id (:id user) :is-superuser? false :is-data-analyst? false}
+                                                   {:perms/view-data :legacy-no-self-service}
+                                                   {:active-only?                      false
+                                                    :include-published-via-collection? false
+                                                    :use-grant-sets?                   use-grant-sets?})]}))]
+        (is (= {:exists #{(:id table)} :grant-sets #{(:id table)}}
+               {:exists (visible false) :grant-sets (visible true)}))))))
 
 (deftest visible-databases-filter-clause-test
   (testing "a Database is visible through its own row or through the row of a table of it, active or not"
