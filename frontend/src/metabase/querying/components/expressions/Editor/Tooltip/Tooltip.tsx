@@ -35,7 +35,6 @@ export function Tooltip({
   database: Pick<Database, "engine" | "features"> | undefined;
   reportTimezone?: string;
   expressionMode: Lib.ExpressionMode;
-  /** Shows the help of the function around the cursor when no completion applies. */
   hasHelpText?: boolean;
 
   // from tooltip extension

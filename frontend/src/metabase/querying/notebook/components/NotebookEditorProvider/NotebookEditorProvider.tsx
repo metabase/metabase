@@ -25,7 +25,6 @@ const NotebookEditorContext = createContext<NotebookEditorContextValue | null>(
 );
 
 type NotebookEditorProviderProps = {
-  /** The notebook element. Dialog controls outside it wait for a discard. */
   rootRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 };

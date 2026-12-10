@@ -23,7 +23,6 @@ export type ExpressionDraftAction = "cancel" | "run" | "done";
 type InitialDraft = { source: string; hasCustomName: boolean };
 
 type DraftRun = {
-  /** The query that the formula was compiled against. */
   baseQuery: Lib.Query;
   source: string;
   formula: string;
@@ -67,8 +66,6 @@ export function useExpressionDraft({
   const [isApplying, setIsApplying] = useState(false);
   // a Run result applies only while its submission is the latest one
   const submissionRef = useRef(0);
-  const isApplyingRef = useRef(false);
-  const isAppliedRef = useRef(false);
   // a Run that formats while the query changes ends without a result
   const queryRef = useRef(query);
   useEffect(() => {
@@ -102,9 +99,7 @@ export function useExpressionDraft({
   useEffect(() => {
     return () => {
       submissionRef.current += 1;
-      if (!isAppliedRef.current) {
-        draftPreview?.discard();
-      }
+      draftPreview?.discard();
     };
   }, [draftPreview]);
 
@@ -185,13 +180,12 @@ export function useExpressionDraft({
   );
 
   const apply = useCallback(async () => {
-    if (isApplyingRef.current || lastRun == null || initialDraft == null) {
+    if (isApplying || lastRun == null || initialDraft == null) {
       return;
     }
     const isUnchanged =
       target.type === "edit" && lastRun.source === initialDraft.source;
     if (isUnchanged) {
-      isAppliedRef.current = true;
       draftPreview?.commit();
       onClose();
       return;
@@ -215,20 +209,18 @@ export function useExpressionDraft({
       return;
     }
 
-    isApplyingRef.current = true;
     setIsApplying(true);
     try {
       await updateQuery(draft.query);
-      isAppliedRef.current = true;
       draftPreview?.commit();
       onClose();
     } catch {
       // the draft stays open, so the user can try again
     } finally {
-      isApplyingRef.current = false;
       setIsApplying(false);
     }
   }, [
+    isApplying,
     lastRun,
     initialDraft,
     target,

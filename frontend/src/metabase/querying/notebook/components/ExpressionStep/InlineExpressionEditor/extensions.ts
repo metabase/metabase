@@ -30,20 +30,24 @@ class EqualsSignWidget extends WidgetType {
   }
 }
 
-const equalsSign = EditorView.decorations.of(
-  Decoration.set(
-    Decoration.widget({ widget: new EqualsSignWidget(), side: -1 }).range(0),
+const equalsSign = /* #__PURE__ */ EditorView.decorations.of(
+  /* #__PURE__ */ Decoration.set(
+    /* #__PURE__ */ Decoration.widget({
+      widget: /* #__PURE__ */ new EqualsSignWidget(),
+      side: -1,
+    }).range(0),
   ),
 );
 
 export type ErrorRange = { from: number; to: number };
 
-export const setErrorRange = StateEffect.define<ErrorRange | null>();
+export const setErrorRange =
+  /* #__PURE__ */ StateEffect.define<ErrorRange | null>();
 
-const errorMark = Decoration.mark({ class: S.errorMark });
+const errorMark = /* #__PURE__ */ Decoration.mark({ class: S.errorMark });
 
 /** Underlines the range of the error that the last Run found, until the next edit. */
-const errorRangeField = StateField.define<DecorationSet>({
+const errorRangeField = /* #__PURE__ */ StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, transaction) {
     if (transaction.docChanged) {

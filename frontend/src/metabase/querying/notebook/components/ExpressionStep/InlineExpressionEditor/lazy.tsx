@@ -1,5 +1,8 @@
 import { Suspense, lazy } from "react";
 
+import { Box } from "metabase/ui";
+
+import { EditorFrame } from "./EditorFrame";
 import type { InlineExpressionEditorProps } from "./InlineExpressionEditor";
 import S from "./InlineExpressionEditor.module.css";
 
@@ -12,18 +15,16 @@ const LazyInlineExpressionEditor = lazy(() =>
 );
 
 /** An empty frame of the editor's size, so the step doesn't jump when the editor loads. */
-function EditorFrame() {
+function EmptyEditorFrame() {
   return (
-    <div className={S.frame}>
-      <div className={S.row}>
-        <div className={S.code} />
-      </div>
-    </div>
+    <EditorFrame>
+      <Box className={S.code} />
+    </EditorFrame>
   );
 }
 
 export const InlineExpressionEditor = (props: InlineExpressionEditorProps) => (
-  <Suspense fallback={<EditorFrame />}>
+  <Suspense fallback={<EmptyEditorFrame />}>
     <LazyInlineExpressionEditor {...props} />
   </Suspense>
 );

@@ -7,7 +7,6 @@ import { isSameQuery } from "../../utils/queries";
 
 type DraftQuery = {
   query: Lib.Query;
-  /** The step's query when the draft was shown. Another change to the step ends the draft. */
   baseQuery: Lib.Query;
   wasOpen: boolean;
 };

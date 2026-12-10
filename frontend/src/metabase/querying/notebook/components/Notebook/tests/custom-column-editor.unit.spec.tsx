@@ -259,6 +259,18 @@ describe("Notebook > custom column editor", () => {
     expect(getExpressionNames()).toEqual(["Subtotal + 2"]);
   });
 
+  it("should keep the preview of the applied column open after Done", async () => {
+    setup();
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] + 1");
+    await userEvent.click(await run());
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(screen.getByTestId("preview-root")).toBeInTheDocument();
+    expect(getDatasetRequestBodies()).toHaveLength(1);
+  });
+
   it("should show Run for an existing column, and close it on Escape without asking", async () => {
     setup({ query: createOrdersQuery({ withExpressions: true }) });
 

@@ -15,7 +15,6 @@ export type NotebookEditor = {
 
 export type NotebookEditorContextValue = {
   activeEditor: NotebookEditor | null;
-  /** Opens an editor, and asks first when this replaces a changed draft. */
   openEditor: (
     stepId: NotebookStep["id"],
     target: NotebookEditorTarget,

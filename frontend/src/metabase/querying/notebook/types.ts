@@ -72,7 +72,10 @@ export interface NotebookStepProps {
 export interface NotebookStepDraftPreview {
   /** Opens the preview on `query`. The same query again keeps the loaded rows. */
   show: (query: Lib.Query) => void;
-  /** Drops the draft query, and puts the preview back as it was before `show`. */
+  /**
+   * Drops the draft query, and puts the preview back as it was before `show`.
+   * Does nothing after `commit`.
+   */
   discard: () => void;
   /** Drops the draft query once the question has it, and keeps the preview open. */
   commit: () => void;

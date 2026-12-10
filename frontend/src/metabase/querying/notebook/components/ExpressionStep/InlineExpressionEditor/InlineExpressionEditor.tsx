@@ -7,6 +7,7 @@ import {
   type CodeMirrorRef,
 } from "metabase/common/components/CodeMirror";
 import type { ExpressionError } from "metabase/querying/expressions";
+import { Box, Flex } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
 import { findExpression } from "../../../../components/FormulaEditor";
@@ -21,6 +22,7 @@ import {
 } from "../../NotebookEditorProvider";
 
 import { DraftActionButton } from "./DraftActionButton";
+import { EditorFrame } from "./EditorFrame";
 import { ErrorBar } from "./ErrorBar";
 import S from "./InlineExpressionEditor.module.css";
 import {
@@ -152,13 +154,9 @@ export function InlineExpressionEditor({
   };
 
   return (
-    <div
-      className={S.frame}
-      data-testid="expression-editor"
-      onKeyDown={handleKeyDown}
-    >
-      <div className={S.row}>
-        <div className={S.code}>
+    <EditorFrame data-testid="expression-editor" onKeyDown={handleKeyDown}>
+      <Flex align="flex-start" gap="md" px="xl">
+        <Box className={S.code} flex={1} miw={0} maw="50rem">
           {!draft.isLoading && (
             <CodeMirror
               ref={editorRef}
@@ -173,8 +171,8 @@ export function InlineExpressionEditor({
               autoFocus
             />
           )}
-        </div>
-        <div className={S.toolbar}>
+        </Box>
+        <Flex justify="flex-end" flex="none" h="1.5rem" mt="1.25rem" ml="auto">
           <DraftActionButton
             action={draft.action}
             isApplying={draft.isApplying}
@@ -182,11 +180,11 @@ export function InlineExpressionEditor({
             onRun={draft.run}
             onDone={draft.apply}
           />
-        </div>
-      </div>
+        </Flex>
+      </Flex>
       {draft.error != null && <ErrorBar message={draft.error.message} />}
       {portal}
-    </div>
+    </EditorFrame>
   );
 }
 

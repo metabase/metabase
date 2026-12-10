@@ -109,7 +109,6 @@ export function NotebookStep({
 
   const canPreview = preview.previewQuery != null && !readOnly;
   const hasPreviewButton = !preview.isOpen && canPreview;
-  // an expression step puts its inline editor on a second row, below the cell
   const hasInlineEditor = step.type === "expression";
   const canRevert = step.revert != null && !readOnly;
 
