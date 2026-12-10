@@ -175,7 +175,7 @@
 (mr/def ::write-opts
   "The options the write functions of most models take: `:writer`, who writes when it is not a user, and `:context`."
   [:maybe [:map {:closed true}
-           [:writer  {:optional true} [:enum :import :revert :replacement :sync :cascade]]
+           [:writer  {:optional true} [:enum :import :revert :replacement :sync :cascade :sandbox]]
            [:context {:optional true} [:maybe ::context]]]])
 
 (mr/def ::lifecycle

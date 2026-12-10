@@ -77,6 +77,11 @@
  [metabase.queries.sandbox-questions
   copy-questions!
   fresh-copy-differences
+  inline-snippets-segments-and-measures
+  query-of-card?
+  question-references
+  reach
+  reached-questions
   refusal]
  [metabase.queries.models.card.metadata
   infer-metadata-with-model-overrides

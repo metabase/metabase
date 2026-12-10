@@ -48,6 +48,16 @@
   [sandbox-ids :- [:sequential ::lib.schema.id/sandbox]]
   (mdb/select-batched #(t2/select-pks-vec :model/Card :sandbox_id [:in %]) sandbox-ids))
 
+(mu/defn sandbox-questions-of-sandboxes :- [:sequential ::queries.schema/card]
+  "The sandbox questions of the Sandboxes with `sandbox-ids`, in id order."
+  [sandbox-ids :- [:sequential ::lib.schema.id/sandbox]]
+  (vec (sort-by :id (mdb/select-batched #(t2/select :model/Card :sandbox_id [:in %]) sandbox-ids))))
+
+(mu/defn card-rows-by-ids :- [:map-of ::lib.schema.id/card ::queries.schema/card]
+  "Every column of the Cards with `card-ids`, by id."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched-map #(t2/select-pk->fn identity :model/Card :id [:in %]) card-ids))
+
 (mu/defn sandbox-ids-of-groups :- [:sequential ::lib.schema.id/sandbox]
   "The ids of the Sandboxes of the groups with `group-ids`."
   [group-ids :- [:sequential ms/PositiveInt]]
@@ -175,14 +185,6 @@
   "The Database id of each Table with an id among `table-ids`, by Table id."
   [table-ids :- [:sequential {:min 1} ::lib.schema.id/table]]
   (mdb/select-batched-map #(t2/select-pk->fn :db_id :model/Table :id [:in %]) table-ids))
-
-(mu/defn database-of-table
-  "The Database of the Table with `table-id`, or nil."
-  [table-id :- ::lib.schema.id/table]
-  (t2/select-one :model/Database
-                 :id ^:allow-subquery {:select [:t.db_id]
-                                       :from      [[(t2/table-name :model/Table) :t]]
-                                       :where  [:= :t.id table-id]}))
 
 (mu/defn fields-of-table-named
   "The `:id` and `:name` of the Fields of the Table with `table-id` named one of `field-names`."

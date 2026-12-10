@@ -1,6 +1,7 @@
 (ns metabase-enterprise.sandbox.test-util
   "Shared test utilities for sandbox tests."
   (:require
+   [java-time.api :as t]
    [malli.core :as mc]
    [mb.hawk.parallel]
    [metabase-enterprise.sandbox.upgrade :as sandbox.upgrade]
@@ -184,9 +185,38 @@
     (sandbox.upgrade/convert-card-sandboxes!)))
 
 (defn sandbox-of
-  "The Sandbox of `group` on the test Table `table-kw`."
-  [group table-kw]
-  (t2/select-one :model/Sandbox :group_id (u/the-id group) :table_id (data/id table-kw)))
+  "The Sandbox of `group` on the test Table `table-kw`, Venues when not given."
+  ([group]
+   (sandbox-of group :venues))
+  ([group table-kw]
+   (t2/select-one :model/Sandbox :group_id (u/the-id group) :table_id (data/id table-kw))))
+
+(defn sandbox-question-ids
+  "The set of the ids of the sandbox questions of the Sandbox `sandbox-id`, empty when it has none."
+  [sandbox-id]
+  (set (t2/select-pks-set :model/Card :sandbox_id sandbox-id)))
+
+(defn backdate-top-question!
+  "Sets the `updated_at` of the top sandbox question of the Sandbox `sandbox-id` a day back, so that a later write of
+  it stamps another time."
+  [sandbox-id]
+  (t2/update! (t2/table-name :model/Card) :id (:card_id (t2/select-one :model/Sandbox :id sandbox-id))
+              {:updated_at (t/minus (t/offset-date-time) (t/days 1))}))
+
+(defn do-with-venues-sandbox!
+  "Calls `f` with the id of a Sandbox on Venues without a card, and the id of its group."
+  [f]
+  (mt/with-model-cleanup [:model/Card]
+    (with-gtaps! {:gtaps {:venues {}}}
+      (f (:id (sandbox-of &group)) (:id &group)))))
+
+(defn create-question!
+  "Creates an ordinary question of `query` through the API, as Crowberto, and returns its id."
+  [query]
+  (:id (mt/user-http-request :crowberto :post 200 "card" {:name                   (mt/random-name)
+                                                          :display                :table
+                                                          :visualization_settings {}
+                                                          :dataset_query          query})))
 
 (defn count-of
   "The number of rows of the test Table `table-kw` that the current user gets."

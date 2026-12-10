@@ -79,8 +79,7 @@
 
     * GTAPs are not allowed to add columns not present in the original Table, or change their effective type to
       something incompatible (this constraint is in place so we other things continue to work transparently regardless
-      of whether the Table is swapped out.) See
-      [[metabase-enterprise.sandbox.models.sandbox/check-columns-match-table]]
+      of whether the Table is swapped out.)
 
   * *block \"anti-permissions\"* are per-Group, per-Table grants that tell Metabase to disallow running Saved
     Questions unless the User has data permissions (in other words, disregard Collection permissions). These are

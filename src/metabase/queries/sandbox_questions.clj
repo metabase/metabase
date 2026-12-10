@@ -212,24 +212,32 @@
   "The originals to copy, by id: `card-ids` and every Card they read at any depth, each as `{:card :query :refs :depth}`,
   its row, its query with snippets, segments and measures inlined, the ids of the Cards that query reads, and how many
   references lead to it from `card-ids`. An original that cannot be copied has an `:error`, the exception, and no
-  `:query`: an id no Card has, or a Card whose query cannot be inlined. One read per level."
-  [card-ids]
-  (loop [id->original {}, layer (set card-ids), referenced-by {}, depth 0]
-    (if (empty? layer)
-      id->original
-      (let [cards        (queries.db/cards-by-ids (vec layer))
-            originals    (into {}
-                               (map (fn [id]
-                                      [id (assoc (if-let [card (cards id)]
-                                                   (read-original card)
-                                                   {:refs #{}, :error (missing-question id referenced-by)})
-                                                 :depth depth)]))
-                               layer)
-            id->original (merge id->original originals)]
-        (recur id->original
-               (set/difference (into #{} (mapcat :refs) (vals originals)) (set (keys id->original)))
-               (into referenced-by (for [[id {:keys [refs]}] originals, ref refs] [ref id]))
-               (inc depth))))))
+  `:query`: an id no Card has, or a Card whose query cannot be inlined. One read per level.
+
+  The ids in `reused`, originals with a copy to reuse, are neither read nor followed: an original's `:refs` leaves them
+  out, and its `:reused-refs` holds those it reads."
+  ([card-ids]
+   (read-originals card-ids #{}))
+  ([card-ids reused]
+   (loop [id->original {}, layer (set/difference (set card-ids) reused), referenced-by {}, depth 0]
+     (if (empty? layer)
+       id->original
+       (let [cards        (queries.db/cards-by-ids (vec layer))
+             originals    (into {}
+                                (map (fn [id]
+                                       [id (assoc (if-let [card (cards id)]
+                                                    (let [{:keys [refs] :as original} (read-original card)]
+                                                      (assoc original
+                                                             :refs        (set/difference refs reused)
+                                                             :reused-refs (set/intersection refs reused)))
+                                                    {:refs #{}, :error (missing-question id referenced-by)})
+                                                  :depth depth)]))
+                                layer)
+             id->original (merge id->original originals)]
+         (recur id->original
+                (set/difference (into #{} (mapcat :refs) (vals originals)) (set (keys id->original)))
+                (into referenced-by (for [[id {:keys [refs]}] originals, ref refs] [ref id]))
+                (inc depth)))))))
 
 (defn- reach-layers
   "The ids of `id->original` in layers, each after every id it reads, or `{:cycle ids}` when some read each other in a
@@ -284,12 +292,17 @@
           :source_question_id     (:id card)}))
 
 (defn- check-copies
-  [copies]
-  (let [copy-ids (set (map :id copies))]
+  [copies reused-ids]
+  (let [copy-ids (into (set (map :id copies)) reused-ids)]
     (doseq [copy copies]
       (when-let [foreign (first (sort (remove copy-ids (lib/all-source-card-ids (card-query copy)))))]
         (throw (ex-info (tru "Copy {0} still references question {1}." (:id copy) foreign)
                         {:card-id (:id copy), :reference foreign}))))))
+
+(defn- snapshot-copy-row
+  [card copy-ids collection-id creator-id]
+  (assoc (copy-row {:card card, :query (card-query card)} copy-ids collection-id creator-id)
+         :source_question_id (:source_question_id card)))
 
 ;;; ------------------------------------------------ Reaching ------------------------------------------------------
 
@@ -328,27 +341,99 @@
   (let [ids (set ids)]
     (into ids (graph/transitive (graph/in-memory refs) (vec ids)))))
 
+(defn- replaced-snapshots
+  [cards copy-ids]
+  (into {}
+        (keep (fn [[id card]]
+                (when-let [copy-id (and (card/sandbox-question? card)
+                                        (get copy-ids (:source_question_id card)))]
+                  (when (not= copy-id id)
+                    [id copy-id]))))
+        cards))
+
+(defn- snapshots-above
+  [refs replaced]
+  (loop [above #{}]
+    (let [above' (into above
+                       (keep (fn [[id ids]]
+                               (when (and (not (contains? replaced id))
+                                          (some #(or (contains? replaced %) (contains? above %)) ids))
+                                 id)))
+                       refs)]
+      (if (= above above')
+        above
+        (recur above')))))
+
+(defn- copy-snapshots-above!
+  [above cards refs replacements collection-id creator-id]
+  (reduce (fn [[copies replacements] layer]
+            (let [new (card/create-cards!
+                       (mapv #(snapshot-copy-row (cards %) replacements collection-id creator-id) layer))]
+              [(into copies new) (into replacements (map vector layer (map :id new)))]))
+          [[] replacements]
+          (copy-layers (into {} (map (fn [id] [id {:refs (set/intersection (refs id) above)}])) above))))
+
+(defn- replace-in-draft!
+  [draft-query copy-ids collection-id creator-id]
+  (let [{:keys [cards refs]}  (reached-questions (vec (lib/all-source-card-ids draft-query)))
+        replaced              (replaced-snapshots cards copy-ids)
+        [copies replacements] (copy-snapshots-above! (snapshots-above refs replaced) cards refs replaced
+                                                     collection-id creator-id)]
+    {:copies       copies
+     :replacements replacements
+     :query        (lib/replace-card-ids draft-query replacements)}))
+
+(defn- reused-snapshots
+  "The id of the snapshot to reuse for each original, by the original's id: the sandbox questions among `cards` that
+  have a source question. Of two snapshots of one original, which a saved sandbox never holds, the newest."
+  [cards]
+  (into {}
+        (map (juxt :source_question_id :id))
+        (sort-by :id (filter #(and (card/sandbox-question? %) (:source_question_id %)) (vals cards)))))
+
 (mu/defn copy-questions! :- [:map
-                             [:copies   [:sequential ::queries.schema/card]]
-                             [:copy-ids [:map-of ::lib.schema.id/card ::lib.schema.id/card]]]
+                             [:copies       [:sequential ::queries.schema/card]]
+                             [:copy-ids     [:map-of ::lib.schema.id/card ::lib.schema.id/card]]
+                             [:replacements {:optional true} [:map-of ::lib.schema.id/card ::lib.schema.id/card]]
+                             [:query        {:optional true} ::lib.schema/query]]
   "Copy the Cards with `card-ids`, and every Card they read at any depth through source cards, joins, `{{#card}}` tags
   and metrics, into new sandbox questions that no sandbox uses yet, and return the copies, those of `card-ids` first in
   their order, and `:copy-ids`, the id of the copy of each original by the original's id. Each copy keeps its
   original's name, type and result metadata, records it as its `source_question_id`, references only copies, and has
   the snippets, segments and measures of its original inlined. Nothing runs against a warehouse.
 
-  `opts`: `:creator-id`, the creator of the copies; each copy takes its original's creator by default.
+  The snapshots of a draft, the sandbox questions that `:draft-query` or `:snapshot-ids` reach, are reused: an
+  original that one of them was copied from is not copied again, and a copy that reads it reads that snapshot. Such an
+  original, when it is one of `card-ids` or a copy reads it, is in `:copy-ids` with the snapshot's id, and the snapshot
+  is not in `:copies`.
+
+  `opts`:
+
+  - `:creator-id`, the creator of the copies; each copy takes its original's creator by default.
+  - `:snapshot-ids`, sandbox questions of the draft besides those `:draft-query` reaches.
+  - `:draft-query`, the draft query of a top sandbox question. Each sandbox question that it reaches and whose source
+    question was copied now is replaced by that copy. Each sandbox question above a replaced one is replaced by a new
+    copy that reads the replacements; these copies are appended to `:copies`. The result then also has:
+    - `:replacements`: the id of each replaced question's replacement, by the replaced question's id;
+    - `:query`: the draft query, reading the replacements.
 
   Throws a 400 with a `:reason`, and leaves no copy behind, when a question cannot be copied: `:missing-question`,
   `:circular-reference`, or a reason of [[inline-snippets-segments-and-measures]]; and with `:no-sandbox-questions`
   where there is no Collection of sandbox questions, in a remote sync worktree."
   [card-ids :- [:sequential ::lib.schema.id/card]
-   opts     :- [:maybe [:map {:closed true} [:creator-id {:optional true} ::lib.schema.id/user]]]]
+   opts     :- [:maybe [:map {:closed true}
+                        [:creator-id   {:optional true} ::lib.schema.id/user]
+                        [:draft-query  {:optional true} ::lib.schema/query]
+                        [:snapshot-ids {:optional true} [:sequential ::lib.schema.id/card]]]]]
   (let [collection-id (or (collections/sandbox-questions-collection-id)
                           (throw (refusal :no-sandbox-questions
                                           (tru "Questions can only be copied into sandbox questions in the main app, not in a remote sync worktree.")
                                           {})))
-        id->original  (read-originals card-ids)
+        draft-ids     (into (vec (some-> (:draft-query opts) lib/all-source-card-ids)) (:snapshot-ids opts))
+        reused        (if (seq draft-ids)
+                        (reused-snapshots (:cards (reached-questions (vec (distinct draft-ids)))))
+                        {})
+        id->original  (read-originals (remove reused card-ids) (set (keys reused)))
         layers        (copy-layers id->original)]
     (t2/with-transaction [_conn]
       (let [[copy-ids copies] (reduce (fn [[copy-ids copies] layer]
@@ -357,14 +442,18 @@
                                                          layer))]
                                           [(into copy-ids (map (juxt :source_question_id :id)) new)
                                            (into copies new)]))
-                                      [{} []]
+                                      [reused []]
                                       layers)
-            first-ids         (set (map copy-ids card-ids))]
-        (check-copies copies)
-        {:copies   (into (mapv (m/index-by :id copies) (distinct (map copy-ids card-ids)))
-                         (remove #(first-ids (:id %)))
-                         copies)
-         :copy-ids copy-ids}))))
+            first-ids         (set (map copy-ids card-ids))
+            draft             (some-> (:draft-query opts)
+                                      (replace-in-draft! copy-ids collection-id (:creator-id opts)))]
+        (check-copies copies (vals reused))
+        (cond-> {:copies   (-> (into [] (keep (m/index-by :id copies)) (distinct (map copy-ids card-ids)))
+                               (into (remove #(first-ids (:id %))) copies)
+                               (into (:copies draft)))
+                 :copy-ids (apply dissoc copy-ids (remove (into (set card-ids) (mapcat :reused-refs) (vals id->original))
+                                                          (keys reused)))}
+          draft (merge (select-keys draft [:replacements :query])))))))
 
 ;;; ------------------------------------------------ Comparing -----------------------------------------------------
 
@@ -383,6 +472,19 @@
   (or (not= (:type card) (:type stored))
       (not= (comparable-query (lib/replace-card-ids query original->stored))
             (comparable-query (card-query stored)))))
+
+(mu/defn query-of-card? :- :boolean
+  "Whether `query`, with its snippets, segments and measures inlined, is the query of `card` with its own inlined,
+  apart from uuids and template tag ids. False for a Card whose query cannot be inlined."
+  [query :- ::lib.schema/query
+   card  :- ::queries.schema/card]
+  (boolean
+   (when (seq (:dataset_query card))
+     (try
+       (= (comparable-query query)
+          (comparable-query (inline-snippets-segments-and-measures (card-query card))))
+       (catch ExceptionInfo _
+         false)))))
 
 (defn- originals-reached
   "The originals among `id->original` that the original with `source-id` reads at any depth, itself included."

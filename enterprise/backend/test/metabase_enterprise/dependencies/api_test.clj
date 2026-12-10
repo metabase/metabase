@@ -1240,6 +1240,28 @@
                              :data {:name "Unreferenced Card - unreftest"}}]}
                     response))))))))
 
+(deftest ^:synchronized unreferenced-omits-sandbox-questions-test
+  (testing "GET /api/ee/dependencies/graph/unreferenced - an unreferenced question is listed, and its copy, a sandbox question, is not"
+    (mt/with-premium-features #{:sandboxes :dependencies}
+      (mt/with-model-cleanup [:model/Card :model/Dependency :model/DependencyStatus]
+        (let [card-name (mt/random-name)
+              original  (mt/user-http-request :crowberto :post 200 "card" (basic-card card-name))
+              copy-id   (-> (mt/user-http-request :crowberto :post 200 "mt/gtap/copy" {:card_ids [(:id original)]})
+                            :copy_ids
+                            (update-keys #(cond-> % (keyword? %) (-> name parse-long)))
+                            (get (:id original)))
+              _         (deps.test/synchronously-run-dependency-job!)
+              listed    (->> (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/unreferenced"
+                                                   :types "card" :card-types "question" :query card-name)
+                             :data
+                             (map :id)
+                             set)]
+          (testing "the copy is a sandbox question with the original's name"
+            (is (card/sandbox-question? (t2/select-one :model/Card :id copy-id)))
+            (is (= card-name (t2/select-one-fn :name :model/Card :id copy-id))))
+          (is (contains? listed (:id original)))
+          (is (not (contains? listed copy-id))))))))
+
 (deftest ^:synchronized unreferenced-tables-test
   (testing "GET /api/ee/dependencies/unreferenced - only unreferenced tables are returned"
     (mt/with-premium-features #{:dependencies}

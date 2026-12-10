@@ -1,10 +1,13 @@
 (ns metabase-enterprise.sandbox.schema
   (:require
    [malli.util :as mut]
+   [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.models.interface :as mi]
+   [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -108,3 +111,43 @@
            (shape :undefined-card-tag tag-name)]
           (map shape)
           (remove named upgrade-failure-reasons))))
+
+(mr/def ::write-query
+  "The query of a top sandbox question as a sandbox write gives it, or nil for an attribute-only sandbox."
+  [:multi {:dispatch nil?}
+   [true  :nil]
+   [false ::lib-be.schema/maybe-legacy-query]])
+
+(mr/def ::question
+  "A sandbox question as the API serves it."
+  [:map {:closed true}
+   [:id                 ::lib.schema.id/card]
+   [:name               :string]
+   [:type               ::queries.schema/card.type]
+   [:source_question_id [:maybe ::lib.schema.id/card]]
+   [:copied_at          ms/TemporalInstant]
+   [:query              [:maybe [:map [:database ::lib.schema.id/database]]]]
+   [:question_ids       [:sequential ::lib.schema.id/card]]])
+
+(mr/def ::copy.response
+  "What the copy action returns; every key after `:copy_ids` only for a draft query."
+  [:map {:closed true}
+   [:questions    [:sequential ::question]]
+   [:copy_ids     [:map-of ::lib.schema.id/card ::lib.schema.id/card]]
+   [:replacements {:optional true} [:map-of ::lib.schema.id/card ::lib.schema.id/card]]
+   [:query        {:optional true} [:map [:database ::lib.schema.id/database]]]])
+
+(mr/def ::sandbox.write
+  "What a sandbox write takes, through the sandbox endpoints and the permissions graph: an existing Sandbox's `:id`, or
+  the group and Table of a new one; the attribute remappings; and `:query`, the query of its top sandbox question.
+  A write without `:query` leaves the sandbox questions as they are, and a nil `:query` makes the Sandbox
+  attribute-only. `:source_question_id`, with a `:query`, records the saved question the query was copied from. A
+  `:card_id` that is not nil is refused."
+  [:map {:closed true}
+   [:id                   {:optional true} ::lib.schema.id/sandbox]
+   [:group_id             {:optional true} ms/PositiveInt]
+   [:table_id             {:optional true} ::lib.schema.id/table]
+   [:card_id              {:optional true} [:maybe ::lib.schema.id/card]]
+   [:attribute_remappings {:optional true} [:maybe ::sandbox.attribute-remappings]]
+   [:query                {:optional true} [:maybe ::lib.schema/query]]
+   [:source_question_id   {:optional true} [:maybe ::lib.schema.id/card]]])

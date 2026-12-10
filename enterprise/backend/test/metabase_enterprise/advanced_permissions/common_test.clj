@@ -1243,11 +1243,8 @@
   (testing "A sandboxed group whose create-queries is stored at the DB level (a state the graph API produces) gets
             :blocked view-data on a new table; its create-queries and download-results must not still grant access"
     (mt/with-premium-features #{:advanced-permissions :sandboxes}
-      (mt/with-temp [:model/PermissionsGroup {gid :id} {}
-                     :model/Card             {cid :id} {:dataset_query (let [mp (mt/metadata-provider)]
-                                                                         (lib/filter (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-                                                                                     (lib/= (lib.metadata/field mp (mt/id :venues :category_id)) 50)))}]
-        (mt/with-model-cleanup [:model/Sandbox :model/Table]
+      (mt/with-model-cleanup [:model/Sandbox :model/Card :model/Table]
+        (mt/with-temp [:model/PermissionsGroup {gid :id} {}]
           (mt/user-http-request
            :crowberto :put 200 "permissions/graph"
            (-> (data-perms.graph/api-graph)
@@ -1257,7 +1254,11 @@
                                                             [table-id (if (= table-id (mt/id :venues)) :sandboxed :unrestricted)]))}
                           :create-queries :query-builder
                           :download       {:schemas :full}})
-               (assoc :sandboxes [{:table_id (mt/id :venues) :group_id gid :card_id cid}])))
+               (assoc :sandboxes [{:table_id (mt/id :venues)
+                                   :group_id gid
+                                   :query    (let [mp (mt/metadata-provider)]
+                                               (lib/filter (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                           (lib/= (lib.metadata/field mp (mt/id :venues :category_id)) 50)))}])))
           (testing "the graph API stored create-queries as a single DB-level row"
             (is (= [{:table_id nil :perm_value :query-builder}]
                    (t2/select [:model/DataPermissions :table_id :perm_value]

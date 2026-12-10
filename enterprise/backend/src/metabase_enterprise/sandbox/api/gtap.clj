@@ -3,15 +3,17 @@
   (:require
    [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
+   [metabase-enterprise.sandbox.questions :as sandbox.questions]
    [metabase-enterprise.sandbox.schema :as sandbox.schema]
    [metabase-enterprise.sandbox.upgrade :as sandbox.upgrade]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.open-api :as open-api]
-   [metabase.driver.util :as driver.u]
+   [metabase.lib-be.schema :as lib-be.schema]
+   [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :as premium-features]
-   [metabase.util :as u]
+   [metabase.queries.core :as queries]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]))
 
@@ -30,8 +32,8 @@
                                    [:group_id {:optional true} [:maybe ms/PositiveInt]]
                                    [:table_id {:optional true} [:maybe ms/PositiveInt]]]]
   (if (and group_id table_id)
-    (sandbox.db/sandbox-for-group-and-table group_id table_id)
-    (sandbox.db/sandboxes)))
+    (some-> (sandbox.db/sandbox-for-group-and-table group_id table_id) vector sandbox.questions/assoc-questions first)
+    (sandbox.questions/assoc-questions (sandbox.db/sandboxes))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -41,7 +43,7 @@
   "Fetch GTAP by `id`"
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (api/check-404 (sandbox.db/sandbox id)))
+  (first (sandbox.questions/assoc-questions [(api/check-404 (sandbox.db/sandbox id))])))
 
 (api.macros/defendpoint :get "/:id/failure" :- ::sandbox.schema/upgrade-failure.response
   "Why the sandbox with `id` failed its upgrade. 404 unless it failed."
@@ -56,58 +58,93 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/"
-  "Create a new GTAP."
+  "Create a new GTAP. `query` is the query of its top sandbox question; leave it out, or send null, for a sandbox that
+  only remaps attributes. `source_question_id` records the saved question the query was copied from. `card_id` is
+  refused: copy a saved question with `POST /api/mt/gtap/copy` and send the copy's query."
   [_route-params
    _query-params
    body :- [:map {:closed true}
             [:table_id             ms/PositiveInt]
             [:card_id              {:optional true} [:maybe ms/PositiveInt]]
             [:group_id             ms/PositiveInt]
-            [:attribute_remappings {:optional true} ::sandbox.schema/attribute-remappings]]]
-  (first (sandbox/create-sandboxes! [(select-keys body [:table_id :card_id :group_id :attribute_remappings])])))
+            [:attribute_remappings {:optional true} ::sandbox.schema/attribute-remappings]
+            [:query                {:optional true} ::sandbox.schema/write-query]
+            [:source_question_id   {:optional true} [:maybe ::lib.schema.id/card]]]]
+  (first (sandbox.questions/assoc-questions (sandbox/save-sandboxes! [body] {:creator-id api/*current-user-id*}))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
-  "Update a GTAP entry. The only things you're allowed to update for a GTAP are the Card being used (`card_id`) or the
-  parameter mappings; changing `table_id` or `group_id` would effectively be deleting this entry and creating a new
-  one. If that's what you want to do, do so explicitly with appropriate calls to the `DELETE` and `POST` endpoints."
+  "Update a GTAP entry: its attribute remappings, or `query`, the query of its top sandbox question. A key left out
+  keeps its value; `query` null makes the sandbox attribute-only and deletes its sandbox questions.
+  `source_question_id` records the saved question the query was copied from. `card_id` is refused. Changing
+  `table_id` or `group_id` would effectively be deleting this entry and creating a new one. If that's what you want
+  to do, do so explicitly with appropriate calls to the `DELETE` and `POST` endpoints."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
    body :- [:map {:closed true}
             [:card_id              {:optional true} [:maybe ms/PositiveInt]]
-            [:attribute_remappings {:optional true} ::sandbox.schema/attribute-remappings]]]
+            [:attribute_remappings {:optional true} ::sandbox.schema/attribute-remappings]
+            [:query                {:optional true} ::sandbox.schema/write-query]
+            [:source_question_id   {:optional true} [:maybe ::lib.schema.id/card]]]]
   (api/check-404 (sandbox.db/sandbox id))
-  ;; Only update `card_id` and/or `attribute_remappings` if the values are present in the body of the request.
-  ;; This allows existing values to be "cleared" by being set to nil
-  (if (some #(contains? body %) [:card_id :attribute_remappings])
-    (do (sandbox/update-sandboxes! [(assoc (u/select-keys-when body :present #{:card_id :attribute_remappings}) :id id)])
-        (sandbox.db/sandbox id))
-    (sandbox.db/sandbox id)))
+  (first (sandbox.questions/assoc-questions (sandbox/save-sandboxes! [(assoc body :id id)] {:creator-id api/*current-user-id*}))))
 
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :post "/validate"
-  "Validate a sandbox which may not have yet been saved. This runs the same validation that is performed when the
-  sandbox is saved, but doesn't actually save the sandbox."
+(api.macros/defendpoint :post "/copy" :- ::sandbox.schema/copy.response
+  "Copy the saved questions with `card_ids`, and every question they read at any depth, into new sandbox questions
+  that no sandbox uses until a sandbox write reaches them. Returns `questions`, the copies, those of `card_ids` first,
+  and `copy_ids`, the id of the copy of each original by the original's id.
+
+  The snapshots of the draft, the sandbox questions that `query` reads at any depth and those of `snapshot_ids` and
+  what they read, are reused: an original one of them was copied from is not copied again, and a copy that reads it
+  reads that snapshot. Such an original is in `copy_ids`, with the snapshot's id, and not in `questions`.
+
+  With `query`, the draft query of a top sandbox question, each sandbox question that `query` reads and whose
+  original was copied now is replaced by that copy. Each sandbox question above a replaced one is replaced by a new
+  copy that reads the replacements; these copies are added to `questions`. The response then also has:
+
+  - `replacements`: the id of each replaced question's replacement, by the replaced question's id;
+  - `query`: the draft query, reading the replacements."
   [_route-params
    _query-params
-   {:keys [table_id card_id]} :- [:map {:closed true}
-                                  [:table_id ms/PositiveInt]
-                                  [:card_id  {:optional true} [:maybe ms/PositiveInt]]]]
-  (when card_id
-    (let [db (sandbox.db/database-of-table table_id)]
-      (when (not (driver.u/supports? (:engine db) :saved-question-sandboxing db))
-        (throw (ex-info (tru "Sandboxing with a saved question is not enabled for this database.")
-                        {:status-code 400
-                         :message     (tru "Sandboxing with a saved question is not enabled for this database.")})))))
-  (sandbox/check-columns-match-table {:table_id table_id
-                                      :card_id  card_id}))
+   {:keys [card_ids query snapshot_ids]}
+   :- [:map {:closed true}
+       [:card_ids     [:sequential {:min 1} ::lib.schema.id/card]]
+       [:query        {:optional true} [:maybe ::lib-be.schema/maybe-legacy-query]]
+       [:snapshot_ids {:optional true} [:sequential ::lib.schema.id/card]]]]
+  (let [{:keys [copies copy-ids] :as result}
+        (queries/copy-questions! card_ids (cond-> {:creator-id api/*current-user-id*}
+                                            query              (assoc :draft-query query)
+                                            (seq snapshot_ids) (assoc :snapshot-ids snapshot_ids)))]
+    (cond-> {:questions (sandbox.questions/question-nodes copies)
+             :copy_ids  copy-ids}
+      query (merge (select-keys result [:replacements])
+                   {:query (lib/prepare-for-serialization (:query result))}))))
+
+(api.macros/defendpoint :post "/validate" :- ::api/generic-204-no-content
+  "Check one sandbox write, in the shape of an element of `sandboxes` in a permissions graph save: the `id` of an
+  existing sandbox, or the `group_id` and `table_id` of a new one, with `attribute_remappings`, `query` and
+  `source_question_id`. Runs the checks the save runs before it writes, and writes nothing. Returns 204, or the 400,
+  with its `error_code` and message, that the save would return for the write. `card_id` is refused, as by the save."
+  [_route-params
+   _query-params
+   body :- [:map {:closed true}
+            [:id                   {:optional true} ::lib.schema.id/sandbox]
+            [:group_id             {:optional true} ms/PositiveInt]
+            [:table_id             {:optional true} ms/PositiveInt]
+            [:card_id              {:optional true} [:maybe ms/PositiveInt]]
+            [:attribute_remappings {:optional true} ::sandbox.schema/attribute-remappings]
+            [:query                {:optional true} ::sandbox.schema/write-query]
+            [:source_question_id   {:optional true} [:maybe ::lib.schema.id/card]]
+            [:permission_id        {:optional true} [:maybe ms/PositiveInt]]]]
+  (if-let [id (:id body)]
+    (api/check-404 (sandbox.db/sandbox id))
+    (api/check-400 (:table_id body) (tru "A new sandbox needs a table_id.")))
+  (sandbox/check-sandbox-write (dissoc body :permission_id))
+  api/generic-204-no-content)
 
 (api.macros/defendpoint :delete "/:id" :- ::api/generic-204-no-content
   "Delete a GTAP entry."

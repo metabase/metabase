@@ -2529,8 +2529,16 @@
        (queries.db/dashboards-for-placement
         (into #{} (keep #(:dashboard_id (merge (:before %) (:changes %)))) checked))))))
 
+(def ^:private sandbox-question-query-writers
+  #{:sandbox})
+
+(def ^:private sandbox-question-metadata-writers
+  "The writers that may change the result metadata of a sandbox question: the sandbox save, and the metadata that
+  running its own query gives."
+  #{:sandbox :sync})
+
 (defn- check-sandbox-question-update
-  [sandbox-questions-id before changes]
+  [sandbox-questions-id writer before changes]
   (let [changing? (fn [k] (api/column-will-change? (get before k) (get changes k ::api/not-provided)))
         sandbox?  (= sandbox-questions-id (:collection_id before))]
     (when (and (changing? :collection_id)
@@ -2543,13 +2551,21 @@
                    (and (changing? :public_uuid) (some? (:public_uuid changes)))
                    (and (changing? :enable_embedding) (:enable_embedding changes))))
       (throw (ex-info (tru "A sandbox question only holds a query: it cannot be archived, put on a dashboard or in a document, shared, or embedded.")
+                      {:status-code 400})))
+    (when (and sandbox?
+               (or (and (contains? changes :dataset_query) (not (sandbox-question-query-writers writer)))
+                   (and (contains? changes :result_metadata) (not (sandbox-question-metadata-writers writer)))))
+      (throw (ex-info (tru "The query of a sandbox question changes only through its sandbox.")
+                      {:status-code 400})))
+    (when (and sandbox? (changing? :type) (not (sandbox-question-query-writers writer)))
+      (throw (ex-info (tru "The type of a sandbox question changes only through its sandbox.")
                       {:status-code 400})))))
 
 (defn- check-sandbox-question-updates
-  [entries]
+  [entries writer]
   (when-let [sandbox-questions-id (collection/sandbox-questions-collection-id)]
     (doseq [{:keys [before changes]} entries]
-      (check-sandbox-question-update sandbox-questions-id before changes))))
+      (check-sandbox-question-update sandbox-questions-id writer before changes))))
 
 (defn- check-card-updates
   "Throw unless every one of `entries`, with the `placement` it reads, satisfies these rules:
@@ -2561,9 +2577,11 @@
   - a change of the parameters or parameter mappings keeps them well formed
   - a native query that filters on Fields filters on Fields of its Database
   - a new query reads no sandbox question, unless the Card is a sandbox question itself
-  - a change of the result metadata is allowed by the sandboxes"
-  [entries placement]
-  (check-sandbox-question-updates entries)
+  - a change of the result metadata is allowed by the sandboxes
+
+  The query, result metadata and type of a sandbox question change only by a `writer` that may change them."
+  [entries placement writer]
+  (check-sandbox-question-updates entries writer)
   (check-no-sandbox-question-sources (into []
                                            (comp (filter #(contains? (:changes %) :dataset_query))
                                                  (map #(merge (:before %) (:changes %))))
@@ -2685,7 +2703,7 @@
   (let [id->stored  (queries.db/cards-by-ids (mapv :id updates))
         entries     (card-entries (cond->> updates (= :import (:writer opts)) (import-updates id->stored)) id->stored)
         placement   (load-update-placement entries)
-        _           (check-card-updates entries placement)
+        _           (check-card-updates entries placement (:writer opts))
         id->updated (write-card-updates! entries opts)]
     {:updates     (into []
                         (keep (fn [{:keys [before changes]}] (when (seq changes) (assoc changes :id (:id before)))))
@@ -2712,7 +2730,7 @@
   ([updates :- [:sequential ::queries.schema/card.update]
     opts    :- :metabase.events.schema/write-opts]
    (when (seq updates)
-     (let [[updates futures] (if (nil? (:writer opts))
+     (let [[updates futures] (if (contains? #{nil :sandbox} (:writer opts))
                                (assoc-updated-result-metadata updates)
                                [updates {}])]
        (t2/with-transaction [_conn]
@@ -2749,7 +2767,7 @@
 
 (defn- check-not-owned-sandbox-questions
   "Throws a 400 when one of `cards` is a sandbox question that a sandbox owns, unless `opts` is a `:cascade` write,
-  which comes after the sandbox is deleted."
+  which the sandbox makes itself or which comes after the sandbox is deleted."
   [cards opts]
   (when-not (= :cascade (:writer opts))
     (when-let [card (first (filter :sandbox_id cards))]
@@ -3083,11 +3101,16 @@
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
 (defn- before-revert
-  "The `snapshot` of a Card revision to write to the card `card-id`, after the permission check that a revert needs."
+  "The `snapshot` of a Card revision to write to the card `card-id`, after the permission check that a revert needs.
+  Throws a 400 for a sandbox question, which changes only through its sandbox."
   [card-id _user-id snapshot]
-  (parameter-card/check-new-parameter-source-card-permissions "card" card-id (:parameters snapshot))
-  (check-updated-goal-references [[(first (queries.db/cards #{card-id})) snapshot]])
-  snapshot)
+  (let [card (first (queries.db/cards #{card-id}))]
+    (when (sandbox-question? card)
+      (throw (ex-info (tru "A sandbox question cannot be reverted; it changes only through its sandbox.")
+                      {:status-code 400})))
+    (parameter-card/check-new-parameter-source-card-permissions "card" card-id (:parameters snapshot))
+    (check-updated-goal-references [[card snapshot]])
+    snapshot))
 
 (defmethod public-sharing/shown-card-ids :model/Card
   [_model card-ids]

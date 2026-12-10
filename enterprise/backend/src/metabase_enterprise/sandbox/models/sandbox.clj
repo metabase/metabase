@@ -10,15 +10,19 @@
    [medley.core :as m]
    [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase-enterprise.sandbox.dependencies :as sandbox.dependencies]
+   [metabase-enterprise.sandbox.questions :as sandbox.questions]
    [metabase-enterprise.sandbox.schema :as sandbox.schema]
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
+   [metabase.collections.core :as collections]
    [metabase.dependencies.core :as dependencies]
+   [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.interface :as mi]
@@ -31,7 +35,6 @@
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.request.core :as request]
-   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.warehouses.models.database :as database]
@@ -93,42 +96,40 @@
                            :actual        (:base_type col)
                            :response/keys #{:expected :actual}})))))))
 
-(mu/defn- check-columns-match-table-of-database
+(defn- table-cols-once
+  "A function of a Database id and a Table id that returns [[table-field-names->cols]] of them, computing it once for
+  each Table, for the checks of one write."
+  []
+  (memoize (fn [database-id table-id] (table-field-names->cols database-id table-id))))
+
+(mu/defn- check-columns-match-table-cols
   "Throws a 400 when a column of `result-metadata-columns` has a base type that does not derive from that of the
-  same-named column of the Table with `table-id` of the Database with `database-id`, ignoring columns the Table lacks."
-  [database-id             :- [:maybe ::lib.schema.id/database]
-   table-id                :- ::lib.schema.id/table
+  same-named column of `table-cols`, the columns of a Table by name, ignoring columns the Table lacks."
+  [table-cols              :- [:map-of :string :map]
    result-metadata-columns :- [:maybe ::queries.schema/card.result-metadata]]
-  (let [table-cols (table-field-names->cols database-id table-id)]
-    (doseq [col   result-metadata-columns
-            :let  [table-col (get table-cols (:name col))]
-            :when table-col]
-      (check-column-types-match col table-col))))
+  (doseq [col   result-metadata-columns
+          :let  [table-col (get table-cols (:name col))]
+          :when table-col]
+    (check-column-types-match col table-col)))
 
 (defn- columns-check-inputs
   "The result metadata of the Cards and the Database ids of the Tables of those of the sandbox `rows` that have a Card,
-  as `[card-id->result-metadata table-id->database-id]`, each read once."
+  each read once, as `[card-id->result-metadata table-id->database-id table-cols]`, `table-cols` being
+  a [[table-cols-once]] function."
   [rows]
   (if-let [rows (not-empty (filterv :card_id rows))]
     [(sandbox.db/cards-result-metadata (mapv :card_id rows))
-     (sandbox.db/table-database-ids (mapv :table_id rows))]
-    [{} {}]))
+     (sandbox.db/table-database-ids (mapv :table_id rows))
+     (table-cols-once)]
+    [{} {} (table-cols-once)]))
 
 (defn- check-sandbox-columns
   "Throws a 400 when the Card of the sandbox `row` returns columns whose types differ from those of its Table, given the
   inputs [[columns-check-inputs]] read."
-  [[card-id->result-metadata table-id->database-id] {card-id :card_id, table-id :table_id}]
+  [[card-id->result-metadata table-id->database-id table-cols] {card-id :card_id, table-id :table_id}]
   (when card-id
     (when-let [result-metadata (not-empty (card-id->result-metadata card-id))]
-      (check-columns-match-table-of-database (table-id->database-id table-id) table-id result-metadata))))
-
-(mu/defn check-columns-match-table
-  "Make sure the result metadata data columns for the Card associated with the `sandbox` match up with the columns in
-  the Table that's getting sandboxed."
-  [sandbox :- [:map
-               [:card_id {:optional true} [:maybe ::lib.schema.id/card]]
-               [:table_id ::lib.schema.id/table]]]
-  (check-sandbox-columns (columns-check-inputs [sandbox]) sandbox))
+      (check-columns-match-table-cols (table-cols (table-id->database-id table-id) table-id) result-metadata))))
 
 (t2/define-before-update :model/Sandbox
   [sandbox]
@@ -192,7 +193,8 @@
             :when (not= original-result-metadata new-result-metadata)
             {table-id :table_id} gtaps-using-this-card]
       (try
-        (check-columns-match-table-of-database (table-id->database-id table-id) table-id new-result-metadata)
+        (check-columns-match-table-cols (table-field-names->cols (table-id->database-id table-id) table-id)
+                                        new-result-metadata)
         (catch clojure.lang.ExceptionInfo e
           (throw (ex-info (str (tru "Cannot update Card: Card is used for Sandboxing, and updates would violate sandbox rules.")
                                " "
@@ -318,6 +320,16 @@
   (when (and database-id table-database-id (not= database-id table-database-id))
     (throw (queries/refusal :other-database (tru "The query of a sandbox must be on the database of its table.") {}))))
 
+(defn- check-saved-question-sandboxing
+  "Throws a 400 with the `:reason` `:saved-question-sandboxing-unsupported` when the Database with `database-id` does
+  not support `:saved-question-sandboxing`."
+  [database-id]
+  (when-let [db (some-> database-id lib-be/application-database-metadata-provider lib.metadata/database)]
+    (when-not (driver.u/supports? (:engine db) :saved-question-sandboxing db)
+      (throw (queries/refusal :saved-question-sandboxing-unsupported
+                              (tru "Sandboxing with a saved question is not enabled for this database.")
+                              {})))))
+
 (defn- check-sandbox-cards
   "Throws a 400 unless every Sandbox of `rows`, each with its `:table_id` when it has one, satisfies these rules:
 
@@ -439,13 +451,6 @@
   (when-let [sandbox-ids (not-empty (sandbox.db/sandbox-ids-of-databases (mapv :id databases)))]
     (delete-sandboxes! sandbox-ids)))
 
-(defn- graph-sandbox-change
-  "The update row of `sandbox`, a sandbox of a permissions graph with an `:id`, when it holds a `:card_id` or
-  `:attribute_remappings` to set, else nil; a present key with a nil value clears that column."
-  [sandbox]
-  (when (some #(contains? sandbox %) [:card_id :attribute_remappings])
-    (assoc (u/select-keys-when sandbox :present #{:card_id :attribute_remappings}) :id (:id sandbox))))
-
 (defn- in-input-order
   "The stored Sandboxes `id->sandbox` of the `sandboxes` with an `:id` and the `created` ones of those without, in the
   order of `sandboxes`."
@@ -458,17 +463,213 @@
            [[] created]
            sandboxes)))
 
+(defn- new-top-question
+  [{:keys [query table_id group_id source_question_id] ::keys [result-metadata]} card-type creator-id]
+  (m/assoc-some
+   {:name                   (tru "Query of the sandbox of table {0} for group {1}" (str table_id) (str group_id))
+    :type                   card-type
+    :display                :table
+    :visualization_settings {}
+    :dataset_query          query
+    :database_id            (:database query)
+    :collection_id          (collections/sandbox-questions-collection-id)
+    :creator_id             creator-id
+    :source_question_id     source_question_id}
+   :result_metadata result-metadata))
+
+(defn- top-question-update
+  [top-id write card-type]
+  (cond-> (m/assoc-some {:id top-id, :dataset_query (:query write)} :result_metadata (::result-metadata write))
+    (contains? write :source_question_id) (assoc :source_question_id (:source_question_id write)
+                                                 :type               card-type)))
+
+(defn- save-top-questions!
+  "Returns the id of the top sandbox question of each of `writes` that gives a query, by the index of the write. A top
+  sandbox question takes the type of the source question its write names, and is a plain question otherwise, and the
+  columns `index->columns` holds for its write as its result metadata."
+  [writes id->stored index->columns creator-id]
+  (let [queried   (into []
+                        (keep-indexed (fn [i write]
+                                        (when (map? (:query write))
+                                          [i (m/assoc-some write ::result-metadata (index->columns i))])))
+                        writes)
+        card-ids  (into []
+                        (comp (mapcat (fn [[_ write]] [(:card_id (id->stored (:id write))) (:source_question_id write)]))
+                              (remove nil?)
+                              (distinct))
+                        queried)
+        id->card  (if (seq card-ids) (sandbox.db/card-rows-by-ids card-ids) {})
+        own-top   (fn [write]
+                    (let [sandbox-id (:id write)
+                          card       (id->card (:card_id (id->stored sandbox-id)))]
+                      (when (and card (= sandbox-id (:sandbox_id card)))
+                        (:id card))))
+        card-type (fn [write]
+                    (or (:type (id->card (:source_question_id write))) :question))
+        updates   (for [[_ write] queried
+                        :let [top-id (own-top write)]
+                        :when top-id]
+                    (top-question-update top-id write (card-type write)))
+        news      (filterv (comp nil? own-top second) queried)
+        created   (when (seq news)
+                    (queries.card/create-cards! (mapv (fn [[_ write]]
+                                                        (new-top-question (merge (id->stored (:id write)) write)
+                                                                          (card-type write)
+                                                                          creator-id))
+                                                      news)))]
+    (when (seq updates)
+      (queries.card/update-cards! (vec updates) {:writer :sandbox}))
+    (merge (into {} (keep (fn [[i write]] (when-let [top-id (own-top write)] [i top-id]))) queried)
+           (zipmap (map first news) (map :id created)))))
+
+(defn- sandbox-update
+  [write top-id]
+  (let [changes (cond-> (select-keys write [:id :attribute_remappings])
+                  (contains? write :query) (assoc :card_id top-id :upgrade_failure nil))]
+    (when (< 1 (count changes))
+      changes)))
+
+(defn- own-sandbox-questions!
+  [sandbox-id->kept]
+  (when (seq sandbox-id->kept)
+    (let [owned   (group-by :sandbox_id (sandbox.db/sandbox-questions-of-sandboxes (vec (keys sandbox-id->kept))))
+          owned?  (fn [sandbox-id id] (some #(= id (:id %)) (owned sandbox-id)))
+          claims  (for [[sandbox-id kept] sandbox-id->kept
+                        id    (sort kept)
+                        :when (not (owned? sandbox-id id))]
+                    {:id id, :sandbox_id sandbox-id})
+          dropped (for [[sandbox-id kept] sandbox-id->kept
+                        {:keys [id]} (owned sandbox-id)
+                        :when (not (contains? kept id))]
+                    id)]
+      (when (seq claims)
+        (queries.card/update-cards! (vec claims) {:writer :cascade}))
+      (when (seq dropped)
+        (queries.card/delete-cards! (vec dropped) {:writer :cascade})))))
+
+(defn- stored-columns
+  "The stored result metadata of the first of `cards` whose query is `query`, nil when none is or has metadata."
+  [query cards]
+  (some (fn [card]
+          (when (and (seq (:result_metadata card)) (queries/query-of-card? query card))
+            (:result_metadata card)))
+        cards))
+
+(defn- check-top-question-columns
+  "Throws a 400 unless the query of each of `writes` that gives one is on the Database of its Table, that Database
+  supports `:saved-question-sandboxing`, and the query returns columns that match those of its Table. Returns the stored
+  columns it checked for a query whose columns cannot be inferred, by the index of the write.
+
+  The columns of an MBQL query are inferred. Those of a native query are checked here only when it is the query of
+  the current top sandbox question or of the source question the write names, and that Card has stored result
+  metadata. Otherwise a native query is checked when the write saves the top sandbox question, from the result
+  metadata computed for it, if that is ready before the write ends; if it is not, the first run of the Sandbox fails
+  when its columns do not match."
+  [writes id->stored]
+  (let [queried               (into [] (keep-indexed (fn [i write] (when (map? (:query write)) [i write]))) writes)
+        table-id              (fn [write] (or (:table_id write) (:table_id (id->stored (:id write)))))
+        candidate-ids         (fn [write] (keep identity [(:card_id (id->stored (:id write))) (:source_question_id write)]))
+        card-ids              (into [] (comp (mapcat (comp candidate-ids second)) (distinct)) queried)
+        id->card              (if (seq card-ids) (sandbox.db/card-rows-by-ids card-ids) {})
+        table-id->database-id (if (seq queried) (sandbox.db/table-database-ids (mapv (comp table-id second) queried)) {})
+        table-cols            (table-cols-once)]
+    (into {}
+          (keep (fn [[i {:keys [query] :as write}]]
+                  (let [table-id    (table-id write)
+                        database-id (table-id->database-id table-id)]
+                    (check-same-database (:database query) database-id)
+                    (check-saved-question-sandboxing database-id)
+                    (if-let [columns (queries/infer-metadata-with-model-overrides query {:type :question})]
+                      (do (check-columns-match-table-cols (table-cols database-id table-id) columns)
+                          nil)
+                      (when-let [columns (stored-columns query (keep id->card (candidate-ids write)))]
+                        (check-columns-match-table-cols (table-cols database-id table-id) columns)
+                        [i columns])))))
+          queried)))
+
+(defn- checked-writes
+  "Runs the checks of [[save-sandboxes!]] that come before its first statement on `writes`, which give no `card_id`,
+  and returns what the save needs of them: `:writes` with their queries inlined, `:id->stored`, the stored Sandboxes
+  of those with an `:id`, `:index->reached`, the sandbox questions the query of each reads, and `:index->columns`,
+  the stored columns checked for a query whose columns cannot be inferred, each by the index of the write."
+  [writes]
+  (let [writes       (mapv sandbox.questions/inline-write-query writes)
+        existing-ids (into [] (comp (keep :id) (distinct)) writes)
+        id->stored   (if (seq existing-ids) (sandbox.db/sandboxes-by-ids existing-ids) {})
+        checked      {:writes         writes
+                      :id->stored     id->stored
+                      :index->reached (sandbox.questions/check-question-references writes id->stored)
+                      :index->columns (check-top-question-columns writes id->stored)}]
+    (sandbox.questions/check-remapping-columns writes id->stored)
+    checked))
+
+(mu/defn check-sandbox-write :- :nil
+  "Throws what [[save-sandboxes!]] throws for `write` before it writes, a 400 with the same `:reason` and message,
+  and writes nothing. A refusal that only the statements of the save give, such as a Card of another worktree, is not
+  made here."
+  [write :- ::sandbox.schema/sandbox.write]
+  (sandbox.questions/check-no-card-ids [write])
+  (lib-be/with-metadata-provider-cache
+    (checked-writes [write]))
+  nil)
+
+(mu/defn save-sandboxes! :- [:sequential ::sandbox.schema/sandbox]
+  "Apply `writes`, sandbox writes, in one transaction, and return each Sandbox as stored, in order. A write with an
+  `:id` updates that Sandbox, one without creates a Sandbox. A write with a `:query` saves it, snippets, segments and
+  measures inlined, as the query of the top sandbox question of the Sandbox, which then owns every sandbox question the
+  query reads at any depth and no other; a nil `:query` makes the Sandbox attribute-only and deletes its sandbox
+  questions; a write without one leaves them as they are.
+
+  Throws a 400 with a `:reason`, and changes nothing:
+
+  - for a `card_id`
+  - for a query that cannot be inlined
+  - for a query that reads a question that does not exist, an ordinary question, a sandbox question of another
+    Sandbox, the top sandbox question of its own Sandbox, or two copies of one original
+  - for a query on another Database than that of the Table
+  - for a query on a Database that does not support `:saved-question-sandboxing`
+  - for a top sandbox question whose columns do not match the Table
+  - for an attribute remapping to a column that the MBQL query of the top sandbox question does not return"
+  [writes :- [:sequential ::sandbox.schema/sandbox.write]
+   opts   :- [:map {:closed true}
+              [:creator-id [:maybe ::lib.schema.id/user]]]]
+  (sandbox.questions/check-no-card-ids writes)
+  (if (empty? writes)
+    []
+    ;; one metadata provider for each Database across the queries of the write; a REST request has one already
+    (lib-be/with-metadata-provider-cache
+      (t2/with-transaction [_conn]
+        (let [{:keys [writes id->stored index->reached index->columns]} (checked-writes writes)
+              index->top     (save-top-questions! writes id->stored index->columns (:creator-id opts))
+              _              (update-sandboxes! (into [] (keep-indexed (fn [i write]
+                                                                         (when (:id write)
+                                                                           (sandbox-update write (index->top i)))))
+                                                      writes))
+              created        (create-sandboxes! (into [] (keep-indexed (fn [i write]
+                                                                         (when-not (:id write)
+                                                                           (cond-> (select-keys write [:group_id :table_id :attribute_remappings])
+                                                                             (index->top i) (assoc :card_id (index->top i))))))
+                                                      writes))
+              sandbox-ids    (in-input-order (map #(select-keys % [:id]) writes) #(hash-map :id %) created)]
+          (own-sandbox-questions! (into {}
+                                        (keep-indexed (fn [i write]
+                                                        (when (contains? write :query)
+                                                          [(:id (nth sandbox-ids i))
+                                                           (cond-> (set (index->reached i))
+                                                             (index->top i) (conj (index->top i)))])))
+                                        writes))
+          (let [id->sandbox (sandbox.db/sandboxes-by-ids (mapv :id sandbox-ids))]
+            (mapv (comp id->sandbox :id) sandbox-ids)))))))
+
 (defenterprise upsert-sandboxes-for-graph!
-  "Create new `sandboxes` or update existing ones, returning each as stored, in order. If a sandbox has an `:id` it will
-  be updated, otherwise it will be created. New sandboxes must have a `:table_id` corresponding to a sandboxed query
-  path in the `permissions` table; if this does not exist, the sandbox will not be created."
+  "Create new `sandboxes` or update existing ones, returning each as stored with its sandbox questions, in order. If a
+  sandbox has an `:id` it will be updated, otherwise it will be created. New sandboxes must have a `:table_id`
+  corresponding to a sandboxed query path in the `permissions` table; if this does not exist, the sandbox will not be
+  created."
   :feature :sandboxes
   [sandboxes]
-  (let [existing-ids (into [] (keep :id) sandboxes)]
-    (update-sandboxes! (into [] (keep graph-sandbox-change) (filter :id sandboxes)))
-    (let [created     (create-sandboxes! (filterv (complement :id) sandboxes))
-          id->sandbox (if (seq existing-ids) (sandbox.db/sandboxes-by-ids existing-ids) {})]
-      (in-input-order sandboxes id->sandbox created))))
+  (sandbox.questions/assoc-questions (save-sandboxes! (mapv #(dissoc % :permission_id) sandboxes)
+                                                      {:creator-id api/*current-user-id*})))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
