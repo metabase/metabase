@@ -165,6 +165,40 @@ describe("scenarios > search", () => {
           });
         });
       });
+
+      it("should keep Apply reachable when the types don't fit a short window", () => {
+        // The popover caps its height at 50vh, which is 200px here
+        cy.viewport(1280, 400);
+        cy.intercept("GET", "/api/search?q=*").as("search");
+        cy.visit("/");
+
+        H.commandPaletteSearch("e");
+        cy.wait("@search");
+
+        cy.findByTestId("type-search-filter").click();
+        H.popover().within(() => {
+          cy.findAllByRole("checkbox").should(
+            "have.length",
+            typeFilters.length,
+          );
+          // Without overflow this test passes whether or not the list scrolls
+          cy.findByTestId("type-filter-checkbox-group")
+            .parent()
+            .should(($content) => {
+              expect($content[0].scrollHeight).to.be.greaterThan(
+                $content[0].clientHeight,
+              );
+            });
+          cy.findAllByRole("checkbox").each((checkbox) => {
+            cy.wrap(checkbox).click();
+          });
+          cy.findByText("Apply").click();
+        });
+
+        typeFilters.forEach(({ type }) => {
+          cy.url().should("contain", `type=${type}`);
+        });
+      });
     });
 
     describe("created_by filter", () => {
