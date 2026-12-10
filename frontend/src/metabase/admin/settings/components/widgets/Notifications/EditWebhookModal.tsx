@@ -30,8 +30,10 @@ export const EditWebhookModal = ({
   channel,
 }: CreateWebhookModalProps) => {
   const [editChannel] = useEditChannelMutation();
-  const [deleteChannel] = useDeleteChannelMutation();
-  const [fetchUsageInfo] = useLazyGetChannelUsageInfoQuery();
+  const [deleteChannel, { isLoading: isDeletingChannel }] =
+    useDeleteChannelMutation();
+  const [fetchUsageInfo, { isFetching: isFetchingUsageInfo }] =
+    useLazyGetChannelUsageInfoQuery();
   const { modalContent: confirmationModal, show: showConfirmation } =
     useConfirmation();
   const { sendErrorToast } = useMetadataToasts();
@@ -106,6 +108,7 @@ export const EditWebhookModal = ({
           onSubmit={handleSumbit}
           onCancel={onClose}
           onDelete={handleDelete}
+          isDeleting={isFetchingUsageInfo || isDeletingChannel}
           initialValues={initialValues}
           submitLabel={t`Save changes`}
         />

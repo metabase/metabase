@@ -13,7 +13,9 @@ export const setupWebhookChannelsEndpoint = (
 
 export const setupChannelUsageInfoEndpoint = (
   channelId: NotificationChannel["id"],
-  usageInfo: NotificationChannelUsageInfo,
+  usageInfo:
+    | NotificationChannelUsageInfo
+    | Promise<NotificationChannelUsageInfo>,
   { error }: { error?: string } = {},
 ) => {
   fetchMock.get(
@@ -24,10 +26,16 @@ export const setupChannelUsageInfoEndpoint = (
 
 export const setupUpdateChannelEndpoint = (
   channel: NotificationChannel,
-  { error }: { error?: string } = {},
+  {
+    error,
+    response = channel,
+  }: {
+    error?: string;
+    response?: Promise<NotificationChannel> | NotificationChannel;
+  } = {},
 ) => {
   fetchMock.put(
     `path:/api/channel/${channel.id}`,
-    error === undefined ? channel : { status: 400, body: error },
+    error === undefined ? response : { status: 400, body: error },
   );
 };

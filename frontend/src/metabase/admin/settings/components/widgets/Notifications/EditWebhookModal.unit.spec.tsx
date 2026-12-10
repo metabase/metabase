@@ -7,6 +7,7 @@ import {
 } from "__support__/server-mocks/channel";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
+import { defer } from "metabase/utils/promise";
 import type {
   NotificationChannel,
   NotificationChannelUsageInfo,
@@ -19,14 +20,18 @@ import {
 import { EditWebhookModal } from "./EditWebhookModal";
 
 interface SetupOpts {
-  usageInfo?: NotificationChannelUsageInfo;
+  usageInfo?:
+    | NotificationChannelUsageInfo
+    | Promise<NotificationChannelUsageInfo>;
   usageInfoErrorMessage?: string;
+  deleteResponse?: Promise<NotificationChannel>;
   deleteErrorMessage?: string;
 }
 
 const setup = ({
   usageInfo = createMockChannelUsageInfo(),
   usageInfoErrorMessage,
+  deleteResponse,
   deleteErrorMessage,
 }: SetupOpts = {}) => {
   const channel = createMockChannel();
@@ -35,7 +40,10 @@ const setup = ({
   setupChannelUsageInfoEndpoint(channel.id, usageInfo, {
     error: usageInfoErrorMessage,
   });
-  setupUpdateChannelEndpoint(channel, { error: deleteErrorMessage });
+  setupUpdateChannelEndpoint(channel, {
+    error: deleteErrorMessage,
+    response: deleteResponse,
+  });
 
   renderWithProviders(
     <>
@@ -145,5 +153,35 @@ describe("EditWebhookModal", () => {
       ),
     ).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
+  });
+  it("should disable the delete button while the counts load and while the delete runs", async () => {
+    const usageInfo = defer<NotificationChannelUsageInfo>();
+    const deleted = defer<NotificationChannel>();
+    const { channel, onClose } = setup({
+      usageInfo: usageInfo.promise,
+      deleteResponse: deleted.promise,
+    });
+    const getDeleteButton = () =>
+      screen.getByRole("button", {
+        name: /Delete this destination/,
+        hidden: true,
+      });
+
+    await userEvent.click(getDeleteButton());
+    await waitFor(() => expect(getDeleteButton()).toBeDisabled());
+
+    usageInfo.resolve(createMockChannelUsageInfo());
+    const confirmation = await screen.findByTestId("confirm-modal");
+    expect(getDeleteButton()).toBeEnabled();
+
+    await userEvent.click(
+      within(confirmation).getByRole("button", { name: "Delete" }),
+    );
+    await waitFor(() => expect(getDeleteButton()).toBeDisabled());
+    expect(onClose).not.toHaveBeenCalled();
+
+    deleted.resolve(channel);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(await getDeleteRequestBodies(channel)).toEqual([{ active: false }]);
   });
 });
