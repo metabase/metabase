@@ -330,7 +330,11 @@
                              bookmark-model _ {fk id-1, :user_id rasta}]
                 (is (= [[search-model id-2 (str search-model " crowberto loved")]
                         [search-model id-1 (str search-model " normal")]]
-                       (search-results :bookmarked search-model {:current-user-id crowberto})))))))))))
+                       (search-results :bookmarked search-model {:current-user-id crowberto})))
+                (testing "and reports which one the user bookmarked"
+                  (is (= {id-1 false, id-2 true}
+                         (into {} (map (juxt :id :bookmark))
+                               (search-results** search-model {:current-user-id crowberto})))))))))))))
 
 (deftest user-recency-test
   ;; Create the temporary index table before `with-temp` opens its transaction. On H2 and MySQL, DDL on the
