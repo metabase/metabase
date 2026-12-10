@@ -796,9 +796,9 @@
     (try
       (mt/with-dynamic-fn-redefs [search.db/insert-lease! (fn [conn row]
                                                             (reset! owner (:owner row))
-                                                            (u/prog1 (insert! conn row)
-                                                              (while (not (u/deadline-passed? deadline))
-                                                                (Thread/sleep 5))))
+                                                            (while (not (u/deadline-passed? deadline))
+                                                              (Thread/sleep 5))
+                                                            (insert! conn row))
                                   search.db/delete-lease! (fn [conn engine version lang-code owner]
                                                             (reset! committed-before? (committed-owner? owner))
                                                             (delete! conn engine version lang-code owner))]
