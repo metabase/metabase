@@ -17,7 +17,6 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.execute.legacy-impl :as sql-jdbc.legacy]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
-   [metabase.driver.sql-jdbc.sync.describe-database :as sql-jdbc.describe-database]
    [metabase.driver.sql.parameters.substitution :as sql.params.substitution]
    [metabase.driver.sql.pivot :as sql.pivot]
    [metabase.driver.sql.query-processor :as sql.qp]
@@ -614,18 +613,6 @@
 ;;; |                                                      Sync                                                      |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defn- have-select-privilege?
-  "Checks whether the connected user has permission to select from the given `table-name`, in the given `schema`.
-  Adapted from the legacy Presto driver implementation."
-  [driver conn schema table-name]
-  (try
-    (let [sql (sql-jdbc.describe-database/simple-select-probe-query driver schema table-name)]
-      ;; if the query completes without throwing an Exception, we can SELECT from this table
-      (jdbc/reducible-query {:connection conn} sql)
-      true)
-    (catch Throwable _
-      false)))
-
 (defn- describe-schema
   "Gets a set of maps for all tables in the given `catalog` and `schema`. Adapted from the legacy Presto driver
   implementation."
@@ -633,7 +620,7 @@
   (let [sql (describe-schema-sql driver catalog schema)]
     (log/tracef "Running statement in describe-schema for %s.%s" catalog schema)
     (into #{} (comp (filter (fn [{table-name :table}]
-                              (have-select-privilege? driver conn schema table-name)))
+                              (sql-jdbc.sync/have-select-privilege? driver conn schema table-name)))
                     (map (fn [{table-name :table}]
                            {:name        table-name
                             :schema      schema})))

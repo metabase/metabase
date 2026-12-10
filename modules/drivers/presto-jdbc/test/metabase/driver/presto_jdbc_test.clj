@@ -10,6 +10,7 @@
    [metabase.driver.presto-jdbc :as presto-jdbc]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
+   [metabase.driver.sql-jdbc.sync.describe-database :as sql-jdbc.describe-database]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
@@ -46,6 +47,20 @@
                                                           "test_data_checkins"
                                                           "test_data_users"}
                                                         :name)) %)))))))
+
+(deftest describe-database-skips-unreadable-tables-test
+  (mt/test-driver :presto-jdbc
+    (testing "a table whose SELECT probe fails is left out"
+      (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/simple-select-probe-query
+                                  (fn [_driver _schema table-name]
+                                    [(if (= table-name "test_data_checkins")
+                                       "SELECT * FROM no_such_table_for_the_probe"
+                                       "SELECT 1")])]
+        (is (= #{"test_data_categories" "test_data_users" "test_data_venues"}
+               (into #{}
+                     (comp (map :name)
+                           (filter #{"test_data_categories" "test_data_venues" "test_data_checkins" "test_data_users"}))
+                     (:tables (driver/describe-database :presto-jdbc (lib.metadata/database (mt/metadata-provider)))))))))))
 
 (deftest ^:parallel describe-table-test
   (mt/test-driver :presto-jdbc
