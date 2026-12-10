@@ -32,7 +32,8 @@ function useCatalogTestsOfType<K extends DataTestType>(
   testType: K,
 ): DataTestQueryResult<SuiteCatalogTestOf<K>[]> {
   const definition = getDataTestTypeDefinition(testType);
-  const { data, isLoading, error } = definition.useListAllTestsQuery();
+  const { data, isLoading, isFetching, error } =
+    definition.useListAllTestsQuery();
 
   const catalogTests = useMemo(
     () =>
@@ -44,7 +45,7 @@ function useCatalogTestsOfType<K extends DataTestType>(
     [testType, data, definition],
   );
 
-  return { data: catalogTests, isLoading, error };
+  return { data: catalogTests, isLoading, isFetching, error };
 }
 
 export function useSuiteTestCatalog(): SuiteTestCatalog {
