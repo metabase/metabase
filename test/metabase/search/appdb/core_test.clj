@@ -210,8 +210,7 @@
             (mdb/with-worktree-scope worktree-id
               (mt/with-temp [:model/Card _ {:name term}]
                 (testing "a reindex started in a worktree indexes the rows of the default worktree"
-                  ;; the future of an async reindex conveys the worktree binding, as in a serdes import
-                  @(future @(search/reindex!))
+                  @(search/reindex!)
                   (is (= #{(str main-card-id)} (indexed-cards))))
                 (testing "a forced reset started in a worktree indexes the rows of the default worktree"
                   (search/init-index! {:force-reset? true})

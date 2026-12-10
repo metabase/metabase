@@ -216,8 +216,9 @@
 
 (defn init-index!
   "Ensure there is an index ready to be populated.
-  Works in the default remote sync worktree whichever one the caller works in, since the indexes hold only its rows."
+  Works in the default remote sync worktree, whichever one the caller works in."
   [& {:as opts}]
+  ;; the indexes hold only the rows of the default worktree
   (mdb/with-default-worktree-scope
     (init-index-logic! opts)))
 
@@ -227,12 +228,12 @@
   The active index keeps receiving updates meanwhile.
   With `:in-place? true`, empties and repopulates the active index instead.
   Runs asynchronously and returns a future.
-  Runs synchronously and returns a delivered promise when `:async?` is false or
-  [[search.ingestion/*force-sync*]] is true.
-  Works in the default remote sync worktree whichever one the caller works in, since the indexes hold only its rows."
+  Runs synchronously and returns a delivered promise if `:async?` is false or [[search.ingestion/*force-sync*]] is true.
+  Works in the default remote sync worktree, whichever one the caller works in."
   [& {:keys [async?] :or {async? true} :as opts}]
   (let [f (fn []
             (try
+              ;; the indexes hold only the rows of the default worktree
               (mdb/with-default-worktree-scope
                 (reindex-logic! opts))
               (catch Exception e
