@@ -1,6 +1,7 @@
 (ns metabase-enterprise.data-testing.models
   (:require
    [java-time.api :as t]
+   [medley.core :as m]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
@@ -361,23 +362,27 @@
                                                    model subject-key
                                                    (into [] (comp (map subject-key) (distinct)) written)))
           counts                          (frequencies (map subject+name (concat stored written)))]
-      (when-let [taken (first (filter #(< 1 (counts (subject+name %))) written))]
-        (let [test-name (pr-str (:name taken))]
-          (throw (ex-info (if-let [other (first (filter #(= (subject+name taken) (subject+name %)) stored))]
-                            (duplicate-name-message test-type test-name (str (:id other)))
-                            (tru "Two of the tests would be named {0}." test-name))
-                          {:status-code (data-testing.errors/status-code ::data-testing.errors/duplicate-name)
-                           :error-code  (data-testing.errors/code (str (name test-type) "-test")
-                                                                  ::data-testing.errors/duplicate-name)})))))))
+      (when-let [taken (m/find-first #(< 1 (counts (subject+name %))) written)]
+        (let [test-name (pr-str (:name taken))
+              other     (m/find-first #(= (subject+name taken) (subject+name %)) stored)
+              message   (if other
+                          (duplicate-name-message test-type test-name (str (:id other)))
+                          (tru "Two of the tests would be named {0}." test-name))]
+          (data-testing.errors/refusing
+           (str (name test-type) "-test")
+           #(throw (data-testing.errors/ex ::data-testing.errors/duplicate-name message {}))))))))
 
 (defn- renamed-tests
   "The saved tests of `model` that `updates` give a new name or subject, each as `id->stored` holds it with its update
-  applied. A test that keeps both is left out, so an edit of a test that already shares its name with another one is
-  not refused, and so is a test that is not stored, which the update leaves alone."
+  applied. The rows of one id merge in order, the last value of a column winning, as [[mdb/update-batched!]] writes
+  them. Left out: a test that keeps both its name and its subject, so that an edit of a test that already shares its
+  name with another one is not refused, and a test that is not stored, which the update does not write."
   [model updates id->stored]
-  (let [subject-key (:subject-key (saved-test-spec model))]
-    (for [{:keys [id] :as changes} updates
-          :let  [stored (id->stored id)]
+  (let [subject-key (:subject-key (saved-test-spec model))
+        id->changes (reduce (fn [acc row] (update acc (:id row) merge row)) {} updates)]
+    (for [id    (distinct (map :id updates))
+          :let  [changes (id->changes id)
+                 stored  (id->stored id)]
           :when (and stored
                      (some #(and (contains? changes %) (not= (get changes %) (get stored %))) [subject-key :name]))]
       (merge (select-keys stored [:id subject-key :name]) (select-keys changes [subject-key :name])))))

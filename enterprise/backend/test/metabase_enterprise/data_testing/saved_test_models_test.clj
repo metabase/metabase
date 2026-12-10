@@ -545,6 +545,10 @@
                (testing "moving a test named A to the subject is refused"
                  (is (= (taken-by a) (refusal #(update! [{:id other-test subject-key subject-id}]))))
                  (is (= other-subject-id (t2/select-one-fn subject-key model :id other-test))))
+               (testing "rows of one test in one call are checked as the update merges them, the last value winning"
+                 (is (nil? (refusal #(update! [{:id b :name "A"} {:id b :name "C"}]))))
+                 (is (nil? (refusal #(update! [{:id b :name "D"} {:id b :name "D"}]))))
+                 (is (= ["D"] (names-of model [b]))))
                (testing "two tests may swap their names in one call"
                  (update! [{:id a :name "B"} {:id b :name "A"}])
                  (is (= ["B" "A"] (names-of model [a b]))))
