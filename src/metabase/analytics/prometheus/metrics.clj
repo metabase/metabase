@@ -241,7 +241,8 @@
                                           "API searches take no permit.")
                         :labels      [:outcome]})
    ;; Refreshed at scrape time by the `pull-collector` in `metabase.metabot.tools.search`. They sample the permits, so
-   ;; they miss a burst between two scrapes. The attempts counter and the `queue` stage of `stage-ms` see every one.
+   ;; they miss a burst between two scrapes. The attempts counter sees every attempt, and the `queue` stage of
+   ;; `stage-ms` sums the waits of Metabot and MCP searches.
    (prometheus/gauge :metabase-search/permits-in-use
                      {:description "Shared search permits held now. One Metabot or MCP search can hold all of them."})
    (prometheus/gauge :metabase-search/permits-waiting
