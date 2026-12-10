@@ -1,8 +1,8 @@
 (ns metabase-enterprise.metabot.call-records
   "Enterprise implementation of [[metabase.metabot.call-records]]: writes `metabot_llm_call` and `metabot_tool_call`."
   (:require
-   [java-time.api :as t]
    [metabase.api.common :as api]
+   [metabase.metabot.db :as metabot.db]
    [metabase.metabot.models.metabot-llm-call :as metabot-llm-call]
    [metabase.metabot.models.metabot-tool-call :as metabot-tool-call]
    [metabase.metabot.persistence :as metabot.persistence]
@@ -28,6 +28,15 @@
   (cond-> s
     (and (string? s) (> (count s) limit)) (subs 0 limit)))
 
+(defenterprise now
+  "The app database's time now, or nil when the read failed. Every time in the records is one of these, as the
+  `created_at` and `finished_at` of the turn's MetabotMessage are, so the times of a turn's rows are in the order
+  the events happened in, whatever the clock of this server reads."
+  :feature :none
+  []
+  (logging-failure "read the app database's time"
+                   (metabot.db/app-db-now)))
+
 (defenterprise record-llm-call-start!
   "Record the start of attempt number `attempt` of the LLM call that `tracking-opts` describes, with the trace of the
   calling thread. Returns the id of the MetabotLlmCall, or nil when the insert failed."
@@ -45,7 +54,7 @@
                                   :model           (limited model 255)
                                   :iteration       iteration
                                   :attempt         attempt
-                                  :started_at      (t/offset-date-time)
+                                  :started_at      (metabot.db/app-db-now)
                                   :status          "running"
                                   :trace_id        (tracing/current-trace-id)}])))))
 
@@ -57,7 +66,7 @@
     (logging-failure "record the end of an LLM call"
                      (metabot-llm-call/update-metabot-llm-calls!
                       [(cond-> {:id          llm-call-id
-                                :finished_at (or finished-at (t/offset-date-time))
+                                :finished_at (or finished-at (metabot.db/app-db-now))
                                 :status      status}
                          error-class    (assoc :error_class (limited error-class 255))
                          error-status   (assoc :error_status error-status)
@@ -76,7 +85,7 @@
                                   :message_id   message-id
                                   :tool_call_id (limited (str tool-call-id) 255)
                                   :tool_name    (limited (str tool-name) 255)
-                                  :created_at   (t/offset-date-time)
+                                  :created_at   (metabot.db/app-db-now)
                                   :status       "running"
                                   :input        (force input)}])))))
 
@@ -91,7 +100,7 @@
                            status (or status (if error "error" "ok"))]
                        (metabot-tool-call/update-metabot-tool-calls!
                         [(cond-> {:id          tool-call-record-id
-                                  :finished_at (t/offset-date-time)
+                                  :finished_at (metabot.db/app-db-now)
                                   :status      status}
                            started-at     (assoc :started_at started-at)
                            trace-id       (assoc :trace_id trace-id)

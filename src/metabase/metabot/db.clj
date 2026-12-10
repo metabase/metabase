@@ -4,6 +4,7 @@
   and transactions."
   (:require
    [clojure.string :as str]
+   [java-time.api :as t]
    [malli.util :as mut]
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
@@ -21,7 +22,9 @@
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.time LocalDateTime)))
 
 (declare collection metabot-metrics-and-models-query root-collections-of-types)
 
@@ -371,6 +374,32 @@
   (t2/insert! :model/MetabotUsedTable rows))
 
 ;;; ------------------------------------------- LLM calls and tool calls -------------------------------------------
+
+(defn app-db-now
+  "The app database's time now, as an `OffsetDateTime`. A time read here and a `created_at` that the app database
+  stamped are times of one clock, whatever the clock of this server reads.
+
+  On Postgres this is the time of the statement, because `now()` there is the start of the transaction. On H2 the
+  value is fixed for a transaction: every read in one transaction gives the time of its start.
+
+  H2 and MySQL give this time with no zone, as the local time of the session. It gets its instant the way the
+  `created_at` of a row gets one:
+
+  - On H2 a `created_at` is the column default `LOCALTIMESTAMP`, which H2 stores with the zone of the session.
+    The cast here is the same conversion.
+  - On MySQL [[metabase.app-db.jdbc-protocols]] reads a `TIMESTAMP` as a local time in the zone of this JVM. The
+    conversion here is the same one.
+
+  In the hour that a zone repeats in autumn, a local time is two instants. Both sides then take the earlier one,
+  so the difference between two times is right unless the clock change is between them."
+  []
+  (let [now (:now (t2/query-one {:select [[(case (mdb/db-type)
+                                             :postgres [:statement_timestamp]
+                                             :h2       [:cast [:current-timestamp] :timestamp-with-time-zone]
+                                             [:current-timestamp])
+                                           :now]]}))]
+    (cond-> now
+      (instance? LocalDateTime now) (t/offset-date-time (t/zone-id)))))
 
 (mu/defn abort-open-llm-calls! :- :int
   "Set the MetabotLlmCalls of the MetabotMessages with `message-ids` that have no end to `aborted`, ended at
