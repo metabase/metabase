@@ -707,7 +707,7 @@
              [:sql [:string {:min 1}]]
              [:template_tags {:optional true}
               [:maybe [:map-of
-                       {:description (str "One entry per {{tag}} in the SQL, keyed by tag name; a name "
+                       {:description (str "At most one entry per {{tag}} in the SQL, keyed by tag name; a name "
                                           "absent from the SQL is an error. When an update of a single-stage "
                                           "native card keeps its database, a tag left out keeps its stored "
                                           "settings if the card already has a tag of that name. An entry "
