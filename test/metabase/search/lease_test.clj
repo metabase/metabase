@@ -786,6 +786,23 @@
       (finally
         (delete-coordinate! coordinate)))))
 
+(deftest claim-committed-after-the-deadline-is-removed-test
+  (let [coordinate  (coordinate)
+        deadline-ns (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS 500))
+        insert!     (dynamic-redefs/original-fn #'search.db/insert-lease!)
+        owner       (atom nil)]
+    (try
+      (mt/with-dynamic-fn-redefs [search.db/insert-lease! (fn [conn row]
+                                                            (reset! owner (:owner row))
+                                                            (u/prog1 (insert! conn row)
+                                                              (Thread/sleep (long (inc (quot (- deadline-ns (System/nanoTime))
+                                                                                             1000000))))))]
+        (is (nil? (lease/try-acquire! coordinate {:deadline-ns deadline-ns}))))
+      (is (some? @owner))
+      (is (not (committed-owner? @owner)))
+      (finally
+        (delete-coordinate! coordinate)))))
+
 (deftest postgres-lock-limit-ends-with-its-transaction-test
   ;; A transaction-pooling proxy such as PgBouncer can run each autocommit statement on a different server connection.
   (when (= :postgres (mdb/db-type))
