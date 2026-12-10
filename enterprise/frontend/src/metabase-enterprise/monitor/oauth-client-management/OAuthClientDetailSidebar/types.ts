@@ -10,7 +10,9 @@ export type OAuthClientDetailSidebarProps = {
   clientFromPage: OAuthClient | undefined;
   prevClientId: OAuthClientId | undefined;
   nextClientId: OAuthClientId | undefined;
+  isRevoking: boolean;
   onNavigate: (clientId: OAuthClientId) => void;
+  onRevokeClient: (client: OAuthClient) => void;
   onClose: () => void;
 };
 
@@ -27,4 +29,10 @@ export type ClientUsersProps = {
 
 export type ClientActivityProps = {
   clientId: OAuthClientId;
+};
+
+export type SidebarFooterProps = {
+  client: OAuthClient;
+  isRevoking: boolean;
+  onRevokeClient: (client: OAuthClient) => void;
 };
