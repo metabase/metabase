@@ -71,6 +71,10 @@ import { NotebookProvider } from "../Notebook/context";
 import { getDefaultJoinStrategy } from "./JoinDraft/utils";
 import { JoinStep } from "./JoinStep";
 
+jest.mock("../ClauseStep/ClausePopover.module.css", () => ({
+  dropdownContent: "dropdownContent",
+}));
+
 const SAMPLE_DATABASE = createSampleDatabase();
 const ANOTHER_DATABASE_ID = 2;
 const ANOTHER_DATABASE_TABLE_ID = 100;
@@ -2077,6 +2081,36 @@ describe("Notebook Editor > Join Step", () => {
         expect(condition.rhsExpression.displayName).toBe(expectedColumnName);
       },
     );
+    it("should scroll the column list inside the dropdown, not the dropdown itself, so the temporal bucket popover is not clipped in Safari (metabase#82029)", async () => {
+      const { getRecentJoin } = setup({ step: createMockNotebookStep() });
+
+      await userEvent.click(await screen.findByText("Browse all"));
+      const pickerModal = await screen.findByTestId("entity-picker-modal");
+      await userEvent.click(await within(pickerModal).findByText("Databases"));
+      await userEvent.click(await screen.findByText(/Sample Database/));
+      await userEvent.click(await within(pickerModal).findByText("Reviews"));
+      await selectColumnWithBucket("Month");
+      await selectColumnWithBucket("Month");
+
+      await userEvent.click(screen.getByLabelText("Left column"));
+      const columnPicker = await screen.findByTestId("lhs-column-picker");
+      const dropdown = screen.getByRole("dialog");
+      const content = within(dropdown).getByTestId("popover-content");
+      expect(content).toHaveClass("dropdownContent");
+      expect(within(content).getByTestId("lhs-column-picker")).toBe(
+        columnPicker,
+      );
+
+      await userEvent.click(
+        within(columnPicker).getByLabelText("Temporal bucket"),
+      );
+      expect(within(content).getByText("Year")).toBeInTheDocument();
+      await userEvent.click(within(content).getByText("Year"));
+
+      const [condition] = getRecentJoin().conditions;
+      expect(condition.lhsExpression.displayName).toBe("Created At: Year");
+      expect(condition.rhsExpression.displayName).toBe("Created At: Year");
+    });
   });
 
   describe("expressions in conditions", () => {
