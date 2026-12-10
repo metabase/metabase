@@ -27,11 +27,11 @@
 ;;; ---------------------------------------------- notification_channels ----------------------------------------------
 
 (deftest notification-channels-email-test
-  (testing "with no SMTP host, it says that Metabase skips each email and writes no task history row for it"
+  (testing "with no SMTP host, it says that Metabase sends no email but records each email send as a success"
     (mt/with-temporary-setting-values [email-smtp-host nil]
-      (is (str/includes? (channels-out) (str "- SMTP host set: no. Metabase sends no email. It skips each email of "
-                                             "an alert or a dashboard subscription, and writes no task history row "
-                                             "for it.")))))
+      (is (str/includes? (channels-out) (str "- SMTP host set: no. Metabase sends no email, but its task history "
+                                             "still shows each email of an alert or a dashboard subscription as a "
+                                             "successful channel-send.")))))
   (testing "with an SMTP host, it gives the port, security and whether credentials are set, never their values"
     (mt/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
                                        email-smtp-port     587
@@ -69,11 +69,12 @@
       (is (not (str/includes? (channels-out) "Custom SMTP server"))))))
 
 (deftest notification-channels-slack-test
-  (testing "with no Slack app token, it says that Metabase skips each Slack message and writes no task history row for it"
+  (testing "with no Slack app token, it says that each send with a Slack channel fails, and with which error"
     (mt/with-temporary-setting-values [slack-app-token nil]
-      (is (str/includes? (channels-out) (str "- Slack app token set: no. Metabase sends no Slack message. It skips "
-                                             "each Slack message of an alert or a dashboard subscription, and writes "
-                                             "no task history row for it.")))))
+      (is (str/includes? (channels-out) (str "- Slack app token set: no. Metabase sends no Slack message. Each send "
+                                             "of an alert or a dashboard subscription with a Slack channel fails, and "
+                                             "its notification-send row has the error \"Assert failed: "
+                                             "(channel.settings/slack-configured?)\".")))))
   (testing "after a Disconnect, which stores the token as refused, it does not say that Slack refused a token"
     (mt/with-temporary-setting-values [slack-app-token nil slack-token-valid? false]
       (is (not (str/includes? (channels-out) "Slack refused the token")))))
