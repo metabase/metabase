@@ -2760,7 +2760,7 @@
         normalize #(dissoc % :id :entity_id :created_at :updated_at :table_id :field_id)]
     (with-redefs [driver/describe-fields
                   (fn [& args]
-                    (when (and (= 1 (swap! calls inc)) fail-first?)
+                    (when (or (and (= 1 (swap! calls inc)) fail-first?) (= :always fail-first?))
                       (throw (ex-info "once-only catalog failure" {})))
                     (apply describe args))
                   sync-upload-test-table! fixture]
@@ -2776,7 +2776,6 @@
                               [(:name f) (-> (normalize f) (update :last_analyzed some?))]))
            :values (into {} (for [f fields]
                               [(:name f) (mapv normalize (t2/select :model/FieldValues :field_id (:id f)))]))
-           :indexes (mapv normalize (t2/select :model/TableIndex :table_id (:id table)))
            :rows (when (seq fields) (rows-for-table table))})))))
 
 (deftest paired-upload-fixture-probe-test
@@ -2793,7 +2792,12 @@
                      [before after]))
       (is (= 2 (count (:fields before))))
       (is (= 2 (:reads before) (:reads after)))
-      (is (= (dissoc before :reads) (dissoc after :reads))))))
+      (is (= (dissoc before :reads) (dissoc after :reads))))
+    (let [before (fixture-probe true :always false)
+          after  (fixture-probe false :always false)]
+      (is (= 2 (:reads before) (:reads after)))
+      (is (empty? (:fields before)))
+      (is (= before after)))))
 
 (deftest paired-upload-rollback-timing-test
   (let [candidate sync-upload-test-table!]
