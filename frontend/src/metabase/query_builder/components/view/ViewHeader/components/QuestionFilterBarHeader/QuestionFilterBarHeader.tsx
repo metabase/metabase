@@ -34,6 +34,7 @@ export const QuestionFilterBarHeader = ({
   return (
     <Box
       className={ViewTitleHeaderS.FilterPanel}
+      bg="background_page-secondary"
       data-testid="qb-filters-panel"
     >
       <QueryFilterBar
