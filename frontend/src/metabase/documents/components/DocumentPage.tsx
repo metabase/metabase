@@ -62,6 +62,7 @@ import {
 } from "../selectors";
 
 import { DocumentArchivedEntityBanner } from "./DocumentArchivedEntityBanner";
+import { DocumentCardPanel } from "./DocumentCardPanel";
 import { DocumentHeader } from "./DocumentHeader";
 import styles from "./DocumentPage.module.css";
 import { DocumentRevisionHistorySidebar } from "./DocumentRevisionHistorySidebar";
@@ -298,6 +299,17 @@ export const DocumentPage = () => {
                     editorInstance={editorInstance}
                   />
                 </Box>
+              )}
+
+            {sidebarMode === "card-panel" &&
+              selectedQuestionId &&
+              selectedEmbedIndex !== null &&
+              editorInstance && (
+                <DocumentCardPanel
+                  cardId={selectedQuestionId}
+                  embedIndex={selectedEmbedIndex}
+                  editorInstance={editorInstance}
+                />
               )}
 
             {sidebarMode === "timeline-events" &&

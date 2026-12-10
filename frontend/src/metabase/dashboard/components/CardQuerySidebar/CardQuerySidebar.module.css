@@ -105,3 +105,22 @@
   white-space: pre-wrap;
   color: var(--mb-color-feedback-negative-strong);
 }
+
+/* PROTOTYPE: the panel on a standalone card, e.g. a chart in a document: it fills the height of its place */
+.Sidebar.isStandalone {
+  height: 100%;
+}
+
+/* The Chart / Display / Axes tabs of the standalone panel, in "Style" */
+.Tabs {
+  flex: none;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-lg) 0;
+  box-shadow: 0 1px 0 var(--mb-color-border-neutral);
+}
+
+/* "Done", at the bottom of the standalone panel */
+.Footer {
+  flex: none;
+  padding: var(--mantine-spacing-lg);
+  border-top: 1px solid var(--mb-color-border-neutral);
+}

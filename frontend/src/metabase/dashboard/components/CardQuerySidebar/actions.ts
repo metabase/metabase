@@ -75,8 +75,30 @@ import {
   readQuestionParts,
 } from "./question-parts";
 import { readQuestionSeries, restoreCardDraft } from "./restore-session";
+import {
+  getStandaloneDashCard,
+  isStandaloneCard,
+  loadStandaloneCardData,
+  updateStandaloneDashCard,
+} from "./standalone-cards";
 import { isNativeDatasetQuery } from "./summarized-query";
 import { getSummaryBase } from "./summary/utils";
+
+/** A card the panel edits: one on the dashboard, or a standalone one, e.g. in a document. */
+const readDashCard = (getState: GetState, dashcardId: DashCardId) =>
+  getStandaloneDashCard(dashcardId) ?? getDashCardById(getState(), dashcardId);
+
+const writeDashCard = (
+  dispatch: Dispatch,
+  id: DashCardId,
+  attributes: Partial<DashboardCard>,
+) => {
+  if (isStandaloneCard(id)) {
+    updateStandaloneDashCard(id, attributes);
+  } else {
+    dispatch(setDashCardAttributes({ id, attributes }));
+  }
+};
 
 type EditCardQueryOptions = {
   /** Open the panel on a new query in the notebook, not on the card's data */
@@ -295,7 +317,7 @@ export const applyCardDraft =
   ({ dashcardId, draft }: { dashcardId: DashCardId; draft: CardDraft }) =>
   (dispatch: Dispatch, getState: GetState) => {
     rememberCardDraft(dashcardId, draft);
-    const previous = getDashCardById(getState(), dashcardId);
+    const previous = readDashCard(getState, dashcardId);
     if (previous == null) {
       return;
     }
@@ -333,28 +355,29 @@ export const applyCardDraft =
             : { ...mapping, card_id: newCardId };
         })
       : [];
-    dispatch(
-      setDashCardAttributes({
-        id: dashcardId,
-        attributes: {
-          card,
-          card_id: card.id,
-          series,
-          visualization_settings: {
-            // A card that the visualizer combined becomes a card of this
-            // panel: without its visualizer settings, it shows these series
-            ...(wasQuestionCard
-              ? _.omit(previous.visualization_settings, "visualization")
-              : {}),
-            [LINKED_CARD_IDS_SETTING]: linkedCardIds,
-            [SPLIT_COUNTS_SETTING]: draftCards.map(
-              (draftCard) => draftCard.splitCount,
-            ),
-          },
-          parameter_mappings: parameterMappings,
-        },
-      }),
-    );
+    writeDashCard(dispatch, dashcardId, {
+      card,
+      card_id: card.id,
+      series,
+      visualization_settings: {
+        // A card that the visualizer combined becomes a card of this
+        // panel: without its visualizer settings, it shows these series
+        ...(wasQuestionCard
+          ? _.omit(previous.visualization_settings, "visualization")
+          : {}),
+        [LINKED_CARD_IDS_SETTING]: linkedCardIds,
+        [SPLIT_COUNTS_SETTING]: draftCards.map(
+          (draftCard) => draftCard.splitCount,
+        ),
+      },
+      parameter_mappings: parameterMappings,
+    });
+    if (isStandaloneCard(dashcardId)) {
+      [card, ...series].forEach((seriesCard) =>
+        loadStandaloneCardData(dispatch, dashcardId, seriesCard),
+      );
+      return;
+    }
     const dashcard = getDashCardById(getState(), dashcardId);
     [card, ...series].forEach((seriesCard) =>
       dispatch(
@@ -554,7 +577,7 @@ export const addCardSeries =
 
 /** The draft of a card on the dashboard: the one being edited, or read back from the card. */
 function getDashCardDraft(dashcardId: DashCardId, getState: GetState) {
-  const dashcard = getDashCardById(getState(), dashcardId);
+  const dashcard = readDashCard(getState, dashcardId);
   if (dashcard == null || !isQuestionDashCard(dashcard)) {
     return null;
   }
@@ -665,7 +688,7 @@ export const setCardDisplayType =
     display: CardDisplayType;
   }) =>
   (dispatch: Dispatch, getState: GetState) => {
-    const dashcard = getDashCardById(getState(), dashcardId);
+    const dashcard = readDashCard(getState, dashcardId);
     if (dashcard == null || !isQuestionDashCard(dashcard)) {
       return;
     }
@@ -697,21 +720,14 @@ export const setCardDisplayType =
       .forEach((card) => {
         seriesSettings[card.name] = { ...seriesSettings[card.name], display };
       });
-    dispatch(
-      setDashCardAttributes({
-        id: dashcardId,
-        attributes: {
-          card: withDisplay(dashcard.card, true),
-          series: (dashcard.series ?? []).map((card) =>
-            withDisplay(card, false),
-          ),
-          visualization_settings: {
-            ...settings,
-            series_settings: seriesSettings,
-          },
-        },
-      }),
-    );
+    writeDashCard(dispatch, dashcardId, {
+      card: withDisplay(dashcard.card, true),
+      series: (dashcard.series ?? []).map((card) => withDisplay(card, false)),
+      visualization_settings: {
+        ...settings,
+        series_settings: seriesSettings,
+      },
+    });
   };
 
 /**

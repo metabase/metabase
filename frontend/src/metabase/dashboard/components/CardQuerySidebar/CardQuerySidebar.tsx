@@ -2,7 +2,11 @@ import cx from "classnames";
 import { type ReactNode, useEffect, useState } from "react";
 import { t } from "ttag";
 
-import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
+import {
+  PROTOTYPE_VERSION,
+  PrototypeIcon,
+  usePrototypeSetting,
+} from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
 import {
   ActionIcon,
@@ -12,11 +16,16 @@ import {
   Icon,
   ScrollArea,
   SegmentedControl,
+  Tabs,
   Text,
 } from "metabase/ui";
 import { isQuestionDashCard } from "metabase/utils/dashboard";
 import { isCartesianChart } from "metabase/viz-core";
-import type { DashboardCard, QuestionDashboardCard } from "metabase-types/api";
+import type {
+  DashCardId,
+  DashboardCard,
+  QuestionDashboardCard,
+} from "metabase-types/api";
 
 import {
   closeSidebar as closeSidebarAction,
@@ -24,7 +33,7 @@ import {
 } from "../../actions/ui";
 import { useDashboardContext } from "../../context";
 import { getDashCardById } from "../../selectors";
-import { useDashboardMode } from "../DashboardMode";
+import { type DashboardMode, useDashboardMode } from "../DashboardMode";
 
 import { CardDataEditor } from "./CardDataEditor";
 import S from "./CardQuerySidebar.module.css";
@@ -36,6 +45,7 @@ import { SeriesQueryEditor } from "./SeriesQueryEditor";
 import { SqlQueryEditor } from "./SqlQueryEditor";
 import { applyCardDraft } from "./actions";
 import type { CardDraft } from "./card-draft";
+import { useStandaloneCard } from "./standalone-cards";
 import { isNativeDatasetQuery } from "./summarized-query";
 import { useCardDisplay } from "./use-card-display";
 import { useCardDraft } from "./use-card-draft";
@@ -211,6 +221,106 @@ function CardPanel({
 }
 
 /**
+ * PROTOTYPE: the card panel outside a dashboard, on a standalone card, e.g. a chart in a
+ * document. There is no dashboard mode to follow, so the panel has its own Build / Style switch
+ * in its top bar, and a "Done" button at the bottom.
+ * Figma: "Replace the visualizer", nodes 190:19689 (Build) and 190:19908 (Style).
+ */
+export function StandaloneCardPanel({
+  cardId,
+  onClose,
+}: {
+  /** The id of the standalone card, as `createStandaloneCard` gave it */
+  cardId: DashCardId;
+  onClose: () => void;
+}) {
+  const dispatch = useDispatch();
+  const dashcard = useStandaloneCard(cardId)?.dashcard;
+  const [mode, setMode] = useState<DashboardMode>("build");
+
+  if (dashcard == null) {
+    return null;
+  }
+
+  return (
+    <Box
+      component="aside"
+      className={cx(S.Sidebar, S.isStandalone)}
+      data-testid="card-query-sidebar"
+    >
+      <Flex className={S.Header}>
+        <SegmentedControl
+          aria-label={t`Editing mode`}
+          value={mode}
+          itemPaddingX="lg"
+          data={[
+            {
+              value: "build",
+              ariaLabel: t`Build`,
+              icon: <PrototypeIcon name="pen" />,
+              withTooltip: true,
+            },
+            {
+              value: "style",
+              ariaLabel: t`Style`,
+              icon: <PrototypeIcon name="paintbrush" />,
+              withTooltip: true,
+            },
+          ]}
+          onChange={setMode}
+        />
+        <ActionIcon
+          className={S.HeaderButton}
+          variant="subtle"
+          aria-label={t`Close`}
+          onClick={onClose}
+        >
+          <Icon name="close" />
+        </ActionIcon>
+      </Flex>
+      {mode === "build" && (
+        <ScrollArea className={S.TabPanel}>
+          <StandaloneDataEditor
+            dashcard={dashcard}
+            onChange={(draft) =>
+              dispatch(applyCardDraft({ dashcardId: cardId, draft }))
+            }
+          />
+        </ScrollArea>
+      )}
+      {mode === "style" &&
+        (isQuestionDashCard(dashcard) ? (
+          <StylePanel dashcard={dashcard} hasTabs />
+        ) : (
+          <Text c="text-secondary" px="lg">
+            {t`Add data to this card in "Build" before styling it.`}
+          </Text>
+        ))}
+      <Box className={S.Footer}>
+        <Button fullWidth variant="filled" onClick={onClose}>{t`Done`}</Button>
+      </Box>
+    </Box>
+  );
+}
+
+function StandaloneDataEditor({
+  dashcard,
+  onChange,
+}: {
+  dashcard: DashboardCard;
+  onChange: (draft: CardDraft) => void;
+}) {
+  const draft = useCardDraft(dashcard);
+  return (
+    <CardDataEditor
+      dashcardId={dashcard.id}
+      draft={draft}
+      onChange={onChange}
+    />
+  );
+}
+
+/**
  * The panel's top bar: its title, with a back arrow before it on a page that has one to go back
  * from, then the panel's buttons, the last of which closes it.
  */
@@ -223,7 +333,8 @@ function PanelHeader({
   title: string;
   children?: ReactNode;
   onBack?: () => void;
-  onClose: () => void;
+  /** Without it the bar has no close button: the standalone panel has its own above */
+  onClose?: () => void;
 }) {
   return (
     <Flex className={S.Header}>
@@ -242,14 +353,16 @@ function PanelHeader({
       </Flex>
       <Flex align="center" gap="md">
         {children}
-        <ActionIcon
-          className={S.HeaderButton}
-          variant="subtle"
-          aria-label={t`Close`}
-          onClick={onClose}
-        >
-          <Icon name="close" />
-        </ActionIcon>
+        {onClose != null && (
+          <ActionIcon
+            className={S.HeaderButton}
+            variant="subtle"
+            aria-label={t`Close`}
+            onClick={onClose}
+          >
+            <Icon name="close" />
+          </ActionIcon>
+        )}
       </Flex>
     </Flex>
   );
@@ -263,10 +376,16 @@ function PanelHeader({
  */
 function StylePanel({
   dashcard,
+  hasTabs = false,
   onClose,
 }: {
   dashcard: QuestionDashboardCard;
-  onClose: () => void;
+  /**
+   * The standalone panel: tabs in place of the switch, as its top bar already has a switch, and
+   * no "Card" title or close button, which are in that top bar
+   */
+  hasTabs?: boolean;
+  onClose?: () => void;
 }) {
   const cardDisplay = useCardDisplay(dashcard);
   const [pickedTab, setTab] = useState<StyleTab>("chart");
@@ -296,23 +415,46 @@ function StylePanel({
     );
   }
 
+  const tabs = [
+    { value: "chart" as const, label: t`Chart` },
+    { value: "display" as const, label: t`Display` },
+    ...(hasAxes ? [{ value: "axes" as const, label: t`Axes` }] : []),
+  ];
+
   return (
     <>
-      <PanelHeader title={t`Card`} onClose={onClose} />
-      <Box className={S.TabBar}>
-        <SegmentedControl
-          className={DisplayS.Tabs}
-          fullWidth
-          aria-label={t`Style settings`}
+      {!hasTabs && <PanelHeader title={t`Card`} onClose={onClose} />}
+      {hasTabs ? (
+        <Tabs
+          className={S.Tabs}
           value={tab}
-          data={[
-            { value: "chart", label: t`Chart` },
-            { value: "display", label: t`Display` },
-            ...(hasAxes ? [{ value: "axes" as const, label: t`Axes` }] : []),
-          ]}
-          onChange={setTab}
-        />
-      </Box>
+          onChange={(value) => {
+            const picked = tabs.find((item) => item.value === value);
+            if (picked != null) {
+              setTab(picked.value);
+            }
+          }}
+        >
+          <Tabs.List grow aria-label={t`Style settings`}>
+            {tabs.map((item) => (
+              <Tabs.Tab key={item.value} value={item.value}>
+                {item.label}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+        </Tabs>
+      ) : (
+        <Box className={S.TabBar}>
+          <SegmentedControl
+            className={DisplayS.Tabs}
+            fullWidth
+            aria-label={t`Style settings`}
+            value={tab}
+            data={tabs}
+            onChange={setTab}
+          />
+        </Box>
+      )}
       <ScrollArea className={S.TabPanel}>
         {tab === "chart" && (
           <ChartSettings dashcard={dashcard} cardDisplay={cardDisplay} />

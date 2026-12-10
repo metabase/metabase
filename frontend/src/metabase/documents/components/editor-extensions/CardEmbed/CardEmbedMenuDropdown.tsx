@@ -3,6 +3,7 @@ import { t } from "ttag";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { QuestionDownloadWidget } from "metabase/common/components/QuestionDownloadWidget";
 import { canDownloadResults } from "metabase/common/utils/dataset";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { Icon, Menu } from "metabase/ui";
 import { isWithinIframe } from "metabase/utils/iframe";
 import type Question from "metabase-lib/v1/Question";
@@ -25,6 +26,8 @@ export interface CardEmbedMenuActions {
     enablePivot: boolean;
   }) => Promise<void>;
   handleEditVisualizationSettings: () => void;
+  /** PROTOTYPE: opens the card panel on the chart ("Edit", in Version B) */
+  handleEditCard?: () => void;
   shouldShowTimelineEventsMenu?: boolean;
   handleEditTimelineEvents?: () => void;
   setIsModifyModalOpen: (open: boolean) => void;
@@ -55,6 +58,7 @@ export const CardEmbedMenuDropdown = ({
   // Actions
   handleDownload,
   handleEditVisualizationSettings,
+  handleEditCard,
   handleEditTimelineEvents,
   setIsModifyModalOpen,
   handleReplaceQuestion,
@@ -65,6 +69,11 @@ export const CardEmbedMenuDropdown = ({
   setMenuView,
   isDownloadingData,
 }: CardEmbedMenuDropdownProps) => {
+  // PROTOTYPE: in Version B, "Edit" opens the card panel, in place of "Edit Visualization" and
+  // "Edit Query"
+  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const hasCardPanel = prototypeVersion === "b" && handleEditCard != null;
+
   if (menuView === "downloads" && question && dataset) {
     return (
       <QuestionDownloadWidget
@@ -103,13 +112,23 @@ export const CardEmbedMenuDropdown = ({
       >
         {t`Add supporting text`}
       </Menu.Item>
-      <Menu.Item
-        onClick={handleEditVisualizationSettings}
-        leftSection={<Icon name="palette" size={14} />}
-        disabled={!canWrite}
-      >
-        {t`Edit Visualization`}
-      </Menu.Item>
+      {hasCardPanel ? (
+        <Menu.Item
+          onClick={handleEditCard}
+          leftSection={<Icon name="pencil" size={14} />}
+          disabled={!canWrite}
+        >
+          {t`Edit`}
+        </Menu.Item>
+      ) : (
+        <Menu.Item
+          onClick={handleEditVisualizationSettings}
+          leftSection={<Icon name="palette" size={14} />}
+          disabled={!canWrite}
+        >
+          {t`Edit Visualization`}
+        </Menu.Item>
+      )}
       {shouldShowTimelineEventsMenu && (
         <Menu.Item
           leftSection={<Icon name="calendar" size={14} />}
@@ -119,7 +138,7 @@ export const CardEmbedMenuDropdown = ({
           {t`Events`}
         </Menu.Item>
       )}
-      {!isStatic && (
+      {!isStatic && !hasCardPanel && (
         <Menu.Item
           onClick={() => setIsModifyModalOpen(true)}
           leftSection={

@@ -19,7 +19,13 @@ import { ExplicitSizeRefreshModeContext } from "metabase/common/components/Expli
 import { QuestionPickerModal } from "metabase/common/components/Pickers";
 import type { QuestionPickerValueItem } from "metabase/common/components/Pickers/QuestionPicker/types";
 import { useDownloadData } from "metabase/common/components/QuestionDownloadWidget/use-download-data";
+import {
+  useStandaloneCardOfQuestion,
+  useStandaloneSeries,
+  // eslint-disable-next-line boundaries/element-types -- PROTOTYPE: the card panel lives with the dashboard; to ship this it moves to a module that documents may use
+} from "metabase/dashboard/components/CardQuerySidebar";
 import { useQuestionFromCardBuilder } from "metabase/metadata-store";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { prefetchGoalSourceResults } from "metabase/querying/goal-source-results";
 import { useDispatch, useSelector } from "metabase/redux";
 import { CommentsButton } from "metabase/rich_text_editing/tiptap/components/CommentsButton";
@@ -69,6 +75,8 @@ import type {
   TimelineEvent,
 } from "metabase-types/api";
 
+import { openCardPanelSidebar } from "../../../documents.slice";
+import { ensureStandaloneCard, getStoredSeries } from "../../DocumentCardPanel";
 import { useDocumentEditorHost } from "../../Editor/DocumentEditorHost";
 
 import { CardEmbedMenuDropdown } from "./CardEmbedMenuDropdown";
@@ -325,9 +333,29 @@ export const CardEmbedComponent = memo(
       skip: !shouldLoadData,
     });
 
-    const { card, dataset, isLoading, series, error } = isExternalDocument
-      ? externalCardDataResult
-      : regularCardData;
+    const {
+      card,
+      dataset,
+      isLoading,
+      series: questionSeries,
+      error,
+    } = isExternalDocument ? externalCardDataResult : regularCardData;
+
+    // PROTOTYPE: a chart that the card panel edits (Version B) is drawn from the panel's
+    // standalone copy of it, which can have more series than the chart's one question. A saved
+    // chart with such series gets its copy when it is shown.
+    const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
+    const hasCardPanel = prototypeVersion === "b" && !isExternalDocument;
+    const standaloneCard = useStandaloneCardOfQuestion(
+      hasCardPanel ? id : undefined,
+    );
+    const standaloneSeries = useStandaloneSeries(standaloneCard);
+    const series = standaloneSeries ?? questionSeries;
+    useEffect(() => {
+      if (hasCardPanel && card != null && getStoredSeries(card).length > 0) {
+        ensureStandaloneCard(card, dispatch);
+      }
+    }, [hasCardPanel, card, dispatch]);
 
     useEffect(() => {
       if (shouldLoadData && card != null) {
@@ -422,7 +450,15 @@ export const CardEmbedComponent = memo(
           host.analytics.trackAddSupportingText(document);
         };
 
-    const displayName = name || card?.name;
+    // PROTOTYPE: a title given in the card panel ("Style") is the chart's title, unless the chart
+    // was renamed in the document itself
+    const panelTitle: unknown =
+      standaloneCard?.dashcard.visualization_settings?.["card.title"];
+    const displayName =
+      name ||
+      (typeof panelTitle === "string" && panelTitle !== ""
+        ? panelTitle
+        : card?.name);
     const question = useMemo(
       () => (card != null ? buildQuestion(card) : undefined),
       [card, buildQuestion],
@@ -486,6 +522,12 @@ export const CardEmbedComponent = memo(
     const handleEditVisualizationSettings = () => {
       if (embedIndex !== -1) {
         dispatch(host.actions.openVizSettingsSidebar({ embedIndex }));
+      }
+    };
+
+    const handleEditCard = () => {
+      if (embedIndex !== -1) {
+        dispatch(openCardPanelSidebar({ embedIndex }));
       }
     };
 
@@ -814,6 +856,9 @@ export const CardEmbedComponent = memo(
                             handleDownload={handleDownload}
                             handleEditVisualizationSettings={
                               handleEditVisualizationSettings
+                            }
+                            handleEditCard={
+                              hasCardPanel ? handleEditCard : undefined
                             }
                             shouldShowTimelineEventsMenu={
                               shouldShowTimelineEventsMenu

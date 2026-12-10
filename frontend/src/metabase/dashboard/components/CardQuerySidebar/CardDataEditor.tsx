@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useContext, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { useListCardsQuery, useListMeasuresQuery } from "metabase/api";
@@ -44,7 +44,7 @@ import {
   removeParameter,
   setParameterMapping,
 } from "../../actions";
-import { useDashboardContext } from "../../context";
+import { DashboardContext, useDashboardContext } from "../../context";
 import {
   getDashCardById,
   getDashcards,
@@ -539,7 +539,8 @@ type DataSource = {
  * something and aren't written in SQL. The questions of other dashboards are left out.
  */
 function useDataSources(draft: CardDraft) {
-  const { dashboardId } = useDashboardContext();
+  // PROTOTYPE: the panel also edits a chart in a document, where there is no dashboard
+  const dashboardId = useContext(DashboardContext)?.dashboardId;
   const { data: cards, isLoading: isLoadingCards } = useListCardsQuery({
     f: "all",
   });

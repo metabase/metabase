@@ -21,6 +21,8 @@ export interface MentionCacheItem {
 
 export type DocumentsSidebar =
   | { mode: "viz-settings"; embedIndex: number }
+  // PROTOTYPE: the card panel of the dashboard, on a chart of the document
+  | { mode: "card-panel"; embedIndex: number }
   | {
       mode: "timeline-events";
       embedIndex: number;

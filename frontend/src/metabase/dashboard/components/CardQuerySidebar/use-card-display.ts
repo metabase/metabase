@@ -19,6 +19,11 @@ import type {
 import { onUpdateDashCardVisualizationSettings } from "../../actions/core";
 import { getDashcardData } from "../../selectors";
 
+import {
+  updateStandaloneDashCard,
+  useStandaloneCard,
+} from "./standalone-cards";
+
 const NO_WIDGETS: Widget[] = [];
 
 /**
@@ -28,9 +33,14 @@ const NO_WIDGETS: Widget[] = [];
  */
 export function useCardDisplay(dashcard: QuestionDashboardCard) {
   const dispatch = useDispatch();
-  const dashcardData = useSelector((state) =>
+  // PROTOTYPE: a standalone card, e.g. a chart in a document, keeps its results and settings
+  // outside the dashboard
+  const standaloneCard = useStandaloneCard(dashcard.id);
+  const dashboardData = useSelector((state) =>
     getDashcardData(state, dashcard.id),
   );
+  const dashcardData = standaloneCard?.data ?? dashboardData;
+  const isStandalone = standaloneCard != null;
   const dataset = dashcardData?.[dashcard.card.id] ?? null;
 
   /** The card's own settings with the dashboard card's on top, as stored. */
@@ -88,9 +98,18 @@ export function useCardDisplay(dashcard: QuestionDashboardCard) {
 
   const update = useCallback(
     (change: VisualizationSettings) => {
-      dispatch(onUpdateDashCardVisualizationSettings(dashcard.id, change));
+      if (isStandalone) {
+        updateStandaloneDashCard(dashcard.id, {
+          visualization_settings: {
+            ...dashcard.visualization_settings,
+            ...change,
+          },
+        });
+      } else {
+        dispatch(onUpdateDashCardVisualizationSettings(dashcard.id, change));
+      }
     },
-    [dispatch, dashcard.id],
+    [dispatch, dashcard.id, dashcard.visualization_settings, isStandalone],
   );
 
   return { dataset, series, settings, storedSettings, widgets, has, update };
