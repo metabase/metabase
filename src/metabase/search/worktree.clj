@@ -13,6 +13,7 @@
    [metabase.search.engine :as search.engine]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.quick-task :as quick-task])
   (:import
@@ -140,6 +141,7 @@
 (defn index-not-found-exception
   "The exception a search throws in a remote sync worktree whose index is still being built."
   []
-  (ex-info "The search index of this worktree is being built"
+  (ex-info (tru "Search is unavailable in this worktree while its search index is built. Try again in a moment.")
            {:search/index-not-found? true
+            :status-code             503
             :worktree-id             (mdb/worktree-id)}))

@@ -5,6 +5,7 @@
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
@@ -394,6 +395,17 @@
           (finally
             (deliver release true)
             @blocker))))))
+
+(deftest ^:synchronized search-while-the-worktree-index-builds-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (worktree.tu/with-worktree [worktree-id]
+      ;; the build stays requested, so the worktree has no index
+      (mt/with-dynamic-fn-redefs [search.worktree/request-index-build! (constantly nil)]
+        (testing "app search in a worktree whose index is being built is unavailable, and says so"
+          (is (= "Search is unavailable in this worktree while its search index is built. Try again in a moment."
+                 (mt/user-http-request :crowberto :get 503 "search" (worktree.tu/worktree-request-options worktree-id)
+                                       :q "orders"))))))))
 
 (deftest ^:synchronized requested-builds-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
