@@ -589,7 +589,8 @@
     (let [mp (mt/metadata-provider)]
       (doseq [[table fields] [[:people [{:value 10 :expected "10" :msg "integer"}
                                         {:value 10.4 :expected "10.4" :msg "float"}
-                                        {:value "Hello!" :expected "Hello!" :msg "text"}]]]
+                                        {:value "Hello!" :expected "Hello!" :msg "text"}
+                                        {:value "طوطی" :expected "طوطی" :msg "non-Latin text"}]]]
               {:keys [value expected msg compare] :or {compare =}} fields]
         (testing (str "casting " (pr-str value) "(" msg ") to text")
           (let [field-md (lib.metadata/field mp (mt/id table :id))

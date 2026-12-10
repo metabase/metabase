@@ -1026,9 +1026,22 @@
                          args)]
         ((get-method sql.qp/->honeysql [:sql op]) driver clause)))))
 
+(def ^:private non-unicode-database-types
+  "Database types whose text is in the code page of their collation, or binary."
+  #{"char" "varchar" "text" "binary" "varbinary"})
+
 (defmethod sql.qp/->honeysql [:sqlserver ::sql.qp/cast-to-text]
-  [driver [_ _opts expr]]
-  (sql.qp/->honeysql driver [::sql.qp/cast {} expr "varchar(256)"]))
+  [driver [_ opts expr]]
+  ;; A cast to varchar converts to the code page of the collation, which changes characters outside that code page or
+  ;; turns them into `?` (#79966). A cast to nvarchar compares by Unicode rules, which merge values that a SQL_*
+  ;; collation keeps apart, such as `Straße` and `Strasse`, and reads bytes as UTF-16. So varchar for non-Unicode
+  ;; sources, nvarchar for the rest.
+  (let [expr          (sql.qp/->honeysql driver expr)
+        database-type (or (h2x/database-type expr) (:database-type opts))]
+    (h2x/maybe-cast (if (contains? non-unicode-database-types (some-> database-type u/lower-case-en))
+                      "varchar(256)"
+                      "nvarchar(256)")
+                    expr)))
 ;; This is used to wrap comparison expressions (e.g. [:> field1 field2]) in a case statement as
 ;; SQL server does not have a boolean data type. See #53805 for more details.
 (defmethod sql.qp/->honeysql [:sqlserver ::sql.qp/wrap-in-case]
