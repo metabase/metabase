@@ -2161,7 +2161,8 @@
            query-processor
            util
            util.classloader
-           warehouses.schema}
+           warehouses.schema
+           workspaces}
    :model-imports #{:model/Card
                     :model/Dashboard
                     :model/Database
@@ -5272,6 +5273,7 @@
            server
            settings
            sql-tools
+           transforms
            util
            warehouses
            warehouses.schema

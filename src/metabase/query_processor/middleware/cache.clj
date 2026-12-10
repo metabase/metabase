@@ -32,7 +32,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [get-in]]
-   [metabase.workspaces.core :as workspaces])
+   [metabase.workspaces.core :as workspaces]
+   [metabase.workspaces.table-remapping :as ws.table-remapping])
   (:import
    (org.eclipse.jetty.io EofException)))
 
@@ -365,17 +366,19 @@
 
 (defn- cache-key
   "The cache key of `query`: its hash, mixed with the id of the remote sync worktree whose workspace this thread uses
-  for the query's Database when that is not the default worktree, and with a hash of that worktree's details. Such a
-  worktree connects with details of its own and reads its own copies of tables, so it gets other results for the same
-  query, and other details, such as another login, give other results again."
+  for the query's Database when that is not the default worktree, with a hash of that worktree's details, and with one
+  of its copies of tables. Such a worktree connects with details of its own and reads its own copies, so it gets other
+  results for the same query, and other details, such as another login, or a transform run that writes a copy again,
+  give other results again."
   ^bytes [{database-id :database, :as query}]
   (let [query-hash  (qp.util/query-hash query)
         worktree-id (when (pos-int? database-id)
                       (workspaces/workspace-worktree-id database-id))]
     (if (and worktree-id (not= worktree-id mdb/default-worktree-id))
-      (let [details-hash (hash (driver.conn/worktree-workspace-details database-id))]
-        (buddy-hash/sha3-256 (byte-array (concat query-hash
-                                                 (.getBytes (str "worktree:" worktree-id ":" details-hash) "UTF-8")))))
+      (let [details-hash (hash (driver.conn/worktree-workspace-details database-id))
+            copies-hash  (hash (ws.table-remapping/hash-input-for-worktree-copies-in-database database-id))
+            worktree-key (str "worktree:" worktree-id ":" details-hash ":" copies-hash)]
+        (buddy-hash/sha3-256 (byte-array (concat query-hash (.getBytes worktree-key "UTF-8")))))
       query-hash)))
 
 (mu/defn- run-query-with-cache :- :any

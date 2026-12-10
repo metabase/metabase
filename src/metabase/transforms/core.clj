@@ -36,7 +36,8 @@
   transform-source-database
   transform-source-type]
  [metabase.transforms.models.transform
-  assoc-permissions]
+  assoc-permissions
+  forget-checkpoints!]
  [metabase.transforms.util
   add-source-readable
   is-temp-transform-table?]

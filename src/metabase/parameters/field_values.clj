@@ -7,6 +7,7 @@
    [metabase.util :as u]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-values :as field-values]
+   [metabase.workspaces.table-remapping :as ws.table-remapping]
    [toucan2.core :as t2]))
 
 (declare get-or-create-field-values! get-or-create-field-values-with-hash-input!)
@@ -54,7 +55,7 @@
   [{:keys [table_id] :as _field} database-id constraints]
   (if (and table_id (empty? constraints))
     (get (field-values/hash-inputs-for-worktree-copies database-id [table_id]) table_id)
-    (field-values/hash-input-for-worktree-copies-in-database database-id)))
+    (ws.table-remapping/hash-input-for-worktree-copies-in-database database-id)))
 
 (defn- hash-input-in-database
   "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database and

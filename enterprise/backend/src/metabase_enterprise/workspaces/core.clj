@@ -87,6 +87,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting]
+   [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -288,7 +289,8 @@
    database routing, for a schema that another worktree or the
    instance's own workspace writes to for the database, for details that do not connect, and when this instance
    manages workspaces. Trims each schema. Deletes the worktree's remappings and copy records of each database whose schema changes or that
-   leaves the workspace, since they are of copies in a schema the worktree no longer writes to."
+   leaves the workspace, and the checkpoints of its incremental transforms there, since they are of copies in a schema
+   the worktree no longer writes to."
   [databases :- [:sequential ::worktree-workspace-database]]
   (when-not (app-db/non-default-worktree?)
     (throw (ex-info (tru "Only a remote sync worktree other than the default one has connection details of its own.")
@@ -336,7 +338,8 @@
     (t2/with-transaction [_conn]
       (when (seq replaced)
         (table-remapping/delete-table-remappings-of-databases! replaced)
-        (table-workspace-copy/delete-copies-of-databases! replaced))
+        (table-workspace-copy/delete-copies-of-databases! replaced)
+        (transforms/forget-checkpoints! replaced))
       (workspace-instance-database/replace-worktree-workspace-databases! rows)))
   (close-worktree-pools!))
 
@@ -374,12 +377,14 @@
    since that value wins over the stored one.
 
    In a remote sync worktree other than the default one, deletes that worktree's workspace,
-   its remappings and its copy records instead, and leaves the instance's alone."
+   its remappings, its copy records and the checkpoints of its incremental transforms instead,
+   and leaves the instance's alone."
   []
   (if (app-db/non-default-worktree?)
     (do (t2/with-transaction [_conn]
           (table-remapping/delete-all-table-remappings!)
           (table-workspace-copy/delete-all-copies!)
+          (transforms/forget-checkpoints! nil)
           (workspace-instance-database/delete-worktree-workspace-databases!))
         (close-worktree-pools!))
     (clear-instance-workspace-of-default-worktree!)))

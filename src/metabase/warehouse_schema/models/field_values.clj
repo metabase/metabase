@@ -373,13 +373,6 @@
   [_database-id _table-ids]
   {})
 
-(defenterprise hash-input-for-worktree-copies-in-database
-  "Returns a hash input for fieldvalues whose query can read any Table of the Database with `_database-id`, such as
-  those of linked filters, when the remote sync worktree this thread works in reads its own copy of some of them."
-  metabase-enterprise.workspaces.table-remapping
-  [_database-id]
-  nil)
-
 (defn hash-input-for-linked-filters
   "Return a hash-key that will be used for linked-filters fieldvalues."
   [_field constraints]

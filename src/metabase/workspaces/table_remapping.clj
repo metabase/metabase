@@ -28,6 +28,14 @@
   [_db-id]
   (constantly nil))
 
+(defenterprise hash-input-for-worktree-copies-in-database
+  "A hash input for what is cached of a query that can read any Table of the Database with `_database-id`, such as its
+  results or the fieldvalues of linked filters, when the remote sync worktree this thread works in reads its own copy
+  of some of them, or nil. It names the worktree and the copies, so it changes when a transform run writes one again."
+  metabase-enterprise.workspaces.table-remapping
+  [_database-id]
+  nil)
+
 (defenterprise table-remappings-exist?
   "Whether the Database with `db-id` has any TableRemapping. OSS fallback is false."
   metabase-enterprise.workspaces.table-remapping

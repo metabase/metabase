@@ -623,6 +623,19 @@
              0
              (u/group-by val key id->dependencies-json)))
 
+(mu/defn forget-checkpoints-of-target-databases!
+  "Clear the last checkpoint value of every Transform whose target is in one of the Databases with `database-ids`, or of
+  every Transform when `database-ids` is nil, with statements against their table that publish no event. Returns the
+  number updated."
+  [database-ids :- [:maybe [:sequential ::lib.schema.id/database]]]
+  (let [table  (t2/table-name :model/Transform)
+        forget {:last_checkpoint_value nil}]
+    (if database-ids
+      (mdb/sum-batched mdb/update-partition-size
+                       #(t2/update! table {:target_db_id [:in %], :last_checkpoint_value [:not= nil]} forget)
+                       database-ids)
+      (t2/update! table {:last_checkpoint_value [:not= nil]} forget))))
+
 (mu/defn cancel-active-runs!
   "Mark the active TransformRuns among `run-ids` canceled because the user asked but the run could not be stopped."
   [run-ids :- [:sequential ms/PositiveInt]]
