@@ -28,6 +28,8 @@ export const popoverOverrides: Record<"Popover", MantineThemeComponent> = {
       transitionProps: { duration: 0 },
       // v9 hides closed keepMounted dropdowns in a React <Activity>, which unmounts their effects; keep v8's display: none
       keepMountedMode: "display-none",
+      // v9 locks the side until it reopens, so it can't flip on resize or scroll; useStablePopoverPosition does that where we want it
+      preventPositionChangeWhenVisible: false,
     },
     classNames: {
       dropdown: PopoverStyles.dropdown,
