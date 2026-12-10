@@ -69,9 +69,9 @@ export function configureGit(
   collections?: Record<string, boolean>,
 ) {
   cy.request("PUT", "/api/ee/remote-sync/settings", {
-    "remote-sync-branch": "main",
-    "remote-sync-type": syncType,
-    "remote-sync-url": syncUrl,
+    "git-sync-branch": "main",
+    "git-sync-type": syncType,
+    "git-sync-url": syncUrl,
     ...(collections && { collections }),
   });
 }
@@ -87,11 +87,8 @@ export function configureGitAndPullChanges(
     // Read-only mode automatically triggers an import, just wait for it
     pollForTask({ taskName: "import" });
   } else {
-    // Read-write mode needs manual import trigger. expected_branch asserts the client's view of the
-    // active branch against the setting (configureGit sets it to "main").
-    cy.request("POST", "/api/ee/remote-sync/import", {
-      expected_branch: "main",
-    });
+    // Read-write mode needs manual import trigger
+    cy.request("POST", "/api/ee/remote-sync/import", {});
     pollForTask({ taskName: "import" });
   }
 }
@@ -228,7 +225,7 @@ export const clickPullOption = () => getPullOption().click();
 export const clickPushOption = () => getPushOption().click();
 
 export const visitRemoteSyncSettings = () =>
-  cy.visit("/admin/settings/remote-sync");
+  cy.visit("/admin/settings/git-sync");
 
 export const pushChanges = (message = "Local changes") => {
   clickPushOption();

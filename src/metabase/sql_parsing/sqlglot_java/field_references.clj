@@ -8,14 +8,14 @@
    [clojure.string :as str]
    [metabase.sql-parsing.sqlglot-java.ast :as ast])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Alias Expressions$Between Expressions$Binary Expressions$Boolean
-                             Expressions$Case Expressions$Column Expressions$DataType Expressions$Exists
-                             Expressions$Func Expressions$Group Expressions$Identifier Expressions$In
-                             Expressions$Interval Expressions$Literal Expressions$Order Expressions$Ordered
-                             Expressions$Select Expressions$Star
-                             Expressions$Subquery Expressions$Table Expressions$UDTF Expressions$Unary
-                             Expressions$Union Expressions$Window)
-   (com.metabase.sqlglot.reference ParseError)))
+   (com.metabase.sqlglot ParseError)
+   (com.metabase.sqlglot.expressions Expressions$Alias Expressions$Between Expressions$Binary Expressions$Boolean
+                                     Expressions$Case Expressions$Column Expressions$DataType Expressions$Exists
+                                     Expressions$Func Expressions$Group Expressions$Identifier Expressions$In
+                                     Expressions$Interval Expressions$Literal Expressions$Order Expressions$Ordered
+                                     Expressions$Select Expressions$Star
+                                     Expressions$Subquery Expressions$Table Expressions$UDTF Expressions$Unary
+                                     Expressions$Union Expressions$Window)))
 
 (set! *warn-on-reflection* true)
 

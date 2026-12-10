@@ -26,14 +26,16 @@
   "The rows of `model` remote sync syncs with the columns its export takes, ordered by primary key."
   [model :- :keyword]
   (let [pk (first (t2/primary-keys model))]
-    (t2/select (into [model] (serialization/columns model))
-               pk [:in (remote-sync/synced-ids-clause model nil)]
-               {:order-by [[pk :asc]]})))
+    (t2/select (into [model] (map #(u/qualified-key :entity %)) (serialization/columns model))
+               {:from     [[(t2/table-name model) :entity]]
+                :where    (remote-sync/synced-filter-clause model :entity nil)
+                :order-by [[(u/qualified-key :entity pk) :asc]]})))
 
 (mu/defn synced-count :- :int
   "The number of rows of `model` remote sync syncs."
   [model :- :keyword]
-  (t2/count model (first (t2/primary-keys model)) [:in (remote-sync/synced-ids-clause model nil)]))
+  (t2/count model {:from  [[(t2/table-name model) :entity]]
+                   :where (remote-sync/synced-filter-clause model :entity nil)}))
 
 (mu/defn built-in-entity-ids :- [:set :string]
   "Those of the `entity-ids` of rows of `model` that every instance has."
@@ -209,12 +211,6 @@
   "Insert the worktree `worktree` and return it."
   [worktree :- ::remote-sync.schema/worktree.update]
   (t2/insert-returning-instance! :model/RemoteSyncWorktree worktree))
-
-(mu/defn update-worktree!
-  "Set the columns `changes` of the worktree with `worktree-id`."
-  [worktree-id :- ms/PositiveInt
-   changes     :- ::remote-sync.schema/worktree.update]
-  (t2/update! :model/RemoteSyncWorktree :id worktree-id changes))
 
 (mu/defn delete-worktrees! :- :nil
   "Delete the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."

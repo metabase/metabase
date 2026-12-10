@@ -7,12 +7,14 @@ import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/Da
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
+import {
+  getIsDefaultWorktree,
+  getIsSyncUiVisible,
+} from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { Button, Icon, Stack, TreeTableSkeleton } from "metabase/ui";
 import { useListWorktreesQuery } from "metabase-enterprise/api";
 import type { RemoteSyncWorktree } from "metabase-types/api";
-
-import { getIsDefaultWorktree, getIsSyncUiVisible } from "../../selectors";
 
 import { CreateWorktreeModal } from "./CreateWorktreeModal";
 import { DeleteWorktreeModal } from "./DeleteWorktreeModal";

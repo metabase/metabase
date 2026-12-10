@@ -88,7 +88,19 @@
           (is (=? [{:email "lucky@metabase.com"}]
                   (->> (mt/user-http-request :crowberto :get 200 "user" :query "lUck")
                        :data
-                       (filter mt/test-user?)))))))
+                       (filter mt/test-user?)))))
+        (testing "with a query of the full name"
+          (is (=? [{:email "rasta@metabase.com"}]
+                  (->> (mt/user-http-request :crowberto :get 200 "user" :query "rasta toucan")
+                       :data
+                       (filter mt/test-user?)))))
+        (testing "guard: with a query of the first name, the last name or the email"
+          (doseq [query ["Rasta" "Toucan" "rasta@metabase"]]
+            (is (=? [{:email "rasta@metabase.com"}]
+                    (->> (mt/user-http-request :crowberto :get 200 "user" :query query)
+                         :data
+                         (filter mt/test-user?)))
+                query)))))
     (testing "Check that non-admins cannot get a list of all active Users"
       (mt/with-non-admin-groups-no-root-collection-perms
         (is (= "You don't have permissions to do that."
@@ -1269,6 +1281,27 @@
                                          :last_name        user-name
                                          :email            email
                                          :login_attributes {"@foo" "bar"}}))))))))
+
+(deftest login-attributes-must-be-scalar-test
+  (doseq [attr-value [["50" "1"] []]]
+    (testing (format "login attribute value %s" (pr-str attr-value))
+      (testing "PUT /api/user/:id"
+        (mt/with-temp [:model/User {user-id :id} {}]
+          (is (=? {:errors {:login_attributes some?}}
+                  (mt/user-http-request :crowberto :put 400 (str "user/" user-id)
+                                        {:login_attributes {"cat" attr-value}})))
+          (is (nil? (t2/select-one-fn :login_attributes :model/User :id user-id)))))
+      (testing "POST /api/user"
+        (mt/with-model-cleanup [:model/User]
+          (mt/with-fake-inbox
+            (let [email (mt/random-email)]
+              (is (=? {:errors {:login_attributes some?}}
+                      (mt/user-http-request :crowberto :post 400 "user"
+                                            {:first_name       "Test"
+                                             :last_name        "User"
+                                             :email            email
+                                             :login_attributes {"cat" attr-value}})))
+              (is (not (t2/exists? :model/User :email email))))))))))
 
 (deftest ^:parallel updated-user-name-test
   (testing "Test that `metabase.users-rest.api/updated-user-name` works as intended."

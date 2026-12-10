@@ -3,6 +3,7 @@
   appropriate [[metabase-enterprise.sandbox.models.sandbox]]s (Sandboxes). See dox
   for [[metabase.permissions.models.permissions]] for a high-level overview of the Metabase permissions system."
   (:require
+   [clojure.string :as str]
    [medley.core :as m]
    [metabase-enterprise.sandbox.api.util :as sandbox.api.util]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
@@ -128,9 +129,15 @@
 (defn- attr-remapping->parameter [metadata-providerable login-attributes [attr-name target]]
   (let [attr-value      (get login-attributes attr-name)
         field-base-type (target-field->base-type metadata-providerable target)]
-    (when (not attr-value)
+    (when (or (not attr-value)
+              (and (coll? attr-value) (empty? attr-value))
+              (and (string? attr-value) (str/blank? attr-value)))
       (throw (ex-info (tru "Query requires user attribute `{0}`" (name attr-name))
                       {:type qp.error-type/missing-required-parameter})))
+    (when (coll? attr-value)
+      (throw (ex-info (tru "User attribute `{0}` must be a single value" (name attr-name))
+                      {:type           qp.error-type/invalid-parameter
+                       :attribute-name attr-name})))
     (let [param-value (attr-value->param-value field-base-type attr-value)]
       (when (nil? param-value)
         ;; Without this a nil `param-value` propagates as `[nil]`, which

@@ -2903,3 +2903,47 @@
             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                           :perms/create-queries :query-builder-and-native}
               (is (= [true false] (mapv mi/can-query? (t2/hydrate [card hidden] :can_query)))))))))))
+
+(deftest result-metadata-remap-dictionaries-test
+  (testing "A Card's result_metadata never carries the remap dictionaries of its columns"
+    (mt/with-column-remappings [venues.category_id {4 "SECRET-FOO", 11 "SECRET-BAR"}
+                                venues.price       categories.name]
+      (let [mp        (mt/metadata-provider)
+            query     (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                          (lib/with-fields [(lib.metadata/field mp (mt/id :venues :id))
+                                            (lib.metadata/field mp (mt/id :venues :category_id))])
+                          (lib/order-by (lib.metadata/field mp (mt/id :venues :id)))
+                          (lib/limit 2))
+            internal  {:lib/type              :metadata.column.remapping/internal
+                       :id                    1
+                       :name                  "Category ID [internal remap]"
+                       :values                [4 11]
+                       :human-readable-values ["SECRET-FOO" "SECRET-BAR"]}
+            external  {:lib/type :metadata.column.remapping/external
+                       :id       2
+                       :name     "Price [external remap]"
+                       :field-id (mt/id :categories :name)}
+            remapped  (mapv #(assoc % :lib/internal-remap internal, :lib/external-remap external)
+                            (qp.preprocess/query->expected-cols query))
+            remap-keys (fn [x]
+                         (->> (tree-seq coll? seq x)
+                              (filter map?)
+                              (mapcat keys)
+                              (filter #{:lib/internal-remap :lib/external-remap})))]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query query, :result_metadata remapped}]
+          (testing "saving drops them"
+            (let [stored (:result_metadata (t2/query-one {:select [:result_metadata]
+                                                          :from   [:report_card]
+                                                          :where  [:= :id card-id]}))]
+              (is (not-any? #(str/includes? stored %) ["internal-remap" "external-remap" "SECRET-FOO"]))))
+          (testing "a value stored before they were dropped is read without them"
+            (t2/query-one {:update :report_card
+                           :set    {:result_metadata (json/encode remapped)}
+                           :where  [:= :id card-id]})
+            (is (empty? (remap-keys (t2/select-one-fn :result_metadata :model/Card :id card-id))))
+            (let [response (mt/user-http-request :rasta :get 200 (str "card/" card-id))]
+              (is (seq (:result_metadata response)))
+              (is (not (str/includes? (pr-str response) "SECRET-FOO")))))
+          (testing "a query on the Card still adds the internal remap's display values"
+            (is (= [[1 4 "SECRET-FOO"] [2 11 "SECRET-BAR"]]
+                   (mt/rows (qp/process-query (lib/query mp (lib.metadata/card mp card-id))))))))))))

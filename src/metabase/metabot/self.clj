@@ -21,14 +21,13 @@
    [metabase.metabot.self.registry :as registry]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.usage :as usage]
+   [metabase.metabot.util :as metabot.u]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.o11y :refer [with-span]])
-  (:import
-   (java.time OffsetDateTime)))
+   [metabase.util.o11y :refer [with-span]]))
 
 (set! *warn-on-reflection* true)
 
@@ -377,7 +376,7 @@
   (fn [rf]
     (fn
       ([] (rf))
-      ([acc] (vswap! observed assoc :finished-at (OffsetDateTime/now)) (rf acc))
+      ([acc] (vswap! observed assoc :finished-at (call-records/now)) (rf acc))
       ([acc x] (rf acc x)))))
 
 (defn- llm-call-outcome
@@ -698,12 +697,15 @@
                                        (tru "The AI provider rejected the request because of a billing issue. Please contact your administrator."))}
            :rate-limit  {:error-code "ai_provider_rate_limit"
                          :message    (if admin?
-                                       (tru "{0} is rate limiting requests from Metabase. Try again in a moment, and if it keeps happening, check the rate limits for your account." provider-name)
+                                       (metabot.u/apply-application-name
+                                        (tru "{0} is rate limiting requests from Metabase. Try again in a moment, and if it keeps happening, check the rate limits for your account." provider-name))
                                        (tru "The AI provider is rate limiting requests right now. Please try again in a moment."))}
            :auth        {:error-code "ai_provider_auth"
                          :message    (if admin?
-                                       (tru "{0} rejected the API key or credentials that Metabase sent. Check them in the AI settings." provider-name)
-                                       (tru "The AI provider rejected the credentials that Metabase sent. Please contact your administrator."))}
+                                       (metabot.u/apply-application-name
+                                        (tru "{0} rejected the API key or credentials that Metabase sent. Check them in the AI settings." provider-name))
+                                       (metabot.u/apply-application-name
+                                        (tru "The AI provider rejected the credentials that Metabase sent. Please contact your administrator.")))}
            :unavailable {:error-code "ai_provider_unavailable"
                          :message    (if admin?
                                        (tru "{0} is having problems right now. Try again in a few minutes." provider-name)

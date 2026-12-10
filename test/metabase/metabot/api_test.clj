@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [compojure.response]
+   [java-time.api :as t]
    [metabase.api.common :as mb.api]
    [metabase.api.macros :as api.macros]
    [metabase.config.core :as config]
@@ -19,6 +20,7 @@
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.context :as metabot.context]
    [metabase.metabot.conversation-title :as conversation-title]
+   [metabase.metabot.db :as metabot.db]
    [metabase.metabot.feedback :as metabot.feedback]
    [metabase.metabot.persistence :as metabot.persistence]
    [metabase.metabot.scope :as scope]
@@ -27,6 +29,8 @@
    [metabase.metabot.self.openrouter :as openrouter]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.test-util :as mut]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.premium-features.core :as premium-features]
    [metabase.search.test-util :as search.tu]
    [metabase.server.streaming-response :as sr]
@@ -211,6 +215,54 @@
                         (t2/select-one :model/MetabotMessage
                                        :conversation_id conversation-id :role "assistant")))))))))))
 
+(deftest native-agent-streaming-elapsed-time-of-one-clock-test
+  (testing "with the app database's clock two days behind this server's, the finish event's elapsed time holds no part
+            of those days"
+    (mt/with-temporary-setting-values [llm.settings/llm-providers llm.tu/default-connections
+                                       metabot.settings/llm-metabot-provider test-provider]
+      (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+        (let [conversation-id (str (random-uuid))
+              app-db-now      (mt/original-fn #'metabot.db/app-db-now)
+              start-turn!     (mt/original-fn #'metabot.persistence/start-turn!)]
+          (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [_]
+                                                              (mut/mock-llm-response
+                                                               [{:type :start :id "msg-1"}
+                                                                {:type :text :text "Hello"}
+                                                                {:type  :usage       :usage {:promptTokens 10 :completionTokens 5}
+                                                                 :model "test-model" :id    "msg-1"}]))
+                                      conversation-title/ensure-title! (constantly {:status :missing})
+                                      ;; Both of the app database's times are two days behind: the time that it gives
+                                      ;; now, and the `created_at` that it stamped. Two days are more than the
+                                      ;; difference between any two zones, so no zone setting can hide them.
+                                      metabot.db/app-db-now #(t/minus (app-db-now) (t/days 2))
+                                      metabot.persistence/start-turn!
+                                      (fn [& args]
+                                        (let [turn       (apply start-turn! args)
+                                              created-at (t/minus (:assistant-created-at turn) (t/days 2))]
+                                          (t2/update! :model/MetabotMessage :id (:assistant-msg-id turn)
+                                                      {:created_at created-at})
+                                          (assoc turn :assistant-created-at created-at)))]
+            (mt/with-model-cleanup [:model/MetabotMessage
+                                    [:model/MetabotConversation :created_at]]
+              (let [response (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                   {:message         "Test one clock"
+                                                    :context         {}
+                                                    :conversation_id conversation-id
+                                                    :state           {}})
+                    elapsed  (->> (str/split-lines response)
+                                  (filter #(str/starts-with? % "data: "))
+                                  (remove #(= "data: [DONE]" %))
+                                  (map #(json/decode+kw (subs % 6)))
+                                  (u/seek #(= "finish" (:type %)))
+                                  :messageMetadata
+                                  :elapsedMs)
+                    reply    (t2/select-one :model/MetabotMessage :conversation_id conversation-id :role "assistant")]
+                (is (nat-int? elapsed))
+                (is (< elapsed 60000)
+                    "a time of this server's clock in the number makes it two days")
+                (is (= elapsed (metabot.persistence/elapsed-ms (:created_at reply) (:finished_at reply)))
+                    "the stored reply gives the same number")))))))))
+
 (deftest agent-streaming-offers-run-query-only-in-a-private-conversation-test
   (let [rasta (mt/user->id :rasta)]
     (mt/with-temporary-setting-values [llm.settings/llm-providers                       llm.tu/default-connections
@@ -242,6 +294,56 @@
                 (is (false? (offered? joined))))
               (testing "a Slack thread does not"
                 (is (false? (offered? thread)))))))))))
+
+(deftest agent-streaming-sql-editor-request-follows-native-query-permission-test
+  (mt/with-temp [:model/Database {other-db :id} {:engine :h2}]
+    (mt/with-no-data-perms-for-all-users!
+      (doseq [db-id [(mt/id) other-db]]
+        (perms/set-database-permission! (perms-group/all-users) db-id :perms/view-data :unrestricted)
+        (perms/set-database-permission! (perms-group/all-users) db-id :perms/create-queries :query-builder))
+      (mt/with-temporary-setting-values [llm.settings/llm-providers           llm.tu/default-connections
+                                         metabot.settings/llm-metabot-provider test-provider]
+        (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+          (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+            (let [ask! (fn []
+                         (let [requests (atom [])
+                               response (mt/with-dynamic-fn-redefs
+                                          [openrouter/openrouter
+                                           (fn [request]
+                                             (mut/mock-llm-response
+                                              (if (= 1 (count (swap! requests conj request)))
+                                                [{:type      :tool-input
+                                                  :id        "t1"
+                                                  :function  "create_sql_query"
+                                                  :arguments {:database_id (mt/id)
+                                                              :sql_query   "SELECT 1"
+                                                              :title       "SQL editor"}}]
+                                                [{:type :text :text "Done."}])))
+                                           conversation-title/ensure-title!
+                                           (constantly {:status :ready, :title "SQL editor"})]
+                                          (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                                {:message         "Open the SQL editor"
+                                                                 :context         {:capabilities ["permission:save_questions"
+                                                                                                  "permission:write_sql_queries"]}
+                                                                 :conversation_id (str (random-uuid))
+                                                                 :state           {}}))]
+                           {:sql-tool-offered? (contains? (set (map :tool-name (:tools (first @requests))))
+                                                          "create_sql_query")
+                            :sql-query-sent?   (str/includes? response "mbql.stage/native")}))]
+              (testing "a user who may not write SQL on any database is offered no SQL tool and sent no SQL query"
+                (let [{:keys [sql-tool-offered? sql-query-sent?]} (ask!)]
+                  (is (false? sql-tool-offered?))
+                  (is (false? sql-query-sent?))))
+              (testing "a user who may write SQL only on another database is sent no SQL query for this one"
+                (perms/set-database-permission! (perms-group/all-users) other-db
+                                                :perms/create-queries :query-builder-and-native)
+                (let [{:keys [sql-tool-offered? sql-query-sent?]} (ask!)]
+                  (is (true? sql-tool-offered?) "native permission on another database keeps the SQL tools")
+                  (is (false? sql-query-sent?))))
+              (testing "a user who may write SQL on this database is sent the SQL query"
+                (perms/set-database-permission! (perms-group/all-users) (mt/id)
+                                                :perms/create-queries :query-builder-and-native)
+                (is (true? (:sql-query-sent? (ask!))))))))))))
 
 (deftest native-agent-streaming-context-overflow-error-test
   (testing "an OpenRouter 400 for a request over the window streams the \"full\" copy and error code"
@@ -942,33 +1044,16 @@
   [response]
   (get-in (streamed-start-event response) [:messageMetadata :userMessageId]))
 
-(def ^:private default-mock-parts
-  [{:type :start :id "msg-1"}
-   {:type :text :text "hi"}
-   {:type  :usage :usage {:promptTokens 1 :completionTokens 1}
-    :model "test-model" :id "msg-1"}])
-
 (def ^:private error-mock-parts
   [{:type :start :id "msg-1"}
    {:type :error :error {:message "boom"}}])
 
 (defn- with-mock-streaming-provider!
   "Runs `thunk` with the LLM provider mocked. Each provider call consumes the next
-  parts vector from `responses`, falling back to `default-mock-parts` once exhausted."
+  parts vector from `responses`, falling back to `mut/default-streaming-parts` once exhausted."
   ([thunk] (with-mock-streaming-provider! [] thunk))
   ([responses thunk]
-   (let [queue (atom (vec responses))]
-     (mt/with-temporary-setting-values [llm.settings/llm-providers llm.tu/default-connections
-                                        metabot.settings/llm-metabot-provider test-provider]
-       (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
-         (mt/with-dynamic-fn-redefs [openrouter/openrouter
-                                     (fn [_]
-                                       (let [[[parts]] (swap-vals! queue (comp vec rest))]
-                                         (mut/mock-llm-response (or parts default-mock-parts))))
-                                     conversation-title/submit! (constantly nil)]
-           (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
-             (thunk)
-             (is (empty? @queue) "unconsumed mock LLM responses"))))))))
+   (mut/do-with-mock-streaming-provider! responses (fn [_sent] (thunk)))))
 
 (deftest agent-streaming-rejects-unknown-profile-test
   (testing "agent-streaming rejects an unregistered profile, and an eval-only one where evals don't run, before starting a turn"
@@ -1120,7 +1205,7 @@
 (deftest agent-streaming-replaces-trailing-failed-turn-test
   (testing "a resubmit whose parent points before a mid-stream-errored turn replaces the failed pair"
     (with-mock-streaming-provider!
-      [default-mock-parts error-mock-parts default-mock-parts]
+      [mut/default-streaming-parts error-mock-parts mut/default-streaming-parts]
       (fn []
         (let [conversation-id (str (random-uuid))
               first-response  (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"

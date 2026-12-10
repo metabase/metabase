@@ -1,8 +1,9 @@
 (ns metabase.mcp.session
   "Lightweight MCP session management.
 
-  An MCP session ID is just a random UUID handed out on `initialize` — no database row is created. Query handles may
-  lazily materialize a `core_session` row, keyed by the hash of a deterministic value derived from the MCP session id.
+  An MCP session ID combines a random UUID with signed client capabilities.
+  Minting an ID creates no database row.
+  Query handles lazily materialize a `core_session` row keyed by a value derived from the MCP session ID.
 
   The backing value is derived rather than reusing the MCP session id directly, so the correlation id on the wire
   remains distinct from any stored session material.  Any webserver can recompute the same value without per-session
@@ -186,14 +187,14 @@
 
 (mr/def ::session-payload
   "The unsigned client-capability hint carried in the second segment of an `Mcp-Session-Id`: the
-   payload version, whether the client can render MCP Apps UI, and whether it reads standard tool input schemas.
-   Server-minted and only echoed back by clients; validated before we read its `:ui` and `:standard` flags, the only
-   things relayed onward."
+   payload version and the client capabilities that select its UI tools and argument schemas.
+   Server-minted and only echoed back by clients; validated before its flags are read."
   [:map
-   [:v        :int]
-   [:ui       :boolean]
+   [:v  :int]
+   [:ui :boolean]
    ;; optional, so this node accepts a payload that an older node minted without the flag
-   [:standard {:optional true} :boolean]])
+   [:standard {:optional true} :boolean]
+   [:classic-copilot {:optional true} :boolean]])
 
 (def ^:private max-session-id-length
   "Maximum persisted length for `mcp_query_handle.mcp_session_id`."
@@ -259,7 +260,7 @@
            ;; any well-formed one works for its presenter — but claims nothing, so the gate it feeds fails
            ;; closed rather than trusting a self-assertion.
            :payload  (if signed?
-                       (select-keys decoded-payload [:ui :standard])
+                       (select-keys decoded-payload [:ui :standard :classic-copilot])
                        {:ui false})}
 
           ;; During rolling deploys, a newer node may mint a capability payload version this node does not understand.
@@ -295,18 +296,13 @@
                     (assoc :uuid parsed-uuid))))))))
 
 (defn- create-session-id
-  "Create a stateless MCP session id containing client capability hints.
-
-  The server creates this id during initialize; clients only echo it back. The capability payload is SIGNED
-  (`<uuid>.<payload>.<signature>`) because `:required-extensions` gates on it: unsigned, it is a claim the
-  client makes about itself, and any caller could mint one asserting MCP Apps support it never advertised.
-  The id itself remains an opaque stateless correlator — see [[session-parts]] for why an unproven claim
-  downgrades the capability rather than rejecting the session."
-  [{:keys [supports-mcp-ui? standard-input-schemas?]}]
+  "Create a stateless MCP session ID with signed capability flags from client metadata."
+  [{:keys [supports-mcp-ui? standard-input-schemas? classic-copilot-studio?]}]
   (let [uuid       (str (UUID/randomUUID))
-        payload    (encode-session-payload {:v        session-payload-version
-                                            :ui       (true? supports-mcp-ui?)
-                                            :standard (true? standard-input-schemas?)})
+        payload    (encode-session-payload {:v               session-payload-version
+                                            :ui              (true? supports-mcp-ui?)
+                                            :standard        (true? standard-input-schemas?)
+                                            :classic-copilot (true? classic-copilot-studio?)})
         session-id (str uuid "." payload "." (session-payload-signature uuid payload))]
     ;; Enforce the `mcp_query_handle.mcp_session_id` column width (254) at the mint site, not only on the read path
     ;; ([[session-parts]]). A future payload field that pushed an id past the cap would otherwise mint fine and
@@ -320,8 +316,8 @@
     session-id))
 
 (defn valid-id?
-  "Return true if `session-id` has a UUID correlator (the format `create!` produces).
-  Format check only — authentication is handled separately by bearer token, not by the session ID itself."
+  "Return true when `session-id` has a supported correlator and payload format.
+  This checks format; bearer tokens authenticate requests."
   [session-id]
   (some? (session-parts session-id)))
 
@@ -332,16 +328,9 @@
   session-id)
 
 (defn create!
-  "Create a new MCP session. Returns a session id string.
-  No database row is written — the session is just an opaque correlator until a resource read materializes it into a
-  `core_session`.
-
-  `user-id` is accepted but not persisted: since MCP sessions are currently stateless (no server-side token store), we
-  don't validate the user against future requests. This parameter exists so we can add durable, user-scoped sessions
-  in the future without changing the call-site contract.
-
-  The 1-arity is v1 compat (master's call-site shape, still used by the v1 callback tests); it goes
-  with the other v1 shims at retirement."
+  "Return a stateless MCP session ID with signed client capability flags from `metadata`.
+  The flags are `:supports-mcp-ui?`, `:standard-input-schemas?`, and `:classic-copilot-studio?`.
+  This writes no database row and does not bind the ID to `user-id`."
   ([user-id]
    (create! user-id nil))
   ([_user-id metadata]
@@ -355,12 +344,8 @@
      (and extended (true? (get payload k))))))
 
 (defn supports-mcp-ui?
-  "Return true if the client PROVABLY advertised MCP Apps UI support during initialize.
-
-  Only a signed capability payload counts. This gates `:required-extensions`, so a claim the server cannot
-  verify has to read as absent: a plain UUID id — issued before capability hints existed — used to return
-  true here, which meant a caller could bypass the whole gate by simply omitting the payload. Both that and an
-  unsigned payload now fail closed."
+  "Return true when a signed session payload records MCP Apps UI support advertised during initialization.
+  Unsigned, legacy, and unverifiable payloads return false."
   [session-id]
   (signed-payload-flag? session-id :ui))
 
@@ -368,6 +353,11 @@
   "Return true if the client that initialized `session-id` reads standard tool input schemas."
   [session-id]
   (signed-payload-flag? session-id :standard))
+
+(defn classic-copilot-studio?
+  "Return true if the client that initialized `session-id` uses the classic Copilot Studio compatibility profile."
+  [session-id]
+  (signed-payload-flag? session-id :classic-copilot))
 
 (defn get-or-create-embedding-session!
   "Materialize and return the `core_session` row backing this MCP session.
@@ -470,9 +460,7 @@
 
 (defn read-handle
   "Return the encoded query for `handle-id` owned by `user-id`, or nil if no row exists.
-   Lookup is user-scoped — see [[find-handle-row]] for how `mcp-session-id` is used.
-
-   v1-compat: only the frozen v1 surface calls this; delete it with v1's retirement."
+   Lookup is user-scoped; see [[find-handle-row]] for how `mcp-session-id` is used."
   [mcp-session-id user-id handle-id]
   (:encoded_query (find-handle-row mcp-session-id user-id handle-id)))
 

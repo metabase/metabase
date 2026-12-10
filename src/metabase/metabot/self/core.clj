@@ -29,7 +29,6 @@
    [metabase.util.performance :as perf])
   (:import
    (java.io BufferedReader Closeable FilterInputStream InputStream IOException)
-   (java.time OffsetDateTime)
    (java.util.concurrent CompletableFuture Executor Executors ThreadPoolExecutor)
    (java.util.function BiFunction Supplier)))
 
@@ -1204,7 +1203,7 @@
   its last result, and the trace it ran in. `run-tool` does not throw; if it does, the record ends with `error` and
   the exception goes on."
   [record-id tool-call-id tool-name tools chunks]
-  (let [started-at (OffsetDateTime/now)]
+  (let [started-at (call-records/now)]
     (try
       (u/prog1 (run-tool tool-call-id tool-name tools chunks)
         (let [output (last (filter #(= :tool-output-available (:type %)) <>))]
