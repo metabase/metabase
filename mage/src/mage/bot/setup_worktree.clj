@@ -1,16 +1,10 @@
 (ns mage.bot.setup-worktree
   (:require
    [babashka.fs :as fs]
-   [babashka.pods :as pods]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [mage.color :as c]
    [mage.shell :as shell]))
-
-;; 0.1.0-0.1.4 ship an x86_64 Mac build, 0.1.5+ ship arm64, and no release ships both.
-;; Pinning 0.1.6 is a deliberate choice to support Apple Silicon and drop Intel Macs.
-(pods/load-pod 'org.babashka/postgresql "0.1.6")
-(require '[pod.babashka.postgresql :as pg])
 
 (set! *warn-on-reflection* true)
 
@@ -148,31 +142,6 @@
           (println (c/green "Updated workspace.xml paths")))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; Database and dev environment
-
-(defn- create-postgres-db!
-  "Create the worktree's database in the local PostgreSQL instance if it doesn't already exist."
-  [worktree-root]
-  (let [wt-name  (worktree-name worktree-root)
-        db-name  (str/replace wt-name #"[^a-zA-Z0-9_]" "_")
-        db-spec  {:dbtype "postgresql" :host "localhost" :port 5432
-                  :dbname "metabase" :user "metabase" :password "password"}]
-    (try
-      (pg/execute! db-spec [(str "CREATE DATABASE \"" db-name "\"")])
-      (println (c/green "Created postgres database: ") db-name)
-      (catch Exception e
-        (cond
-          (str/includes? (ex-message e) "already exists")
-          (println (c/green "Postgres database already exists: ") db-name)
-
-          :else
-          (do
-            (println (c/red "Failed to create postgres database '" db-name "': ") (ex-message e))
-            (println (c/yellow "Expected a local Postgres on localhost:5432 with user=metabase password=password."))
-            (println (c/yellow "Adjust your local Postgres or set up the metabase user/password to match."))
-            (throw e)))))))
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Main entry point
 
 (defn setup-worktree!
@@ -191,7 +160,6 @@
     (copy-files! main-path worktree-root)
     (copy-idea-files! main-path worktree-root)
     (update-workspace-paths! main-path worktree-root)
-    (create-postgres-db! worktree-root)
     (println)
     (println (c/green "Done."))
     (println (c/cyan "Run ./bin/mage dev-instance up to start a dev instance."))))

@@ -9,7 +9,7 @@ post_create:
   - mise trust
   # Pull latest changes from origin so the worktree is up to date (only if branch tracks a remote)
   - bash -c 'git rev-parse --abbrev-ref --symbolic-full-name @{u} >/dev/null 2>&1 && git pull --ff-only || echo "No upstream branch — skipping pull"'
-  # Set up worktree (symlinks, copied files, postgres DB)
+  # Set up worktree (symlinks, copied files)
   - bash -c 'MAIN=$(git rev-parse --git-common-dir); MAIN=${MAIN%/.git}; "$MAIN/bin/mage" -bot-setup-worktree --worktree "$PWD"'
   # The dev-instance commands run the main checkout's mage too: the session's branch can be older than the task.
   - bash -c 'MAIN=$(git rev-parse --git-common-dir); MAIN=${MAIN%/.git}; "$MAIN/bin/mage" dev-instance --root "$PWD" up --edition ee --token all-features --app-db {{APP_DB}} --with mise --with autobot --bot {{BOT_NAME}}'
