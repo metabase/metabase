@@ -348,7 +348,7 @@
 (defn- join-channel!
   "Best-effort: have the bot join `channel-id`. Sharing a file into a channel requires membership (Slack returns
   `not_in_channel` otherwise); posting messages does not, since that uses `chat:write.public`. Joining only works for
-  public channels — private channels need the bot invited, so a failure here is logged and ignored. A temporary
+  public channels; private channels need the bot invited, so a failure here is logged and ignored. A temporary
   failure is rethrown, so the send retries and joins again."
   [channel-id]
   (try
@@ -422,7 +422,7 @@
 
 (defn- remembered-find-id
   "[[find-id]], remembering each result, found or not, for [[lookup-ttl]] under `key`. A lookup that throws is not
-  remembered, nor is one made while the Slack token changed, since it may belong to the old workspace. Throws
+  remembered, nor is one whose lookup spanned a Slack token change, since it may belong to the old workspace. Throws
   `:slack/channel-not-found` when there is no match."
   [{:keys [type name key]}]
   (let [now      (t/instant)
