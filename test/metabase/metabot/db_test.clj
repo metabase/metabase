@@ -51,6 +51,9 @@
                              :where  [:in :id metric-ids]})
               (mt/with-dynamic-fn-redefs [metrics/compute-full-dimension-set
                                           (fn [& _] (throw (ex-info "compute-full-dimension-set was armed" {})))]
+                (testing "a whole-Card read upgrades the dimensions, so the redef above is reached"
+                  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"armed"
+                                        (t2/select-one :model/Card :id table-metric))))
                 (is (= {table-metric table-eid} (metabot.db/card-entity-ids [table-metric])))
                 (is (= {table-metric          {:kind :table, :table-id (mt/id :orders), :bare-table-only? false}
                         card-metric           {:kind :card, :card-id source-id}
