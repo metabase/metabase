@@ -1,6 +1,7 @@
 (ns metabase.sync.metadata-sync.receive-test
   (:require
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
    [metabase.config.core :as config]
    [metabase.search.core :as search]
    [metabase.sync.db :as sync.db]
@@ -574,6 +575,9 @@
              ["a fingerprint that is not a fingerprint is left out, with its version and time"
               #(in-field % :fingerprint "none")
               #(is (=? {:fingerprint nil :fingerprint_version 0 :last_analyzed nil} (species %)))]
+             ["a fingerprint whose global stats are not a map is left out, with its version and time"
+              #(in-field % :fingerprint {:global "none"})
+              #(is (=? {:fingerprint nil :fingerprint_version 0 :last_analyzed nil} (species %)))]
              ["a display name that is not a string is left out" #(in-field % :display_name {:a 1})
               #(is (= "Species" (:display_name (species %))))]
              ["a time that is not a time is left out" #(in-field % :last_analyzed "not a time")
@@ -693,6 +697,35 @@
         (is (= 5 fingerprint_version))
         (is (NaN? (get-in fingerprint [:type :type/Number :min])))
         (is (= ##Inf (get-in fingerprint [:type :type/Number :max])))))))
+
+(defn- whole-doubles-as-integers
+  "`x`, a decoded JSON value, with each whole double as an integer, as a JavaScript client writes it: `0.0` as `0`."
+  [x]
+  (walk/postwalk #(if (and (double? %) (== % (Math/rint %))) (long %) %) x))
+
+(deftest whole-number-fingerprint-stats-are-stored-as-doubles-test
+  (testing "a JavaScript client writes 0.0 as 0, and the stats are still stored as the doubles that sync stores"
+    (doseq [fingerprint [{:global {:distinct-count 3 :nil% 0.0}
+                          :type   {:type/Number {:min 1.0 :max 100.0 :avg 50.5 :q1 22.0 :q3 80.0 :sd nil
+                                                 :mode-fraction 1.0 :zero-fraction 0.0}}}
+                         {:global {:distinct-count 3 :nil% 1.0}
+                          :type   {:type/Text {:percent-json 0.0 :percent-blank 1.0 :average-length 7.0}}}
+                         {:global {:distinct-count 3 :nil% 0.0}
+                          :type   {:type/DateTime {:earliest "2026" :latest "2026-01-02T00:00:00Z"
+                                                   :mode-fraction 1.0}}}
+                         {:global {:distinct-count 3 :nil% 0.25}}
+                         {:global {:distinct-count 3 :nil% nil}}]]
+      (testing (pr-str fingerprint)
+        (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
+          (receive/apply-response!
+           receiver-id
+           (whole-doubles-as-integers
+            (through-json (assoc-in (one-table-answer receiver-id) [:batches 0 :tables 0 :fields 1 :fingerprint]
+                                    fingerprint))))
+          ;; `=` tells 0 from 0.0
+          (is (= fingerprint
+                 (t2/select-one-fn :fingerprint :model/Field
+                                   :table_id (t2/select-one-pk :model/Table :db_id receiver-id) :name "species"))))))))
 
 (deftest a-database-value-longer-than-its-column-is-dropped-test
   (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
