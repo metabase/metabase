@@ -328,7 +328,7 @@ jobs:
 
   be-tests-mysql-runner-bench:
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/app-db-hawk-pool-and-weighted-sharding' }}
-    runs-on: ${{ fromJSON('"blacksmith-8vcpu-ubuntu-2604"') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
