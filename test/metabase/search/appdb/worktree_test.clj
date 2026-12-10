@@ -138,16 +138,23 @@
     (search.index/ensure-ready!)
     (search.tu/with-sync-search-indexing
       (mt/with-temp [:model/Table {plain-table :id} {:db_id (mt/id) :name "worktree_fanout_plain"}
-                     :model/Table {set-table :id}   {:db_id (mt/id) :name "worktree_fanout_set"}]
+                     :model/Table {set-table :id}   {:db_id (mt/id) :name "worktree_fanout_set"}
+                     :model/Table {unset-table :id} {:db_id (mt/id) :name "worktree_fanout_unset"}]
         (do-with-worktree-index!
          (fn [_worktree-id]
            (let [wt-index  (search.index/active-table)
-                 table-ids #(into #{} (filter (ids [plain-table set-table])) (indexed-ids wt-index "table"))]
+                 table-ids #(into #{} (filter (ids [plain-table set-table unset-table])) (indexed-ids wt-index "table"))]
              (mdb/with-default-worktree-scope
-               (mt/with-temp [:model/TableUserSettings {settings-id :id} {:table_id set-table :is_published true}]
+               (mt/with-temp [:model/TableUserSettings {settings-id :id}       {:table_id set-table :is_published true}
+                              :model/TableUserSettings {unset-settings-id :id} {:table_id unset-table :description "set"}]
                  (written! :model/TableUserSettings settings-id)
+                 (written! :model/TableUserSettings unset-settings-id)
                  (written! :model/Table plain-table)
                  (testing "main publishing a table gives each worktree its own document of it, and nothing else"
+                   (is (= (ids [set-table unset-table]) (table-ids))))
+                 (t2/delete! :model/TableUserSettings :id unset-settings-id)
+                 (written! :model/Table unset-table)
+                 (testing "main dropping a table's settings row removes the worktree's own document of it"
                    (is (= (ids [set-table]) (table-ids))))
                  (t2/update! :model/Table :id set-table {:description "described in main"})
                  (written! :model/Table set-table)
@@ -180,3 +187,21 @@
                  (#'search.ingestion/ingest-batch! [(message main-card) wt-message])))
              (is (= {:main (ids [main-card]), :worktree (ids [wt-card])}
                     {:main (cards main-index), :worktree (cards wt-index)})))))))))
+
+(deftest ^:synchronized failed-assertion-leaves-other-worktrees-updates-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "failed-assertion-test-branch"}]
+      (let [applied (atom [])]
+        ;; The batch subtracts its messages from the count of pending updates, which never counted these.
+        (with-redefs [search.ingestion/pending-updates (atom 2)
+                      search.ingestion/bulk-ingest!    (fn [_messages]
+                                                         (if (mdb/non-default-worktree?)
+                                                           (swap! applied conj (mdb/worktree-id))
+                                                           (throw (AssertionError. "a failed :pre check"))))]
+          (testing "a failed assertion in one worktree's updates is rethrown once the next worktree's have applied"
+            (is (thrown? AssertionError
+                         (#'search.ingestion/ingest-batch!
+                          [["card" [:= :this.id 1]]
+                           (mdb/with-worktree-scope worktree-id
+                             ((#'search.ingestion/worktree-tagger) ["card" [:= :this.id 2]]))])))
+            (is (= [worktree-id] @applied))))))))
