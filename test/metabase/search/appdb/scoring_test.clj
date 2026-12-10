@@ -4,6 +4,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.collections.test-utils :as collections.tu]
    [metabase.lib-be.core :as lib-be]
@@ -17,6 +18,7 @@
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.scoring :as search.scoring]
    [metabase.search.spec :as search.spec]
    [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
@@ -112,17 +114,14 @@
     (case (mdb/db-type)
       (:postgres :mysql)
       ;; WARNING: this is likely to diverge between appdb types as we support more.
-      (testing "Preferences according to textual matches"
-        ;; Note that, ceteris paribus, the ordering in the database is currently stable - this might change!
-        ;; Due to stemming, we do not distinguish between exact matches and those that differ slightly.
-        (is (= [["card" 1 "orders"]
-                ["card" 4 "order"]
-                ;; We do not currently normalize the score based on the number of words in the vector / the coverage.
-                ["card" 5 "orders, invoices, other stuff"]
-                ["card" 6 "ordering"]
-                ;; If the match is only in a secondary field, it is less preferred.
-                ["card" 3 "classified"]]
-               (search-results :text "order"))))
+      (testing "Title matches rank ahead of description matches"
+        (let [[best rest] (split-at 2 (search-results :text "order"))]
+          ;; The stemmer gives these two titles the same score.
+          (is (= #{["card" 1 "orders"] ["card" 4 "order"]} (set best)))
+          (is (= [["card" 5 "orders, invoices, other stuff"]
+                  ["card" 6 "ordering"]
+                  ["card" 3 "classified"]]
+                 rest))))
       :h2
       ;; TODO text ranking (probably in-memory
       nil)))
@@ -626,3 +625,67 @@
             :collection_location (:location lib)
             :collection_type     "library"}]
           (is (= [1 2] (map second (search-results* "foo" :context :metabot)))))))))
+
+(deftest ^:parallel user-recency-query-shape-test
+  (let [ctx    {:current-user-id (mt/user->id :crowberto)}
+        query  (scoring/with-scores ctx (scoring/scorers ctx {})
+                 {:select [:search_index.model_id]
+                  :from   [[:search_index_test :search_index]]})
+        sql    (first (mdb/compile query))]
+    (testing "The user's recent views are grouped once, rather than queried for each candidate and score"
+      (is (= 1 (count (re-seq #"(?i)FROM [\"`]?recent_views[\"`]?" sql))))
+      (is (re-find #"(?i)GROUP BY" sql))))
+  (testing "Queries that need no scoring do not read recent views"
+    (let [ctx {:current-user-id (mt/user->id :crowberto), :limit-int 0}
+          sql (first (mdb/compile (scoring/with-scores ctx (scoring/scorers ctx {})
+                                    {:from [[:search_index_test :search_index]]})))]
+      (is (not (re-find #"recent_views" sql))))))
+
+(deftest grouped-user-recency-score-equivalence-test
+  ;; Create the index outside the test data transaction. DDL can commit that transaction on H2 and MySQL.
+  (search.tu/with-temp-index-table
+    (mt/with-temp [:model/User {user-id :id} {}, :model/User {other-id :id} {}]
+      (let [now         (t/offset-date-time)
+            older       (t/minus now (t/days 12))
+            newer       (t/minus now (t/days 3))
+            view        (fn [user-id model-id model timestamp context]
+                          {:user_id   user-id
+                           :model_id  model-id
+                           :model     model
+                           :timestamp timestamp
+                           :context   context})
+            entities    [{:model "card", :id 101, :name "ibis card"}
+                         {:model "dataset", :id 101, :name "ibis model"}
+                         {:model "metric", :id 101, :name "ibis metric"}
+                         {:model "dashboard", :id 101, :name "ibis dashboard"}
+                         {:model "collection", :id 101, :name "ibis collection"}
+                         {:model "table", :id 101, :name "ibis table"}
+                         {:model "card", :id 102, :name "unseen ibis"}
+                         {:model "transform", :id 101, :name "ibis transform"}
+                         {:model "transform", :id 102, :name "unseen ibis transform"}]]
+        (mt/with-temp [:model/RecentViews _ (view user-id 101 "card" older :view)
+                       :model/RecentViews _ (view user-id 101 "card" newer :selection)
+                       :model/RecentViews _ (view user-id 101 "dataset" now :view)
+                       :model/RecentViews _ (view user-id 101 "metric" now :view)
+                       :model/RecentViews _ (view user-id 101 "dashboard" older :view)
+                       :model/RecentViews _ (view other-id 101 "table" now :view)
+                       :model/RecentViews _ (view other-id 102 "card" now :view)
+                       :model/RecentViews _ (view user-id 101 "transform" now :view)]
+          (with-index-contents entities
+            (doseq [current-user-id [user-id other-id nil]]
+              (let [ctx       {:current-user-id current-user-id, :weights {:user-recency 1}}
+                    expected  (search.scoring/inverse-duration (search.scoring/user-recency-expr ctx)
+                                                               [:now] search.config/stale-time-in-days)
+                    actual    (:user-recency (scoring/scorers ctx {}))
+                    query     (-> (scoring/with-scores ctx {:user-recency actual}
+                                    {:select [:search_index.model :search_index.model_id]
+                                     :from   [[(search.index/active-table) :search_index]]
+                                     :where  [:in :search_index.name (mapv :name entities)]})
+                                  (update :select conj [expected :expected_score]))
+                    rows      (t2/query query)]
+                (is (= (count entities) (count rows)) "a view in each context must not duplicate a candidate")
+                (doseq [{:keys [model model_id expected_score total_score]} rows]
+                  (is (= expected_score total_score) (str current-user-id " " model " " model_id)))
+                (when (= current-user-id user-id)
+                  (is (= #{["collection" "101"] ["table" "101"] ["card" "102"]}
+                         (into #{} (comp (filter #(zero? (:total_score %))) (map (juxt :model :model_id))) rows))))))))))))
