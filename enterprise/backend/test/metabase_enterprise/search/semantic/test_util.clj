@@ -22,7 +22,6 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.test :as mt]
    [metabase.test.initialize :as initialize]
-   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [next.jdbc :as jdbc]
@@ -31,6 +30,7 @@
    (clojure.lang IDeref)
    (com.mchange.v2.c3p0 PooledDataSource)
    (java.io Closeable)
+   (java.net URI)
    (java.time Instant)))
 
 (set! *warn-on-reflection* true)
@@ -48,12 +48,16 @@
 (def default-test-db "my_test_db")
 
 (defn- alt-db-name-url
+  "Return the pgvector `url`, with or without a `jdbc:` prefix, with its database name replaced by `alt-name`.
+  Throws when `url` has no host part."
   [url alt-name]
   (when (string? url)
-    (u/prog1 (str/replace-first url
-                                #"(^\S+//\S+/)([A-Za-z0-9_-]+)($|\?.*)"
-                                (str "$1" alt-name "$3"))
-      (when (nil? <>) (throw (Exception. "Empty pgvector url."))))))
+    (let [[_ prefix spec] (re-matches #"(?s)(jdbc:)?(.*)" url)
+          uri             (URI. spec)]
+      (when-not (.getRawAuthority uri)
+        (throw (ex-info "The pgvector URL has no host." {})))
+      (str prefix (.getScheme uri) "://" (.getRawAuthority uri) "/" alt-name
+           (some->> (.getRawQuery uri) (str "?"))))))
 
 (defn do-with-temp-datasource!
   "Impl [[with-temp-datasource]]."
