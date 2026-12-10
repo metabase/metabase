@@ -69,6 +69,7 @@
   after-load
   before-load
   import
+  lint-all
   load
   load-all
   load-error

@@ -34,12 +34,23 @@
   [file]
   (serialization/parse-entity-yaml (slurp file)))
 
-(defn- ingestible-file?
-  "Whether `file` is a regular file that [[serialization/entity-file-path?]] accepts. Dotfiles are excluded (editor temp files, see
-  #41567)."
-  [^File root-dir ^File file]
-  (and (.isFile file)
-       (serialization/entity-file-path? (str/replace (str (.relativize (.toPath root-dir) (.toPath file))) "\\" "/"))))
+(defn read-entity
+  "The entity of the YAML file `file` with its resources, as an import loads it."
+  [^File file]
+  (serialization/read-resources (ingest-file file)
+                                (fn [path]
+                                  (let [^File resource (apply io/file (.getParentFile file) (serialization/resource-path-segments path))]
+                                    (when (.isFile resource)
+                                      (slurp resource))))))
+
+(defn entity-files
+  "The `[path file]` of each regular file under `root-dir` that [[serialization/entity-file-path?]] accepts, with its
+  `/`-separated `path` relative to `root-dir`."
+  [^File root-dir]
+  (for [^File file (file-seq root-dir)
+        :let       [path (str/replace (str (.relativize (.toPath root-dir) (.toPath file))) "\\" "/")]
+        :when      (and (.isFile file) (serialization/entity-file-path? path))]
+    [path file]))
 
 (defn- file-key!
   "Parses `file` and returns the `[model ref]` key of its entity, or nil on parse failure, recording the exception in
@@ -60,8 +71,7 @@
   Non-dotfile YAML parse failures are collected in :errors."
   [^File root-dir]
   (let [errors (atom [])]
-    {:entities (into {} (for [^File file (file-seq root-dir)
-                              :when (ingestible-file? root-dir file)
+    {:entities (into {} (for [[_path file] (entity-files root-dir)
                               :let  [k (file-key! file errors)]
                               :when k]
                           [k file]))
@@ -90,11 +100,7 @@
                   {:serdes/meta [{:model "Setting"}] :key id :value (get settings kw-id)}))
               (when-let [file (get @cache k)]
                 (try
-                  (serialization/read-resources (ingest-file file)
-                                                (fn [path]
-                                                  (let [^File resource (apply io/file (.getParentFile ^File file) (serialization/resource-path-segments path))]
-                                                    (when (.isFile resource)
-                                                      (slurp resource)))))
+                  (read-entity file)
                   (catch Exception e
                     (throw (ex-info "Unable to ingest file" {:file (.getName ^File file) :key k} e)))))))
           ks))
