@@ -8,6 +8,7 @@ import {
   type CollectionFormValues,
 } from "metabase/common/collections/schemas";
 import type { EntityType } from "metabase/common/collections/utils";
+import { isLibrarySubCollection } from "metabase/common/collections/utils";
 import type {
   EntityPickerOptions,
   OmniPickerItem,
@@ -135,6 +136,10 @@ export function EditCollectionModal(props: EditCollectionModalProps) {
 function getPickerEntityType(
   collectionType: Collection["type"] | CollectionItem["type"],
 ): EntityType | undefined {
+  if (!isLibrarySubCollection({ type: collectionType })) {
+    return undefined;
+  }
+
   if (collectionType === "library-data") {
     return "table";
   }

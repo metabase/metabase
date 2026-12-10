@@ -1,7 +1,7 @@
 import { P, match } from "ts-pattern";
 
 import { useGetTableQuery } from "metabase/api";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
+import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import * as Urls from "metabase/urls";
 import { getName } from "metabase/utils/name";
 import type {
@@ -66,7 +66,9 @@ const getLibraryEntity = (
         model: P.union("card", "dataset", "metric"),
         entity: {
           type: "metric",
-          collection: { type: P.when(PLUGIN_LIBRARY.isLibraryCollectionType) },
+          collection: {
+            type: P.when((type) => isLibraryRootOrSubCollection({ type })),
+          },
         },
       },
       ({ entity }) => ({

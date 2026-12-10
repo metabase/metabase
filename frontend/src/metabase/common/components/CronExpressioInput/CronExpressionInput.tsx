@@ -13,6 +13,7 @@ import {
 } from "metabase/ui";
 import {
   getScheduleExplanation,
+  normalizeCronSpacing,
   validateCronExpression,
 } from "metabase/utils/cron";
 
@@ -34,17 +35,7 @@ export function CronExpressionInput({
 }: CronExpressionInputProps) {
   const [error, setError] = useState<string | null>(null);
   const handleChange = (cronExpression: string) => {
-    // We don't allow to specify "seconds" and "year" components,
-    // "seconds" are mandatory for validation, so we're appending it at the beginning
-    let error = validateCronExpression(`0 ${cronExpression}`);
-    if (!error) {
-      error = validateExpressionComponents(cronExpression);
-    }
-    if (error) {
-      setError(error);
-    } else {
-      setError(null);
-    }
+    setError(validateCronExpression(cronExpression) ?? null);
     onChange(cronExpression);
   };
 
@@ -52,7 +43,7 @@ export function CronExpressionInput({
     if (!error) {
       // We don't allow to specify "seconds" and "year" components, but they're present in the value
       // and we need to append them before sending a new value to the backend
-      onBlurChange(`0 ${cronExpression} *`);
+      onBlurChange(`0 ${normalizeCronSpacing(cronExpression)} *`);
     }
   };
 
@@ -81,13 +72,6 @@ export function CronExpressionInput({
       <CustomScheduleInputHint />
     </Flex>
   );
-}
-
-function validateExpressionComponents(cronExpression: string) {
-  const parts = cronExpression.split(" ");
-  if (parts.length === 6 || parts.length === 7) {
-    return t`Seconds and year properties are not allowed`;
-  }
 }
 
 const CRON_SYNTAX_DOC_URL =

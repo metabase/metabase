@@ -28,17 +28,17 @@ export const HOST_APP_SETUP_CONFIGS = {
     ...BASE_SETUP_CONFIG,
     appName: "vite-6-data-app-host-app",
   },
-  "next-15-app-router-host-app-e2e": {
+  "next-16-app-router-host-app-e2e": {
     ...BASE_SETUP_CONFIG,
-    appName: "next-15-app-router-host-app",
+    appName: "next-16-app-router-host-app",
     env: {
       ...BASE_ENV,
       NEXT_PUBLIC_MB_PORT: BASE_ENV.MB_PORT,
     },
   },
-  "next-15-pages-router-host-app-e2e": {
+  "next-16-pages-router-host-app-e2e": {
     ...BASE_SETUP_CONFIG,
-    appName: "next-15-pages-router-host-app",
+    appName: "next-16-pages-router-host-app",
     env: {
       ...BASE_ENV,
       NEXT_PUBLIC_MB_PORT: BASE_ENV.MB_PORT,

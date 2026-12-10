@@ -245,16 +245,16 @@ describe("scenarios > search > snowplow", () => {
         },
       },
       {
-        name: "verified",
-        urlParam: "verified=true",
+        name: "curated",
+        urlParam: "curated=true",
         eventKey: "verified_items",
         onValue: true,
         hydratedValue: true,
         offValue: false,
-        toggleLabel: "Verified items only",
+        toggleLabel: "Verified or curated items only",
         apply: () => {
-          cy.findByTestId("verified-search-filter")
-            .findByLabelText("Verified items only")
+          cy.findByTestId("curated-search-filter")
+            .findByLabelText("Verified or curated items only")
             .click();
         },
       },
@@ -299,7 +299,7 @@ describe("scenarios > search > snowplow", () => {
       }) => {
         describe(`${name} filter`, () => {
           beforeEach(() => {
-            if (name === "verified") {
+            if (name === "curated") {
               H.activateToken("pro-self-hosted");
             }
           });

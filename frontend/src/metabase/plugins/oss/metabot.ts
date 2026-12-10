@@ -23,3 +23,11 @@ export const PLUGIN_METABOT: {
   MetabaseAIProviderSetup: ComponentType<MetabaseAIProviderSetupProps>;
   hasMetabaseManagedProviderDetails: () => boolean;
 } = definePluginSlot(getDefaultPluginMetabot);
+
+const getDefaultPluginMetabotDoctor = () => ({
+  TroubleshootingChat: PluginPlaceholder,
+});
+
+export const PLUGIN_METABOT_DOCTOR: {
+  TroubleshootingChat: ComponentType;
+} = definePluginSlot(getDefaultPluginMetabotDoctor);

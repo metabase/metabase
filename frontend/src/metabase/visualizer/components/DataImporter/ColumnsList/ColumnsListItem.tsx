@@ -84,6 +84,7 @@ export const ColumnsListItem = forwardRef<HTMLDivElement, ColumnsListItemProps>(
         {!!onRemove && (
           <ActionIcon
             variant="subtle"
+            size="sm"
             aria-label={t`Remove`}
             onClick={handleRemoveClick}
           >

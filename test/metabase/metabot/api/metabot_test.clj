@@ -277,12 +277,20 @@
                  (mt/user-http-request :crowberto :put 404
                                        (format "metabot/metabot/%d" Integer/MAX_VALUE)
                                        {:use_verified_content true}))))
-        (testing "should prevent enabling verified content without premium feature"
-          (mt/with-premium-features #{} ; no content-verification
-            (is (= "Content verification is a paid feature not currently available to your instance. Please upgrade to use it. Learn more at metabase.com/upgrade/"
-                   (:message (mt/user-http-request :crowberto :put 402
-                                                   (format "metabot/metabot/%d" metabot-id)
-                                                   {:use_verified_content true}))))))))))
+        (testing "should prevent enabling verified content without a curation feature"
+          (mt/with-premium-features #{}
+            (mt/assert-has-premium-feature-error
+             "Verified or curated content"
+             (mt/user-http-request :crowberto :put 402
+                                   (format "metabot/metabot/%d" metabot-id)
+                                   {:use_verified_content true}))))
+        (doseq [feature [:content-verification :official-collections :remote-sync :library]]
+          (testing (str "should allow enabling verified content with " feature " alone")
+            (mt/with-premium-features #{feature}
+              (mt/with-dynamic-fn-redefs [metabot.suggested-prompts/generate-sample-prompts (constantly nil)]
+                (is (true? (:use_verified_content (mt/user-http-request :crowberto :put 200
+                                                                        (format "metabot/metabot/%d" metabot-id)
+                                                                        {:use_verified_content true}))))))))))))
 
 ;; PUT now schedules a background refresh (see suggested-prompts-refresh) instead of regenerating
 ;; inline, so the managed-AI lock / TOCTOU / rollback behavior is covered in

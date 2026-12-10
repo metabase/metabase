@@ -103,6 +103,7 @@ export function useGetTransformWarnings(transforms: Transform[] | undefined) {
 export function buildTreeData(
   collections: Collection[] | undefined,
   transforms: Transform[] | undefined,
+  { isRemoteSyncEnabled }: { isRemoteSyncEnabled: boolean },
 ): TreeNode[] {
   if (!collections && !transforms) {
     return [];
@@ -129,7 +130,7 @@ export function buildTreeData(
       id: getCollectionNodeId(collection.id as number),
       name: collection.name,
       nodeType: "folder",
-      icon: getCollectionIcon(collection).name,
+      icon: getCollectionIcon(collection, { isRemoteSyncEnabled }).name,
       children: [...childFolders, ...childTransforms],
       collection,
     };
