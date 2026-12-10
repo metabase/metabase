@@ -59,20 +59,11 @@
   "The ops that take a chart from the conversation in place of a `card_id`."
   #{"add_card" "replace_card"})
 
-(def ^:private chart-id-schema
-  "The `chart_id` argument: [[save-entity/chart-id-schema]], described for the model."
-  (let [[tag props] save-entity/chart-id-schema]
-    [tag (assoc props :description (str "Id of a chart you created in this conversation. Pass this or `card_id`. "
-                                        "The chart is saved as a question on this dashboard."))]))
-
 (def ^:private chart-source-entries
   "The entries that replace `card_id` in [[chart-ops]]."
-  [[:card_id {:optional true}
-    [:maybe [:int {:description "Numeric id of a saved question, model or metric. Pass this or `chart_id`."}]]]
-   [:chart_id {:optional true}
-    [:maybe chart-id-schema]]
-   [:name {:optional true}
-    [:maybe (save-entity/name-schema "Name of the question a `chart_id` becomes. Required with `chart_id`.")]]])
+  [[:card_id {:optional true} [:maybe :int]]
+   [:chart_id {:optional true} [:maybe save-entity/chart-id-schema]]
+   [:name {:optional true} [:maybe (save-entity/name-schema nil)]]])
 
 (defn- with-chart-source
   "An op entry of [[dashboard-op-schema/op-schema]], with its `card_id` replaced by [[chart-source-entries]]."
@@ -104,7 +95,9 @@
 ;;; closed Malli maps of [[op-schema]] still check each op.
 
 (def ^:private field-descriptions
-  "The description of each field of the flat op object that has one. Each field has one text for all ops."
+  "The only description the model sees for a field of the flat op object.
+
+  Each field has one text for all ops, and a field with no entry has none."
   {:id                   "Negative id you choose for a new card or tab (-1, -2, …); later ops can use it."
    :dashcard_id          "Real id, or a negative id from this call."
    :card_id              "Id of a saved question, model or metric."
@@ -169,7 +162,7 @@
    "unwire_parameter" "parameter_id, dashcard_id?. Omit `dashcard_id` to disconnect every card."})
 
 (defn- field-json-schema
-  "The JSON Schema of the op field `schema`, with `[:maybe X]` unwrapped to `X` and the nested descriptions removed."
+  "The JSON Schema of the op field `schema`, with `[:maybe X]` unwrapped and every description removed, its own too."
   [schema]
   (->> (mjs/transform (cond-> schema
                         (= :maybe (mc/type schema)) (-> mc/children first)))
