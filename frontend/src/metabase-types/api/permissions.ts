@@ -176,6 +176,13 @@ export type CollectionPermissions = {
 
 export type CollectionPermission = "write" | "read" | "none";
 
+/** How a snapshot stands to its source question: `archived` and `deleted` say that the source question is. */
+export type SandboxSnapshotState =
+  | "current"
+  | "changed"
+  | "archived"
+  | "deleted";
+
 /** A question a sandbox owns: its top sandbox question, or a copy of a saved question that the top question reads. */
 export type SandboxQuestion = {
   id: CardId;
@@ -186,6 +193,10 @@ export type SandboxQuestion = {
   query: DatasetQuery | null;
   /** The sandbox questions this one reads directly. */
   question_ids: CardId[];
+  /** Only in the read of a single sandbox, and there `null` for the top sandbox question. */
+  state?: SandboxSnapshotState | null;
+  /** Why the source question of a `changed` snapshot cannot be copied now. */
+  reread_error?: { error_code: string; message: string };
 };
 
 export type GroupTableAccessPolicy = {
@@ -294,6 +305,26 @@ export type CopySandboxQuestionsResponse = {
   questions: SandboxQuestion[];
   /** The id of the copy of each original, by the original's id. */
   copy_ids: Record<string, CardId>;
+};
+
+export type RereadSandboxSnapshotsRequest = {
+  /** The draft query of a top sandbox question. */
+  query: DatasetQuery;
+  /** The snapshots `query` reads whose source questions to copy again. */
+  snapshot_ids: CardId[];
+};
+
+export type RereadSandboxSnapshotsResponse = {
+  /** The new copies. */
+  questions: SandboxQuestion[];
+  /** The draft query, reading the new copies. */
+  query: DatasetQuery;
+  /** The id of the replacement of each replaced snapshot, by the replaced snapshot's id. */
+  replacements: Record<string, CardId>;
+  /** The ids of the copies the returned query reads of questions the draft query read through no snapshot. */
+  added: CardId[];
+  /** The ids of the snapshots the draft query read whose originals the returned query does not. */
+  dropped: CardId[];
 };
 
 export type Impersonation = {

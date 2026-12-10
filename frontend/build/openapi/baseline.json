@@ -235,6 +235,7 @@
   "groupTableAccessPolicyApi:copySandboxQuestions",
   "groupTableAccessPolicyApi:getGroupTableAccessPolicy",
   "groupTableAccessPolicyApi:listGroupTableAccessPolicies",
+  "groupTableAccessPolicyApi:rereadSandboxSnapshots",
   "groupTableAccessPolicyApi:translateSandboxQuery",
   "groupTableAccessPolicyApi:validateGroupTableAccessPolicy",
   "indexManagerApi:createTableIndex",
