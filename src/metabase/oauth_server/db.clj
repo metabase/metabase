@@ -6,6 +6,7 @@
    [malli.util :as mut]
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.oauth-server.query :as oauth-server.query]
    [metabase.oauth-server.schema :as oauth-server.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -98,39 +99,17 @@
   [now]
   [:or [:= :expiry nil] [:> :expiry now]])
 
-(defn- revocations-in-force
-  "The query for the `grant_revoked` OAuthClientEvents of the User `user-id` for the client `client-id` that no later
-  `approved` event of theirs for the client follows. Each argument is a value or a column of an enclosing statement. The
-  User's grant to the client is revoked while this has a row."
-  [user-id client-id]
-  ;; Later by id, the insert order, as two events can share a `created_at`.
-  ^:allow-subquery
-  {:select [:revocation.id]
-   :from   [[(t2/table-name :model/OAuthClientEvent) :revocation]]
-   :join   [[(t2/table-name :model/OAuthClient) :revoked_client] [:= :revocation.oauth_client_id :revoked_client.id]]
-   :where  [:and
-            [:= :revocation.user_id user-id]
-            [:= :revoked_client.client_id client-id]
-            [:= :revocation.event_type "grant_revoked"]
-            [:not [:exists ^:allow-subquery {:select [:approval.id]
-                                             :from   [[(t2/table-name :model/OAuthClientEvent) :approval]]
-                                             :where  [:and
-                                                      [:= :approval.oauth_client_id :revocation.oauth_client_id]
-                                                      [:= :approval.user_id :revocation.user_id]
-                                                      [:= :approval.event_type "approved"]
-                                                      [:> :approval.id :revocation.id]]}]]]})
-
 (defn- in-unrevoked-grant
   "The `:where` clause for the rows of the token model `model` whose user has not revoked their grant to its client."
   [model]
   (let [table (name (t2/table-name model))]
-    [:not [:exists (revocations-in-force (keyword table "user_id") (keyword table "client_id"))]]))
+    (oauth-server.query/grant-unrevoked-expr (keyword table "user_id") (keyword table "client_id"))))
 
 (mu/defn grant-revoked? :- :boolean
   "Whether the User with `user-id` has revoked their grant to the client `client-id` and not approved the client since."
   [user-id   :- ::lib.schema.id/user
    client-id :- :string]
-  (boolean (seq (t2/query (assoc (revocations-in-force user-id client-id) :limit 1)))))
+  (boolean (seq (t2/query (assoc (oauth-server.query/revocations-in-force user-id client-id) :limit 1)))))
 
 (mu/defn client-approved-by-user? :- :boolean
   "Whether the User with `user-id` has ever approved the client `client-id`."

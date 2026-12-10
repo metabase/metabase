@@ -20,6 +20,7 @@ export * from "./gdrive";
 export * from "./library";
 export * from "./metabot";
 export * from "./multi-factor-auth";
+export * from "./oauth-client-management";
 export * from "./oidc";
 export * from "./permission-preview";
 export * from "./remote-sync";
