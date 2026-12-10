@@ -36,7 +36,8 @@
    (fn [prefix]
      (assoc-in (open-api/open-api-spec handler prefix)
                [:paths (str prefix "/re-init") :post :responses "409"]
-               {:description "A search index rebuild is already running. Retry the reset after it finishes."
+               {:description (str "A search index rebuild is already running. Retry the reset after it finishes. The app-DB "
+                                  "index is reset first, so it may already have been rebuilt.")
                 :content     {"application/json"
                               {:schema {:type       :object
                                         :required   ["error-code" "message"]
