@@ -201,19 +201,14 @@
    :name         (:name member)
    :id           (:id member)})
 
-(defn- users-seq
-  "The people among the `users.list` `members`, transformed with [[user-transform]]. Lazy, one member at a time."
-  [members]
-  (->> members
-       (remove :deleted)
-       (remove :is_bot)
-       (map user-transform)))
-
 (defn users-list
   "Calls Slack API `users.list` endpoint and returns the list of available users with their @ prefix. Note the call
   to [[paged-list-request]] will only fetch the first [[max-list-results]] items."
   [& {:as query-parameters}]
-  (users-seq (paged-list-request "users.list" :members query-parameters)))
+  (->> (paged-list-request "users.list" :members query-parameters)
+       (remove :deleted)
+       (remove :is_bot)
+       (map user-transform)))
 
 (def ^:private lookups
   "Results of looking up names missing from the cache: the normalized name with its prefix (`\"#europe\"`, `\"@bob\"`)
@@ -370,8 +365,8 @@
 
 (defn- complete-upload!
   "Get an upload URL from Slack, push the `file` bytes to it, and complete the upload with one
-  `files.completeUploadExternal` call — sharing it as described by `share` (`{:channel-id …}` or `{:user-id …}`), with
-  `initial-comment` as the message text when provided. Slack's docs say that method can only be called once, so its
+  `files.completeUploadExternal` call — sharing it into `channel-id` or with `user-id`, with `initial-comment` as the
+  message text when provided. Slack's docs say that method can only be called once, so its
   reply is not polled."
   [file filename {:keys [channel-id user-id]} initial-comment]
   (let [{:keys [upload_url file_id]} (get-upload-url! filename file)]
@@ -413,15 +408,9 @@
   (try
     (let [scopes  (oauth-scopes)
           entries (if (= type "channel")
-                    (map channel-transform
-                         (paged-list-request "conversations.list"
-                                             :channels
-                                             {:exclude_archived true
-                                              :types            (if (contains? scopes "groups:read")
-                                                                  "public_channel,private_channel"
-                                                                  "public_channel")}))
+                    (conversations-list :private-channels (contains? scopes "groups:read"))
                     (if (contains? scopes "users:read")
-                      (users-seq (paged-list-request "users.list" :members {}))
+                      (users-list)
                       (throw (ex-info (format "Can't look up Slack user @%s without the users:read scope." name)
                                       {:error-type :slack/channel-not-found}))))]
       (some #(when (= name (:name %)) (:id %)) entries))
@@ -442,6 +431,8 @@
         id       (if (and entry (not (expired? entry)))
                    (:id entry)
                    (let [id (find-id type name)]
+                     ;; not atomic with the lookup: a `clear-channel-cache!` that runs while `find-id` is reading
+                     ;; Slack is followed by this write, so the result can outlive the clear by up to `lookup-ttl`
                      (mc/swap! lookups #(assoc (m/remove-vals expired? %) key {:id id, :at now}))
                      id))]
     (or id
@@ -452,11 +443,11 @@
   "The ID to share a file with for `value`. A `#channel` or `@user` name is searched in the cache by type, then looked
   up in Slack. Any other value is searched in the cache by name or ID, and otherwise used as it is."
   [value]
-  (if-let [prefixed (prefixed-name value)]
-    (if (str/blank? (:name prefixed))
-      (throw (ex-info (format "Slack %s name is empty: %s" (:type prefixed) value)
+  (if-let [{:keys [type name] :as prefixed} (prefixed-name value)]
+    (if (str/blank? name)
+      (throw (ex-info (format "Slack %s name is empty: %s" type value)
                       {:error-type :slack/channel-not-found}))
-      (or (find-cached-by-type (:type prefixed) (:name prefixed))
+      (or (find-cached-by-type type name)
           (remembered-find-id prefixed)))
     (or (:id (channel.settings/find-cached-slack-channel-or-username value)) value)))
 

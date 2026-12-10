@@ -43,7 +43,7 @@
       (is (every? #(<= 1 (count %) 50) @block-inputs))
       (is (= 423 (reduce + (map count @block-inputs)))))))
 
-(deftest pdf-share-failure-fallback-test
+(deftest pdf-share-failure-fails-send-test
   (let [pdf {:bytes (byte-array [1 2 3]) :filename "dash.pdf" :comment "the caption"}]
     (doseq [channel ["C0CHANNEL" "U0USER123"]]
       (testing (str "when sharing the PDF with " channel " fails, send! rethrows and posts nothing")
