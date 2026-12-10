@@ -859,9 +859,10 @@
   (let [metabot-instance       (metabot metabot-id)
         metabot-collection-id  (:collection_id metabot-instance)
         use-verified-content?  (:use_verified_content metabot-instance)
-        verified?              (premium-features/has-feature? :content-verification)
-        official?              (premium-features/has-feature? :official-collections)
-        remote-synced?         (premium-features/has-feature? :remote-sync)
+        counted                (curation/official-signals)
+        verified?              (and (counted :verified) (premium-features/has-feature? :content-verification))
+        official?              (and (counted :official_collection) (premium-features/has-feature? :official-collections))
+        remote-synced?         (and (counted :is_remote_synced) (premium-features/has-feature? :remote-sync))
         library?               (premium-features/has-feature? :library)
         ;; ids of collections under a Library-type root; their metrics/models are library-published content
         library-coll-ids (when library?

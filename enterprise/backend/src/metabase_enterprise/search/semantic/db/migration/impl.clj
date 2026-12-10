@@ -330,7 +330,8 @@
   rows of remote-synced collections curated."
   [tx index-metadata]
   (let [curated-expr (collections.curation/curated-honeysql
-                      (fn [signal] (if (#{:is_published :is_remote_synced} signal) [:inline false] signal)))
+                      (fn [signal] (if (#{:is_published :is_remote_synced} signal) [:inline false] signal))
+                      collections.curation/all-official-signals)
         ;; resolved lazily so the appdb sweeps only run once a non-empty index table is found
         tables       (delay (curated-table-ids))
         dashboards   (delay (official-collection-dashboard-ids))]

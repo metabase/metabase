@@ -14,6 +14,7 @@
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
    [metabase.audit-app.core :as audit]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.parameters.dates :as params.dates]
@@ -203,17 +204,19 @@
 (defn- curated-card-like-query
   "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type)."
   [model item-type query]
-  (let [official?       (premium-features/has-feature? :official-collections)
-        remote-synced?  (premium-features/has-feature? :remote-sync)
+  (let [counted         (collections.curation/official-signals)
+        verified?       (and (counted :verified) (premium-features/has-feature? :content-verification))
+        official?       (and (counted :official_collection) (premium-features/has-feature? :official-collections))
+        remote-synced?  (and (counted :is_remote_synced) (premium-features/has-feature? :remote-sync))
         or-clauses      (cond-> []
-                          (premium-features/has-feature? :content-verification)
+                          verified?
                           (conj [:= :cur_mr.status "verified"])
                           official?
                           (conj [:= :cur_coll.authority_level "official"])
                           remote-synced?
                           (conj [:= :cur_coll.is_remote_synced true]))]
     (-> query
-        (cond-> (premium-features/has-feature? :content-verification)
+        (cond-> verified?
           (sql.helpers/left-join [(t2/table-name :model/ModerationReview) :cur_mr]
                                  [:and
                                   [:= :cur_mr.moderated_item_id (search.config/column-with-model-alias model :id)]

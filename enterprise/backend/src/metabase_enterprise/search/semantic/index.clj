@@ -17,6 +17,7 @@
    [metabase-enterprise.search.semantic.settings :as semantic-settings]
    [metabase-enterprise.search.semantic.util :as semantic.util]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
@@ -663,8 +664,9 @@
     [:analytics-cards     (analytics-cards-filter search-context)]
     [:archived?           (when (some? archived?) [:= :archived archived?])]
     [:verified            (when (some? verified) [:= :verified verified])]
-    ;; "Verified or curated content" — precomputed flag (collections.curation/curated?)
-    [:curated             (when (some? curated?) [:= :curated curated?])]
+    ;; "Verified or curated content" — precomputed flag (collections.curation/curated?), narrowed to the official
+    ;; signals that count now
+    [:curated             (when curated? (collections.curation/curated-index-honeysql identity))]
     ;; search.impl sets :models to the applicable models; an empty (but present) set means filters left no
     ;; applicable model (e.g. curated + non-curatable entity-types), so match nothing rather than omitting the
     ;; predicate (= all models)
@@ -983,7 +985,8 @@
         {:keys [ctes query]} (flatten-ctes hybrid-query)
         all-ctes (conj ctes [:hybrid_results query])
         full-query {:with all-ctes
-                    :select [:id :model_id :model :content :verified :legacy_input :semantic_rank :semantic_distance :keyword_rank]
+                    :select [:id :model_id :model :content :verified :legacy_input :semantic_rank :semantic_distance :keyword_rank
+                             [(collections.curation/curated-index-honeysql identity) :is_curated]]
                     :from [[:hybrid_results :search_index]]
                     :limit (semantic-settings/semantic-search-results-limit)}]
     (cond-> (scoring/with-scores search-context scorers full-query)
@@ -999,10 +1002,11 @@
                                %)))))
 
 (defn- legacy-input-with-score
-  "Extracts the (already-decoded) `:legacy_input` map from `row` and attaches the total score
-  plus per-scorer breakdown."
+  "Extracts the (already-decoded) `:legacy_input` map from `row` and attaches whether the row is curated, the total
+  score and the per-scorer breakdown."
   [weights scorers row]
   (assoc (:legacy_input row)
+         :curated (collections.curation/as-bool (:is_curated row))
          :score (:total_score row 1.0)
          :all-scores (scoring/all-scores weights scorers row)
          ;; Read by [[select-vector-hits]], which removes them.

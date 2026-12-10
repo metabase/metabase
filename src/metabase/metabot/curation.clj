@@ -70,12 +70,24 @@
    :remote-synced? :remote-sync
    :library?       :library})
 
+(def ^:private official-signal-gates
+  "The official signal of each gate of [[feature-gates]] that has one."
+  {:verified?      :verified
+   :official?      :official_collection
+   :remote-synced? :is_remote_synced})
+
 (defn- feature-gates
   "Which curation signals the licence currently grants. The signals are read live from the source tables, where a
   review, an official or remote-synced collection, or a Library stays after a downgrade, so each one counts only
-  while its feature is active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter."
+  while its feature is active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter. An
+  official signal counts only while it is one of [[curation/official-signals]]."
   []
-  (update-vals curation-features premium-features/has-feature?))
+  (let [counted (curation/official-signals)]
+    (into {}
+          (for [[gate feature] curation-features
+                :let [signal (official-signal-gates gate)]]
+            [gate (and (or (nil? signal) (contains? counted signal))
+                       (premium-features/has-feature? feature))]))))
 
 (defn- verified-item-ids
   "Subset of `ids` whose most-recent moderation review for `item-type` is \"verified\"."
@@ -178,12 +190,13 @@
   Reads each item's signals from the source tables and applies [[curation/curated?]], with no search-index
   dependency. Recognizes the Metabot recent-view models: card/dataset/metric, dashboard, table."
   [model+ids]
-  (into #{}
-        (for [[model ids]  (u/group-by first second conj #{} model+ids)
-              batch        (partition-all curation-batch-size ids)
-              [id signals] (curation-signals model (vec batch))
-              :when        (curation/curated? signals)]
-          [model id])))
+  (let [counted (curation/official-signals)]
+    (into #{}
+          (for [[model ids]  (u/group-by first second conj #{} model+ids)
+                batch        (partition-all curation-batch-size ids)
+                [id signals] (curation-signals model (vec batch))
+                :when        (curation/curated? signals counted)]
+            [model id]))))
 
 ;;; ----- Query sources -----
 ;;;

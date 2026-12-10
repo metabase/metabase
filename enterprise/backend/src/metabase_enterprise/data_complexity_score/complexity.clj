@@ -231,9 +231,10 @@
   ;; + 2 auxiliaries into 4 + up-to-2 and lets the aggregates run once each.
   (let [library-cids      (library-collection-ids)
         metabot-cids      (metabot-collection-scope-ids collection-id)
-        verified-ids      (when curated-only? (verified-card-id-set))
-        official-cids     (when curated-only? (official-collection-id-set))
-        synced-cids       (when curated-only? (remote-synced-collection-id-set))
+        counted           (curation/official-signals)
+        verified-ids      (when (and curated-only? (counted :verified)) (verified-card-id-set))
+        official-cids     (when (and curated-only? (counted :official_collection)) (official-collection-id-set))
+        synced-cids       (when (and curated-only? (counted :is_remote_synced)) (remote-synced-collection-id-set))
         routed-db-ids     (routed-child-database-id-set)
         ;; Extra columns (`:collection_id`, `:is_published`, `:db_id`, `:data_layer`) are selected purely to drive
         ;; the in-memory library/metabot derivations below — they're ignored by `->card-entity` / `->table-entity`.

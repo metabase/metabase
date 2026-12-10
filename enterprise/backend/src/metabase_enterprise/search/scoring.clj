@@ -10,7 +10,8 @@
 ;; Each `:expr` is built per search, because its cast depends on the app DB type.
 (def ^:private enterprise-scorers
   {:verified            {:expr #(search.scoring/truthy :verified)
-                         :pred #(premium-features/has-feature? :content-verification)}})
+                         :pred #(and (search.scoring/verified-counts?)
+                                     (premium-features/has-feature? :content-verification))}})
 
 (defn- additional-scorers
   "Which additional scorers are active?"
@@ -43,7 +44,7 @@
 (defn- verified-score
   "A scorer for verified items."
   [{:keys [moderated_status]}]
-  (if (contains? #{"verified"} moderated_status)
+  (if (and (= "verified" moderated_status) (search.scoring/verified-counts?))
     1
     0))
 

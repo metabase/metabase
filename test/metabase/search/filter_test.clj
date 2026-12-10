@@ -3,6 +3,7 @@
    [clojure.math.combinatorics :as math.combo]
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.test-utils :as collections.tu]
    [metabase.config.core :as config]
    [metabase.lib-be.core :as lib-be]
@@ -142,6 +143,7 @@
                 [:not= :search_index.model "table"]
                 [:= :search_index.archived true]
                 [:= :search_index.curated true]
+                (last (collections.curation/curated-index-honeysql #(keyword (str "search_index." (name %)))))
                 [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
                 [:or
                  [:= nil :search_index.dashboard_id]

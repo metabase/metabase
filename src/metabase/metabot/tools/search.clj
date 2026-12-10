@@ -7,6 +7,7 @@
    [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
    [metabase.collections.core :as collections]
+   [metabase.collections.curation :as collections.curation]
    [metabase.global-system.system :as system]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.config :as metabot.config]
@@ -51,12 +52,15 @@
   "Transform a single search result to match the appropriate entity-specific schema."
   [{:keys [verified moderated_status collection curated data_layer can_write scores] :as result}]
   (let [model (:model result)
-        verified? (or (boolean verified) (= moderated_status "verified"))
+        counted (collections.curation/official-signals)
+        verified? (and (contains? counted :verified)
+                       (or (boolean verified) (= moderated_status "verified")))
         collection-info (select-keys collection [:id :name :authority_level])
         ;; Curation signals beyond verified, so the LLM can see *why* content is curated. `:curated` is
         ;; the precomputed rollup (present on the appdb/semantic engines); `:data_layer` is table-only.
         ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
-        official? (= "official" (:authority_level collection-info))
+        official? (and (contains? counted :official_collection)
+                       (= "official" (:authority_level collection-info)))
         ;; Only the indexed engines score :official-collection, so only their results carry `:in_library`.
         indexed-engine? (u/seek #(= :official-collection (:name %)) scores)
         common-fields (m/assoc-some {:id          (:id result)
@@ -649,7 +653,7 @@
         id->coll  (when (seq coll-ids)
                     (u/index-by :id (metabot.db/collection-summaries coll-ids)))
         ;; verified is already a set (t2/select-fn-set), possibly nil when there were no ids
-        verified  (when (seq ids)
+        verified  (when (and (seq ids) (contains? (collections.curation/official-signals) :verified))
                     (metabot.db/verified-item-ids ids "card"))]
     (for [id ids
           :let [c (id->card id)]

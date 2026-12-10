@@ -13,7 +13,7 @@ export function MarkOfficialSwitch() {
     <Input.Wrapper
       id={id}
       label={t`Mark synced content as official`}
-      description={t`Synced collections become the Official collections. While this is on, other Official collections look like regular collections, and content moderation is hidden: verified items don't show as verified, and the Verify action isn't offered.`}
+      description={t`Synced collections become the Official collections. While this is on, other Official collections look like regular collections, search and Metabot count only synced content as official, and content moderation is hidden: verified items don't show as verified, and the Verify action isn't offered.`}
     >
       <FormSwitch
         id={id}

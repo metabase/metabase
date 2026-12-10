@@ -7,7 +7,8 @@
   (The source-of-truth variant that reads signals from cards/dashboards/tables lives in
   `metabase.metabot.curation`, since this foundational module shouldn't reference those higher-level models.)"
   (:require
-   [metabase.collections.models.collection :as collection]))
+   [metabase.collections.models.collection :as collection]
+   [metabase.remote-sync.core :as remote-sync]))
 
 (def library-root-collection-types
   "Collection `type`s (as strings) whose members count as library content."
@@ -18,12 +19,25 @@
   [v]
   (some-> v name))
 
-(defn- as-bool
+(defn as-bool
   "Coerce a raw boolean signal: only `true`/`1` count as true.
   Guards against DB drivers that surface a boolean column/expression as numeric `0`/`1`, where a plain
   Clojure truthiness check would treat `0` as true."
   [v]
   (or (true? v) (= 1 v)))
+
+(def all-official-signals
+  "The official signals of both kinds of official content, all of which the `curated` column of the search indexes
+  counts."
+  #{:verified :official_collection :is_remote_synced})
+
+(defn official-signals
+  "The official signals that count: the synced collection while synced content is official, and otherwise the Official
+  collection and verification."
+  []
+  (if (remote-sync/synced-content-official?)
+    #{:is_remote_synced}
+    #{:verified :official_collection}))
 
 (defn curated?
   "Whether the given curation-signal map is curated. THIS IS THE AUTHORITATIVE RULE.
@@ -45,20 +59,24 @@
   The signals above are populated at ingestion by the search specs, so a NEW signal must also be added to the spec
   of each model that carries it (cards in metabase.queries.search, dashboards in metabase.dashboards.models.dashboard,
   tables in metabase.warehouse-schema.models.table) and to metabase.search.spec attr-types, and reaches existing rows
-  only on reindex / via the migration above. Only cards and dashboards carry `is_remote_synced`."
-  [{:keys [model verified official_collection is_remote_synced is_published root_collection_type data_layer]}]
-  ;; No feature gate: the index stores this result at ingestion, and a signal stays set after its feature is gone
-  ;; (an official or remote-synced collection keeps its flag), so the stored flag can count content that the
-  ;; feature-gated checks no longer count.
-  (boolean
-   (or (as-bool verified)
-       (as-bool official_collection)
-       (as-bool is_remote_synced)
-       (and (or (as-bool is_published)
-                (contains? library-root-collection-types (as-name root_collection_type)))
-            ;; published tables count only at the `final` layer; non-table library content has none
-            (or (not= (as-name model) "table")
-                (= "final" (as-name data_layer)))))))
+  only on reindex / via the migration above. Only cards and dashboards carry `is_remote_synced`.
+
+  Of the official signals, only those in `counted` count, by default [[official-signals]]."
+  ([signals]
+   (curated? signals (official-signals)))
+  ([{:keys [model verified official_collection is_remote_synced is_published root_collection_type data_layer]} counted]
+   ;; No feature gate: the index stores this result at ingestion, and a signal stays set after its feature is gone
+   ;; (an official or remote-synced collection keeps its flag), so the stored flag can count content that the
+   ;; feature-gated checks no longer count.
+   (boolean
+    (or (and (counted :verified) (as-bool verified))
+        (and (counted :official_collection) (as-bool official_collection))
+        (and (counted :is_remote_synced) (as-bool is_remote_synced))
+        (and (or (as-bool is_published)
+                 (contains? library-root-collection-types (as-name root_collection_type)))
+             ;; published tables count only at the `final` layer; non-table library content has none
+             (or (not= (as-name model) "table")
+                 (= "final" (as-name data_layer))))))))
 
 (defn curated-honeysql
   "HoneySQL mirror of [[curated?]] for SQL contexts, e.g. backfilling the precomputed `curated` column.
@@ -66,16 +84,35 @@
   `col` resolves a signal key to a HoneySQL fragment for the target table; pass a constant for any
   column the table lacks (the semantic index has no `is_published`, so it leans on
   `root_collection_type`).
-  A `col` that gives nil for a signal counts that signal as false."
+  A `col` that gives nil for a signal counts that signal as false.
+  Of the official signals, only those in `counted` count, by default [[official-signals]]."
+  ([col]
+   (curated-honeysql col (official-signals)))
+  ([col counted]
+   [:coalesce
+    (-> [:or]
+        (into (for [signal [:verified :official_collection :is_remote_synced]
+                    :when  (counted signal)]
+                [:is (col signal) true]))
+        (conj [:and
+               [:or [:is (col :is_published) true]
+                [:in (col :root_collection_type) (vec library-root-collection-types)]]
+               [:or [:not= (col :model) "table"]
+                [:= (col :data_layer) "final"]]]))
+    false]))
+
+(defn- non-table-index-column
+  "Resolves `signal` with `col`, except `:is_published`, which only tables carry."
+  [col signal]
+  (if (= signal :is_published) [:inline false] (col signal)))
+
+(defn curated-index-honeysql
+  "HoneySQL for the rows of a search index that stay curated with only [[official-signals]] counted, recomputed from the
+  index columns that `col` resolves, since its `curated` column counts [[all-official-signals]] and a table carries
+  none of them."
   [col]
-  [:coalesce
+  [:and
+   [:= (col :curated) true]
    [:or
-    [:is (col :verified) true]
-    [:is (col :official_collection) true]
-    [:is (col :is_remote_synced) true]
-    [:and
-     [:or [:is (col :is_published) true]
-      [:in (col :root_collection_type) (vec library-root-collection-types)]]
-     [:or [:not= (col :model) "table"]
-      [:= (col :data_layer) "final"]]]]
-   false])
+    [:= (col :model) "table"]
+    (curated-honeysql (partial non-table-index-column col))]])

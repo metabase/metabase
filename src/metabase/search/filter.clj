@@ -2,6 +2,7 @@
   (:require
    [clojure.set :as set]
    [honey.sql.helpers :as sql.helpers]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.parameters.dates :as qp.parameters.dates]
@@ -104,6 +105,9 @@
   (fn [filter-type _column _v] filter-type))
 
 (defmethod where-clause* ::single-value [_ k v] [:= k v])
+
+(defmethod where-clause* ::curated [_ _k _v]
+  (collections.curation/curated-index-honeysql #(keyword (str "search_index." (name %)))))
 
 (defmethod where-clause* ::date-range [_ k v] (date-range-filter-clause k v))
 

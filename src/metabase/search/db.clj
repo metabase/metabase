@@ -5,6 +5,7 @@
    [honey.sql.helpers :as sql.helpers]
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
@@ -118,7 +119,8 @@
   (mdb/streaming-reducible-query (legacy/full-search-query search-ctx)))
 
 (mu/defn scored-search-rows
-  "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first.
+  "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first, with `is_curated`, whether the
+  row is curated with only the official signals that count now.
   The prepared `scorers` map supplies each score's SQL expression."
   [index-table   :- [:or :keyword :string]
    search-ctx    :- search.config/SearchContext
@@ -129,7 +131,11 @@
   ;; slower join plan for keyword searches, so those keep the JDBC cap alone.
   (when (pos? search.config/*db-max-results*)
     (mdb/query (cond-> (search.scoring/with-scores search-ctx scorers
-                         (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))
+                         (appdb.query/base-filtered-query index-table search-ctx search-string
+                                                          [:legacy_input
+                                                           [(collections.curation/curated-index-honeysql
+                                                             #(keyword (str "search_index." (name %))))
+                                                            :is_curated]]))
                  (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit search.config/*db-max-results*))
                :max-rows search.config/*db-max-results*)))
 

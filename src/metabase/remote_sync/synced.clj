@@ -32,6 +32,13 @@
   []
   false)
 
+(defenterprise synced-content-official?
+  "Whether synced content is the official content, in place of Official collections and verified content, which it never
+  is without remote sync."
+  metabase-enterprise.remote-sync.settings
+  []
+  false)
+
 (mu/defn synced-changes? :- :boolean
   "Whether `changes` to `instance` of `model` change a column an export of it holds."
   [model    :- :keyword
