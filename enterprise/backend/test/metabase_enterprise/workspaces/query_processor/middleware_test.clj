@@ -157,6 +157,32 @@
             (wrapped query identity)
             (is (re-find #"(?i)mb_iso_abc" (get-in @called-with [:qp/compiled-inline :query])))))))))
 
+(deftest phase-2-parses-each-sql-once-test
+  (testing "Phase 2 parses a SQL string once, however many parts of the query hold it, since a parse is the cost"
+    (mt/with-premium-features #{:workspaces}
+      (with-remappings (mt/id) {["PUBLIC" "VENUES"] ["mb_iso_abc" "VENUES"]}
+        (let [parsed (atom [])
+              parse  (mt/original-fn #'sql-tools/replace-names)
+              sql    "SELECT * FROM PUBLIC.VENUES"
+              other  "SELECT ID FROM PUBLIC.VENUES"]
+          (mt/with-dynamic-fn-redefs [sql-tools/replace-names (fn [driver sql & args]
+                                                                (swap! parsed conj sql)
+                                                                (apply parse driver sql args))]
+            (binding [driver/*driver* :h2]
+              (let [rewritten ((ws.middleware/apply-workspace-sql-remapping (fn [query _rff] query))
+                               {:database           (mt/id)
+                                :qp/compiled        {:query sql}
+                                :qp/compiled-inline {:query sql}
+                                :lib/type           :mbql/query
+                                :stages             [{:lib/type :mbql.stage/native, :native sql}
+                                                     {:lib/type :mbql.stage/native, :native other}]}
+                               identity)]
+                (is (= [sql other] @parsed))
+                (is (= 1 (count (distinct [(get-in rewritten [:qp/compiled :query])
+                                           (get-in rewritten [:qp/compiled-inline :query])
+                                           (get-in rewritten [:stages 0 :native])]))))
+                (is (re-find #"mb_iso_abc" (get-in rewritten [:stages 1 :native])))))))))))
+
 (deftest phase-2-preserves-params-test
   (testing "Phase 2 preserves query params when rewriting SQL"
     (mt/with-premium-features #{:workspaces}

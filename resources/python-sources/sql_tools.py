@@ -1,3 +1,4 @@
+import functools
 import json
 import logging
 import re
@@ -634,6 +635,12 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                   for key, new_name in replacements.get("columns") or []}
     folded_schemas = fold_keys({(name,): new_name for name, new_name in schemas.items()})
 
+    @functools.cache
+    def find_table_replacement(db, schema, table, quoted):
+        """`_find_table_replacement` in `table_map`, once for each distinct reference: a miss reads the whole map, and
+        every column of a query repeats the reference of its table."""
+        return _find_table_replacement(table_map, db, schema, table, quoted)
+
     def rewrite(ast):
         """The statement `ast` with every replacement applied."""
 
@@ -654,7 +661,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 # replacement table and silently skip the CTE.
                 if not db and not schema and resolved_name(node, dialect) in shadowing_cte_names(node, dialect):
                     return node
-                replacement = _find_table_replacement(table_map, db, schema, table, _quoted_parts(node, "this"))
+                replacement = find_table_replacement(db, schema, table, _quoted_parts(node, "this"))
                 if replacement:
                     _replace_table(node, replacement, "catalog", "db", "this", dialect)
 
@@ -664,8 +671,8 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 # A qualifier naming a replaced table (e.g. `public.orders.id`) follows the table. A qualifier without a
                 # schema may name an alias instead, which is left alone.
                 if table and (node.db or table.lower() not in aliases):
-                    replacement = _find_table_replacement(
-                        table_map, node.catalog or None, node.db, table, _quoted_parts(node, "table")
+                    replacement = find_table_replacement(
+                        node.catalog or None, node.db, table, _quoted_parts(node, "table")
                     )
                     if replacement:
                         _replace_table(node, replacement, "catalog", "db", "table", dialect)

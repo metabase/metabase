@@ -543,14 +543,36 @@
                    (t2/select-fn-set (juxt :worktree_id :to_schema) [:table_remapping :worktree_id :to_schema]
                                      :database_id (mt/id))))))))))
 
+(deftest a-worktrees-remappings-cost-the-default-worktree-nothing-test
+  (with-clean-remappings
+    (worktree.tu/with-worktree [owner-id]
+      (worktree.tu/with-worktree [reader-id]
+        (own-workspace! owner-id "ws_tree" (guest-details))
+        (add-remapping! owner-id "ws_tree")
+        (mt/with-dynamic-fn-redefs [mdb/in-transaction? (constantly false)]
+          (try
+            (doseq [worktree-id [mdb/default-worktree-id reader-id]]
+              (mdb/with-worktree-scope worktree-id
+                (workspaces/with-workspace-cache
+                  (table-remapping/invalidate-database-ids!)
+                  (is (false? (ws.remapping/enabled-for-db? (mt/id))))
+                  (t2/with-call-count [call-count]
+                    (is (false? (ws.remapping/enabled-for-db? (mt/id))))
+                    (is (= {} (ws.remapping/remappings-for-db (mt/id))))
+                    (is (zero? (call-count))
+                        "a worktree that reads the production tables does not look for remappings again")))))
+            (finally
+              (table-remapping/invalidate-database-ids!))))))))
+
 (deftest database-ids-with-remappings-reads-every-worktree-test
   (with-clean-remappings
     (worktree.tu/with-worktree [owner-id]
       (own-workspace! owner-id "ws_tree" (guest-details))
       (add-remapping! owner-id "ws_tree")
       (table-remapping/invalidate-database-ids!)
-      (testing "the Database is known to have remappings, wherever the cache is filled"
-        (is (contains? (mdb/with-default-worktree-scope (table-remapping/database-ids-with-remappings)) (mt/id)))))))
+      (testing "the Database is known to have remappings, and in which worktree, wherever the cache is filled"
+        (is (= #{owner-id}
+               (get (mdb/with-default-worktree-scope (table-remapping/database-ids-with-remappings)) (mt/id))))))))
 
 (deftest sync-hides-the-copies-of-every-worktree-test
   (with-clean-remappings

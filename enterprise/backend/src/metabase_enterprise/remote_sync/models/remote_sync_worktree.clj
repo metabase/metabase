@@ -89,6 +89,12 @@
   []
   (remote-sync.db/worktrees))
 
+(defenterprise non-default-worktree-exists?
+  "Whether a worktree other than the default one exists."
+  :feature :none
+  []
+  (remote-sync.db/non-default-worktree-exists?))
+
 (defenterprise worktree
   "The worktree with `worktree-id`, or nil."
   :feature :none

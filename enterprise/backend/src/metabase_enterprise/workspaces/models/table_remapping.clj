@@ -70,9 +70,10 @@
   (swap! database-ids-cache (fn [{:keys [generation]}] {:generation (inc generation), :database-ids nil, :read-at 0})))
 
 (defn database-ids-with-remappings
-  "The set of Database ids that have a TableRemapping in any remote sync worktree, as this process last read it. Queries the app DB on first use,
-  inside an app-DB transaction, at most once a minute, and after this process commits an insert or a delete or sees
-  the `workspaces-enabled` setting change. Other calls cost no query.
+  "The ids of the Databases that have a TableRemapping, each with the set of ids of the remote sync worktrees that have
+  one, as this process last read them. Queries the app DB on first use, inside an app-DB transaction, at most once a
+  minute, and after this process commits an insert or a delete or sees the `workspaces-enabled` setting change. Other
+  calls cost no query.
 
   Inside a transaction it queries and leaves the cache alone: that transaction may have written rows it later rolls
   back, and a rollback runs no hook to drop what it cached.
@@ -82,14 +83,14 @@
   (let [{:keys [generation database-ids read-at]} @database-ids-cache]
     (cond
       (app-db/in-transaction?)
-      (ws.db/table-remapping-database-ids)
+      (ws.db/table-remapping-worktrees)
 
       (and database-ids (< (- (System/nanoTime) (long read-at)) (long database-ids-max-age-ns)))
       database-ids
 
       :else
       (let [now (System/nanoTime)
-            ids (ws.db/table-remapping-database-ids)]
+            ids (ws.db/table-remapping-worktrees)]
         (swap! database-ids-cache #(cond-> %
                                      (= generation (:generation %)) (assoc :database-ids ids, :read-at now)))
         ids))))
@@ -152,7 +153,7 @@
   "Delete every TableRemapping."
   []
   (t2/with-transaction [_conn]
-    (let [database-ids (ws.db/table-remapping-database-ids)]
+    (let [database-ids (vec (keys (ws.db/table-remapping-worktrees)))]
       (u/prog1 (ws.db/delete-all-table-remappings!)
         (invalidate! database-ids)))))
 

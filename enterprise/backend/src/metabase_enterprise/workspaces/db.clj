@@ -6,6 +6,7 @@
    [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -337,12 +338,14 @@
   []
   (t2/select :model/TableRemapping {:order-by [[:id :asc]]}))
 
-(mu/defn table-remapping-database-ids :- [:set ::lib.schema.id/database]
-  "The ids of the Databases that have a TableRemapping in any remote sync worktree."
+(mu/defn table-remapping-worktrees :- [:map-of ::lib.schema.id/database [:set pos-int?]]
+  "The ids of the remote sync worktrees that have a TableRemapping of a Database, by the id of the Database."
   []
-  ;; `select-fn-set` returns nil, not #{}, when there are no rows
   (app-db/with-all-worktrees-scope
-    (set (t2/select-fn-set :database_id :model/TableRemapping))))
+    (u/group-by :database_id :worktree_id conj #{}
+                ;; rows read through the model have no `worktree_id`
+                (t2/query {:select-distinct [:database_id :worktree_id]
+                           :from            [(t2/table-name :model/TableRemapping)]}))))
 
 (mu/defn table-remapping-targets-in-every-worktree :- [:set ::table-spec]
   "The targets of the TableRemappings of the Database with `database-id`, in every remote sync worktree."

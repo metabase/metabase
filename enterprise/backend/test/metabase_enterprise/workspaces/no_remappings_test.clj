@@ -190,7 +190,7 @@
     (let [db-id     (mt/id)
           from      {:schema "PUBLIC" :table "VENUES"}
           to        {:schema "ws_race" :table "VENUES"}
-          real-read (mt/original-fn #'ws.db/table-remapping-database-ids)
+          real-read (mt/original-fn #'ws.db/table-remapping-worktrees)
           reader    (atom nil)
           read-done (promise)
           release   (promise)]
@@ -198,7 +198,7 @@
         (ws.table-remapping/clear-mappings-for-db! db-id)
         (drop-ids-cache! db-id)
         (is (not (ws/workspace-mode?)) "premise: outside workspace mode")
-        (mt/with-dynamic-fn-redefs [ws.db/table-remapping-database-ids
+        (mt/with-dynamic-fn-redefs [ws.db/table-remapping-worktrees
                                     (fn []
                                       (let [ids (real-read)]
                                         (when (= (Thread/currentThread) @reader)

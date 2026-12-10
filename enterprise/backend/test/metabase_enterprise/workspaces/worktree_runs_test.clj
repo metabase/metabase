@@ -221,8 +221,8 @@
              in-copies  (query-statements! worktree-id database table-id)]
          (testing "a worktree without a workspace adds the one read that finds none"
            (is (= (inc in-default) (query-statements! reader-id database table-id))))
-         (testing "a workspace adds its own read and the two reads of the remappings, before and after compilation"
-           (is (= (+ in-default 3) in-copies)))
+         (testing "a workspace adds its own read, and before and after compilation two reads of its remappings"
+           (is (= (+ in-default 5) in-copies)))
          (testing "the number does not grow with the copies of the worktree"
            (dotimes [i 5]
              (let [table-name (str "MORE_" i)]

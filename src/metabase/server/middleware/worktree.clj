@@ -38,12 +38,12 @@
   or an error response."
   [value]
   (cond
-    value                                       (header-scope value)
-    (nil? api/*current-user-id*)                {:worktree-id mdb/default-worktree-id}
-    (every? :is_default (remote-sync/worktrees)) {:worktree-id :all}
+    value                                            (header-scope value)
+    (nil? api/*current-user-id*)                     {:worktree-id mdb/default-worktree-id}
+    (not (remote-sync/non-default-worktree-exists?)) {:worktree-id :all}
     (and api/*is-superuser?*
-         (remote-sync/worktrees-enabled?))      {:worktree-id (remote-sync/user-worktree-id api/*current-user-id*)}
-    :else                                       {:worktree-id mdb/default-worktree-id}))
+         (remote-sync/worktrees-enabled?))           {:worktree-id (remote-sync/user-worktree-id api/*current-user-id*)}
+    :else                                            {:worktree-id mdb/default-worktree-id}))
 
 (defn wrap-worktree
   "Middleware that runs a request in the remote sync worktree it works in."

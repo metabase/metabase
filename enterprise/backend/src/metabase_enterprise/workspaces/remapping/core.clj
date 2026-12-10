@@ -69,9 +69,13 @@
    {:db (:to_db row)   :schema (:to_schema row)   :table (:to_table_name row)}])
 
 (defn- may-have-remappings?
-  "False when `db-id` has no TableRemapping as far as this process's cache of the Database ids with remappings
-  knows. Every QP run and every synced table asks, so on an instance without remappings the answer must usually cost
-  no query; see [[table-remapping/database-ids-with-remappings]] for when it queries.
+  "False when the remote sync worktree this thread works in follows no TableRemapping of `db-id`, as far as this
+  process's cache of the Database ids with remappings knows. Every QP run and every synced table asks, so on an
+  instance without remappings the answer must usually cost no query; see
+  [[table-remapping/database-ids-with-remappings]] for when it queries.
+
+  Outside workspace mode a worktree follows the remappings of the default worktree, so the copies of other worktrees
+  cost it no query.
 
   In workspace mode the answer is always true and the caller queries: transforms on any node insert rows, and a
   node does not see another node's write.
@@ -85,7 +89,7 @@
   `workspaces-enabled` setting that this node sees drops the cache."
   [db-id]
   (or (ws/workspace-mode?)
-      (contains? (table-remapping/database-ids-with-remappings) db-id)))
+      (contains? (get (table-remapping/database-ids-with-remappings) db-id) app-db/default-worktree-id)))
 
 (defn- do-in-worktree-of-db
   "Call `thunk` in the remote sync worktree whose remappings a read for the Database with `db-id` follows."
@@ -106,7 +110,8 @@
       (when-let [row (do-in-worktree-of-db db-id #(ws.db/table-remapping db-id {:db db :schema schema :table table}))]
         {:db (:to_db row) :schema (:to_schema row) :table (:to_table_name row)})))
   (targets-in-every-worktree* [_ db-id]
-    (if (may-have-remappings? db-id)
+    (if (or (ws/workspace-mode?)
+            (contains? (table-remapping/database-ids-with-remappings) db-id))
       (ws.db/table-remapping-targets-in-every-worktree db-id)
       #{}))
   (insert-mapping!* [_ db-id from-spec to-spec]
