@@ -115,7 +115,7 @@ Turn this option **ON** to scan a sample of values every time Metabase runs a [s
 
 A fingerprinting query examines the first 10,000 rows from each column and uses that data to guesstimate how many unique values each column has, what the minimum and maximum values are for numeric and timestamp columns, and so on. If you leave this option **OFF**, Metabase will only fingerprint your columns once during setup.
 
-## Primary keys
+## Primary and foreign keys
 
 When Metabase syncs a ClickHouse table, it sets the semantic type of each primary key column to [Entity Key](../../data-modeling/metadata/semantic-types.md#semantic-types-for-any-field). If the table has no `PRIMARY KEY` clause, ClickHouse uses the `ORDER BY` key as the primary key. For example, a table with `ORDER BY (id, created_at)` gets two Entity Key columns: `id` and `created_at`.
 
