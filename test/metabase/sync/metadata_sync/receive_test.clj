@@ -273,6 +273,33 @@
          (is (= 2 rounds))))
      (is (= (metadata sender) (metadata receiver-id))))))
 
+(deftest an-answer-applied-twice-has-no-progress-and-the-copy-goes-on-test
+  (do-with-sender-and-receiver!
+   (fn [_tables sender-name receiver-id sender]
+     (let [lost  (sender-answer! sender-name (receive/request! receiver-id))
+           ;; built before the first answer is applied, as after a lost response while the first apply still runs
+           again (sender-answer! sender-name (receive/request! receiver-id))]
+       (is (=? {:more true :progress true} (receive/apply-response! receiver-id lost)))
+       (testing "the same answer again has more and no progress"
+         (is (=? {:more true :progress false} (receive/apply-response! receiver-id again))))
+       (testing "and the copy goes on to its end"
+         (seed! sender-name receiver-id)
+         (is (= (metadata sender) (metadata receiver-id))))))))
+
+(deftest an-answer-applied-after-a-later-one-undoes-it-test
+  (do-with-sender-and-receiver!
+   (fn [tables sender-name receiver-id _sender]
+     (let [description #(t2/select-one-fn :description :model/Table :db_id receiver-id :name "orders")
+           old-answer  (sender-answer! sender-name (receive/request! receiver-id))]
+       ;; stamped later: a test runs in one transaction, where the app DB's now does not move
+       (t2/update! :model/Table :id (tables "orders")
+                   {:description "New text" :updated_at #t "2037-01-01T00:00:00Z"})
+       (receive/apply-response! receiver-id (sender-answer! sender-name (receive/request! receiver-id)))
+       (is (= "New text" (description)))
+       (testing "the old answer is applied, and the old description is back"
+         (is (=? {:progress true} (receive/apply-response! receiver-id old-answer)))
+         (is (= "All orders" (description))))))))
+
 (deftest a-second-seed-changes-nothing-test
   (do-with-sender-and-receiver!
    (fn [_tables sender-name receiver-id _sender]

@@ -4,8 +4,9 @@
   A copy is a loop that something outside Metabase runs, since no Metabase calls another: build a request with
   [[request!]], send it to the other Metabase's `POST /api/warehouse/metadata/changes`, and give the answer to
   [[apply-response!]], again while its result has `more`. The receiver's stored hashes of what it merged are the only
-  state: each request is built from them, so a copy that was cut short goes on from what was applied, and an answer
-  applied again writes nothing.
+  state: each request is built from them, so a copy that was cut short goes on from what was applied. An answer is
+  not checked against the request that it answers. Applied again, it writes nothing if nothing else wrote to the
+  Database in between. Applied later, it can undo a local change, or what a later answer wrote to the same Tables.
 
   A copy into a Database with no Tables fills it; a copy into one that has the sender's metadata from an earlier copy
   makes it equal to the sender's again. How an answer is merged is in [[metabase.sync.metadata-sync.merge]],
@@ -291,9 +292,8 @@
 (mu/defn apply-response! :- ::result
   "Apply the other Metabase's `response` to a [[request!]] for the Database with `database-id`, and return whether
   there is more to ask for (`:more`), whether the answer changed what the next request is built from (`:progress`),
-  and counts of what it did. A caller asks again while `:more`; when `:more` is true and `:progress` false, the next
-  answer would be the same, and the caller stops with an error. An answer applied again writes nothing, so it has no
-  `:progress`: after a lost response, the caller sends a new request.
+  and counts of what it did. A caller asks again while `:more`. The docstring of `POST /api/warehouse/metadata/apply`
+  has the rules for a caller, such as when `:more` with no `:progress` is an error.
 
   Before any write it refuses, with an `:error-code` in the ex-data, an answer of a format version it does not read,
   one without the envelope of an answer, and one that is for another Database. It leaves out what only a newer sender
