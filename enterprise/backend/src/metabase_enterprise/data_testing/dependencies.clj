@@ -172,6 +172,7 @@
   {:type                  (test-type->entity-type test-type)
    :dependent-only?       true
    :counts-as-use-of      #{:test-fixture}
+   :subject-hydration-key test-type
    :items                 #(items model test-spec %)
    :hydrate               #(hydrate test-spec %)
    :dependencies          saved-test-dependencies

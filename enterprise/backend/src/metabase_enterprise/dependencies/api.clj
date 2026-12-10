@@ -44,15 +44,6 @@
   "The entity types that the responses list when the request names none."
   (apply disj deps.dependency-types/dependency-types hidden-types))
 
-(def ^:private saved-test-subject-keys
-  "The column that holds the id of the subject of a saved test, and the key its hydrated subject goes under, by the
-  entity type of the test."
-  {:transform-test [:transform_id :transform]
-   :card-test      [:card_id :card]
-   :segment-test   [:segment_id :segment]
-   :measure-test   [:measure_id :measure]
-   :action-test    [:action_id :action]})
-
 (def ^:private entity-keys
   {:table          [:name :description :display_name :db_id :db :schema :fields :transform
                     :owner :owner_user_id :owner_email]
@@ -467,10 +458,26 @@
   (cond-> (select-keys subject [:id :name])
     (:collection subject) (assoc :collection (select-keys (:collection subject) [:id :name :is_personal]))))
 
-(mu/defn- hydrate-entities :- [:sequential Entity]
-  "`entities` of the entity type `entity-type`, hydrated with what the dependency graph responses show."
-  [entity-type :- ::deps.dependency-types/dependency-types
-   entities    :- [:sequential Entity]]
+(defn- subject-hydration-key
+  "The key that hydrates the subject of an entity of `entity-type`, or nil for a type whose entities have no subject."
+  [entity-type]
+  (:subject-hydration-key (dependencies/entity-spec entity-type)))
+
+(defn- hydrate-with-subjects
+  "`entities` of `entity-type`, each with its subject under `subject-key`, as [[subject-summary]] gives it. A subject of
+  a type whose node shows its collection comes with that collection."
+  [entity-type subject-key entities]
+  (let [subject-type (dependencies/model-type (t2/model-for-automagic-hydration (dependencies/entity-model entity-type)
+                                                                                subject-key))]
+    (map #(update % subject-key subject-summary)
+         (t2/hydrate entities :creator :last_run (if (some #{:collection} (entity-keys subject-type))
+                                                   [subject-key [:collection :is_personal]]
+                                                   subject-key)))))
+
+(defn- hydrate-entities-without-subjects
+  "`entities` of `entity-type`, a type whose entities have no subject, hydrated with what the dependency graph
+  responses show."
+  [entity-type entities]
   (case entity-type
     :card (-> entities
               (t2/hydrate :creator :dashboard :document [:collection :is_personal])
@@ -500,13 +507,15 @@
     ;; Like the data-app API, which gives a non-admin only an app's names.
     :data-app (cond->> entities
                 (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))
-    (:transform-test :card-test :segment-test :measure-test :action-test)
-    (let [subject-key (second (saved-test-subject-keys entity-type))]
-      (map #(update % subject-key subject-summary)
-           (t2/hydrate entities :creator :last_run (if (#{:card-test :action-test} entity-type)
-                                                     [subject-key [:collection :is_personal]]
-                                                     subject-key))))
     :test-fixture (t2/hydrate entities :creator)))
+
+(mu/defn- hydrate-entities :- [:sequential Entity]
+  "`entities` of the entity type `entity-type`, hydrated with what the dependency graph responses show."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   entities    :- [:sequential Entity]]
+  (if-let [subject-key (subject-hydration-key entity-type)]
+    (hydrate-with-subjects entity-type subject-key entities)
+    (hydrate-entities-without-subjects entity-type entities)))
 
 (mu/defn- fetch-and-hydrate-nodes :- [:map-of ::deps.schema/node Entity]
   "Fetches and hydrates entities for the given nodes.
@@ -593,17 +602,17 @@
   "Returns the location string for an entity based on its type. Might return nil."
   [entity :- ::entity-node]
   (let [data (:data entity)]
-    (case (:type entity)
-      :card                                      (or (-> data :dashboard :name)
-                                                     (-> data :document :name)
-                                                     (-> data :collection :name))
-      :table                                     (-> data :db :name)
-      (:transform :snippet :dashboard :document :action) (-> data :collection :name)
-      :sandbox                                   nil
-      (:segment :measure)                        (-> data :table :display_name)
-      (:transform-test :card-test :segment-test :measure-test :action-test)
-      (-> data (get (second (saved-test-subject-keys (:type entity)))) :name)
-      nil)))
+    (if-let [subject-key (subject-hydration-key (:type entity))]
+      (-> data subject-key :name)
+      (case (:type entity)
+        :card                                              (or (-> data :dashboard :name)
+                                                               (-> data :document :name)
+                                                               (-> data :collection :name))
+        :table                                             (-> data :db :name)
+        (:transform :snippet :dashboard :document :action) (-> data :collection :name)
+        :sandbox                                           nil
+        (:segment :measure)                                (-> data :table :display_name)
+        nil))))
 
 (mu/defn- string-matches-query? :- [:maybe :boolean]
   "Returns true if `s` is a string and its lower-case version contains the string `query`.
@@ -623,7 +632,7 @@
 (mu/defn- in-personal-collection? :- [:maybe :boolean]
   "Returns true if `entity` is in a personal collection, or is a saved test whose subject is."
   [entity :- ::entity-node]
-  (let [[_ subject-key] (saved-test-subject-keys (keyword (:type entity)))]
+  (let [subject-key (subject-hydration-key (:type entity))]
     (get-in entity (if subject-key
                      [:data subject-key :collection :is_personal]
                      [:data :collection :is_personal]))))

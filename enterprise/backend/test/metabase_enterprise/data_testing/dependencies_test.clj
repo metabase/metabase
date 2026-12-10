@@ -14,6 +14,7 @@
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.test-util :as deps.test]
+   [metabase.dependencies.core :as dependencies]
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -757,6 +758,19 @@
                            :model/Action :model/Segment :model/Measure :model/Transform :model/Card :model/Table
                            :model/Database]
      ~@body))
+
+(deftest ^:synchronized subject-hydration-key-hydrates-the-subject-test
+  (testing "the `:subject-hydration-key` of each saved-test spec hydrates the subject that the test names"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (with-subject-cleanup
+        (let [db-id    (t2/insert-returning-pk! :model/Database {:name "A" :engine :h2 :details {}})
+              subjects (subjects-on! db-id)]
+          (doseq [[kind [entity-type test-id]] (up-to-date-tests-of! subjects)]
+            (testing (str "the saved test of a " (name kind))
+              (let [subject-key (:subject-hydration-key (dependencies/entity-spec entity-type))
+                    saved-test  (t2/select-one (dependencies/entity-model entity-type) :toucan/pk test-id)]
+                (is (= (subjects kind)
+                       (:id (get (t2/hydrate saved-test subject-key) subject-key))))))))))))
 
 (deftest ^:synchronized default-schema-change-marks-saved-tests-of-every-subject-kind-test
   (mt/with-premium-features #{:dependencies :transforms-testing}

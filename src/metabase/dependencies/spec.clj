@@ -11,6 +11,7 @@
     leaves it out unless the request names its type.
   - `:counts-as-use-of`, the entity types to which an edge from the entity counts as a use in the list of
     unreferenced entities. Without it, every edge from the entity counts.
+  - `:subject-hydration-key`, for an entity that has a subject, such as a test: the key that hydrates a row's subject.
   - `:items`, a fn that takes the options of a dependency list (`:metabase.dependencies.items/items-opts`) and
     returns a HoneySQL query, or nil. The query selects one row for each entity of the model that the user is allowed
     to see in the dependency graph: `{:keys [entity_id name location]}`. The fn returns nil when the user is
@@ -61,6 +62,7 @@
    [:inlined?                 {:optional true} :boolean]
    [:dependent-only?          {:optional true} :boolean]
    [:counts-as-use-of         {:optional true} [:set :keyword]]
+   [:subject-hydration-key    {:optional true} :keyword]
    [:items                    {:optional true} ifn?]
    [:hydrate                  {:optional true} ifn?]
    [:dependencies             {:optional true} ifn?]
