@@ -112,7 +112,10 @@ function DataAppInner({
     }
 
     if (!hasOnePathProp || path === undefined) {
-      return { error: "Pass exactly one of initialPath or path to DataApp." };
+      return {
+        error:
+          "Pass either initialPath or path to the DataApp component, not both.",
+      };
     }
 
     try {

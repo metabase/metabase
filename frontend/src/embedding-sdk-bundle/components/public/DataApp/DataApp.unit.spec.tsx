@@ -701,7 +701,7 @@ describe("DataApp", () => {
       render(element);
 
       expect(screen.getByTestId("custom-error")).toHaveTextContent(
-        "Pass exactly one of initialPath or path to DataApp.",
+        "Pass either initialPath or path to the DataApp component, not both.",
       );
 
       expect(screen.queryByTestId("data-app-frame")).not.toBeInTheDocument();
@@ -721,7 +721,7 @@ describe("DataApp", () => {
     rerender(<DataApp initialPath="boba-hq" path="boba-hq/orders" />);
 
     expect(screen.getByTestId("custom-error")).toHaveTextContent(
-      "Pass exactly one of initialPath or path to DataApp.",
+      "Pass either initialPath or path to the DataApp component, not both.",
     );
     expect(screen.queryByTestId("data-app-frame")).not.toBeInTheDocument();
   });
