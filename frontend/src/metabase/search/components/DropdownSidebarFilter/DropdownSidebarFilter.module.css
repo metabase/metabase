@@ -45,7 +45,3 @@
   display: flex;
   flex-direction: column;
 }
-
-.dropdownContent {
-  min-height: 0;
-}

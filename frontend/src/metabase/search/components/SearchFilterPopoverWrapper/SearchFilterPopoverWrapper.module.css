@@ -1,26 +1,8 @@
 /*
- * Lets the wrapper shrink to the popover's height cap.
- * Below the footer's height the footer overflows, and the popover scrolls to it.
- */
-.root {
-  min-height: 0;
-}
-
-/*
  * The popover caps its height, so the filter body scrolls and the divider and Apply button below it stay in view.
- * The body is a flex column so that content that scrolls by itself, like the user picker's list, can shrink to fit.
  */
 .content {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
   overflow-y: auto;
-}
-
-.divider,
-.footer {
-  flex: none;
 }
 
 .divider {
