@@ -1074,3 +1074,11 @@
                    :resets  @resets
                    :default (filterv #(re-find #"DEFAULT\.\S+ (to|in) ERROR" %) (map :message (messages)))
                    :left    (filterv #(re-find #"current state" %) (map :message (messages)))})))))))
+
+(deftest standby-scheduler-test
+  (testing "standby stops the scheduler firing triggers without shutting it down"
+    (mt/with-temp-scheduler!
+      (task/standby-scheduler!)
+      (is (= {:standby? true, :shutdown? false}
+             {:standby?  (.isInStandbyMode (task/scheduler))
+              :shutdown? (.isShutdown (task/scheduler))})))))
