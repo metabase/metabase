@@ -20,6 +20,7 @@ import {
 } from "../../../components/expressions";
 import { FilterPickerBody } from "../FilterPicker/FilterPickerBody";
 
+import { buildBooleanFilterClause, readBooleanParts } from "./booleans";
 import {
   CUSTOM_EXPRESSION_EDITOR_KEY,
   FILTER_PICKER_EDITOR_KEY,
@@ -39,9 +40,16 @@ const toFilter = (
   if (!Lib.isColumnMetadata(column)) {
     return null;
   }
-  const clause = Lib.isDateOrDateTime(column)
-    ? buildDateFilterClause(column, operator.operator, values)
-    : buildFilterClause(column, operator.operator, values.map(String));
+  const clause = match(column)
+    .when(Lib.isDateOrDateTime, () =>
+      buildDateFilterClause(column, operator.operator, values),
+    )
+    .when(Lib.isBoolean, () =>
+      buildBooleanFilterClause(column, operator.operator),
+    )
+    .otherwise(() =>
+      buildFilterClause(column, operator.operator, values.map(String)),
+    );
   return clause ? toFilterClause(query, stageIndex, clause) : null;
 };
 
@@ -80,9 +88,11 @@ const toParts = (
   stageIndex: number,
   filter: Lib.FilterClause,
 ): FilterParts | null => {
-  const dateParts = readDateParts(query, stageIndex, filter);
-  if (dateParts) {
-    const { column, operator, values } = dateParts;
+  const typedParts =
+    readDateParts(query, stageIndex, filter) ??
+    readBooleanParts(query, stageIndex, filter);
+  if (typedParts) {
+    const { column, operator, values } = typedParts;
     const { filterColumn } = toPillColumn(query, stageIndex, column);
     return { column: filterColumn, operator, values };
   }

@@ -1,6 +1,7 @@
 import type { DateFormattingSettings } from "metabase-types/api";
 
 import type {
+  BOOLEAN_FILTER_VALUES,
   DATE_PICKER_DIRECTIONS,
   DATE_PICKER_EXTRACTION_UNITS,
   DATE_PICKER_SHORTCUTS,
@@ -93,7 +94,7 @@ export type DateFilterValue =
   | MonthYearPickerValue
   | QuarterYearPickerValue;
 
-export type BooleanFilterValue = "true" | "false" | "is-null" | "not-null";
+export type BooleanFilterValue = (typeof BOOLEAN_FILTER_VALUES)[number];
 
 export type DateFilterDisplayOpts = {
   withPrefix?: boolean;

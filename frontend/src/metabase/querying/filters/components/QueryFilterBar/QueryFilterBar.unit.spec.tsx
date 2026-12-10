@@ -129,6 +129,19 @@ describe("QueryFilterBar", () => {
     expect(getFilterNames(getNewQuery(), 0)).toEqual(["Tax is greater than 5"]);
   });
 
+  it("adds a boolean filter by its operator alone", async () => {
+    const { getNewQuery } = await setup();
+    await focusBar();
+
+    await typeText("active");
+    await userEvent.keyboard("{Enter}");
+    await typeText("is false");
+    await userEvent.keyboard("{Enter}");
+
+    expect(getFilterNames(getNewQuery(), 0)).toEqual(["Is Active is false"]);
+    expect(getPillTexts()).toEqual(["User → Is Activeis false"]);
+  });
+
   it("does not add a number filter with a text value", async () => {
     const { onChange } = await setup();
     await focusBar();

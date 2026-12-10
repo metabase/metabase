@@ -46,11 +46,7 @@ const getValuePickerType = (
     const pickerType = getDatePickerType(operator.operator);
     return pickerType ? { type: "date", column, pickerType } : null;
   }
-  if (
-    Lib.isBoolean(column) ||
-    Lib.isTemporal(column) ||
-    !LIST_OPERATORS.includes(operator.operator)
-  ) {
+  if (Lib.isTemporal(column) || !LIST_OPERATORS.includes(operator.operator)) {
     return null;
   }
 
