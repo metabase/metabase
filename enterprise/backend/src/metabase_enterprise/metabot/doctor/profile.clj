@@ -28,4 +28,4 @@
                           #'doctor.warehouse/check-database-connection-tool
                           #'doctor.question/question-status-tool
                           #'metabot.tools/read-resource-tool
-                          #'metabot.tools/search-tool]})
+                          #'metabot.tools/doctor-search-tool]})

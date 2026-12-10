@@ -6,12 +6,17 @@
    [metabase-enterprise.metabot.doctor.profile]
    [metabase.api-scope.core :as api-scope]
    [metabase.api.common :as api]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.agent.prompts :as prompts]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.skills :as skills]
    [metabase.metabot.test-util :as mut]
+   [metabase.metabot.tools :as metabot.tools]
    [metabase.metabot.usage :as metabot.usage]
+   [metabase.queries.models.card :as card]
+   [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -70,6 +75,37 @@
     (binding [scope/*current-user-scope* (scope/user-metabot-perms->scopes scope/all-yes-permissions)]
       (is (= #{"read_resource" "search" "load_skill"}
              (set (keys (profiles/get-tools-for-profile :doctor #{}))))))))
+
+(defn- searched-ids
+  "The ids of the questions that the `search` tool of the profile `profile-id` finds for `query`, for `metabot`."
+  [profile-id metabot query]
+  (let [tools  (:tools (profiles/get-profile profile-id))
+        search (get-in (metabot.tools/->entries tools (atom {}) metabot profile-id) ["search" :fn])]
+    (->> (search {:keyword_queries [query] :entity_types ["question"]})
+         :structured-output
+         :data
+         (into #{} (map :id)))))
+
+(deftest doctor-search-finds-content-that-is-not-curated-test
+  (mt/with-test-user :crowberto
+    (binding [scope/*current-user-scope* api-scope/unrestricted]
+      (search.tu/with-temp-index-table
+        (mt/with-model-cleanup [:model/Card]
+          (let [question        "Doctorfixture failing question"
+                mp              (mt/metadata-provider)
+                [{card-id :id}] (card/create-cards! [{:name                   question
+                                                      :creator_id             (mt/user->id :crowberto)
+                                                      :database_id            (mt/id)
+                                                      :display                :table
+                                                      :visualization_settings {}
+                                                      :dataset_query          (lib/query mp (lib.metadata/table
+                                                                                             mp (mt/id :venues)))}])
+                curated         {:use_verified_content true}]
+            (testing "with use_verified_content on, the doctor's search tool finds a question that is not curated"
+              (is (= #{card-id} (searched-ids :doctor curated question))))
+            (testing "the search tool of another profile finds it only with use_verified_content off"
+              (is (= #{} (searched-ids :internal curated question)))
+              (is (= #{card-id} (searched-ids :internal {} question))))))))))
 
 (defn- catalog-ids
   "The ids of the skills in the catalog of `profile-id` for the current user."

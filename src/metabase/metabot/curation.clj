@@ -30,11 +30,11 @@
 
 (def ^:private curation-exemptions
   "What `use_verified_content` does not restrict for each profile: `:tools` (its tools reach content that isn't curated,
-  and its search still returns only curated content) or `:all` (its search too). A profile that isn't here is
-  restricted everywhere. The nlq profile discovers data through the Library index, which carries its own scope;
-  `nlq-fallback` serves the same profile with general search. The sql profile writes SQL, which the product decision
-  leaves outside the rule, and reads raw tables' columns to do it. The doctor troubleshoots content for a superuser,
-  and the content that fails is often not curated."
+  and its search and recent views still hold only curated content) or `:all` (its search and recent views too). A
+  profile that isn't here is restricted everywhere. The nlq profile discovers data through the Library index, which
+  carries its own scope; `nlq-fallback` serves the same profile with general search. The sql profile writes SQL, which
+  the product decision leaves outside the rule, and reads raw tables' columns to do it. The doctor troubleshoots
+  content for a superuser, and the content that fails is often not curated."
   {:nlq          :tools
    :nlq-fallback :tools
    :sql          :tools
