@@ -1,3 +1,4 @@
+import type { FormikHelpers } from "formik";
 import { t } from "ttag";
 import _ from "underscore";
 import * as Yup from "yup";
@@ -108,7 +109,10 @@ export const SettingsJWTForm = ({
   const isGroupMappingEnvConfigured = groupMappingEnvNames.length > 0;
   const turnsOnGroupMapping = isNewSetup && !isGroupMappingEnvConfigured;
 
-  const saveSettings = async (values: JWTFormValues) => {
+  const saveSettings = async (
+    values: JWTFormValues,
+    helpers: FormikHelpers<JWTFormValues>,
+  ) => {
     const { "jwt-shared-secret": jwtSecret, ...rest } = values;
     const envLockedKeys = JWT_TEXT_KEYS.filter(
       (key) => settingDetails?.[key]?.is_env_setting,
@@ -140,6 +144,8 @@ export const SettingsJWTForm = ({
     if (result.error) {
       throw new Error(t`Error saving JWT Settings`);
     }
+    // the saved values become the baseline, so the form is clean before the reinitialization lands
+    helpers.resetForm({ values });
 
     sendToast({
       message: turnsOnGroupMapping
