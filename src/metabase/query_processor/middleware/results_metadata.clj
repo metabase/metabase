@@ -12,7 +12,6 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
-   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.queries.schema :as queries.schema]
    [metabase.query-processor.card-writes :as qp.card-writes]
    [metabase.query-processor.db :as query-processor.db]
@@ -66,12 +65,6 @@
                :else m))]
      (mapv standardize-metadata metadata))))
 
-(defenterprise sandboxes-allow-result-metadata-write?
-  "Whether sandboxing lets the current user store result metadata for the Card with `card-id`, which OSS always does."
-  metabase-enterprise.sandbox.models.sandbox
-  [_card-id]
-  true)
-
 (mu/defn- record-metadata!
   [{{:keys [card-id]} :info, :as query} :- ::lib.schema/query
    metadata                             :- [:maybe [:sequential ::lib.schema.metadata/lib-or-legacy-column]]]
@@ -105,8 +98,7 @@
                           ;; existing usage -- don't use going forward
                           #_{:clj-kondo/ignore [:deprecated-var]}
                           (qp.store/miscellaneous-value [::card-stored-metadata])
-                          parameter-independent?)))
-                 (sandboxes-allow-result-metadata-write? card-id))
+                          parameter-independent?))))
         (when-let [error (me/humanize (mr/explain [:sequential ::lib.schema.metadata/lib-or-legacy-column] actual-metadata))]
           (throw (ex-info "Invalid result metadata!" {:error error, :metadata actual-metadata})))
         (request/with-current-user nil
