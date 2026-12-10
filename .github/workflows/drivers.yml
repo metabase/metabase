@@ -94,7 +94,7 @@ jobs:
           MAGE_ARGS=(
             --git-ref="${BASE_REF}"
             --force-run="${FORCE_RUN}"
-            --pr-labels="${{ join(github.event.pull_request.labels.*.name, ',') }}"
+            --pr-labels="ci:run-redshift"
           )
           echo "Running:"
           echo "./bin/mage -driver-decisions ${MAGE_ARGS[*]}"
