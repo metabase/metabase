@@ -15,10 +15,17 @@ export {
   getShallowSegments,
   getShallowTables,
 } from "./selectors";
-export type { MetadataSelectorOpts, ShallowForeignKey } from "./selectors";
+export type {
+  CardMetadataOverrides,
+  MetadataSelectorOpts,
+  ShallowForeignKey,
+} from "./selectors";
 
 export {
+  CardMetadataOverridesContext,
   selectMetadataProvider,
+  selectMetadataProviderWithCardOverrides,
+  useCardMetadataOverrides,
   selectMetadataProviderUnfiltered,
   selectMetricMetadataProvider,
   selectQuestionFromCard,
