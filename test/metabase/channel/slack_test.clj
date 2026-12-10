@@ -108,6 +108,16 @@
         {}                        "public_channel"
         {:private-channels false} "public_channel"
         {:private-channels true}  "public_channel,private_channel"))
+    (testing "every page requests a page size of 999"
+      (let [limits (atom [])]
+        (http-fake/with-fake-routes
+          {conversations-endpoint
+           (fn [req]
+             (swap! limits conj (:limit (parse-query-string (:query-string req))))
+             (mock-200-response (mock-conversations-response-body req)))}
+          (mt/with-temporary-setting-values [slack-app-token "test-token"]
+            (doall (slack/conversations-list))))
+        (is (= ["999" "999"] @limits))))
     (testing "should be able to fetch channels and paginate"
       (http-fake/with-fake-routes {conversations-endpoint (comp mock-200-response mock-conversations-response-body)}
         (let [expected-result (map slack/channel-transform
