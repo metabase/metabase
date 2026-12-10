@@ -4607,6 +4607,7 @@
 
   enterprise/metabot
   {:team           "Metabot"
+   :codeowners     true
    :module-exports #{enterprise/metabot.agent-api
                      enterprise/metabot.analytics
                      enterprise/metabot.data-complexity-score
@@ -4629,6 +4630,7 @@
 
   enterprise/metabot.agent-api
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.agent-api"
    :api #{metabase-enterprise.agent-api.init}
    :uses #{analytics
@@ -4641,6 +4643,7 @@
 
   enterprise/metabot.analytics
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.metabot-analytics"
    :api #{metabase-enterprise.metabot-analytics.api}
    :uses #{api
@@ -4665,6 +4668,7 @@
 
   enterprise/metabot.data-complexity-score
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.data-complexity-score"
    :api #{metabase-enterprise.data-complexity-score.api metabase-enterprise.data-complexity-score.init}
    :uses #{analytics
