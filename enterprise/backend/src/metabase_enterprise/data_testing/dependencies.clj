@@ -140,7 +140,7 @@
 (mu/defn saved-tests-naming-fixtures :- [:map-of :keyword [:set ms/PositiveInt]]
   "Returns, as `{entity-type #{id}}`, every saved test whose inputs name one of the TestFixtures `fixtures`, and
   possibly other saved tests."
-  [fixtures :- [:sequential ::data-testing.schema/test-fixture]]
+  [fixtures :- [:sequential ::data-testing.schema/stored-test-fixture]]
   (let [entity-ids (into [] (comp (map :entity_id) (distinct)) fixtures)]
     (into {}
           (keep (fn [[test-type entity-type]]

@@ -179,6 +179,10 @@
          [:updated_at ms/TemporalInstant]]
         fixture-fields))
 
+(mr/def ::stored-test-fixture
+  "A TestFixture row as the app DB holds it, with its rows under `:fixture_rows`."
+  (-> ::test-fixture (mut/dissoc :rows) (mut/assoc :fixture_rows ::fixture-row-list)))
+
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
   [:map {:closed true}
