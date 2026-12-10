@@ -4702,11 +4702,18 @@
   enterprise/metabot.doctor
   {:team "Metabot"
    :api  #{metabase-enterprise.metabot.doctor.init}
-   :uses #{api-scope
+   :uses #{api
+           api-scope
+           app-db
+           driver
            metabot
            premium-features
+           queries
+           task.history
            util
-           util.config}}
+           util.config
+           warehouses
+           warehouses.schema}}
 
   enterprise/mfa
   {:team "Security"

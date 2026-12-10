@@ -127,9 +127,21 @@ export const TOOL_MESSAGES = {
     active: () => t`Analyzing the data`,
     done: () => t`Analyzed the data`,
   },
+  check_database_connection: {
+    active: () => t`Testing the database connection`,
+    done: () => t`Tested the database connection`,
+  },
   construct_notebook_query: {
     active: () => t`Creating a query`,
     done: () => t`Created a query`,
+  },
+  database_overview: {
+    active: () => t`Reading the databases`,
+    done: () => t`Read the databases`,
+  },
+  database_status: {
+    active: () => t`Reading the database status`,
+    done: () => t`Read the database status`,
   },
   get_field_values: {
     active: () => t`Retrieving table metadata`,
@@ -141,6 +153,10 @@ export const TOOL_MESSAGES = {
   },
   list_available_fields: { active: () => undefined, done: () => undefined },
   load_skill: { active: () => undefined, done: () => undefined },
+  question_status: {
+    active: () => t`Reading the question status`,
+    done: () => t`Read the question status`,
+  },
   read_resource: {
     active: (count) =>
       count == null
