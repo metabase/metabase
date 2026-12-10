@@ -88,7 +88,7 @@ describe("DataStudioLayout", () => {
       expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
-    it("should show Transforms tab for a data analyst", async () => {
+    it("should show Transforms tab for data analyst", async () => {
       setup({
         ...DEFAULT_EE_SETTINGS,
         ...transformsReadySettings,
@@ -103,7 +103,7 @@ describe("DataStudioLayout", () => {
       expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
-    it("should hide Transforms tab for a user who is neither an admin nor a data analyst", async () => {
+    it("should hide Transforms tab for user who is neither admin nor data analyst", async () => {
       setup({
         ...DEFAULT_EE_SETTINGS,
         ...transformsReadySettings,

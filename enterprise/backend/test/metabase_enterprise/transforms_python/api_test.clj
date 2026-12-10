@@ -16,7 +16,7 @@
 (deftest get-library-path-test
   (testing "GET /api/ee/transforms-python/library/:path"
     (mt/with-premium-features #{:advanced-permissions :transforms-python :transforms-basic}
-      (testing "requires transform permissions"
+      (testing "refuses a user who is neither a superuser nor a data analyst"
         (is (= "You don't have permissions to do that."
                (mt/user-http-request :rasta :get 403 "ee/transforms-python/library/common"))))
       (mt/with-data-analyst-role! (mt/user->id :lucky)
@@ -75,7 +75,7 @@
 (deftest put-library-path-test
   (testing "PUT /api/ee/transforms-python/library/:path"
     (mt/with-premium-features #{:advanced-permissions :transforms-python :transforms-basic}
-      (testing "requires transform permissions"
+      (testing "refuses a user who is neither a superuser nor a data analyst"
         (is (= "You don't have permissions to do that."
                (mt/user-http-request :rasta :put 403 "ee/transforms-python/library/common"
                                      {:source "def test(): pass"}))))

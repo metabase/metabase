@@ -75,7 +75,7 @@ describe("CreateTransformMenu", () => {
     jest.restoreAllMocks();
   });
 
-  it("offers only folders to a data analyst who cannot create transforms", async () => {
+  it("offers only folders to data analyst who cannot create transforms", async () => {
     setup({ canCreateTransforms: false });
 
     await userEvent.click(
@@ -96,7 +96,7 @@ describe("CreateTransformMenu", () => {
     ).toBeEnabled();
   });
 
-  it("offers transforms and folders to a data analyst who can create transforms", async () => {
+  it("offers transforms and folders to data analyst who can create transforms", async () => {
     setup({ canCreateTransforms: true });
 
     await userEvent.click(
@@ -111,7 +111,7 @@ describe("CreateTransformMenu", () => {
     ).toBeEnabled();
   });
 
-  it("disables the button with a read-only tooltip where synced content is read-only", async () => {
+  it("disables button with read-only tooltip where synced content is read-only", async () => {
     setup({ canCreateTransforms: true, isRemoteSyncReadOnly: true });
 
     const button = await screen.findByRole("button", {
@@ -124,7 +124,7 @@ describe("CreateTransformMenu", () => {
     );
   });
 
-  it("disables the button with a permission tooltip for a user who is neither an admin nor a data analyst", async () => {
+  it("disables button with permission tooltip for user who is neither admin nor data analyst", async () => {
     setup({ canCreateTransforms: false, isDataAnalyst: false });
 
     const button = await screen.findByRole("button", {

@@ -302,7 +302,8 @@
             :can_create_native_queries can-create-native-queries)))
 
 (defn- add-transforms-permissions
-  "Add to the current `user` whether they may create a transform on some Database."
+  "Add to the current `user`'s permissions `:can_create_transforms`, whether their role and transforms permissions
+  allow creating a transform; it ignores read-only remote sync and whether transforms are enabled."
   [user]
   (assoc-in user [:permissions :can_create_transforms] (transforms/current-user-can-create-transforms?)))
 

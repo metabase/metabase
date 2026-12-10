@@ -67,7 +67,7 @@ describe("TagMultiSelect", () => {
     ).toBeInTheDocument();
   });
 
-  it("should not offer to create a tag for a user who cannot create tags", async () => {
+  it("should not offer to create tag for user who cannot create tags", async () => {
     const tag = createMockTransformTag({ name: "daily" });
     const { input } = setup({ tags: [tag], isAdmin: false });
     await userEvent.type(input, "dai");
@@ -79,7 +79,7 @@ describe("TagMultiSelect", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("should not invite a user who cannot create tags to create one when there are no tags", async () => {
+  it("should not invite user who cannot create tags to create one when there are no tags", async () => {
     const { input } = setup({ tags: [], isAdmin: false });
     await userEvent.click(input);
     expect(await screen.findByText("No tags yet")).toBeInTheDocument();

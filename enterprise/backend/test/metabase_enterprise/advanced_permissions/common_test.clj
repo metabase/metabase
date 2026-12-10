@@ -64,7 +64,7 @@
           (mt/with-all-users-data-perms-graph! {(mt/id) {:details :yes}}
             (is (partial= {:can_access_db_details true}
                           (user-permissions :rasta)))))
-        (testing "a data analyst creates transforms only with the transforms permission on a database"
+        (testing "can_create_transforms is true for a data analyst only with the transforms permission on a database"
           (perms.test-util/with-data-analyst-role! (mt/user->id :rasta)
             (testing "without the transforms permission on any database"
               (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
@@ -82,7 +82,7 @@
           (is (partial= {:can_create_transforms true}
                         (user-permissions :crowberto))))))))
 
-(deftest can-create-transforms-follows-the-advanced-permissions-feature-test
+(deftest can-create-transforms-follows-advanced-permissions-feature-test
   (testing "can_create_transforms pauses for a data analyst once advanced-permissions is gone"
     (perms.test-util/with-data-analyst-role! (mt/user->id :rasta)
       (mt/with-restored-data-perms!

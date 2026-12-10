@@ -594,8 +594,8 @@
                         {:status-code 400}))))))
 
 (defn check-requested-transforms-permissions!
-  "Throws a 400 when `graph`, the groups of a whole requested graph, grants the transforms permission on a Database
-  together with a create-queries value below native access, which applying only the request's changes would drop."
+  "Throws a 400 when `graph`, the `:groups` of a requested permissions graph, gives a group the transforms permission
+  and a `:create-queries` value below native access on the same Database."
   [graph]
   (check-transforms-permissions!
    (update-vals graph (fn [db-updates]

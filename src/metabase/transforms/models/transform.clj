@@ -195,8 +195,7 @@
                      source-db-id))))))
 
 (mu/defn- source-permitted? :- :boolean
-  "Whether the current user may query the source of `instance`, as creating a Card on it needs: `mi/can-query?` on
-  every source table of a Python transform, the query processor's check on the query of a query transform."
+  "Whether the current user may query the source of `instance`, as creating a Card on that source needs."
   [instance :- ::instance]
   (and (transforms.u/source-tables-readable? (transforms.u/->definition instance)
                                              (transforms.u/prefetch-source-models [instance]))

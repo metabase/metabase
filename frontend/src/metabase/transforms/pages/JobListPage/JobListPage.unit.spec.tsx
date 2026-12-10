@@ -126,7 +126,7 @@ async function findRow(jobId: number) {
 }
 
 describe("JobListPage", () => {
-  it("disables New with a permission tooltip for a user who cannot create jobs", async () => {
+  it("disables New with permission tooltip for user who cannot create jobs", async () => {
     await setup({ jobs: [], isDataAnalyst: false });
     const button = screen.getByRole("button", { name: /New/ });
     expect(button).toBeDisabled();
@@ -137,7 +137,7 @@ describe("JobListPage", () => {
     );
   });
 
-  it("offers New as a link where synced content is read-only", async () => {
+  it("offers New as link where synced content is read-only", async () => {
     await setup({ jobs: [], isRemoteSyncReadOnly: true });
     expect(screen.getByRole("link", { name: /New/ })).toHaveAttribute(
       "href",
@@ -145,7 +145,7 @@ describe("JobListPage", () => {
     );
   });
 
-  it("offers New as a link for a user who can create jobs", async () => {
+  it("offers New as link for user who can create jobs", async () => {
     await setup({ jobs: [] });
     expect(screen.getByRole("link", { name: /New/ })).toHaveAttribute(
       "href",

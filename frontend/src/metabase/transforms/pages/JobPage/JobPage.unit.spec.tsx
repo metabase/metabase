@@ -103,7 +103,6 @@ describe("JobPage", () => {
       jest.advanceTimersByTime(TRANSFORMS_DELAY);
     });
 
-    // Once the plan resolves, the transforms list renders.
     expect(
       await screen.findByText("There are no transforms for this job."),
     ).toBeInTheDocument();

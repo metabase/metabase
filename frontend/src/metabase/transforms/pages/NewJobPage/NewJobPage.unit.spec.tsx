@@ -120,7 +120,7 @@ const getJobCreatedEvents = (
 const getSchedulePicker = () => within(screen.getByTestId("schedule-picker"));
 
 describe("NewJobPage", () => {
-  it("shows not found to a user who cannot create jobs", async () => {
+  it("shows not found to user who cannot create jobs", async () => {
     setup({ isAdmin: false });
     expect(
       await screen.findByText("We're a little lost..."),
