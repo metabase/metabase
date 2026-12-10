@@ -8,8 +8,6 @@ import {
   ScalarCardShell,
   useScalarCardShell,
 } from "metabase/visualizations/components/ScalarValue/ScalarCardShell";
-import { ScalarDescription } from "metabase/visualizations/components/ScalarValue/ScalarDescription";
-import { ScalarLabel } from "metabase/visualizations/components/ScalarValue/ScalarLabel";
 import { ScalarValue } from "metabase/visualizations/components/ScalarValue/ScalarValue";
 import { getScalarValueFontSize } from "metabase/visualizations/components/ScalarValue/sizing";
 import { TransformedVisualization } from "metabase/visualizations/components/TransformedVisualization";
@@ -70,14 +68,11 @@ function ScalarComponent(
   const sublabel = settings["scalar.sublabel"];
   const isMetricsViewer = label !== undefined;
 
-  const { tier, availableWidth, titleElement, description } =
+  const { tier, availableWidth, titleElement, description, truncatedTitle } =
     useScalarCardShell(props, {
       hideTitle: isMetricsViewer,
+      wrapsTitle: true,
     });
-  const descriptionFooter =
-    tier.size === 100 && description ? (
-      <ScalarDescription description={description} />
-    ) : null;
 
   if (rawSeries.length > 1) {
     return (
@@ -148,7 +143,8 @@ function ScalarComponent(
     <ScalarCardShell
       tier={tier}
       actionButtons={actionButtons}
-      footer={descriptionFooter}
+      description={description}
+      truncatedTitle={truncatedTitle}
     >
       <Box maw="100%">
         <ScalarValueContainer
@@ -187,11 +183,7 @@ function ScalarComponent(
           </Tooltip>
         </ScalarValueContainer>
       </Box>
-      {titleElement && (
-        <ScalarLabel description={descriptionFooter ? null : description}>
-          {titleElement}
-        </ScalarLabel>
-      )}
+      {titleElement}
     </ScalarCardShell>
   );
 }
