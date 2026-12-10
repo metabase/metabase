@@ -5268,6 +5268,7 @@
            database-routing
            driver
            events
+           lib
            lib.metadata
            lib.schema
            models

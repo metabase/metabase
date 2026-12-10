@@ -1282,3 +1282,17 @@
                      :count     [[0 0] [0 0] [0 0] [6551 6551] [1980 1980]]
                      :cum-count [[0 0] [0 0] [0 0] [6551 6551] [8531 8531]])
                    (metric-rows-by-year mp [2 3])))))))))
+
+(deftest ^:parallel adjust-walks-into-cte-bodies-and-set-operation-branches-test
+  (testing "metric refs anywhere in the query are adjusted"
+    (let [[source-metric mp] (mock-metric)
+          metric-query       (lib/query mp source-metric)
+          all-metric-ids     (requiring-resolve 'metabase.lib.walk.util/all-metric-ids)]
+      (testing "metric inside a CTE body"
+        (let [q (lib/wrap-as-cte metric-query "m")]
+          (is (seq (all-metric-ids q)) "pre-condition: query should contain a :metric ref")
+          (is (empty? (all-metric-ids (adjust q))))))
+      (testing "metric inside a set-operation branch"
+        (let [q (lib/wrap-as-cte (lib/union-all [metric-query (lib/query mp source-metric)]) "events")]
+          (is (seq (all-metric-ids q)) "pre-condition: query should contain a :metric ref")
+          (is (empty? (all-metric-ids (adjust q)))))))))

@@ -83,7 +83,7 @@
                                                                          [(lib/= 1 1)]))))))))))))))
 
 (deftest native-stage-in-cte-body-validated-test
-  (testing "a native stage nested in a CTE body is validated — impersonation walks CTE bodies"
+  (testing "a native stage nested in a CTE body is validated"
     (mt/with-premium-features #{:advanced-permissions}
       (impersonation-supported
        (fn []
@@ -91,6 +91,19 @@
           (fn []
             (is (= :refused
                    (first (outcome (lib/wrap-as-cte (lib/native-query (mp) "SELECT 1; SELECT 2") "weird"))))))))))))
+
+(deftest native-stage-in-set-operation-branch-validated-test
+  (testing "a native stage nested in a set-operation branch is validated"
+    (mt/with-premium-features #{:advanced-permissions}
+      (impersonation-supported
+       (fn []
+         (impersonated!
+          (fn []
+            (is (= :refused
+                   (first (outcome (lib/wrap-as-cte
+                                    (lib/union-all [(lib/native-query (mp) "SELECT 1; SELECT 2")
+                                                    (lib/native-query (mp) "SELECT 1")])
+                                    "cte_set_op"))))))))))))
 
 (deftest policy-read-only-for-native-queries-test
   (testing "with policies on the Database, an MBQL query reads none and keeps its role, and a native query reads them once"

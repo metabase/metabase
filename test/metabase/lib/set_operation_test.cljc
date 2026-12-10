@@ -85,6 +85,36 @@
           cat-id   (first (lib/returned-columns q))]
       (is (nil? (:fk-target-field-id cat-id))))))
 
+(deftest ^:parallel set-operation-returns-schema-valid-columns-test
+  (testing "returned columns validate against the schema even when branch-0's columns have a `:lib/source`
+            that the agreement rule would otherwise preserve on a `:source/set-operation` column"
+    ;; Each branch factory produces one projected column with a `:lib/source` whose per-source validator
+    ;; (see `src/metabase/lib/schema/metadata.cljc`) restricts a key to that source. If the set-operation kept the
+    ;; source-coupled key the validator would reject the result.
+    (let [join-branch    (fn []
+                           (let [v      (venues)
+                                 j      (lib/join-clause v [(lib/= (first (lib/orderable-columns v))
+                                                                   (first (lib/orderable-columns v)))])
+                                 joined (lib/join v (lib/with-join-alias j "V2"))
+                                 jcol   (m/find-first #(= :source/joins (:lib/source %))
+                                                      (lib/visible-columns joined))]
+                             (lib/with-fields joined [jcol])))
+          expr-branch    (fn []
+                           (let [q    (lib/expression (venues) "x" (lib/+ 1 1))
+                                 ecol (m/find-first #(= :source/expressions (:lib/source %))
+                                                    (lib/visible-columns q))]
+                             (lib/with-fields q [ecol])))
+          implicit-branch (fn []
+                            (let [v    (venues)
+                                  icol (m/find-first #(= :source/implicitly-joinable (:lib/source %))
+                                                     (lib/visible-columns v))]
+                              (lib/with-fields v [icol])))]
+      (doseq [[kind branch-fn] {:source/joins                join-branch
+                                :source/expressions          expr-branch
+                                :source/implicitly-joinable  implicit-branch}]
+        (testing kind
+          (is (seq (lib/returned-columns (lib/union-all [(branch-fn) (branch-fn)])))))))))
+
 (deftest ^:parallel set-operation-original-ref-style-test
   (testing ":lib/original-ref-style-for-result-metadata-purposes tracks :id presence on the result column"
     (let [project-col (fn [col-name]
@@ -131,7 +161,7 @@
                (-> (lib/cte-by-name wrapped "events") :query :set-operation :op)))))))
 
 (deftest ^:parallel transitive-cte-deps-descends-into-branches-test
-  (testing "transitive-cte-deps descends into set-op branches to find :source-cte refs"
+  (testing "transitive-cte-deps descends into set-operation branches to find :source-cte refs"
     ;; Build a lib-valid shape where each branch reads from a CTE named "a" declared on the branch itself.
     ;; (lib/wrap-as-cte declares + reads atomically, so the "a" CTE ends up per-branch rather than at
     ;; the outer level — but the invariant under test is still exercised: without branch descent,

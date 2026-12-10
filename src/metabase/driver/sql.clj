@@ -56,6 +56,7 @@
                  :regex
                  :right-join
                  :set-operations/union
+                 :set-operations/union-all
                  :standard-deviation-aggregations
                  :window-functions
                  :window-functions/cumulative

@@ -1942,19 +1942,29 @@
     (check-id-setting visibility :timeline.selected_timeline_ids
                       (tru "Selected timeline IDs must be a sequence of positive integers."))))
 
+(defn- check-not-set-operation-dataset-query
+  "Throw if `dataset-query` is a set-operation query. Consumption of a set-operation card as `:source-card` isn't
+   wired up yet, so cards with such a dataset-query would persist but be unusable as sources."
+  [dataset-query]
+  (when (:set-operation (lib-be/normalize-query dataset-query))
+    (throw (ex-info (tru "Can''t save a card with a set-operation query. Wrap it as a CTE first.")
+                    {:status-code 400}))))
+
 (defn- check-new-cards
   "Throw unless every one of `rows`, the new Cards of one batch, with the `placement` they read, satisfies these rules:
 
   - it can go where it is put
   - its timeline ids are sequences of positive integers
   - its parameters and parameter mappings are well formed
+  - its dataset-query is not a set-operation query
   - a native query that filters on Fields filters on Fields of its Database"
   [rows placement]
   (run! #(check-new-card-placement % placement) rows)
   (doseq [row rows]
     (check-timeline-settings row)
     (params/assert-valid-parameters row)
-    (params/assert-valid-parameter-mappings row))
+    (params/assert-valid-parameter-mappings row)
+    (some-> (:dataset_query row) check-not-set-operation-dataset-query))
   (check-field-filter-fields-are-from-correct-database
    (into [] (keep #(when (:dataset_query %) {:dataset_query (lib-be/normalize-query (:dataset_query %))})) rows)))
 
@@ -2407,11 +2417,13 @@
 (defn- check-update-queries
   "Throw a 400 unless every one of `updates` that gives a query satisfies these rules:
 
-  - its query does not depend on its own Card through the Cards it reads"
+  - its query does not depend on its own Card through the Cards it reads
+  - its query is not a set-operation query"
   [updates]
   (doseq [{:keys [id dataset_query]} updates
           :when                    (seq dataset_query)]
-    (check-no-save-cycle {:id id :dataset_query dataset_query})))
+    (check-no-save-cycle {:id id :dataset_query dataset_query})
+    (check-not-set-operation-dataset-query dataset_query)))
 
 (defn- derive-update-columns
   "`updates`, with the columns that its query, its metadata and the schema of its stored Card give each, `id->stored` being

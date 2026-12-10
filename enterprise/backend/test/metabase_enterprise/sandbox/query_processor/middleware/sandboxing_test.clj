@@ -261,8 +261,8 @@
      (#'sandboxing/apply-sandboxing query))
     @acc))
 
-(deftest sandboxing-applies-inside-cte-body-and-set-op-branch-test
-  (testing "sandboxing descends into CTE bodies and set-op branches"
+(deftest sandboxing-applies-inside-cte-body-and-set-operation-branch-test
+  (testing "sandboxing descends into CTE bodies and set-operation branches"
     (met/with-gtaps! {:gtaps {:venues (venues-price-mbql-gtap-def)}
                       :attributes {"price" 1}}
       (let [mp       (mt/metadata-provider)
@@ -275,7 +275,7 @@
         (testing "a sandboxed table referenced inside a CTE body gets the sandbox applied"
           (is (= [(mt/id :venues)]
                  (sandboxed-tables (lib/wrap-as-cte (lib/query mp venues) "v_cte")))))
-        (testing "a sandboxed table referenced inside a set-op branch gets the sandbox applied"
+        (testing "a sandboxed table referenced inside a set-operation branch gets the sandbox applied"
           (is (= [(mt/id :venues)]
                  (sandboxed-tables (lib/wrap-as-cte (lib/union-all [(just-id venues) (just-id checkins)])
                                                     "events")))))))))

@@ -522,6 +522,14 @@
                                   14]]}]}
             (substitute-params query)))))
 
+(deftest ^:parallel reject-parameters-on-set-operation-query-test
+  (testing "attaching top-level `:parameters` to a set-operation query throws (wrap-as-cte first)"
+    (let [set-operation (lib/union [(lib.tu/venues-query) (lib.tu/venues-query)])
+          with-params (assoc set-operation :parameters [{:id "p1" :type :category :value "x"
+                                                         :target [:dimension [:field 1 nil]]}])]
+      (is (thrown-with-msg? Exception #"(?i)wrap"
+                            (substitute-params with-params))))))
+
 (deftest ^:parallel temporal-expression-parameter-test
   (testing "a temporal (date) param mapped to an [:expression] custom column compiles to a temporal filter (#17775, #34955)"
     (let [query (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q

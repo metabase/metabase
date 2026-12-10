@@ -319,8 +319,8 @@
                         :dataset-query (lib/query meta/metadata-provider (meta/table-metadata :orders))}]})]
       (is (nil? (query-perms/query->source-ids (lib/query mp (lib.metadata/card mp 1))))))))
 
-(deftest ^:parallel query->source-ids-cte-and-set-op-test
-  (testing "query->source-ids descends into CTE bodies and set-op branches"
+(deftest ^:parallel query->source-ids-cte-and-set-operation-test
+  (testing "query->source-ids descends into CTE bodies and set-operation branches"
     (let [just-id (fn [table]
                     (let [q (lib/query meta/metadata-provider (meta/table-metadata table))]
                       (lib/with-fields q [(lib/ref (meta/field-metadata table :id))])))]
@@ -329,12 +329,12 @@
           (is (= {:table-ids       #{(meta/id :orders)}
                   :table-query-ids #{(meta/id :orders)}}
                  (query-perms/query->source-ids query)))))
-      (testing "every branch of a set-op contributes its tables"
+      (testing "every branch of a set-operation contributes its tables"
         (let [query (lib/union-all [(just-id :orders) (just-id :products)])]
           (is (= {:table-ids       #{(meta/id :orders) (meta/id :products)}
                   :table-query-ids #{(meta/id :orders) (meta/id :products)}}
                  (query-perms/query->source-ids query)))))
-      (testing "a CTE body whose stages are themselves a set-op contributes every branch's tables"
+      (testing "a CTE body whose stages are themselves a set-operation contributes every branch's tables"
         (let [query (lib/wrap-as-cte (lib/union-all [(just-id :orders) (just-id :products)]) "events")]
           (is (= {:table-ids       #{(meta/id :orders) (meta/id :products)}
                   :table-query-ids #{(meta/id :orders) (meta/id :products)}}
