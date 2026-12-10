@@ -107,7 +107,7 @@ const SearchValueList = ({
   const searchQuery = useDebouncedValue(searchText, SEARCH_DELAY_MS);
 
   const { data, isError, isFetching } = useSearchFieldValuesQuery(
-    searchQuery.length > 0
+    searchText !== "" && searchQuery !== ""
       ? {
           fieldId,
           searchFieldId: fieldId,
