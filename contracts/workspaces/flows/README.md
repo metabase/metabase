@@ -11,3 +11,5 @@ Check the flows with [selvage](https://github.com/escherize/selvage). This examp
 ```
 selvage check -repo . -specs contracts/workspaces -flows contracts/workspaces/flows -base HEAD -base-view master -head-view master,hardening
 ```
+
+`shadow.flow` uses `proposed` operations, so this example reports it as breaking. Add `proposed` to `-head-view` to check it.
