@@ -774,6 +774,13 @@
   (= (some-> namespace name)
      (name shared-tenant-ns)))
 
+(defn first-location-segment-expr
+  "SQL expression for a collection's top-level ancestor path, e.g. `/3/` for `/3/14/` and `/` for the root.
+  SUBSTRING and POSITION work on all supported app databases without casting the ID."
+  [location-col]
+  [:substring location-col [:inline 1]
+   [:+ [:position [:literal "/"] [:substring location-col [:inline 2]]] [:inline 1]]])
+
 (mu/defn location-path :- LocationPath
   "Build a 'location path' from a sequence of `collections-or-ids`.
 
