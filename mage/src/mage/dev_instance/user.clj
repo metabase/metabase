@@ -88,12 +88,29 @@
       (fail (str "The component file " file " does not yield a component: " problem ".")))
     (mapv #(vary-meta % assoc :file file) components)))
 
+(defn load-component-files
+  "Loads each of the component files `files` with [[load-components]]. Returns a map with `:components`, the
+  component maps of the files that loaded, in the order of `files`, and `:problems`, the message of the error
+  of each file that did not."
+  [files]
+  (reduce (fn [loaded file]
+            (try
+              (update loaded :components into (load-components file))
+              (catch clojure.lang.ExceptionInfo e
+                (update loaded :problems conj (ex-message e)))))
+          {:components [] :problems []}
+          files))
+
 (defn load-config
-  "Reads `config.edn` in `user-dir` and loads the component files it lists. Returns a map with `:components`,
-  the component maps in the listed order, each with its file's path as the `:file` of its metadata, and `:args`, the command-line arguments that are the user's default
-  options. Both are empty when `user-dir` is nil, or has no `config.edn`. Throws an `ExceptionInfo` whose
-  message is for the user when `config.edn` is malformed or a component file does not yield components."
+  "Reads `config.edn` in `user-dir` and loads the component files it lists. Returns a map with `:components`
+  and `:problems`, as [[load-component-files]] returns them, and `:args`, the command-line arguments that are
+  the user's default options. A malformed `config.edn` is one of the `:problems`, and then the other two are
+  empty. All three are empty when `user-dir` is nil, or has no `config.edn`."
   [user-dir]
-  (let [config (when user-dir (read-config user-dir))]
-    {:components (into [] (mapcat #(load-components (str (fs/path user-dir %)))) (:components config))
-     :args       (vec (:options config))}))
+  (let [[config problem] (try
+                           [(when user-dir (read-config user-dir)) nil]
+                           (catch clojure.lang.ExceptionInfo e
+                             [nil (ex-message e)]))
+        loaded           (load-component-files (map #(str (fs/path user-dir %)) (:components config)))]
+    (cond-> (assoc loaded :args (vec (:options config)))
+      problem (update :problems #(into [problem] %)))))

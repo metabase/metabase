@@ -7,6 +7,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [mage.dev-instance.backend :as backend]
+   [mage.dev-instance.containment :as containment]
    [mage.dev-instance.core :as dev-instance]
    [mage.dev-instance.frontend :as frontend]
    [mage.dev-instance.ports :as ports]
@@ -390,7 +391,7 @@
           (is (= (str "The component file " (fs/path user-dir "backend.clj") " yields a component named \"backend\","
                       " and another component has that name.")
                  (error! "up"))))
-        (testing "the same errors stop every subcommand"
+        (testing "the same errors fail every subcommand"
           (write-config! user-dir {:components ["absent.clj"]})
           (doseq [subcommand ["stop" "down" "status"]]
             (is (str/includes? (error! subcommand) "absent.clj"))))
@@ -403,6 +404,49 @@
         (testing "a config.edn whose components are not strings"
           (write-config! user-dir {:components ['route]})
           (is (re-find #"The :components of .*config\.edn must be a vector of strings" (error! "up"))))))))
+
+(deftest stop-and-down-go-on-past-a-broken-user-file-test
+  (let [careless {:name   "careless"
+                  :start  (fn [{:keys [settings]}]
+                            (containment/start! (:identity settings)
+                                                {:argv     ["sleep" "300"]
+                                                 :dir      (:root settings)
+                                                 :log-file (str (fs/path (:dir settings) "careless.log"))}))
+                  :stop   (constantly nil)
+                  :status (constantly {:state :stopped})}
+        built-in [(journal-component "backend") careless]]
+    (doseq [subcommand        ["stop" "down"]
+            [broken stopped]  [["a component file" ["stop other" "stop backend"]]
+                               ["config.edn" ["stop backend"]]]]
+      (testing (str subcommand " with a broken " broken)
+        (fs/with-temp-dir [root {}]
+          (fs/with-temp-dir [user-dir {}]
+            (write-journal-file! user-dir "route" :after ["other"])
+            (write-journal-file! user-dir "other")
+            (write-config! user-dir {:components ["route.clj" "other.clj"] :options ["--edition" "ee"]})
+            (mage! root user-dir built-in "up")
+            (let [id      (:identity (json/parse-string (mage! root user-dir built-in "status" "--json") true))
+                  file    (str (fs/path user-dir (if (= "config.edn" broken) "config.edn" "route.clj")))
+                  _       (is (= 1 (count (containment/members id))))
+                  _       (spit file "{:name")
+                  _       (clear-journal! root)
+                  message (try
+                            (mage! root user-dir built-in subcommand)
+                            nil
+                            (catch clojure.lang.ExceptionInfo e
+                              (ex-message e)))]
+              (try
+                (testing "the command fails, and says which file did not load"
+                  (is (str/includes? (str message) file)))
+                (testing "the components that loaded were stopped"
+                  (is (= stopped (map #(str/replace % #"^down " "stop ") (journal root)))))
+                (testing "the processes of the instance were killed"
+                  (is (empty? (containment/members id))))
+                (when (= "down" subcommand)
+                  (testing "the instance directory was removed"
+                    (is (not (fs/exists? (fs/path root "local" "dev-instance"))))))
+                (finally
+                  (containment/stop! id))))))))))
 
 (deftest user-directory-test
   (testing "the default is under ~/.config"

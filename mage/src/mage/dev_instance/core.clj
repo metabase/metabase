@@ -163,14 +163,20 @@
 
 ;;; -------------------------------------------------- Components --------------------------------------------------
 
-(defn- check-names!
-  "Fails when `names`, which `source` gave, has a name that no component in `components` has."
+(defn- unknown-names-message
+  "A message that says which of `names`, which `source` gave, no component in `components` has. Nil when each
+  is the name of a component."
   [components source names]
   (let [known   (set (map :name components))
         unknown (remove known names)]
     (when (seq unknown)
-      (fail (str "Unknown component " (str/join ", " (map pr-str unknown)) " in " source
-                 ". The components are: " (str/join ", " (sort known)) ".")))))
+      (str "Unknown component " (str/join ", " (map pr-str unknown)) " in " source
+           ". The components are: " (str/join ", " (sort known)) "."))))
+
+(defn- check-names!
+  "Fails when `names`, which `source` gave, has a name that no component in `components` has."
+  [components source names]
+  (some-> (unknown-names-message components source names) fail))
 
 (defn- fold-before
   "`components` with each `:before` turned into an `:after`: a component whose name is in the `:before` of
@@ -186,30 +192,51 @@
               component))
           components)))
 
-(defn- repository-components
-  "The components of the repository's component files: every `.clj` file directly in `dir`, in the order of the
-  file names. Each is off unless `--with` names it. None when `dir` is nil or does not exist."
+(defn- load-repository-components
+  "Loads the repository's component files: every `.clj` file directly in `dir`, in the order of the file names.
+  Returns what [[user/load-component-files]] returns, with each component off unless `--with` names it. Loads
+  nothing when `dir` is nil or does not exist."
   [dir]
-  (when (and dir (fs/directory? dir))
-    (try
-      (into []
-            (comp (mapcat #(user/load-components (str %)))
-                  (map #(assoc % :default? false)))
-            (sort (fs/glob dir "*.clj")))
-      (catch clojure.lang.ExceptionInfo e
-        (fail (ex-message e))))))
+  (-> (user/load-component-files (when (and dir (fs/directory? dir))
+                                   (map str (sort (fs/glob dir "*.clj")))))
+      (update :components (partial mapv #(assoc % :default? false)))))
 
 (defn- with-file-components
-  "`components` followed by `file-components`, the components of component files. Fails when one of those has
-  the name of another component."
-  [components file-components]
-  (reduce (fn [components component]
-            (when (some #(= (:name component) (:name %)) components)
-              (fail (str "The component file " (:file (meta component)) " yields a component named "
-                         (pr-str (:name component)) ", and another component has that name.")))
-            (conj components component))
-          (vec components)
+  "`loaded`, a map of `:components` and `:problems`, with `file-components`, the components of component files,
+  after its components. A file component that has the name of another component is left out, and is one more
+  of the problems."
+  [loaded file-components]
+  (reduce (fn [loaded component]
+            (if (some #(= (:name component) (:name %)) (:components loaded))
+              (update loaded :problems conj
+                      (str "The component file " (:file (meta component)) " yields a component named "
+                           (pr-str (:name component)) ", and another component has that name."))
+              (update loaded :components conj component)))
+          loaded
           file-components))
+
+(defn- load-all-components
+  "The built-in components `built-in`, then those of the repository's component files, then those of the user
+  directory: a map with `:components`, with `:args`, the user's default options, and with `:problems`, a message
+  for each file that did not load, each component that was left out, and each `:after` or `:before` that names
+  no component."
+  [built-in repository-dir user-dir]
+  (let [user       (user/load-config user-dir)
+        repository (load-repository-components repository-dir)
+        loaded     (-> {:components (vec built-in)
+                        :problems   (into (:problems user) (:problems repository))}
+                       (with-file-components (:components repository))
+                       (with-file-components (:components user)))
+        all        (:components loaded)]
+    (-> loaded
+        (assoc :args (:args user))
+        (update :problems into (for [component all
+                                     k         [:after :before]
+                                     :let      [message (unknown-names-message
+                                                         all (str "the " k " of " (:name component))
+                                                         (get component k))]
+                                     :when     message]
+                                 message)))))
 
 (defn- dependency-order
   "`components` sorted so that each comes after the components its `:after` names. Components that are free to
@@ -603,6 +630,32 @@
                  "No subcommand given.")
                " Use one of: up, stop, down, status, logs <component>, restart <component>."))))
 
+(defn- run-checked
+  "Runs the subcommand in `parsed` with the engine's `env`. No error leaves here with a secret in its message."
+  [{:keys [components configured] :as env} parsed]
+  (check-names! components "--with" (remove #{"none"} (with-names (:given parsed))))
+  (check-names! components "--without" (:without (:given parsed)))
+  (try
+    (run-subcommand (update env :components (comp dependency-order fold-before)) parsed)
+    (catch clojure.lang.ExceptionInfo e
+      ;; A component's error can quote its settings.
+      (throw (ex-info (process/hide-secrets @configured (ex-message e)) (ex-data e))))))
+
+(defn- run-past-problems
+  "Runs `stop` or `down` although `problems` were found while the component files loaded, so that a broken file
+  strands no process or container. Fails afterwards with every problem."
+  [problems env parsed]
+  (let [failure (try
+                  (run-checked env parsed)
+                  nil
+                  (catch clojure.lang.ExceptionInfo e
+                    (ex-message e)))]
+    (fail (str/join "\n" (concat problems
+                                 (when failure [failure])
+                                 [(str (:subcommand parsed) " went on with the components that loaded. What a"
+                                       " component that did not load started outside the instance's processes"
+                                       " and containers is still there.")])))))
+
 (defn dev-instance!
   "Runs one `dev-instance` command: `args` is the command line after the task name, `root` the worktree, and
   `components` every component the instance can use. `task` is the bb.edn task map, used by `--help`. `env` is
@@ -711,39 +764,30 @@
            components built-in-components
            poll-ms    500
            env        (into {} (System/getenv))}}]
-  (let [user-config (try
-                      (user/load-config user-dir)
-                      (catch clojure.lang.ExceptionInfo e
-                        (fail (ex-message e))))
-        components  (-> components
-                        (with-file-components (repository-components repository-dir))
-                        (with-file-components (:components user-config)))
-        parsed      (parse-args components args)]
-    (if (:help (:given parsed))
-      (print-help task components user-dir)
-      (do
-        (doseq [component components
-                k         [:after :before]]
-          (check-names! components (str "the " k " of " (:name component)) (get component k)))
-        (check-names! components "--with" (remove #{"none"} (with-names (:given parsed))))
-        (check-names! components "--without" (:without (:given parsed)))
-        (let [configured (atom nil)]
-          (try
-            (run-subcommand {:root             (str root)
-                             :dir              (str (fs/path root "local" "dev-instance"))
-                             :identity         (instance-identity root)
-                             :components       (dependency-order (fold-before components))
-                             :user-options     (when user-dir
-                                                 (parse-user-options components (user/config-file user-dir)
-                                                                     (:args user-config)))
-                             :user-config-file (some-> user-dir user/config-file)
-                             :caller-env       env
-                             :configured       configured
-                             :poll-ms          poll-ms}
-                            parsed)
-            (catch clojure.lang.ExceptionInfo e
-              ;; A component's error can quote its settings. No message leaves here with a secret in it.
-              (throw (ex-info (process/hide-secrets @configured (ex-message e)) (ex-data e))))))))))
+  (let [{:keys [components problems] user-args :args} (load-all-components components repository-dir user-dir)
+        parsed   (try
+                   (parse-args components args)
+                   (catch clojure.lang.ExceptionInfo e
+                     ;; An option on the command line can be one that a file that did not load declares.
+                     (fail (or (first problems) (ex-message e)))))
+        help?    (:help (:given parsed))
+        go-on?   (and (seq problems) (not help?) (contains? #{"stop" "down"} (:subcommand parsed)))
+        instance (fn []
+                   {:root             (str root)
+                    :dir              (str (fs/path root "local" "dev-instance"))
+                    :identity         (instance-identity root)
+                    :components       components
+                    :user-options     (when (and user-dir (not go-on?))
+                                        (parse-user-options components (user/config-file user-dir) user-args))
+                    :user-config-file (some-> user-dir user/config-file)
+                    :caller-env       env
+                    :configured       (atom nil)
+                    :poll-ms          poll-ms})]
+    (cond
+      go-on?         (run-past-problems problems (instance) parsed)
+      (seq problems) (fail (first problems))
+      help?          (print-help task components user-dir)
+      :else          (run-checked (instance) parsed))))
 
 (def ^:private repository-component-directory
   "The directory of the component files that ship in the repository."
