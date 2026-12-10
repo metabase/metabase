@@ -10,6 +10,7 @@ import {
   type Impersonation,
   type PermissionsGraph,
   type SandboxQuestion,
+  type SandboxUpgradeFailure,
 } from "metabase-types/api";
 
 export const createMockPermissionsGraph = ({
@@ -75,6 +76,16 @@ export const createMockSandboxQuestion = (
   ...opts,
 });
 
+export const createMockSandboxUpgradeFailure = (
+  opts?: Partial<Pick<SandboxUpgradeFailure, "message" | "source_question">>,
+) =>
+  ({
+    reason: "unexpected-error",
+    message: "The upgrade failed.",
+    source_question: { id: 1, name: "Source question" },
+    ...opts,
+  }) satisfies SandboxUpgradeFailure;
+
 export const createMockGroupTableAccessPolicy = (
   opts?: Partial<GroupTableAccessPolicy>,
 ): GroupTableAccessPolicy => ({
@@ -84,5 +95,6 @@ export const createMockGroupTableAccessPolicy = (
   attribute_remappings: {},
   permission_id: null,
   questions: [],
+  upgrade_failure: null,
   ...opts,
 });

@@ -7,7 +7,11 @@ import type {
   SandboxDraft,
   SandboxesState,
 } from "./types";
-import { getPolicyKeyFromParams } from "./utils";
+import {
+  getPolicyKey,
+  getPolicyKeyFromParams,
+  setsSandboxQuery,
+} from "./utils";
 
 const getPluginState = (state: State) =>
   // the plugin slice is registered by initializePlugin, so it is present
@@ -31,4 +35,9 @@ export const getDraftPolicies = createSelector(
 export const hasPolicyChanges = createSelector(
   getDraftPolicies,
   (policies) => policies != null && policies.length > 0,
+);
+
+export const getStagedQueryKeys = createSelector(
+  getDraftPolicies,
+  (writes) => new Set(writes.filter(setsSandboxQuery).map(getPolicyKey)),
 );
