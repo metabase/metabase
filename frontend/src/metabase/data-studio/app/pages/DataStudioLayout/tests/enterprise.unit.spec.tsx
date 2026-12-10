@@ -73,7 +73,7 @@ describe("DataStudioLayout", () => {
       reinitialize();
     });
 
-    it("shows the Test fixtures tab with the transforms-testing feature", async () => {
+    it("shows the Test fixtures tab under Tools with the transforms-testing feature", async () => {
       setup({
         ...DEFAULT_EE_SETTINGS,
         enterprisePlugins: [
@@ -87,8 +87,9 @@ describe("DataStudioLayout", () => {
       });
 
       const nav = await screen.findByTestId("data-studio-nav");
+      const tools = within(nav).getByRole("region", { name: "Tools" });
       expect(
-        within(nav).getByRole("link", { name: /Test fixtures/ }),
+        within(tools).getByRole("link", { name: /Test fixtures/ }),
       ).toHaveAttribute("href", "/data-studio/test-fixtures");
     });
 

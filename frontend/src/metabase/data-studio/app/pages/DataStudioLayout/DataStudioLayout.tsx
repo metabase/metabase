@@ -108,15 +108,6 @@ export function DataStudioLayout() {
           isSelected={currentTab === "snippets"}
           showLabel={isNavbarOpened}
         />
-        {PLUGIN_DATA_TESTING.isEnabled && (
-          <AreaTab
-            label={t`Test fixtures`}
-            icon="test_tube"
-            to={Urls.dataStudioTestFixtures()}
-            isSelected={currentTab === "test-fixtures"}
-            showLabel={isNavbarOpened}
-          />
-        )}
         <AreaTab
           label={t`Data actions`}
           icon="bolt"
@@ -160,6 +151,15 @@ export function DataStudioLayout() {
           showLabel={isNavbarOpened}
           isGated={!hasDependenciesFeature}
         />
+        {PLUGIN_DATA_TESTING.isEnabled && (
+          <AreaTab
+            label={t`Test fixtures`}
+            icon="test_tube"
+            to={Urls.dataStudioTestFixtures()}
+            isSelected={currentTab === "test-fixtures"}
+            showLabel={isNavbarOpened}
+          />
+        )}
       </AreaTabGroup>
     </>
   );
