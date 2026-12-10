@@ -89,14 +89,11 @@
             :let [opts {:remote-sync-enabled? remote-sync-enabled?}]]
       (testing (str "remote sync enabled: " remote-sync-enabled?)
         (is (= expected
-               (update-vals index-rows #(collections.curation/index-curated? % opts))))
-        (testing "and the SQL mirror agrees"
-          (is (= expected
-                 (update-vals index-rows
-                              (fn [row]
-                                (some? (t2/query-one {:select [[[:inline 1] :one]]
-                                                      :where  (collections.curation/index-curated-honeysql
-                                                               row opts)})))))))))))
+               (update-vals index-rows
+                            (fn [row]
+                              (some? (t2/query-one {:select [[[:inline 1] :one]]
+                                                    :where  (collections.curation/index-curated-honeysql
+                                                             row opts)}))))))))))
 
 (deftest effective-authority-level-test
   (testing "Metabot isn't told a collection is official while remote sync is on (BOT-2955)"

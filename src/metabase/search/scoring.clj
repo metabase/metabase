@@ -116,10 +116,10 @@
 
 (defn official-collection-columns
   "The index columns that rank a result higher for its collection: `official_collection` while
-  [[collections.curation/official-collections-count?]], and `is_remote_synced` with the remote sync feature."
+  [[collections.curation/official-collections-active?]], and `is_remote_synced` with the remote sync feature."
   []
   (cond-> []
-    (collections.curation/official-collections-count?)
+    (collections.curation/official-collections-active?)
     (conj :official_collection)
 
     (premium-features/has-feature? :remote-sync)

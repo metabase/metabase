@@ -994,7 +994,13 @@
         {:keys [ctes query]} (flatten-ctes hybrid-query)
         all-ctes (conj ctes [:hybrid_results query])
         full-query {:with all-ctes
-                    :select [:id :model_id :model :content :verified :legacy_input :semantic_rank :semantic_distance :keyword_rank]
+                    :select [:id :model_id :model :content :verified :legacy_input :semantic_rank :semantic_distance :keyword_rank
+                             ;; The stored flag, with remote sync applied. Computed here, as the signals it reads
+                             ;; stop at this select.
+                             [(collections.curation/index-curated-honeysql
+                               #(some->> (index-curated-column %) name (str "search_index.") keyword)
+                               (collections.curation/curation-opts))
+                              :curated]]
                     :from [[:hybrid_results :search_index]]
                     :limit (semantic-settings/semantic-search-results-limit)}]
     (cond-> (scoring/with-scores search-context scorers full-query)
@@ -1011,11 +1017,11 @@
 
 (defn- legacy-input-with-score
   "Extracts the (already-decoded) `:legacy_input` map from `row` and attaches the total score
-  plus per-scorer breakdown, and `:curated` as it stands under `curation-opts` (`legacy_input` stores it with remote
-  sync off)."
-  [weights scorers curation-opts row]
+  plus per-scorer breakdown, and the `:curated` flag [[scored-search-query]] computes (`legacy_input` stores it with
+  remote sync off)."
+  [weights scorers row]
   (assoc (:legacy_input row)
-         :curated (collections.curation/index-curated? row curation-opts)
+         :curated (boolean (:curated row))
          :score (:total_score row 1.0)
          :all-scores (scoring/all-scores weights scorers row)
          ;; Read by [[select-vector-hits]], which removes them.
@@ -1323,8 +1329,7 @@
               scorers (scoring/semantic-scorers (:table-name index) search-context)
               query (scored-search-query index embedding search-context scorers)
               xform (comp (map decode-legacy-input)
-                          (map (partial legacy-input-with-score weights (keys scorers)
-                                        (collections.curation/curation-opts))))
+                          (map (partial legacy-input-with-score weights (keys scorers))))
               ;; Run the query (and any gated instrumentation) inside a vector session so the iterative-scan
               ;; GUCs from `vector-session-settings` apply on the same connection. Falls back to the plain
               ;; datasource path for the default strategy with instrumentation off. The query duration is

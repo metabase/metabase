@@ -861,7 +861,7 @@
         metabot-collection-id  (:collection_id metabot-instance)
         use-verified-content?  (:use_verified_content metabot-instance)
         verified?              (premium-features/has-feature? :content-verification)
-        official?              (curation/official-collections-count?)
+        official?              (curation/official-collections-active?)
         remote-synced?         (premium-features/has-feature? :remote-sync)
         library?               (premium-features/has-feature? :library)
         ;; ids of collections under a Library-type root; their metrics/models are library-published content

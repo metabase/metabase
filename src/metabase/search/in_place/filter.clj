@@ -204,7 +204,7 @@
 (defn- curated-card-like-query
   "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type)."
   [model item-type query]
-  (let [official?       (collections.curation/official-collections-count?)
+  (let [official?       (collections.curation/official-collections-active?)
         remote-synced?  (premium-features/has-feature? :remote-sync)
         or-clauses      (cond-> []
                           (premium-features/has-feature? :content-verification)

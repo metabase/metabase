@@ -19,6 +19,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.queries.core :as queries]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [metabase.util :as u]
    [next.jdbc :as jdbc]
@@ -150,6 +151,42 @@
                    (#'semantic.index/scored-search-query index [0.1 0.2 0.3] ctx scorers))]
       (is (re-find #"ORDER BY \"total_score\" DESC, \"search_index\".\"model\" ASC, \"search_index\".\"model_id\" ASC LIMIT"
                    sql)))))
+
+(deftest scored-results-curated-test
+  (testing "a result's curated flag follows remote sync: an item only in an official collection stops being curated
+           while it is on, without a reindex (BOT-2955)"
+    (mt/with-premium-features #{:semantic-search}
+      (with-open [index (semantic.tu/open-temp-index! :hnsw? false)]
+        (let [template (first (semantic.tu/mock-documents))
+              doc      (fn [id title signals]
+                         (merge template
+                                {:id id :name title :searchable_text title :embeddable_text title
+                                 :legacy_input {:id id :model "card" :name title}}
+                                signals))
+              curated  (fn []
+                         (->> (jdbc/execute! (semantic.env/get-pgvector-datasource!)
+                                             (semantic.index/sql-format-quoted
+                                              (#'semantic.index/scored-search-query
+                                               @index [1.0 0.0 0.0 0.0]
+                                               {:search-string "quixotic" :archived? false
+                                                :vector-search-strategy :brute-force}
+                                               {}))
+                                             {:builder-fn jdbc.rs/as-unqualified-lower-maps})
+                              (map #'semantic.index/decode-legacy-input)
+                              (map (partial #'semantic.index/legacy-input-with-score {} []))
+                              (into {} (map (juxt :name :curated)))))]
+          (semantic.tu/with-mock-embeddings {"Quixotic official" [1.0 0.0 0.0 0.0]
+                                             "Quixotic verified" [1.0 0.0 0.0 0.0]
+                                             "Quixotic plain"    [1.0 0.0 0.0 0.0]}
+            (semantic.tu/upsert-index!
+             [(doc 1 "Quixotic official" {:official_collection true :curated true})
+              (doc 2 "Quixotic verified" {:official_collection true :verified true :curated true})
+              (doc 3 "Quixotic plain" {:curated false})]))
+          (doseq [[remote-sync-enabled? official?] {false true, true false}]
+            (mt/with-dynamic-fn-redefs [remote-sync/enabled? (constantly remote-sync-enabled?)]
+              (testing (str "remote sync enabled: " remote-sync-enabled?)
+                (is (= {"Quixotic official" official?, "Quixotic verified" true, "Quixotic plain" false}
+                       (curated)))))))))))
 
 (deftest floor-preserves-keyword-hits-at-results-limit-test
   (mt/with-premium-features #{:semantic-search}
