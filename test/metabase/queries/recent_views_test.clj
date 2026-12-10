@@ -104,6 +104,12 @@
             (is (= original (mapv #(dissoc % :curated) loaded)))
             (is (= {question-id {}, metric-id {}, model-id {:curated true}}
                    (into {} (map (juxt :id #(select-keys % [:curated]))) loaded)))
+            (testing "a Model loaded without a verdict renders without :curated"
+              (is (= [false]
+                     (into []
+                           (comp (filter (comp #{:model} :type))
+                                 (map #(contains? (recent-views/render-model % {:model_id (:id %)}) :curated)))
+                           original))))
             (doseq [[before after] (map vector original loaded)
                     :let [render (renderers (:type before))
                           view   {:model_id (:id before), :timestamp "2026-12-04T00:00:00Z"}]]
