@@ -23,10 +23,10 @@ import S from "./DashCardActionsPanel.module.css";
 // see PrototypeIcon for why it isn't emitted.
 const EXPAND_ICON_MASK = `url("data:image/svg+xml;utf8,${encodeURIComponent(expandSmallIcon)}")`;
 
-type Choice<T> = { value: T; label: string };
+export type Choice<T> = { value: T; label: string };
 
 // a line separates two runs
-const getRangeChoices = (): Choice<TimeRange>[][] => [
+export const getRangeChoices = (): Choice<TimeRange>[][] => [
   [{ value: "all", label: t`All time` }],
   [
     { value: "today", label: t`Today` },
@@ -42,7 +42,7 @@ const getRangeChoices = (): Choice<TimeRange>[][] => [
   ],
 ];
 
-const getUnitChoices = (): Choice<TimeUnit>[][] => [
+export const getUnitChoices = (): Choice<TimeUnit>[][] => [
   [
     { value: "minute", label: t`Minute` },
     { value: "hour", label: t`Hour` },
@@ -54,7 +54,7 @@ const getUnitChoices = (): Choice<TimeUnit>[][] => [
   ],
 ];
 
-const getUnitButtonLabels = (): Record<TimeUnit, string> => ({
+export const getUnitButtonLabels = (): Record<TimeUnit, string> => ({
   minute: t`by minute`,
   hour: t`by hour`,
   day: t`by day`,

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { supportsInlineParameters } from "metabase/dashboard/utils";
@@ -29,7 +30,7 @@ type GoToLink = { label: string; url: string };
  * Where the one saved thing on the card lives: its metric, measure or question. `null` for a
  * card that mixes several, and for one with nothing saved, like a count of a table's rows.
  */
-function getGoToLink(draft: CardDraft): GoToLink | null {
+export function getGoToLink(draft: CardDraft): GoToLink | null {
   const [series] = draft.series;
   if (series == null || draft.series.length > 1) {
     return null;
@@ -126,18 +127,18 @@ export function BuilderToolbarMoreMenu({
 }
 
 /** "Add a filter", which opens the kinds of filter to pick from. */
-function AddFilterSubMenu({
+export function AddFilterSubMenu({
   onAdd,
+  icon = <Icon name="filter" />,
 }: {
   onAdd: (options: NewParameterOpts) => void;
+  icon?: ReactNode;
 }) {
   const defaultOptions = getDefaultOptionForParameterSectionMap();
   return (
     <Menu.Sub>
       <Menu.Sub.Target>
-        <Menu.Sub.Item
-          leftSection={<Icon name="filter" />}
-        >{t`Add a filter`}</Menu.Sub.Item>
+        <Menu.Sub.Item leftSection={icon}>{t`Add a filter`}</Menu.Sub.Item>
       </Menu.Sub.Target>
       <Menu.Sub.Dropdown>
         {getDashboardParameterSections().map((section) => {

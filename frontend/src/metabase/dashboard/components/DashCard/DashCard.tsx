@@ -26,6 +26,7 @@ import EmbedFrameS from "metabase/embedding/theme.module.css";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
 import { PLUGIN_COLLECTIONS } from "metabase/plugins";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { StoreDashcard } from "metabase/redux/store";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
@@ -62,6 +63,10 @@ import { useDashboardMode } from "../DashboardMode";
 import { useDashCardQuestionDrop } from "../QuestionDrag/DashCardDropTarget";
 
 import S from "./DashCard.module.css";
+import {
+  CardContextMenu,
+  type ContextMenuPosition,
+} from "./DashCardActionsPanel/CardContextMenu";
 import { DashCardActionsPanel } from "./DashCardActionsPanel/DashCardActionsPanel";
 import { DashCardVisualization } from "./DashCardVisualization";
 import type {
@@ -426,6 +431,29 @@ function DashCardInner({
   });
   const rootRef = useMergedRef(cardRootRef, setQuestionDropRef);
 
+  // PROTOTYPE (Version B): in "Build", a card shows nothing on hover. What its toolbar had is in
+  // the menu that a right-click on the card opens.
+  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const hasContextMenu =
+    prototypeVersion === "b" && isEditingDashboardLayout && !showsStyleBar;
+  const [contextMenuPosition, setContextMenuPosition] =
+    useState<ContextMenuPosition | null>(null);
+  const handleContextMenu = (event: MouseEvent) => {
+    // not for a right-click in the menu itself, which is drawn outside the card
+    const cardElement = cardRootRef.current;
+    const isOnCard =
+      event.target instanceof Node &&
+      cardElement?.contains(event.target) === true;
+    if (hasContextMenu && cardElement != null && isOnCard) {
+      event.preventDefault();
+      const { left, top } = cardElement.getBoundingClientRect();
+      setContextMenuPosition({
+        x: event.clientX - left,
+        y: event.clientY - top,
+      });
+    }
+  };
+
   const handleBuilderClick = (event: MouseEvent) => {
     // the card's own buttons (remove, replace…) keep doing only their job
     const isButtonClick =
@@ -472,11 +500,27 @@ function DashCardInner({
           }}
           ref={rootRef}
           onClick={handleBuilderClick}
+          onContextMenu={handleContextMenu}
         >
           {showsStyleBar && (
             <CardStyleBar dashcard={dashcard} cardRef={cardRootRef} />
           )}
-          {isEditingDashboardLayout && !showsStyleBar && (
+          {hasContextMenu && (
+            <CardContextMenu
+              position={contextMenuPosition}
+              series={series}
+              dashcard={dashcard}
+              question={question}
+              isLoading={isLoading}
+              isTrashedOnRemove={isTrashedOnRemove}
+              onClose={() => setContextMenuPosition(null)}
+              onDuplicate={handleDuplicateDashcard}
+              onRemove={onRemove}
+              onAddClickBehavior={handleShowClickBehaviorSidebar}
+              onAddParameter={handleAddParameter}
+            />
+          )}
+          {isEditingDashboardLayout && !showsStyleBar && !hasContextMenu && (
             <DashCardActionsPanel
               className={S.DashCardActionsPanel}
               onMouseDown={preventDragging}
