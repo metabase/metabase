@@ -8,22 +8,22 @@ import {
 } from "metabase/product-analytics-core";
 import { Group, Icon, Select, SelectItem } from "metabase/ui";
 import * as Lib from "metabase-lib";
-import type { EventTableColumnRole, Field, Table } from "metabase-types/api";
+import type { EventTableSettingKey, Field, Table } from "metabase-types/api";
 
 import S from "../TableAttributes.module.css";
 
 type ColumnRoleInputProps = {
   table: Table;
-  role: EventTableColumnRole;
+  roleKey: EventTableSettingKey;
   label: string;
   isRequired: boolean;
   disabled: boolean;
-  onChange: (role: EventTableColumnRole, columnName: string | null) => void;
+  onChange: (roleKey: EventTableSettingKey, columnName: string | null) => void;
 };
 
 export function ColumnRoleInput({
   table,
-  role,
+  roleKey,
   label,
   isRequired,
   disabled,
@@ -32,9 +32,9 @@ export function ColumnRoleInput({
   const fieldsByName = useMemo(
     () =>
       new Map(
-        getColumnRoleFields(table, role).map((field) => [field.name, field]),
+        getColumnRoleFields(table, roleKey).map((field) => [field.name, field]),
       ),
-    [table, role],
+    [table, roleKey],
   );
   const options = useMemo(
     () =>
@@ -44,7 +44,7 @@ export function ColumnRoleInput({
       })),
     [fieldsByName],
   );
-  const value = getColumnRoleValue(table, role);
+  const value = getColumnRoleValue(table, roleKey);
   const selectedField = value != null ? fieldsByName.get(value) : undefined;
 
   return (
@@ -77,7 +77,7 @@ export function ColumnRoleInput({
       }}
       className={S.gridLabelInput}
       classNames={{ input: S.input, label: S.label }}
-      onChange={(columnName) => onChange(role, columnName)}
+      onChange={(columnName) => onChange(roleKey, columnName)}
     />
   );
 }

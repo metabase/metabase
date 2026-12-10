@@ -16,8 +16,12 @@ import {
 import { HABIT_CONFIG } from "./habit";
 import type { HabitSettings } from "./types";
 
+const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
+
 const SETTINGS: HabitSettings = {
-  base_query: Lib.toJsQuery(getTableQuery(SAMPLE_PROVIDER, ORDERS_ID)),
+  base_query: Lib.toJsQuery(TABLE_QUERY),
+  "columns.person": getColumnUniqueKey(TABLE_QUERY, "USER_ID"),
+  "columns.timestamp": getColumnUniqueKey(TABLE_QUERY, "CREATED_AT"),
   date_range: "past90days",
   counting: "person",
   granularity: "day",

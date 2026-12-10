@@ -33,7 +33,10 @@ import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
-import { createMetadataProvider } from "metabase-lib/test-helpers";
+import {
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
 import type { Card, Dataset, TokenFeatures } from "metabase-types/api";
 import {
   createMockCard,
@@ -50,10 +53,16 @@ import {
   createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
+import { PRODUCTS_ID } from "metabase-types/api/mocks/presets";
 
 import { getSavedSettings } from "../analysis-card";
+import { getTableQuery } from "../base-query";
 import { getRoutes } from "../routes";
-import { getHabitDrill, getHabitQuery } from "../test-utils";
+import {
+  getColumnUniqueKey,
+  getHabitDrill,
+  getHabitQuery,
+} from "../test-utils";
 import { decodeSettings, encodeSettings } from "../url-state";
 import {
   JUST_CREATED_STATE,
@@ -690,6 +699,103 @@ describe("SavedAnalysisPage", () => {
         (breakout) => Lib.displayInfo(query, 0, breakout).displayName,
       ),
     ).toEqual(["Device ID"]);
+  });
+
+  it("doesn't warn when the analysis uses the table's role columns", async () => {
+    setup();
+
+    expect(
+      await screen.findByRole("button", { name: "by week" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("warns when the table's role columns have changed, and updates to them until undone", async () => {
+    const { router } = setup({
+      card: {
+        ...CARD,
+        product_analysis: {
+          ...ANALYSIS,
+          "columns.person": getColumnKey("device_id"),
+        },
+      },
+    });
+
+    expect(
+      await screen.findByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).toBeInTheDocument();
+    await userEvent.hover(screen.getByRole("button", { name: /^Setup/ }));
+    expect(
+      await screen.findByText(
+        "This analysis still uses the settings it was saved with.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Person column changed from Device ID to User ID"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Use current settings" }),
+    );
+
+    expect(
+      await screen.findByText("Updated to the current event settings"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(decodeSettings(router.location.hash.slice(1))).toMatchObject({
+      "columns.person": getColumnKey("user_id"),
+    });
+    await waitFor(() => expect(getQueryRuns()).toHaveLength(1));
+
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+    expect(
+      await screen.findByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(router.location.hash).toBe("");
+  });
+
+  it("warns about a saved role column the table no longer has", async () => {
+    setup({
+      card: {
+        ...CARD,
+        product_analysis: {
+          ...ANALYSIS,
+          // A column of another table, which the event table doesn't have.
+          "columns.person": getColumnUniqueKey(
+            getTableQuery(SAMPLE_PROVIDER, PRODUCTS_ID),
+            "CATEGORY",
+          ),
+        },
+      },
+    });
+
+    expect(
+      await screen.findByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).toBeInTheDocument();
+    await userEvent.hover(screen.getByRole("button", { name: /^Setup/ }));
+    expect(
+      await screen.findByText(
+        "Person column changed from a deleted column to User ID",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("offers to add a new analysis to a dashboard, with its setup open", async () => {

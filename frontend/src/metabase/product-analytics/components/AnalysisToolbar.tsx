@@ -11,6 +11,7 @@ import type {
 } from "metabase-types/api";
 
 import type { CommonSettings, CommonSettingsOptions } from "../analyses/types";
+import type { RoleColumnChange } from "../role-column-changes";
 
 import { EventTablePicker } from "./EventTablePicker";
 import { ViewSqlButton } from "./ViewSqlButton";
@@ -18,6 +19,7 @@ import { CountingMenu } from "./toolbar/CountingMenu";
 import { DateRangeButton } from "./toolbar/DateRangeButton";
 import { FiltersButton } from "./toolbar/FiltersButton";
 import { GranularityButton } from "./toolbar/GranularityButton";
+import { SetupButton } from "./toolbar/SetupButton";
 
 type AnalysisToolbarProps = {
   table: Table | undefined;
@@ -34,6 +36,7 @@ type AnalysisToolbarProps = {
   canSave: boolean;
   isSaveDisabled: boolean;
   actionsMenu: ReactNode;
+  roleColumnChanges: RoleColumnChange[];
   /** Absent when the table is fixed, as it is for a saved analysis. */
   onTableChange?: (tableId: TableId) => void;
   onChangeSettings: (changes: Partial<CommonSettings>) => void;
@@ -41,6 +44,7 @@ type AnalysisToolbarProps = {
   onAddFirstFilter: (baseQuery: Lib.Query) => void;
   onToggleSetup: () => void;
   onSave: () => void;
+  onUpdateRoleColumns: () => void;
 };
 
 /** The controls every analysis shares. */
@@ -59,12 +63,14 @@ export const AnalysisToolbar = ({
   canSave,
   isSaveDisabled,
   actionsMenu,
+  roleColumnChanges,
   onTableChange,
   onChangeSettings,
   onToggleFilters,
   onAddFirstFilter,
   onToggleSetup,
   onSave,
+  onUpdateRoleColumns,
 }: AnalysisToolbarProps) => (
   <Group justify="space-between" gap="sm">
     <Group gap="sm">
@@ -96,15 +102,14 @@ export const AnalysisToolbar = ({
         />
       </Button.Group>
       {settings !== undefined && <CountingMenu value={settings.counting} />}
-      <Button
-        variant="default"
-        leftSection={<Icon name="sliders" aria-hidden />}
-        aria-pressed={isSetupOpen}
+      <SetupButton
+        isSetupOpen={isSetupOpen}
         disabled={settings === undefined}
-        onClick={onToggleSetup}
-      >
-        {t`Setup`}
-      </Button>
+        tableName={table?.display_name}
+        roleColumnChanges={roleColumnChanges}
+        onToggleSetup={onToggleSetup}
+        onUpdateRoleColumns={onUpdateRoleColumns}
+      />
     </Group>
     <Group gap="sm">
       {settings !== undefined && (

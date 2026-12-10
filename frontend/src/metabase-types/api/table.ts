@@ -68,14 +68,12 @@ export type Table = {
   event_settings?: EventTableSettings | null;
 };
 
-export type EventTableColumnRole =
-  | "timestamp"
-  | "person"
-  | "session"
-  | "event_name"
-  | "url_path";
-
-export type EventTableSettingKey = `columns.${EventTableColumnRole}`;
+export type EventTableSettingKey =
+  | "columns.timestamp"
+  | "columns.person"
+  | "columns.session"
+  | "columns.event_name"
+  | "columns.url_path";
 
 /**
  * The column that plays each role in an event table, by name. `null` means a
