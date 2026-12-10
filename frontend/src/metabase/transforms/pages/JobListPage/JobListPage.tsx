@@ -7,14 +7,16 @@ import { ForwardRefLink } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
-import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
 import { useSetting } from "metabase/settings";
 import { LockedTransformsBanner } from "metabase/transforms/components/LockedTransformsBanner/LockedTransformsBanner";
 import { TransformBadge } from "metabase/transforms/components/TransformBadge/TransformBadge";
 import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
-import { canCreateTransformJobs } from "metabase/transforms/selectors";
+import {
+  canCreateTransformJobs,
+  canUpdateAllTransformJobs,
+} from "metabase/transforms/selectors";
 import type { TreeTableColumnDef } from "metabase/ui";
 import {
   Button,
@@ -44,7 +46,7 @@ export const JobListPage = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [jobModal, setJobModal] = useState<JobModalState>();
 
-  const isAdmin = useSelector(getUserIsAdmin);
+  const canUpdateAll = useSelector(canUpdateAllTransformJobs);
   const canCreateJobs = useSelector(canCreateTransformJobs);
 
   const { data: jobs = [], error, isLoading } = useListTransformJobsQuery({});
@@ -151,7 +153,7 @@ export const JobListPage = () => {
               </Button>
             </Tooltip>
           )}
-          {isAdmin && jobs.length > 0 && <JobListMoreMenu jobs={jobs} />}
+          {canUpdateAll && jobs.length > 0 && <JobListMoreMenu jobs={jobs} />}
         </Flex>
 
         <Flex direction="column" flex={1} mih={0}>

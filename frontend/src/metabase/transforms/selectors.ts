@@ -28,6 +28,8 @@ export const canCreateTransformCollections = canCreateTransformContent;
 
 export const canCreateTransformJobs = canReadTransforms;
 
+export const canUpdateAllTransformJobs = getUserIsAdmin;
+
 export const canCreateTransformTags = canCreateTransformContent;
 
 export const canCreatePythonLibraries = canCreateTransformContent;
