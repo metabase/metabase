@@ -10,7 +10,7 @@ Ask one question at a time, and skip any the admin has already answered.
 Check first:
 - Call `notification_channels`. If it says that no SMTP host is set, that is the cause: Metabase sends no email, and writes no task history row for it. Tell the admin, and stop looking for other causes.
 - Call `read_logs` with the namespace `metabase.channel.email` and level `warn`. When the SMTP settings were saved and the connection failed, it has "Problem connecting to mail server" with the reason.
-- Call `notification_task_history` with status `failed` for the last days, and with the `notification_id` of the alert or subscription that the admin means. Look at the rows with channel type `channel/email`. If you cannot tell which one they mean, list the alerts and subscriptions of the failed email rows, and ask.
+- Call `notification_task_history` with status `failed` for the last days, and with the `notification_id` of the alert or subscription that the admin means and `run_type` `alert` or `subscription`. Look at the rows with channel type `channel/email`. If you cannot tell which one they mean, list the alerts and subscriptions of the failed email rows, and ask.
 - A successful email send only means that the SMTP server accepted the email. It does not show that it reached the inbox.
 - If the alert or subscription has no rows, or when you need its recipients, call `alerts_and_subscriptions` with its name. An alert that sends only when its question has results sends nothing when there are none.
 - Do not ask whether this is Metabase Cloud or self-hosted: `instance_status` gives the hosting.
@@ -36,7 +36,7 @@ It is turned off, archived or deleted
 - `alerts_and_subscriptions` shows it. Its output says when Metabase turns off, archives or deletes one by itself, and whom it emails about it, so ask whether someone got such an email.
 
 Only one alert or subscription, or only some recipients
-- Its sends fail. `notification_task_history` with its `notification_id` gives the error of each failed send.
+- Its sends fail. `notification_task_history` with its `notification_id` and `run_type` gives the error of each failed send.
 - The recipient is not on the list of the alert or subscription, their address has a typo, or their user account is deactivated. `alerts_and_subscriptions` lists the email addresses of each channel, and the deactivated users of an alert.
 
 Docs pages for this problem:

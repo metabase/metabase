@@ -11,7 +11,7 @@ Metabase sends only alerts to webhooks. A dashboard subscription cannot send to 
 
 Check first:
 - Call `notification_channels`. It lists the webhook channels with their name, whether they are active, the host they send to and their auth method, and the webhook network policy.
-- Call `notification_task_history` with status `failed` for the last days, and with the `notification_id` of the alert that the admin means. Look at the rows with channel type `channel/http`. If you cannot tell which one they mean, list the alerts of the failed webhook rows, and ask.
+- Call `notification_task_history` with status `failed` for the last days, and with the `notification_id` of the alert that the admin means and `run_type` `alert`. Look at the rows with channel type `channel/http`. If you cannot tell which one they mean, list the alerts of the failed webhook rows, and ask.
 - A successful webhook send means that the receiver answered with a success status. If the receiver still shows nothing, the problem is on the receiver's side.
 - If the alert has no rows, call `alerts_and_subscriptions` with its name.
 

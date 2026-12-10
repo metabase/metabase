@@ -93,22 +93,29 @@
              tasks (fn [args] (map :task (read args)))
              ids   (fn [args] (set (map :id (read args))))]
          (testing "it narrows to the tasks, the status, the run and the start time"
-           (is (= ["channel-send"] (tasks {:task ["channel-send"] :notification_id 42})))
-           (is (= ["channel-send"] (tasks {:status "failed" :notification_id 42})))
+           (is (= ["channel-send"] (tasks {:task ["channel-send"] :run_type "alert" :notification_id 42})))
+           (is (= ["channel-send"] (tasks {:status "failed" :run_type "alert" :notification_id 42})))
            (is (= ["channel-send" "notification-send"] (tasks {:run_type "alert" :entity_id card-id})))
            (is (not (contains? (ids {:hours 1 :task ["sync"] :limit 100}) sync-id)))
            (is (contains? (ids {:hours 4 :task ["sync"] :limit 100}) sync-id)))
          (testing "it gives at most `limit` rows, and the count of all matches"
-           (let [out (run-tool doctor.task-history/task-history-tool {:notification_id 42 :limit 1})]
+           (let [out (run-tool doctor.task-history/task-history-tool {:run_type "alert" :notification_id 42 :limit 1})]
              (is (str/starts-with? out "2 rows match. The newest 1 follow"))
              (is (= 1 (count (rows out))))))
          (testing "a time that it cannot read gives the form to use"
            (is (= "since is not a time with an offset, such as 2026-12-08T08:00:00Z: yesterday"
-                  (run-tool doctor.task-history/task-history-tool {:since "yesterday"})))))))))
+                  (run-tool doctor.task-history/task-history-tool {:since "yesterday"}))))
+         (testing (str "a notification_id with no run_type of a notification is refused, as an alert and a "
+                       "subscription can have the same id")
+           (doseq [args [{:notification_id 42} {:notification_id 42 :run_type "sync"}]]
+             (is (= (str "Give run_type alert or subscription with notification_id: an alert and a subscription can "
+                         "have the same id.")
+                    (run-tool doctor.task-history/task-history-tool args))))))))))
 
 (deftest task-history-no-match-test
   (testing "when no row matches, it lists the task names"
-    (is (str/starts-with? (run-tool doctor.task-history/task-history-tool {:notification_id Integer/MAX_VALUE})
+    (is (str/starts-with? (run-tool doctor.task-history/task-history-tool {:run_type        "alert"
+                                                                            :notification_id Integer/MAX_VALUE})
                           "No rows match. The task names in the task history: "))))
 
 (deftest task-history-scrubs-secrets-test
@@ -136,7 +143,8 @@
              (record-send! "channel-send" {:channel_type :channel/http}
                            (ex-info "Invalid webhook URL" {:url  "https://u:pw@hooks.example.com/T0K3N?key=abc"
                                                            :body "sent Bearer s3cret to hooks.example.com"})))
-           (let [out (run-tool doctor.task-history/notification-task-history-tool {:notification_id 42})]
+           (let [out (run-tool doctor.task-history/notification-task-history-tool {:run_type        "alert"
+                                                                                    :notification_id 42})]
              (is (str/includes? out (str "Couldn't connect to host, port: [redacted], 587; 535 auth failed for "
                                          "[redacted] with [redacted]")))
              (is (str/includes? out "token [redacted] refused"))
@@ -169,7 +177,8 @@
               (u/ignore-exceptions (notification/send-notification! n :notification/sync? true)))
             (mt/with-temp [:model/TaskHistory _ {:task "sync" :status :success :started_at (t/offset-date-time)
                                                  :ended_at (t/offset-date-time)}]
-              (let [out (run-tool doctor.task-history/notification-task-history-tool {:notification_id (:id n)})
+              (let [out    (run-tool doctor.task-history/notification-task-history-tool {:run_type        "alert"
+                                                                                         :notification_id (:id n)})
                     by-run (group-by :run_id (rows out))]
                 (is (str/starts-with? out "3 rows match."))
                 (is (not-any? #{"sync"} (map :task (rows out))))
