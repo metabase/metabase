@@ -33,6 +33,7 @@ import {
   type SupportAccessGrant,
   type TableDependencyNode,
   type TestFixture,
+  type TestFixtureId,
   type TransformDependencyNode,
   type TransformTest,
 } from "metabase-types/api";
@@ -394,4 +395,16 @@ export function provideTestFixtureListTags(
   fixtures: TestFixture[],
 ): TagDescription<EnterpriseTagType>[] {
   return [listTag("test-fixture"), ...fixtures.flatMap(provideTestFixtureTags)];
+}
+
+export function provideTestFixtureTestsTags(
+  fixtureId: TestFixtureId,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("test-fixture", fixtureId),
+    listTag("transform-test"),
+    listTag("card-test"),
+    listTag("segment-test"),
+    listTag("action-test"),
+  ];
 }

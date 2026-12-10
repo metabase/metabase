@@ -383,6 +383,10 @@ export function dataStudioTestFixture(fixtureId: TestFixtureId) {
   return `${dataStudioTestFixtures()}/${fixtureId}`;
 }
 
+export function dataStudioTestFixtureTests(fixtureId: TestFixtureId) {
+  return `${dataStudioTestFixture(fixtureId)}/tests`;
+}
+
 export function dataStudioGitSync() {
   return `${dataStudio()}/git-sync`;
 }

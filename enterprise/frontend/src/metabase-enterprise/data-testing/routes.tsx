@@ -271,11 +271,19 @@ const testFixturePage = () =>
     }),
   );
 
+const testFixtureTestsPage = () =>
+  import(/* webpackChunkName: "data-testing" */ "./pages/TestFixturePage").then(
+    ({ TestFixtureTestsPage }) => ({
+      Component: TestFixtureTestsPage,
+    }),
+  );
+
 export function getDataStudioTestFixtureRoutes() {
   return (
     <Route path="test-fixtures">
       <Route index lazy={testFixtureListPage} />
       <Route path=":fixtureId" lazy={testFixturePage} />
+      <Route path=":fixtureId/tests" lazy={testFixtureTestsPage} />
     </Route>
   );
 }

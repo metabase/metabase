@@ -1,7 +1,15 @@
-import type { TestFixture, TestFixtureId } from "metabase-types/api";
+import type {
+  TestFixture,
+  TestFixtureId,
+  TestFixtureTests,
+} from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
-import { provideTestFixtureListTags, provideTestFixtureTags } from "./tags";
+import {
+  provideTestFixtureListTags,
+  provideTestFixtureTags,
+  provideTestFixtureTestsTags,
+} from "./tags";
 
 export const testFixtureApi = EnterpriseApi.injectEndpoints({
   endpoints: (builder) => ({
@@ -20,8 +28,18 @@ export const testFixtureApi = EnterpriseApi.injectEndpoints({
       providesTags: (fixture) =>
         fixture ? provideTestFixtureTags(fixture) : [],
     }),
+    listTestFixtureTests: builder.query<TestFixtureTests, TestFixtureId>({
+      query: (id) => ({
+        method: "GET",
+        url: `/api/ee/test-fixture/${id}/tests`,
+      }),
+      providesTags: (_tests, _error, id) => provideTestFixtureTestsTags(id),
+    }),
   }),
 });
 
-export const { useListTestFixturesQuery, useGetTestFixtureQuery } =
-  testFixtureApi;
+export const {
+  useListTestFixturesQuery,
+  useGetTestFixtureQuery,
+  useListTestFixtureTestsQuery,
+} = testFixtureApi;
