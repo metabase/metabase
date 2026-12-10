@@ -30,12 +30,25 @@ const clientTimezoneOffsetAt = (timestamp: number): number => {
   return (timestamp - localFieldsAsUtc.getTime()) / MS_PER_MINUTE;
 };
 
-const clientTimezoneOffsetBeforeSkippedTime = (instant: number): number => {
-  const offsetDaysBefore = clientTimezoneOffsetAt(instant - 2 * MS_PER_DAY);
-  const offsetDaysAfter = clientTimezoneOffsetAt(instant + 2 * MS_PER_DAY);
+const clientTimezoneOffsetForWallClock = (
+  instant: number,
+  offset: number,
+): number => {
+  const wallClockAsUtc = instant + offset * MS_PER_MINUTE;
+  const nearbyClientTimezoneOffsets = [
+    clientTimezoneOffsetAt(instant - 2 * MS_PER_DAY),
+    clientTimezoneOffsetAt(instant + 2 * MS_PER_DAY),
+  ];
+  const clientTimezoneOffsetShowingWallClock = nearbyClientTimezoneOffsets.find(
+    (clientTimezoneOffset) =>
+      clientTimezoneOffsetAt(
+        wallClockAsUtc + clientTimezoneOffset * MS_PER_MINUTE,
+      ) === clientTimezoneOffset,
+  );
   return (
-    Math.max(offsetDaysBefore, offsetDaysAfter) ||
-    Math.min(offsetDaysBefore, offsetDaysAfter)
+    clientTimezoneOffsetShowingWallClock ??
+    (Math.max(...nearbyClientTimezoneOffsets) ||
+      Math.min(...nearbyClientTimezoneOffsets))
   );
 };
 
@@ -110,14 +123,17 @@ const pluginFunc: PluginFunc = (_option, _dayjsClass, dayjsFactory) => {
     );
     const instant = new Date(date).getTime();
     if (
-      !parsedViaClientZone.isValid() ||
       Number.isNaN(instant) ||
-      parsedViaClientZone.valueOf() === instant
+      parsedViaClientZone.valueOf() === instant ||
+      !parsedViaClientZone.isValid()
     ) {
       return parsedViaClientZone;
     }
 
-    const clientTimezoneOffset = clientTimezoneOffsetBeforeSkippedTime(instant);
+    const clientTimezoneOffset = clientTimezoneOffsetForWallClock(
+      instant,
+      offset,
+    );
     return dayjsFactory(
       instant + (offset + clientTimezoneOffset) * MS_PER_MINUTE,
       {

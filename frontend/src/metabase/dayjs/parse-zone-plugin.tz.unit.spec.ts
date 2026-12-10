@@ -43,6 +43,7 @@ describe("parse zone across daylight saving transitions", () => {
   it.each([
     { value: "2026-03-08T11:00:00+02:00", wallClock: "2026-03-08 11:00" },
     { value: "2026-03-28T13:45:00-12:00", wallClock: "2026-03-28 13:45" },
+    { value: "2026-03-28T00:00:00+02:00", wallClock: "2026-03-28 00:00" },
   ])(
     "keeps the wall-clock time of $value near a daylight saving transition",
     ({ value, wallClock }) => {
@@ -54,13 +55,28 @@ describe("parse zone across daylight saving transitions", () => {
   );
 
   it.each([
-    { value: "2026-03-28T00:00:00+02:00", date: "2026-03-28" },
+    { value: "2026-03-29T02:30:00+02:00" },
+    { value: "2026-03-08T02:30:00-08:00" },
+    { value: "2026-03-29T00:30:00-01:00" },
+    { value: "1986-01-01T00:05:00+05:30" },
+  ])(
+    "shows $value at the time the native date parser gives its wall-clock time in the client timezone",
+    ({ value }) => {
+      const wallClockInClientTimezone = dayjs(new Date(value.slice(0, 16)));
+
+      expect(dayjs.parseZone(value).format("YYYY-MM-DD HH:mm")).toBe(
+        wallClockInClientTimezone.format("YYYY-MM-DD HH:mm"),
+      );
+    },
+  );
+
+  it.each([
     { value: "2026-03-29T00:00:00+02:00", date: "2026-03-29" },
     { value: "2026-09-06T00:00:00-04:00", date: "2026-09-06" },
     { value: "2026-03-08T00:00:00-05:00", date: "2026-03-08" },
     { value: "1986-01-01T00:05:00+05:30", date: "1986-01-01" },
   ])(
-    "keeps the calendar date of $value when the client timezone skips midnight",
+    "keeps the calendar date of $value, which some client timezones skip",
     ({ value, date }) => {
       expect(dayjs.parseZone(value).format("YYYY-MM-DD")).toBe(date);
     },
@@ -102,13 +118,16 @@ describe("parse zone of strings the native date parser reads differently", () =>
       expect(parsed.utcOffset()).toBe(offset);
     },
   );
+});
 
+describe("parse zone of values from before standard time", () => {
   it.each([
     { value: "1900-01-01T00:00:00+00:00", wallClock: "1900-01-01 00:00" },
     { value: "1800-01-01T00:00:00+00:00", wallClock: "1800-01-01 00:00" },
     { value: "1880-01-01T12:00:00-08:00", wallClock: "1880-01-01 12:00" },
+    { value: "1883-11-17T11:07:00-08:00", wallClock: "1883-11-17 11:07" },
   ])(
-    "keeps the wall-clock time of $value from before the client timezone adopted standard time",
+    "keeps the wall-clock time of $value from a time when some client timezones had an offset with seconds",
     ({ value, wallClock }) => {
       const parsed = dayjs.parseZone(value);
 
@@ -116,4 +135,12 @@ describe("parse zone of strings the native date parser reads differently", () =>
       expect(parsed.toISOString()).toBe(new Date(value).toISOString());
     },
   );
+
+  it("reads a value near the earliest date as the instant its offset gives", () => {
+    const value = "-271821-04-21T00:00:00+00:00";
+
+    expect(dayjs.parseZone(value).toISOString()).toBe(
+      new Date(value).toISOString(),
+    );
+  });
 });
