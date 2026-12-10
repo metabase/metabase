@@ -374,7 +374,7 @@ If you have unsynced changes, Metabase lists them and asks what to do:
 - **Create a new branch and push changes there:** Commits your changes to a new branch and switches you to it.
 - **Delete unsynced changes (can't be undone):** Throws away your uncommitted changes and switches you to the branch you picked.
 
-You can't switch to Read-only mode while you have unpushed changes.
+> **Switching to Read-only mode deletes your unsynced changes.** When you switch to Read-only mode, Metabase pulls from Git and overwrites your synced content with what's in Git. To keep your changes, [push them](#pushing-changes-to-git) before you switch.
 
 ### Branching limitations
 
