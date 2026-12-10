@@ -1,6 +1,7 @@
 (ns metabase-enterprise.sandbox.api.sandbox-write-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.sandbox.models.params.field-values :as sandbox.field-values]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
@@ -730,10 +731,46 @@
              (is (=? {:error-code "no-sandbox-questions"} (:body resp)))
              (is (nil? (:card_id (stored sandbox-id)))))))))))
 
-(deftest concurrent-saves-cannot-share-a-snapshot-test
+(deftest concurrent-sweep-and-save-cannot-orphan-or-steal-snapshot-test
   (mt/test-helpers-set-global-values!
     (let [orig-save #'sandbox/save-top-questions!
           orig-fn   @orig-save]
+      (testing "control: a non-racing save of an unowned snapshot succeeds and owns it"
+        (met/do-with-venues-sandbox!
+         (fn [sandbox-id _group-id]
+           (let [snap (:id (first (:questions (copy! [(met/create-question! (queries.tu/price-venues-query 1))]))))
+                 resp (mt/user-http-request-full-response :crowberto :put (str "mt/gtap/" sandbox-id)
+                                                          {:query (join-card (queries.tu/venues-query) snap)})]
+             (is (= 200 (:status resp)))
+             (is (= sandbox-id (t2/select-one-fn :sandbox_id :model/Card :id snap)))))))
+      (testing "sweep racing with save cannot leave a 200 save referencing a deleted snapshot"
+        (met/do-with-venues-sandbox!
+         (fn [sandbox-id _group-id]
+           (let [x          (met/create-question! (queries.tu/price-venues-query 1))
+                 snap       (:id (first (:questions (copy! [x]))))
+                 _          (t2/update! (t2/table-name :model/Card) :id snap
+                                        {:created_at (t/minus (t/offset-date-time) (t/hours 25))})
+                 entered    (promise)
+                 sweep-done (promise)
+                 sweep-fut  (future
+                              @entered
+                              (try
+                                (sandbox/delete-unused-sandbox-questions!)
+                                :swept
+                                (finally
+                                  (deliver sweep-done true))))
+                 resp       (with-redefs-fn {orig-save (fn [& args]
+                                                         (deliver entered true)
+                                                         (deref sweep-done 1000 :blocked)
+                                                         (apply orig-fn args))}
+                              #(mt/user-http-request-full-response
+                                :crowberto :put (str "mt/gtap/" sandbox-id)
+                                {:query (join-card (queries.tu/venues-query) snap)}))]
+             (is (= :swept (deref sweep-fut 5000 :timeout)))
+             (if (= 200 (:status resp))
+               (is (= sandbox-id (t2/select-one-fn :sandbox_id :model/Card :id snap))
+                   "a 200 save must leave the referenced snapshot existing and owned by the sandbox")
+               (is (#{400 409} (:status resp))))))))
       (testing "two concurrent saves racing on the same unowned snapshot cannot both succeed"
         (mt/with-model-cleanup [:model/Card]
           (met/with-gtaps! {:gtaps {:venues {} :checkins {}}}
