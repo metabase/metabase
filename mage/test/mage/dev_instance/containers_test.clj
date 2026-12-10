@@ -249,6 +249,26 @@
           (is (= (+ 13306 other-slot) (:port (component-status! root world "mysql"))))))
       (mage! root world "down"))))
 
+(deftest a-later-with-keeps-the-saved-services-test
+  (fs/with-temp-dir [root {}]
+    (let [world (new-world)
+          slot  (str (first (free-slots)))]
+      (mage! root world "up" "--with" "mysql:oldest" "--slot" slot)
+      (clear! world)
+      (testing "the saved service stays as it is, and the new one starts"
+        (let [output (mage! root world "up" "--with" "mongo")]
+          (is (str/includes? output "mysql: unchanged"))
+          (is (str/includes? output "mongo: started")))
+        (is (= ["run"] (map first (calls world "run" "start" "stop" "rm"))))
+        (is (= {"mysql" "mysql:8.4" "mongo" "mongo:9.0"} (images world))))
+      (testing "another version for a saved service is still refused"
+        (is (str/includes? (error-message! root world "up" "--with" "mysql:9.7")
+                           "mysql has a mysql 8.4 container, and this run asks for mysql:9.7")))
+      (testing "--remove stops the service's container and keeps it"
+        (mage! root world "up" "--remove" "mysql")
+        (is (= {"mysql" false "mongo" true} (by-component world :running?))))
+      (mage! root world "down"))))
+
 (deftest one-engine-as-app-database-and-warehouse-test
   (fs/with-temp-dir [root {}]
     (let [world (new-world)

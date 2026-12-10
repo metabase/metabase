@@ -292,7 +292,61 @@
           (is (re-find #"config\.edn.*--wait" (error-message! root user-dir components "up"))))
         (testing "a word that is not an option is an error"
           (write-config! user-dir {:options ["up"]})
-          (is (re-find #"config\.edn.*\"up\"" (error-message! root user-dir components "up"))))))))
+          (is (re-find #"config\.edn.*\"up\"" (error-message! root user-dir components "up"))))
+        (testing "--remove cannot be a default"
+          (write-config! user-dir {:options ["--remove" "backend"]})
+          (is (re-find #"config\.edn.*--remove" (error-message! root user-dir components "up"))))))))
+
+(deftest default-with-values-combine-with-the-saved-ones-test
+  (fs/with-temp-dir [root {}]
+    (fs/with-temp-dir [user-dir {}]
+      (write-config! user-dir {:options ["--with" "route" "--with" "mysql:oldest"]})
+      (let [received   (atom nil)
+            off        (fn [component-name]
+                         {:name component-name :default? false :start (constantly nil) :stop (constantly nil)})
+            components [{:name      "backend"
+                         :configure (fn [settings] (reset! received (:with (:options settings))) settings)}
+                        (off "route") (off "mysql") (off "mongo")]
+            up!        (fn [& args] (apply mage! root user-dir components "up" args))
+            from-user  (str "Options from " (fs/path user-dir "config.edn") ":")]
+        (testing "the default values apply, and up says so"
+          (is (str/includes? (up!) (str from-user " --with route --with mysql:oldest\n")))
+          (is (= ["route" "mysql:oldest"] @received))
+          (is (= {} (saved root "options.edn"))))
+        (testing "a --with adds to them"
+          (is (str/includes? (up! "--with" "mongo") (str from-user " --with route --with mysql:oldest\n")))
+          (is (= ["route" "mysql:oldest" "mongo"] @received))
+          (is (= {:with ["mongo"]} (saved root "options.edn"))))
+        (testing "a --with for the name of a default value replaces it"
+          (let [output (up! "--with" "mysql:8.4")]
+            (is (str/includes? output (str from-user " --with route\n")))
+            (is (str/includes? output "Options from the last run: --with mongo\n")))
+          (is (= ["route" "mysql:8.4" "mongo"] @received)))
+        (testing "--remove takes a default value off this instance, on this run and the next"
+          (up! "--remove" "route")
+          (is (= ["mysql:8.4" "mongo"] @received))
+          (let [output (up!)]
+            (is (not (str/includes? output from-user)))
+            (is (str/includes? output "Options from the last run: --remove route --with mongo --with mysql:8.4\n")))
+          (is (= ["mysql:8.4" "mongo"] @received)))
+        (testing "a --with brings it back"
+          (up! "--with" "route")
+          (is (= ["route" "mysql:8.4" "mongo"] @received)))
+        (testing "--with none clears the default values too, for this instance"
+          (up! "--with" "none")
+          (is (nil? @received))
+          (up!)
+          (is (nil? @received)))
+        (testing "restart combines them the same way"
+          (up! "--with" "mongo")
+          (reset! received nil)
+          (mage! root user-dir components "restart" "mongo")
+          (is (= ["mongo"] @received))
+          (mage! root user-dir components "down")
+          (up!)
+          (reset! received nil)
+          (mage! root user-dir components "restart" "route")
+          (is (= ["route" "mysql:oldest"] @received)))))))
 
 (deftest memory-limit-from-config-test
   (fs/with-temp-dir [root {}]

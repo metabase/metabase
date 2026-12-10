@@ -86,7 +86,11 @@
     :parse-fn parse-double
     :validate [some? "must be a number"]]
    [nil "--with NAME[:VERSION]" (str "up: also run a component that is off by default, at VERSION if the component"
-                                     " has versions. Repeatable. Saved. --with none drops the saved ones")
+                                     " has versions. Repeatable. Saved, and added to the saved ones; a value for a"
+                                     " saved NAME replaces it. --with none drops the saved ones")
+    :multi true
+    :update-fn (fnil conj [])]
+   [nil "--remove NAME" "up: drop NAME from the saved --with values, which stops its component. Repeatable. Saved"
     :multi true
     :update-fn (fnil conj [])]
    [nil "--without NAME" "up: skip a component for this run. Repeatable. Not saved"
@@ -149,7 +153,10 @@
                                              (str (str/join ", " (map #(str "--" (name %))
                                                                       (filter one-run-options (keys options))))
                                                   " applies to one run, so it cannot be a default. A flag that"
-                                                  " skips a component, such as --no-frontend, is --without."))]
+                                                  " skips a component, such as --no-frontend, is --without.")
+
+                                             (:remove options)
+                                             "--remove changes the saved options of one instance, so it cannot be a default.")]
     (when problem
       (fail (str "In the :options of " config-file ": " problem)))
     options))
@@ -160,6 +167,81 @@
       (true? value)       flag
       (sequential? value) (str/join " " (map #(str flag " " %) value))
       :else               (str flag " " value))))
+
+(defn- options-text
+  "The command-line form of `options`, or nil when they hold nothing to print."
+  [options]
+  (not-empty (str/join " " (keep (comp not-empty option-text) (sort-by key options)))))
+
+(defn- with-name
+  "The component name in a value of `--with`, which is NAME or NAME:VERSION."
+  [value]
+  (first (str/split value #":" 2)))
+
+(defn- named?
+  "Whether one of the `--with` values `values` names the component that the `--with` value `value` names."
+  [values value]
+  (boolean (some #(= (with-name value) (with-name %)) values)))
+
+(defn- combine-with
+  "The `--with` values `values`, with each of `added` in the place of the value that names the same component,
+  or at the end when none does."
+  [values added]
+  (reduce (fn [values value]
+            (if (named? values value)
+              (mapv #(if (named? [value] %) value %) values)
+              (conj values value)))
+          (vec values)
+          added))
+
+(defn- effective-options
+  "The options an instance runs with: the saved options `saved`, over the default options of the user directory
+  `user-options`, over the declared defaults `defaults`. The `--with` values are those of the user directory
+  that `--remove` has not taken off this instance, combined with the saved ones."
+  [defaults user-options saved]
+  (let [removed (set (:remove saved))
+        values  (combine-with (remove (comp removed with-name) (:with user-options)) (:with saved))]
+    (cond-> (dissoc (merge defaults user-options saved) :with :remove)
+      (seq values) (assoc :with values))))
+
+(defn- check-with-and-remove
+  "Fails when the `--with` and `--remove` values given on one command line, `given`, contradict each other or
+  the values in effect for the instance."
+  [user-options saved given]
+  (let [added     (remove #{"none"} (:with given))
+        repeated  (first (filter next (vals (group-by with-name added))))
+        both      (filter (set (:remove given)) (map with-name added))
+        in-effect (map with-name (:with (effective-options nil user-options saved)))
+        absent    (first (remove (set in-effect) (:remove given)))]
+    (cond
+      repeated    (fail (str "--with names " (with-name (first repeated)) " twice: " (str/join ", " repeated)
+                             ". Give one value for each component."))
+      (seq both)  (fail (str "--with and --remove both name " (str/join ", " both) "."))
+      absent      (fail (str "--remove " absent ": " absent " is not among the saved --with values"
+                             (if (seq in-effect)
+                               (str ", which are: " (str/join ", " in-effect) ".")
+                               ". There are none."))))))
+
+(defn- options-to-save
+  "The saved options `saved` as the options `given` on the command line of an `up` change them. A `--with`
+  value is added to the saved ones, `--remove` takes one off, and `--with none` drops them all. A name taken off
+  that the user directory `user-options` turns on is kept under `:remove`, so that it stays off."
+  [user-options saved given]
+  (check-with-and-remove user-options saved given)
+  (let [added      (remove #{"none"} (:with given))
+        clear?     (some #{"none"} (:with given))
+        user-names (set (map with-name (:with user-options)))
+        removed    (apply disj
+                          (into (if clear? user-names (set (:remove saved)))
+                                (filter user-names)
+                                (:remove given))
+                          (map with-name added))
+        values     (combine-with (remove (comp (set (:remove given)) with-name)
+                                         (when-not clear? (:with saved)))
+                                 added)]
+    (cond-> (dissoc (merge saved (apply dissoc given :with one-run-options)) :remove)
+      (or (seq values) (:with saved) (:with given)) (assoc :with values)
+      (seq removed)                                 (assoc :remove (vec (sort removed))))))
 
 ;;; -------------------------------------------------- Components --------------------------------------------------
 
@@ -256,7 +338,7 @@
 (defn- with-names
   "The component names in the values of `--with`, each of which is NAME or NAME:VERSION."
   [options]
-  (map #(first (str/split % #":" 2)) (:with options)))
+  (map with-name (:with options)))
 
 (defn- selected?
   "Whether `component` runs under `options`: on unless `:default?` is false or `--without` names it; `--with`
@@ -407,23 +489,26 @@
 
 (defn- up!
   [{:keys [dir components user-options user-config-file] :as env} {:keys [given defaults]}]
-  (let [given        (cond-> given
-                       (some #{"none"} (:with given)) (update :with #(vec (remove #{"none"} %))))
-        saved        (or (read-edn (options-file dir)) {})
-        to-save      (merge saved (apply dissoc given one-run-options))
-        options      (merge defaults user-options to-save)
-        from-saved   (apply dissoc saved (keys given))
-        from-user    (apply dissoc user-options (keys to-save))
+  (let [saved        (or (read-edn (options-file dir)) {})
+        to-save      (options-to-save user-options saved given)
+        options      (effective-options defaults user-options to-save)
+        from-saved   (-> (apply dissoc saved (keys given))
+                         (merge (select-keys saved [:with :remove]))
+                         (update :with (partial filterv #(and (some #{%} (:with to-save))
+                                                              (not (some #{%} (:with given))))))
+                         (update :remove (partial filterv (set (:remove to-save)))))
+        from-user    (-> (apply dissoc user-options (keys to-save))
+                         (assoc :with (filterv #(and (some #{%} (:with options))
+                                                     (not (some #{%} (:with to-save))))
+                                               (:with user-options))))
         timeout      (:timeout given default-timeout-seconds)
-        selected     (filter (partial selected? (merge options given)) components)
+        selected     (filter (partial selected? (assoc options :without (:without given))) components)
         components   (filter runs? components)
         old-settings (stored-settings env)
         old-state    (or (read-edn (state-file dir)) {})
         settings     (configure env selected options)]
-    (when (seq from-saved)
-      (println "Options from the last run:" (str/join " " (map option-text (sort-by key from-saved)))))
-    (when (seq from-user)
-      (println (str "Options from " user-config-file ":") (str/join " " (map option-text (sort-by key from-user)))))
+    (some->> (options-text from-saved) (println "Options from the last run:"))
+    (some->> (options-text from-user) (println (str "Options from " user-config-file ":")))
     (let [selected-names (set (map :name selected))
           was-running    (into #{}
                                (comp (filter #(running? % old-settings old-state))
@@ -479,7 +564,7 @@
   (when-let [saved-kind (seq (remove one-run-options (keys given)))]
     (fail (str "restart uses the saved options. Change " (str/join ", " (map #(str "--" (name %)) saved-kind))
                " with up.")))
-  (let [options   (merge defaults user-options (read-edn (options-file dir)))
+  (let [options   (effective-options defaults user-options (read-edn (options-file dir)))
         selected  (filter (partial selected? options) components)
         wanted?   #(= (first arguments) (:name %))
         component (or (first (filter wanted? selected))
@@ -635,6 +720,7 @@
   [{:keys [components configured] :as env} parsed]
   (check-names! components "--with" (remove #{"none"} (with-names (:given parsed))))
   (check-names! components "--without" (:without (:given parsed)))
+  (check-names! components "--remove" (:remove (:given parsed)))
   (try
     (run-subcommand (update env :components (comp dependency-order fold-before)) parsed)
     (catch clojure.lang.ExceptionInfo e

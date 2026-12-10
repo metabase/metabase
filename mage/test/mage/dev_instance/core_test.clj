@@ -272,6 +272,65 @@
         (mage! root components "up")
         (is (= #{"backend" "frontend" "mise"} (:running @world)))))))
 
+(deftest with-adds-to-the-saved-list-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          received   (atom nil)
+          off        #(component world % :configure nil :default? false :restart-on (constantly nil))
+          components [(component world "backend"
+                                 :restart-on (constantly nil)
+                                 :configure  (fn [settings] (reset! received (:with (:options settings))) settings))
+                      (off "mysql") (off "mongo") (off "mise")]
+          saved      #(:with (edn/read-string (slurp (str (fs/path (instance-dir root) "options.edn")))))
+          error!     (fn [& args] (apply error-message! root components args))]
+      (mage! root components "up" "--with" "mysql:oldest")
+      (testing "a later --with adds to the saved values, and leaves the components of the saved ones alone"
+        (clear-events! world)
+        (let [out (mage! root components "up" "--with" "mongo")]
+          (is (= ["mysql:oldest" "mongo"] (saved) @received))
+          (is (= [[:start "mongo"]] (remove (comp #{:configure} first) (events world))))
+          (is (str/includes? out "mysql: unchanged"))
+          (testing "and up names the saved values that still apply"
+            (is (str/includes? out "Options from the last run: --with mysql:oldest\n")))))
+      (testing "a --with for a saved name replaces that value, in its place"
+        (mage! root components "up" "--with" "mysql:8.4")
+        (is (= ["mysql:8.4" "mongo"] (saved) @received)))
+      (testing "--remove takes one name off the saved values and stops its component"
+        (let [out (mage! root components "up" "--remove" "mysql")]
+          (is (= ["mongo"] (saved) @received))
+          (is (= #{"backend" "mongo"} (:running @world)))
+          (is (str/includes? out "mysql: stopped"))
+          (is (str/includes? out "Options from the last run: --with mongo\n")))
+        (testing "and holds on the next run"
+          (mage! root components "up")
+          (is (= ["mongo"] (saved) @received))))
+      (testing "--remove of a name that is not saved is an error that lists the saved names"
+        (is (= "--remove mysql: mysql is not among the saved --with values, which are: mongo."
+               (error! "up" "--remove" "mysql")))
+        (is (str/includes? (error! "up" "--remove" "nope") "Unknown component \"nope\" in --remove")))
+      (testing "one run cannot name a component twice"
+        (is (= "--with names mysql twice: mysql:8.4, mysql:9. Give one value for each component."
+               (error! "up" "--with" "mysql:8.4" "--with" "mysql:9")))
+        (is (= "--with and --remove both name mongo." (error! "up" "--with" "mongo:7" "--remove" "mongo")))
+        (is (= ["mongo"] (saved))))
+      (testing "--with none with another --with clears the saved values and then adds that one"
+        (mage! root components "up" "--with" "mise" "--with" "none")
+        (is (= ["mise"] (saved) @received))
+        (is (= #{"backend" "mise"} (:running @world))))
+      (testing "--with none alone clears the saved values, and up prints no empty list of saved options"
+        (mage! root components "up" "--with" "none")
+        (is (= [] (saved)))
+        (is (nil? @received))
+        (is (= #{"backend"} (:running @world)))
+        (is (not (str/includes? (mage! root components "up") "Options from the last run")))
+        (is (= "--remove mise: mise is not among the saved --with values. There are none."
+               (error! "up" "--remove" "mise"))))
+      (testing "restart uses the saved values"
+        (mage! root components "up" "--with" "mise" "--with" "mongo")
+        (reset! received nil)
+        (mage! root components "restart" "backend")
+        (is (= ["mise" "mongo"] @received))))))
+
 (defn- three-components [world]
   [(component world "app-db" :configure nil)
    (component world "backend" :configure nil :after ["app-db"])
