@@ -53,8 +53,8 @@
     dependencies read the default schema of one of those Databases. A change of that default schema has the dependency
     job compute their dependencies again.
   - `:named-by`, a fn of a vector of rows of the model, created or deleted, returning `{entity-type #{entity-id}}`:
-    the entities that may name one of the rows without a foreign key. The dependency job computes their dependencies
-    again."
+    every entity that names one of the rows without a foreign key, and possibly others. The dependency job computes
+    their dependencies again."
   (:require
    [toucan2.model :as t2.model]))
 

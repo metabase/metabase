@@ -131,9 +131,16 @@
                              (subject-items-fn (dissoc opts :card-types)))]
     (data-testing.db/dependency-saved-test-items model subject-key subject-items)))
 
+(mu/defn test-fixture-items :- [:maybe :map]
+  "The query of every TestFixture for an admin or a data analyst, and nil for any other user."
+  [{:keys [is-superuser? is-data-analyst?]} :- :metabase.dependencies.items/items-opts]
+  (when (or is-superuser? is-data-analyst?)
+    (data-testing.db/dependency-test-fixture-items)))
+
 (mu/defn saved-tests-naming-fixtures :- [:map-of :keyword [:set ms/PositiveInt]]
-  "Returns the saved tests, as `{entity-type #{id}}`, whose inputs may name one of the TestFixtures `fixtures`."
-  [fixtures :- [:sequential [:map [:entity_id :string]]]]
+  "Returns, as `{entity-type #{id}}`, every saved test whose inputs name one of the TestFixtures `fixtures`, and
+  possibly other saved tests."
+  [fixtures :- [:sequential ::data-testing.schema/test-fixture]]
   (let [entity-ids (into [] (comp (map :entity_id) (distinct)) fixtures)]
     (into {}
           (keep (fn [[test-type entity-type]]
@@ -146,9 +153,9 @@
 (mu/defn- saved-tests-on-databases :- [:map-of :keyword [:set ms/PositiveInt]]
   "Returns the saved tests of `model`, as `{entity-type #{id}}`, whose runs send SQL to one of the Databases with
   `database-ids`."
-  [model                                                       :- :keyword
-   {:keys [test-type subject-key subject-ids-of-databases]}   :- :map
-   database-ids                                                :- [:sequential ms/PositiveInt]]
+  [model                                                    :- :keyword
+   {:keys [test-type subject-key subject-ids-of-databases]} :- :map
+   database-ids                                             :- [:sequential ::lib.schema.id/database]]
   (let [subject-ids (vec (distinct (subject-ids-of-databases database-ids)))
         ids         (when (seq subject-ids)
                       (data-testing.db/saved-test-ids-of-subjects model subject-key subject-ids))]

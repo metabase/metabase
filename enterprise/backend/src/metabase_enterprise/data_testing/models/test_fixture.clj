@@ -163,14 +163,7 @@
   ;; No filter clause: every fixture syncs, and a run refuses a test whose fixture the instance lacks.
   {:synced-items data-testing.db/synced-test-fixture-items})
 
-(mu/defn- dependency-items :- [:maybe :map]
-  "The `:items` fn of the fixture spec: the query of every TestFixture for an admin or a data analyst, and nil for any
-  other user."
-  [{:keys [is-superuser? is-data-analyst?]} :- :metabase.dependencies.items/items-opts]
-  (when (or is-superuser? is-data-analyst?)
-    (data-testing.db/dependency-test-fixture-items)))
-
 (defmethod dependencies/spec :model/TestFixture [_model]
   {:type     :test-fixture
-   :items    dependency-items
+   :items    data-testing.dependencies/test-fixture-items
    :named-by data-testing.dependencies/saved-tests-naming-fixtures})
