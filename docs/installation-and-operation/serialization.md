@@ -225,7 +225,7 @@ A high-level workflow for using Entity IDs when embedding Metabase in your app w
 
 By default, Metabase exports some database and data model settings. Exports exclude database connection strings, sync schedules, the database version, and the initial sync status. On import, Metabase marks the initial sync of each imported database as finished. You can also choose to exclude the data model entirely.
 
-If a Metabase person is a table's [owner](../data-modeling/metadata/managing-tables.md#owner), the owner is exported as the owner's email. If no person on the target Metabase has that email, the import creates a deactivated account with that email.
+If an owner](../data-modeling/metadata/managing-tables.md#owner) of a table is a Metabase account, the owner is exported as the owner's email. If no person on the target Metabase has that email, the import creates a deactivated account with that email.
 
 Metabase serializes databases and tables in the `databases` directory. It will include YAML files for every database, table, field, segment, and metric.
 
