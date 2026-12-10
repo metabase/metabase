@@ -74,7 +74,8 @@
 
 (def ^:private retired-settings
   "The settings that existed in previous versions of Metabase and are removed: the name of each, mapped to the version
-  that removed it, `:retired`, and to what to use in its place, `:hint`. Both are optional.
+  that removed it, `:retired`, and to what to use in its place, `:hint`, a [[metabase.util.i18n/deferred-tru]]. Both are
+  optional.
 
   A new setting may not use one of these names, to avoid unintended side-effects if an application database still
   stores a value for it. An input that still holds one of these names gets [[retired-setting-message]] rather than the
@@ -93,13 +94,17 @@
 (defn retired-setting-message
   "What to tell whoever still uses the name of a setting that [[retired-settings]] lists, or nil for any other name."
   [setting-keyword-or-name]
-  (let [setting-name (name setting-keyword-or-name)]
+  ;; `symbol` keeps the namespace of a keyword: `:x/metabot-enabled` is not `metabot-enabled`
+  (let [setting-name (str (symbol setting-keyword-or-name))]
     (when-let [[retired-name {:keys [retired hint]}] (or (find retired-settings setting-name)
+                                                         ;; keeps a leading separator, which the kebab case drops:
+                                                         ;; `_site_url` is `-site-url`, not the active `site-url`
+                                                         (find retired-settings (str/replace setting-name "_" "-"))
                                                          (find retired-settings (u/->kebab-case-en setting-name)))]
       (str/join " " (remove nil? [(if retired
-                                    (format "Setting %s was removed in Metabase %s." retired-name retired)
-                                    (format "Setting %s was removed." retired-name))
-                                  hint])))))
+                                    (tru "Setting {0} was removed in Metabase {1}." retired-name retired)
+                                    (tru "Setting {0} was removed." retired-name))
+                                  (some-> hint str)])))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *allow-retired-setting-names*
@@ -321,15 +326,16 @@
   clojure.lang.Keyword
   (resolve-setting [k]
     (or (@registered-settings k)
+        ;; before the kebab case fallback: the kebab case of `-site-url` is the active `site-url`
+        (when-let [message (retired-setting-message k)]
+          ;; still an unknown setting to [[maybe-resolve-setting]]: a row stored under the name has no setting
+          (throw (ex-info message {::unknown-setting-error true
+                                   :status-code            410})))
         (@registered-settings (u/->kebab-case-en k))
-        (throw (if-let [message (retired-setting-message k)]
-                 ;; still an unknown setting to [[maybe-resolve-setting]]: a row stored under the name has no setting
-                 (ex-info message {::unknown-setting-error true
-                                   :status-code            410})
-                 (ex-info (tru "Unknown setting: {0}" k)
-                          {::unknown-setting-error true
-                           :registered-settings
-                           (sort (keys @registered-settings))}))))))
+        (throw (ex-info (tru "Unknown setting: {0}" k)
+                        {::unknown-setting-error true
+                         :registered-settings
+                         (sort (keys @registered-settings))})))))
 
 (defn registered?
   "Returns true if a setting is registered with the given name."

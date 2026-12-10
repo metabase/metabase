@@ -19,9 +19,17 @@
       (api/check-superuser)
       (throw e))))
 
+(defn- setting-key
+  "The keyword of the setting that `setting-name` names: its kebab case, or the name as given for a retired setting. The
+  kebab case of the retired `-site-url` is the active `site-url`."
+  [setting-name]
+  (keyword (if (setting/retired-setting-message setting-name)
+             setting-name
+             (u/->kebab-case-en setting-name))))
+
 (def ^:private kebab-cased-keyword
   "Keyword that can be transformed from \"a_b\" -> :a-b"
-  [:keyword {:decode/json #(keyword (u/->kebab-case-en %))}])
+  [:keyword {:decode/json setting-key}])
 
 (def ^:private SettingValue
   "What a client may set a Setting to: the JSON encoding of any setting type -- a scalar, a list, or an object."
@@ -63,7 +71,7 @@
    request]
   (api/check-no-dropped-entries (:body request) settings)
   (with-setting-access-control
-    (setting/set-many! (update-keys settings #(keyword (u/->kebab-case-en %)))))
+    (setting/set-many! (update-keys settings setting-key)))
   (add-settings-last-updated-cookie api/generic-204-no-content))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to

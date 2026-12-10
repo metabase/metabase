@@ -1464,7 +1464,8 @@
     (testing "a name that is not retired has no message"
       (are [setting-name] (nil? (setting/retired-setting-message setting-name))
         :site-name
-        "no-such-setting"))))
+        "no-such-setting"
+        :some.ns/retired-plain?))))
 
 (deftest ^:parallel resolve-retired-setting-test
   (testing "a retired setting does not resolve, and the error says that it was removed"
@@ -1473,6 +1474,14 @@
     (is (= 410 (try (setting/resolve-setting "metabot-enabled")
                     (catch clojure.lang.ExceptionInfo e
                       (:status-code (ex-data e)))))))
+  (testing "a retired name whose kebab case is an active setting does not resolve to that setting"
+    (are [setting-name] (thrown-with-msg? clojure.lang.ExceptionInfo #"Setting -site-url was removed\."
+                                          (setting/resolve-setting setting-name))
+      :-site-url
+      :_site_url
+      :-site_url)
+    (testing "the snake case spelling of the active setting still names it"
+      (is (= :site-url (:name (setting/resolve-setting :site_url))))))
   (testing "a row stored under a retired name is the row of no setting, as for any unknown name"
     (is (nil? (#'setting/maybe-resolve-setting :metabot-enabled)))))
 

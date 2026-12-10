@@ -236,7 +236,20 @@
              (mt/user-http-request :rasta :put 403 "setting/metabot-enabled" {:value true}))))
     (testing "PUT /api/setting skips it, as it skips any name that is not a Setting"
       (mt/user-http-request :crowberto :put 204 "setting" {:metabot-enabled true})
-      (is (not (t2/exists? :model/Setting :key "metabot-enabled"))))))
+      (is (not (t2/exists? :model/Setting :key "metabot-enabled")))))
+  (testing "A retired name whose kebab case is an active Setting does not reach that Setting"
+    ;; the site-url setter turns off redirect-all-requests-to-https for a URL that is not HTTPS
+    (mt/discard-setting-changes [site-url redirect-all-requests-to-https]
+      (setting/set! :site-url "https://before.example")
+      (doseq [setting-name ["-site-url" "_site_url" "-site_url"]]
+        (testing setting-name
+          (is (= "Setting -site-url was removed."
+                 (mt/user-http-request :crowberto :get 410 (str "setting/" setting-name))))
+          (is (= "Setting -site-url was removed."
+                 (mt/user-http-request :crowberto :put 410 (str "setting/" setting-name)
+                                       {:value "https://single.example"})))
+          (mt/user-http-request :crowberto :put 204 "setting" {setting-name "https://bulk.example"})
+          (is (= "https://before.example" (setting/get :site-url))))))))
 
 (deftest update-setting-without-premium-feature-test
   (testing "PUT /api/setting/:key for a setting whose premium feature is unavailable returns a 402, not a 500"
