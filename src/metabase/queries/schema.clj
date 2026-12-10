@@ -111,6 +111,7 @@
    :metabot_conversation_id                   :string
    :metabot_chart_id                          :string
    :sandbox_id                                ::lib.schema.id/sandbox
+   :source_question_id                        ::lib.schema.id/card
    :verified-result-metadata?                 :boolean
    :persisted/active                          :boolean
    :persisted/definition                      :string
@@ -180,7 +181,8 @@
                        :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
                        :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
                        :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
-                       :curated_dimensions :metabot_conversation_id :metabot_chart_id :sandbox_id :persisted/active
+                       :curated_dimensions :metabot_conversation_id :metabot_chart_id :sandbox_id :source_question_id
+                       :persisted/active
                        :persisted/definition :persisted/query_hash :persisted/state :persisted/table_name
                        :dashboardcard_id :collection :creator :dashboard :document :last-edit-info :query_description
                        :average_query_time :last_query_start :based_on_upload :param_fields :authority_level
@@ -269,7 +271,7 @@
                        :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
                        :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
                        :legacy_query :embedding_type :public_uuid_prefix :curated_dimensions
-                       :metabot_conversation_id :metabot_chart_id :sandbox_id]
+                       :metabot_conversation_id :metabot_chart_id :sandbox_id :source_question_id]
     :optional-not-nil [:verified-result-metadata?]}))
 
 (mr/def ::card.create
@@ -283,7 +285,7 @@
                        :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
                        :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
                        :legacy_query :embedding_type :public_uuid_prefix :curated_dimensions
-                       :metabot_conversation_id :metabot_chart_id :sandbox_id]
+                       :metabot_conversation_id :metabot_chart_id :sandbox_id :source_question_id]
     :optional-not-nil [:id :verified-result-metadata?]}))
 
 (mr/def ::card.revision
