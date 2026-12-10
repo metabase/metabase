@@ -63,8 +63,7 @@ This file publishes the instance at a public URL, with two components. The first
   (str "https://" (fs/file-name (:root settings)) ".dev.example.com"))
 
 (defn backend-port [settings]
-  (or (:jetty (ports/claimed settings "backend"))
-      (ports/port settings :jetty)))
+  (ports/port settings "backend" :jetty))
 
 (defn route-file [settings]
   (fs/path routes-dir (str (:identity settings) ".route")))
@@ -100,7 +99,7 @@ This file publishes the instance at a public URL, with two components. The first
 With this file listed in `config.edn`, `./bin/mage dev-instance status` shows `proxy-route` beside the built-in components. It doesn't show `proxy-settings`, which only configures the instance:
 
 ```text
-backend       running  ready  log=/home/you/metabase/local/dev-instance/backend.log  port=3042  nrepl-port=50647  url=http://localhost:3042
+backend       running  ready  log=/home/you/metabase/local/dev-instance/backend.log  port=21840  nrepl-port=21841  url=http://localhost:21840
 frontend      running  ready  log=/home/you/metabase/local/dev-instance/frontend.log  mode=disk
 proxy-route   running  ready  url=https://my-worktree.dev.example.com  route=/home/you/.config/metabase-dev/routes/my-worktree-5e0a155f.route
 ```
@@ -117,7 +116,7 @@ To start an instance without one of your components, name the component with `--
 
 ## Keys of a component map
 
-Only `:name` is required.
+Only `:name` is required. A map with any other key than these, or with a value of the wrong type, is an error that names the component and the key.
 
 - `:name`: A string that no other component has. It's the name in `status`, `logs`, `restart`, and `--without`.
 - `:after`: Names of the components this one comes after. Each has to be the name of a component. A name whose component is off for the run is ignored.
@@ -126,6 +125,7 @@ Only `:name` is required.
 - `:on?`: `(fn [options] boolean)`. Decides from the options whether the component is on, in place of `:default?` and `--with`. `--without NAME` still turns the component off.
 - `:off-message`: A string. The error that `restart NAME` gives when `:on?` has turned the component off. Name the option that turns it on.
 - `:options`: [`clojure.tools.cli`](https://github.com/clojure/tools.cli) option specs to add to the command line. The values are in `(:options settings)`, keyed as `tools.cli` keys them: `--route-host` is `:route-host`. `up` saves them. A `:default` in a spec applies when the option is neither given nor saved.
+- `:ports`: `(fn [settings] {"backend" {:jetty 3007}})`. Pins ports: returns a map of component name to a map of label to port, or `nil`. See [Give an instance fixed ports](#give-an-instance-fixed-ports).
 - `:configure`: `(fn [settings] settings)`. Returns the settings with this component's changes.
 - `:start`: `(fn [ctx] state)`. Starts the component and returns without waiting for it. `state` is EDN data or `nil`.
 - `:stop`: `(fn [ctx])`. Stops the component. It has to succeed when the component isn't running.
@@ -154,7 +154,7 @@ A configure step adds keys, or changes the keys below that the built-in componen
 
 ### `:env`
 
-The environment of the instance's processes: a map of variable name to value, both strings. The backend sets `MB_JETTY_PORT` and `NREPL_PORT` itself. It keeps any other value that an earlier configure step has set.
+The environment of the instance's processes: a map of variable name to value, both strings. The backend sets `MB_JETTY_PORT` and `NREPL_PORT` to its own ports, over any value that a configure step has set. To choose those ports, [pin them](#give-an-instance-fixed-ports). The backend keeps any other value that an earlier configure step has set.
 
 ### `:secret-env`
 
@@ -166,7 +166,9 @@ The same, for values that are secrets. `dev-instance` keeps them out of its erro
 
 ### `:ports`
 
-The ports that each component listens on, as a map of component name to a map of label to port. Before `up` stops or starts anything, it checks that the ports of the components it's about to start are free. It doesn't check a port that a running component already holds. Read another component's ports with `(mage.dev-instance.ports/claimed settings "backend")`, which returns a map like `{:jetty 3042, :nrepl 50647}`. A component claims its ports in its configure step, so a component that configures before the backend reads the backend's ports in `:start`, or works out the port with `(mage.dev-instance.ports/port settings :jetty)`.
+The ports that the components of this run asked for, as a map of component name to a map of label to port. `dev-instance` writes this key after the last configure step. Don't change it: [get a port](#get-a-port-for-your-component) with `mage.dev-instance.ports/port` instead.
+
+Before `up` stops or starts anything, it checks that the ports of the components it's about to start are free. It doesn't check a port that a running component already holds.
 
 ### `:containment`
 
@@ -174,7 +176,7 @@ The ports that each component listens on, as a map of component name to a map of
 
 ## Namespaces a component file can require
 
-- `mage.dev-instance.ports`: `port` gives the instance's port of a kind, `claim` records the ports your component listens on so that `up` checks they're free, and `claimed` reads the ports of any component.
+- `mage.dev-instance.ports`: `port` gives the port of a component by its label, `in-use` gives every port that a component asked for in the run, and `unused` says that your component doesn't use one of its ports in this run.
 - `mage.dev-instance.process`: `start!` runs a command as a process of the instance, with the instance's environment and a log file. `stop!` and `members` kill and list a component's processes. `component` builds a whole component from a command.
 - `mage.dev-instance.edition`: `token-kind` says which license token the instance needs, and `supply-token` supplies its secret.
 
@@ -201,7 +203,85 @@ To run an instance behind a reverse proxy, a configure step sets some of these, 
 - `MB_JETTY_HOST` in `:env`: The address the backend listens on. Set it to `0.0.0.0` when the proxy connects from another machine or from a container.
 - `MB_TEST_CUSTOM_DOMAINS` in `:env`: Only if you keep hot-reload mode behind the proxy. It's the public hostname, which the dev server otherwise refuses.
 
-The proxy sends requests to the backend's port, `(:jetty (mage.dev-instance.ports/claimed settings "backend"))`.
+The proxy sends requests to the backend's port, `(mage.dev-instance.ports/port settings "backend" :jetty)`.
+
+## Get a port for your component
+
+A component asks for each port it listens on by a label, in its configure step:
+
+```clojure
+(ports/port settings "proxy-route" :admin)
+```
+
+The first argument after the settings is the component's name, and the label is any keyword you choose. `port` answers with the first of these that exists:
+
+1. The port that a component's `:ports` function pins.
+2. The port that the instance saved in an earlier run. An instance keeps its ports until `down`.
+3. A new port from 10000 to 32767 that no program is listening on, and that the instance hasn't given to anything else.
+
+Before `up` starts your component, it checks that the ports your component asked for are free.
+
+Any component can ask for the port of any other component, in a configure step or in any other function, and it doesn't matter which of the two configures first. The example file reads the backend's port with `(ports/port settings "backend" :jetty)`. Outside a configure step, `port` returns the saved port, or `nil` for an instance that has never run.
+
+`(ports/in-use settings "backend")` returns every port that a component asked for in the run, as a map like `{:jetty 21840, :nrepl 21841}`. It returns `nil` for a component that's off for the run, which is how a component finds out that another component isn't running.
+
+If your component has a port that it doesn't use in every run, call `(ports/unused settings "proxy-route" :admin)` in the configure step of a run that doesn't use it. `up` then doesn't check that port, and a pin of that port isn't an error. The frontend does this with its `:dev-server` port in `disk` mode.
+
+## Give an instance fixed ports
+
+To choose an instance's ports yourself, write a component with a `:ports` function. `up` calls the `:ports` function of every component that's on, before any configure step. The function gets the settings, and returns the ports to pin: a map of component name to a map of label to port. A pinned port wins over the port that the instance saved.
+
+This file gives every instance the ports of a slot, a number from 0 to 99 that it derives from the worktree's path. Each port is a base port plus the slot, so two instances in different slots don't share a port, and in slot 7 the backend is on 3007. Its `--slot` option picks the slot for one instance.
+
+```clojure
+(ns metabase-dev.fixed-ports
+  "Gives an instance the ports of a slot: each port is a base port plus the slot.")
+
+;; The port of each label in slot 0. Any two base ports are at least 100 apart, so that two instances in
+;; different slots never share a port.
+(def base-ports
+  {"backend"    {:jetty 3000 :nrepl 50605}
+   "frontend"   {:dev-server 8080}
+   "app-db"     {:port 15432}
+   "postgres"   {:port 25432}
+   "mysql"      {:port 13306}
+   "mariadb"    {:port 14306}
+   "mongo"      {:port 37017}
+   "clickhouse" {:http-port 18123 :native-port 19000}
+   "ldap"       {:port 11389}
+   "maildev"    {:smtp-port 11025 :ui-port 11180}})
+
+(defn slot [settings]
+  (or (:slot (:options settings))
+      (mod (hash (:identity settings)) 100)))
+
+{:name    "fixed-ports"
+ :options [[nil "--slot N" "up: take the instance's ports from slot N, from 0 to 99. Saved"
+            :parse-fn parse-long
+            :validate [#(and % (<= 0 % 99)) "must be a whole number from 0 to 99"]]]
+ :ports   (fn [settings]
+            (update-vals base-ports
+                         (fn [ports]
+                           (update-vals ports #(+ % (slot settings))))))}
+```
+
+The map above names every port of the built-in components. A pin for a component that's off is ignored. `status` shows each pinned port with the name of the component that pinned it:
+
+```text
+Ports:
+  3007   backend jetty        pinned by fixed-ports
+  50612  backend nrepl        pinned by fixed-ports
+  8087   frontend dev-server  pinned by fixed-ports
+```
+
+`up` fails before it starts anything when:
+
+- A pin names a component that doesn't exist.
+- A pin names a label that its component, which is on, doesn't ask for. The error lists the component's labels.
+- Two pins give one port to two labels.
+- A pinned port is one that the instance already uses for something else.
+
+`up` refuses to move a container that exists to another port. To pin the port of a container that exists, run `down` first, which removes the instance's containers and data.
 
 ## Supply a license token from a secret store
 

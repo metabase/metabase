@@ -35,14 +35,18 @@ To find the instance's address, run `status`.
 ./bin/mage dev-instance status
 ```
 
-`status` lists every component of the instance, whether each one is running and ready, its ports, and the path of its log. An instance is built from components: the backend, the frontend, the application database, and each service you add are all components. Below the components, `status` lists every process that belongs to the instance, which are the processes that `stop` would kill.
+`status` lists every component of the instance, whether each one is running and ready, its ports, and the path of its log. Under `Ports`, it says where each port came from: `assigned` for a port that `up` chose, or `pinned by` and the name of the component that [pinned it](./dev-instance-components.md#give-an-instance-fixed-ports). An instance is built from components: the backend, the frontend, the application database, and each service you add are all components. Below the components, `status` lists every process that belongs to the instance, which are the processes that `stop` would kill.
 
 ```text
 app-db       stopped
-backend      running  ready  log=/path/to/metabase/local/dev-instance/backend.log  port=3000  nrepl-port=50605  url=http://localhost:3000
-frontend     running  ready  log=/path/to/metabase/local/dev-instance/frontend.log  mode=hot  port=8080
+backend      running  ready  log=/path/to/metabase/local/dev-instance/backend.log  port=21840  nrepl-port=21841  url=http://localhost:21840
+frontend     running  ready  log=/path/to/metabase/local/dev-instance/frontend.log  mode=hot  port=21842
 mise         stopped
 ...
+Ports:
+  21840  backend jetty        assigned
+  21841  backend nrepl        assigned
+  21842  frontend dev-server  assigned
 Processes of the instance:
   1468396  /path/to/java -XX:-OmitStackTraceInFastThrow ...
   1469433  rspack-node
@@ -236,33 +240,15 @@ To run only the backend, for example because you run the frontend build yourself
 
 ## Ports
 
-Each instance has a slot, a number from 0 to 99 that `up` derives from the worktree's path. Every port of the instance is a base port plus the slot, so two instances in different slots don't share a port. In slot 7, the backend is on 3007.
+`up` gives the instance a port for everything in it that listens: the backend, the backend's nREPL server, the frontend dev server, and each container. Each port is a number from 10000 to 32767 that no program is listening on. To see the ports, run `status`.
+
+The instance keeps its ports until `down`. `up` saves them in `local/dev-instance/`, so the backend has the same address after a `stop` and an `up`, and a container keeps the port it was created with.
 
 The backend listens on `127.0.0.1` only. A [component](./dev-instance-components.md) can set `MB_JETTY_HOST` to change that.
 
-| Port                             | Base  |
-| -------------------------------- | ----- |
-| Backend                          | 3000  |
-| Backend nREPL                    | 50605 |
-| Frontend dev server (`hot` mode) | 8080  |
-| Application database container   | 15432 |
-| `postgres`                       | 25432 |
-| `mysql`                          | 13306 |
-| `mariadb`                        | 14306 |
-| `mongo`                          | 37017 |
-| `clickhouse` HTTP                | 18123 |
-| `clickhouse` native              | 19000 |
-| `ldap`                           | 11389 |
-| `maildev` SMTP                   | 11025 |
-| `maildev` web UI                 | 11180 |
+Before `up` starts anything, it checks that the ports it needs are free. If another program took one of the instance's ports while the instance was stopped, `up` fails with one message that lists the ports in use. `up` doesn't move the instance to another port. Stop the program that listens there, or run `down`, which removes the instance's containers and data, so that the next `up` chooses new ports.
 
-Before `up` starts anything, it checks that the ports it needs are free. If one is taken, `up` fails with one message that lists the ports in use. To move the instance, or to pin it to ports you know, pick the slot yourself:
-
-```sh
-./bin/mage dev-instance up --slot 7
-```
-
-The slot is saved. `up` refuses to move a container that exists to another port. To move it, run `down` first, which removes the instance's containers and data.
+To give an instance ports that you choose, [pin them with a component](./dev-instance-components.md#give-an-instance-fixed-ports).
 
 ## Where the instance keeps its files
 
