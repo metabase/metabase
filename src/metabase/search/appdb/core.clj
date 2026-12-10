@@ -90,16 +90,16 @@
          (map (partial rehydrate weights (keys scorers))))))
 
 (defn- shared-documents-clause
-  "A WHERE clause over the default worktree's index, read in a remote sync worktree whose index is `worktree-table`: its
-  documents of Databases, and of the Tables `worktree-table` holds no document of itself."
-  [worktree-table]
-  [:or
-   [:= :search_index.model "database"]
-   [:and
-    [:= :search_index.model "table"]
-    [:not-in :search_index.model_id ^:allow-subquery {:select [:model_id]
-                                                      :from   [(keyword (name worktree-table))]
-                                                      :where  [:= :model "table"]}]]])
+  "A WHERE clause over the default worktree's index, read in a remote sync worktree other than the default one: its
+  documents of Databases, and of the Tables that are not the worktree's own, see [[search.db/own-table-ids]]."
+  []
+  ;; By ownership, not by the documents the worktree's index holds: a Table that the worktree's own settings hide has
+  ;; no document there, and must not show the default worktree's.
+  (let [own (search.db/own-table-ids (mdb/worktree-id))]
+    [:or
+     [:= :search_index.model "database"]
+     (cond-> [:and [:= :search_index.model "table"]]
+       (seq own) (conj [:not-in :search_index.model_id (mapv str (sort own))]))]))
 
 (defn- merge-by-score
   "The results of `xs` and `ys`, each best first, merged best first."
@@ -121,7 +121,7 @@
      (let [main-table (mdb/with-default-worktree-scope (search.index/active-table))]
        (merge-by-score (query-index worktree-table search-ctx)
                        (when main-table
-                         (query-index main-table search-ctx (shared-documents-clause worktree-table))))))))
+                         (query-index main-table search-ctx (shared-documents-clause))))))))
 
 (defn- results
   [{:keys [search-string] :as search-ctx}]
@@ -149,7 +149,7 @@
             (concat (search.db/distinct-model-rows index-table search-ctx nil)
                     (when-let [main-table (when (mdb/non-default-worktree?)
                                             (mdb/with-default-worktree-scope (search.index/active-table)))]
-                      (search.db/distinct-model-rows main-table search-ctx (shared-documents-clause index-table)))))
+                      (search.db/distinct-model-rows main-table search-ctx (shared-documents-clause)))))
       #{})))
 
 (defn- row-present?

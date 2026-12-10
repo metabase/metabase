@@ -262,26 +262,33 @@
     (search.tu/with-sync-search-indexing
       (mt/with-temp [:model/Card  {main-card :id}   {:name "Zqwk main card"}
                      :model/Table {plain-table :id} {:db_id (mt/id) :name "zqwk_plain"}
-                     :model/Table {set-table :id}   {:db_id (mt/id) :name "zqwk_set"}]
+                     :model/Table {set-table :id}   {:db_id (mt/id) :name "zqwk_set"}
+                     :model/Table {hidden-table :id} {:db_id (mt/id) :name "zqwk_hidden"}]
         (written! :model/Card main-card)
         (written! :model/Table plain-table)
         (written! :model/Table set-table)
+        (written! :model/Table hidden-table)
         (do-with-worktree-index!
          (fn [_worktree-id]
            (mt/with-temp [:model/TableUserSettings {settings-id :id} {:table_id     set-table
                                                                       :display_name "Zqwk worktree display"}
+                          :model/TableUserSettings {hidden-id :id}   {:table_id hidden-table :data_layer :hidden}
                           :model/Card              {wt-card :id}     {:name "Zqwk worktree card"}]
              (written! :model/TableUserSettings settings-id)
+             (written! :model/TableUserSettings hidden-id)
              (written! :model/Card wt-card)
              (let [results (search.tu/search-results "zqwk" {:search-engine "appdb"})]
                (testing "a worktree with an index is searched through the appdb engine"
                  (is (= :search.engine/appdb (#'search.impl/parse-engine "appdb"))))
-               (testing "a search finds the worktree's content, main's shared tables, and the worktree's own table once"
+               (testing (str "a search finds the worktree's content, main's shared tables, and the worktree's own table "
+                             "once, but not a table the worktree hides")
                  (is (=? {:hits     {["card" wt-card]       1
                                      ["table" plain-table]  1
                                      ["table" set-table]    1}
+                          :hidden?  false
                           :set-name "Zqwk worktree display"}
                          {:hits     (frequencies (map (juxt :model :id) results))
+                          :hidden?  (boolean (some #(= ["table" hidden-table] [(:model %) (:id %)]) results))
                           :set-name (some #(when (= ["table" set-table] [(:model %) (:id %)])
                                              (:display_name %))
                                           results)})))))))))))
