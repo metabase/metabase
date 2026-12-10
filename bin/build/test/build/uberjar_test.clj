@@ -1,7 +1,10 @@
 (ns build.uberjar-test
   (:require
    [build.uberjar :as uberjar]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.java.io :as io]
+   [clojure.test :refer [deftest is testing]]
+   [clojure.tools.namespace.find :as ns.find]
+   [clojure.tools.namespace.parse :as ns.parse]))
 
 (set! *warn-on-reflection* true)
 
@@ -57,3 +60,39 @@
                (pr-str unexpected)
                "\nIf benign, add to known-conflicting-prefixes with a comment. "
                "If dangerous, add a conflict handler in build.uberjar.")))))
+
+(deftest topo-sort-ns-decls-test
+  (testing "dependencies come before dependents, orphans are included, and external deps are ignored"
+    (let [decls  '[(ns app.top (:require [app.mid] [clojure.string]))
+                   (ns app.mid (:require [app.base]))
+                   (ns app.base (:require [some.external.lib]))
+                   (ns app.orphan)]
+          sorted (#'uberjar/topo-sort-ns-decls decls)
+          pos    (zipmap sorted (range))]
+      (is (= #{'app.top 'app.mid 'app.base 'app.orphan} (set sorted)))
+      (is (= 4 (count sorted)))
+      (is (< (pos 'app.base) (pos 'app.mid)))
+      (is (< (pos 'app.mid) (pos 'app.top)))))
+  (testing "circular dependencies throw"
+    (is (thrown-with-msg?
+         clojure.lang.ExceptionInfo
+         #"Circular dependency"
+         (#'uberjar/topo-sort-ns-decls '[(ns app.a (:require [app.b]))
+                                         (ns app.b (:require [app.a]))])))
+    (is (thrown-with-msg?
+         clojure.lang.ExceptionInfo
+         #"Circular dependency"
+         (#'uberjar/topo-sort-ns-decls '[(ns app.self (:require [app.self]))]))))
+  (testing "EE repo namespaces are sorted with every local dependency before its dependent"
+    (let [paths    (#'uberjar/all-paths @basis)
+          ns-decls (into [] (comp (map io/file) (mapcat ns.find/find-ns-decls-in-dir)) paths)
+          sorted   (#'uberjar/metabase-namespaces-in-topo-order @basis)
+          pos      (zipmap sorted (range))
+          ns-set   (set (map ns.parse/name-from-ns-decl ns-decls))]
+      (is (every? #(contains? pos %) ns-set))
+      (is (empty? (for [decl ns-decls
+                        :let [ns-sym (ns.parse/name-from-ns-decl decl)]
+                        dep  (ns.parse/deps-from-ns-decl decl)
+                        :when (and (contains? ns-set dep)
+                                   (>= (pos dep) (pos ns-sym)))]
+                    [ns-sym dep]))))))

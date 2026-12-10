@@ -31,6 +31,34 @@ const RECIPE = crypto
   .update(fs.readFileSync(require.resolve("subset-font")))
   .digest("hex");
 
+// Deduplicate concurrent chunk writes across multi-compiler builds (main + embedding-sdk).
+const inFlight = new Map();
+
+function ensureChunk(chunkPath, dir, buf, characters) {
+  if (fs.existsSync(chunkPath)) {
+    return Promise.resolve();
+  }
+  let pending = inFlight.get(chunkPath);
+  if (!pending) {
+    pending = (async () => {
+      const subset = await subsetFace(buf, characters);
+      // The woff2 goes last: it is the one whose presence marks the chunk as
+      // made, so the formats derived from it have to exist before it does.
+      for (const extension of fallbackFormatsFor(dir)) {
+        writeAtomic(
+          chunkPath.replace(/woff2$/, extension),
+          await convertFace(subset, extension),
+        );
+      }
+      writeAtomic(chunkPath, subset);
+    })().finally(() => {
+      inFlight.delete(chunkPath);
+    });
+    inFlight.set(chunkPath, pending);
+  }
+  return pending;
+}
+
 /**
  * Builds the bundled `@font-face` rules, then splits each face into a latin
  * chunk and a chunk holding everything else, declared with a `unicode-range`.
@@ -89,18 +117,7 @@ async function rewrite(loader) {
     ]) {
       const chunkRel = path.join(dir, `${base}.${key}.${name}.woff2`);
       const chunkPath = path.join(outputDir, chunkRel);
-      if (!fs.existsSync(chunkPath)) {
-        const subset = await subsetFace(buf, characters);
-        // The woff2 goes last: it is the one whose presence marks the chunk as
-        // made, so the formats derived from it have to exist before it does.
-        for (const extension of fallbackFormatsFor(dir)) {
-          writeAtomic(
-            chunkPath.replace(/woff2$/, extension),
-            await convertFace(subset, extension),
-          );
-        }
-        writeAtomic(chunkPath, subset);
-      }
+      await ensureChunk(chunkPath, dir, buf, characters);
       made[name] = chunkRel;
     }
     return made;

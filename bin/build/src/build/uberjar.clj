@@ -5,12 +5,12 @@
    [clojure.string :as str]
    [clojure.tools.build.api :as b]
    [clojure.tools.build.util.zip :as build.zip]
-   [clojure.tools.namespace.dependency :as ns.deps]
    [clojure.tools.namespace.find :as ns.find]
    [clojure.tools.namespace.parse :as ns.parse]
    [metabuild-common.core :as u]
    [org.corfield.log4j2-conflict-handler :refer [log4j2-conflict-handler]])
   (:import
+   (clojure.lang PersistentQueue)
    (java.io File)
    (java.util.jar Manifest)))
 
@@ -64,21 +64,52 @@
     (delete! class-dir)
     (delete! uberjar-filename)))
 
-;; this topo sort order stuff is required for stuff to work correctly... I copied it from my Cloverage PR
-;; https://github.com/cloverage/cloverage/pull/303
-(defn- dependencies-graph
-  "Return a `clojure.tools.namespace` dependency graph of namespaces named by `ns-symbol`."
+;; O(V + E) Kahn's topological sort. `clojure.tools.namespace.dependency/depend` recomputes transitive closure on every
+;; edge and takes ~90-115s in CI for EE's ~2,500 namespaces.
+(defn- topo-sort-ns-decls
+  "Return the namespace symbols in `ns-decls` in topological order so every dependency precedes its dependents."
   [ns-decls]
-  (reduce
-   (fn [graph ns-decl]
-     (let [ns-symbol (ns.parse/name-from-ns-decl ns-decl)]
-       (reduce
-        (fn [graph dep]
-          (ns.deps/depend graph ns-symbol dep))
-        graph
-        (ns.parse/deps-from-ns-decl ns-decl))))
-   (ns.deps/graph)
-   ns-decls))
+  (let [deps-by-ns (reduce (fn [acc ns-decl]
+                             (let [ns-sym (ns.parse/name-from-ns-decl ns-decl)]
+                               (update acc ns-sym (fnil into #{}) (ns.parse/deps-from-ns-decl ns-decl))))
+                           {}
+                           ns-decls)
+        ns-symbols (set (keys deps-by-ns))
+        {:keys [in-degree dependents]}
+        (reduce-kv (fn [acc ns-sym deps]
+                     (let [local-deps (into [] (filter ns-symbols) deps)]
+                       (when (some #{ns-sym} local-deps)
+                         (throw (ex-info (format "Circular dependency involving %s" ns-sym)
+                                         {:namespace ns-sym})))
+                       (-> acc
+                           (assoc-in [:in-degree ns-sym] (count local-deps))
+                           (update :dependents
+                                   (fn [rev]
+                                     (reduce (fn [r dep]
+                                               (update r dep (fnil conj []) ns-sym))
+                                             rev
+                                             local-deps))))))
+                   {:in-degree {}, :dependents {}}
+                   deps-by-ns)]
+    (loop [ready     (into PersistentQueue/EMPTY
+                           (sort (keep (fn [[ns-sym deg]] (when (zero? deg) ns-sym)) in-degree)))
+           in-degree in-degree
+           sorted    (transient [])]
+      (if-let [ns-sym (peek ready)]
+        (let [[ready' in-degree']
+              (reduce (fn [[q degs] dependent]
+                        (let [d (dec (long (get degs dependent)))]
+                          [(if (zero? d) (conj q dependent) q)
+                           (assoc degs dependent d)]))
+                      [(pop ready) in-degree]
+                      (sort (get dependents ns-sym)))]
+          (recur ready' in-degree' (conj! sorted ns-sym)))
+        (let [result (persistent! sorted)]
+          (when (< (count result) (count ns-symbols))
+            (let [cycle-nses (sort (remove (set result) ns-symbols))]
+              (throw (ex-info (format "Circular dependency among namespaces: %s" (pr-str cycle-nses))
+                              {:namespaces cycle-nses}))))
+          result)))))
 
 (def ^:private drivers-excluded-from-aot
   "Drivers whose JDBC dependencies are not bundled due to licensing restrictions (users must supply the JDBC driver JAR
@@ -101,12 +132,9 @@
                          (comp (map io/file)
                                (mapcat ns.find/find-ns-decls-in-dir))
                          (all-paths basis))
-        ns-symbols (into #{} (map ns.parse/name-from-ns-decl) ns-decls)
-        sorted     (->> (dependencies-graph ns-decls)
-                        ns.deps/topo-sort
-                        (filter ns-symbols))
-        orphans    (remove (set sorted) ns-symbols)
-        all        (concat orphans sorted (all-drivers))]
+        sorted     (topo-sort-ns-decls ns-decls)
+        ns-symbols (set sorted)
+        all        (concat sorted (all-drivers))]
     (assert (contains? (set all) 'metabase.core.bootstrap))
     (when (contains? ns-symbols 'metabase-enterprise.core.dummy-namespace)
       (assert (contains? (set all) 'metabase-enterprise.core.dummy-namespace)))

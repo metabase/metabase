@@ -125,6 +125,15 @@ jobs:
         uses: ./.github/actions/prepare-frontend
         with:
           node-version: "${{ needs.setup.outputs.node_version || '22' }}"
+      - name: Cache spec
+        id: cache-spec
+        run: .github/scripts/cache-keys.sh | tee -a "$GITHUB_OUTPUT"
+      - name: Restore font subsets cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cache-spec.outputs.font-subsets-path }}
+          key: ${{ steps.cache-spec.outputs.font-subsets-key }}
+          restore-keys: ${{ steps.cache-spec.outputs.font-subsets-restore-key }}
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
         with:
@@ -148,9 +157,12 @@ jobs:
           echo "Both license files found in uberjar"
       # Metabase starts in the background while the JAR uploads, and only then is it checked. An uploaded JAR that
       # turns out not to start is deleted at the end, so `setup` never finds it and skips a rebuild.
+      # Redirect stdio so the runner does not wait 5s for open pipes to drain before moving on.
       - name: Launch uberjar
-        run: >-
-          java --add-opens java.base/java.nio=ALL-UNNAMED -jar ./target/uberjar/metabase.jar &
+        run: |
+          java --add-opens java.base/java.nio=ALL-UNNAMED -jar ./target/uberjar/metabase.jar \
+            > "$RUNNER_TEMP/metabase.log" 2>&1 </dev/null &
+          echo $! > "$RUNNER_TEMP/metabase.pid"
       - name: Mark with the commit hash
         run: git rev-parse --short HEAD > COMMIT-ID
         shell: bash
@@ -172,7 +184,16 @@ jobs:
           compression-level: 0
       - name: Wait for Metabase to start
         timeout-minutes: 5
-        run: while ! curl -s 'http://localhost:3000/api/health' | grep '{"status":"ok"}'; do sleep 1; done
+        run: |
+          pid=$(cat "$RUNNER_TEMP/metabase.pid")
+          trap 'status=$?; if [ "$status" -ne 0 ] && [ -f "$RUNNER_TEMP/metabase.log" ]; then tail -n 200 "$RUNNER_TEMP/metabase.log"; fi' EXIT
+          while ! curl -s 'http://localhost:3000/api/health' | grep '{"status":"ok"}'; do
+            if ! kill -0 "$pid" 2>/dev/null; then
+              echo "::error::Metabase process exited before becoming healthy"
+              exit 1
+            fi
+            sleep 1
+          done
       - name: Delete the JAR artifact if Metabase did not start
         if: ${{ (failure() || cancelled()) && steps.upload-jar.outputs.artifact-id != '' }}
         env:

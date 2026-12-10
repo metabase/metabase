@@ -29,9 +29,9 @@ OS="${RUNNER_OS:-$(uname -s)}"
 
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum | cut -d' ' -f1
+    sha256sum "$@" | cut -d' ' -f1
   else
-    shasum -a 256 | cut -d' ' -f1
+    shasum -a 256 "$@" | cut -d' ' -f1
   fi
 }
 
@@ -45,8 +45,20 @@ digest() {
   fi
   for f in "$@"; do
     [ -f "$f" ] || { echo "::error::cache-keys.sh: $f does not exist" >&2; exit 1; }
-    sha256 < "$f"
-  done | sha256
+  done
+  sha256 -- "$@" | sha256
+}
+
+# Read a single resolved package entry from bun.lock. Fail loudly unless exactly one line matches.
+lockfile_entry() {
+  local pkg="$1" lines matches
+  lines="$(sed -n "/^ *\"$pkg\": \\[\"$pkg@/p" bun.lock)"
+  matches="$(printf '%s\n' "$lines" | grep -c . || true)"
+  if [ "$matches" != "1" ]; then
+    echo "::error::cache-keys.sh: expected exactly one resolved $pkg entry in bun.lock, found $matches" >&2
+    exit 1
+  fi
+  printf '%s\n' "$lines"
 }
 
 shopt -s nullglob
@@ -78,6 +90,30 @@ CYPRESS_VERSION="$CYPRESS_VERSIONS"
 # The Clojure CLI version CI installs. It lives here rather than in prepare-backend so that the version
 # and the key that identifies its cache entry cannot drift apart.
 CLOJURE_VERSION="1.12.0.1488"
+
+# Use C collation so mixed-case font directories (e.g. PT_Sans vs Playfair_Display) sort identically across OSes.
+old_lc_all="${LC_ALL-}"
+LC_ALL=C
+shopt -s nullglob
+FONT_SUBSET_FILES=(frontend/fonts/*/*.woff2
+                   frontend/build/shared/rspack/fonts.js
+                   frontend/build/shared/rspack/loaders/font-subset-loader.js
+                   patches/subset-font*.patch
+                   patches/fontverter*.patch)
+shopt -u nullglob
+if [ -n "$old_lc_all" ]; then
+  LC_ALL="$old_lc_all"
+else
+  unset LC_ALL
+fi
+
+# Keyed on the font faces, subsetting code, and resolved subsetter packages rather than all of bun.lock.
+SUBSET_FONT_ENTRY="$(lockfile_entry subset-font)"
+FONTVERTER_ENTRY="$(lockfile_entry fontverter)"
+FONT_SUBSETS_HASH="$({
+  digest "${FONT_SUBSET_FILES[@]}"
+  printf '%s\n%s\n' "$SUBSET_FONT_ENTRY" "$FONTVERTER_ENTRY"
+} | sha256)"
 
 emit_multiline() {
   local name="$1"; shift
@@ -113,6 +149,10 @@ spec() {
   echo "cypress-path=$HOME/.cache/Cypress"
   echo "cypress-key=cypress-$OS-$CYPRESS_VERSION"
   echo "cypress-restore-key=cypress-$OS-"
+
+  echo "font-subsets-path=node_modules/.cache/font-subsets"
+  echo "font-subsets-key=font-subsets-$OS-$FONT_SUBSETS_HASH"
+  echo "font-subsets-restore-key=font-subsets-$OS-"
 }
 
 # Print one output's value, including the multiline form, and fail on a name that does not exist. A
