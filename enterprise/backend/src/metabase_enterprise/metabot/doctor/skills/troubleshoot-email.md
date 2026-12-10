@@ -8,7 +8,7 @@ priority: 50
 Ask one question at a time, and skip any the admin has already answered.
 
 Check first:
-- Call `notification_channels`. If it says that no SMTP host is set, that is the cause: Metabase sends no email, and writes no task history row for it. Tell the admin, and stop looking for other causes.
+- Call `notification_channels`. If it says that no SMTP host is set, that is the cause: Metabase sends no email, but its task history still shows each email send as a success. Tell the admin, and stop looking for other causes.
 - Call `read_logs` with the namespace `metabase.channel.email` and level `warn`. When the SMTP settings were saved and the connection failed, it has "Problem connecting to mail server" with the reason.
 - Call `notification_task_history` with status `failed` for the last days, and with the `notification_id` of the alert or subscription that the admin means and `run_type` `alert` or `subscription`. Look at the rows with channel type `channel/email`. If you cannot tell which one they mean, list the alerts and subscriptions of the failed email rows, and ask.
 - A successful email send only means that the SMTP server accepted the email. It does not show that it reached the inbox.

@@ -8,7 +8,7 @@ priority: 50
 Ask one question at a time, and skip any the admin has already answered.
 
 Check first:
-- Call `notification_channels`. If it says that no Slack app token is set, that is the cause: Metabase sends no Slack message, and writes no task history row for it.
+- Call `notification_channels`. If it says that no Slack app token is set, that is the cause: Metabase sends no Slack message, and each send with a Slack channel fails with the error `Assert failed: (channel.settings/slack-configured?)`.
 - If it says that Slack refused the token, that is the most likely cause. A failed Slack send with the error type `slack/invalid-token` confirms it.
 - Call `notification_task_history` with status `failed` for the last days, and with the `notification_id` of the alert or subscription that the admin means and `run_type` `alert` or `subscription`. Look at the rows with channel type `channel/slack`. If you cannot tell which one they mean, list the alerts and subscriptions of the failed Slack rows, and ask.
 - If the alert or subscription has no rows, or when you need its Slack channel, call `alerts_and_subscriptions` with its name.
