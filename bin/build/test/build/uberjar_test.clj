@@ -3,6 +3,7 @@
    [build.uberjar :as uberjar]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
+   [clojure.tools.namespace.dependency :as ns.deps]
    [clojure.tools.namespace.find :as ns.find]
    [clojure.tools.namespace.parse :as ns.parse]))
 
@@ -62,17 +63,19 @@
                "If dangerous, add a conflict handler in build.uberjar.")))))
 
 (deftest topo-sort-ns-decls-test
-  (testing "dependencies come before dependents, orphans are included, and external deps are ignored"
-    (let [decls  '[(ns app.top (:require [app.mid] [clojure.string]))
-                   (ns app.mid (:require [app.base]))
-                   (ns app.base (:require [some.external.lib]))
-                   (ns app.orphan)]
-          sorted (#'uberjar/topo-sort-ns-decls decls)
-          pos    (zipmap sorted (range))]
-      (is (= #{'app.top 'app.mid 'app.base 'app.orphan} (set sorted)))
-      (is (= 4 (count sorted)))
-      (is (< (pos 'app.base) (pos 'app.mid)))
-      (is (< (pos 'app.mid) (pos 'app.top)))))
+  (testing "matches `ns.deps/depend` + `ns.deps/topo-sort` order exactly"
+    (let [decls      '[(ns app.top (:require [app.mid] [clojure.string]))
+                       (ns app.mid (:require [app.base]))
+                       (ns app.base (:require [some.external.lib]))
+                       (ns app.orphan)]
+          slow-graph (reduce (fn [g decl]
+                               (let [n (ns.parse/name-from-ns-decl decl)]
+                                 (reduce #(ns.deps/depend %1 n %2) g (ns.parse/deps-from-ns-decl decl))))
+                             (ns.deps/graph)
+                             decls)
+          expected   (ns.deps/topo-sort slow-graph)
+          actual     (#'uberjar/topo-sort-ns-decls decls)]
+      (is (= expected actual))))
   (testing "circular dependencies throw"
     (is (thrown-with-msg?
          clojure.lang.ExceptionInfo
