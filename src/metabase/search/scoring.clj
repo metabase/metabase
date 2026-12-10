@@ -281,6 +281,13 @@
   [search-ctx scorers qry]
   (apply sql.helpers/select qry (select-items search-ctx scorers)))
 
+(defn order-by-score
+  "Order `qry` by descending `:total_score`, then ascending model and model ID. `(model, model_id)` is unique in the
+  index, so a limit cuts a tie the same way every time. The columns are qualified with `search_index` because the
+  `:model` scorer is also an output column named `model`."
+  [qry]
+  (sql.helpers/order-by qry [:total_score :desc] [:search_index.model :asc] [:search_index.model_id :asc]))
+
 (defn all-scores
   "Scoring stats for each `index-row`."
   [weights scorers index-row]

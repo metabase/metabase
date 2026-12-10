@@ -1,6 +1,5 @@
 (ns metabase.search.appdb.scoring
   (:require
-   [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.search.appdb.specialization.api :as specialization]
@@ -69,8 +68,8 @@
   (base-scorers search-ctx view-count-percentiles))
 
 (defn with-scores
-  "Add a bunch of SELECT columns for the individual and total scores, and a corresponding ORDER BY."
+  "Add score columns and order by descending total score, then ascending model and textual model ID."
   [{:keys [current-user-id] :as search-ctx} scorers qry]
   (-> (search.scoring/with-scores search-ctx scorers qry)
       (cond-> (:user-recency scorers) (search.scoring/join-user-recency current-user-id))
-      (sql.helpers/order-by [:total_score :desc])))
+      search.scoring/order-by-score))
