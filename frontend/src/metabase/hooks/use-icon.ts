@@ -5,10 +5,12 @@ import {
   getCollectionIcon,
   isInstanceAnalyticsCollection,
 } from "metabase/common/collections/utils";
-import { isContentVerificationEnabled } from "metabase/common/moderation/utils";
 import type { IconData, ObjectWithModel } from "metabase/common/utils/icon";
 import { modelIconMap } from "metabase/common/utils/icon";
-import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
+import {
+  PLUGIN_CONTENT_VERIFICATION,
+  PLUGIN_CUSTOM_VIZ,
+} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { getIconForVisualizationType } from "metabase/viz-core";
@@ -70,7 +72,7 @@ export const useGetIcon = () => {
       }
 
       if (
-        isContentVerificationEnabled({ isRemoteSyncEnabled }) &&
+        PLUGIN_CONTENT_VERIFICATION.isEnabled &&
         item.model === "dataset" &&
         item.moderated_status === "verified"
       ) {

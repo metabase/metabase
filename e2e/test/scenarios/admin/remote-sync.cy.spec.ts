@@ -166,7 +166,7 @@ describe("Remote Sync", () => {
     });
 
     it("sets up git sync from scratch, creating Library and syncing it with transforms", () => {
-      cy.visit("/admin/settings/remote-sync");
+      cy.visit("/admin/settings/git-sync");
       cy.findByLabelText(/repository url/i)
         .should("be.visible")
         .clear()

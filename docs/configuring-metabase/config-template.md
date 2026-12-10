@@ -284,8 +284,6 @@ config:
     metabot-query-execution-enabled?: true
     metabot-quota-reached-message: You have reached your AI usage limit for the current period. Please contact your administrator.
     metabot-recent-views-enabled?: true
-    metabot-search-vector-k: 10
-    metabot-search-vector-selection: floor
     metabot-show-illustrations: true
     metabot-slack-signing-secret: null
     metabot-sql-execution-enabled?: true

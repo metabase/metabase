@@ -104,11 +104,11 @@ To use the result of another query as the goal value for the progress bar, you'l
 
 To open the chart options, click on the gear icon at the bottom left of the screen.
 
-Format options will apply to both the result of the query and the goal value:
+[Format options](./visualization-settings/formatting.md) will apply to both the result of the query and the goal value:
 
 ![Progress bar with format applied](https://cdn.metabase.com/docs/3751ee98a79532d9577292f108d40d8014ef3cb9701523c0c15b5248d13ccdc5/progress-with-format.png)
 
-Setting **Format** to percent (`123%`) in format options will only change how the result of the query is formatted: for example, `17` will be formatted as `1700%`. If you instead want to display the query result as a percentage of the goal, you'll need to calculate that percentage in your query. For example, to display the count of orders as a percentage of the goal of `20`, use [custom expressions](../query-builder/expressions.md) to return "Count of orders divided by 20", and format the result as a percentage.
+Formatting the result as a percentage doesn't show it as a percentage of the goal. To do that, calculate the percentage in your query first. See [percentage formatting](./visualization-settings/formatting.md#format).
 
 ## Progress bar alerts
 
@@ -118,10 +118,10 @@ You can tell Metabase to send alerts when the progress bar goes above or below t
 
 - Progress bars assume that your objective is to _increase_ a metric. If the objective is to decrease or reduce a metric, consider using the [gauge chart](gauge.md).
 
-- Progress bars don't support breakouts. If you'd like to display progress of a metric towards a goal across a breakout, consider using a [bar or line chart with a goal line](line-bar-and-area-charts.md#goal-lines).
+- Progress bars don't support breakouts. If you'd like to display progress of a metric towards a goal across a breakout, consider using a [bar or line chart with a goal line](./visualization-settings/goal-lines.md).
 
 ## Further reading
 
 - [Gauge charts](./gauge.md)
-- [Goal lines on bar and line charts](./line-bar-and-area-charts.md#goal-lines)
+- [Goal lines](./visualization-settings/goal-lines.md)
 - Tutorial: [Which chart should I use?](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/visualization/chart-guide)

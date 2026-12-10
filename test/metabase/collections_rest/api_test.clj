@@ -20,7 +20,7 @@
    [metabase.permissions.models.collection.graph :as graph]
    [metabase.permissions.models.collection.graph-test :as graph.test]
    [metabase.permissions.models.permissions-group :as perms-group]
-   [metabase.queries-rest.api.card-drivers-test :as api.card-drivers-test]
+   [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.request.core :as request]
@@ -96,31 +96,6 @@
                        :parent_id nil)]
                (filter #(#{(:id collection) "root"} (:id %))
                        (mt/user-http-request :crowberto :get 200 "collection"))))))))
-
-(deftest list-collections-authority-level-test
-  (testing "GET /api/collection?authority-level=official"
-    (mt/with-temp [:model/Collection {official-id :id} {:authority_level "official"}
-                   :model/Collection {regular-id :id}  {}]
-      (let [collections (mt/user-http-request :crowberto :get 200 "collection" :authority-level "official")
-            ids         (set (map :id collections))]
-        (testing "returns the official collections"
-          (is (contains? ids official-id))
-          (is (every? #(= "official" (:authority_level %)) collections)))
-        (testing "leaves out the other collections and the root collection"
-          (is (not (contains? ids regular-id)))
-          (is (not (contains? ids "root"))))))))
-
-(deftest list-collections-authority-level-ancestors-test
-  (testing "GET /api/collection?authority-level=official returns the ancestors of each collection"
-    (mt/with-temp [:model/Collection parent {:name "Regular parent"}
-                   :model/Collection child  {:name            "Official child"
-                                             :authority_level "official"
-                                             :location        (collection/children-location parent)}]
-      (is (=? [{:id                  (:id child)
-                :effective_ancestors [{:id "root"}
-                                      {:id (:id parent) :name "Regular parent"}]}]
-              (filter #(= (:id child) (:id %))
-                      (mt/user-http-request :crowberto :get 200 "collection" :authority-level "official")))))))
 
 (deftest list-collections-only-personal-collections-should-be-visible-test
   (testing "GET /api/collection"
@@ -915,16 +890,17 @@
              (testing list-name
                (is (= (get small list-name) (get large list-name)))))))))))
 
-(deftest collection-items-based-on-upload-test
+(deftest ^:mb/driver-tests collection-items-based-on-upload-test
   (testing "GET /api/collection/:id/items"
     (testing "check that based_on_upload is returned for cards correctly"
-      (api.card-drivers-test/run-based-on-upload-test!
-       (fn [card]
-         (->> (mt/user-http-request :crowberto :get 200 (str "collection/" (:collection_id card) "/items?models=card&models=dataset"))
-              :data
-              (filter (fn [item]
-                        (= (:id item) (:id card))))
-              first))))))
+      (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+        (api.card-test/run-based-on-upload-test!
+         (fn [card]
+           (->> (mt/user-http-request :crowberto :get 200 (str "collection/" (:collection_id card) "/items?models=card&models=dataset"))
+                :data
+                (filter (fn [item]
+                          (= (:id item) (:id card))))
+                first)))))))
 
 (deftest collection-items-returns-collections-with-correct-collection-id-test
   (testing "GET /api/collection/:id/items?model=collection"

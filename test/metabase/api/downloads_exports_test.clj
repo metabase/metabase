@@ -1369,7 +1369,7 @@
                   ["Gadget" "679.83" "1059.11" "844.51" "435.75" "3019.2"]]
                  (take 3 (normalize-nums (card-download card {:export-format :xlsx :format-rows false :pivot true}))))))))))
 
-(deftest ^:parallel unformatted-downloads-and-exports-keep-numbers-as-numbers
+(deftest unformatted-downloads-and-exports-keep-numbers-as-numbers
   (testing "Unformatted numbers in downloads remain numbers."
     (mt/dataset test-data
       (mt/with-temp [:model/Card card {:display       :table
@@ -1407,7 +1407,7 @@
                     :public-dashcard-download [["A"] [1234.567]]}
                    unformatted-results))))))))
 
-(deftest ^:parallel ^:mb/driver-tests pivot-measures-order-test
+(deftest ^:mb/driver-tests pivot-measures-order-test
   (testing "A pivot download will use the user-configured measures order (#48442)."
     (mt/test-drivers #{:h2 :postgres}
       (mt/dataset test-data
@@ -1476,7 +1476,7 @@
                       :public-dashcard-download expected-header}
                      (update-vals formatted-results first))))))))))
 
-(deftest ^:parallel ^:mb/driver-tests pivot-non-numeric-values-in-aggregations
+(deftest ^:mb/driver-tests pivot-non-numeric-values-in-aggregations
   (testing "A pivot table with an aggegation that results in non-numeric values (eg. Dates) will still work (#49353)."
     (mt/test-drivers #{:h2 :postgres}
       (mt/dataset test-data

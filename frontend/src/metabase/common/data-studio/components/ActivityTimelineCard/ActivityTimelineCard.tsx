@@ -7,7 +7,6 @@ import { RevisionHistoryTimeline } from "metabase/common/components/RevisionHist
 import { getActivityTimelineEvents } from "metabase/common/components/RevisionHistoryTimeline/utils";
 import { getUser } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Box, Card, Text } from "metabase/ui";
 import type { CardId, ModerationReview } from "metabase-types/api";
 
@@ -46,16 +45,14 @@ function ActivityTimeline({
   } = useListRevisionsQuery({ entity, id });
   const [revertRevision] = useRevertRevisionMutation();
 
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
   const events = useMemo(
     () =>
       getActivityTimelineEvents({
         revisions,
         moderationReviews,
         currentUser,
-        isRemoteSyncEnabled,
       }),
-    [moderationReviews, revisions, currentUser, isRemoteSyncEnabled],
+    [moderationReviews, revisions, currentUser],
   );
 
   if (isLoading || error != null) {

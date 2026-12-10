@@ -97,6 +97,7 @@
    :collection_type     :text
    :collection_location :text
    :collection_authority_level :text
+   :collection_is_remote_synced :boolean
    :archived_directly   :boolean
    ;; returned for Card and Dashboard
    :collection_position :integer
@@ -360,6 +361,7 @@
         [:collection.type :collection_type]
         [:collection.location :collection_location]
         [:collection.authority_level :collection_authority_level]
+        [:collection.is_remote_synced :collection_is_remote_synced]
         [:card.database_id :database_id]
         :dashboard_id
         bookmark-col (dashboardcard-count-col)
@@ -394,7 +396,8 @@
   (conj default-columns :archived_directly :collection_id :collection_position :creator_id bookmark-col
         [:collection.name :collection_name]
         [:collection.type :collection_type]
-        [:collection.authority_level :collection_authority_level]))
+        [:collection.authority_level :collection_authority_level]
+        [:collection.is_remote_synced :collection_is_remote_synced]))
 
 (defmethod columns-for-model "database"
   [_]
@@ -407,6 +410,7 @@
         [:name :collection_name]
         [:type :collection_type]
         [:authority_level :collection_authority_level]
+        [:is_remote_synced :collection_is_remote_synced]
         :archived_directly
         :location
         bookmark-col))
@@ -450,6 +454,7 @@
      :else
      :collection.name] :collection_name]
    [:collection.authority_level :collection_authority_level]
+   [:collection.is_remote_synced :collection_is_remote_synced]
    [:collection.type :collection_type]
    [:table.data_layer :data_layer]
    [:db.name :database_name]])

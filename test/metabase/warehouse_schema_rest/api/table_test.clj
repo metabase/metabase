@@ -9,6 +9,7 @@
    [metabase.api.response :as api.response]
    [metabase.audit-app.core :as audit]
    [metabase.collections.core :as collections]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
@@ -19,6 +20,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
@@ -40,7 +42,7 @@
 ;; We assume that all endpoints for a given context are enforced by the same middleware, so we don't run the same
 ;; authentication test on every single individual endpoint
 
-(defn user-table-fn
+(defn- user-table-fn
   "The value of `column` on the Table with `table-id`."
   [column table-id]
   (t2/select-one-fn column :model/Table :id table-id))
@@ -956,6 +958,77 @@
   (mt/with-current-user (mt/user->id :rasta)
     (upload-test/create-upload-table!)))
 
+(defn- update-csv! [options]
+  (@#'api.table/update-csv! (merge {:filename "test.csv"} options)))
+
+(defn- update-csv-via-api!
+  "Upload a small CSV file to the given collection ID. Default args can be overridden"
+  [action]
+  (let [table (create-csv!)
+        file  (upload-test/csv-file-with ["name" "Luke Skywalker" "Darth Vader"] (mt/random-name))]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (update-csv! {:action   action
+                    :table-id (:id table)
+                    :file     file}))))
+
+(deftest ^:mb/driver-tests append-csv-test
+  (mt/test-driver :h2
+    (mt/with-empty-db
+      (testing "Happy path"
+        (upload-test/with-uploads-enabled!
+          (is (= {:status 204, :body nil}
+                 (update-csv-via-api! :metabase.upload/append)))))
+      (testing "Failure paths return an appropriate status code and a message in the body"
+        (upload-test/with-uploads-disabled!
+          (is (= {:status 422, :body {:message "Uploads are not enabled."}}
+                 (update-csv-via-api! :metabase.upload/append))))))))
+
+(deftest ^:mb/driver-tests append-csv-deletes-file-test
+  (testing "File gets deleted after appending"
+    (mt/test-driver :h2
+      (mt/with-current-user (mt/user->id :rasta)
+        (mt/with-empty-db
+          (let [filename (mt/random-name)
+                file (upload-test/csv-file-with ["name" "Luke Skywalker" "Darth Vader"] filename)
+                table (upload-test/create-upload-table!)]
+            (is (.exists file) "File should exist before append-csv!")
+            (mt/with-current-user (mt/user->id :crowberto)
+              (update-csv! {:action :metabase.upload/append
+                            :table-id (:id table)
+                            :file     file}))
+            (is (not (.exists file)) "File should be deleted after append-csv!")))))))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                          POST /api/table/:id/replace-csv                                        |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(deftest ^:mb/driver-tests replace-csv-test
+  (mt/test-driver :h2
+    (mt/with-empty-db
+      (testing "Happy path"
+        (upload-test/with-uploads-enabled!
+          (is (= {:status 204, :body nil}
+                 (update-csv-via-api! :metabase.upload/replace)))))
+      (testing "Failure paths return an appropriate status code and a message in the body"
+        (upload-test/with-uploads-disabled!
+          (is (= {:status 422, :body {:message "Uploads are not enabled."}}
+                 (update-csv-via-api! :metabase.upload/replace))))))))
+
+(deftest ^:mb/driver-tests replace-csv-deletes-file-test
+  (testing "File gets deleted after replacing"
+    (mt/test-driver :h2
+      (mt/with-current-user (mt/user->id :rasta)
+        (mt/with-empty-db
+          (let [filename (mt/random-name)
+                file     (upload-test/csv-file-with ["name" "Luke Skywalker" "Darth Vader"] filename)
+                table    (upload-test/create-upload-table!)]
+            (is (.exists file) "File should exist before replace-csv!")
+            (mt/with-current-user (mt/user->id :crowberto)
+              (update-csv! {:action   :metabase.upload/replace
+                            :table-id (:id table)
+                            :file     file}))
+            (is (not (.exists file)) "File should be deleted after replace-csv!")))))))
+
 (def ^:private multipart-request-options
   {:request-options {:headers {"content-type" "multipart/form-data"}}})
 
@@ -1824,3 +1897,22 @@
         (let [small (request-statement-count :get 200 "table")]
           (dotimes [_ 4] (insert-fk-star! 0 group-id))
           (is (= small (request-statement-count :get 200 "table"))))))))
+
+(deftest ^:mb/driver-tests update-table-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database {db-id :id}    {}
+                       :model/Table    {table-id :id} {:db_id db-id :display_name "Main name" :description "Main description"}]
+          (let [opts (worktree.tu/worktree-request-options worktree-id)
+                path (str "table/" table-id)]
+            (testing "worktree edit is what worktree reads"
+              (is (=? {:display_name "Worktree name" :description "Worktree description"}
+                      (mt/user-http-request :crowberto :put 200 path opts
+                                            {:display_name "Worktree name" :description "Worktree description"})))
+              (is (=? {:display_name "Worktree name" :description "Worktree description"}
+                      (mt/user-http-request :crowberto :get 200 path opts))))
+            (testing "main app keeps its Table as it was"
+              (is (=? {:display_name "Main name" :description "Main description"}
+                      (mt/user-http-request :crowberto :get 200 path)))
+              (is (= "Main name" (user-table-fn :display_name table-id))))))))))

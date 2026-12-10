@@ -979,7 +979,6 @@
   :test/qp
   {:exec-args {:only ["test/metabase/query_processor"
                       metabase.driver.sql.query-processor-test
-                      metabase.driver.sql.query-processor-drivers-test
                       metabase-enterprise.advanced-permissions.models.permissions.block-permissions-test
                       metabase-enterprise.advanced-permissions.query-processor.middleware.permissions-test
                       metabase-enterprise.sandbox.query-processor.middleware.sandboxing-test
@@ -1006,7 +1005,6 @@
                       "test/metabase/legacy_mbql"
                       "test/metabase/query_processor"
                       metabase.driver.sql.query-processor-test
-                      metabase.driver.sql.query-processor-drivers-test
                       metabase-enterprise.advanced-permissions.models.permissions.block-permissions-test
                       metabase-enterprise.advanced-permissions.query-processor.middleware.permissions-test
                       metabase-enterprise.sandbox.query-processor.middleware.sandboxing-test

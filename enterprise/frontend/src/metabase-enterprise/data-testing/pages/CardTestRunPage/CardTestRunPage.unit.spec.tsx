@@ -53,6 +53,15 @@ const RUN = createMockDataTestRunDetail({
   },
 });
 
+const SLOW_RUN = createMockDataTestRunDetail({
+  id: 9,
+  test_type: "card",
+  test_id: 2,
+  status: "passed",
+  result: { status: "passed", tables: {}, expectations: [] },
+});
+const SLOW_RESPONSE_DELAY = 500;
+
 type SetupOpts = {
   run?: DataTestRunDetail;
   runResponse?: MockResponse<DataTestRunDetail>;
@@ -79,8 +88,11 @@ function setup({ run = RUN, runResponse = run, runError }: SetupOpts = {}) {
   } else {
     setupGetDataTestRunEndpoint(run, runResponse);
   }
+  setupGetDataTestRunEndpoint(SLOW_RUN, SLOW_RUN, {
+    delay: SLOW_RESPONSE_DELAY,
+  });
 
-  renderWithProviders(
+  return renderWithProviders(
     <Route
       path="/data-studio/library/metrics/:cardId/tests/:testId/runs/:runId"
       element={<CardTestRunPage />}
@@ -192,6 +204,24 @@ describe("CardTestRunPage", () => {
       await screen.findByRole("region", { name: "Result" }),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+  });
+
+  it("shows a loading indicator, not the previous run, while another run of the test loads", async () => {
+    const { router } = setup();
+    expect(
+      await screen.findByRole("group", { name: "no refunds" }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      router?.navigate(
+        Urls.dataTestRun(Urls.dataStudioMetricTest(1, 2), SLOW_RUN.id),
+      );
+    });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "no refunds" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the error when the run can't be loaded", async () => {

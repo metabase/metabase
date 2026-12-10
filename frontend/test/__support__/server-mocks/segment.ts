@@ -1,7 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import { defer } from "metabase/utils/promise";
-import type { Segment, SegmentId } from "metabase-types/api";
+import type { BaseEntityId, Segment, SegmentId } from "metabase-types/api";
 import { createMockSegment } from "metabase-types/api/mocks";
 
 import { PERMISSION_ERROR } from "./constants";
@@ -15,6 +15,13 @@ export function setupSegmentRevisionsEndpointError(segmentId: number) {
 
 export function setupSegmentEndpoint(segment: Segment) {
   fetchMock.get(`path:/api/segment/${segment.id}`, segment);
+}
+
+export function setupSegmentByEntityIdEndpoint(
+  entityId: BaseEntityId,
+  segment: Segment,
+) {
+  fetchMock.get(`path:/api/segment/${entityId}`, segment);
 }
 
 export function setupUpdateSegmentEndpoint(segment: Segment) {

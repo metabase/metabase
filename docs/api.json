@@ -3127,7 +3127,7 @@
           "required" : [ "name", "type", "status", "columns", "sample", "truncated" ],
           "additionalProperties" : false
         } ],
-        "description" : "What an `empty` expectation found.\n\n  A pass carries nothing beyond the shared keys. A failure adds the rows the query returned as\n  `:sample`, with `:columns` describing them. The sample holds at most `row-cap` rows. `:truncated`\n  is 0 when the sample holds every row the query returned, and 1 when the query returned more: how\n  many more is not known."
+        "description" : "What an `empty` expectation found.\n\n  A pass carries nothing beyond the shared keys. A failure adds the rows the query returned as\n  `:sample`, with `:columns` describing them. The sample holds at most `row-cap` rows. `:truncated`\n  is 0 when the sample holds every row the query returned, and positive when it leaves rows out: a\n  lower bound on how many."
       },
       "metabase-enterprise.data-testing.expectations.equals.cell-mismatch" : {
         "description" : "A cell that differs between the one missing row and the one extra row.",
@@ -3341,7 +3341,7 @@
           "required" : [ "name", "type", "status", "columns", "row-counts", "extra-rows", "missing-rows", "cell-mismatches", "truncated" ],
           "additionalProperties" : false
         } ],
-        "description" : "What an `equals` expectation found.\n\n  Unless `:status` is `error`, every key is present on a pass as well as a failure:\n  `:extra-rows`, `:missing-rows` and `:cell-mismatches` come back empty rather than missing.\n  `:row-counts` sets the output's row count against the number of expected rows.\n  `:cell-mismatches` is filled only when exactly one row is missing and exactly one is extra.\n  `:extra-rows` and `:missing-rows` are capped; `:truncated` is how many rows that cap dropped, and is positive\n  whenever the result leaves out any differing row."
+        "description" : "What an `equals` expectation found.\n\n  Unless `:status` is `error`, every key is present on a pass as well as a failure:\n  `:extra-rows`, `:missing-rows` and `:cell-mismatches` come back empty rather than missing.\n  `:row-counts` sets the output's row count against the number of expected rows.\n  `:cell-mismatches` is filled only when exactly one row is missing and exactly one is extra.\n  `:extra-rows` and `:missing-rows` are capped; `:truncated` is positive whenever the result leaves out any\n  differing row, and is a lower bound on how many."
       },
       "metabase-enterprise.data-testing.measure-api.create-request" : {
         "description" : "What a client sends to create a test.",
@@ -3494,7 +3494,7 @@
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..card-test.response" : {
-        "description" : "A card test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the\n  permissions that a run needs, the card is not archived, and the user may read the test fixtures that the inputs\n  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an\n  input that lacks a column the card reads, or a Database with routing where the user's routing names no destination.",
+        "description" : "A card test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the\n  permissions that a run needs, the card is not archived, and the user may read the test fixtures that the inputs\n  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an\n  input that lacks a column the card reads.",
         "type" : "object",
         "properties" : {
           "entity_id" : {
@@ -3841,7 +3841,7 @@
         "description" : "A check that the output of the query under test holds exactly the expected rows, over exactly their columns."
       },
       "metabase-enterprise.data-testing.schema..measure-test.response" : {
-        "description" : "A measure test as the read endpoints return it, with its newest run.",
+        "description" : "A measure test as the read endpoints return it, with its newest run and `can_run`. `can_run` means for a measure\n  what `::segment-test.response` says it means for a segment.",
         "type" : "object",
         "properties" : {
           "measure_id" : {
@@ -3880,6 +3880,9 @@
             "type" : "string",
             "format" : "date-time"
           },
+          "can_run" : {
+            "type" : "boolean"
+          },
           "created_at" : {
             "description" : "value must be a valid date/time/datetime",
             "type" : "string",
@@ -3906,11 +3909,11 @@
             } ]
           }
         },
-        "required" : [ "id", "last_run" ],
+        "required" : [ "id", "last_run", "can_run" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..segment-test.response" : {
-        "description" : "A segment test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the\n  permissions that a run needs, the segment is not archived, and the user may read the test fixtures that the inputs\n  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an\n  input that lacks a column the segment reads, or a Database with routing where the user's routing names no destination.",
+        "description" : "A segment test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the\n  permissions that a run needs, the segment is not archived, and the user may read the test fixtures that the inputs\n  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an\n  input that lacks a column the segment reads.",
         "type" : "object",
         "properties" : {
           "segment_id" : {
@@ -34476,6 +34479,13 @@
                 "can_delete" : {
                   "type" : "boolean"
                 },
+                "collection_is_remote_synced" : {
+                  "anyOf" : [ {
+                    "type" : "boolean"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
                 "initially_published_at" : {
                   "anyOf" : [ {
                     "anyOf" : [ {
@@ -36232,6 +36242,13 @@
                 },
                 "can_delete" : {
                   "type" : "boolean"
+                },
+                "collection_is_remote_synced" : {
+                  "anyOf" : [ {
+                    "type" : "boolean"
+                  }, {
+                    "type" : "null"
+                  } ]
                 },
                 "initially_published_at" : {
                   "anyOf" : [ {
@@ -39497,6 +39514,13 @@
           },
           "can_delete" : {
             "type" : "boolean"
+          },
+          "collection_is_remote_synced" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
           },
           "initially_published_at" : {
             "anyOf" : [ {
@@ -56444,6 +56468,309 @@
         "tags" : [ "/api/database" ]
       }
     },
+    "/api/database/by-name" : {
+      "get" : {
+        "operationId" : "get-api-database-by-name",
+        "summary" : "GET /api/database/by-name",
+        "description" : "Get the Database named `db`, as `GET /api/database/:id` does, taking its query params too. A name names only a\n  Database the user can read and never a routing destination, as in serialization; when several share it, the oldest.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "include",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string",
+              "enum" : [ "tables", "tables.fields" ]
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "include_editable_data_model",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean"
+          },
+          "description" : "value must be a valid boolean string ('true' or 'false')."
+        }, {
+          "in" : "query",
+          "name" : "exclude_uneditable_details",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean"
+          },
+          "description" : "value must be a valid boolean string ('true' or 'false')."
+        }, {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "tags" : [ "/api/database" ]
+      },
+      "put" : {
+        "operationId" : "put-api-database-by-name",
+        "summary" : "PUT /api/database/by-name",
+        "description" : "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 refuses a\n  name that several Databases the user can read share.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "points_of_interest" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "write_data_details" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.warehouses.schema..database.connection-details"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "settings" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.warehouses.schema..database.local-settings"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "name" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "is_on_demand" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a valid boolean string ('true' or 'false').",
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "cache_ttl" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "engine" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a valid database engine.",
+                      "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "details" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.warehouses.schema..database.connection-details"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "is_full_sync" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a valid boolean string ('true' or 'false').",
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "auto_run_queries" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "caveats" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "is_stub" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "admin_details" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.warehouses.schema..database.connection-details"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "refingerprint" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "schedules" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.sync.schedules.ExpandedSchedulesMap"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "description" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "additionalProperties" : false
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/database" ]
+      }
+    },
+    "/api/database/by-name/schema" : {
+      "get" : {
+        "operationId" : "get-api-database-by-name-schema",
+        "summary" : "GET /api/database/by-name/schema",
+        "description" : "Return the Tables of the Database named `db` whose schema is `schema`, as `GET /api/database/:id/schema/` does,\n  taking its query params too. No `schema`, or an empty one, names the Tables with no schema; unlike by id, a schema\n  of whitespace is a schema, as in `GET /api/table/by-name` and serialization. See `GET /api/database/by-name` for\n  which Database a name names.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "schema",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "include_hidden",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "description" : "value must be a valid boolean string ('true' or 'false').",
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ],
+            "default" : false
+          }
+        }, {
+          "in" : "query",
+          "name" : "include_editable_data_model",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "description" : "value must be a valid boolean string ('true' or 'false').",
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ],
+            "default" : false
+          }
+        }, {
+          "in" : "query",
+          "name" : "can-query",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "include_measures",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "tags" : [ "/api/database" ]
+      }
+    },
     "/api/database/sample_database" : {
       "post" : {
         "operationId" : "post-api-database-sample_database",
@@ -68550,7 +68877,7 @@
       "get" : {
         "operationId" : "get-api-ee-remote-sync-dirty",
         "summary" : "GET /api/ee/remote-sync/dirty",
-        "description" : "The synced content of this instance that changed since the last sync.",
+        "description" : "The synced content of this instance that changed since the last sync; none in the `folder` mode, whose folder keeps\n  no history.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68681,7 +69008,7 @@
       "post" : {
         "operationId" : "post-api-ee-remote-sync-import",
         "summary" : "POST /api/ee/remote-sync/import",
-        "description" : "Pull the synced content of the branch the request syncs into the worktree the request works in or the main app,\n  keeping its local changes when `merge`, discarding them when `force`, and refusing when it has some otherwise.",
+        "description" : "Pull the synced content of the branch the request syncs into the worktree the request works in or the main app,\n  discarding its local changes in the `folder` mode; otherwise keeping them when `merge`, discarding them when `force`,\n  and refusing when it has some.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68726,7 +69053,7 @@
       "get" : {
         "operationId" : "get-api-ee-remote-sync-is-dirty",
         "summary" : "GET /api/ee/remote-sync/is-dirty",
-        "description" : "Whether the synced content of this instance changed since the last sync.",
+        "description" : "Whether the synced content of this instance changed since the last sync; always false in the `folder` mode, whose\n  folder keeps no history.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68753,7 +69080,7 @@
       "put" : {
         "operationId" : "put-api-ee-remote-sync-settings",
         "summary" : "PUT /api/ee/remote-sync/settings",
-        "description" : "Update the remote sync settings, and which collections are synced.",
+        "description" : "Update the remote sync settings, and which collections are synced. Each `git-sync-*` key is also accepted under its\n  `remote-sync-*` name, which loses to the `git-sync-*` key when both are given.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68779,6 +69106,42 @@
               "schema" : {
                 "type" : "object",
                 "properties" : {
+                  "git-sync-branch" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "git-sync-branch-read-only" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "remote-sync-branch" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "remote-sync-type" : {
+                    "anyOf" : [ {
+                      "type" : "string",
+                      "enum" : [ "read-only", "read-write" ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "git-sync-url" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
                   "collections" : {
                     "anyOf" : [ {
                       "type" : "object",
@@ -68789,14 +69152,21 @@
                       "type" : "null"
                     } ]
                   },
-                  "remote-sync-auto-import" : {
+                  "remote-sync-url" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "git-sync-auto-import" : {
                     "anyOf" : [ {
                       "type" : "boolean"
                     }, {
                       "type" : "null"
                     } ]
                   },
-                  "remote-sync-branch" : {
+                  "git-sync-token" : {
                     "anyOf" : [ {
                       "type" : "string"
                     }, {
@@ -68817,7 +69187,7 @@
                       "type" : "null"
                     } ]
                   },
-                  "remote-sync-type" : {
+                  "git-sync-type" : {
                     "anyOf" : [ {
                       "type" : "string",
                       "enum" : [ "read-only", "read-write" ]
@@ -68825,9 +69195,9 @@
                       "type" : "null"
                     } ]
                   },
-                  "remote-sync-url" : {
+                  "remote-sync-auto-import" : {
                     "anyOf" : [ {
-                      "type" : "string"
+                      "type" : "boolean"
                     }, {
                       "type" : "null"
                     } ]
@@ -68895,7 +69265,7 @@
       "post" : {
         "operationId" : "post-api-ee-remote-sync-test-connection",
         "summary" : "POST /api/ee/remote-sync/test-connection",
-        "description" : "Check that the saved repository, or the one of `remote-sync-url` and `remote-sync-token`, can be reached.",
+        "description" : "Check that the repository at `git-sync-url` can be reached; the `git` mode reaches it with `git-sync-token`. Each of\n  the two is the saved one when the body leaves it out. `remote-sync-url` and `remote-sync-token` are accepted for\n  them, and lose to them when both are given.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68921,6 +69291,20 @@
               "schema" : {
                 "type" : "object",
                 "properties" : {
+                  "git-sync-token" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "git-sync-url" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
                   "remote-sync-token" : {
                     "anyOf" : [ {
                       "type" : "string"
@@ -76836,6 +77220,229 @@
           }
         },
         "tags" : [ "/api/exploration" ]
+      }
+    },
+    "/api/field/by-name" : {
+      "get" : {
+        "operationId" : "get-api-field-by-name",
+        "summary" : "GET /api/field/by-name",
+        "description" : "Get the Field named by `db`, its Database's name, `schema`, its Table's schema, left out or empty for none,\n  `table`, its Table's name, and `field`, its name, repeated for a nested Field to name each of its ancestors, root\n  first; as `GET /api/field/:id` does, taking its query params too. These are the names serialization and remote sync\n  name a Field by. A name names only a Field the user can read; when several share it, the one of the oldest Database\n  with the name.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "include_editable_data_model",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean",
+            "default" : false
+          },
+          "description" : "value must be a valid boolean string ('true' or 'false')."
+        }, {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "schema",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "table",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "field",
+          "required" : true,
+          "schema" : {
+            "type" : "array",
+            "items" : {
+              "description" : "value must be a non-blank string.",
+              "type" : "string",
+              "minLength" : 1
+            },
+            "maxItems" : 50
+          }
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "tags" : [ "/api/field" ]
+      },
+      "put" : {
+        "operationId" : "put-api-field-by-name",
+        "summary" : "PUT /api/field/by-name",
+        "description" : "Update the Field named by `db`, `schema`, `table` and `field`, as `PUT /api/field/:id` does. See\n  `GET /api/field/by-name`. A 409 refuses a name that several Fields the user can read share.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "schema",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "table",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "field",
+          "required" : true,
+          "schema" : {
+            "type" : "array",
+            "items" : {
+              "description" : "value must be a non-blank string.",
+              "type" : "string",
+              "minLength" : 1
+            },
+            "maxItems" : 50
+          }
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "points_of_interest" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "settings" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.lib.schema.visualization.visualization-settings"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "visibility_type" : {
+                    "type" : "string",
+                    "enum" : [ "retired", "sensitive", "normal", "hidden", "details-only" ]
+                  },
+                  "coercion_strategy" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.lib.schema.common.coercion-strategy"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "json_unfolding" : {
+                    "type" : "boolean"
+                  },
+                  "data_sensitivity" : {
+                    "anyOf" : [ {
+                      "type" : "string",
+                      "enum" : [ "SEC_KEY", "SYS_TELEMETRY", "PHI", "BIO_GEN", "PCI_FIN", "SENS_PERS", "PII", "CORP_IP", "BIZ_CONF", "PUBLIC" ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "semantic_type" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.lib.schema.common.semantic-or-relation-type"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "has_field_values" : {
+                    "$ref" : "#/components/schemas/metabase.lib.schema.metadata..column.has-field-values"
+                  },
+                  "display_name" : {
+                    "description" : "value must be a non-blank string.",
+                    "type" : "string",
+                    "minLength" : 1
+                  },
+                  "caveats" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "description" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "fk_target_field_id" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "additionalProperties" : false
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/field" ]
       }
     },
     "/api/field/table-ids" : {
@@ -89194,7 +89801,7 @@
       "get" : {
         "operationId" : "get-api-search",
         "summary" : "GET /api/search",
-        "description" : "Search for items in Metabase.\n  For the list of supported models, check [[metabase.search.config/all-models]].\n\n  `context` identifies the surface issuing the search; it selects the ranking weights and filter defaults.\n  It defaults to `api`, the value for programmatic callers.\n\n  Filters:\n  - `archived`: set to true to search archived items only, default is false\n  - `table_db_id`: search for tables, cards, and models of a certain DB\n  - `models`: only search for items of specific models. If not provided, search for all models\n  - `filter_items_in_personal_collection`: only search for items in personal collections\n  - `created_at`: search for items created at a specific timestamp\n  - `created_by`: search for items created by a specific user\n  - `last_edited_at`: search for items last edited at a specific timestamp\n  - `last_edited_by`: search for items last edited by a specific user\n  - `search_native_query`: set to true to search the content of native queries\n  - `vector_search_strategy`: for the semantic engine: `hnsw` (approximate index search, default),\n    `brute-force` (exact filter-first search), or `hnsw-iterative-relaxed` / `hnsw-iterative-strict`\n    (index-backed iterative scans with inline filters); ignored by other engines\n  - `vector_search_ef_search`: override pgvector's `hnsw.ef_search` (1-1000) for the iterative strategies; (admin only)\n  - `vector_search_max_scan_tuples`: override pgvector's `hnsw.max_scan_tuples` for the iterative strategies; (admin only)\n  - `vector_search_explain`: set to true to record vector-scan instrumentation for this search (expensive); (admin only)\n  - `verified`: set to true to search for verified items only (requires Content Management or Official Collections premium feature)\n  - `ids`: search for items with those ids, works iff single value passed to `models`\n  - `display_type`: search for cards/models with specific display types\n\n  Note that not all item types support all filters, and the results will include only models that support the provided\n  filters. For example:\n\n  - The `created-by` filter supports dashboards, models, actions, and cards.\n  - The `verified` filter supports models and cards.\n\n  A search query that has both filters applied will only return models and cards.",
+        "description" : "Search for items in Metabase.\n  For the list of supported models, check [[metabase.search.config/all-models]].\n\n  `context` identifies the surface issuing the search; it selects the ranking weights and filter defaults.\n  It defaults to `api`, the value for programmatic callers.\n\n  Filters:\n  - `archived`: set to true to search archived items only, default is false\n  - `table_db_id`: search for tables, cards, and models of a certain DB\n  - `models`: only search for items of specific models. If not provided, search for all models\n  - `filter_items_in_personal_collection`: only search for items in personal collections\n  - `created_at`: search for items created at a specific timestamp\n  - `created_by`: search for items created by a specific user\n  - `last_edited_at`: search for items last edited at a specific timestamp\n  - `last_edited_by`: search for items last edited by a specific user\n  - `search_native_query`: set to true to search the content of native queries\n  - `vector_search_strategy`: for the semantic engine: `hnsw` (approximate index search, default),\n    `brute-force` (exact filter-first search), or `hnsw-iterative-relaxed` / `hnsw-iterative-strict`\n    (index-backed iterative scans with inline filters); ignored by other engines\n  - `vector_search_ef_search`: override pgvector's `hnsw.ef_search` (1-1000) for the iterative strategies; (admin only)\n  - `vector_search_max_scan_tuples`: override pgvector's `hnsw.max_scan_tuples` for the iterative strategies; (admin only)\n  - `vector_search_explain`: set to true to record vector-scan instrumentation for this search (expensive); (admin only)\n  - `verified`: set to true to search for verified items only (requires the Content verification premium feature)\n  - `curated`: set to true to search for curated items only: verified items, items in official or remote-synced\n    collections, and Library content (a published table only at the `final` data layer); the in-place engine leaves\n    out Library cards and dashboards\n  - `ids`: search for items with those ids, works iff single value passed to `models`\n  - `display_type`: search for cards/models with specific display types\n\n  Note that not all item types support all filters, and the results will include only models that support the provided\n  filters. For example:\n\n  - The `created-by` filter supports dashboards, models, actions, and cards.\n  - The `verified` filter supports models and cards.\n\n  A search query that has both filters applied will only return models and cards.",
         "parameters" : [ {
           "in" : "query",
           "name" : "vector_search_ef_search",
@@ -89334,6 +89941,17 @@
             "type" : "string",
             "enum" : [ "basic-actions", "browse", "command-palette", "data-picker", "dependencies", "document", "embedding-setup", "entity-picker", "library", "model-migration", "search-app", "search-bar", "type-filter", "api", "metabot" ],
             "default" : "api"
+          }
+        }, {
+          "in" : "query",
+          "name" : "curated",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
           }
         }, {
           "in" : "query",
@@ -89518,7 +90136,7 @@
       "get" : {
         "operationId" : "get-api-search-debug",
         "summary" : "GET /api/search/debug",
-        "description" : "Superuser-only. Explain why `expected_result_id` / `expected_result_type` does not appear in the results of\n  the given search query. Accepts every `GET /api/search` parameter plus the two expected-result parameters, and\n  returns `{:type ..., :details ...}` for the first stage that drops the item: `not-searchable`,\n  `missing-from-index`, `not-permitted`, `filtered`, `not-matching`, or the terminal `matched` / `ranked-out`.\n\n  - `for_user_id`: diagnose from another user's perspective (defaults to you). Permission and visibility checks run\n    as that user, so a `not-permitted` result means *they* can't see the item.\n\n  Not supported for `indexed-entity` (its id is compound).",
+        "description" : "Superuser-only. Explain why `expected_result_id` / `expected_result_type` does not appear in the results of\n  the given search query. Accepts every `GET /api/search` parameter plus the two expected-result parameters, and\n  returns `{:type ..., :details ...}` for the first stage that drops the item: `not-searchable`,\n  `missing-from-index`, `not-permitted`, `filtered`, `not-matching`, or the terminal `matched` / `ranked-out`.\n\n  - `vector_selection`: use `floor` to diagnose a semantic search that retains weak hits.\n  - `vector_k`: minimum number of vector hits to keep under `floor`, when enough hits are available.\n  With `context=metabot`, this endpoint uses Metabot's configured vector settings to diagnose one query and one page.\n  On development and test instances with testing routes available, replay a full Metabot search tool call by passing\n  its arguments to `POST /api/testing/metabot/retrieve` with `debug` set to `true`.\n\n  - `for_user_id`: diagnose from another user's perspective (defaults to you). Permission and visibility checks run\n    as that user, so a `not-permitted` result means *they* can't see the item.\n\n  Not supported for `indexed-entity` (its id is compound).",
         "parameters" : [ {
           "in" : "query",
           "name" : "vector_search_ef_search",
@@ -89577,6 +90195,14 @@
           }
         }, {
           "in" : "query",
+          "name" : "vector_selection",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "cutoff", "floor" ]
+          }
+        }, {
+          "in" : "query",
           "name" : "created_by",
           "required" : false,
           "schema" : {
@@ -89591,6 +90217,15 @@
               "type" : "null"
             } ]
           }
+        }, {
+          "in" : "query",
+          "name" : "vector_k",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "description" : "value must be an integer greater than zero."
         }, {
           "in" : "query",
           "name" : "include_metadata",
@@ -89666,6 +90301,17 @@
             "type" : "string",
             "enum" : [ "basic-actions", "browse", "command-palette", "data-picker", "dependencies", "document", "embedding-setup", "entity-picker", "library", "model-migration", "search-app", "search-bar", "type-filter", "api", "metabot" ],
             "default" : "api"
+          }
+        }, {
+          "in" : "query",
+          "name" : "curated",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
           }
         }, {
           "in" : "query",
@@ -91753,6 +92399,227 @@
                   }
                 },
                 "required" : [ "ids" ],
+                "additionalProperties" : false
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/table" ]
+      }
+    },
+    "/api/table/by-name" : {
+      "get" : {
+        "operationId" : "get-api-table-by-name",
+        "summary" : "GET /api/table/by-name",
+        "description" : "Get the Table named by `db`, its Database's name, `schema`, its schema, left out or empty for none, and `table`, its\n  name, as `GET /api/table/:id` does, taking its query params too. These are the names serialization and remote sync\n  name a Table by. A name names only a Table the user can read; when several share it, the one of the oldest Database\n  with the name.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "include_editable_data_model",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "schema",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "table",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        } ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "object",
+                  "properties" : {
+                    "data_authority" : {
+                      "$ref" : "#/components/schemas/metabase.warehouse-schema-rest.api.table.data-authority-read"
+                    }
+                  },
+                  "required" : [ "data_authority" ]
+                }
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/table" ]
+      },
+      "put" : {
+        "operationId" : "put-api-table-by-name",
+        "summary" : "PUT /api/table/by-name",
+        "description" : "Update the Table named by `db`, `schema` and `table`, as `PUT /api/table/:id` does. See `GET /api/table/by-name`.\n  A 409 refuses a name that several Tables the user can read share.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "schema",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "table",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "points_of_interest" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "data_authority" : {
+                    "$ref" : "#/components/schemas/metabase.warehouse-schema-rest.api.table.data-authority-write"
+                  },
+                  "data_layer" : {
+                    "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
+                  },
+                  "show_in_getting_started" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "owner_email" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "owner_user_id" : {
+                    "anyOf" : [ {
+                      "type" : "integer"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "display_name" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "collection_id" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "data_source" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.warehouse-schema-rest.api.table.data-source-write"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "caveats" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "entity_type" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a valid entity type.",
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "field_order" : {
+                    "anyOf" : [ {
+                      "type" : "string",
+                      "enum" : [ "alphabetical", "custom", "database", "smart" ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "description" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
                 "additionalProperties" : false
               }
             }

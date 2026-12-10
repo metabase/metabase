@@ -1,11 +1,8 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
-  setupCollectionsEndpoints,
-  setupCollectionsWithError,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
   setupRemoteSyncCurrentTaskEndpoint,
@@ -21,18 +18,11 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import {
-  mockGetBoundingClientRect,
-  renderWithProviders,
-  screen,
-  waitFor,
-  within,
-} from "__support__/ui";
-import { reinitialize } from "metabase/plugins";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { useGetSettingsQuery } from "metabase/settings";
 import type {
-  Collection,
   CollectionItem,
+  GitSyncMode,
   RemoteSyncDirtyItem,
   RemoteSyncTaskId,
   RemoteSyncType,
@@ -50,7 +40,6 @@ import {
   createMockRemoteSyncWorktree,
   createMockSettingDefinition,
   createMockSettings,
-  createMockTokenFeatures,
   createMockUpdateRemoteSyncSettingsResponse,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -58,6 +47,7 @@ import {
 import { SettingsForm } from "./SettingsForm";
 
 const REPOSITORY_URL = "https://github.com/acme/metabase.git";
+const FOLDER_URL = "file:///srv/metabase";
 
 const UNSYNCED_DEPENDENCIES_ERROR =
   createMockRemoteSyncUnsyncedDependenciesErrorData({
@@ -114,7 +104,11 @@ const SYNCABLE_TENANT_COLLECTION = createMockCollectionItem({
   namespace: "shared-tenant-collection",
 });
 type SetupOpts = {
+  triggeredFrom?: "admin-settings" | "data-studio";
   isEnabled?: boolean;
+  mode?: GitSyncMode;
+  url?: string;
+  branch?: string | null;
   syncType?: RemoteSyncType;
   library?: CollectionItem;
   collections?: CollectionItem[];
@@ -127,9 +121,6 @@ type SetupOpts = {
   hasUnsyncedDependenciesError?: boolean;
   worktrees?: RemoteSyncWorktree[];
   branchReadOnly?: boolean;
-  hasOfficialCollectionsFeature?: boolean;
-  officialCollections?: Collection[];
-  isOfficialCollectionsError?: boolean;
 };
 
 // The app subscribes to the session properties at its root, so they refetch
@@ -140,7 +131,11 @@ function SessionPropertiesSubscription() {
 }
 
 function setup({
+  triggeredFrom = "admin-settings",
   isEnabled = false,
+  mode = "git",
+  url = REPOSITORY_URL,
+  branch = "main",
   syncType = "read-write",
   library = LIBRARY,
   collections = [MARKETING],
@@ -153,26 +148,17 @@ function setup({
   hasUnsyncedDependenciesError = false,
   worktrees = [],
   branchReadOnly = false,
-  hasOfficialCollectionsFeature = false,
-  officialCollections = [],
-  isOfficialCollectionsError = false,
 }: SetupOpts = {}) {
   const settings = createMockSettings({
     "use-tenants": tenantCollections != null,
     "git-sync-enabled": isEnabled,
-    "git-sync-url": isEnabled ? REPOSITORY_URL : "",
+    "git-sync-mode": mode,
+    "git-sync-url": isEnabled ? url : "",
     "git-sync-type": syncType,
-    "git-sync-branch": isEnabled ? "main" : null,
+    "git-sync-branch": isEnabled ? branch : null,
     "git-sync-auto-import-rate": autoImportRate,
     "git-sync-branch-read-only": branchReadOnly,
-    "token-features": createMockTokenFeatures({
-      official_collections: hasOfficialCollectionsFeature,
-    }),
   });
-  if (hasOfficialCollectionsFeature) {
-    mockSettings(settings);
-    setupEnterpriseOnlyPlugin("official_collections");
-  }
   const onSaved = jest.fn<void, []>();
   let serverSettings = settings;
 
@@ -201,11 +187,6 @@ function setup({
     });
   }
   setupLibraryEndpoints({ hasLibrary: true, library });
-  if (isOfficialCollectionsError) {
-    setupCollectionsWithError({ error: "Collections could not be loaded" });
-  } else {
-    setupCollectionsEndpoints({ collections: officialCollections });
-  }
   setupRemoteSyncCurrentTaskEndpoint();
   setupRemoteSyncDirtyEndpoint(dirty);
   setupRemoteSyncIsDirtyEndpoint(
@@ -233,7 +214,7 @@ function setup({
   renderWithProviders(
     <>
       <SessionPropertiesSubscription />
-      <SettingsForm triggeredFrom="admin-settings" onSaved={onSaved} />
+      <SettingsForm triggeredFrom={triggeredFrom} onSaved={onSaved} />
     </>,
     {
       withRouter: true,
@@ -262,10 +243,6 @@ async function getSettingsRequestBody() {
 }
 
 describe("SettingsForm", () => {
-  afterEach(() => {
-    reinitialize();
-  });
-
   it("sets up git integration of Library and chosen collections", async () => {
     const { onSaved } = setup();
 
@@ -802,121 +779,150 @@ describe("SettingsForm", () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 
-  it("lists old official collections to move to git", async () => {
-    mockGetBoundingClientRect();
-    setup({
-      hasOfficialCollectionsFeature: true,
-      officialCollections: [
-        createMockCollection({
-          id: 60,
-          name: "Official reports",
-          authority_level: "official",
+  describe("folder mode", () => {
+    const FOLDER_OPTS: SetupOpts = {
+      isEnabled: true,
+      mode: "folder",
+      url: FOLDER_URL,
+      branch: null,
+      syncType: "read-only",
+    };
+
+    it("shows the folder URL without the token or the sync type", async () => {
+      setup(FOLDER_OPTS);
+
+      const urlInput = await screen.findByLabelText("Folder URL");
+      expect(urlInput).toHaveValue(FOLDER_URL);
+      expect(urlInput).toBeEnabled();
+      expect(screen.queryByLabelText("Access token")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("radio", { name: /Publish from Git/ }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("radio", { name: /Use git-backed version control/ }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("offers automatic and manual pulls among advanced settings", async () => {
+      setup(FOLDER_OPTS);
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Advanced" }),
+      );
+
+      expect(
+        await screen.findByRole("switch", {
+          name: /Pull changes automatically/,
         }),
-      ],
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Checks the folder for changes every 5 minutes."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Pull changes now" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByLabelText("Branch")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Turn off git integration" }),
+      ).not.toBeInTheDocument();
     });
 
-    expect(
-      await screen.findByText("Move your old Official collections to git"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Official reports")).toBeInTheDocument();
-  });
+    it("offers no manual pull until a folder is set up", async () => {
+      setup({ ...FOLDER_OPTS, isEnabled: false });
 
-  it("lists official shared tenant collections in their own table", async () => {
-    mockGetBoundingClientRect();
-    setup({
-      hasOfficialCollectionsFeature: true,
-      tenantCollections: [SYNCABLE_TENANT_COLLECTION],
-      officialCollections: [
-        createMockCollection({
-          id: 60,
-          name: "Official reports",
-          authority_level: "official",
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Advanced" }),
+      );
+
+      expect(
+        await screen.findByRole("switch", {
+          name: /Pull changes automatically/,
         }),
-        createMockCollection({
-          id: 61,
-          name: "Official tenant reports",
-          authority_level: "official",
-          namespace: "shared-tenant-collection",
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Pull changes now" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("calls onSaved when folder setup is submitted", async () => {
+      const { onSaved } = setup({ ...FOLDER_OPTS, isEnabled: false });
+
+      await userEvent.type(
+        await screen.findByLabelText("Folder URL"),
+        FOLDER_URL,
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Set up git integration" }),
+      );
+
+      await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    });
+
+    it("describes automatic pulls of the folder", async () => {
+      setup(FOLDER_OPTS);
+
+      expect(
+        await screen.findByText(
+          "Pulls changes from the folder when you pull them.",
+        ),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+      await userEvent.click(
+        await screen.findByRole("switch", {
+          name: /Pull changes automatically/,
         }),
-      ],
+      );
+
+      expect(
+        screen.getAllByText("Checks the folder for changes every 5 minutes."),
+      ).toHaveLength(2);
     });
 
-    const tenantTable = await screen.findByRole("treegrid", {
-      name: "Shared tenant collections",
-    });
-    expect(
-      within(tenantTable).getByRole("row", { name: /Official tenant reports/ }),
-    ).toBeInTheDocument();
-    const table = screen.getByRole("treegrid", { name: "Collections" });
-    expect(
-      within(table).getByRole("row", { name: /Official reports/ }),
-    ).toBeInTheDocument();
-    expect(
-      within(table).queryByRole("row", { name: /Official tenant reports/ }),
-    ).not.toBeInTheDocument();
-  });
+    it("ignores saved branch in pull description", async () => {
+      setup({ ...FOLDER_OPTS, branch: "main" });
 
-  it("keeps listing official collections when their top-level collection is turned on", async () => {
-    mockGetBoundingClientRect();
-    setup({
-      hasOfficialCollectionsFeature: true,
-      officialCollections: [
-        createMockCollection({
-          id: 60,
-          name: "Official reports",
-          authority_level: "official",
-          effective_ancestors: [
-            createMockCollection({ id: MARKETING.id, name: MARKETING.name }),
-          ],
+      expect(
+        await screen.findByText(
+          "Pulls changes from the folder when you pull them.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("calls onSaved when change to automatic pulls is submitted", async () => {
+      const { onSaved } = setup(FOLDER_OPTS);
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Advanced" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("switch", {
+          name: /Pull changes automatically/,
         }),
-      ],
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save changes" }),
+      );
+
+      await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     });
 
-    await screen.findByRole("treegrid", { name: "Collections" });
-    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-    await userEvent.click(
-      await screen.findByRole("switch", { name: "Marketing" }),
-    );
+    it("shows the folder URL, Test connection and automatic pulls in the modal", async () => {
+      setup({ ...FOLDER_OPTS, triggeredFrom: "data-studio" });
 
-    expect(
-      within(screen.getByRole("treegrid", { name: "Collections" })).getByRole(
-        "row",
-        { name: /Marketing/ },
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("skips official collections request without official collections feature", async () => {
-    setup({
-      officialCollections: [
-        createMockCollection({
-          id: 60,
-          name: "Official reports",
-          authority_level: "official",
-        }),
-      ],
+      expect(await screen.findByLabelText("Folder URL")).toHaveValue(
+        FOLDER_URL,
+      );
+      expect(
+        screen.getByRole("switch", { name: /Pull changes automatically/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Test connection" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByLabelText("Access token")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Branch")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("radio", { name: /Publish from Git/ }),
+      ).not.toBeInTheDocument();
     });
-
-    expect(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
-    ).toBeInTheDocument();
-    expect(fetchMock.callHistory.called("collection-list")).toBe(false);
-    expect(
-      screen.queryByText("Move your old Official collections to git"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows error when official collections fail to load", async () => {
-    setup({
-      hasOfficialCollectionsFeature: true,
-      isOfficialCollectionsError: true,
-    });
-
-    expect(
-      await screen.findByText("Collections could not be loaded"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("radio", { name: /Publish from Git/ }),
-    ).not.toBeInTheDocument();
   });
 });
