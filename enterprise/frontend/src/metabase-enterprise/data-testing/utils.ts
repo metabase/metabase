@@ -71,6 +71,17 @@ export function formatDataTestRunTime(
   return date.isValid() ? date.format("lll") : time;
 }
 
+export function formatDataTestTimezone(
+  time: string,
+  systemTimezone: string | undefined,
+) {
+  const date = parseTimestampWithTimezone(time, systemTimezone);
+  if (!date.isValid()) {
+    return null;
+  }
+  return systemTimezone ?? `UTC${date.format("Z")}`;
+}
+
 export function isFailedDataTestRunStatus(status: DataTestRunStatus) {
   return status === "failed" || status === "error" || status === "timeout";
 }

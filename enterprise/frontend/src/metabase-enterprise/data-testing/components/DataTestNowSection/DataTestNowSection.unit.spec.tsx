@@ -26,20 +26,24 @@ function getCurrentTimeSection() {
 }
 
 describe("DataTestNowSection", () => {
-  it("shows the time in the instance time zone", () => {
+  it("shows the time in the instance time zone and names the zone", () => {
     setup({ now: "2026-10-13T07:30:00Z", systemTimezone: "Europe/Berlin" });
 
+    const section = getCurrentTimeSection();
     expect(
-      within(getCurrentTimeSection()).getByText("Oct 13, 2026 9:30 AM"),
+      within(section).getByText("Oct 13, 2026 9:30 AM"),
     ).toBeInTheDocument();
+    expect(within(section).getByText("Europe/Berlin")).toBeInTheDocument();
   });
 
   it("shows the time with the offset the API returns when the instance has no time zone", () => {
     setup({ now: "2026-10-13T09:30:00+02:00" });
 
+    const section = getCurrentTimeSection();
     expect(
-      within(getCurrentTimeSection()).getByText("Oct 13, 2026 9:30 AM"),
+      within(section).getByText("Oct 13, 2026 9:30 AM"),
     ).toBeInTheDocument();
+    expect(within(section).getByText("UTC+02:00")).toBeInTheDocument();
   });
 
   it("shows the description", () => {
@@ -51,11 +55,18 @@ describe("DataTestNowSection", () => {
   });
 
   it("shows the time as the API returns it when it cannot be read as a date", () => {
-    setup({ now: "2026-10-13T09:30:00+05:30:15" });
+    setup({
+      now: "2026-10-13T09:30:00+05:30:15",
+      systemTimezone: "Europe/Berlin",
+    });
 
+    const section = getCurrentTimeSection();
     expect(
-      within(getCurrentTimeSection()).getByText("2026-10-13T09:30:00+05:30:15"),
+      within(section).getByText("2026-10-13T09:30:00+05:30:15"),
     ).toBeInTheDocument();
+    expect(
+      within(section).queryByText("Europe/Berlin"),
+    ).not.toBeInTheDocument();
   });
 
   it("shows nothing when the test uses the real current time", () => {
