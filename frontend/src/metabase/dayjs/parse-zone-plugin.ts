@@ -10,6 +10,11 @@ const REGEX_TIMEZONE_OFFSET_FORMAT = /^(.*)([+-])(\d{2}):?(\d{2})|(Z)$/;
 const parseOffset = (dateString: string): RegExpMatchArray | null =>
   dateString.match(REGEX_TIMEZONE_OFFSET_FORMAT);
 
+const MS_PER_MINUTE = 60 * 1000;
+
+const clientTimezoneOffsetAt = (timestamp: number): number =>
+  new Date(timestamp).getTimezoneOffset();
+
 const formatOffset = (parsedOffset: RegExpMatchArray): number => {
   const [, , sign, tzHour, tzMinute] = parsedOffset;
   const uOffset = parseInt(tzHour, 10) * 60 + parseInt(tzMinute, 10);
@@ -68,7 +73,7 @@ const pluginFunc: PluginFunc = (_option, _dayjsClass, dayjsFactory) => {
       adjustedDateTime = dateTime.replace(/\.\d{1,2}$/, paddedMs);
     }
 
-    return dayjsFactory(
+    const wallClockInClientZone = dayjsFactory(
       adjustedDateTime,
       {
         // @ts-expect-error $offset is not defined in type definition, we'll keep it for guaranteed compatibility after migrating to ts
@@ -78,6 +83,23 @@ const pluginFunc: PluginFunc = (_option, _dayjsClass, dayjsFactory) => {
       },
       locale,
       strict,
+    );
+    const instant = new Date(date).getTime();
+    if (Number.isNaN(instant) || wallClockInClientZone.valueOf() === instant) {
+      return wallClockInClientZone;
+    }
+
+    const wallClockAsUtc = instant + offset * MS_PER_MINUTE;
+    const clientOffset =
+      clientTimezoneOffsetAt(instant) || clientTimezoneOffsetAt(wallClockAsUtc);
+    return dayjsFactory(
+      instant + (offset + clientOffset) * MS_PER_MINUTE,
+      {
+        // @ts-expect-error $offset and x are not in the type definition, the utc plugin reads them to keep a fixed offset
+        $offset: offset,
+        x: { $localOffset: clientOffset },
+      },
+      locale,
     );
   };
 };
