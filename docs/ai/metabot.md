@@ -130,6 +130,8 @@ To see the **Generate** option, [Metabot must be on](./settings.md#enable-metabo
 
 In the [chat sidebar](#the-metabot-chat-sidebar), ask Metabot to build a dashboard, change one, or move one to the trash. For example, "Create a dashboard about customer churn," or "Add the Orders by month question below the Revenue chart on this dashboard." "This dashboard" means the dashboard you have open.
 
+![Metabot creates a dashboard about revenue by product category, and the dashboard opens next to the chat sidebar](./images/metabot-creates-dashboard.png)
+
 Metabot can:
 
 - Create a blank dashboard, or a dashboard about a topic. For a topic, Metabot picks the charts and adds them all at once.
@@ -148,6 +150,8 @@ Metabot saves each change right away, without asking you to confirm it. Metabot 
 Metabot can only change dashboards that you can edit. On Pro and Enterprise plans, your group also needs **Other tools** in [AI feature access](./usage-controls.md#ai-feature-access).
 
 After each change, Metabot tells you what it changed, and links to the dashboard. In the chat sidebar, Metabase opens the dashboard when Metabot finishes its reply, unless Metabot moved it to the trash. If you already have the dashboard open, it reloads to show the change, unless you're editing the dashboard.
+
+![Metabot adds a product category filter to the open dashboard, and lists the cards it connected the filter to](./images/metabot-edits-dashboard.png)
 
 Metabot also tells you when a change affects more than the cards you asked about:
 
