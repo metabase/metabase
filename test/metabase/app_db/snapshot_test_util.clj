@@ -304,6 +304,58 @@
     (dump-util/split-views stmts)
     [stmts []]))
 
+(def ^:private insert-values-pattern
+  #"(?s)^(INSERT INTO [^\n]+? VALUES )(\(.+\));?$")
+
+(def ^:private max-coalesced-insert-rows 200)
+(def ^:private max-coalesced-insert-chars 262144)
+
+(defn- coalesce-insert-statements
+  "Combine contiguous single-row INSERT statements sharing an identical prefix into multi-row INSERTs."
+  [stmts]
+  (letfn [(flush-batch [acc prefix tuples]
+            (if prefix
+              (conj acc (str prefix (str/join "," tuples) ";"))
+              acc))]
+    (loop [[sql & more] stmts
+           acc          []
+           cur-prefix   nil
+           cur-tuples   []
+           cur-chars    0]
+      (if-not sql
+        (flush-batch acc cur-prefix cur-tuples)
+        (if-let [[_ prefix tuple] (re-matches insert-values-pattern sql)]
+          (let [next-chars (+ cur-chars (count tuple) 1)]
+            (if (and (= prefix cur-prefix)
+                     (< (count cur-tuples) max-coalesced-insert-rows)
+                     (<= next-chars max-coalesced-insert-chars))
+              (recur more acc cur-prefix (conj cur-tuples tuple) next-chars)
+              (recur more
+                     (flush-batch acc cur-prefix cur-tuples)
+                     prefix
+                     [tuple]
+                     (+ (count prefix) (count tuple) 2))))
+          (recur more
+                 (conj (flush-batch acc cur-prefix cur-tuples) sql)
+                 nil
+                 []
+                 0))))))
+
+(defonce ^:private parsed-snapshot-cache (atom {}))
+
+(defn- load-plan
+  [flavor ^java.io.File file]
+  (let [coalesce? (= "true" (System/getenv "MB_TEST_SNAPSHOT_COALESCE"))
+        cache-key [(.getPath file) flavor coalesce?]]
+    (if-not coalesce?
+      (load-order flavor (statements (slurp file)))
+      (or (@parsed-snapshot-cache cache-key)
+          (let [stmts (cond-> (statements (slurp file))
+                        (mysql-family flavor) coalesce-insert-statements)
+                plan  (load-order flavor stmts)]
+            (swap! parsed-snapshot-cache assoc cache-key plan)
+            plan)))))
+
 (defn- restore-guards!
   "Run the `after` statements of [[session-guards]] on `stmt`."
   [^java.sql.Statement stmt after]
@@ -320,10 +372,9 @@
    (let [flavor           (flavor conn db-type)
          file             (or (snapshot-file version flavor)
                               (throw (ex-info "App DB snapshot is not available" {:version version, :flavor flavor})))
-         stmts            (statements (slurp file))
          [before after]   (session-guards flavor)
-         [guarded views]  (load-order flavor stmts)]
-     (log/debugf "Loading %s app db snapshot %s (%d statements)..." flavor version (count stmts))
+         [guarded views]  (load-plan flavor file)]
+     (log/debugf "Loading %s app db snapshot %s (%d statements)..." flavor version (+ (count guarded) (count views)))
      (with-open [stmt (.createStatement conn)]
        (letfn [(execute! [sqls]
                  (doseq [sql sqls]

@@ -19,21 +19,142 @@
    [toucan2.connection :as t2.conn])
   (:import
    (java.io StringWriter)
+   (java.lang.reflect Constructor)
    (java.sql Connection)
-   (java.util List Map)
+   (java.util ArrayList LinkedHashMap List Map Map$Entry)
+   (java.util.concurrent ConcurrentHashMap)
    (javax.sql DataSource)
-   (liquibase Contexts LabelExpression Liquibase RuntimeEnvironment Scope Scope$Attr Scope$ScopedRunner UpdateSummaryOutputEnum)
+   (liquibase ContextExpression Contexts LabelExpression Labels Liquibase RuntimeEnvironment Scope Scope$Attr Scope$ScopedRunner UpdateSummaryOutputEnum)
    (liquibase.change.custom CustomChangeWrapper)
-   (liquibase.changelog ChangeLogIterator ChangeSet ChangeSet$ExecType ChangeSet$RunStatus)
+   (liquibase.changelog ChangeLogIterator ChangeLogParameters ChangeSet ChangeSet$ExecType ChangeSet$RunStatus DatabaseChangeLog)
    (liquibase.changelog.filter ChangeSetFilter)
    (liquibase.changelog.visitor AbstractChangeExecListener ChangeExecListener UpdateVisitor)
    (liquibase.database Database DatabaseFactory ObjectQuotingStrategy)
    (liquibase.database.jvm JdbcConnection)
-   (liquibase.exception LockException)
+   (liquibase.exception ChangeLogParseException LockException)
    (liquibase.lockservice LockService LockServiceFactory)
-   (liquibase.resource ClassLoaderResourceAccessor)))
+   (liquibase.parser ChangeLogParserFactory)
+   (liquibase.parser.core ParsedNode)
+   (liquibase.parser.core.yaml YamlChangeLogParser YamlParser)
+   (liquibase.resource ClassLoaderResourceAccessor ResourceAccessor)
+   (org.yaml.snakeyaml LoaderOptions Yaml)
+   (org.yaml.snakeyaml.constructor BaseConstructor)))
 
 (set! *warn-on-reflection* true)
+
+(defonce ^:private raw-yaml-cache (ConcurrentHashMap.))
+
+(defonce ^:private custom-safe-constructor-ctor
+  (delay
+    (let [cls  (Class/forName "liquibase.parser.core.yaml.YamlChangeLogParser$CustomSafeConstructor")
+          ctor (.getDeclaredConstructor cls (into-array Class [LoaderOptions]))]
+      (.setAccessible ctor true)
+      ctor)))
+
+(defn- deep-copy-yaml [x]
+  (cond
+    (instance? Map x)
+    (let [^Map m  x
+          copy    (LinkedHashMap. (.size m))]
+      (doseq [^Map$Entry entry (.entrySet m)]
+        (.put copy (.getKey entry) (deep-copy-yaml (.getValue entry))))
+      copy)
+
+    (instance? List x)
+    (let [^List l x
+          copy    (ArrayList. (.size l))]
+      (doseq [item l]
+        (.add copy (deep-copy-yaml item)))
+      copy)
+
+    :else
+    x))
+
+(defn- parse-raw-yaml-map [^String path ^ResourceAccessor resource-accessor]
+  (let [resource (.get resource-accessor path)]
+    (when-not (.exists resource)
+      (throw (ChangeLogParseException. (str path " does not exist"))))
+    (let [^Constructor ctor @custom-safe-constructor-ctor
+          ^BaseConstructor c (.newInstance ctor (object-array [(YamlParser/createLoaderOptions)]))
+          yaml              (Yaml. c)]
+      (with-open [in (.openInputStream resource)]
+        (.load yaml in)))))
+
+(defn- register-caching-yaml-parser! []
+  (.register
+   (ChangeLogParserFactory/getInstance)
+   (proxy [YamlChangeLogParser] []
+     (getPriority []
+       (+ 10 (proxy-super getPriority)))
+     (parse [^String physical-location ^ChangeLogParameters params ^ResourceAccessor resource-accessor]
+       (if-not (instance? ClassLoaderResourceAccessor resource-accessor)
+         (proxy-super parse physical-location params resource-accessor)
+         (let [normalized (DatabaseChangeLog/normalizePath physical-location)
+               raw        (or (.get ^ConcurrentHashMap raw-yaml-cache normalized)
+                              (let [parsed (parse-raw-yaml-map physical-location resource-accessor)]
+                                (when (instance? Map parsed)
+                                  (.putIfAbsent ^ConcurrentHashMap raw-yaml-cache normalized parsed))
+                                parsed))]
+           (cond
+             (or (nil? raw) (not (instance? Map raw)) (.isEmpty ^Map raw))
+             (throw (ChangeLogParseException. (str "Empty file " physical-location)))
+
+             (some (fn [entry]
+                     (and (instance? Map entry)
+                          (let [prop (.get ^Map entry "property")]
+                            (and (instance? Map prop) (.containsKey ^Map prop "file")))))
+                   (let [entries (.get ^Map raw "databaseChangeLog")]
+                     (when (instance? List entries) entries)))
+             (proxy-super parse physical-location params resource-accessor)
+
+             :else
+             (try
+               (let [^Map parsed-map (deep-copy-yaml raw)
+                     change-log      (DatabaseChangeLog. normalized)]
+                 (when-not (.containsKey parsed-map "databaseChangeLog")
+                   (throw (ChangeLogParseException. "Could not find databaseChangeLog node")))
+                 (let [entries (.get parsed-map "databaseChangeLog")]
+                   (cond
+                     (nil? entries)
+                     (do
+                       (.setChangeLogParameters change-log params)
+                       change-log)
+
+                     (not (instance? List entries))
+                     (throw (ChangeLogParseException.
+                             "databaseChangeLog does not contain a list of entries. Each changeSet must begin ' - changeSet:'"))
+
+                     :else
+                     (do
+                       (doseq [entry ^List entries]
+                         (when (instance? Map entry)
+                           (when-let [^Map prop (.get ^Map entry "property")]
+                             (when (.containsKey prop "name")
+                               (let [global-val (.get prop "global")
+                                     global?    (if (nil? global-val) true (boolean global-val))]
+                                 (.set params
+                                       ^String (.get prop "name")
+                                       (.get prop "value")
+                                       (ContextExpression. ^String (.get prop "context"))
+                                       (Labels. ^String (.get prop "labels"))
+                                       ^String (.get prop "dbms")
+                                       global?
+                                       change-log))))))
+                       (proxy-super replaceParameters parsed-map params change-log)
+                       (.setChangeLogParameters change-log params)
+                       (let [root (doto (ParsedNode. nil "databaseChangeLog")
+                                    (.setValue entries))]
+                         (.load change-log root resource-accessor))
+                       change-log))))
+               (catch ChangeLogParseException e
+                 (throw e))
+               (catch Exception e
+                 (throw (ChangeLogParseException.
+                         (str "Error parsing " physical-location " : " (.getMessage e))
+                         e)))))))))))
+
+(when (= "true" (System/getenv "MB_TEST_CACHE_LIQUIBASE_YAML"))
+  (register-caching-yaml-parser!))
 
 (defonce ^{:doc "The set of Liquibase instances which potentially have taken locks by this process."}
   potentially-locked-instances
