@@ -8,6 +8,10 @@ on:
         type: string
         required: false
         default: ''
+      original_cluster:
+        description: Use the CI cluster from profile 48408618762
+        type: boolean
+        default: false
       catalog_variant:
         description: Catalog predicates to benchmark
         type: choice
@@ -264,7 +268,7 @@ jobs:
 
   be-tests-redshift-transforms:
     if: ${{ inputs.driver == 'all' || inputs.driver == '' || inputs.driver == 'redshift' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.original_cluster && 'ubuntu-latest' || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 90
     env:
       CI: 'true'
@@ -280,6 +284,19 @@ jobs:
     - uses: actions/checkout@v7
       with:
         ref: ${{ inputs.ref || github.ref }}
+    - name: Select original profile cluster
+      if: inputs.original_cluster
+      env:
+        CI_REDSHIFT_HOSTS: ${{ secrets.MB_REDSHIFT_TEST_HOSTS }}
+      run: |
+        python3 - <<'PYTHON'
+        import os
+        matches = [h.strip() for h in os.environ['CI_REDSHIFT_HOSTS'].split(',') if h.strip().split('.')[0] == 'ci-test-large-2b']
+        assert len(matches) == 1, 'Original Redshift fleet cluster unavailable'
+        with open(os.environ['GITHUB_ENV'], 'a') as f:
+            print('MB_REDSHIFT_TEST_HOST=' + matches[0], file=f)
+            print('STUDY_ORIGINAL_PROFILE=true', file=f)
+        PYTHON
     - name: Setup python-runner
       uses: ./.github/actions/setup-python-runner
       with:

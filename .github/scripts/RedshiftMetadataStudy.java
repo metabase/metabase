@@ -106,6 +106,10 @@ class RedshiftMetadataStudy {
         props.setProperty("password",System.getenv("MB_REDSHIFT_TEST_PASSWORD"));
         props.setProperty("ssl","true");
         try(var c = DriverManager.getConnection("jdbc:redshift://"+System.getenv("MB_REDSHIFT_TEST_HOST")+":5439/"+System.getenv("MB_REDSHIFT_TEST_DB"),props)) {
+            if ("true".equals(System.getenv("STUDY_ORIGINAL_PROFILE"))) {
+                var history=rows(c,"select query_id,start_time,end_time,elapsed_time,queue_time,planning_time,compile_time,execution_time,lock_wait_time,result_cache_hit,regexp_substr(query_text,'(incremental_twice|switch_incr_to_non_incr|switch_non_incr_to_incr)_[a-z0-9_]+') from sys_query_history where user_id=(select usesysid from pg_user where usename=current_user) and start_time between timestamp '2026-12-09 21:35:00' and timestamp '2026-12-09 21:56:00' and query_text ilike '%svv_columns%' and query_text ilike '%key_column_usage%' order by start_time");
+                for(var r:history) System.out.println("PROFILE_SQL "+r);
+            }
             for (var r : rows(c,"select split_part(trim(query_text),' ',3),query_id,start_time,end_time,elapsed_time,queue_time,planning_time,compile_time,execution_time,lock_wait_time,result_cache_hit from sys_query_history where query_text like ? order by start_time","/* mdc_"+System.getenv("GITHUB_RUN_ID")+" %"))
                 System.out.println("TRANSFORM_SQL "+r);
             try { study(c); } finally {
