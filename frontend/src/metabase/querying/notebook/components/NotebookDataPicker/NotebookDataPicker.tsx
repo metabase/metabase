@@ -27,7 +27,10 @@ import type {
 import { getIsTenantUser } from "metabase/current-user";
 import type { DataSource } from "metabase/embedding-sdk/types/components/data-picker";
 import { isEmbedding } from "metabase/embedding/config";
-import { selectMetadataProvider } from "metabase/metadata-store";
+import {
+  selectMetadataProviderWithCardOverrides,
+  useCardMetadataOverrides,
+} from "metabase/metadata-store";
 import { useSelector, useStore } from "metabase/redux";
 import { Icon, TextInput } from "metabase/ui";
 import * as Lib from "metabase-lib";
@@ -91,6 +94,7 @@ export function NotebookDataPicker({
   const onChangeRef = useLatest(onChange);
   const isEmbed = isEmbedding();
   const isTenantUser = useSelector(getIsTenantUser);
+  const cardOverrides = useCardMetadataOverrides();
 
   const [fetchTable] = useLazyGetTableQueryMetadataQuery();
   const [fetchCard] = useLazyGetCardQuery();
@@ -98,9 +102,10 @@ export function NotebookDataPicker({
 
   const loadTable = async (tableId: TableId) => {
     const table = await fetchTable({ id: tableId }, true).unwrap();
-    const metadataProvider = selectMetadataProvider(
+    const metadataProvider = selectMetadataProviderWithCardOverrides(
       store.getState(),
       table.db_id,
+      cardOverrides,
     );
     return {
       metadataProvider,
@@ -113,9 +118,10 @@ export function NotebookDataPicker({
       fetchCard({ id: cardId }, true).unwrap(),
       fetchCardQueryMetadata(cardId, true).unwrap(),
     ]);
-    const metadataProvider = selectMetadataProvider(
+    const metadataProvider = selectMetadataProviderWithCardOverrides(
       store.getState(),
       card.database_id ?? null,
+      cardOverrides,
     );
     return {
       metadataProvider,
