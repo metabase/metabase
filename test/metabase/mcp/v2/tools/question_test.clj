@@ -466,15 +466,36 @@
           (is (str/includes? (-> updated :content first :text) "outside quotes"))
           (is (= (lib/raw-native-query query) (lib/raw-native-query saved))))))))
 
-(deftest ^:parallel unclosed-dollar-quote-runs-to-end-test
-  (let [invalid-use #'v2.question/invalid-field-filter-use]
-    (is (= [nil
-            {:type :quoted, :tag-name "d"}
-            {:type :quoted, :tag-name "d"}]
-           (mapv #(invalid-use % #{"d"})
-                 ["SELECT $a$ {{x}} $a$ FROM orders WHERE {{d}}"
-                  "SELECT $a$ {{x}} $b$ FROM orders WHERE {{d}}"
-                  "SELECT $a$ $b$ $c$ FROM orders WHERE {{d}}"])))))
+(deftest ^:parallel invalid-field-filter-use-test
+  (let [invalid-use #'v2.question/invalid-field-filter-use
+        quoted      {:type :quoted, :tag-name "d"}
+        comparison  {:type :comparison, :tag-name "d"}
+        cases       {"SELECT '{{d}}' FROM orders"                                                   quoted
+                     "SELECT * FROM orders WHERE category LIKE '%{{d}}%'"                           quoted
+                     "SELECT * FROM orders WHERE category = \"{{ d }}\""                             quoted
+                     "SELECT * FROM orders WHERE category = E'{{d}}'"                                quoted
+                     "SELECT * FROM orders WHERE category = 'x {{d}} y'"                             nil
+                     "SELECT * FROM orders WHERE {{d}} AND category = '{{x}}'"                       nil
+                     "SELECT * FROM orders WHERE total > {{d}}"                                      comparison
+                     "SELECT * FROM orders WHERE total >= ({{d}})"                                   comparison
+                     "SELECT * FROM orders WHERE {{d}} AND f(x -> {{d}})"                            nil
+                     "SELECT * FROM orders WHERE {{d}} AND f(flag => {{d}})"                         nil
+                     ;; Comments and quoting rules of other dialects, with the placeholder outside quotes
+                     "SELECT * FROM orders WHERE {{d}} -- was: category = '{{d}}'"                   nil
+                     "/* category = '{{d}}' */ SELECT * FROM orders WHERE {{d}}"                     nil
+                     "SELECT * FROM orders -- ok\n# it's MySQL\nWHERE {{d}} AND category = 'x'"      nil
+                     "SELECT * FROM orders WHERE category = 'O\\'Brien' AND {{d}} AND vendor = 'y'" nil
+                     "SELECT [it's] FROM orders WHERE {{d}} AND category = 'y'"                      nil
+                     "SELECT '''it's''' AS a FROM orders WHERE {{d}} AND category = 'y'"             nil
+                     "SELECT q'[it's]' AS a FROM orders WHERE {{d}} AND category = 'y'"              nil
+                     "SELECT $a$ $b$ FROM orders WHERE {{d}}"                                        nil}]
+    (is (= cases (into {} (map (juxt key #(invalid-use (key %) #{"d"}))) cases)))))
+
+(deftest ^:parallel invalid-field-filter-use-is-linear-test
+  (testing "many distinct unclosed dollar quotes take time linear in the SQL length"
+    (let [sql (str "SELECT 1 FROM orders WHERE {{d}}"
+                   (apply str (for [i (range 16000)] (str " $t" i "$"))))]
+      (is (= ::done (deref (future (#'v2.question/invalid-field-filter-use sql #{"d"}) ::done) 5000 ::timeout))))))
 
 (deftest update-native-sql-via-query-handle-keeps-field-filter-test
   (mt/with-model-cleanup [:model/McpQueryHandle]

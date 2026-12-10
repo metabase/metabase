@@ -509,8 +509,13 @@
 (def ^:private template-tag-use-pattern
   #"\{\{\s*([A-Za-z0-9_.]+)\s*\}\}")
 
+(def ^:private quoted-placeholder-pattern
+  "A quoted token that holds only a placeholder, with optional `%` wildcards, such as `'{{d}}'` or `'%{{d}}%'`."
+  (re-pattern (str "(?s)(?i:e)?(['\"`])%?" template-tag-use-pattern "%?\\1")))
+
+;; `>` after `-` or `=` is part of `->` or `=>`, which take an expression.
 (def ^:private field-filter-comparison-pattern
-  (re-pattern (str "(?ix)(?:[=<>] | \\bin\\s*\\( | \\b(?:i?like|between)\\b)\\s*(?:\\(\\s*)*+"
+  (re-pattern (str "(?ix)(?:[=<] | (?<![-=])> | \\bin\\s*\\( | \\b(?:i?like|between)\\b)\\s*(?:\\(\\s*)*+"
                    template-tag-use-pattern)))
 
 (defn- retained-tag-in
@@ -519,14 +524,18 @@
   (some (fn [[_ tag-name]] (retained tag-name)) (re-seq pattern sql)))
 
 (defn- invalid-field-filter-use
-  "Return the first invalid use as a map with :type and :tag-name.
-   The type is :quoted for a quoted placeholder or :comparison for a comparison value."
+  "Return the first invalid use of a name in `retained` as a map with :type and :tag-name, or nil.
+   The type is :quoted for a quoted token that holds only the placeholder, or :comparison for a placeholder right
+   after a comparison operator once comments and quoted text are blanked.
+   The checks catch common misuses and are not a validator: SQL that the lexer misreads can hide an invalid use,
+   and a quoted placeholder with other text around it is not checked."
   [sql retained]
   (when (seq retained)
     ;; Native parameter substitution still expands placeholders inside quoted text.
     (if-let [tag-name (some (fn [[token comment]]
                               (when-not comment
-                                (retained-tag-in template-tag-use-pattern token retained)))
+                                (when-let [[_ _ tag-name] (re-matches quoted-placeholder-pattern token)]
+                                  (retained tag-name))))
                             (re-seq sql-comments-and-quoted-text sql))]
       {:type :quoted, :tag-name tag-name}
       (let [sql (str/replace sql sql-comments-and-quoted-text
@@ -699,8 +708,10 @@
              [:template_tags {:optional true}
               [:maybe [:map-of
                        {:description (str "One entry per {{tag}} in the SQL, keyed by tag name; a name "
-                                          "absent from the SQL is an error. The shape get_content "
-                                          "returns round-trips verbatim.")}
+                                          "absent from the SQL is an error. On update, a tag left out keeps "
+                                          "the card's stored settings when the card already has a tag of that "
+                                          "name. The shape get_content returns is accepted back, but a field "
+                                          "filter's stored alias and options are not kept.")}
                        :keyword
                        [:map
                         [:type [:enum {:description (str "\"dimension\" = field filter, a widget bound to a column — "
