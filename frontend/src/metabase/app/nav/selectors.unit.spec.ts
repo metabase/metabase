@@ -1,9 +1,11 @@
+import { setupBasename } from "__support__/basename";
 import { createMockState } from "__support__/state";
 import type { Location } from "metabase/router";
 import type { RouterProps } from "metabase/selectors/app";
 import { createMockUser } from "metabase-types/api/mocks";
 
 import {
+  getCollectionId,
   getIsAppBarVisible,
   getIsCollectionPathVisible,
   getIsNavBarEnabled,
@@ -81,3 +83,22 @@ describe("NavBar / AppBar visibility", () => {
     ).toBe(true);
   });
 });
+
+// AppBar reads getCollectionId with no router props, so it falls back to
+// `window.location.pathname`, which carries the basename under a subpath.
+describe.each(["", "/metabase"])(
+  "getCollectionId without router props, basename %j",
+  (basename) => {
+    setupBasename(basename);
+
+    afterEach(() => {
+      window.history.replaceState({}, "", "/");
+    });
+
+    it("reads the collection id from a collection page URL", () => {
+      window.history.replaceState({}, "", `${basename}/collection/5-foo`);
+
+      expect(getCollectionId(createMockState())).toBe(5);
+    });
+  },
+);

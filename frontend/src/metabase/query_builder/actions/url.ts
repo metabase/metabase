@@ -5,8 +5,11 @@ import { isEqualCard } from "metabase/common/utils/card";
 import { selectQuestionFromOptsBuilder } from "metabase/metadata-store";
 import { createThunkAction } from "metabase/redux";
 import type { Path } from "metabase/router";
-import { getPendingNavigationPath, navigate } from "metabase/router";
-import { getBasename } from "metabase/utils/basename";
+import {
+  getPendingNavigationPath,
+  navigate,
+  stripBasename,
+} from "metabase/router";
 import { uuid } from "metabase/utils/uuid";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
@@ -99,11 +102,8 @@ export const updateUrl = createThunkAction(
       // pristine default view of that table, keep the canonical /table URL.
       // Any edit falls through to /question#hash and stays there — we don't
       // convert a /question entry point into /table.
-      // Compare against the basename-aware path so this still works under
-      // subpath deployments (e.g. /mb/table/...).
-      const isOnTableRoute = window.location.pathname.startsWith(
-        `${getBasename()}/table/`,
-      );
+      const currentPathname = stripBasename(window.location.pathname);
+      const isOnTableRoute = currentPathname.startsWith("/table/");
       const tableUrl =
         isOnTableRoute && objectId == null && queryBuilderMode === "view"
           ? getTableUrlForPristineQuestion(
@@ -126,7 +126,7 @@ export const updateUrl = createThunkAction(
       };
 
       const isSameURL =
-        to.pathname === window.location.pathname &&
+        to.pathname === currentPathname &&
         (to.search || "") === (window.location.search || "") &&
         (to.hash || "") === (window.location.hash || "");
       const isSameCard =
