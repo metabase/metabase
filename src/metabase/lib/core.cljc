@@ -1862,6 +1862,18 @@
 (shared.ns/import-fn metabase.lib.parameters.parse.types/optional                  parsed-optional-param)
 (shared.ns/import-fn metabase.lib.parameters.parse.types/optional?                 parsed-optional-param?)
 
+(def max-snippet-expansions
+  "The most native query snippets that one expansion of the snippets of a native query may expand.
+
+  **Code Health:** Healthy."
+  metabase.lib.parameters.parse/max-snippet-expansions)
+
+(def max-substituted-sql-length
+  "The longest SQL that substituting the parameters and snippets of a native query may produce.
+
+  **Code Health:** Healthy."
+  metabase.lib.parameters.parse/max-substituted-sql-length)
+
 (def parsed-param-no-value-placeholder
   "Convenience for representing an *optional* parameter present in a query but whose value is unspecified in the param
   values.

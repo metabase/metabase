@@ -1,0 +1,18 @@
+## No foreign key on source_question_id: a snapshot keeps the id after its original is deleted, to show that the
+## original is gone.
+
+databaseChangeLog:
+  - changeSet:
+      id: bkgnzj
+      author: johnswanson
+      comment: Add report_card.source_question_id, the question a sandbox question was copied from
+      changes:
+        - addColumn:
+            tableName: report_card
+            columns:
+              - column:
+                  name: source_question_id
+                  type: int
+                  remarks: The Card a sandbox question was copied from; null for every other card
+                  constraints:
+                    nullable: true

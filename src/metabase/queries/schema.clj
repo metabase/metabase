@@ -200,6 +200,7 @@
    [:public_uuid                               {:optional true} [:maybe :string]]
    [:made_public_by_id                         {:optional true} [:maybe ::lib.schema.id/user]]
    [:sandbox_id                                {:optional true} [:maybe ::lib.schema.id/sandbox]]
+   [:source_question_id                        {:optional true} [:maybe ::lib.schema.id/card]]
    [:enable_embedding                          {:optional true} [:maybe :boolean]]
    [:embedding_params                          {:optional true} [:maybe ms/EmbeddingParams]]
    [:cache_ttl                                 {:optional true} [:maybe :int]]
