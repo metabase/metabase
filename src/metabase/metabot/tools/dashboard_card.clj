@@ -264,7 +264,8 @@
                           "joins" "source-table" "source-card" "source-field" "join-alias"}
         outside-clauses #{:segment :measure :metric "segment" "measure" "metric"}]
     (boolean (some #(or (and (map? %) (some outside-keys (keys %)))
-                        (and (vector? %) (contains? outside-clauses (first %))))
+                        ;; A map entry is a vector too: a custom column named `metric` is not a reference
+                        (and (vector? %) (not (map-entry? %)) (contains? outside-clauses (first %))))
                    (tree-seq coll? seq stages)))))
 
 (defn- unordered-limit-before-last?

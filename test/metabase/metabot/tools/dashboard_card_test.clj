@@ -404,7 +404,7 @@
     (do-with-rows-dashboard
      (venues-rows) (mt/$ids venues [:dimension $price])
      (fn [{:keys [dashboard-id dashcard-id]}]
-       (mt/with-temp [:model/Segment {segment-id :id} {:table_id (mt/id :venues)}]
+       (mt/with-temp [:model/Segment {segment-pid :entity_id} {:table_id (mt/id :venues)}]
          (let [table (fn [t] [(:name (mt/db)) "PUBLIC" t])
                col   (fn [t c] [(:name (mt/db)) "PUBLIC" t c])
                run   (fn [stages]
@@ -428,14 +428,25 @@
                                    [{"source-table" (table "USERS"), "aggregation" [["count" {}]]}]]
                                   ;; Preprocessing expands these into their own definitions, which can join other tables
                                   ["a saved segment"
-                                   [{"filters" [["segment" {} segment-id]], "aggregation" [["count" {}]]}]]
+                                   [{"filters" [["segment" {} segment-pid]], "aggregation" [["count" {}]]}]]
                                   ["a saved measure"
-                                   [{"aggregation" [["measure" {} 1]]}]]
+                                   [{"aggregation" [["measure" {} "aMeasureEntityIdXXXXX"]]}]]
                                   ["a saved metric"
-                                   [{"aggregation" [["metric" {} 1]]}]]]]
+                                   [{"aggregation" [["metric" {} "aMetricEntityIdXXXXXX"]]}]]]]
              (testing what
                (is (=? {:error {:code ::dashboard-card/stages-outside-card}}
                        (run stages)))))))))))
+
+(deftest stages-with-a-custom-column-named-like-a-reference-test
+  (testing "a custom column may be named `metric` or `segment`: only a clause of that name reads outside the card"
+    (do-with-rows-dashboard
+     (venues-rows) (mt/$ids venues [:dimension $price])
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (is (=? {:structured-output {:returned 1}}
+               (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
+                          {:dashcard_id dashcard-id
+                           :stages      [{"expressions" {"metric" ["*" {} ["field" {} "PRICE"] 2]}}
+                                         {"aggregation" [["sum" {} ["field" {} "metric"]]]}]})))))))
 
 (deftest stages-with-an-unordered-limit-before-the-last-test
   (testing "a stage before the last may limit its rows only when it sorts them"
