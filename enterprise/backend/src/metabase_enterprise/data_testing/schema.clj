@@ -179,6 +179,16 @@
          [:updated_at ms/TemporalInstant]]
         fixture-fields))
 
+(mr/def ::test-fixture.usage
+  [:map {:closed true}
+   [:tests [:sequential [:map {:closed true}
+                         [:test_type  ::test-type]
+                         [:id         ms/PositiveInt]
+                         [:name       :string]
+                         [:subject_id ms/PositiveInt]
+                         [:table_id   {:optional true} [:maybe ms/PositiveInt]]]]]
+   [:unreadable_test_count ms/IntGreaterThanOrEqualToZero]])
+
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
   [:map {:closed true}

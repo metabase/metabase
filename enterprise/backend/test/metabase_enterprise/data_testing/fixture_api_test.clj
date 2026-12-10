@@ -30,6 +30,7 @@
           (doseq [request [[:get 402 "ee/test-fixture"]
                            [:post 402 "ee/test-fixture" (body "f")]
                            [:get 402 path]
+                           [:get 402 (str path "/tests")]
                            [:put 402 path {:name "g"}]
                            [:delete 402 path]]]
             (mt/assert-has-premium-feature-error
@@ -96,6 +97,81 @@
   "Inputs that name the fixture with `entity-id`."
   [entity-id]
   [{:table {:schema "PUBLIC" :name "ORDERS"} :format :fixture :fixture_id entity-id}])
+
+(deftest tests-using-fixture-test
+  (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+    (mt/with-temp [:model/TestFixture {used-id :id used-eid :entity_id} {:name "used"}
+                   :model/TestFixture {free-id :id}                     {:name "free"}
+                   :model/TestFixture {other-eid :entity_id}            {:name "other"}
+                   :model/Card        {card-id :id}                     {}
+                   :model/Transform   {transform-id :id}                {}
+                   :model/Segment     {segment-id :id}                  (data-testing.test-util/segment-on (mt/id :people) "A segment")
+                   :model/Measure     {measure-id :id}                  (data-testing.test-util/measure-on (mt/id :orders) "A measure")
+                   :model/TransformTest {transform-test-id :id}         {:transform_id transform-id
+                                                                         :name         "Orders check"
+                                                                         :inputs       (naming used-eid)}
+                   :model/CardTest    {card-test-id :id}                {:card_id card-id
+                                                                         :name    "Revenue check"
+                                                                         :inputs  (naming used-eid)}
+                   :model/SegmentTest {segment-test-id :id}             {:segment_id segment-id
+                                                                         :name       "People check"
+                                                                         :inputs     (naming used-eid)}
+                   :model/MeasureTest {measure-test-id :id}             {:measure_id measure-id
+                                                                         :name       "Total check"
+                                                                         :inputs     (naming used-eid)}
+                   :model/CardTest    _                                 {:card_id card-id
+                                                                         :name    "Names another fixture"
+                                                                         :inputs  (naming other-eid)}]
+      (testing "GET /:id/tests lists the tests that name the fixture, by type and then by name, each with what it tests"
+        (is (= {:tests                 [{:test_type "card" :id card-test-id :name "Revenue check" :subject_id card-id}
+                                        {:test_type  "measure"
+                                         :id         measure-test-id
+                                         :name       "Total check"
+                                         :subject_id measure-id
+                                         :table_id   (mt/id :orders)}
+                                        {:test_type  "segment"
+                                         :id         segment-test-id
+                                         :name       "People check"
+                                         :subject_id segment-id
+                                         :table_id   (mt/id :people)}
+                                        {:test_type  "transform"
+                                         :id         transform-test-id
+                                         :name       "Orders check"
+                                         :subject_id transform-id}]
+                :unreadable_test_count 0}
+               (mt/user-http-request :crowberto :get 200 (str "ee/test-fixture/" used-id "/tests")))))
+      (testing "a fixture that no test names lists none, though other tests name other fixtures"
+        (is (= {:tests [] :unreadable_test_count 0}
+               (mt/user-http-request :crowberto :get 200 (str "ee/test-fixture/" free-id "/tests")))))
+      (testing "a fixture that does not exist is a 404"
+        (mt/user-http-request :crowberto :get 404 (str "ee/test-fixture/" Integer/MAX_VALUE "/tests"))))))
+
+(deftest tests-using-fixture-counts-unreadable-tests-test
+  (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection  {coll-id :id}                           {}
+                     :model/Collection  {hidden-coll-id :id}                    {}
+                     :model/Card        {card-id :id}                           {:collection_id coll-id}
+                     :model/Card        {hidden-card-id :id}                    {:collection_id hidden-coll-id}
+                     :model/TestFixture {fixture-id :id fixture-eid :entity_id} {:name "used"}
+                     :model/CardTest    {test-id :id}                           {:card_id card-id
+                                                                                 :name    "Visible check"
+                                                                                 :inputs  (naming fixture-eid)}
+                     :model/CardTest    {hidden-test-id :id}                    {:card_id hidden-card-id
+                                                                                 :name    "Hidden check"
+                                                                                 :inputs  (naming fixture-eid)}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+        (let [path (str "ee/test-fixture/" fixture-id "/tests")]
+          (testing "control: an admin reads both tests"
+            (is (= {:tests                 [{:test_type "card" :id hidden-test-id :name "Hidden check" :subject_id hidden-card-id}
+                                            {:test_type "card" :id test-id :name "Visible check" :subject_id card-id}]
+                    :unreadable_test_count 0}
+                   (mt/user-http-request :crowberto :get 200 path))))
+          (mt/with-data-analyst-role! (mt/user->id :lucky)
+            (testing "a user who cannot read one of the tests gets the test they read, and the number of the others"
+              (is (= {:tests                 [{:test_type "card" :id test-id :name "Visible check" :subject_id card-id}]
+                      :unreadable_test_count 1}
+                     (mt/user-http-request :lucky :get 200 path))))))))))
 
 (deftest delete-in-use-test
   ;; A transform test is readable only where transforms are enabled.
@@ -169,6 +245,7 @@
           (doseq [request [[:get 403 "ee/test-fixture"]
                            [:post 403 "ee/test-fixture" (body "f")]
                            [:get 403 path]
+                           [:get 403 (str path "/tests")]
                            [:put 403 path {:name "t"}]
                            [:delete 403 path]]]
             (apply mt/user-http-request :rasta request)))
@@ -176,6 +253,7 @@
           (mt/with-model-cleanup [:model/TestFixture]
             (testing "a Data Studio user reads, creates, edits and deletes fixtures"
               (mt/user-http-request :lucky :get 200 path)
+              (mt/user-http-request :lucky :get 200 (str path "/tests"))
               (mt/user-http-request :lucky :post 200 "ee/test-fixture" (body "by lucky"))
               (mt/user-http-request :lucky :put 200 path {:name "Edited"})
               (mt/user-http-request :lucky :delete 204 path))))))))

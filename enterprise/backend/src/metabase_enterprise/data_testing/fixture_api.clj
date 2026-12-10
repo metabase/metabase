@@ -73,26 +73,38 @@
     (data-testing.models.test-fixture/update-test-fixtures! [(assoc body :id id)]))
   (fixture-response (data-testing.db/test-fixture id)))
 
+(defn- tests-using
+  [fixture]
+  (let [tests (data-testing.fixture/tests-naming (:entity_id fixture))]
+    {:tests                 (into [] (comp (filter :can_read) (map #(dissoc % :can_read))) tests)
+     :unreadable_test_count (count (remove :can_read tests))}))
+
+(api.macros/defendpoint :get "/:id/tests" :- ::data-testing.schema/test-fixture.usage
+  "List the saved tests that name the test fixture in an input, by type and then by name. Only the tests that the
+  caller can read are listed; `unreadable_test_count` gives the number of the others."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (tests-using (api/read-check (data-testing.db/test-fixture id))))
+
 (defn- check-unused
   "Throw a 400 when saved tests name `fixture` in their inputs. The response lists, under `tests`, those the current
   user can read, and gives the number of the others under `unreadable_test_count`."
   [fixture]
-  (when-let [tests (seq (data-testing.fixture/tests-naming (:entity_id fixture)))]
-    (let [fixture-name (pr-str (:name fixture))
-          readable     (into [] (comp (filter :can_read) (map #(dissoc % :can_read))) tests)
-          unreadable   (count (remove :can_read tests))
-          message      (if (seq readable)
-                         (tru "Test fixture {0} is used by these tests: {1}. Change their inputs, or delete them, before deleting it."
-                              fixture-name (str/join ", " (map (comp pr-str :name) readable)))
-                         (tru "Test fixture {0} is used by tests, and cannot be deleted while they use it." fixture-name))]
-      (throw (ex-info (cond-> message
-                        (pos? unreadable) (str " " (trun "{0} test that you cannot read uses it."
-                                                         "{0} tests that you cannot read use it."
-                                                         unreadable)))
-                      {:status-code           400
-                       :tests                 readable
-                       :unreadable_test_count unreadable
-                       :response/keys         #{:tests :unreadable_test_count}})))))
+  (let [{readable :tests unreadable :unreadable_test_count} (tests-using fixture)]
+    (when (or (seq readable) (pos? unreadable))
+      (let [fixture-name (pr-str (:name fixture))
+            message      (if (seq readable)
+                           (tru "Test fixture {0} is used by these tests: {1}. Change their inputs, or delete them, before deleting it."
+                                fixture-name (str/join ", " (map (comp pr-str :name) readable)))
+                           (tru "Test fixture {0} is used by tests, and cannot be deleted while they use it." fixture-name))]
+        (throw (ex-info (cond-> message
+                          (pos? unreadable) (str " " (trun "{0} test that you cannot read uses it."
+                                                           "{0} tests that you cannot read use it."
+                                                           unreadable)))
+                        {:status-code           400
+                         :tests                 readable
+                         :unreadable_test_count unreadable
+                         :response/keys         #{:tests :unreadable_test_count}}))))))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
   "Delete a test fixture. Refused with a 400 while any saved test has an input that names the fixture: the response
