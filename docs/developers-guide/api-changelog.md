@@ -16,6 +16,11 @@ summary: Breaking changes to the Metabase API, listed by release.
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
 
+- `GET /api/setting/:key` and `PUT /api/setting/:key` return `410 Gone` to an admin for a setting that Metabase
+  removed, with a message that says so. Before, they returned `500 Internal Server Error`. Other users still get
+  `403 Forbidden`, and `PUT /api/setting` still skips the key. The removed `-site-url`, also spelled `_site_url` or
+  `-site_url`, no longer reads or writes the active `site-url`.
+
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
   uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain
