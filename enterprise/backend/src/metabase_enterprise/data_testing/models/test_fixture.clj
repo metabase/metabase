@@ -171,7 +171,6 @@
     (data-testing.db/dependency-test-fixture-items)))
 
 (defmethod dependencies/spec :model/TestFixture [_model]
-  {:type                    :test-fixture
-   :used-by-dependent-only? true
-   :items                   dependency-items
-   :named-by                data-testing.dependencies/saved-tests-naming-fixtures})
+  {:type     :test-fixture
+   :items    dependency-items
+   :named-by data-testing.dependencies/saved-tests-naming-fixtures})

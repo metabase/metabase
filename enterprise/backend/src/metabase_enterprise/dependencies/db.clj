@@ -224,13 +224,13 @@
 
 (mu/defn- uses-expr :- [:maybe ::funnysql.schema/expr]
   "Matches the Dependencies to an entity of `entity-type` that the list of unreferenced entities counts as its uses:
-  all of them for a type whose spec says `:used-by-dependent-only?`, and otherwise those not from a `:dependent-only?`
-  entity. Nil when every one counts."
+  those from a type whose spec has no `:counts-as-use-of`, or names `entity-type` in it. Nil when every one counts."
   [entity-type :- ::deps.dependency-types/dependency-types]
-  (when-not (:used-by-dependent-only? (dependencies/entity-spec entity-type))
-    (when-let [dependent-only (seq (filter (comp :dependent-only? dependencies/entity-spec)
-                                           deps.dependency-types/dependency-types))]
-      [:not-in :dep.from_entity_type (mapv name dependent-only)])))
+  (when-let [not-counted (seq (remove (fn [from-type]
+                                        (let [counted (:counts-as-use-of (dependencies/entity-spec from-type))]
+                                          (or (nil? counted) (contains? counted entity-type))))
+                                      deps.dependency-types/dependency-types))]
+    [:not-in :dep.from_entity_type (mapv name not-counted)]))
 
 (mu/defn- item-query-join :- [:map {:closed true}
                               [:join        ::funnysql.schema/clause.left-join]

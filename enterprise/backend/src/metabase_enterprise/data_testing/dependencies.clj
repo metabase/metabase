@@ -158,6 +158,7 @@
    {:keys [test-type subject-key database-columns] :as test-spec} :- :map]
   {:type                  (test-type->entity-type test-type)
    :dependent-only?       true
+   :counts-as-use-of      #{:test-fixture}
    :items                 #(items model test-spec %)
    :hydrate               #(hydrate test-spec %)
    :dependencies          saved-test-dependencies
