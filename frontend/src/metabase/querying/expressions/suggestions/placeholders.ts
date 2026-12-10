@@ -107,7 +107,11 @@ export function withPlaceholders<T extends Completion>(
   };
 }
 
-function insertWithPlaceholders(
+/**
+ * Inserts `template`, a CodeMirror snippet, from `from` to `to` as its own undo step. Its fields
+ * become placeholders, and the first one gets selected.
+ */
+export function insertSnippet(
   view: EditorView,
   template: string,
   from: number,
@@ -194,7 +198,7 @@ function argumentsOnOpeningParenthesis(
       if (isEmpty(template) || !template.includes("${")) {
         return false;
       }
-      insertWithPlaceholders(view, template, from, to);
+      insertSnippet(view, template, from, to);
       return true;
     }),
   );

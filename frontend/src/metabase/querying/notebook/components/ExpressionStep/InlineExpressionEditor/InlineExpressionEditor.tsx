@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useEffect, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { t } from "ttag";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
@@ -6,6 +7,7 @@ import {
   CodeMirror,
   type CodeMirrorRef,
 } from "metabase/common/components/CodeMirror";
+import { ExpressionListPanel } from "metabase/querying/components/expressions/ExpressionListPanel";
 import type { ExpressionError } from "metabase/querying/expressions";
 import { Box, Flex } from "metabase/ui";
 import * as Lib from "metabase-lib";
@@ -25,6 +27,7 @@ import {
 import { DraftActionButton } from "./DraftActionButton";
 import { EditorFrame } from "./EditorFrame";
 import { ErrorBar } from "./ErrorBar";
+import { ExpressionListButton } from "./ExpressionListButton";
 import S from "./InlineExpressionEditor.module.css";
 import {
   type ErrorRange,
@@ -32,6 +35,7 @@ import {
   useInlineEditorExtensions,
 } from "./extensions";
 import { useExpressionDraft } from "./use-expression-draft";
+import { useExpressionList } from "./use-expression-list";
 
 const BASIC_SETUP = {
   lineNumbers: false,
@@ -59,8 +63,11 @@ export function InlineExpressionEditor({
   updateQuery,
   onDraftNameChange,
 }: InlineExpressionEditorProps) {
-  const { closeEditor, runAfterDiscard, setIsDirty } = useNotebookEditor();
+  const { closeEditor, runAfterDiscard, setIsDirty, sidePanelContainer } =
+    useNotebookEditor();
   const editorRef = useRef<CodeMirrorRef>(null);
+  const expressionList = useExpressionList(editorRef);
+  const hasExpressionList = sidePanelContainer != null;
   const databaseId = Lib.databaseID(query);
   const { data: database } = useGetDatabaseQuery(
     databaseId != null ? { id: databaseId } : skipToken,
@@ -134,6 +141,7 @@ export function InlineExpressionEditor({
     database,
     hasLinter: false,
     hasCodeAssistance: true,
+    openExpressionList: hasExpressionList ? expressionList.open : undefined,
     extensions: [customTooltip, functionHover, inlineExtensions],
   });
 
@@ -177,7 +185,21 @@ export function InlineExpressionEditor({
             />
           )}
         </Box>
-        <Flex justify="flex-end" flex="none" h="1.5rem" mt="1.25rem" ml="auto">
+        <Flex
+          align="center"
+          gap="md"
+          justify="flex-end"
+          flex="none"
+          h="1.5rem"
+          mt="1.25rem"
+          ml="auto"
+        >
+          {hasExpressionList && (
+            <ExpressionListButton
+              isOpen={expressionList.state != null}
+              onToggle={expressionList.toggle}
+            />
+          )}
           <DraftActionButton
             action={draft.action}
             isApplying={draft.isApplying}
@@ -190,6 +212,19 @@ export function InlineExpressionEditor({
       {draft.error != null && <ErrorBar message={draft.error.message} />}
       {portal}
       {functionHoverPortal}
+      {sidePanelContainer != null &&
+        expressionList.state != null &&
+        createPortal(
+          <ExpressionListPanel
+            key={expressionList.state.key}
+            database={database}
+            reportTimezone={reportTimezone}
+            initialFunctionName={expressionList.state.initialFunctionName}
+            onSnippetInsert={expressionList.insert}
+            onClose={expressionList.close}
+          />,
+          sidePanelContainer,
+        )}
     </EditorFrame>
   );
 }

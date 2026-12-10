@@ -26,6 +26,8 @@ export type NotebookProps = {
   readOnly?: boolean;
   modelsFilterList?: DataPickerValue["model"][];
   dataPickerOptions?: NotebookDataPickerOptions;
+  /** Where the custom column editor shows the list of expressions, next to the notebook. */
+  sidePanelContainer?: HTMLElement | null;
 };
 
 export const Notebook = ({
@@ -41,6 +43,7 @@ export const Notebook = ({
   setQueryBuilderMode,
   modelsFilterList,
   dataPickerOptions,
+  sidePanelContainer,
 }: NotebookProps) => {
   const dispatch = useDispatch();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -55,7 +58,10 @@ export const Notebook = ({
       modelsFilterList={modelsFilterList}
       dataPickerOptions={dataPickerOptions}
     >
-      <NotebookEditorProvider rootRef={rootRef}>
+      <NotebookEditorProvider
+        rootRef={rootRef}
+        sidePanelContainer={sidePanelContainer}
+      >
         <Box ref={rootRef} pos="relative" p={{ base: "1rem", sm: "2rem" }}>
           <NotebookStepList
             updateQuestion={handleUpdateQuestion}

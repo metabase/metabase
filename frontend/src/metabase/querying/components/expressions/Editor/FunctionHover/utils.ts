@@ -1,8 +1,7 @@
-import { hasRequiredFeature } from "metabase/databases";
 import {
   expressionModeSupportsClause,
-  getClauseDefinition,
   getMBQLName,
+  isClauseSupported,
   tokenAtPos,
 } from "metabase/querying/expressions";
 import { CALL } from "metabase/querying/expressions/pratt";
@@ -39,7 +38,7 @@ export function hasReference(
 ) {
   return (
     !isEmpty(database) &&
-    hasRequiredFeature(database, getClauseDefinition(name).requiresFeature) &&
+    isClauseSupported(name, database) &&
     expressionModeSupportsClause(expressionMode, name)
   );
 }

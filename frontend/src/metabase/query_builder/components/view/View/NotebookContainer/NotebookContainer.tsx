@@ -41,6 +41,8 @@ export const NotebookContainer = ({
   setQueryBuilderMode,
 }: NotebookContainerProps) => {
   const [shouldShowNotebook, setShouldShowNotebook] = useState(isOpen);
+  const [sidePanelContainer, setSidePanelContainer] =
+    useState<HTMLDivElement | null>(null);
   const { width: windowWidth } = useWindowSize();
 
   useEffect(() => {
@@ -145,8 +147,17 @@ export const NotebookContainer = ({
             runQuestionQuery={runQuestionQuery}
             setQueryBuilderMode={setQueryBuilderMode}
             hasVisualizeButton={hasVisualizeButton}
+            sidePanelContainer={sidePanelContainer}
           />
         </Box>
+      )}
+
+      {shouldShowNotebook && (
+        <Flex
+          ref={setSidePanelContainer}
+          miw={0}
+          data-testid="notebook-side-panel"
+        />
       )}
 
       {renderNativePreview && (

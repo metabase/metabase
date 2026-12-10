@@ -23,4 +23,6 @@ export type NotebookEditorContextValue = {
   setIsDirty: (isDirty: boolean) => void;
   /** Runs `action` at once, or after the user discards the changed draft. */
   runAfterDiscard: (action: () => void) => void;
+  /** Where the open editor can show a side panel, next to the notebook. */
+  sidePanelContainer: HTMLElement | null;
 };

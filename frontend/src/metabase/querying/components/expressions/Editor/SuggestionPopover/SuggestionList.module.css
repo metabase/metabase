@@ -53,7 +53,8 @@
   line-height: 1.22;
   white-space: nowrap;
 
-  &.columnName {
+  &.columnName,
+  &.textName {
     font-family: inherit;
     font-size: 0.875rem;
     line-height: 1.25rem;

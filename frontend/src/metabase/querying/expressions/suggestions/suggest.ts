@@ -18,12 +18,18 @@ export type SuggestOptions = {
   availableColumns: Lib.ColumnMetadata[];
   availableMetrics?: Lib.MetricMetadata[];
   hasCodeAssistance?: boolean;
+  /** Adds an option that opens the list of expressions. Needs `hasCodeAssistance`. */
+  openExpressionList?: OpenExpressionList;
 };
 
 import { getSupportedClauses } from "../clause";
 
 import { suggestAggregations } from "./aggregations";
 import { openWhenEmpty, suggestCommonFunctions } from "./common-functions";
+import {
+  type OpenExpressionList,
+  withExpressionListOption,
+} from "./expression-list";
 import { suggestFields } from "./fields";
 import { suggestFunctions } from "./functions";
 import { suggestLiterals } from "./literals";
@@ -75,9 +81,14 @@ function assistedSuggestions(options: SuggestOptions): Extension {
     quietOnPlaceholder(suggestMeasures(options)),
     quietOnPlaceholder(suggestSegments(options)),
   ].filter(isNotNull);
+  const complete = inSections(combine(sources.map(withOwnFilter)));
   const completion = autocompletion({
     ...AUTOCOMPLETION_CONFIG,
-    override: [inSections(combine(sources.map(withOwnFilter)))],
+    override: [
+      options.openExpressionList != null
+        ? withExpressionListOption(complete, options.openExpressionList)
+        : complete,
+    ],
   });
 
   const clauses = getSupportedClauses(options);

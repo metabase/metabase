@@ -81,6 +81,17 @@ export const clausesForMode = memoize((expressionMode: Lib.ExpressionMode) => {
     .sort((a, b) => a.name.localeCompare(b.name));
 });
 
+/** True when the database has the features that the function needs. */
+export function isClauseSupported(
+  name: Lib.DefinedClauseName,
+  database: Pick<Database, "features">,
+) {
+  return hasRequiredFeature(
+    database,
+    getClauseDefinition(name).requiresFeature,
+  );
+}
+
 export function getSupportedClauses({
   expressionMode,
   database,
@@ -90,9 +101,7 @@ export function getSupportedClauses({
 }) {
   return clausesForMode(expressionMode)
     .filter(
-      (clause) =>
-        database != null &&
-        hasRequiredFeature(database, clause.requiresFeature),
+      (clause) => database != null && isClauseSupported(clause.name, database),
     )
     .filter(function disableOffsetInFilterExpressions(clause) {
       const isOffset = clause.name === "offset";

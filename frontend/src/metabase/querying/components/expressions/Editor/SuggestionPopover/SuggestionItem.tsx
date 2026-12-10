@@ -3,6 +3,7 @@ import { type MouseEvent, useEffect, useRef } from "react";
 
 import { QueryColumnInfoIcon } from "metabase/common/components/MetadataInfo/QueryColumnInfoIcon";
 import {
+  EXPRESSION_LIST_COMPLETION_TYPE,
   type ExpressionSuggestion,
   type FunctionSummaryOptions,
   getFunctionSummary,
@@ -77,7 +78,10 @@ export function SuggestionItem({
         gap="sm"
         miw={0}
         flex={hasDescription ? "0 0 12.5rem" : 1}
-        className={cx(S.name, { [S.columnName]: !isEmpty(column) })}
+        className={cx(S.name, {
+          [S.columnName]: !isEmpty(column),
+          [S.textName]: option.type === EXPRESSION_LIST_COMPLETION_TYPE,
+        })}
       >
         {!isEmpty(option.column) && (
           <QueryColumnInfoIcon

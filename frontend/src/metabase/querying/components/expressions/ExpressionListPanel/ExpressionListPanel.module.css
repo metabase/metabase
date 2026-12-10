@@ -1,0 +1,53 @@
+.panel {
+  position: relative;
+  width: 360px;
+  min-width: 0;
+  height: 100%;
+  border-left: 1px solid var(--mb-color-border-neutral);
+  background-color: var(--mb-color-background_surface-primary);
+}
+
+.page,
+.detailPage {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.page[aria-hidden="true"] {
+  visibility: hidden;
+}
+
+.detailPage {
+  position: absolute;
+  inset: 0;
+  background-color: var(--mb-color-background_surface-primary);
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  padding: 0 var(--mantine-spacing-xl);
+}
+
+.tabs {
+  padding: 4px;
+}
+
+.tabLabel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 25px;
+  padding: 0;
+  font-size: var(--mantine-font-size-md);
+  font-weight: 700;
+  line-height: 1.22;
+  color: var(--mb-color-text-primary);
+}
+
+.detailScrollArea {
+  flex: 1;
+  min-height: 0;
+}

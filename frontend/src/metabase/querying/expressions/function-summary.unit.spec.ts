@@ -1,22 +1,32 @@
 import { createMockDatabase } from "metabase-types/api/mocks";
 
-import { getFunctionSummary } from "./function-summary";
+import { getFirstSentence, getFunctionSummary } from "./function-summary";
 
 const OPTIONS = { database: createMockDatabase(), reportTimezone: "UTC" };
 
 describe("getFunctionSummary", () => {
-  it("should give the first sentence of the description as plain text", () => {
+  it("should give the short copy written for the function", () => {
     expect(getFunctionSummary("lower", OPTIONS)).toBe(
-      "Returns the string of text in all lower case.",
+      "Changes text to lower case.",
     );
   });
 
+  it("should give the first sentence of the description as plain text without short copy", () => {
+    expect(getFunctionSummary("if", OPTIONS)).toBe("Alias for case().");
+  });
+});
+
+describe("getFirstSentence", () => {
   it("should not end the sentence at an abbreviation in parentheses", () => {
-    expect(getFunctionSummary("contains", OPTIONS)).toBe(
-      "Returns true if string1 contains string2 within it (or string3, etc. if specified).",
-    );
-    expect(getFunctionSummary("domain", OPTIONS)).toBe(
-      'Extracts the domain name (eg. "metabase") from a URL or email',
-    );
+    expect(
+      getFirstSentence(
+        "Returns true if a contains b (or c, etc. if specified). More text.",
+      ),
+    ).toBe("Returns true if a contains b (or c, etc. if specified).");
+    expect(
+      getFirstSentence(
+        'Extracts the domain name (eg. "metabase") from a URL or email',
+      ),
+    ).toBe('Extracts the domain name (eg. "metabase") from a URL or email');
   });
 });
