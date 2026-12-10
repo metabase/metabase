@@ -199,8 +199,8 @@
    (prometheus/histogram :metabase-search/operation-duration-ms
                          {:description (str "Search duration in milliseconds, once per API search, Metabot search or "
                                             "ranked MCP search. The caller is `api`, `metabot` or `mcp`. The outcome "
-                                            "is `success`, `partial` (a Metabot search returned results although "
-                                            "some of its queries failed), `rejected` (a 4xx error) or `error`.")
+                                            "is `success`, `partial` (a Metabot search completed although some of its "
+                                            "queries failed), `rejected` (a 4xx error) or `error`.")
                           :labels      [:caller :outcome]
                           ;; Three edges per decade (1, 2.5, 5), so a percentile read from these buckets is within a
                           ;; factor of 2.5 anywhere in the range. 30000 replaces 25000 because it is the search-permit
@@ -726,8 +726,8 @@
                           :buckets [10 100 1000 10000 60000]})
    (prometheus/histogram :metabase-metabot/search-permit-wait-ms
                          {:description (str "Wait in milliseconds per attempt to take a shared search permit, by "
-                                            "outcome: `acquired`, `timeout`, `interrupted` or `error`. Metabot and "
-                                            "MCP searches share the permits.")
+                                            "outcome: `acquired`, `timeout`, `interrupted` or `error`. Metabot, MCP "
+                                            "and Agent API searches share the permits.")
                           :labels      [:outcome]
                           ;; Edges at the thresholds a dashboard asks about, not evenly spaced: 10 ms (did the search
                           ;; wait at all), the usual response-time limits of 100 ms, 1 s and 10 s, and the 30 s
@@ -738,9 +738,9 @@
    ;; Refreshed at scrape time by the `pull-collector` in `metabase.metabot.tools.search`. They sample the permits, so
    ;; they miss a burst between two scrapes. The wait histogram records every attempt.
    (prometheus/gauge :metabase-metabot/search-permits-in-use
-                     {:description "Shared search permits held now by Metabot and MCP searches."})
+                     {:description "Shared search permits held now by Metabot, MCP and Agent API searches."})
    (prometheus/gauge :metabase-metabot/search-permits-waiting
-                     {:description "Metabot and MCP searches waiting now for a shared search permit."})
+                     {:description "Metabot, MCP and Agent API searches waiting now for a shared search permit."})
    (prometheus/counter :metabase-metabot/sql-reference-checks
                        {:description (str "Reference checks of Metabot SQL, by outcome: `ran`, `skipped` (no table check "
                                           "ran: the caller turned it off, the dialect has none, a table tag, or SQL "
