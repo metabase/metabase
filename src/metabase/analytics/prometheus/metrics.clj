@@ -199,13 +199,15 @@
    (prometheus/histogram :metabase-search/operation-duration-ms
                          {:description (str "Search duration in milliseconds, once per API search, Metabot search or "
                                             "ranked MCP search that reaches its handler, searches with no query text "
-                                            "included. Agent API searches are not counted. The caller is `api`, "
-                                            "`metabot` or `mcp`. The outcome is `success`, `partial` (a Metabot search "
-                                            "returned results although some of its queries failed, for example by "
-                                            "timing out waiting for a shared search permit), `rejected` (the handler "
-                                            "threw a 4xx error) or `error`. A Metabot search where no query succeeds, "
-                                            "and an MCP search where any query fails, take the outcome of the first "
-                                            "failure, and a permit timeout is `error`.")
+                                            "included; for MCP the timer covers the search and its collection paths, "
+                                            "not the response built from them. Agent API searches are not counted. The "
+                                            "caller is `api`, `metabot` or `mcp`. The outcome is `success`, `partial` "
+                                            "(a Metabot search completed although some of its queries failed, for "
+                                            "example by timing out waiting for a shared search permit, even if it "
+                                            "found nothing), `rejected` (the handler threw a 4xx error) or `error`. A "
+                                            "Metabot search where no query succeeds, and an MCP search where any query "
+                                            "fails, take the outcome of the first failure, and a permit timeout is "
+                                            "`error`.")
                           :labels      [:caller :outcome]
                           ;; Three edges per decade (1, 2.5, 5) up to 10000. 30000 replaces 25000 because it is the
                           ;; search-permit timeout and the default app-DB pool checkout timeout, so the share of
