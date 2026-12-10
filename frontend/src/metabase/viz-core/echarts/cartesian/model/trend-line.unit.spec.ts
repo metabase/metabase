@@ -165,4 +165,235 @@ describe("getTrendLines", () => {
       style: "dotted",
     });
   });
+
+  it("should fit the trend line to the client-aggregated data when a breakout is removed in viz settings (metabase#89153)", () => {
+    const monthCol = createMockColumn({ name: "CREATED_AT" });
+    const categoryCol = createMockColumn({ name: "CATEGORY" });
+    const countCol = createMockColumn({ name: "count" });
+
+    const d1 = "2024-01-01T00:00:00Z";
+    const d2 = "2024-01-11T00:00:00Z";
+    const d3 = "2024-01-21T00:00:00Z";
+
+    // Backend insight was fitted to un-aggregated per-category rows (100, 200, 300),
+    // which is half of the summed daily values plotted on screen (200, 400, 600).
+    const rawSeries: RawSeries = [
+      createMockSingleSeries(
+        {
+          id: 1,
+          visualization_settings: {
+            "graph.dimensions": ["CREATED_AT"],
+            "graph.metrics": ["count"],
+            "graph.show_trendline": true,
+          },
+        },
+        {
+          data: createMockDatasetData({
+            cols: [monthCol, categoryCol, countCol],
+            rows: [
+              [d1, "Doohickey", 100],
+              [d1, "Gadget", 100],
+              [d2, "Doohickey", 200],
+              [d2, "Gadget", 200],
+              [d3, "Doohickey", 300],
+              [d3, "Gadget", 300],
+            ],
+            insights: [
+              createMockInsight({
+                col: "count",
+                // Fitted to the un-summed rows (100 -> 200 -> 300)
+                slope: 100 / 10,
+                offset: 100 - (100 / 10) * (Date.parse(d1) / 86_400_000),
+              }),
+            ],
+          }),
+        },
+      ),
+    ];
+
+    const seriesModels = [
+      createMockSeriesModel({
+        dataKey: "1:count",
+        cardId: 1,
+        column: countCol,
+        color: SERIES_COLORS.count,
+      }),
+    ];
+
+    // After removing CATEGORY in viz settings, getJoinedCardsDataset sums per month
+    const chartDataset: ChartDataset = [
+      { [X_AXIS_DATA_KEY]: d1, "1:count": 200 },
+      { [X_AXIS_DATA_KEY]: d2, "1:count": 400 },
+      { [X_AXIS_DATA_KEY]: d3, "1:count": 600 },
+    ];
+
+    const settings: ComputedVisualizationSettings = {
+      "graph.dimensions": ["CREATED_AT"],
+      "graph.metrics": ["count"],
+      "graph.show_trendline": true,
+      "graph.y_axis.auto_range": true,
+      series: () => ({}),
+    };
+
+    const trendLinesModel = getTrendLines(
+      rawSeries,
+      [null, null],
+      yAxisScaleTransforms,
+      seriesModels,
+      chartDataset,
+      settings,
+      [],
+      renderingContext,
+    );
+
+    const trendValues = trendLinesModel?.dataset.map(
+      (datum) => datum["1:count_trend"],
+    );
+
+    expect(trendValues?.[0]).toBeCloseTo(200, 0);
+    expect(trendValues?.[1]).toBeCloseTo(400, 0);
+    expect(trendValues?.[2]).toBeCloseTo(600, 0);
+  });
+
+  it("should not double-apply column scale when fitting client-aggregated trend lines (metabase#89153)", () => {
+    const monthCol = createMockColumn({ name: "CREATED_AT" });
+    const categoryCol = createMockColumn({ name: "CATEGORY" });
+    const countCol = createMockColumn({ name: "count" });
+
+    const d1 = "2024-01-01T00:00:00Z";
+    const d2 = "2024-01-11T00:00:00Z";
+    const d3 = "2024-01-21T00:00:00Z";
+
+    const rawSeries: RawSeries = [
+      createMockSingleSeries(
+        { id: 1 },
+        {
+          data: createMockDatasetData({
+            cols: [monthCol, categoryCol, countCol],
+            rows: [
+              [d1, "A", 10],
+              [d1, "B", 10],
+              [d2, "A", 20],
+              [d2, "B", 20],
+              [d3, "A", 30],
+              [d3, "B", 30],
+            ],
+            insights: [
+              createMockInsight({ col: "count", slope: 1, offset: 0 }),
+            ],
+          }),
+        },
+      ),
+    ];
+
+    const seriesModels = [
+      createMockSeriesModel({
+        dataKey: "1:count",
+        cardId: 1,
+        column: countCol,
+        color: SERIES_COLORS.count,
+      }),
+    ];
+
+    const unscaledDataset: ChartDataset = [
+      { [X_AXIS_DATA_KEY]: d1, "1:count": 20 },
+      { [X_AXIS_DATA_KEY]: d2, "1:count": 40 },
+      { [X_AXIS_DATA_KEY]: d3, "1:count": 60 },
+    ];
+
+    const scaledChartDataset: ChartDataset = [
+      { [X_AXIS_DATA_KEY]: d1, "1:count": 200 },
+      { [X_AXIS_DATA_KEY]: d2, "1:count": 400 },
+      { [X_AXIS_DATA_KEY]: d3, "1:count": 600 },
+    ];
+
+    const settings: ComputedVisualizationSettings = {
+      "graph.dimensions": ["CREATED_AT"],
+      "graph.metrics": ["count"],
+      "graph.show_trendline": true,
+      "graph.y_axis.auto_range": true,
+      column: () => ({ scale: 10 }),
+      series: () => ({}),
+    };
+
+    const trendLinesModel = getTrendLines(
+      rawSeries,
+      [null, null],
+      yAxisScaleTransforms,
+      seriesModels,
+      scaledChartDataset,
+      settings,
+      [],
+      renderingContext,
+      undefined,
+      unscaledDataset,
+    );
+
+    const trendValues = trendLinesModel?.dataset.map(
+      (datum) => datum["1:count_trend"],
+    );
+
+    expect(trendValues?.[0]).toBeCloseTo(200, 0);
+    expect(trendValues?.[1]).toBeCloseTo(400, 0);
+    expect(trendValues?.[2]).toBeCloseTo(600, 0);
+  });
+
+  it("should omit the trend line if client aggregation leaves fewer than two distinct dates (metabase#89153)", () => {
+    const monthCol = createMockColumn({ name: "CREATED_AT" });
+    const categoryCol = createMockColumn({ name: "CATEGORY" });
+    const countCol = createMockColumn({ name: "count" });
+    const d1 = "2024-01-01T00:00:00Z";
+
+    const rawSeries: RawSeries = [
+      createMockSingleSeries(
+        { id: 1 },
+        {
+          data: createMockDatasetData({
+            cols: [monthCol, categoryCol, countCol],
+            rows: [
+              [d1, "A", 10],
+              [d1, "B", 20],
+            ],
+            insights: [
+              createMockInsight({ col: "count", slope: 1, offset: 0 }),
+            ],
+          }),
+        },
+      ),
+    ];
+
+    const seriesModels = [
+      createMockSeriesModel({
+        dataKey: "1:count",
+        cardId: 1,
+        column: countCol,
+        color: SERIES_COLORS.count,
+      }),
+    ];
+
+    const chartDataset: ChartDataset = [
+      { [X_AXIS_DATA_KEY]: d1, "1:count": 30 },
+    ];
+
+    const settings: ComputedVisualizationSettings = {
+      "graph.dimensions": ["CREATED_AT"],
+      "graph.metrics": ["count"],
+      "graph.show_trendline": true,
+      "graph.y_axis.auto_range": true,
+      series: () => ({}),
+    };
+
+    const trendLinesModel = getTrendLines(
+      rawSeries,
+      [null, null],
+      yAxisScaleTransforms,
+      seriesModels,
+      chartDataset,
+      settings,
+      [],
+      renderingContext,
+    );
+
+    expect(trendLinesModel).toBeUndefined();
+  });
 });
