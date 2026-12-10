@@ -19,7 +19,7 @@ To change how the values on an axis are formatted, like displaying values as a p
 
 ## X-axis settings
 
-![X-axis settings in the Axes tab: Show label, Label, Show lines and tick marks, and Scale](../../images/axes-settings-x-axis.png)
+![X-axis settings in the Axes tab: Show label, Label, Show lines and tick marks, and Scale](https://cdn.metabase.com/docs/960410a49f1e24b75c3648bad5699e9ed37b403a95be9b697dc5bf21a40e7e30/axes-settings-x-axis.png)
 
 (Or y-axis settings for row charts, see [axes on row charts](#axes-on-row-charts)).
 
@@ -40,15 +40,15 @@ How to display the axis line, tick marks, and the labels for each value on the a
 - **Compact**: Show the line and tick marks, and shorten the value labels. Metabase abbreviates numbers (20,000 becomes 20.0k) and the names of months and days (September 2018 becomes Sep 2018). Compact never rotates the labels.
 - **Rotate 45°** or **Rotate 90°**: Rotate the value labels, so that long labels fit.
 
-![The same box plot with the x-axis lines and tick marks set to Show, Hide, and Rotate 45°](../../images/axes-x-axis-lines-and-tick-marks.png)
+![The same box plot with the x-axis lines and tick marks set to Show, Hide, and Rotate 45°](https://cdn.metabase.com/docs/d12f268ee150f7bdd27170ce0e835cf876c68b3856956688a09d5c102921b1f3/axes-x-axis-lines-and-tick-marks.png)
 
 ### Scale (x-axis)
 
 How Metabase spaces values along the x-axis.
 
-![The same bar chart of orders by month, with March and April missing. On a Timeseries scale, the missing months leave a gap. On an Ordinal scale, the remaining months sit next to each other.](../../images/axes-x-axis-timeseries-vs-ordinal.png)
+![The same bar chart of orders by month, with March and April missing. On a Timeseries scale, the missing months leave a gap. On an Ordinal scale, the remaining months sit next to each other.](https://cdn.metabase.com/docs/863bc094571eade65eef6d9766ffb78c94c307a0fd9981e4e79b978d0cac0495/axes-x-axis-timeseries-vs-ordinal.png)
 
-![The same bar chart of orders grouped by order total in ranges of 20. On a Histogram scale, the bars sit flush against each other. On an Ordinal scale, each range is a separate bar with its own label.](../../images/axes-x-axis-histogram-vs-ordinal.png)
+![The same bar chart of orders grouped by order total in ranges of 20. On a Histogram scale, the bars sit flush against each other. On an Ordinal scale, each range is a separate bar with its own label.](https://cdn.metabase.com/docs/0ad53a140079cea1246c8b7beec70c3f38455a69178918b353c883fd237de6c6/axes-x-axis-histogram-vs-ordinal.png)
 
 Which scales are available depends on the data type:
 
@@ -63,7 +63,7 @@ Box plots only use the ordinal scale.
 
 ## Y-axis settings
 
-![Y-axis settings in the Axes tab, including axis labels, Split y-axis when necessary, Auto y-axis range, Unpin from zero, Scale, and tick mark options](../../images/axes-settings-y-axis.png)
+![Y-axis settings in the Axes tab, including axis labels, Split y-axis when necessary, Auto y-axis range, Unpin from zero, Scale, and tick mark options](https://cdn.metabase.com/docs/b5ac8d375a7e569b203d524973db1686f13989ef9eaebda179ca986ad14bbbca/axes-settings-y-axis.png)
 
 ### Show label (y-axis)
 
@@ -79,7 +79,7 @@ When the chart has dual (split) y-axes, you can set the **Left axis label** and 
 
 For charts with multiple series (metrics), Metabase adds a second y-axis on the right of the chart when the series are on very different scales, or when the series represent quantities that can't be compared by value (for example, price and quantity).
 
-![A combo chart of orders per month as bars and average order total as a line. Without a split, the average runs low across the bars. With a split, the average gets its own axis on the right.](../../images/axes-split-y-axis.png)
+![A combo chart of orders per month as bars and average order total as a line. Without a split, the average runs low across the bars. With a split, the average gets its own axis on the right.](https://cdn.metabase.com/docs/c47a754161344e6a9f16af3920b6157654d2f5d47a6876eeffaa6a060ee6aa50/axes-split-y-axis.png)
 
 Turn off **Split y-axis when necessary** to keep every series on one y-axis. You can also configure which axis (left or right) should be used by which series.
 
@@ -89,13 +89,13 @@ See [Use dual y-axes](#use-dual-y-axes) for working with split (dual) axes.
 
 Metabase sets the lowest and highest values on the y-axis automatically based on your data. To configure ranges manually, turn off **Auto y-axis range** in axis settings, and set the **Min** and **Max** yourself. Keep in mind that setting min and max values manually can result in some data points being cut off from the chart.
 
-![The same line chart of orders per month with an automatic y-axis range, a range from 300 to 600, and a range from 0 to 500 that cuts off the months above 500](../../images/axes-y-axis-range.png)
+![The same line chart of orders per month with an automatic y-axis range, a range from 300 to 600, and a range from 0 to 500 that cuts off the months above 500](https://cdn.metabase.com/docs/07d60f3ac47037f8473d1fc828752ed494d96f68fa2ebe13b949a5ca42c6fb38/axes-y-axis-range.png)
 
 ### Unpin from zero
 
 On line charts and scatterplots, you can turn on **Unpin from zero** to start the y-axis closer to your lowest value instead, which can make small changes easier to see.
 
-![The same scatterplot of products by price and average rating, colored by category. With Unpin from zero off, the dots sit in a band near the top of the chart. With it on, they spread out.](../../images/axes-y-axis-unpin-from-zero.png)
+![The same scatterplot of products by price and average rating, colored by category. With Unpin from zero off, the dots sit in a band near the top of the chart. With it on, they spread out.](https://cdn.metabase.com/docs/12c907f98d7c5ee166e4514b7b5836bc5d6bcb6219546a1608c08349f647520a/axes-y-axis-unpin-from-zero.png)
 
 **Unpin from zero** is only available for lines and scatterplots. If any series on the chart is displayed as bars or areas, Metabase hides the option, because bars and areas need to start at zero to show their size accurately. The option is also hidden when **Auto y-axis range** is off or the chart is [stacked](./series.md#stack-rows-bars-or-areas).
 
@@ -109,7 +109,7 @@ How Metabase spaces values along the y-axis:
 - **Power**: Place values by their square root, which spreads out small values and squeezes together large ones. It's a milder version of a log scale.
 - **Log**: Space 1, 10, 100, and 1,000 evenly. Use a log scale when your values grow or shrink exponentially, or when they span very different orders of magnitude, so small values don't disappear next to large ones.
 
-![The same line chart of values that grow by 1,000 each week, with the y-axis scale set to Linear, Power, and Log](../../images/axes-y-axis-scales.png)
+![The same line chart of values that grow by 1,000 each week, with the y-axis scale set to Linear, Power, and Log](https://cdn.metabase.com/docs/182e857ea536e6b44806234f1c422aba3c17f2fbb447e7344d4a2dbaea320c3b/axes-y-axis-scales.png)
 
 Power and log scales work with zero and negative values. On a log scale, Metabase places values between -1 and 1 like on a linear scale.
 
@@ -117,13 +117,13 @@ Power and log scales work with zero and negative values. On a log scale, Metabas
 
 Choose **Show** or **Hide** for the value labels along the y-axis and the horizontal grid lines across the chart.
 
-![The same bar chart with the y-axis lines and tick marks set to Show and Hide. Hide removes the y-axis values and gridlines.](../../images/axes-y-axis-lines-and-tick-marks.png)
+![The same bar chart with the y-axis lines and tick marks set to Show and Hide. Hide removes the y-axis values and gridlines.](https://cdn.metabase.com/docs/70c7ac29c59c55a658e19cd18efbd6f3af16777710d466d3b490e925bf971fd8/axes-y-axis-lines-and-tick-marks.png)
 
 ### Number of tick marks
 
 How many intervals to split the y-axis into.
 
-![The same area chart of the running total of accounts, with the y-axis from 0 to 2,000 and the number of tick marks left on auto, set to 1, and set to 4](../../images/axes-y-axis-number-of-tick-marks.png)
+![The same area chart of the running total of accounts, with the y-axis from 0 to 2,000 and the number of tick marks left on auto, set to 1, and set to 4](https://cdn.metabase.com/docs/55b3a1005bbd67a5da7365b02071dc08c911de2d9fd66b8902f0869bb3dda663/axes-y-axis-number-of-tick-marks.png)
 
 Each interval has a value and a grid line at its top and bottom, so the axis shows one more value than the number you enter. For example, on an axis from 0 to 2,000, set it to 4 to get five values: 0, 500, 1,000, 1,500, and 2,000. Leave the field empty to let Metabase choose.
 
@@ -137,7 +137,7 @@ This option is hidden when **Show lines and tick marks** is set to **Hide**.
 
 A chart with two or more series can show a second y-axis on the right, so that some series could use a different scale. You can let Metabase decide when to use dual axes, or add dual axes yourself.
 
-![A combo chart of orders per month as bars and average order total as a line. Without a split, the average runs low across the bars. With a split, the average gets its own axis on the right.](../../images/axes-split-y-axis.png)
+![A combo chart of orders per month as bars and average order total as a line. Without a split, the average runs low across the bars. With a split, the average gets its own axis on the right.](https://cdn.metabase.com/docs/c47a754161344e6a9f16af3920b6157654d2f5d47a6876eeffaa6a060ee6aa50/axes-split-y-axis.png)
 
 Metabase only splits axes automatically on charts with multiple metrics (like a Count and Average of Total). On a chart with one metric and a breakout, like Count by Category and Date, you can still [put a series on the right axis yourself](#choose-the-axis-for-each-series), but we don't recommend it: all the series measure the same thing, so putting one of them on a different scale makes the chart misleading. You can't split axes on stacked charts or on row charts.
 

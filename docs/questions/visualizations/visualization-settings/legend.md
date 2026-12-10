@@ -7,7 +7,7 @@ summary: Highlight, hide, or drill into a chart's series from its legend, rename
 
 A chart's legend shows the name and color of each series.
 
-![Legend](../../images/legend.png)
+![Legend](https://cdn.metabase.com/docs/f07d1e8d4fda6b47d589d0cf3fbd941fd6bfa2b0abcb77a8920d2da7e80cfdbd/legend.png)
 
 These charts have a legend that lists their series:
 
@@ -23,7 +23,7 @@ These charts only show a legend when they need more than one color to represent 
 
 ## Use the legend to explore a chart
 
-![A stacked bar chart with four series in the legend: Doohickey and Gadget are hidden, and Widget is highlighted, so Gizmo's bars are dimmed](../../images/legend-explore.png)
+![A stacked bar chart with four series in the legend: Doohickey and Gadget are hidden, and Widget is highlighted, so Gizmo's bars are dimmed](https://cdn.metabase.com/docs/eed4823e4c6ed97a1d565cf85bcef90e1e6a418947d778874c0935539334b2dd/legend-explore.png)
 
 On most charts, you can use the legend to:
 
@@ -50,7 +50,7 @@ On region maps, the legend shows ranges for the map's metric values. You can't e
 
 ## Move or hide the legend
 
-![The same line chart of Count and Sum of Quantity, with the legend at the bottom and on the right](../../images/legend-position.png)
+![The same line chart of Count and Sum of Quantity, with the legend at the bottom and on the right](https://cdn.metabase.com/docs/b13df8c8272bce12858ac992b79d4b07b894032e8b316a1effd95ee3d8325fae/legend-position.png)
 
 To change the legend's position or hide the legend:
 
@@ -70,7 +70,7 @@ On most charts, [dashboard subscriptions](../../../dashboards/subscriptions.md) 
 
 On pie charts, the legend lists each slice. On sunburst charts, it lists only the slices in the inner ring. The legend also shows each slice's percentage. To move the percentages onto the chart or turn them off, see [pie chart display settings](../pie-or-donut-chart.md#display-settings).
 
-![A sunburst chart with its legend to the left of the chart, and the Legend position dropdown open in the Display tab](../../images/legend-sunburst.png)
+![A sunburst chart with its legend to the left of the chart, and the Legend position dropdown open in the Display tab](https://cdn.metabase.com/docs/8f7fb1a0287d913067aab4b6c7bfac270f708da672848f09fc952ead91ac580d/legend-sunburst.png)
 
 - **Highlight a slice**: Hover over the slice's name in the legend.
 - **Hide a slice**: Click the color square next to the slice's name. Click it again to bring the slice back. You can't hide the last visible slice.
@@ -85,6 +85,6 @@ In dashboard subscriptions and alerts, the legend goes beside the chart or below
 
 On [region maps](../map.md), the legend shows the range of values for each color on the map. Pin maps and grid maps don't have a legend.
 
-![A map of US states shaded by number of customers, with a legend of five value ranges to the left of the map](../../images/legend-region-map.png)
+![A map of US states shaded by number of customers, with a legend of five value ranges to the left of the map](https://cdn.metabase.com/docs/0dc2e5277e0731fe2f3b98606d672947cb03bf54c8e762e2e6c6d89f73770d25/legend-region-map.png)
 
 You can't hide items or drill through from a region map's legend, and you can't change the values displayed in region map legend.

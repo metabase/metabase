@@ -93,7 +93,7 @@ The [Detail](./detail.md) visualization shows a single result record (row) in an
 
 [Line charts](./line-bar-and-area-charts.md) are best for displaying the trend of a number over time, especially when you have lots of x-axis values. For more, check out our [Time series analysis](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/time-series) tutorial.
 
-![Trend lines](../images/trend-lines.png)
+![Trend lines](https://cdn.metabase.com/docs/7c3dd78f0b16c36d548d21de3e58be931715012d4b75f86edd747daf43651a7b/trend-lines.png)
 
 ## Maps
 
@@ -181,7 +181,7 @@ On [Pro and Enterprise plans](https://www.metabase.com/pricing), admins can add 
 
 ## Styling and formatting data in charts
 
-![Chart formatting options](../images/chart-formatting-options.png)
+![Chart formatting options](https://cdn.metabase.com/docs/3a9b7e440eebf966a4f690972c09830cae1327c5cb8c2f6d387d3c569c1d2e99/chart-formatting-options.png)
 
 You can access formatting options for the columns used in a chart. Just open the visualization settings by clicking on the **Gear** icon in bottom left.
 

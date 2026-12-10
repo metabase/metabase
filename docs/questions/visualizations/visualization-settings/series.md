@@ -22,7 +22,7 @@ Waterfall charts display only a single series.
 
 To configure which series are displayed on the chart, click the **gear** icon in the bottom left of the chart, then go to the **Data** tab.
 
-![A line chart of orders by quarter and product category with the Doohickey series hidden, and the Data tab showing the Add another series picker with Doohickey in it](../../images/series-hide.png)
+![A line chart of orders by quarter and product category with the Doohickey series hidden, and the Data tab showing the Add another series picker with Doohickey in it](https://cdn.metabase.com/docs/5bd4f2225e83f1122c3406b71672737379d73ded6c4af078fe63cde27d324405/series-hide.png)
 
 You'll see a list of the chart's series. You can:
 
@@ -44,7 +44,7 @@ To change the series color, go to the **Data** tab in visualization settings and
 
 The name and color show up in the chart's [legend](./legend.md) and [tooltips](./tooltips.md).
 
-![A bar chart of orders by year and product category, with the Widget series renamed to Widgets and recolored blue, and the color picker open next to it in the Data tab](../../images/series-color.png)
+![A bar chart of orders by year and product category, with the Widget series renamed to Widgets and recolored blue, and the color picker open next to it in the Data tab](https://cdn.metabase.com/docs/f3f73388d125fcbd46c06981fb222bfa7ccf4cfaebe9e5f1507ca2e859a1a635/series-color.png)
 
 ## Change the display type for a series
 
@@ -52,7 +52,7 @@ On line, bar, area, and combo charts, you can set the display type for each seri
 
 In the **Data** tab, click the three-dot menu (**...**) next to a series, then select a **Display type**: **Line**, **Area**, or **Bar**.
 
-![A bar chart by month with three series: Signups as cyan bars, Trials as a purple area that crosses the bars, and Visits as a blue line above both, with the series menu for Visits open and Display type set to Line](../../images/series-display-type.png)
+![A bar chart by month with three series: Signups as cyan bars, Trials as a purple area that crosses the bars, and Visits as a blue line above both, with the series menu for Visits open and Display type set to Line](https://cdn.metabase.com/docs/5f1bf1c26f6a4e6626f47719b8e5b4ce6d3030caee4849ad30a2e916ecb8d22e/series-display-type.png)
 
 The display type isn't available when the chart is stacked. To mix display types, set **Stacking** to **Don't stack**, or use [Stack series](#put-each-series-in-its-own-panel) to put each series in its own panel.
 
@@ -66,7 +66,7 @@ On a chart with one metric and a breakout, like Count by month and category, you
 
 Choose which side of the chart the series' y-axis goes on: **Left**, **Right**, or **Auto** to let Metabase decide. Putting series on different sides gives each side its own scale, which helps when series have very different ranges. See [Use dual y-axes](./axes.md#use-dual-y-axes).
 
-![A line chart of Count and Average of Total by month, with Average of Total on the right y-axis, and the series menu for Average of Total open with Y-axis position set to Right](../../images/series-y-axis.png)
+![A line chart of Count and Average of Total by month, with Average of Total on the right y-axis, and the series menu for Average of Total open with Y-axis position set to Right](https://cdn.metabase.com/docs/99c6654520a9a057aba1407bae6712b2e48b677d7ef56c6f209e190ca758a099/series-y-axis.png)
 
 This option isn't available when you turn on **Stack series**, because each series gets its own panel.
 
@@ -76,14 +76,14 @@ For a series displayed as a line or area, you can also set:
 
 - **Line shape**: **Straight**, **Curved**, or **Stepped**.
 
-  ![The same area chart of reviews by month three times, side by side, with the line shape set to Straight, Curved, and Stepped](../../images/line-shapes.png)
+  ![The same area chart of reviews by month three times, side by side, with the line shape set to Straight, Curved, and Stepped](https://cdn.metabase.com/docs/0fdd5d489e8814d159283452e96b458142e526a512a08721e31165f16597554d/line-shapes.png)
 
 - **Line style**: **Solid**, **Dashed**, or **Dotted**.
 - **Line size**: Small, medium, or large.
 - **Show dots on lines**: Show a dot for each data point. **Auto** hides the dots when there are too many to fit on the chart.
 - **Replace missing values with**: When a data point is missing, draw it as **Zero**, leave a gap in the line (**Nothing**), or connect the points on either side (**Linear interpolated**).
 
-![A line chart of orders by quarter and product category, with the Widget series drawn as a large, curved, dashed line with dots, and the series menu for Widget open on its line options](../../images/line-options.png)
+![A line chart of orders by quarter and product category, with the Widget series drawn as a large, curved, dashed line with dots, and the series menu for Widget open on its line options](https://cdn.metabase.com/docs/d07e241e5f7fe4238ecc28a63dc8c346990235666d4e295ba9a130a11199baf1/line-options.png)
 
 ## Stacking series
 
@@ -102,7 +102,7 @@ When a chart has at least two series displayed as bars, areas, or rows, you can 
 - **Stack**: Put the series on top of each other, so the top of each stack shows the total across the series.
 - **Stack - 100%**: Stretch every stack to the full height of the chart, so each segment shows that series' share of the total.
 
-![Three bar charts of orders by year and product category, side by side: Don't stack with the categories' bars next to each other, Stack with the categories stacked into one bar per year, and Stack - 100% with every year's bar stretched to 100%](../../images/series-stacking.png)
+![Three bar charts of orders by year and product category, side by side: Don't stack with the categories' bars next to each other, Stack with the categories stacked into one bar per year, and Stack - 100% with every year's bar stretched to 100%](https://cdn.metabase.com/docs/080f4e683c3f79725a713644758d8f7716e4031ea11b69133c00a0884401e195/series-stacking.png)
 
 Only rows, bars, and areas stack. If the chart also has series displayed as lines, the lines aren't added to the stack.
 
@@ -114,7 +114,7 @@ When a chart is stacked, you can't change a series' [display type](#change-the-d
 
 To plot each series in its own panel, turn on **Stack series** in the **Display** tab. The panels are stacked vertically, and each panel has its own y-axis. You can use the **Stack series** option to represent small multiples or faceted charts.
 
-![A chart by month with three panels stacked vertically, each with its own y-axis: Orders as blue bars, Average total as a purple line, and Average discount as green bars](../../images/series-stack-series.png)
+![A chart by month with three panels stacked vertically, each with its own y-axis: Orders as blue bars, Average total as a purple line, and Average discount as green bars](https://cdn.metabase.com/docs/534d855d45492c5983ef053db09361e8708179ffdb00b2ea1283be63a37af183/series-stack-series.png)
 
 **Stack series** is available on line, bar, area, and combo charts and on scatterplots, when the chart has at least two series.
 
@@ -136,7 +136,7 @@ On charts with **Stacking** set to **Stack** or **Stack - 100%**, you also get o
 - **Stack values to show**: Label each stack with its **Total**, label each series in the stack (**Segments**), or **Both**. This option is only available with **Stack**.
 - **Stack value format**: Show the labels on the segments as **Values** or as **Percentages** of the stack's total.
 
-![A stacked bar chart of orders by year and product category with a value on every segment and a total on top of every stack, and the Display tab with Show values on data points turned on and Stack values to show set to Both](../../images/show-values-on-data-points.png)
+![A stacked bar chart of orders by year and product category with a value on every segment and a total on top of every stack, and the Display tab with Show values on data points turned on and Stack values to show set to Both](https://cdn.metabase.com/docs/9cfd75e75f8bc7588437b4b927bb364027bb25fb3dd12a3910979317adff2159/show-values-on-data-points.png)
 
 A few charts handle values differently:
 
@@ -150,7 +150,7 @@ When you turn on **Show values on data points** in the **Display** tab and the c
 
 On charts with **Stacking** set to **Stack**, this option is only available when **Stack values to show** is set to **Segments** or **Both**.
 
-![A bar chart by month with Signups as cyan bars without values and Visits as a blue line with values, and the series menu for Signups open with Show values for this series circled and turned off](../../images/series-show-values.png)
+![A bar chart by month with Signups as cyan bars without values and Visits as a blue line with values, and the series menu for Signups open with Show values for this series circled and turned off](https://cdn.metabase.com/docs/063093fcfbc7aeeaf89d5a73096df47ad87672c3ea9d24ce373eaf68efa3ae12/series-show-values.png)
 
 ## Series on row charts
 

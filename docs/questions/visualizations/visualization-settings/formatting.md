@@ -7,7 +7,7 @@ summary: Change how a column's values display on a chart, like the number of dec
 
 You can change how values display in a question: the number of decimal places, the currency symbol, the date style, and so on. Formatting changes only how values look, not the values themselves, and they apply only to that question.
 
-![A gauge of revenue formatted as US dollars in thousands, with European-style separators, one decimal place, and a "k" suffix, next to its formatting settings](../../images/formatting-header-gauge.png)
+![A gauge of revenue formatted as US dollars in thousands, with European-style separators, one decimal place, and a "k" suffix, next to its formatting settings](https://cdn.metabase.com/docs/bcd2fc2db2157185cb36c5d0d7abd33a644466059dc31b8fc79f84a449021592/formatting-header-gauge.png)
 
 To change how a column displays across every question, an admin can set [formatting defaults](../../../data-modeling/metadata/formatting.md) for your whole Metabase or for a specific field.
 
@@ -34,7 +34,7 @@ For instance-wide formatting settings, see [Localization](../../../configuring-m
 
 ## Format values on a chart
 
-![The Formatting tab for a series in a chart's settings, with options for the number format, separator style, decimal places, multiplier, prefix, and suffix](../../images/chart-formatting-tab.png)
+![The Formatting tab for a series in a chart's settings, with options for the number format, separator style, decimal places, multiplier, prefix, and suffix](https://cdn.metabase.com/docs/cbaa2b41b93297e12de87c92716af6a5fc6b019a61aafe3c153b8dd3f279b02c/chart-formatting-tab.png)
 
 To format values on a chart:
 

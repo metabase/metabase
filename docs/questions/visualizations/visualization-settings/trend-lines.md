@@ -5,7 +5,7 @@ summary: A trend line shows the general direction of a series over time, so you 
 
 # Trend lines
 
-![A line chart of orders per month with a dashed trend line, and the Display tab showing the Trend line toggle, Trend line color, and Trend line style](../../images/trend-lines.png)
+![A line chart of orders per month with a dashed trend line, and the Display tab showing the Trend line toggle, Trend line color, and Trend line style](https://cdn.metabase.com/docs/7c3dd78f0b16c36d548d21de3e58be931715012d4b75f86edd747daf43651a7b/trend-lines.png)
 
 You can add a trend line to:
 
@@ -34,7 +34,7 @@ If the chart has more than one series, for example Count and Average of Total by
 
 A trend line is not always a straight line - it's more of a trend curve. To draw a trend line, Metabase tries to fit linear, exponential, logarithmic, and power functions, and then selects the best fit.
 
-![A bar chart of revenue by month that grows faster over time, with a curved dashed trend line](../../images/trend-lines-exponential.png)
+![A bar chart of revenue by month that grows faster over time, with a curved dashed trend line](https://cdn.metabase.com/docs/1dc0835956567738aeb3a8273d5e385e2fb447ba4f33fbb990f188fc1740ff57/trend-lines-exponential.png)
 
 The trend line covers the same dates as your data. It doesn't forecast values past the last data point.
 
@@ -52,7 +52,7 @@ On a chart with more than one series, change each series' trend line separately.
 
 ## Show multiple trend lines
 
-![A combo chart of Count as bars and Average of Total as a line, with a dashed purple trend line for Count and a solid green trend line for Average of Total, and the series menu for Count open on its trend line settings](../../images/trend-lines-multiple-series.png)
+![A combo chart of Count as bars and Average of Total as a line, with a dashed purple trend line for Count and a solid green trend line for Average of Total, and the series menu for Count open on its trend line settings](https://cdn.metabase.com/docs/dd6f3968605986b4eaf0e3fe8994c7465e0ab0929921d9e4b2edf13a6829e132/trend-lines-multiple-series.png)
 
 When your chart shows multiple series, and those series correspond to different metrics with a shared date dimension (like Count and Average of Total by month), you can add trend lines for each series.
 
