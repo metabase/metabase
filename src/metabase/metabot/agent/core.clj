@@ -656,12 +656,14 @@
 
                        (not (and run-query? (scope/sql-execution-allowed?)))
                        (into tools/sql-query-tool-names))
-        tools        (update-vals (reduce #(m/update-existing %1 %2 tools/without-show-chart)
+        tools        (update-vals (reduce (fn [entries tool-name]
+                                            (m/update-existing entries tool-name (if (no-chart-arg tool-name)
+                                                                                   tools/without-show-chart
+                                                                                   tools/with-required-show-chart)))
                                           (tools/->entries (vals base-tools) memory-atom metabot profile-id)
-                                          no-chart-arg)
+                                          tools/query-generation-tool-names)
                                   (fn [tool]
-                                    (let [tool (tools/with-required-show-chart tool)]
-                                      (assoc tool :declaration (delay (self.schema/tool-function tool))))))
+                                    (assoc tool :declaration (delay (self.schema/tool-function tool)))))
         prompt-inputs (messages/system-prompt-inputs context profile tools)
         system-msg    (messages/system-message prompt-inputs)
         ;; Computed here, where the system message and the tools of the whole turn exist. Memory keeps it for

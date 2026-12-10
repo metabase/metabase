@@ -14,7 +14,7 @@ Replace the entire content of an existing SQL query with new SQL. Use for major 
 - `title` — a short, human-friendly title for the query, shown above its results when the query is handed back as a link rather than proposed in the editor.
 - `show_chart` — offered only when you can read the results with `run_query`, and then required. Pass `true` when the user asked to see the data, a list or a chart. Pass `false` when you build the query only to read its values: the user is then shown nothing, so give them the values in your answer.
 
-**Example:** `{"query_id": "1", "checklist": "Re-read orders and customers; join is on customer_id", "new_query": "SELECT c.name, COUNT(*) AS order_count FROM customers c JOIN orders o ON o.customer_id = c.id GROUP BY c.name", "title": "Orders per customer"}`
+**Example:** `{"query_id": "1", "checklist": "Re-read orders and customers; join is on customer_id", "new_query": "SELECT c.name, COUNT(*) AS order_count FROM customers c JOIN orders o ON o.customer_id = c.id GROUP BY c.name", "title": "Orders per customer", "show_chart": true}`
 
 **When to use:** large changes to a SQL query that is already in the conversation context (use `edit_sql_query` for small targeted edits). Never execute SQL or act outside the current query.
 
