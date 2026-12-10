@@ -1,4 +1,5 @@
 ---
+title: Dev instance components
 summary: Write your own components for `./bin/mage dev-instance`, and set the options you always use, in `~/.config/metabase-dev/`.
 ---
 
@@ -20,13 +21,22 @@ Your components, and the options you always use, live in your user directory: `$
 - `:components`: The component files to use for every instance, as paths relative to the user directory. A file that isn't listed isn't loaded.
 - `:options`: Command-line arguments, written as you'd type them, one string per word. They're your defaults for the options that `up` saves.
 
-An option on the command line overrides a default option. So does an option that an instance has saved from an earlier `up`. When `up` uses a default option from `config.edn`, it prints a line that says so:
+An option on the command line overrides a default option. So does an option that an instance has saved from an earlier `up`. `--with` is the exception: an instance runs your default `--with` values together with its saved ones. To take one of your defaults off a single instance, run `up --remove NAME` there, which the instance saves. `--with none` takes all of them off.
+
+| Option           | What it does to one instance                                                              | Saved |
+| ---------------- | ----------------------------------------------------------------------------------------- | ----- |
+| `--with NAME`    | Adds `NAME` to the instance's saved values, or replaces the saved entry for `NAME`.       | Yes   |
+| `--remove NAME`  | Takes `NAME` off, whether the instance saved it or it's one of your defaults.             | Yes   |
+| `--with none`    | Takes every value off, your defaults included. A `--with` after it adds to an empty list. | Yes   |
+| `--without NAME` | Skips the component `NAME` for this run only.                                             | No    |
+
+When `up` uses a default option from `config.edn`, it prints a line that says so:
 
 ```text
 Options from /home/you/.config/metabase-dev/config.edn: --memory-limit 8G
 ```
 
-Options that apply to one run, like `--wait`, `--without`, and `--no-frontend`, can't be default options.
+Options that apply to one run, like `--wait`, `--without`, and `--no-frontend`, can't be default options. Neither can `--remove`, which changes what one instance has saved.
 
 `./bin/mage dev-instance --help` prints the path of the `config.edn` it reads, and lists your components with the built-in ones.
 
@@ -110,17 +120,18 @@ To start an instance without one of your components, name the component with `--
 Only `:name` is required.
 
 - `:name`: A string that no other component has. It's the name in `status`, `logs`, `restart`, and `--without`.
-- `:after`: Names of the components this one comes after.
-- `:before`: Names of the components that come after this one.
-- `:default?`: `false` for a component that's off unless you pass `--with NAME`. The default is `true`.
+- `:after`: Names of the components this one comes after. Each has to be the name of a component. A name whose component is off for the run is ignored.
+- `:before`: Names of the components that come after this one. `:before ["backend"]` means what `:after` with this component's name would mean on the backend.
+- `:default?`: `false` for a component that's off unless you pass `--with NAME` or `--with NAME:VERSION`. The component reads its version from `(:with (:options settings))`. The default is `true`.
+- `:on?`: `(fn [options] boolean)`. Decides from the options whether the component is on, in place of `:default?` and `--with`. `--without NAME` still turns the component off.
 - `:off-message`: A string. The error that `restart NAME` gives when `:on?` has turned the component off. Name the option that turns it on.
-- `:options`: [`clojure.tools.cli`](https://github.com/clojure/tools.cli) option specs to add to the command line. The values are in `(:options settings)`, keyed as `tools.cli` keys them: `--route-host` is `:route-host`. `up` saves them.
+- `:options`: [`clojure.tools.cli`](https://github.com/clojure/tools.cli) option specs to add to the command line. The values are in `(:options settings)`, keyed as `tools.cli` keys them: `--route-host` is `:route-host`. `up` saves them. A `:default` in a spec applies when the option is neither given nor saved.
 - `:configure`: `(fn [settings] settings)`. Returns the settings with this component's changes.
 - `:start`: `(fn [ctx] state)`. Starts the component and returns without waiting for it. `state` is EDN data or `nil`.
 - `:stop`: `(fn [ctx])`. Stops the component. It has to succeed when the component isn't running.
 - `:status`: `(fn [ctx] {:state :running, ...})`. `:state` is `:running` or `:stopped`. `status` prints the other keys. Without it, the component is running from its start until `stop`, `down`, or the `up` that turns the component off.
-- `:ready?`: `(fn [ctx] boolean)`. Without it, a component is ready as soon as it has started.
-- `:restart-on`: `(fn [settings] value)`. A rerun of `up` restarts a running component when this value differs from the value at the component's last start. Without it, the component restarts on any change to the settings.
+- `:ready?`: `(fn [ctx] boolean)`. Returns `false` for "not yet", and throws when the component can no longer become ready. Without it, a component is ready as soon as it has started.
+- `:restart-on`: `(fn [settings] value)`. A rerun of `up` restarts a running component when this value differs from the value at the component's last start. Without it, the component restarts on any change to the settings. The value is saved in `local/dev-instance/state.edn`, so it has to be EDN data. The settings it gets have a fingerprint in place of each value of `:secret-env`.
 - `:logs`: `(fn [ctx {:keys [line-count follow?]}])`. Prints the component's log for `logs NAME`. Without it, `logs` prints `local/dev-instance/NAME.log`.
 
 `ctx` is a map with `:settings`, and `:state`, which is what this component's `:start` last returned. `:stop` also gets `:down?`, which is `true` when `down` is removing the instance.
@@ -136,7 +147,7 @@ To report a failure, throw an exception from any of the functions. `dev-instance
 - `:root`: The worktree.
 - `:dir`: `local/dev-instance/` in the worktree, for the files of the instance. `down` deletes it.
 - `:identity`: The name of the worktree's directory plus a hash of its path. Use it to name what your component creates, so that two worktrees never share it.
-- `:options`: The options of the run.
+- `:options`: The options of the run: those on the command line, over the saved ones, over your default options, over the defaults that the option specs declare.
 - `:edition`: `"oss"` or `"ee"`.
 
 A configure step adds keys, or changes the keys below that the built-in components read. Settings are saved as EDN, so keep functions and other objects out of them.
@@ -155,11 +166,11 @@ The same, for values that are secrets. `dev-instance` keeps them out of its erro
 
 ### `:ports`
 
-The ports that each component listens on. Read another component's ports with `(mage.dev-instance.ports/claimed settings "backend")`, which returns a map like `{:jetty 3042, :nrepl 50647}`. A component claims its ports in its configure step, so a component that configures before the backend reads the backend's ports in `:start`, or works out the port with `(mage.dev-instance.ports/port settings :jetty)`.
+The ports that each component listens on, as a map of component name to a map of label to port. Before `up` stops or starts anything, it checks that the ports of the components it's about to start are free. It doesn't check a port that a running component already holds. Read another component's ports with `(mage.dev-instance.ports/claimed settings "backend")`, which returns a map like `{:jetty 3042, :nrepl 50647}`. A component claims its ports in its configure step, so a component that configures before the backend reads the backend's ports in `:start`, or works out the port with `(mage.dev-instance.ports/port settings :jetty)`.
 
 ### `:containment`
 
-`{:memory-limit "8G"}` limits the memory of the whole instance. The `--memory-limit` option sets it.
+`{:memory-limit "8G"}` limits the memory of the whole instance. The `--memory-limit` option sets it, and a configure step can set it too. The value is a number of bytes, or a string like `"8G"`.
 
 ## Namespaces a component file can require
 
@@ -173,9 +184,11 @@ The ports that each component listens on. Read another component's ports with `(
 
 `up` runs the configure step of every component that's on, in order, before it starts anything. Then it starts the components in the same order. `stop` and `down` stop them in the reverse order.
 
-`:after ["backend"]` puts your component after the backend. Its configure step sees what the backend's configure step added, and its `:start` runs once the backend's `:ready?` returns true, which is when the backend answers `/api/health`.
+`:after ["backend"]` puts your component after the backend. Its configure step sees what the backend's configure step added, and its `:start` runs once the backend's `:ready?` returns true, which is when the backend answers `/api/health`. That wait fails after 300 seconds, or the number that `--timeout` gives.
 
 `:before ["backend" "frontend"]` puts your component before both. Use `:before` when a built-in component has to read what your configure step sets. The backend and the frontend then start once your component's `:ready?` returns true.
+
+When you run `up` on a running instance, it leaves a component alone if the component's `:status` says `:running` and its `:restart-on` value is the saved one. It stops and starts a running component whose value differs, starts a component that isn't running, and stops a running component that's now off. Restarting one component doesn't restart the components that come after it. So a component that has to follow another component's setting includes that setting in its own `:restart-on` value, as `proxy-route` does with the backend's port.
 
 The order of configure steps and the order of starts are the same order. So when one part of your setup has to configure before the backend and another part has to start once the backend is ready, write two components, as the example does: one that only configures, with `:before ["backend"]`, and one with `:after ["backend"]`. Both can be in one file.
 
@@ -218,13 +231,15 @@ So write `:stop` and `:status` to work from `:identity` alone, as the example do
 
 ## If a component file is broken
 
-`dev-instance` loads your component files for every subcommand. When `config.edn` can't be read, or a listed file is missing, fails to load, or doesn't end in a component map or a vector of them, the command stops with one error that names the file, before it starts or stops anything:
+`dev-instance` loads your component files for every subcommand. When `config.edn` can't be read, or a listed file is missing, fails to load, or doesn't end in a component map or a vector of them, `up`, `restart`, `status`, and `logs` stop with one error that names the file, before they start anything:
 
 ```text
 Could not load the component file /home/you/.config/metabase-dev/proxy_route.clj: Unable to resolve symbol: fs/exits?
 ```
 
-That includes `stop` and `down`. Fix the file, or remove it from `:components`, and run the command again.
+`stop` and `down` go on with the components that loaded, so a broken file never keeps you from stopping an instance. They kill the instance's processes, stop or remove its containers, and then fail with the same error. The `:stop` of a component in the broken file doesn't run, so what that component started outside the instance's processes and containers, like a route file, is still there. Fix the file, or remove it from `:components`, and run the command again.
+
+`--help` still prints, with the components that loaded, and the error below them.
 
 ## Add a component to the repository
 
@@ -236,4 +251,4 @@ A repository component is off unless you turn it on by name, and the choice is s
 ./bin/mage dev-instance up --with autobot
 ```
 
-`autobot` is the one repository component so far. An autobot session turns it on, together with `mise`, to get the bots' directories under `.bot/`, the Playwright paths, and the Linear API key.
+`autobot` is the only repository component. An autobot session turns it on, together with `mise`, to get the bots' directories under `.bot/`, the Playwright paths, and the Linear API key.

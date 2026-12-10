@@ -179,6 +179,8 @@
               ["./bin/mage dev-instance up --with mise" "Also write the instance's environment to mise.local.toml, until stop or down"]
               ["./bin/mage dev-instance up --edition ee --token all-features --app-db postgres --with mise --with autobot --bot fixbot" "What an autobot session runs: also set up the bots' directories and environment"]
               ["./bin/mage dev-instance up --app-db postgres:17 --with mysql:oldest" "Use a Postgres 17 container as the app database, and also run the oldest supported MySQL"]
+              ["./bin/mage dev-instance up --with mongo" "Add MongoDB to the saved --with values, and leave the others running"]
+              ["./bin/mage dev-instance up --remove mysql" "Take mysql off the saved --with values. Its container stops, and down removes it"]
               ["./bin/mage dev-instance status --json" "Print each component with its state and ports, and the processes of the instance, as JSON"]
               ["./bin/mage dev-instance logs backend -f" "Print the end of the backend's log, and go on printing what is added"]
               ["./bin/mage dev-instance restart backend" "Restart one component from the saved options"]

@@ -11,17 +11,11 @@ For a first look at the code, [`bun run dev`](./devenv.md#quick-start) is still 
 
 ## Start a dev instance
 
-Before the first start, install the frontend dependencies:
-
-```sh
-bun install --frozen-lockfile
-```
-
-Then start the instance:
-
 ```sh
 ./bin/mage dev-instance up
 ```
+
+The first start in a fresh worktree installs the frontend dependencies and compiles the ClojureScript code, which takes minutes. You don't need to run `bun install` first.
 
 With no options, `up` starts the Open Source edition with an H2 application database, a frontend that reloads the page when you edit it, and no containers. Before `up` starts a component, it waits until every component that this one comes after is ready. The backend, for example, comes after the application database, so `up` starts it once a database in a container accepts connections. `up` doesn't wait for a component that it starts nothing after, so it returns before Metabase answers requests. To get your terminal back only once everything is ready, add `--wait`:
 
@@ -181,19 +175,28 @@ The instance starts these containers, and doesn't connect Metabase to them. To a
 
 The containers listen on `127.0.0.1` only.
 
-`--with` is saved, so the services come back on the next `up`. To drop the saved services, run:
+`--with` is saved, so the services come back on the next `up`. A later `--with` adds to the saved services, and doesn't replace them: after the command above, `up --with mongo` runs both MySQL and MongoDB, and leaves the MySQL container as it is. A `--with` for a service that's already saved replaces that one entry, for example to give it a version.
 
-```sh
-./bin/mage dev-instance up --with none
-```
+| Option           | What it does                                                                                  | Saved |
+| ---------------- | --------------------------------------------------------------------------------------------- | ----- |
+| `--with NAME`    | Adds `NAME` to the saved services, or replaces the saved entry for `NAME`.                    | Yes   |
+| `--remove NAME`  | Takes `NAME` off the saved services. It's an error if `NAME` isn't among them.                | Yes   |
+| `--with none`    | Takes every service off. `--with none --with mongo` takes every service off, then adds Mongo. | Yes   |
+| `--without NAME` | Skips `NAME` for this run only. The next plain `up` starts it again.                          | No    |
 
-That stops their containers. `down` removes them.
+`--remove` and `--with none` stop the containers of the services they take off. They keep the containers and their data until `down` removes them.
+
+`--with` and `--remove` also turn on and off the components that are off by default, like [`mise`](#give-every-shell-the-instances-environment-with-mise).
 
 ### Versions
 
 A database takes a version after a colon: `postgres:17`, `mysql:oldest`, `mysql:latest`. The version is a tag of the database's Docker image, or one of the words `oldest` and `latest`. Without a version, you get `latest`.
 
-For PostgreSQL, MySQL, MariaDB, and MongoDB, `oldest` and `latest` mean the oldest and the newest version that's still supported, which `up` looks up at [endoflife.date](https://endoflife.date) when it creates the container. The container then keeps that version, so a later `up` doesn't move you to a newer server.
+For PostgreSQL, MySQL, MariaDB, and MongoDB, `oldest` and `latest` mean the oldest and the newest version that's still supported, which `up` looks up at [endoflife.date](https://endoflife.date) when it creates the container. If the newest version has no Docker image yet, `latest` is the newest version that has one, and `up` says which. The container then keeps that version, so a later `up` doesn't move you to a newer server.
+
+`options.edn` keeps the word you gave, like `mysql:oldest`. The version that the word stood for is recorded on the container, and `status` shows it.
+
+When Docker has to download an image, `up` prints a line that says so, because the download can take a while.
 
 `up` refuses to change the version or the engine of a container that exists, because the change deletes the container's data:
 
@@ -301,7 +304,9 @@ The task doesn't touch `mise.local.toml` unless you turn on the `mise` component
 
 With `mise` on, `up` writes the instance's environment into the `[env]` table of `mise.local.toml` in the worktree, between two marker comments, and leaves the file's other lines alone. [mise](https://mise.jdx.dev) then sets those variables in every shell in the worktree. That includes the shells where you run tests, so tests connect to the instance's port and application database. The file holds the license token while the instance has one.
 
-`stop` and `down` remove the lines again, and delete the file if nothing else is in it. So does `up --with none`.
+`stop` and `down` remove the lines again, even when `local/dev-instance/` has been deleted. So does `up --remove mise`. They delete the file only if `up` created it and nothing else is left in it.
+
+`up` refuses to write to a `mise.local.toml` that already sets one of the instance's variables in `[env]` outside those markers. Remove those lines, or run without the `mise` component.
 
 ## Limit the instance's memory
 
@@ -321,17 +326,19 @@ The limit is saved. To remove it, run:
 
 ## What the task guarantees about processes
 
-The task stops what it started, enforced by the kernel on Linux with systemd and best effort elsewhere, and it never touches processes it did not start.
+The task stops what it started, enforced by the kernel on Linux with systemd and best effort elsewhere, and it never touches processes it didn't start.
 
 - **On Linux with a systemd user session**, each instance runs in its own systemd slice. The kernel tracks every process started in the slice and every descendant, so no process can leave the instance, and `stop` and `down` kill all of them. This needs systemd 254 or newer; with an older systemd the task uses the mechanism below.
 - **Everywhere else**, which includes macOS and Linux without a systemd user session, each process starts in its own process group with an environment variable that names the instance. `stop` and `down` kill every process that still carries the variable. A descendant that replaces its environment and leaves its process group escapes, so here the guarantee is best effort.
+
+Processes in a slice carry the variable too, and `stop`, `down`, and `status` look in both places. So they find an instance's processes when the systemd user session wasn't reachable for the `up` and is for the `stop`, or the other way round.
 
 The task never finds processes by their working directory or their command line. A REPL, a test run, or a `bun run dev` that you started yourself in the same worktree isn't listed by `status`, and isn't killed by `stop` or `down`.
 
 `stop` sends each process a SIGTERM, and a SIGKILL if the process is still running 10 seconds later.
 
-Dev instances have only been run on Linux so far. macOS support is untested. Windows outside WSL isn't supported.
+Dev instances have only been run on Linux. macOS support is untested. Windows outside WSL isn't supported.
 
 ## Write your own components
 
-To add machine-specific behavior to your instances, or to set options that apply in every worktree, see [dev-instance-components.md](./dev-instance-components.md), which covers writing your own components and the `~/.config/metabase-dev/` directory.
+To add machine-specific behavior to your instances, or to set options that apply in every worktree, see [Dev instance components](./dev-instance-components.md), which covers writing your own components and the `~/.config/metabase-dev/` directory.

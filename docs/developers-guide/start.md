@@ -14,6 +14,8 @@ redirect_from:
 ## Setup and build
 
 - [How to set up a development environment](devenv.md)
+- [Dev instances](dev-instance.md)
+- [Dev instance components](dev-instance-components.md)
 - [How to run a development branch of Metabase using Docker](dev-branch-docker.md)
 - [How to compile your own copy of Metabase](build.md)
 
