@@ -40,8 +40,8 @@ export function MetabotVerifiedContentConfigurationPane({
         title={t`Verified or curated content`}
         description={
           isRemoteSyncEnabled
-            ? t`When enabled, Metabot will only use content that's verified, in a collection synced with Git, or published to the library. Git integration is on, so an Official badge alone doesn't count. This setting doesn't apply to AI explorations or SQL generation.`
-            : t`When enabled, Metabot will only use content that's verified, in an official collection, or published to the library. This setting doesn't apply to AI explorations or SQL generation.`
+            ? t`When enabled, Metabot will only use content that's verified, in a synced collection, or published to the library. Git integration is on, so an Official badge alone doesn't count. This setting doesn't apply to AI explorations or SQL generation.`
+            : t`When enabled, Metabot will only use content that's verified, in an official or synced collection, or published to the library. This setting doesn't apply to AI explorations or SQL generation.`
         }
       />
       <Switch

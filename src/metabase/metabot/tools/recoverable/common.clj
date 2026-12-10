@@ -21,13 +21,13 @@
   ([scope]
    ;; While Git integration is on, synced collections are the official ones, and the sidebar lists them under
    ;; "Official collections". A collection can keep an Official badge then, so the reason is spelled out.
-   ;; Turning Git integration off on its settings page clears the synced flags, so the other list leaves synced
-   ;; content out.
+   ;; Turning Git integration off on its settings page clears the synced flags, but the settings API can leave some
+   ;; set, and they still count, so the other list names synced collections too.
    (str (if (= :search scope) "This Metabot searches only curated content: " "This Metabot only uses curated content: ")
         (if (:remote-sync-enabled? (collections.curation/curation-opts))
-          (str "verified content, content in collections synced with Git, and Library content. Git integration is on, "
-               "so synced collections are the official ones, and an Official badge alone doesn't count.")
-          "verified content, content in official collections, and Library content."))))
+          (str "verified content, content in synced collections, and Library content. Git integration is on, so "
+               "synced collections are the official ones, and an Official badge alone doesn't count.")
+          "verified content, content in official or synced collections, and Library content."))))
 
 (def ^:private entity-kinds
   "The entity kinds [[not-found!]] can report on. A closed set because the kind reaches the model as

@@ -41,14 +41,16 @@ describe("MetabotVerifiedContentConfigurationPane", () => {
   it("should count official collections while Git integration is off", () => {
     setup({ useVerifiedContent: true });
     expect(
-      screen.getByText(/verified, in an official collection, or published/),
+      screen.getByText(
+        /verified, in an official or synced collection, or published/,
+      ),
     ).toBeInTheDocument();
   });
 
   it("should count synced collections while Git integration is on", () => {
     setup({ useVerifiedContent: true, isRemoteSyncEnabled: true });
     expect(
-      screen.getByText(/in a collection synced with Git/),
+      screen.getByText(/verified, in a synced collection, or published/),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/an Official badge alone doesn't count/),
