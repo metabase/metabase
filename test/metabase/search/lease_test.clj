@@ -768,6 +768,26 @@
       (finally
         (delete-coordinate! coordinate)))))
 
+(deftest failed-lock-timeout-restore-removes-its-written-owner-test
+  (let [coordinate   (coordinate)
+        with-timeout (dynamic-redefs/original-fn #'mdb/do-with-lock-timeout)]
+    (try
+      ;; The limit around the claim write returns true once the row commits. Fail restoring that limit.
+      (mt/with-dynamic-fn-redefs [mdb/do-with-lock-timeout
+                                  (fn [conn timeout-ms thunk]
+                                    (let [result (with-timeout conn timeout-ms thunk)]
+                                      (when (true? result)
+                                        (throw (SQLException. "Restoring the lock timeout failed" "40001"
+                                                              (if (= :mysql (mdb/db-type)) 1205 40001))))
+                                      result))]
+        (is (thrown-with-msg? Exception #"Restoring the lock timeout failed"
+                              (lease/try-acquire! coordinate))))
+      (is (not (t2/exists? :search_index_lease :engine (:engine coordinate)
+                           :version (:version coordinate) :lang_code (:lang_code coordinate)))
+          "the committed owner row is released")
+      (finally
+        (delete-coordinate! coordinate)))))
+
 (deftest acquisition-times-out-waiting-for-restore-test
   (let [coordinate (coordinate)
         ^ReentrantReadWriteLock lock (:lock (mdb/app-db))]
