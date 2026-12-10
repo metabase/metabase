@@ -19,6 +19,7 @@
    [mage.dev-instance.mise :as mise]
    [mage.dev-instance.ports :as ports]
    [mage.dev-instance.process :as process]
+   [mage.dev-instance.user :as user]
    [mage.util :as u])
   (:import
    (java.security MessageDigest)))
@@ -132,6 +133,27 @@
      :given      options
      :defaults   (tools.cli/get-default-options specs)}))
 
+(defn- parse-user-options
+  "The options that the command-line arguments `args` give, which the user's `config-file` holds as the defaults
+  of saved options. Fails with a message that names the file when they are not such options."
+  [components config-file args]
+  (let [{:keys [options arguments errors]} (tools.cli/parse-opts args (option-specs components) :no-defaults true)
+        problem                            (cond
+                                             (seq errors)
+                                             (str/join "\n" errors)
+
+                                             (seq arguments)
+                                             (str (str/join ", " (map pr-str arguments)) " is not an option.")
+
+                                             (some one-run-options (keys options))
+                                             (str (str/join ", " (map #(str "--" (name %))
+                                                                      (filter one-run-options (keys options))))
+                                                  " applies to one run, so it cannot be a default. A flag that"
+                                                  " skips a component, such as --no-frontend, is --without."))]
+    (when problem
+      (fail (str "In the :options of " config-file ": " problem)))
+    options))
+
 (defn- option-text [[option value]]
   (let [flag (str "--" (name option))]
     (cond
@@ -149,6 +171,32 @@
     (when (seq unknown)
       (fail (str "Unknown component " (str/join ", " (map pr-str unknown)) " in " source
                  ". The components are: " (str/join ", " (sort known)) ".")))))
+
+(defn- fold-before
+  "`components` with each `:before` turned into an `:after`: a component whose name is in the `:before` of
+  another gets that other's name in its `:after`."
+  [components]
+  (let [earlier (reduce (fn [earlier {:keys [before] component-name :name}]
+                          (reduce #(update %1 %2 (fnil conj []) component-name) earlier before))
+                        {}
+                        components)]
+    (mapv (fn [component]
+            (if-let [names (get earlier (:name component))]
+              (update component :after #(vec (distinct (concat % names))))
+              component))
+          components)))
+
+(defn- with-user-components
+  "`components` followed by the components of the user's component files. Fails when one of those has the name
+  of another component."
+  [components user-components]
+  (reduce (fn [components component]
+            (when (some #(= (:name component) (:name %)) components)
+              (fail (str "The component file " (:file (meta component)) " yields a component named "
+                         (pr-str (:name component)) ", and another component has that name.")))
+            (conj components component))
+          (vec components)
+          user-components))
 
 (defn- dependency-order
   "`components` sorted so that each comes after the components its `:after` names. Components that are free to
@@ -301,13 +349,14 @@
     {:component component-name :label label :port port}))
 
 (defn- up!
-  [{:keys [dir components] :as env} {:keys [given defaults]}]
+  [{:keys [dir components user-options user-config-file] :as env} {:keys [given defaults]}]
   (let [given        (cond-> given
                        (some #{"none"} (:with given)) (update :with #(vec (remove #{"none"} %))))
         saved        (or (read-edn (options-file dir)) {})
         to-save      (merge saved (apply dissoc given one-run-options))
-        options      (merge defaults to-save)
+        options      (merge defaults user-options to-save)
         from-saved   (apply dissoc saved (keys given))
+        from-user    (apply dissoc user-options (keys to-save))
         timeout      (:timeout given default-timeout-seconds)
         selected     (filter (partial selected? (merge options given)) components)
         old-settings (stored-settings env)
@@ -315,6 +364,8 @@
         settings     (configure env selected options)]
     (when (seq from-saved)
       (println "Options from the last run:" (str/join " " (map option-text (sort-by key from-saved)))))
+    (when (seq from-user)
+      (println (str "Options from " user-config-file ":") (str/join " " (map option-text (sort-by key from-user)))))
     (let [selected-names (set (map :name selected))
           was-running    (into #{}
                                (comp (filter #(running? % (context % old-settings old-state)))
@@ -362,14 +413,14 @@
     :else       (str component-name " is off. Turn it on with up --with " component-name ".")))
 
 (defn- restart!
-  [{:keys [dir components] :as env} {:keys [given defaults arguments]}]
+  [{:keys [dir components user-options] :as env} {:keys [given defaults arguments]}]
   (when-not (= 1 (count arguments))
     (fail "restart takes one component name: restart <component>."))
   (check-names! components "restart" arguments)
   (when-let [saved-kind (seq (remove one-run-options (keys given)))]
     (fail (str "restart uses the saved options. Change " (str/join ", " (map #(str "--" (name %)) saved-kind))
                " with up.")))
-  (let [options   (merge defaults (read-edn (options-file dir)))
+  (let [options   (merge defaults user-options (read-edn (options-file dir)))
         selected  (filter (partial selected? options) components)
         wanted?   #(= (first arguments) (:name %))
         component (or (first (filter wanted? selected))
@@ -485,7 +536,7 @@
   logs <component>     Print the end of one component's log
   restart <component>  Restart one component from the saved options")
 
-(defn- print-help [{:keys [doc examples]} components]
+(defn- print-help [{:keys [doc examples]} components user-dir]
   (println "Task Name: dev-instance")
   (when doc
     (println (str "  " (c/green doc))))
@@ -494,6 +545,9 @@
   (println subcommands)
   (println "\nComponents:")
   (println (str "  " (if (seq components) (str/join ", " (map :name components)) "(none)")))
+  (when user-dir
+    (println (str "\nYour own components and default options:\n  " (user/config-file user-dir)
+                  (when-not (fs/exists? (user/config-file user-dir)) " (it does not exist)"))))
   (println "\nOptions:")
   (println (:summary (tools.cli/parse-opts [] (option-specs components))))
   (when (seq examples)
@@ -518,7 +572,11 @@
   "Runs one `dev-instance` command: `args` is the command line after the task name, `root` the worktree, and
   `components` every component the instance can use. `task` is the bb.edn task map, used by `--help`. `env` is
   the environment of the caller, a map of variable name to value; the default is the environment of this
-  process, and the only thing read from it is the secret of a licence token. Prints its output. Throws an `ExceptionInfo` whose message is for the user when the command fails. Never prompts.
+  process, and the only thing read from it is the secret of a licence token. `user-dir` is the developer's
+  user directory, which `mage.dev-instance.user` describes: the components of its component files are added
+  after `components`, and its default options apply to every instance. Nothing is read when `user-dir` is nil,
+  the default. Prints its output. Throws an `ExceptionInfo` whose message is for the user when the command
+  fails. Never prompts.
 
   Subcommands: `up`, `stop`, `down`, `status [--json]`, `logs <component>`, `restart <component>`.
 
@@ -527,6 +585,8 @@
     :name        String, unique. Required.
     :after       Names of the components this one comes after. Each must be the name of a component; a name
                  whose component is off for the run is ignored.
+    :before      Names of the components that come after this one. `:before [\"backend\"]` here means what
+                 `:after` with this component's name means on the backend, for the order and for the wait.
     :default?    False for a component that is off unless `--with NAME` or `--with NAME:VERSION` is given; the
                  component reads its version from the `:with` option. Default true. `--without NAME` turns a
                  component off for one run. `--with none` drops the saved `--with` values.
@@ -547,8 +607,8 @@
 
   `settings` is one EDN map shared by all components. The engine supplies `:root` (the worktree), `:dir`
   (`<root>/local/dev-instance`, for the component's files), `:identity` (the directory name of the worktree plus
-  a hash of its path, made only of letters, digits, '.', '_' and '-') and `:options` (the options given, over the saved ones, over the declared defaults, keyed
-  as `clojure.tools.cli` keys them). `ctx` is `{:settings settings, :state state}`, where `state` is what this
+  a hash of its path, made only of letters, digits, '.', '_' and '-') and `:options` (the options given, over the saved ones, over the default options of
+  the user directory, over the declared defaults, keyed as `clojure.tools.cli` keys them). `ctx` is `{:settings settings, :state state}`, where `state` is what this
   component's `:start` last returned, or nil. `:stop` also gets `:down?`, true when `down` is removing the
   instance. An operation reports failure by throwing; the message of the exception is shown to the user.
 
@@ -602,28 +662,38 @@
   component, in reverse dependency order, including those that are off, so `:stop` and `:status` must find what
   the component started without the saved files. `stop` and `down` then kill every process that is still in the
   containment, whichever component started it. `down` then deletes `<dir>`."
-  [{:keys [args root components poll-ms task env]
+  [{:keys [args root components poll-ms task env user-dir]
     :or   {root       u/project-root-directory
            components built-in-components
            poll-ms    500
            env        (into {} (System/getenv))}}]
-  (let [parsed (parse-args components args)]
+  (let [user-config (try
+                      (user/load-config user-dir)
+                      (catch clojure.lang.ExceptionInfo e
+                        (fail (ex-message e))))
+        components  (with-user-components components (:components user-config))
+        parsed      (parse-args components args)]
     (if (:help (:given parsed))
-      (print-help task components)
+      (print-help task components user-dir)
       (do
-        (doseq [component components]
-          (check-names! components (str "the :after of " (:name component)) (:after component)))
+        (doseq [component components
+                k         [:after :before]]
+          (check-names! components (str "the " k " of " (:name component)) (get component k)))
         (check-names! components "--with" (remove #{"none"} (with-names (:given parsed))))
         (check-names! components "--without" (:without (:given parsed)))
         (let [configured (atom nil)]
           (try
-            (run-subcommand {:root       (str root)
-                             :dir        (str (fs/path root "local" "dev-instance"))
-                             :identity   (instance-identity root)
-                             :components (dependency-order components)
-                             :caller-env env
-                             :configured configured
-                             :poll-ms    poll-ms}
+            (run-subcommand {:root             (str root)
+                             :dir              (str (fs/path root "local" "dev-instance"))
+                             :identity         (instance-identity root)
+                             :components       (dependency-order (fold-before components))
+                             :user-options     (when user-dir
+                                                 (parse-user-options components (user/config-file user-dir)
+                                                                     (:args user-config)))
+                             :user-config-file (some-> user-dir user/config-file)
+                             :caller-env       env
+                             :configured       configured
+                             :poll-ms          poll-ms}
                             parsed)
             (catch clojure.lang.ExceptionInfo e
               ;; A component's error can quote its settings. No message leaves here with a secret in it.
@@ -648,7 +718,10 @@
   [task args]
   (try
     (let [[root args] (root-and-args args)]
-      (dev-instance! {:args args :root root :task task}))
+      (dev-instance! {:args     args
+                      :root     root
+                      :task     task
+                      :user-dir (user/directory (into {} (System/getenv)) (System/getProperty "user.home"))}))
     (catch clojure.lang.ExceptionInfo e
       (when-not (::error (ex-data e))
         (throw e))

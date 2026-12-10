@@ -24,6 +24,7 @@
    [mage.dev-instance.memory-limit-test]
    [mage.dev-instance.mise-test]
    [mage.dev-instance.ports-test]
+   [mage.dev-instance.user-test]
    [mage.docs-docker-tags-test]
    [mage.docs-generate-test]
    [mage.docs-preview-test]
