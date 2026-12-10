@@ -1,3 +1,5 @@
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
 import { createMockMetabotInfo } from "metabase-types/api/mocks";
 
@@ -5,15 +7,21 @@ import { MetabotVerifiedContentConfigurationPane } from "./MetabotVerifiedConten
 
 type SetupOpts = {
   useVerifiedContent: boolean;
+  isRemoteSyncEnabled?: boolean;
 };
 
-function setup({ useVerifiedContent }: SetupOpts) {
+function setup({ useVerifiedContent, isRemoteSyncEnabled = false }: SetupOpts) {
   renderWithProviders(
     <MetabotVerifiedContentConfigurationPane
       metabot={createMockMetabotInfo({
         use_verified_content: useVerifiedContent,
       })}
     />,
+    {
+      storeInitialState: createMockState({
+        settings: mockSettings({ "git-sync-enabled": isRemoteSyncEnabled }),
+      }),
+    },
   );
 }
 
@@ -28,5 +36,22 @@ describe("MetabotVerifiedContentConfigurationPane", () => {
   it("should show checked switch when setting is on", () => {
     setup({ useVerifiedContent: true });
     expect(screen.getByRole("switch", { name: SWITCH_NAME })).toBeChecked();
+  });
+
+  it("should count official collections while Git integration is off", () => {
+    setup({ useVerifiedContent: true });
+    expect(
+      screen.getByText(/verified, in an official collection, or published/),
+    ).toBeInTheDocument();
+  });
+
+  it("should count synced collections, not Official badges, while Git integration is on", () => {
+    setup({ useVerifiedContent: true, isRemoteSyncEnabled: true });
+    expect(
+      screen.getByText(/in a collection synced with Git/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/an Official badge alone doesn't count/),
+    ).toBeInTheDocument();
   });
 });
