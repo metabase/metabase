@@ -181,28 +181,39 @@
            :components {:schemas {"metabase.lib.schema.common.non-blank-string" {:type :string, :minLength 1}}}}
           (open-api/open-api-spec (api.macros/ns-handler 'metabase.api.open-api-test) ""))))
 
+(def ^:private root-open-api-result
+  ;; Generating the full spec is immutable and expensive, so share one build across the root-spec tests.
+  (delay
+    (try
+      {:spec (open-api/root-open-api-object #'routes/routes)}
+      (catch clojure.lang.ExceptionInfo e
+        {:error e}))))
+
+(defn- root-open-api-spec []
+  (let [{:keys [spec error]} @root-open-api-result]
+    (if error
+      (throw error)
+      spec)))
+
 (deftest ^:parallel openapi-all-routes
   (testing "Make sure we can successfully generate an OpenAPI spec for the entire API"
-    (is (open-api/root-open-api-object #'routes/routes))))
+    (is (root-open-api-spec))))
 
 (defn- undeclared-empty-schemas
-  "The malli forms that make generating the OpenAPI spec of `routes` fail for compiling to a JSON Schema that accepts
-  anything without saying so."
-  [routes]
-  (try
-    (open-api/root-open-api-object routes)
-    nil
-    (catch clojure.lang.ExceptionInfo e
-      (or (some (comp :forms ex-data) (take-while some? (iterate ex-cause e)))
-          (throw e)))))
+  "The malli forms that make generating the OpenAPI spec of the root routes fail for compiling to a JSON Schema that
+  accepts anything without saying so."
+  []
+  (when-let [e (:error @root-open-api-result)]
+    (or (some (comp :forms ex-data) (take-while some? (iterate ex-cause e)))
+        (throw e))))
 
 (deftest ^:parallel openapi-no-undeclared-empty-schemas-test
   (testing "every endpoint schema that compiles to a JSON Schema accepting anything says so with :json-schema"
-    (is (= nil (undeclared-empty-schemas #'routes/routes)))))
+    (is (= nil (undeclared-empty-schemas)))))
 
 (deftest ^:parallel openapi-info-version-test
   (testing "OpenAPI spec includes required info.version field (see #67748)"
-    (let [spec (open-api/root-open-api-object #'routes/routes)]
+    (let [spec (root-open-api-spec)]
       (is (= "3.1.0" (:openapi spec)))
       (is (= "Metabase API" (get-in spec [:info :title])))
       (is (= (:tag config/mb-version-info) (get-in spec [:info :version]))))))
