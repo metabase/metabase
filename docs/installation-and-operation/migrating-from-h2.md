@@ -96,6 +96,8 @@ Note that the file name of the database file itself might be `/path/to/metabase.
 
 Metabase expects that you'll run the command against a brand-new (empty) database; it'll create the database schema and migrate the data for you.
 
+The migration doesn't copy login sessions, so everyone will need to log in again after you start Metabase on the new application database.
+
 ### 5. Start your Metabase
 
 Start your Metabase (with the db connection info, but without the `load-from-h2` and H2 file migration command), and you should be good to go. For example, if you're using Postgres, your command to start Metabase would look something like:
@@ -155,6 +157,8 @@ java -jar metabase.jar load-from-h2 /path/to/metabase.db # do not include .mv.db
 ```
 
 Metabase will start up, perform the migration (meaning, it'll take the data from the H2 file and put it into your new app db, in this case a Postgres db), and then exit.
+
+The migration doesn't copy login sessions, so everyone will need to log in again after you start Metabase on the new application database.
 
 See [Configuring the application database](configuring-application-database.md).
 
