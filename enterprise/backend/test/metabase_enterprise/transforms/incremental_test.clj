@@ -380,7 +380,9 @@
                         ;; the end arrives after the rows are written, before the run looks for it
                         (with-redefs [driver/run-transform!
                                       (fn [& args]
-                                        (u/prog1 (apply run-transform! args)
+                                        ;; a driver can look up the method of its parent, so it must see the multimethod
+                                        (u/prog1 (with-redefs [driver/run-transform! run-transform!]
+                                                   (apply run-transform! args))
                                           (let [run (t2/select-one :model/TransformRun
                                                                    :transform_id transform-id :is_active true)]
                                             (case ending
