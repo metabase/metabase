@@ -652,12 +652,19 @@
      [:= :root_collection_type nil]
      [:not= :root_collection_type collection/instance-analytics-collection-type]]))
 
-(defn- index-curated-column
-  "The column of a curation signal for [[collections.curation/index-curated-honeysql]]. The semantic index has no
-  `is_published`, which only tables carry, and a table is never in an official collection."
-  [signal]
-  (when-not (= :is_published signal)
-    signal))
+(defn- curated-clause
+  "Whether a semantic index row is curated now, with its columns qualified by `table-alias` when given.
+  See [[collections.curation/index-curated-honeysql]]."
+  [table-alias]
+  ;; The semantic index has no `is_published`, which only tables carry, and a table is never in an official
+  ;; collection, so the column fn gives nil for it.
+  (collections.curation/index-curated-honeysql
+   (fn [signal]
+     (when-not (= :is_published signal)
+       (if table-alias
+         (keyword (str (name table-alias) "." (name signal)))
+         signal)))
+   (collections.curation/curation-opts)))
 
 (defn- filter-conditions
   "Ordered `[filter-key where-condition]` pairs for the structural filters implied by `search-context`. The
@@ -673,8 +680,7 @@
     [:verified            (when (some? verified) [:= :verified verified])]
     ;; "Verified or curated content": the stored flag, with remote sync applied
     [:curated             (when (some? curated?)
-                            (let [clause (collections.curation/index-curated-honeysql
-                                          index-curated-column (collections.curation/curation-opts))]
+                            (let [clause (curated-clause nil)]
                               (if curated? clause [:not clause])))]
     ;; search.impl sets :models to the applicable models; an empty (but present) set means filters left no
     ;; applicable model (e.g. curated + non-curatable entity-types), so match nothing rather than omitting the
@@ -995,12 +1001,8 @@
         all-ctes (conj ctes [:hybrid_results query])
         full-query {:with all-ctes
                     :select [:id :model_id :model :content :verified :legacy_input :semantic_rank :semantic_distance :keyword_rank
-                             ;; The stored flag, with remote sync applied. Computed here, as the signals it reads
-                             ;; stop at this select.
-                             [(collections.curation/index-curated-honeysql
-                               #(some->> (index-curated-column %) name (str "search_index.") keyword)
-                               (collections.curation/curation-opts))
-                              :curated]]
+                             ;; computed here, as the signals it reads stop at this select
+                             [(curated-clause :search_index) :curated]]
                     :from [[:hybrid_results :search_index]]
                     :limit (semantic-settings/semantic-search-results-limit)}]
     (cond-> (scoring/with-scores search-context scorers full-query)
@@ -1017,8 +1019,7 @@
 
 (defn- legacy-input-with-score
   "Extracts the (already-decoded) `:legacy_input` map from `row` and attaches the total score
-  plus per-scorer breakdown, and the `:curated` flag [[scored-search-query]] computes (`legacy_input` stores it with
-  remote sync off)."
+  plus per-scorer breakdown, and the `:curated` flag [[scored-search-query]] computes."
   [weights scorers row]
   (assoc (:legacy_input row)
          :curated (boolean (:curated row))

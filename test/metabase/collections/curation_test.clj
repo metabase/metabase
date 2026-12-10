@@ -55,8 +55,7 @@
    :official-library  {:model "card" :official_collection true :root_collection_type "library-metrics"}})
 
 (deftest ^:parallel curated?-remote-sync-test
-  (testing "while remote sync is on, an official collection doesn't make content curated, as synced collections are the
-           official content then, but its other signals still do (BOT-2955)"
+  (testing "while remote sync is on, an official collection alone doesn't make content curated (BOT-2955)"
     (is (= {:official false, :official-verified true, :official-synced true, :official-library true}
            (update-vals official-signals
                         #(collections.curation/curated? % {:remote-sync-enabled? true}))))))
@@ -80,8 +79,7 @@
          :semantic-table {:model "table" :curated true :data_layer "final"}))
 
 (deftest index-curated-test
-  (testing "the stored curated flag stands while remote sync is off; while it is on, an official collection doesn't make
-           a row curated, without a reindex (BOT-2955)"
+  (testing "the stored flag drops official-only rows while remote sync is on (BOT-2955)"
     (doseq [[remote-sync-enabled? expected] {false {:official true, :official-verified true, :official-synced true
                                                     :official-library true, :semantic-table true}
                                              true  {:official false, :official-verified true, :official-synced true

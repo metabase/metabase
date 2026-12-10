@@ -127,8 +127,8 @@
    scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]]
   (t2/query (search.scoring/with-scores search-ctx scorers
               (appdb.query/base-filtered-query index-table search-ctx search-string
-                                               ;; `curated` as it stands now; `legacy_input` stores it with remote
-                                               ;; sync off
+                                               ;; the curated flag as it stands now, as `legacy_input` stores it
+                                               ;; with remote sync off
                                                [:legacy_input [(search.filter/curated-clause) :curated]]))))
 
 (mu/defn distinct-model-rows

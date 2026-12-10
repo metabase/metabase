@@ -185,8 +185,8 @@
     (transform-source-type-where-clause search-context source-type-col)]))
 
 (defn curated-clause
-  "Whether a `search_index` row is curated now. The index stores `curated` with remote sync off, and this applies the
-  setting, see [[collections.curation/index-curated-honeysql]]."
+  "Whether an appdb `search_index` row is curated now.
+  See [[collections.curation/index-curated-honeysql]]."
   []
   (collections.curation/index-curated-honeysql #(keyword (str "search_index." (name %)))
                                                (collections.curation/curation-opts)))

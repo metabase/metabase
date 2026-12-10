@@ -14,8 +14,8 @@
 (set! *warn-on-reflection* true)
 
 (defn curated-content-text
-  "The kinds of content that count as curated now, for messages to the model about a curated-only Metabot. An official
-  collection doesn't count while remote sync is on, see [[collections.curation/curated?]]."
+  "The kinds of content that count as curated now, for messages to the model about a curated-only Metabot.
+  See [[collections.curation/curated?]]."
   []
   (if (:remote-sync-enabled? (collections.curation/curation-opts))
     "verified, synced, or Library content"

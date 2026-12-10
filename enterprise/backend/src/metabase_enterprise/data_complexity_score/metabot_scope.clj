@@ -6,8 +6,8 @@
    [metabase.metabot.config :as metabot.config]))
 
 (defn internal-metabot-scope
-  "`{:curated-only? <bool> :collection-id <nil|Long> :remote-sync-enabled? <bool>}` matching the filters Metabot search
-  applies."
+  "The scope `{:curated-only? <bool> :collection-id <nil|Long> :remote-sync-enabled? <bool>}`, matching the filters
+  Metabot search applies."
   []
   (let [metabot (data-complexity-score.db/metabot-by-entity-id metabot.config/internal-metabot-id)]
     ;; `use_verified_content` means "verified or curated content only" (see the note in

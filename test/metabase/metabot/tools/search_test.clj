@@ -799,8 +799,7 @@
               :collection     {:id 3 :name "Official" :authority_level "official"}})))))
 
 (deftest postprocess-search-result-official-under-remote-sync-test
-  (testing "while remote sync is on, an item in an official collection isn't marked official, as synced collections
-           are the official content then and search stops counting it as curated (BOT-2955)"
+  (testing "while remote sync is on, an item in an official collection isn't marked official (BOT-2955)"
     (mt/with-dynamic-fn-redefs [remote-sync/enabled? (constantly true)]
       (is (=? {:official false}
               (#'search/postprocess-search-result

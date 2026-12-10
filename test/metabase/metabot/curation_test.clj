@@ -83,8 +83,7 @@
                 "source-of-truth agrees with the index's precomputed curated column")))))))
 
 (deftest curated-ids-parity-with-search-filter-under-remote-sync-test
-  (testing "curated-ids agrees with `search :curated true` about official and remote-synced cards whether remote sync is
-            on or off, and counts the official card only while it is off, without a reindex in between (BOT-2955)"
+  (testing "curated-ids agrees with `search :curated true` under each remote sync setting (BOT-2955)"
     (search.tu/with-appdb-search-if-available-without-fallback
       (mt/with-model-cleanup [:model/Card :model/Collection]
         (let [[{off :id}] (collection/create-collections! [{:name (mt/random-name) :authority_level "official"}])

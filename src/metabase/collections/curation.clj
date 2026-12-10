@@ -2,10 +2,11 @@
   "Canonical definition of \"curated\" content, for the browse and search curated filters and Metabot's \"verified or
   curated content\" setting.
   Curated content is verified cards/dashboards, official-collection or remote-synced collection content, or
-  library/published content. An official collection doesn't count while remote sync is on, as synced collections
-  are the official content then.
-  [[curated?]] and [[curated-honeysql]] apply the rule in Clojure and SQL. The search indexes store the rule as it
-  stands with remote sync off, and [[index-curated-honeysql]] reads that stored flag.
+  library/published content.
+  An official collection doesn't count while remote sync is on, as synced collections are the official content then.
+  [[curated?]] and [[curated-honeysql]] apply the rule in Clojure and SQL.
+  The search indexes store the rule as it stands with remote sync off, and [[index-curated-honeysql]] reads that
+  stored flag.
   (The source-of-truth variant that reads signals from cards/dashboards/tables lives in
   `metabase.metabot.curation`, since this foundational module shouldn't reference those higher-level models.)"
   (:require
@@ -36,15 +37,15 @@
 
 (defn official-collections-active?
   "Whether content in an official collection gets its official treatment now: it ranks higher in search, Metabot calls
-  it official, and the live curation checks count it. That takes the `:official-collections` feature, and remote sync
-  off, as synced collections are the official content while remote sync is on."
+  it official, and the live curation checks count it.
+  That takes the `:official-collections` feature, and remote sync off."
   []
   (and (premium-features/has-feature? :official-collections)
        (not (remote-sync/enabled?))))
 
 (defn effective-authority-level
-  "A collection's `authority-level` as its official treatment stands now: nil for an official collection while remote
-  sync is on, as synced collections are the official content then. For what Metabot is told about a collection."
+  "A collection's `authority-level` as its official treatment stands now, for what Metabot is told about a collection.
+  Gives nil for an official collection while remote sync is on."
   [authority-level]
   (when-not (and (= "official" (some-> authority-level name))
                  (remote-sync/enabled?))
@@ -55,8 +56,8 @@
   Reads `:model` `:verified` `:official_collection` `:is_remote_synced` `:is_published` `:root_collection_type`
   `:data_layer`.
   Text signals may be strings or keywords.
-  `:remote-sync-enabled?` of `opts` says whether remote sync is on, see `metabase.remote-sync.core/enabled?`. While it
-  is, `:official_collection` doesn't count.
+  The option `:remote-sync-enabled?` of `opts` says whether remote sync is on, see `remote-sync/enabled?`.
+  While it is, `:official_collection` doesn't count.
 
   Several places re-encode or apply this rule and MUST be kept in sync when it changes:
     - [[curated-honeysql]] — SQL mirror used by Metabot schema browsing and the semantic backfill
@@ -98,7 +99,7 @@
   column the table lacks (the semantic index has no `is_published`, so it leans on
   `root_collection_type`).
   A `col` that gives nil for a signal counts that signal as false.
-  `opts` are those of [[curated?]]."
+  The options in `opts` are those of [[curated?]]."
   [col {:keys [remote-sync-enabled?]}]
   [:coalesce
    [:or
@@ -114,14 +115,15 @@
    false])
 
 (defn index-curated-honeysql
-  "Whether a search index row is curated under `opts` (those of [[curated?]]), in SQL, for the search filters and the
-  `curated` flag of results. `col` is that of [[curated-honeysql]].
-  The index stores `curated` as [[curated?]] gives it with remote sync off. Remote sync is a setting, not a signal of
-  the row, so applying it at query time keeps every row right when it turns on or off. While it is on, a row that is
-  curated only through its official collection doesn't count.
-  The semantic index has no `is_published`, which only tables carry, and a table is never in an official collection,
-  so that row's stored flag stands."
+  "HoneySQL for whether a search index row is curated under `opts` (those of [[curated?]]), for the search filters and
+  the `curated` flag of results.
+  The index stores `curated` as [[curated?]] gives it with remote sync off, and this applies the setting: while it is
+  on, a row curated only through its official collection doesn't count.
+  The column fn `col` is that of [[curated-honeysql]]; a row whose index lacks `is_published` keeps its stored flag,
+  as only tables carry it and a table is never in an official collection."
   [col {:keys [remote-sync-enabled?] :as opts}]
+  ;; Remote sync is a setting rather than a signal of the row, so applying it here keeps every row right when it
+  ;; turns on or off, with no reindex.
   (if remote-sync-enabled?
     [:and
      [:is (col :curated) true]

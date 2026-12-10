@@ -153,22 +153,25 @@
                    sql)))))
 
 (deftest scored-results-curated-test
-  (testing "a result's curated flag follows remote sync: an item only in an official collection stops being curated
-           while it is on, without a reindex (BOT-2955)"
+  (testing "a result's curated flag drops official-only items while remote sync is on (BOT-2955)"
     (mt/with-premium-features #{:semantic-search}
       (with-open [index (semantic.tu/open-temp-index! :hnsw? false)]
         (let [template (first (semantic.tu/mock-documents))
               doc      (fn [id title signals]
                          (merge template
-                                {:id id :name title :searchable_text title :embeddable_text title
-                                 :legacy_input {:id id :model "card" :name title}}
+                                {:id              id
+                                 :name            title
+                                 :searchable_text title
+                                 :embeddable_text title
+                                 :legacy_input    {:id id, :model "card", :name title}}
                                 signals))
               curated  (fn []
                          (->> (jdbc/execute! (semantic.env/get-pgvector-datasource!)
                                              (semantic.index/sql-format-quoted
                                               (#'semantic.index/scored-search-query
                                                @index [1.0 0.0 0.0 0.0]
-                                               {:search-string "quixotic" :archived? false
+                                               {:search-string          "quixotic"
+                                                :archived?              false
                                                 :vector-search-strategy :brute-force}
                                                {}))
                                              {:builder-fn jdbc.rs/as-unqualified-lower-maps})
@@ -179,8 +182,8 @@
                                              "Quixotic verified" [1.0 0.0 0.0 0.0]
                                              "Quixotic plain"    [1.0 0.0 0.0 0.0]}
             (semantic.tu/upsert-index!
-             [(doc 1 "Quixotic official" {:official_collection true :curated true})
-              (doc 2 "Quixotic verified" {:official_collection true :verified true :curated true})
+             [(doc 1 "Quixotic official" {:official_collection true, :curated true})
+              (doc 2 "Quixotic verified" {:official_collection true, :verified true, :curated true})
               (doc 3 "Quixotic plain" {:curated false})]))
           (doseq [[remote-sync-enabled? official?] {false true, true false}]
             (mt/with-dynamic-fn-redefs [remote-sync/enabled? (constantly remote-sync-enabled?)]
