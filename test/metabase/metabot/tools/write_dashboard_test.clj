@@ -1717,8 +1717,7 @@
     (testing "`op` is the first property"
       (is (= :op (first (keys properties)))))
     (testing "every field with a description is a property"
-      ;; A run-time lookup, so the namespace also compiles against source without this var.
-      (is (set/subset? (set (keys @(requiring-resolve 'metabase.metabot.tools.write-dashboard/field-descriptions)))
+      (is (set/subset? (set (keys @#'write-dashboard/field-descriptions))
                        (set (keys properties)))))
     (testing "the description header says what `?` and `or` mean"
       (is (str/includes? (first (str/split-lines description)) "(? = optional; `a or b` = exactly one of them)")))

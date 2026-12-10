@@ -356,7 +356,7 @@
     (testing "the description says that Slack must be connected"
       (is (str/includes? description "Slack must be connected")))
     (testing "the description says that the tool cannot send email"
-      (is (re-find #"cannot send email|can only deliver to Slack" description)))))
+      (is (str/includes? description "cannot send email")))))
 
 (defn- source-field-query-without-validation! [construct!]
   (let [resolved (atom nil)]
