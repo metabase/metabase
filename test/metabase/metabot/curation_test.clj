@@ -20,9 +20,9 @@
 (use-fixtures :once (fixtures/initialize :db))
 
 (def ^:private curation-features
-  "The features the verified, official, and Library curation signals are gated on; the index precomputes `curated`
-  without a gate, so the two agree only while the features are active."
-  #{:content-verification :official-collections :library})
+  "The features the verified, official, remote-synced, and Library curation signals are gated on; the index precomputes
+  `curated` without a gate, so the two agree only while the features are active."
+  #{:content-verification :official-collections :remote-sync :library})
 
 (use-fixtures :each (fn [thunk] (mt/with-additional-premium-features curation-features (thunk))))
 
@@ -89,7 +89,9 @@
         (let [[{db :id}] (database/create-databases! [(mt/with-temp-defaults :model/Database)])
               [{off :id}] (collection/create-collections! [{:name (mt/random-name) :authority_level "official"}])
               [{lib :id}] (collection/create-collections! [{:type "library-metrics" :name "fixturelibcoll two"}])
+              [{syn :id}] (collection/create-collections! [{:name (mt/random-name) :is_remote_synced true}])
               [{od :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "parityfixture official dashboard" :collection_id off})])
+              [{sd :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "parityfixture synced dashboard" :collection_id syn})])
               [{pd :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "parityfixture plain dashboard"})])
               [{pt :id}] (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:db_id db :name "parityfixture published" :active true
                                                                                                                               :data_layer :final})])
@@ -104,7 +106,7 @@
               mp     (mt/metadata-provider)
               query  (lib/query mp (lib.metadata/table mp (mt/id :venues)))
               metric (lib/aggregate query (lib/count))
-              [{vq :id} {oq :id} {aq :id} {lm :id} {om :id} {pm :id}]
+              [{vq :id} {oq :id} {aq :id} {lm :id} {om :id} {pm :id} {sq :id}]
               (card/create-cards!
                [{:name                   "parityfixture verified question"
                  :creator_id             (mt/user->id :rasta)
@@ -149,14 +151,21 @@
                  :database_id            (mt/id)
                  :display                :table
                  :visualization_settings {}
-                 :dataset_query          metric}])]
+                 :dataset_query          metric}
+                {:name                   "parityfixture synced question"
+                 :collection_id          syn
+                 :creator_id             (mt/user->id :rasta)
+                 :database_id            (mt/id)
+                 :display                :table
+                 :visualization_settings {}
+                 :dataset_query          query}])]
           (moderation-review/create-moderation-reviews! [{:moderated_item_id   vq
                                                           :moderated_item_type "card"
                                                           :moderator_id        (mt/user->id :crowberto)
                                                           :status              "verified"}])
           (search/update! (t2/select-one :model/Card :id vq) true)
-          (let [items   [["card" vq] ["card" oq] ["card" aq] ["metric" lm] ["metric" om] ["metric" pm]
-                         ["dashboard" od] ["dashboard" pd]
+          (let [items   [["card" vq] ["card" oq] ["card" aq] ["metric" lm] ["metric" om] ["metric" pm] ["card" sq]
+                         ["dashboard" od] ["dashboard" pd] ["dashboard" sd]
                          ["table" pt] ["table" st] ["table" it] ["table" ht] ["table" xt]
                          ;; a duplicate id is judged once and returned once
                          ["card" vq]]
@@ -165,7 +174,8 @@
                 indexed (into #{} (comp (filter :curated) (map (juxt :model :id)))
                               (search.tu/search-results "parityfixture"))
                 ->strs  #(into #{} (map (fn [[m id]] [m (str id)])) %)]
-            (is (= #{["card" vq] ["card" oq] ["metric" lm] ["metric" om] ["dashboard" od] ["table" pt]}
+            (is (= #{["card" vq] ["card" oq] ["metric" lm] ["metric" om] ["card" sq] ["dashboard" od] ["dashboard" sd]
+                     ["table" pt]}
                    source))
             (is (= (->strs source) (->strs indexed))
                 "source-of-truth agrees with the index's precomputed curated column")))))))

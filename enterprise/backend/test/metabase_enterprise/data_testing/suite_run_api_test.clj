@@ -5,16 +5,20 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.audit-app.audit-test :as audit-test]
+   [metabase-enterprise.data-testing.executor :as data-testing.executor]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
+   [metabase-enterprise.data-testing.suite :as data-testing.suite]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.audit-app.core :as audit]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.permissions.test-util :as perms.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -51,6 +55,57 @@
 (defn- run-path [suite-id] (str "ee/test-suite/" suite-id "/run"))
 
 (defn- runs-path [suite-id] (str "ee/test-suite/" suite-id "/runs"))
+
+(deftest snowplow-events-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Card      {card-id :id}            (card nil)
+                     :model/CardTest  {pass-id :id
+                                       pass-eid :entity_id}    {:card_id card-id :name "Pass" :inputs inputs :expectations passing}
+                     :model/CardTest  {fail-id :id
+                                       fail-eid :entity_id}    {:card_id card-id :name "Fail" :inputs inputs :expectations failing}
+                     :model/CardTest  {refused-eid :entity_id} {:card_id card-id :name "Refused" :inputs [] :expectations passing}
+                     :model/TestSuite {suite-id :id}           {}]
+        (data-testing.test-util/add-members! suite-id [[:card pass-eid] [:card fail-eid] [:card refused-eid]])
+        (snowplow-test/with-fake-snowplow-collector
+          (let [tracked (fn []
+                          (into []
+                                (comp (map :data) (filter #(some-> (get % "event") (str/starts-with? "data_test_"))))
+                                (snowplow-test/pop-event-data-and-user-id!)))]
+            (testing "a suite run sends an event for each member that ran, then one for the suite; a refused member sends none"
+              (mt/user-http-request :crowberto :post 200 (run-path suite-id))
+              (is (=? [{"event"          "data_test_run_completed"
+                        "target_id"      pass-id
+                        "event_detail"   "card"
+                        "result"         "passed"
+                        "triggered_from" "suite"
+                        "duration_ms"    nat-int?}
+                       {"event" "data_test_run_completed" "target_id" fail-id "result" "failed" "triggered_from" "suite"}
+                       {"event" "data_test_suite_run_completed" "target_id" suite-id "result" "failed" "duration_ms" nat-int?}]
+                      (tracked))))
+            (testing "a run through the test's own endpoint is direct"
+              (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" pass-id "/run"))
+              (is (=? [{"event" "data_test_run_completed" "target_id" pass-id "result" "passed" "triggered_from" "direct"}]
+                      (tracked))))
+            (testing "a run that throws after it starts sends error"
+              (mt/with-dynamic-fn-redefs [data-testing.executor/create-temp-table! (fn [& _] (throw (ex-info "boom" {})))]
+                (mt/user-http-request :crowberto :post (str "ee/card-test/" pass-id "/run")))
+              (is (=? [{"event" "data_test_run_completed" "target_id" pass-id "result" "error" "triggered_from" "direct"}]
+                      (tracked))))
+            (testing "a run the reaper timed out while it ran sends timeout"
+              (mt/with-dynamic-fn-redefs [data-testing.executor/create-temp-table!
+                                          (fn [& _]
+                                            (t2/update! :model/DataTestRun {:test_type :card :test_id pass-id :status :started}
+                                                        {:status :timeout})
+                                            (throw (ex-info "boom" {})))]
+                (mt/user-http-request :crowberto :post (str "ee/card-test/" pass-id "/run")))
+              (is (=? [{"event" "data_test_run_completed" "target_id" pass-id "result" "timeout"}]
+                      (tracked))))
+            (testing "a suite run that throws sends error"
+              (mt/with-dynamic-fn-redefs [data-testing.suite/runnable-answers (fn [_] (throw (ex-info "boom" {})))]
+                (mt/user-http-request :crowberto :post 500 (run-path suite-id)))
+              (is (=? [{"event" "data_test_suite_run_completed" "target_id" suite-id "result" "error"}]
+                      (tracked))))))))))
 
 (deftest premium-feature-test
   (mt/with-premium-features #{}
@@ -186,15 +241,21 @@
             (is (=? {:members [{:status "refused"} {:status "refused" :error {:message string?}}]}
                     (mt/user-http-request :crowberto :post 200 (run-path suite-id)))))
           (mt/with-data-analyst-role! (mt/user->id :lucky)
-            (testing "the history hides the error of a member the reader cannot read"
+            (testing "the history hides every error of a run the reader did not start"
               (let [[readable hidden] (-> (mt/user-http-request :lucky :get 200 (runs-path suite-id)) :data first :members)]
-                (is (contains? readable :error))
+                (is (not (contains? readable :error)))
                 (is (= {:test_type "card" :test_entity_id hidden-eid :position 1 :status "refused"} hidden))))
             (testing "a member the user cannot read is forbidden, shown without its name, and not run"
               (let [runs-before (t2/count :model/DataTestRun :test_type "card" :test_id hidden-id)]
                 (is (= {:test_type "card" :test_entity_id hidden-eid :position 1 :status "forbidden"}
                        (second (:members (mt/user-http-request :lucky :post 200 (run-path suite-id))))))
-                (is (= runs-before (t2/count :model/DataTestRun :test_type "card" :test_id hidden-id)))))))))))
+                (is (= runs-before (t2/count :model/DataTestRun :test_type "card" :test_id hidden-id)))))
+            (testing "the history shows the reader the errors of a run they started"
+              (is (contains? (-> (mt/user-http-request :lucky :get 200 (runs-path suite-id)) :data first :members first)
+                             :error)))
+            (testing "and shows an admin the errors of a run someone else started"
+              (is (contains? (-> (mt/user-http-request :crowberto :get 200 (runs-path suite-id)) :data first :members first)
+                             :error)))))))))
 
 (deftest run-suite-member-without-native-queries-is-forbidden-test
   (mt/test-driver :postgres
@@ -227,6 +288,47 @@
                       (is (= runs-before (t2/count :model/DataTestRun :test_type "card" :test_id test-id))))))
                 (finally
                   (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))))))
+
+(deftest run-suite-forbids-member-before-its-subject-is-refused-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
+      (mt/with-temp [:model/Measure     {measure-id :id}             (data-testing.test-util/from-google-measure)
+                     :model/MeasureTest {test-id :id eid :entity_id} {:measure_id   measure-id
+                                                                      :name         "Member"
+                                                                      :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
+                                                                      :expectations data-testing.test-util/google-measure-expectations}
+                     :model/TestSuite   {suite-id :id}               {}]
+        (data-testing.test-util/add-members! suite-id [[:measure eid]])
+        (try
+          (testing "premise: with the measure's table inactive, an admin's run of the test is refused"
+            (mt/with-temp-vals-in-db :model/Table (mt/id :people) {:active false}
+              (is (=? {:members [{:status "refused" :error {:error_code "measure-test.uncompilable-subject"}}]}
+                      (mt/user-http-request :crowberto :post 200 (run-path suite-id))))))
+          (perms.tu/with-no-data-perms-for-all-users!
+            (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data             :unrestricted
+                                                                          :perms/create-queries        :no
+                                                                          :perms/manage-table-metadata :yes}
+              (mt/with-data-analyst-role! (mt/user->id :lucky)
+                (letfn [(member []
+                          (-> (mt/user-http-request :lucky :post 200 (run-path suite-id)) :members first
+                              (select-keys [:status :test_id :error])))]
+                  (testing "premise: the caller may not run the test, and is not refused as an impersonated user"
+                    (is (nil? (:error-code (mt/user-http-request :lucky :post 403 (str "ee/measure-test/" test-id "/run"))))))
+                  (testing "control: with the measure's table active, the member is forbidden"
+                    (is (= {:status "forbidden" :test_id test-id} (member))))
+                  (mt/with-temp-vals-in-db :model/Table (mt/id :people) {:active false}
+                    (testing "premise: with the measure's table inactive, the run endpoint still gives the caller a plain 403"
+                      (is (nil? (:error-code (mt/user-http-request :lucky :post 403 (str "ee/measure-test/" test-id "/run"))))))
+                    (testing "with the measure's table inactive, the member is forbidden, without the refusal"
+                      (is (= {:status "forbidden" :test_id test-id} (member)))))))))
+          (testing "a member whose measure has an empty definition, which no one may run, is forbidden for an admin too"
+            (data-testing.test-util/empty-definition! :model/Measure measure-id)
+            (mt/user-http-request :crowberto :post 403 (str "ee/measure-test/" test-id "/run"))
+            (is (= {:status "forbidden" :test_id test-id}
+                   (-> (mt/user-http-request :crowberto :post 200 (run-path suite-id)) :members first
+                       (select-keys [:status :test_id :error])))))
+          (finally
+            (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id)))))))
 
 (deftest run-suite-member-on-audit-database-is-forbidden-test
   (mt/test-driver :postgres

@@ -29,7 +29,7 @@ You can see and download the numbers behind every dashboard and chart.
 
    Each row represents a month, and there are two columns: one for total revenue and one for order count, corresponding to the two series that were displayed on the chart.
 
-   ![Table view](./images/table-view.png)
+   ![Table view](https://cdn.metabase.com/docs/9e8ad1d1ade55f86ccd59b8af3d2c6a45d8b8823a4aa8670049c0a3f7d36f683/table-view.png)
 
    You can switch back to visualization by clicking on the chart icon next to the table icon.
 
@@ -57,7 +57,7 @@ Let's make “Revenue and orders over time” into a line chart.
 
    Now both series – total orders per month and total revenue per month – will be represented by lines (notice the two axes):
 
-   ![Revenue and orders as a line chart](./images/line-chart.png)
+   ![Revenue and orders as a line chart](https://cdn.metabase.com/docs/e07c7b6f00ec796ef0ebf78413e03b951787687b7284f50d04deabf7a7dedd68/line-chart.png)
 
 ## Drill down on records
 
@@ -87,7 +87,7 @@ On many charts in Metabase, you can get more information about any value on a ch
 
    The table will now display just the orders from Texas for this specific product. You can see the exact filters applied to the data above the table:
 
-   ![Filter for orders from Texas, shown above the table](./images/filters-drill-down.png)
+   ![Filter for orders from Texas, shown above the table](https://cdn.metabase.com/docs/5bf44add3b488ca834f10256362befb38ff8c8532b2ebb08de63912371f7b9e5/filters-drill-down.png)
 
    You could continue drilling through this data. For example, you could click on any user ID, and see just the orders for that user and that product. You can go all the way down to individual unaggregated records.
 

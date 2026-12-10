@@ -622,6 +622,17 @@
                        mt/rows
                        ffirst)))))))))
 
+(deftest action-update-with-id-in-body-test
+  (testing "an update whose body repeats the action's id, as the frontend sends it, moves the action"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-temp [:model/Collection {coll-id :id}  {:namespace "data-actions"}
+                       :model/Collection {other-id :id} {:namespace "data-actions"}]
+          (let [{action-id :id} (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action coll-id))]
+            (is (=? {:id action-id :collection_id other-id}
+                    (mt/user-http-request :crowberto :put 200 (str "action/" action-id)
+                                          {:id action-id :archived false :collection_id other-id})))))))))
+
 (deftest query-action-database-is-its-query-database-test
   (testing "a query action's database is always its query's: a database_id in a create or update body is dropped"
     (mt/with-actions-test-data-and-actions-enabled
@@ -1308,3 +1319,21 @@
         (is (contains? (:specific-errors (mt/user-http-request :crowberto :post 400 "action"
                                                                {:name "HTTP" :type "http" :model_id model-id}))
                        :type))))))
+
+(deftest action-entity-id-test
+  (mt/with-actions-test-data-and-actions-enabled
+    (mt/with-actions [{:keys [action-id]} unshared-action-opts]
+      (let [entity-id (t2/select-one-fn :entity_id :model/Action :id action-id)]
+        (testing "GET /api/action/:action-id accepts an entity id"
+          (is (=? {:id action-id}
+                  (mt/user-http-request :crowberto :get 200 (str "action/" entity-id)))))
+        (testing "PUT /api/action/:id accepts an entity id"
+          (is (=? {:id action-id :name "Renamed by entity id"}
+                  (mt/user-http-request :crowberto :put 200 (str "action/" entity-id)
+                                        {:name "Renamed by entity id"}))))
+        (testing "an unknown entity id is a 404"
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "action/aaaaaaaaaaaaaaaaaaaaa"))))
+        (testing "DELETE /api/action/:action-id accepts an entity id"
+          (mt/user-http-request :crowberto :delete 204 (str "action/" entity-id))
+          (is (not (t2/exists? :model/Action :id action-id))))))))

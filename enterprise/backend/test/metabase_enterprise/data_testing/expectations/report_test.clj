@@ -48,6 +48,22 @@
     (is (= "1000" (expectations.report/cell (BigDecimal. "1E+3"))))
     (is (= "0.000000010" (expectations.report/cell (BigDecimal. "1.0E-8"))))))
 
+(deftest ^:parallel cell-integer-beyond-what-json-readers-keep-test
+  (testing "an integer that a reader keeping numbers as doubles reads back unchanged goes through as a number"
+    (doseq [v [9007199254740991 -9007199254740991 (biginteger 9007199254740991)]]
+      (is (= v (expectations.report/cell v)) (pr-str v))))
+  (testing "a larger integer is carried as its digits, so that neighbours stay distinguishable"
+    (doseq [[v digits] [[9007199254740992 "9007199254740992"]
+                        [9007199254740993 "9007199254740993"]
+                        [-9007199254740992 "-9007199254740992"]
+                        [1234567890123456789 "1234567890123456789"]
+                        [(biginteger "12345678901234567890") "12345678901234567890"]
+                        [(bigint "12345678901234567890") "12345678901234567890"]]]
+      (is (= digits (expectations.report/cell v)) (pr-str v)))
+    (is (not= (expectations.report/cell 9007199254740992) (expectations.report/cell 9007199254740993))))
+  (testing "a floating point number is not an integer, whatever its size"
+    (is (= 1.0E20 (expectations.report/cell 1.0E20)))))
+
 (deftest cell-temporal-test
   (testing "a temporal value becomes a string rather than leaking a Java object into JSON"
     (doseq [v [(Timestamp/valueOf "2024-01-31 12:34:56") (LocalDate/of 2024 1 31)]]

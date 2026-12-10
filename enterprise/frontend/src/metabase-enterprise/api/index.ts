@@ -1,3 +1,4 @@
+export * from "./action-test";
 export * from "./advanced-config";
 export * from "./advanced-permissions";
 export * from "./ai-controls";
@@ -5,6 +6,7 @@ export * from "./application-permissions";
 export * from "./api";
 export * from "./audit-info";
 export * from "./billing-info";
+export * from "./card-test";
 export * from "./cloud-add-ons";
 export * from "./content-diagnostics";
 export * from "./content-translation";
@@ -24,6 +26,13 @@ export * from "./remote-sync";
 export * from "./replacement";
 export * from "./saml";
 export * from "./scim";
+export {
+  measureTestApi,
+  useGetMeasureTestQuery,
+  useListMeasureTestsQuery,
+  useRunMeasureTestMutation,
+} from "./measure-test";
+export * from "./segment-test";
 export * from "./session-management";
 export * from "./support-access-grants";
 export * from "./table";

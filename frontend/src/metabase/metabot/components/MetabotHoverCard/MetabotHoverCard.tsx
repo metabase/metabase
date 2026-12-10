@@ -81,7 +81,7 @@ export function MetabotHoverCard({
   children: ReactNode;
 }) {
   const { targetRef, middlewares } = useBoundaryMiddlewares();
-  const { data: library } = PLUGIN_LIBRARY.useGetLibraryCollection({
+  const { data: library } = PLUGIN_LIBRARY.useGetLibraryQuery({
     skip: !entity,
   });
 

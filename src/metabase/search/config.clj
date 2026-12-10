@@ -107,16 +107,18 @@
    :text                5
    :mine                1
    ;; An exact (case-insensitive) name match is the strongest single intent signal: :exact (100) overpowers
-   ;; any one curation tier (the :data-picker boosts: :library 80, :official-collection / :verified 35 each).
+   ;; any one curation tier (the :data-picker boosts: :official-collection/library 80, :official-collection/official
+   ;; and :verified 35 each).
    ;; Base text/recency scorers (0–5) only break ties within a tier.
    :exact               100
    :prefix              0
    ;; Curation badges act as tie-breakers by default; the :data-picker context boosts them (to 35 each).
-   :official-collection 1
-   :verified            1
-   ;; Library membership is a curation signal for choosing data sources, so :library is off by default.
-   ;; The :data-picker and :metabot contexts turn it on, at a level an exact match can override.
-   :library             0
+   ;; :official-collection gives an item one tier: :library in the Library, :official (1 when unset) in another
+   ;; official or remote-synced collection. Library membership is a curation signal for choosing data sources, so its
+   ;; tier is off by default; the :data-picker and :metabot contexts turn it on, at a level an exact match can override.
+   :official-collection         1
+   :official-collection/library 0
+   :verified                    1
    ;; RRF is the "Reciprocal Rank Fusion" score used by the semantic search backend to blend semantic and keyword scores
    :rrf                 500
    ;; Maps the backend's cosine distance to a [0, 1] score: 1 = identical vector, 0 = maximally distant or keyword-only hit.
@@ -142,11 +144,10 @@
     :model/question 0}
    :data-picker
    ;; Boost curated items when picking a data source, but keep them curation-tier signals that an exact
-   ;; name match (:exact 100) can overpower. :library outweighs :official-collection and :verified even
-   ;; combined (70), so library membership trumps those badges here.
-   {:library             80
-    :official-collection 35
-    :verified            35}
+   ;; name match (:exact 100) can overpower. Library content gets the library tier instead of the official one.
+   {:official-collection/library  80
+    :official-collection/official 35
+    :verified                     35}
    ;; TODO: lift :data-layer up to :default. It's a structural signal (every visible warehouse
    ;; table gets `data_layer "final"`), so the +33 boost flips orderings across every search
    ;; surface and breaks e2e specs that pin specific top results. To make progress:
@@ -166,7 +167,7 @@
    :metabot
    ;; Metabot searches for data sources, so it uses the data picker's library boost.
    ;; General search needs the boost too, because library-only retrieval falls back to it.
-   {:library             80
+   {:official-collection/library 80
     ;; An exact name match must win.
     ;; So :exact is larger than the library boost, the largest type boost and the tie-breakers combined.
     :exact               150
@@ -309,10 +310,10 @@
     :last-editor-id          {:type :list, :context-key :last-edited-by}
     :native-query            {:type :native-query, :context-key :search-native-query}
     :verified                {:type :single-value, :supported-value? #{true}, :required-feature :content-verification}
-    ;; "Verified or curated content" (Metabot). Backed by the precomputed `curated` index column
-    ;; (an OR over verified + official + library/published, computed at ingestion),
-    ;; so the filter is a single indexed boolean. No :required-feature: a signal can only be set while
-    ;; its feature is present, so the precomputed flag is already feature-correct.
+    ;; "Verified or curated content", the browse and search curated filters and Metabot's setting. Backed by the
+    ;; precomputed `curated` index column (an OR over verified + official + remote-synced + library/published,
+    ;; computed at ingestion), so the filter is a single indexed boolean. No :required-feature: the column is
+    ;; written at ingestion, and its signals stay set after their features are gone.
     :curated                 {:type :single-value, :context-key :curated?, :supported-value? #{true}}
     :display-type            {:type :list, :field "display_type"}}))
 
@@ -511,6 +512,8 @@
 (def SearchContext
   "Map with the various allowed search parameters, used to construct the SQL query."
   [:map {:closed true}
+   ;; Called at results dispatch for every engine attempted, including nested fallbacks.
+   [:on-engine {:optional true} fn?]
    ;; display related
    [:calculate-available-models? {:optional true} :boolean]
    ;;

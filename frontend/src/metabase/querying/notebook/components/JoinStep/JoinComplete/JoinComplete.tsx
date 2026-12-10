@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useLatest } from "react-use";
 import { t } from "ttag";
 
 import { useTranslateContent } from "metabase/content-translation/hooks";
@@ -47,6 +48,7 @@ export function JoinComplete({
   const rhsTable = useMemo(() => Lib.joinedThing(query, join), [query, join]);
   const conditions = useMemo(() => Lib.joinConditions(join), [join]);
   const [isAddingNewCondition, setIsAddingNewCondition] = useState(false);
+  const queryRef = useLatest(query);
 
   const lhsTableName = useMemo(
     () => Lib.joinLHSDisplayName(query, stageIndex, join),
@@ -64,15 +66,39 @@ export function JoinComplete({
   };
 
   const handleTableChange = (newTable: Lib.Joinable) => {
-    const newConditions = Lib.suggestedJoinConditions(
+    const latestQuery = queryRef.current;
+    const isLatestQueryUsable = hasSameQueryBeforeJoin(
       query,
+      latestQuery,
+      stageIndex,
+      joinPosition,
+    );
+    const newConditions = Lib.suggestedJoinConditions(
+      isLatestQueryUsable ? latestQuery : query,
       stageIndex,
       newTable,
       joinPosition,
     );
     if (newConditions.length) {
       const newJoin = Lib.joinClause(newTable, newConditions, strategy);
-      onJoinChange(newJoin);
+      const currentJoin = isLatestQueryUsable
+        ? Lib.joins(latestQuery, stageIndex).at(joinPosition)
+        : undefined;
+      const aliasedJoin =
+        currentJoin &&
+        Lib.joins(
+          Lib.replaceClause(latestQuery, stageIndex, currentJoin, newJoin),
+          stageIndex,
+        ).at(joinPosition);
+      const isAliasedJoinUsable =
+        aliasedJoin !== undefined &&
+        !Lib.joins(query, stageIndex).some(
+          (otherJoin, otherJoinPosition) =>
+            otherJoinPosition !== joinPosition &&
+            Lib.displayInfo(query, stageIndex, otherJoin).name ===
+              Lib.displayInfo(latestQuery, stageIndex, aliasedJoin).name,
+        );
+      onJoinChange(isAliasedJoinUsable ? aliasedJoin : newJoin);
     } else {
       onDraftRhsTableChange(newTable);
     }
@@ -197,5 +223,43 @@ export function JoinComplete({
         )}
       </NotebookCell>
     </Flex>
+  );
+}
+
+function getQueryBeforeJoin(
+  query: Lib.Query,
+  stageIndex: number,
+  joinPosition: number,
+) {
+  const queryWithoutFields = Lib.withFields(query, stageIndex, []);
+  return joinPosition > 0
+    ? Lib.previewQuery(
+        queryWithoutFields,
+        stageIndex,
+        "joins",
+        joinPosition - 1,
+      )
+    : Lib.previewQuery(queryWithoutFields, stageIndex, "data", null);
+}
+
+function hasSameQueryBeforeJoin(
+  query: Lib.Query,
+  otherQuery: Lib.Query,
+  stageIndex: number,
+  joinPosition: number,
+) {
+  const queryBeforeJoin = getQueryBeforeJoin(query, stageIndex, joinPosition);
+  const otherQueryBeforeJoin = getQueryBeforeJoin(
+    otherQuery,
+    stageIndex,
+    joinPosition,
+  );
+  return (
+    queryBeforeJoin != null &&
+    otherQueryBeforeJoin != null &&
+    Lib.areQueriesEqual(
+      Lib.toJsQuery(queryBeforeJoin),
+      Lib.toJsQuery(otherQueryBeforeJoin),
+    )
   );
 }

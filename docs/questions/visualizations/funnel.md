@@ -9,7 +9,7 @@ description: Funnel charts visualize how a value is broken out by a series of st
 
 Funnel charts visualize how a value is broken out by a series of steps, and the percent change between steps.
 
-![Funnel](../images/funnel.png)
+![Funnel](https://cdn.metabase.com/docs/11bada4602bbdda379889c17d2cb0122d1c37906026c51c7817294cce741bbc8/funnel.png)
 
 Funnels are commonly used in e-commerce or sales to visualize how many customers are present within each step of a checkout flow or sales cycle. Funnels only make sense if the steps are sequential, with the metric dropping from one step to the next.
 
@@ -38,7 +38,7 @@ To create a query with a result that has the shape required for a funnel chart, 
 
 If your (original, unaggregated) data already contains a field with the step for every data point, you can build a simple query with a breakout by steps:
 
-![A query in the query builder used to build a funnel chart](../images/build-a-funnel-query.png)
+![A query in the query builder used to build a funnel chart](https://cdn.metabase.com/docs/96010ca5bfaac19fb7829366b9e942d251eab431a5f2eef69ebcfe71a694957d/build-a-funnel-query.png)
 
 If data for the different steps of the funnel comes from different tables, or if you need to use different filters or aggregation rules for each step, you can create separate questions for each step, and then combine them with a SQL query.
 
@@ -55,13 +55,13 @@ SELECT 'Prospects' as step, * from {% raw %}{{#122-prospects}}{% endraw %}
 
 ```
 
-![Data for the funnel coming from a SQL union](../images/funnel-as-sql.png)
+![Data for the funnel coming from a SQL union](https://cdn.metabase.com/docs/246ebf586340e086c4e1ea7407ade82c3f1bb030c93d3063ace93e6fe6ee18ad/funnel-as-sql.png)
 
 ## How to read a funnel chart
 
 Funnel charts show the value of the metric for each step, and how the metric compares to the value at the _first_ step. The first step's metric is displayed to the left of the chart.
 
-![Funnel chart with a tooltip](../images/read-a-funnel.png)
+![Funnel chart with a tooltip](https://cdn.metabase.com/docs/7c98ec28d747021b76746202130b4c8245bbb4634981061c344981eb4fd4a8cf/read-a-funnel.png)
 
 So for example, "76.19%, 2,972" under a step means that the value of the metric at this step is 2,972, which is 76.19% of the value of the _first_ step (equal to 3,901).
 
@@ -71,13 +71,13 @@ To see percentage comparison with the _previous_ step (instead of the first), ho
 
 To open chart settings, click on the **Gear** icon in the bottom left.
 
-![Funnel chart settings](../images/funnel-settings.png)
+![Funnel chart settings](https://cdn.metabase.com/docs/4cd63322db113fff929aff47f3bc4107147957c05ddc31dca41017b1c00650ce/funnel-settings.png)
 
 If you have more than two columns in your query results, you can select which columns should be used for the funnel steps and the measure in the **Data** tab.
 
 You can reorder funnel steps by dragging and dropping, or hide a step by clicking on the **Eye** icon on the step card.
 
-To edit the formatting of the metric, click on **Three dots** next to the metric. The formatting will only apply to the _metric itself_, but _not_ to the percentage values that compare each step's metric to the first step (which currently you can't format).
+To edit the [formatting](./visualization-settings/formatting.md) of the metric, click on **Three dots** next to the metric. The formatting will only apply to the _metric itself_, but _not_ to the percentage values that compare each step's metric to the first step. See [Metabase doesn't format the percentages it calculates](./visualization-settings/formatting.md#metabase-doesnt-format-the-percentages-it-calculates).
 
 ## Limitations and alternatives
 

@@ -37,7 +37,6 @@
 - **Don't mirror props/query data into state** unless the consumer can edit that local copy. Keep derived render data as such.
 - **Use `useCallback` for stable identity needs, but deliberately.** Wrap callbacks passed to memoized children, dependency arrays, context values, or hooks that require stable identity — not every local handler.
 - **Memoize object/array props only when identity matters.** Prefer simpler plain values otherwise.
-- **Stories for presentational components**. Create Storybook stories for presentational components to test different states and props. Stories live next to the component.
 
 ## Performance
 
