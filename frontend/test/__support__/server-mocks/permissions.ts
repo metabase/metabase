@@ -10,6 +10,7 @@ import type {
   GroupTableAccessPolicy,
   ListUserMembershipsResponse,
   PermissionsGraph,
+  SandboxUpgradeFailure,
   TranslateSandboxQueryRequest,
   TranslateSandboxQueryResponse,
 } from "metabase-types/api";
@@ -61,6 +62,13 @@ export const setupGroupTableAccessPoliciesEndpoint = (
   policies: GroupTableAccessPolicy[],
 ) => {
   fetchMock.get("path:/api/mt/gtap", policies);
+};
+
+export const setupSandboxUpgradeFailureEndpoint = (
+  sandboxId: number,
+  failure: SandboxUpgradeFailure,
+) => {
+  fetchMock.get(`path:/api/mt/gtap/${sandboxId}/failure`, failure);
 };
 
 export const setupCopySandboxQuestionsEndpoint = (

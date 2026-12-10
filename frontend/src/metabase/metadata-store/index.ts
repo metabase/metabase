@@ -30,6 +30,7 @@ export {
   selectMetricMetadataProvider,
   selectQuestionFromCard,
   selectQuestionFromCardBuilder,
+  selectQuestionFromCardBuilderWithCardOverrides,
   selectQuestionFromOpts,
   selectQuestionFromOptsBuilder,
   useMetadataProvider,

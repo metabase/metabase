@@ -24,7 +24,10 @@ import {
   parseDataRouteParams,
   updateDataPermission,
 } from "metabase/permissions";
-import { PLUGIN_ADVANCED_PERMISSIONS } from "metabase/plugins";
+import {
+  PLUGIN_ADVANCED_PERMISSIONS,
+  PLUGIN_FAILED_SANDBOXES,
+} from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Outlet, useNavigate, useParams } from "metabase/router";
 import { getSetting } from "metabase/settings";
@@ -117,6 +120,20 @@ export function DatabasesPermissionsPage() {
     action.onSelect(item.entityId, assertNumericId(item.id), "database");
   };
 
+  const renderCellMark = useCallback(
+    (item: PermissionEditorEntity, permission: PermissionSectionConfig) =>
+      item.entityId != null && typeof item.id === "number" ? (
+        <PLUGIN_FAILED_SANDBOXES.CellMark
+          groupId={item.id}
+          entityId={item.entityId}
+          permission={permission.permission}
+          value={permission.value}
+          view="database"
+        />
+      ) : null,
+    [],
+  );
+
   const handleBreadcrumbsItemSelect = (item: PermissionEditorBreadcrumb) => {
     if (item.url) {
       navigate(item.url);
@@ -155,6 +172,7 @@ export function DatabasesPermissionsPage() {
           onBreadcrumbsItemSelect={handleBreadcrumbsItemSelect}
           onChange={handlePermissionChange}
           onAction={handleAction}
+          cellRightSection={renderCellMark}
           preHeaderContent={
             showSplitPermsMessage && <PermissionsEditorSplitPermsMessage />
           }

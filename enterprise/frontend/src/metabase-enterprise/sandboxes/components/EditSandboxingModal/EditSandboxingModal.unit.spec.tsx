@@ -584,7 +584,10 @@ const getQueryMetadataBodies = () =>
     .map((call): unknown => JSON.parse(String(call.options.body)));
 
 const save = async () => {
-  await userEvent.click(await screen.findByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
   );

@@ -6,6 +6,7 @@ import {
   setupCollectionPermissionsGraphEndpoint,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
+  setupGroupTableAccessPoliciesEndpoint,
   setupGroupsEndpoint,
   setupStatefulSettingsEndpoints,
 } from "__support__/server-mocks";
@@ -133,6 +134,7 @@ export function setup({
 }: SetupOpts) {
   setupDatabasesEndpoints([SAMPLE_DATABASE]);
   setupGroupsEndpoint(GROUPS);
+  setupGroupTableAccessPoliciesEndpoint([]);
   fetchMock.get(
     `path:/api/database/${SAMPLE_DATABASE.id}/metadata`,
     SAMPLE_DATABASE,

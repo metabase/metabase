@@ -28,6 +28,7 @@ const tablePolicy: GroupTableAccessPolicy = {
   table_id: 1,
   group_id: 3,
   questions: [],
+  upgrade_failure: null,
   attribute_remappings: {
     color: ["dimension", ["field", 11, null]],
   },
@@ -39,6 +40,7 @@ const cardPolicy: GroupTableAccessPolicy = {
   table_id: 0,
   group_id: 3,
   questions: [],
+  upgrade_failure: null,
   attribute_remappings: {
     color: ["dimension", ["field", 22, null]],
   },

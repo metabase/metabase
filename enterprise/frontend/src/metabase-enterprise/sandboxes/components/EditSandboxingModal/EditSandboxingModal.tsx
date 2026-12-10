@@ -4,8 +4,10 @@ import { c, jt, t } from "ttag";
 import _ from "underscore";
 
 import {
+  skipToken,
   useCopySandboxQuestionsMutation,
   useGetPermissionsGroupQuery,
+  useGetSandboxUpgradeFailureQuery,
   useGetTableQuery,
   useValidateGroupTableAccessPolicyMutation,
 } from "metabase/api";
@@ -36,6 +38,7 @@ import {
   Title,
 } from "metabase/ui";
 import { getName } from "metabase/utils/name";
+import { useMissingRemappingTargets } from "metabase-enterprise/sandboxes/hooks/use-missing-remapping-targets";
 import { useShownSandboxQuery } from "metabase-enterprise/sandboxes/hooks/use-shown-sandbox-query";
 import { useTableCard } from "metabase-enterprise/sandboxes/hooks/use-table-card";
 import type {
@@ -81,6 +84,8 @@ import {
 } from "../SandboxQueryEditor";
 import { SandboxQueryPreview } from "../SandboxQueryPreview";
 
+import { SandboxUpgradeFailureAlert } from "./SandboxUpgradeFailureAlert";
+
 type PolicyMode = "column" | "query";
 
 type StagedQuery = SandboxQueryDraft & {
@@ -90,6 +95,9 @@ type StagedQuery = SandboxQueryDraft & {
 
 const getStoredQuery = (policy: GroupTableAccessPolicy | undefined) =>
   policy?.questions[0]?.query ?? null;
+
+const isFailedUpgrade = (policy: GroupTableAccessPolicy | undefined) =>
+  policy?.upgrade_failure != null;
 
 const getDraftQuery = (draft: SandboxDraft | undefined): StagedQuery | null =>
   draft?.write.query != null
@@ -110,7 +118,9 @@ const getInitialMode = (
   if (draft?.write.query === null) {
     return "column";
   }
-  return getStoredQuery(policy) != null ? "query" : "column";
+  return getStoredQuery(policy) != null || isFailedUpgrade(policy)
+    ? "query"
+    : "column";
 };
 
 type PolicyForm = Pick<
@@ -135,7 +145,9 @@ const getPolicyForm = (
       }),
     };
   }
-  return getStoredQuery(policy) != null ? { query: null } : {};
+  return getStoredQuery(policy) != null || isFailedUpgrade(policy)
+    ? { query: null }
+    : {};
 };
 
 const getCompleteRemappings = (
@@ -228,7 +240,22 @@ const EditSandboxingModal = ({
     useValidateGroupTableAccessPolicyMutation();
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const copyQuestion = async (questionId: CardId) => {
+  const isUnrepaired =
+    isFailedUpgrade(policy) &&
+    staged == null &&
+    draft?.write.query === undefined;
+  const {
+    data: upgradeFailure,
+    error: upgradeFailureError,
+    isLoading: isLoadingUpgradeFailure,
+  } = useGetSandboxUpgradeFailureQuery(
+    policy != null && isUnrepaired ? policy.id : skipToken,
+  );
+
+  const copyQuestion = async (
+    questionId: CardId,
+    { keepsRemappings = false }: { keepsRemappings?: boolean } = {},
+  ) => {
     closePicker();
     setCopyError(null);
     try {
@@ -245,7 +272,10 @@ const EditSandboxingModal = ({
         questions: getReachedQuestions(copy.question_ids, questions),
         sourceQuestionId: questionId,
       });
-      setQueryRemappings(EMPTY_REMAPPINGS);
+      setMode("query");
+      if (!keepsRemappings) {
+        setQueryRemappings(EMPTY_REMAPPINGS);
+      }
     } catch (error) {
       setCopyError(getErrorMessage(error, t`An error occurred.`));
     }
@@ -268,15 +298,6 @@ const EditSandboxingModal = ({
 
   const hasAttributesOptions = attributes.length > 0;
 
-  // A staged draft can always be saved again, also with the values the sandbox has stored, which undoes it.
-  const canSave =
-    isValid &&
-    !isCopying &&
-    (policy == null ||
-      draft != null ||
-      setsSandboxQuery(write) ||
-      !_.isEqual(policy.attribute_remappings, write.attribute_remappings));
-
   const { data: policyTable, isFetching: loadingTable } = useGetTableQuery({
     id: write.table_id,
   });
@@ -297,6 +318,21 @@ const EditSandboxingModal = ({
   );
   const isShownQueryLoading =
     sandboxQuery != null && shown.query == null && shown.error == null;
+  const missingTargets = useMissingRemappingTargets(
+    sandboxQuery != null ? queryRemappings : EMPTY_REMAPPINGS,
+    shownQueryCard,
+    shown.cards,
+  );
+
+  // A staged draft can always be saved again, also with the values the sandbox has stored, which undoes it.
+  const canSave =
+    isValid &&
+    !isCopying &&
+    missingTargets.hasEveryTarget &&
+    (policy == null ||
+      draft != null ||
+      setsSandboxQuery(write) ||
+      !_.isEqual(policy.attribute_remappings, write.attribute_remappings));
 
   const openEditor = (start: EditorStart) => {
     setCopyError(null);
@@ -348,6 +384,21 @@ const EditSandboxingModal = ({
   return (
     <>
       <Stack gap="xl">
+        {isUnrepaired && (
+          <SandboxUpgradeFailureAlert
+            failure={upgradeFailure}
+            failureError={
+              upgradeFailureError != null
+                ? getErrorMessage(upgradeFailureError, t`An error occurred.`)
+                : undefined
+            }
+            isLoadingFailure={isLoadingUpgradeFailure}
+            isCopying={isCopying}
+            onCopyAgain={(question) =>
+              copyQuestion(question.id, { keepsRemappings: true })
+            }
+          />
+        )}
         <div>
           {hasSavedQuestionSandboxingFeature ? (
             <div>
@@ -387,6 +438,11 @@ const EditSandboxingModal = ({
             </div>
           )}
         </div>
+        {copyError != null && (
+          <Alert color="error" icon={<Icon name="warning" />}>
+            {copyError}
+          </Alert>
+        )}
         {usesQuery && policyTable != null && (
           <>
             <SandboxQuerySection
@@ -395,7 +451,6 @@ const EditSandboxingModal = ({
               snapshotIds={snapshotIds}
               canStartNotebookQuery={tableCard != null}
               isCopying={isCopying}
-              copyError={copyError}
               onEditQuery={() =>
                 sandboxQuery != null &&
                 openEditor({
@@ -415,12 +470,13 @@ const EditSandboxingModal = ({
               }
               onOpenQuestionPicker={openPicker}
             />
-            {sandboxQuery != null && (
+            {(sandboxQuery != null || (isUnrepaired && hasValidMappings)) && (
               <CardMetadataOverridesContext.Provider value={shown.cards}>
                 <SandboxAttributeRemappings
                   remappings={write.attribute_remappings ?? {}}
-                  card={shownQueryCard}
+                  card={sandboxQuery != null ? shownQueryCard : tableCard}
                   isLoading={isShownQueryLoading}
+                  attributesWithoutTarget={missingTargets.attributes}
                 />
               </CardMetadataOverridesContext.Provider>
             )}
@@ -525,7 +581,6 @@ interface SandboxQuerySectionProps {
   snapshotIds: CardId[];
   canStartNotebookQuery: boolean;
   isCopying: boolean;
-  copyError: string | null;
   onEditQuery: () => void;
   onStartNotebookQuery: () => void;
   onStartNativeQuery: () => void;
@@ -538,7 +593,6 @@ const SandboxQuerySection = ({
   snapshotIds,
   canStartNotebookQuery,
   isCopying,
-  copyError,
   onEditQuery,
   onStartNotebookQuery,
   onStartNativeQuery,
@@ -593,11 +647,6 @@ const SandboxQuerySection = ({
         </Group>
       </Group>
       {isCopying && <Loader size="sm" />}
-      {copyError != null && (
-        <Alert color="error" icon={<Icon name="warning" />}>
-          {copyError}
-        </Alert>
-      )}
       {sandboxQuery != null && (
         <SandboxQueryPreview
           databaseId={databaseId}
@@ -613,15 +662,19 @@ interface SandboxAttributeRemappingsProps {
   remappings: GroupTableAccessPolicy["attribute_remappings"];
   card: UnsavedCard | null;
   isLoading?: boolean;
+  /** The attributes whose target the query lacks. */
+  attributesWithoutTarget: UserAttributeKey[];
 }
 
 const SandboxAttributeRemappings = ({
   remappings,
   card,
   isLoading = false,
+  attributesWithoutTarget,
 }: SandboxAttributeRemappingsProps) => {
   const headingId = useId();
   const entries = Object.entries(remappings);
+  const missingAttributes = attributesWithoutTarget.join(", ");
 
   return (
     <Stack component="section" gap="xs" aria-labelledby={headingId}>
@@ -651,6 +704,11 @@ const SandboxAttributeRemappings = ({
             </Group>
           ))}
         </Stack>
+      )}
+      {missingAttributes !== "" && (
+        <Alert color="error" icon={<Icon name="warning" />}>
+          {t`The query has no match for the target of: ${missingAttributes}. Before you save, choose “Edit query” and pick another target or remove the remapping.`}
+        </Alert>
       )}
     </Stack>
   );
