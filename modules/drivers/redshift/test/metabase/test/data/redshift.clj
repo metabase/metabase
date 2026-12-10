@@ -44,7 +44,7 @@
   [_driver _feature _database]
   false)
 
-;; we don't need to add test extensions here because redshift derives from Postgres and thus already has test
+;; We do not need to add test extensions here because redshift derives from Postgres and thus already has test
 ;; extensions
 
 ;; Time, UUID types aren't supported by redshift
