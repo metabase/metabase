@@ -20,24 +20,16 @@
 
 (declare #^:private substitute*)
 
-(def ^:private max-substituted-sql-length
-  "Maximum length of the SQL produced by substituting parameters into a native query."
-  10000000)
-
-(def ^:private max-snippet-expansions
-  "Maximum number of native query snippets that can be expanded while substituting parameters into a native query."
-  10000)
-
 (defn- check-snippet-expansion! [{:keys [expanding-snippet-ids snippet-expansions]} {:keys [snippet-id]}]
   (when (contains? expanding-snippet-ids snippet-id)
     (throw (ex-info (tru "This query has circular referencing snippets.")
                     {:type driver-api/qp.error-type.invalid-query, :snippet-id snippet-id})))
-  (when (> (vswap! snippet-expansions inc) max-snippet-expansions)
+  (when (> (vswap! snippet-expansions inc) lib/max-snippet-expansions)
     (throw (ex-info (tru "This query uses too many snippets.")
                     {:type driver-api/qp.error-type.invalid-query}))))
 
 (defn- check-sql-length! [[sql :as acc]]
-  (when (> (count sql) max-substituted-sql-length)
+  (when (> (count sql) lib/max-substituted-sql-length)
     (throw (ex-info (tru "This query is too long.")
                     {:type driver-api/qp.error-type.invalid-query})))
   acc)

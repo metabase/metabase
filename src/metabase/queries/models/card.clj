@@ -1610,11 +1610,13 @@
         (throw (ex-info (ex-message e) (assoc (ex-data e) :status-code 400)))))))
 
 (defn- check-no-sandbox-question-sources
-  "Throws a 400 when the query of one of `cards` reads a sandbox question directly."
+  "Throws a 400 when the query of one of `cards`, each with its `:collection_id`, reads a sandbox question directly
+  and the Card is not itself a sandbox question."
   [cards]
   (check-not-sandbox-questions
    (into []
-         (comp (filter (comp seq :dataset_query))
+         (comp (remove sandbox-question?)
+               (filter (comp seq :dataset_query))
                (mapcat (comp lib/all-source-card-ids card-query)))
          cards)))
 
@@ -2024,7 +2026,7 @@
   - its timeline ids are sequences of positive integers
   - its parameters and parameter mappings are well formed
   - a native query that filters on Fields filters on Fields of its Database
-  - its query reads no sandbox question"
+  - its query reads no sandbox question, unless it is a sandbox question itself"
   [rows placement importing?]
   (run! #(check-new-card-placement % placement) rows)
   (when (and importing? (some sandbox-question? rows))
@@ -2560,7 +2562,7 @@
   - a change of the visualization settings keeps the timeline ids sequences of positive integers
   - a change of the parameters or parameter mappings keeps them well formed
   - a native query that filters on Fields filters on Fields of its Database
-  - a new query reads no sandbox question
+  - a new query reads no sandbox question, unless the Card is a sandbox question itself
   - a change of the result metadata is allowed by the sandboxes"
   [entries placement]
   (check-sandbox-question-updates entries)
@@ -3108,7 +3110,7 @@
            :metabase_version :type :initially_published_at :archived_directly
            :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema :document_id
            :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings :metabot_conversation_id
-           :metabot_chart_id :sandbox_id]
+           :metabot_chart_id :sandbox_id :source_question_id]
    :skip  [:last_used_at :view_count :cache_invalidated_at]})
 
 (defmethod serialization/spec :model/Card [_]
@@ -3118,7 +3120,8 @@
                          :card_schema]
    :skip                [:metabase_version :cache_invalidated_at :view_count :last_used_at :initially_published_at
                          :dataset_query_metrics_v2_migration_backup :cache_ttl :legacy_query :query_type :table_id
-                         :source_card_id :metabot_conversation_id :metabot_chart_id :public_uuid_prefix :sandbox_id]
+                         :source_card_id :metabot_conversation_id :metabot_chart_id :public_uuid_prefix :sandbox_id
+                         :source_question_id]
    :transform           {:database_id            queries.serialization/database-id-transform
                          :collection_id          (serialization/fk-transform :model/Collection)
                          :dashboard_id           (serialization/fk-transform :model/Dashboard)
@@ -3156,7 +3159,8 @@
    :skip          [:cache_invalidated_at :collection_position :creator_id :dimension_mappings :dimensions
                    :document_id :embedding_params :embedding_type :enable_embedding :entity_id
                    :initially_published_at :last_used_at :legacy_query :made_public_by_id :metabase_version
-                   :metabot_chart_id :metabot_conversation_id :public_uuid :public_uuid_prefix :sandbox_id :view_count]
+                   :metabot_chart_id :metabot_conversation_id :public_uuid :public_uuid_prefix :sandbox_id
+                   :source_question_id :view_count]
    :same?         {:card_schema     queries.revisions/always-same?
                    :result_metadata queries.revisions/same-result-metadata?}
    :snapshot      queries.revisions/snapshot-metadata
@@ -3171,7 +3175,7 @@
                     :document_id :embedding_params :embedding_type :enable_embedding :initially_published_at
                     :legacy_query :made_public_by_id :metabase_version :metabot_chart_id :metabot_conversation_id
                     :parameter_mappings :parameters :public_uuid :public_uuid_prefix :query_type :result_metadata
-                    :sandbox_id :source_card_id :type :visualization_settings]
+                    :sandbox_id :source_card_id :source_question_id :type :visualization_settings]
    :skip           [:cache_invalidated_at :collection_position :entity_id :last_used_at :view_count]
    :details        queries.audit/details
    :same?          {:result_metadata queries.revisions/same-result-metadata?}
