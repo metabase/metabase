@@ -202,7 +202,8 @@
 ;; Keep in sync with [[curated?]].
 
 (defn- curated-card-like-query
-  "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type)."
+  "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type).
+  A question saved inside a Document isn't curated, as indexed search leaves it out."
   [model item-type query]
   (let [official?       (premium-features/has-feature? :official-collections)
         remote-synced?  (premium-features/has-feature? :remote-sync)
@@ -226,9 +227,12 @@
         (cond-> (or official? remote-synced? library?)
           (sql.helpers/left-join [(t2/table-name :model/Collection) :cur_coll]
                                  [:= :cur_coll.id (search.config/column-with-model-alias model :collection_id)]))
-        (sql.helpers/where (if (seq or-clauses) (into [:or] or-clauses) false-clause)))))
+        (sql.helpers/where (if (seq or-clauses) (into [:or] or-clauses) false-clause))
+        (cond-> (#{"card" "dataset" "metric"} model)
+          (sql.helpers/where [:= (search.config/column-with-model-alias model :document_id) nil])))))
 
-(doseq [[model item-type] [["card" "card"] ["dataset" "card"] ["metric" "card"] ["dashboard" "dashboard"]]]
+(doseq [[model item-type] [["card" "card"] ["dataset" "card"] ["metric" "card"] ["dashboard" "dashboard"]
+                           ["document" "document"]]]
   (defmethod build-optional-filter-query [:curated model]
     [_filter model query curated?]
     (assert (true? curated?) "filter for non-curated content is not supported")

@@ -481,16 +481,21 @@
 
 (deftest curated-filter-library-test
   (testing "the in-place curated filter counts content in Library collections, with the Library feature"
-    (mt/with-temp [:model/Collection {library-id :id} {:type "library-metrics"}
+    (mt/with-temp [:model/Collection {library-id :id} {:type "library-dashboards"}
                    :model/Collection {plain-id :id}   {}
                    :model/Card       _                {:name "Quixotic library card", :collection_id library-id}
-                   :model/Card       _                {:name "Quixotic plain card", :collection_id plain-id}]
+                   :model/Card       _                {:name "Quixotic plain card", :collection_id plain-id}
+                   :model/Document   {doc-id :id}     {:name "Quixotic library document", :collection_id library-id}
+                   ;; A question saved inside a Document isn't curated, as indexed search leaves it out.
+                   :model/Card       _                {:name          "Quixotic card in a document"
+                                                       :collection_id library-id
+                                                       :document_id   doc-id}]
       (let [curated-names #(->> (mt/user-http-request :crowberto :get 200 "search"
                                                       :q "quixotic" :curated true :search_engine "in-place")
                                 :data
                                 (map :name)
                                 set)]
         (mt/with-premium-features #{:library}
-          (is (= #{"Quixotic library card"} (curated-names))))
+          (is (= #{"Quixotic library card" "Quixotic library document"} (curated-names))))
         (mt/with-premium-features #{}
           (is (= #{} (curated-names))))))))
