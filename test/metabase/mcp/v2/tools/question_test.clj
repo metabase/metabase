@@ -484,7 +484,7 @@
                      "SELECT * FROM orders WHERE {{d}} AND f(x -> {{d}})"                            nil
                      "SELECT * FROM orders WHERE {{d}} AND f(flag => {{d}})"                         nil
                      "SELECT * FROM orders WHERE {{d}} = 10"                                         comparison
-                     "SELECT * FROM orders WHERE ({{d}}) <= total"                                   comparison
+                     "SELECT * FROM orders WHERE (SELECT COUNT(*) FROM orders WHERE {{d}}) > 0"      nil
                      "SELECT * FROM orders WHERE {{d}} NOT IN (1, 2)"                                comparison
                      "SELECT * FROM orders WHERE {{x}} = {{d}}"                                      comparison
                      "SELECT * FROM orders WHERE {{d}} IS TRUE AND COALESCE({{d}}, FALSE)"           nil
@@ -528,6 +528,24 @@
             (is (not (:isError updated)) (-> updated :content first :text))
             (is (= sql (lib/raw-native-query saved)))
             (is (= (lib/template-tags stored) (lib/template-tags saved)))))))))
+
+(deftest update-native-sql-replaces-a-deleted-snippet-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-temp [:model/NativeQuerySnippet {old-id :id} {:name "orders filter", :content "total > 10"}]
+      (let [sql    "SELECT * FROM orders WHERE {{snippet: orders filter}}"
+            stored (lib/native-query (lib-be/application-database-metadata-provider (mt/id)) sql)]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query stored}]
+          (t2/delete! :model/NativeQuerySnippet :id old-id)
+          (mt/with-temp [:model/NativeQuerySnippet {new-id :id} {:name "orders filter", :content "total > 20"}]
+            (let [updated (call-tool v2.tu/all-scopes (str (random-uuid)) "question_write"
+                                     {:method "update"
+                                      :id     card-id
+                                      :native {:database_id (mt/id)
+                                               :sql         (str sql " LIMIT 50")}})
+                  saved   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+              (is (not (:isError updated)) (-> updated :content first :text))
+              (is (=? [{:name "snippet: orders filter", :snippet-id new-id}]
+                      (lib/template-tags saved))))))))))
 
 (deftest update-native-sql-keeps-snippet-field-filter-test
   (mt/with-model-cleanup [:model/McpQueryHandle]

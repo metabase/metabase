@@ -5,6 +5,7 @@
    question."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.agent-api.query-guards :as query-guards]
    [metabase.api.common :as api]
    [metabase.channel.urls :as channel.urls]
@@ -529,8 +530,9 @@
                    template-tag-use-pattern
                    " | "
                    template-tag-use-pattern
-                   ;; A lookahead, so that the operator can still match before a later placeholder.
-                   "(?=(?:\\s*\\))*+\\s*(?:[=<>!] | \\b(?:not\\s+)?(?:in|i?like|between)\\b))")))
+                   ;; A lookahead, so that the operator can still match before a later placeholder. It does not skip
+                   ;; closing parentheses, which can end a subquery whose result the operator compares.
+                   "(?=\\s*(?:[=<>!] | \\b(?:not\\s+)?(?:in|i?like|between)\\b))")))
 
 (defn- retained-tag-in
   "Return the first name in retained captured by pattern in the SQL."
@@ -612,7 +614,8 @@
         tags       (mapv (fn [{tag-name :name :as tag}]
                            (let [{stored-id :id :as stored-tag} (get stored tag-name)]
                              (if (and stored-tag (not (contains? configured tag-name)))
-                               stored-tag
+                               ;; Extraction replaces the ID of a deleted snippet with the snippet of the same name.
+                               (m/assoc-some stored-tag :snippet-id (:snippet-id tag))
                                (cond-> tag stored-id (assoc :id stored-id)))))
                          (tags-for-retained-snippets query stored configured))
         retained   (into #{}
