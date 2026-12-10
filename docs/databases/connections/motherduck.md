@@ -13,14 +13,9 @@ Fill out the fields for that database, and click **Save changes** at the bottom.
 
 ## Choose an access token
 
-Metabase connects to MotherDuck with an access token. Anyone who can write SQL on this connection in Metabase can do anything the token can, in any database in your MotherDuck account, not only in the database you connect. For example, SQL on this connection can:
+Metabase connects to MotherDuck with an access token. Anyone who can write SQL on this connection in Metabase can do anything the token can, in any database in your MotherDuck account, including creating and dropping databases. So instead of a personal token, we recommend a [read scaling token](https://motherduck.com/docs/key-tasks/authenticating-and-connecting-to-motherduck/read-scaling/), or a token for a dedicated MotherDuck account that can only see this data.
 
-- Attach and detach shares. These changes apply to your whole MotherDuck account, not only to the Metabase session.
-- Create and drop databases.
-
-Instead of a personal token, we recommend a [read scaling token](https://motherduck.com/docs/key-tasks/authenticating-and-connecting-to-motherduck/read-scaling/), or a token for a dedicated MotherDuck account that can only see this data.
-
-Whatever token you use, SQL on this connection can also read from any URL, with functions like `read_csv('https://example.com/data.csv')`. A query can put data it reads into the URL, so someone who can write SQL can send that data to a server outside your network. The token's scope doesn't limit this, and Metabase doesn't turn it off.
+With any token, SQL can also make requests to any URL, with functions like `read_csv`, so people could send data outside your network. You can't turn this off.
 
 Give the [Query builder and native create queries permission](../../permissions/data.md#query-builder-and-native-create-queries-permission) on MotherDuck databases only to groups you trust with the token's access.
 
@@ -108,15 +103,14 @@ A fingerprinting query examines the first 10,000 rows from each column and uses 
 
 Metabase talks to MotherDuck over the PostgreSQL protocol, but SQL questions run as DuckDB SQL, not PostgreSQL. See the [DuckDB SQL reference](https://duckdb.org/docs/sql/introduction).
 
-Some differences can surprise people who know PostgreSQL:
+Some differences from PostgreSQL:
 
-- `/` always returns a floating-point number, even when you divide two integers. For integer division, use `//`.
-- The `~` regex operator matches the whole string, not part of it.
+- `/` always returns a floating-point number. For integer division, use `//`.
 - NULLs sort last, even with `DESC`.
-- Quoted identifiers are case-insensitive, so `"Name"` and `"name"` are the same column.
+- Quoted identifiers are case-insensitive.
 - The default schema is `main`, not `public`.
 
-If a SQL question runs `ATTACH` and `USE` to switch to another database, the switch doesn't carry over to other questions or to syncs. Each time Metabase takes a connection from its pool, it switches back to the database in [Database name](#database-name).
+If a SQL question switches databases with `USE`, the switch doesn't carry over to other questions or syncs.
 
 DuckDB's regex engine doesn't support lookaheads or lookbehinds. So on MotherDuck, Metabase doesn't offer the shortcuts that extract the domain, subdomain, host, or path from email and URL columns.
 
@@ -124,7 +118,7 @@ DuckDB's regex engine doesn't support lookaheads or lookbehinds. So on MotherDuc
 
 A read scaling token can't write. To keep the main connection on a read scaling token, add a [writable connection](../writable-connection.md) with a token that can write. Metabase uses the writable connection for features that write to your database, like uploads and transforms.
 
-A read scaling token reads from replicas that can be up to two minutes behind. So with a read scaling token on the main connection, a new table from an upload or a transform can take up to two minutes to show up in syncs and queries.
+With a read scaling token on the main connection, new tables from uploads or transforms can take up to two minutes to show up in Metabase.
 
 ## Uploads
 
