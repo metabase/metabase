@@ -4759,6 +4759,7 @@
   {:team "Security"
    :api  #{metabase-enterprise.oauth-client-management.api}
    :uses #{api
+           events
            funnysql
            lib.schema
            mcp.oauth-server

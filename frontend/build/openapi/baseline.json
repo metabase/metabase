@@ -314,6 +314,7 @@
   "notificationApi:updateNotification",
   "oauthApi:listOAuthAuthorizations",
   "oauthClientManagementApi:getOAuthClient",
+  "oauthClientManagementApi:revokeOAuthClients",
   "oauthGrantApi:revokeOAuthGrant",
   "parametersApi:getParameterValues",
   "parametersApi:searchParameterValues",

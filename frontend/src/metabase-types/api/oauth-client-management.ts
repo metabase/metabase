@@ -78,3 +78,23 @@ export type OAuthClientListParams = PaginationRequest &
 export type OAuthClientListResponse = PaginationResponse & {
   data: OAuthClient[];
 };
+
+/**
+ * Only dynamically registered clients match. An empty request revokes every
+ * active one, except the client that issued the caller's own bearer token.
+ */
+export type RevokeOAuthClientsRequest = OAuthClientFilterParams & {
+  /** Spares the client that issued the caller's bearer token. Defaults to true. */
+  "exclude-current"?: boolean;
+};
+
+export type RevokeOAuthClientsResponse = {
+  revoked: number;
+  /**
+   * Counts access and refresh tokens, expired ones included, so it can exceed
+   * `live_access_tokens`.
+   */
+  tokens_revoked: number;
+  user_ids: UserId[];
+  remaining: number;
+};
