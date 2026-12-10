@@ -44,6 +44,9 @@
   - `:dependency-columns-of`, `{entity-type columns}`: an update of an entity of `entity-type` that changes one of
     `columns`, or any update of one written with its parts, has the dependency job compute again the dependencies of
     the entities of this model that depend on it.
+  - `:dependency-columns-via`, `{entity-type {:via via-type :columns columns}}`: an update of an entity of
+    `entity-type` that changes one of `columns` has the dependency job compute again the dependencies of the entities
+    of this model that depend on an entity of `via-type` that depends on the updated entity.
   - `:reads-default-schema-of`, a fn of Database ids returning `{entity-type #{entity-id}}`: the entities whose
     dependencies read the default schema of one of those Databases. A change of that default schema has the dependency
     job compute their dependencies again.
@@ -79,6 +82,9 @@
                                                 [:via  {:optional true} [:tuple :keyword :keyword]]]]
    [:part-columns             {:optional true} [:set :keyword]]
    [:dependency-columns-of    {:optional true} [:map-of :keyword [:set :keyword]]]
+   [:dependency-columns-via   {:optional true} [:map-of :keyword [:map {:closed true}
+                                                                  [:via     :keyword]
+                                                                  [:columns [:set :keyword]]]]]
    [:reads-default-schema-of  {:optional true} ifn?]
    [:named-by                 {:optional true} ifn?]])
 

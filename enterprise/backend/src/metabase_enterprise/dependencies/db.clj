@@ -660,6 +660,33 @@
    entity-ids     :- [:set ms/PositiveInt]]
   (mark-dependents-stale! :model/DependencyStatus entity-type entity-ids dependent-type))
 
+(mu/defn mark-dependents-via-dependency-statuses-stale!
+  "Mark stale the DependencyStatuses of the entities of `dependent-type` that directly depend on an entity of
+  `via-type` that directly depends on one of the entities `entity-type` `entity-ids`, in one UPDATE per 1,000 of them."
+  [dependent-type :- ::dependencies.schema/entity-type
+   via-type       :- ::dependencies.schema/entity-type
+   entity-type    :- ::dependencies.schema/entity-type
+   entity-ids     :- [:set ms/PositiveInt]]
+  (let [table (t2/table-name :model/DependencyStatus)]
+    (doseq [batch (partition-all 1000 entity-ids)]
+      (t2/query {:update table
+                 :set    (assoc fresh-attempts :stale one-more-write)
+                 :where  [:and
+                          [:= (u/qualified-key table :entity_type) (name dependent-type)]
+                          [:exists ^:allow-subquery
+                           {:select [1]
+                            :from   [[(t2/table-name :model/Dependency) :d]]
+                            :join   [[(t2/table-name :model/Dependency) :via]
+                                     [:and
+                                      [:= :via.from_entity_type :d.to_entity_type]
+                                      [:= :via.from_entity_id :d.to_entity_id]]]
+                            :where  [:and
+                                     [:= :d.from_entity_type (u/qualified-key table :entity_type)]
+                                     [:= :d.from_entity_id (u/qualified-key table :entity_id)]
+                                     [:= :d.to_entity_type (name via-type)]
+                                     [:= :via.to_entity_type (name entity-type)]
+                                     [:in :via.to_entity_id batch]]}]]}))))
+
 (mu/defn mark-data-app-dependency-statuses-stale!
   "Mark the DependencyStatuses of the DataApps whose resource collection is one of the Collections with
   `collection-ids` stale, in one UPDATE for each `mdb/update-partition-size` of them."

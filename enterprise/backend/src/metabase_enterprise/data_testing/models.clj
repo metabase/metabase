@@ -205,9 +205,13 @@
     {:description "A function from a subject to the id of the Database a run of its tests sends SQL to, or nil."}
     ifn?]
    [:database-columns
-    {:description (str "The columns of the subject whose update can change what `:database-id` returns. Every update "
-                       "of a subject written with its parts counts, whatever the columns.")}
+    {:description "The columns of the subject that `:database-id` reads."}
     [:set :keyword]]
+   [:database-columns-via
+    {:optional    true
+     :description (str "By the type of an entity that the subject depends on, the columns of that entity that "
+                       "`:database-id` reads, such as the query of the model of an implicit action.")}
+    [:map-of :keyword [:set :keyword]]]
    [:subject-ids-of-databases
     {:description (str "A function from Database ids to the ids of the subjects whose tests' runs send SQL to one of those "
                        "Databases.")}

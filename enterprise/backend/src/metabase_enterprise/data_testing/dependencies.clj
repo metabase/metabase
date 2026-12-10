@@ -159,14 +159,15 @@
 (mu/defn saved-test-spec :- dependencies/Spec
   "The dependencies spec of the saved-test model `model`, whose saved-test spec is `test-spec`."
   [model                                                          :- :keyword
-   {:keys [test-type subject-key database-columns] :as test-spec} :- :map]
-  {:type                  (test-type->entity-type test-type)
-   :dependent-only?       true
-   :counts-as-use-of      #{:test-fixture}
-   :subject-hydration-key test-type
-   :items                 #(items model test-spec %)
-   :hydrate               #(hydrate test-spec %)
-   :dependencies          saved-test-dependencies
-   :dependency-columns    #{subject-key :inputs}
-   :dependency-columns-of {test-type database-columns}
+   {:keys [test-type subject-key database-columns database-columns-via] :as test-spec} :- :map]
+  {:type                    (test-type->entity-type test-type)
+   :dependent-only?         true
+   :counts-as-use-of        #{:test-fixture}
+   :subject-hydration-key   test-type
+   :items                   #(items model test-spec %)
+   :hydrate                 #(hydrate test-spec %)
+   :dependencies            saved-test-dependencies
+   :dependency-columns      #{subject-key :inputs}
+   :dependency-columns-of   {test-type database-columns}
+   :dependency-columns-via  (update-vals (or database-columns-via {}) (fn [columns] {:via test-type :columns columns}))
    :reads-default-schema-of #(saved-tests-on-databases model test-spec %)})

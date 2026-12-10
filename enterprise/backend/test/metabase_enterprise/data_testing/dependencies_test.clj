@@ -20,6 +20,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
+   [metabase.queries.models.card :as card]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.warehouses.models.database :as database]
@@ -395,6 +396,32 @@
           (testing "after the card moves to another database, the test has an edge to that database's table"
             (is (= #{[:card card-id] [:table other-orders]}
                    (edges-from :card-test test-id)))))))))
+
+(deftest ^:synchronized model-moved-database-implicit-action-edge-test
+  (mt/with-premium-features #{:dependencies :transforms-testing}
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-temp [:model/Database {other-db :id}         {:engine :h2 :default_schema "PUBLIC" :details {}}
+                     :model/Table    {other-categories :id} {:db_id other-db :schema "PUBLIC" :name "CATEGORIES"
+                                                             :active true}]
+        (mt/with-actions [{model-id :id}      {:type          :model
+                                               :dataset_query (data-testing.test-util/table-query :categories)}
+                          {:keys [action-id]} {:type :implicit :kind "row/create"}]
+          (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
+                                                          :name         "implicit action test"
+                                                          :inputs       [(rows-input (table-ref :categories))]
+                                                          :expectations []}]
+            (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+              (deps.test/synchronously-run-dependency-job!)
+              (testing "premise: the test of the model's implicit action has an edge to the model's table"
+                (is (= #{[:action action-id] [:table (mt/id :categories)]}
+                       (edges-from :action-test test-id))))
+              (let [mp (lib-be/application-database-metadata-provider other-db)]
+                (card/update-cards! [{:id            model-id
+                                      :dataset_query (lib/query mp (lib.metadata/table mp other-categories))}]))
+              (deps.test/synchronously-run-dependency-job!)
+              (testing "after the model moves to another database, the test has an edge to that database's table"
+                (is (= #{[:action action-id] [:table other-categories]}
+                       (edges-from :action-test test-id)))))))))))
 
 (deftest ^:synchronized subject-change-recomputes-test
   (mt/with-premium-features #{:dependencies :transforms-testing}
