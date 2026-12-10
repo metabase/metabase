@@ -185,10 +185,10 @@
                        "events that match all filters, oldest first: at most " max-entries " events and at most "
                        max-output-chars " characters. Each event starts with a line that has its timestamp, level, "
                        "logger, log context in brackets and message. The log context of a connection test, a sync or "
-                       "a query names its database as db-id and db-name. The other lines of the event have an indent: the rest of the message, and "
-                       "the stack trace of its exception with each 'Caused by:' line. The buffer cuts long messages, "
-                       "long lines and long stack traces, and marks each cut with '...'. The output says which node, "
-                       "which time range and which levels the buffer covers. Call it with filters, for example level "
+                       "a query names its database as db-id and db-name. The other lines of the event have an "
+                       "indent: the rest of the message, and the stack trace of its exception with each 'Caused by:' "
+                       "line. The buffer cuts long messages, long lines and long stack traces, and marks each cut "
+                       "with '...'. The output says which node, which time range and which levels the buffer covers. Call it with filters, for example level "
                        "'error' and the last 30 minutes, and again after the admin reproduces the problem.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
@@ -208,9 +208,11 @@
                    [:database_id {:optional true}
                     [:maybe [:int {:min 1, :description (str "Only events whose log context has this db-id: the "
                                                              "events of a connection test, a sync or a query of this "
-                                                             "database. Other events about the database, for example "
-                                                             "a request log line, have no db-id, so read also without "
-                                                             "this filter.")}]]]]})
+                                                             "database. With database routing, the events of a query "
+                                                             "have the db-id of the router database, not of the "
+                                                             "destination database. Other events about the database, "
+                                                             "for example a request log line, have no db-id, so read "
+                                                             "also without this filter.")}]]]]})
   (handle [_ args _ctx]
     (doctor.common/tool-output (logs-text (logger/messages) (logger/buffer-info) args))))
 
