@@ -5,7 +5,6 @@ import type {
   FilterTypeKeys,
   SearchFilterPropTypes,
 } from "metabase/common/search/types";
-import CS from "metabase/css/core/index.css";
 import type { StackProps } from "metabase/ui";
 import {
   Box,
@@ -47,7 +46,7 @@ export const SearchFilterPopoverWrapper = ({
 
   return (
     <FocusTrap active>
-      <Stack className={CS.overflowHidden} w="100%" gap={0} {...stackProps}>
+      <Stack className={S.root} w="100%" gap={0} {...stackProps}>
         <Box className={S.content} data-testid="search-filter-content">
           {children}
         </Box>

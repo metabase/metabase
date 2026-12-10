@@ -211,6 +211,38 @@ describe("scenarios > search", () => {
         H.createQuestion(ADMIN_TEST_QUESTION);
       });
 
+      it("should scroll only the user list when the popover has less room than 50vh", () => {
+        cy.viewport(1280, 400);
+        cy.visit("/");
+
+        H.commandPaletteSearch("reviews");
+        cy.wait("@search");
+
+        // Centered, the button leaves less than 50vh on either side, so the popover caps the dropdown below it
+        cy.findByTestId("created_by-search-filter")
+          .scrollIntoView({ offset: { top: -178, left: 0 } })
+          .click();
+        H.popover()
+          .should(($dropdown) => {
+            const dropdown = $dropdown[0];
+            const halfViewport =
+              dropdown.ownerDocument.defaultView.innerHeight / 2;
+            // Without a cap below 50vh this test passes whether or not the content shrinks to it
+            expect(parseFloat(dropdown.style.maxHeight)).to.be.lessThan(
+              halfViewport,
+            );
+            expect(dropdown.scrollHeight).to.be.at.most(dropdown.clientHeight);
+          })
+          .within(() => {
+            cy.findByTestId("search-user-list").should(($list) => {
+              expect($list[0].scrollHeight).to.be.greaterThan(
+                $list[0].clientHeight,
+              );
+            });
+            cy.findByRole("button", { name: "Apply" }).should("be.visible");
+          });
+      });
+
       it("should filter results by one or more creators and Today, hydrate the date, and remove the filters with `X`", () => {
         cy.then(() => {
           cy.clock(Date.now(), ["Date"]);
