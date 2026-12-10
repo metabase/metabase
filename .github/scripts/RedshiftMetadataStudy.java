@@ -106,6 +106,14 @@ class RedshiftMetadataStudy {
         props.setProperty("password",System.getenv("MB_REDSHIFT_TEST_PASSWORD"));
         props.setProperty("ssl","true");
         try(var c = DriverManager.getConnection("jdbc:redshift://"+System.getenv("MB_REDSHIFT_TEST_HOST")+":5439/"+System.getenv("MB_REDSHIFT_TEST_DB"),props)) {
+            if ("diagnostics".equals(System.getenv("CATALOG_VARIANT"))) {
+                String h="select query_id,transaction_id,start_time,end_time,service_class_id,service_class_name,query_type,compute_type,result_cache_hit,execution_time from sys_query_history where start_time between timestamp '2026-12-10 19:27:00' and timestamp '2026-12-10 19:47:00' and query_text like '/* mdc_48628398736 %'";
+                System.out.println("CLASS "+rows(c,"select service_class_id,trim(service_class_name),trim(query_type),trim(compute_type),result_cache_hit,count(*) from ("+h+") h group by 1,2,3,4,5"));
+                System.out.println("STEPS "+rows(c,"select trim(d.metrics_level),count(distinct d.query_id),count(*) from ("+h+") h join sys_query_detail d using(query_id) group by 1"));
+                System.out.println("STL "+rows(c,"select count(distinct h.query_id),count(*) from ("+h+") h join stl_query q on q.xid=h.transaction_id and q.starttime between h.start_time and h.end_time and q.endtime between h.start_time and h.end_time"));
+                System.out.println("CONTROL "+rows(c,"select count(*) from (select query_id from sys_query_history where execution_time>0 and start_time between timestamp '2026-12-10 19:27:00' and timestamp '2026-12-10 19:47:00' limit 10) h join sys_query_detail d using(query_id)"));
+                return;
+            }
             if ("true".equals(System.getenv("STUDY_ORIGINAL_PROFILE"))) {
                 var history=rows(c,"select query_id,start_time,end_time,elapsed_time,queue_time,planning_time,compile_time,execution_time,lock_wait_time,result_cache_hit,regexp_substr(query_text,'(incremental_twice|switch_incr_to_non_incr|switch_non_incr_to_incr)_[a-z0-9_]+') from sys_query_history where user_id=(select usesysid from pg_user where usename=current_user) and start_time between timestamp '2026-12-09 21:35:00' and timestamp '2026-12-09 21:56:00' and query_text ilike '%svv_columns%' and query_text ilike '%key_column_usage%' order by start_time");
                 for(var r:history) System.out.println("PROFILE_SQL "+r);

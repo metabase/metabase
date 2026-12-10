@@ -16,7 +16,7 @@ on:
         description: Catalog predicates to benchmark
         type: choice
         default: candidate
-        options: [baseline, candidate, paired]
+        options: [baseline, candidate, paired, diagnostics]
       tests:
         description: Optional focused test vars
         type: string
@@ -297,11 +297,19 @@ jobs:
             print('MB_REDSHIFT_TEST_HOST=' + matches[0], file=f)
             print('STUDY_ORIGINAL_PROFILE=true', file=f)
         PYTHON
+    - name: Inspect timing coverage for the 99 fleet reads
+      if: inputs.catalog_variant == 'diagnostics'
+      run: |
+        artifact=com/amazon/redshift/redshift-jdbc42/2.2.5/redshift-jdbc42-2.2.5.jar
+        curl --fail --silent --show-error "https://repo.maven.apache.org/maven2/$artifact" -o "$RUNNER_TEMP/driver.jar"
+        java -cp "$RUNNER_TEMP/driver.jar" .github/scripts/RedshiftMetadataStudy.java
     - name: Setup python-runner
+      if: inputs.catalog_variant != 'diagnostics'
       uses: ./.github/actions/setup-python-runner
       with:
         metabase-automation-token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
     - name: Test Redshift transforms
+      if: inputs.catalog_variant != 'diagnostics'
       id: test-driver
       uses: ./.github/actions/test-driver
       with:
@@ -310,7 +318,7 @@ jobs:
         test-args: >-
           :only-tags [:mb/transforms-python-test]
     - name: Record individual transform test times
-      if: always() && !cancelled()
+      if: always() && !cancelled() && inputs.catalog_variant != 'diagnostics'
       run: |
         python3 - <<'PYTHON'
         import glob, xml.etree.ElementTree as ET
@@ -321,13 +329,13 @@ jobs:
         PYTHON
         grep -oE '(CATALOG_READ|PAIR) [^"]+' logs/test-log.json
     - name: Compare Redshift catalog plans, timing and visibility
-      if: always() && !cancelled() && inputs.catalog_variant != 'paired'
+      if: always() && !cancelled() && inputs.catalog_variant != 'diagnostics' && inputs.catalog_variant != 'paired'
       run: |
         jar=$(find "$HOME/.m2/repository/com/amazon/redshift" -name 'redshift-jdbc42-*.jar' -print -quit)
         test -n "$jar"
         java -cp "$jar" .github/scripts/RedshiftMetadataStudy.java
     - name: Cleanup python-runner
-      if: always()
+      if: always() && inputs.catalog_variant != 'diagnostics'
       uses: ./.github/actions/cleanup-python-runner
       with:
         upload-logs: ${{ steps.test-driver.outcome == 'failure' }}
