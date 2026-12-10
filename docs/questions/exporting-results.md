@@ -31,6 +31,12 @@ If you don't see the option to export results, you may not have [permissions to 
 
 In formatted .xlsx exports, Metabase writes columns formatted as a [duration](./visualizations/visualization-settings/formatting.md#duration-formatting-options) as Excel time values, with a number format that matches the column's duration style and precision. Excel counts durations in hours, even when Metabase shows days: `1d 6h 4m 5s` becomes `30h 4m 5s`. Excel can't display a negative time, so Metabase writes negative durations as text.
 
+### Columns in exports
+
+If the results display as a table, the export includes the columns that the table shows. The table doesn't show columns with the [field visibility](../data-modeling/metadata/metadata-editing.md#field-visibility) **Only in detail views**, even if they're turned on in the table's column settings, so the export leaves them out too. Exports of other visualizations, like charts, include those columns, and so do exports of pivot tables.
+
+This also applies to downloads from dashboard cards, and to the attachments of alerts and dashboard subscriptions.
+
 ## Copying results of a question
 
 To copy the results of a question to your clipboard, click the **clipboard** icon in the lower right of a question, next to the **Download** button. Metabase copies the columns that are visible in the table. If the question is a chart, Metabase copies the chart as an image.
