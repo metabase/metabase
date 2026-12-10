@@ -23,7 +23,9 @@ To add a tag to a transform:
 2. Visit the transform in **Data Studio > Data transformation**.
 3. On the **Settings** page for a transform, add transform tags.
 
-By default, Metabase comes with hourly, daily, weekly, and monthly tags and jobs that are run on the corresponding schedules, but you can remove or rename those tags, or create new tags. To create a new tag, just type the new tag's name in **Tags** field (either when viewing a transform or when viewing a job) and select **Create a tag**.
+By default, Metabase comes with hourly, daily, weekly, and monthly tags and jobs that run on the corresponding schedules, but you can remove or rename those tags, or create new tags. To create a new tag, just type the new tag's name in **Tags** field (either when viewing a transform or when viewing a job) and select **Create a tag**.
+
+On a new Metabase, the built-in jobs start disabled. If you upgraded from an older version, Metabase disabled the built-in jobs that no transform used at the time, and kept the others running. To run transforms on a built-in job's schedule, [re-enable the job](#re-enable-jobs). If a transform has tags but no enabled job runs them, the transform's **Run** tab says **No enabled job runs these tags**.
 
 Once you've tagged a transform, you can create a job that uses that tag to run the transform on the job's schedule.
 
