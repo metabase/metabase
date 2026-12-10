@@ -1,0 +1,1 @@
+export type OAuthClientId = string;
