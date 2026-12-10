@@ -4,10 +4,12 @@
    [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase-enterprise.sandbox.schema :as sandbox.schema]
+   [metabase-enterprise.sandbox.upgrade :as sandbox.upgrade]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.open-api :as open-api]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :as premium-features]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -40,6 +42,12 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-404 (sandbox.db/sandbox id)))
+
+(api.macros/defendpoint :get "/:id/failure" :- ::sandbox.schema/upgrade-failure.response
+  "Why the sandbox with `id` failed its upgrade. 404 unless it failed."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ::lib.schema.id/sandbox]]]
+  (api/check-404 (sandbox.upgrade/upgrade-failure (api/check-404 (sandbox.db/sandbox id)))))
 
 ;; TODO - not sure what other endpoints we might need, e.g. for fetching the list above but for a given group or Table
 

@@ -7,6 +7,7 @@
    [medley.core :as m]
    [metabase-enterprise.sandbox.api.util :as sandbox.api.util]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
+   [metabase-enterprise.sandbox.schema :as sandbox.schema]
    [metabase.analytics.settings :as analytics.settings]
    [metabase.api.common :as api :refer [*current-user* *current-user-id*]]
    ;; allowed (for now) since sandboxing needs to manipulate legacy metadata
@@ -54,7 +55,8 @@
    [:attribute_remappings {:optional true} [:maybe
                                             [:map-of
                                              #_attribute-name ::lib.schema.common/non-blank-string
-                                             #_target         ::lib.schema.parameter/target]]]])
+                                             #_target         ::lib.schema.parameter/target]]]
+   [:upgrade_failure      {:optional true} [:maybe ::sandbox.schema/upgrade-failure]]])
 
 (mu/defn- query->all-table-ids :- [:maybe [:set ::lib.schema.id/table]]
   [query :- ::lib.schema/query]
@@ -250,10 +252,27 @@
               (lib/update-query-stage query 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols))))))
       query))
 
+(defn- bad-configuration
+  [{sandbox-id :id, table-id :table_id} reason]
+  (log/warnf "Sandbox %s on table %s is misconfigured. Access will be denied: %s" sandbox-id table-id reason)
+  (ex-info (tru "Ask your admin for help - there is a problem with permissions configuration.")
+           {:type       qp.error-type/bad-configuration
+            :is-curated true
+            :sandbox-id sandbox-id
+            :table-id   table-id}))
+
+(defn- check-not-failed
+  "Throws a configuration error when `sandbox` failed its upgrade, which has no query and is never read as
+  attribute-only."
+  [{failure :upgrade_failure, :as sandbox}]
+  (when failure
+    (throw (bad-configuration sandbox "it failed its upgrade"))))
+
 (mu/defn- sandbox->query :- ::lib.schema/query
   "Get the query associated with a `sandbox`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
    {card-id :card_id, :as sandbox} :- ::sandbox]
+  (check-not-failed sandbox)
   (-> ((if card-id
          card-sandbox->query
          table-sandbox->query) metadata-providerable sandbox)

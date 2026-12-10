@@ -51,7 +51,8 @@
   (derive ::mi/write-policy.superuser))
 
 (t2/deftransforms :model/Sandbox
-  {:attribute_remappings sandbox.schema/attribute-remappings-transform})
+  {:attribute_remappings sandbox.schema/attribute-remappings-transform
+   :upgrade_failure      sandbox.schema/upgrade-failure-transform})
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
@@ -309,19 +310,33 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
-(defn- check-sandbox-cards
-  "Throws a 400 unless every Sandbox of `rows` satisfies these rules:
+(defn- check-same-database
+  "Throws a 400 with the `:reason` `:other-database` when `database-id`, that of the query of a Sandbox, is not
+  `table-database-id`, that of its Table."
+  [database-id table-database-id]
+  (when (and database-id table-database-id (not= database-id table-database-id))
+    (throw (ex-info (tru "The query of a sandbox must be on the database of its table.")
+                    {:status-code 400, :reason :other-database, :error-code "other-database"}))))
 
-  - its Card is of the default worktree, since every worktree shares the Sandboxes"
+(defn- check-sandbox-cards
+  "Throws a 400 unless every Sandbox of `rows`, each with its `:table_id` when it has one, satisfies these rules:
+
+  - its Card is of the default worktree, since every worktree shares the Sandboxes
+  - its Card is on the Database of its Table"
   [rows]
-  (when-let [card-ids (seq (keep :card_id rows))]
-    (when-not (sandbox.db/default-worktree-cards-exist? card-ids)
-      (throw (ex-info (tru "A sandbox can only use a Card of the default worktree.") {:status-code 400})))))
+  (when-let [rows (not-empty (filterv :card_id rows))]
+    (let [card-id->database-id  (sandbox.db/default-worktree-card-database-ids (mapv :card_id rows))
+          table-ids             (into [] (keep :table_id) rows)
+          table-id->database-id (if (seq table-ids) (sandbox.db/table-database-ids table-ids) {})]
+      (when-not (every? (comp card-id->database-id :card_id) rows)
+        (throw (ex-info (tru "A sandbox can only use a Card of the default worktree.") {:status-code 400})))
+      (doseq [{:keys [card_id table_id]} rows]
+        (check-same-database (card-id->database-id card_id) (table-id->database-id table_id))))))
 
 (defn- check-new-sandboxes
   "Throws a 400 unless every row of `rows` satisfies these rules, with the refusal of the first row that breaks one:
 
-  - its Card is of the default worktree
+  - its Card is of the default worktree, and on the Database of its Table
   - its Card's columns match its Table"
   [rows]
   (check-sandbox-cards rows)
@@ -359,11 +374,11 @@
   "Throws a 400 unless every row of `updates` whose Sandbox `id->stored` holds satisfies these rules, with the refusal
   of the first row that breaks one, in this order for each:
 
-  - a new Card is of the default worktree
+  - a new Card is of the default worktree, and on the Database of the Table of the Sandbox
   - a new Card's columns match the Table of the Sandbox
   - the Sandbox keeps its Table and its group"
   [updates id->stored]
-  (check-sandbox-cards updates)
+  (check-sandbox-cards (mapv #(merge (select-keys (id->stored (:id %)) [:table_id]) %) updates))
   (let [card-changed? (fn [{id :id :as row}]
                         (when-let [before (id->stored id)]
                           (and (contains? row :card_id) (not= (:card_id row) (:card_id before)))))
