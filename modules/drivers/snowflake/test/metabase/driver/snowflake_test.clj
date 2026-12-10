@@ -2508,3 +2508,5 @@
             4
             [{:name "temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data", :kind "STANDARD"}
              {:name "temp_2050_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data", :kind "STANDARD"}])))))
+
+;; temporary: trigger this driver in a CI measurement run
