@@ -80,6 +80,27 @@
                             (mt/user-http-request :crowberto :post 422 (str path "/" test-id "/run"))))
                     (is (not (t2/exists? :model/DataTestRun :test_type test-type :test_id test-id)))))))))))))
 
+(deftest a-test-is-refused-where-the-writable-connection-copies-the-default-connection-test
+  (testing "a writable connection with exactly the default connection's details is no writable connection"
+    (mt/test-driver :postgres
+      (mt/with-premium-features (conj features :writable-connection)
+        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+          (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (:details (mt/db))}
+            (doseq [[test-type {:keys [subject-model subject test-model subject-key inputs expectations]}] (subjects)]
+              (testing test-type
+                (mt/with-temp [subject-model {subject-id :id} subject]
+                  (let [body {subject-key subject-id :name "My test" :inputs inputs :expectations expectations}
+                        path (str "ee/" test-type "-test")
+                        code (str test-type "-test.shared-write-login")]
+                    (testing "saving a test is refused, and nothing is saved"
+                      (is (=? {:error-code code} (mt/user-http-request :crowberto :post 422 path body)))
+                      (is (not (t2/exists? test-model subject-key subject-id))))
+                    (testing "a run of a test saved earlier is refused, and no run is recorded"
+                      (mt/with-temp [test-model {test-id :id} body]
+                        (is (=? {:error-code code}
+                                (mt/user-http-request :crowberto :post 422 (str path "/" test-id "/run"))))
+                        (is (not (t2/exists? :model/DataTestRun :test_type test-type :test_id test-id)))))))))))))))
+
 (deftest a-test-is-refused-where-the-writable-connection-feature-is-missing-test
   (testing "a writable connection that is saved on the database, on an instance without the feature, does not count"
     (mt/test-driver :postgres
@@ -102,7 +123,7 @@
                    (is (not (t2/exists? test-model subject-key subject-id)))))))))))))
 
 (deftest a-test-is-saved-and-run-on-a-database-with-a-writable-connection-test
-  (testing "control: with a writable connection configured, even one with the default connection's own details, a test is saved and its run passes"
+  (testing "control: with a writable connection configured, a test is saved and its run passes"
     (mt/test-driver :postgres
       (data-testing.test-util/with-test-features features
         (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
@@ -168,7 +189,8 @@
   [thunk]
   (mt/with-premium-features (conj features :writable-connection)
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-      (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (:details (mt/db))}
+      (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (data-testing.test-util/writable-copy
+                                                                         (:details (mt/db)))}
         (thunk)))))
 
 (deftest a-test-is-refused-where-the-default-login-may-change-a-table-test

@@ -59,7 +59,7 @@
   [f]
   (mt/with-temp [:model/Database {db-id :id} {:engine             :postgres
                                               :details            unreachable-details
-                                              :write_data_details unreachable-details}
+                                              :write_data_details (data-testing.test-util/writable-copy unreachable-details)}
                  :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders" :active true}
                  :model/Field    _ {:table_id table-id :name "id" :base_type :type/Integer :database_type "int4"}]
     ;; `with-redefs`: a multimethod, and the API request happens on a server thread.
@@ -424,7 +424,8 @@
        (t2/update! :model/Database :id db-id
                    {:settings           (assoc (t2/select-one-fn :settings :model/Database :id db-id)
                                                :database-enable-actions true)
-                    :write_data_details (t2/select-one-fn :details :model/Database :id db-id)})
+                    :write_data_details (data-testing.test-util/writable-copy
+                                         (t2/select-one-fn :details :model/Database :id db-id))})
        (mt/with-db (t2/select-one :model/Database :id db-id)
          (mt/with-temp [:model/Card      {model-id :id} {:type          :model
                                                          :dataset_query (lib/native-query

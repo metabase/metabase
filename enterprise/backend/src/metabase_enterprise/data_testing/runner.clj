@@ -380,19 +380,29 @@
       plan)))
 
 (mu/defn- check-own-write-connection
-  "Refuse a test unless `database` has a writable connection. A [[data-testing.subject/workspace-database?]] is never
-  refused.
+  "Refuse a test unless `database` has a writable connection that differs from its default connection in some detail.
+  A [[data-testing.subject/workspace-database?]] is never refused.
 
   A test runs its SQL on the database's default connection. Actions and transforms write through the writable
   connection, and through the default one when none is configured: the login a test runs on is then one that can
   write to the real tables."
   [database :- ::lib.schema.metadata/database]
   (when-not (data-testing.subject/workspace-database? (:id database))
-    (when-not (seq (driver.conn/details-for-exact-type database :write-data))
-      (throw (data-testing.errors/ex
-              ::data-testing.errors/shared-write-login
-              (tru "Data tests on this database require a writable connection.")
-              {})))))
+    (let [write-details (driver.conn/details-for-exact-type database :write-data)
+          details       (driver.conn/details-for-exact-type database :default)]
+      (cond
+        (empty? write-details)
+        (throw (data-testing.errors/ex
+                ::data-testing.errors/shared-write-login
+                (tru "Data tests on this database require a writable connection.")
+                {}))
+
+        ;; A writable connection's details are merged over the default connection's.
+        (= details (merge details write-details))
+        (throw (data-testing.errors/ex
+                ::data-testing.errors/shared-write-login
+                (tru "Data tests on this database require a writable connection that differs from its default connection.")
+                {}))))))
 
 (def ^:private writable-tables-named
   "The most tables, of those the default login may change, that a refusal names."

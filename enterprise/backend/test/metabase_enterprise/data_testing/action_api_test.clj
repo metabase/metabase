@@ -703,7 +703,8 @@
        (constantly {})
        (fn [action-id]
          ;; The default login stays the test login, which may change every table.
-         (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (:details (mt/db))}
+         (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (data-testing.test-util/writable-copy
+                                                                           (:details (mt/db)))}
            (is (=? {:error-code "action-test.writable-default-login"}
                    (mt/user-http-request :crowberto :post 422 "ee/action-test" (body action-id))))
            (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]

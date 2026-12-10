@@ -434,11 +434,18 @@
                                     "CREATE USER " read-only-login " FOR LOGIN " read-only-login)])
      (next.jdbc/execute! conn [(str "ALTER ROLE db_datareader ADD MEMBER " read-only-login)]))))
 
+(defn writable-copy
+  "`details` with one detail added that no driver uses. Every test is refused on a database whose writable connection
+  has exactly the details of its default connection; a writable connection with `(writable-copy details)` beside a
+  default connection with `details` is not refused for that reason."
+  [details]
+  (assoc details :data-test-writable-copy true))
+
 (defn do-with-writable-connection!
   "Call `thunk` with a writable connection configured on the Database with `database-id` (by default the test
-  database), with the details of its default connection, and the `:writable-connection` feature beside the features
-  in force. On a driver that lists table privileges, the default connection then logs in as [[read-only-login]], which
-  may change no table. Every test is refused on a database without a writable connection, and, on such a driver, on
+  database), with the details of its default connection and one detail that no driver uses (see [[writable-copy]]),
+  and the `:writable-connection` feature beside the features in force. On a driver that lists table privileges, the
+  default connection then logs in as [[read-only-login]], which may change no table. Every test is refused on a database without a writable connection, and, on such a driver, on
   one whose default login may change a table. A `with-premium-features` inside `thunk` that leaves the feature out
   takes the writable connection away again."
   ([thunk]
@@ -451,7 +458,7 @@
        (grant-read-only-login! driver database-id))
      (mt/with-additional-premium-features #{:writable-connection}
        (mt/with-temp-vals-in-db :model/Database database-id
-                                (cond-> {:write_data_details details}
+                                (cond-> {:write_data_details (writable-copy details)}
                                   read-only? (assoc :details (assoc details
                                                                     :user     read-only-login
                                                                     :password read-only-password)))
