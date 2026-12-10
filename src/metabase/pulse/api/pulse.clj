@@ -67,25 +67,27 @@
                          (mi/readable %)
                          (mi/writable %)))
                      models.pulse/maybe-filter-pulses-recipients)
-        pulses  (if creator-or-recipient
-                  (models.pulse/maybe-strip-pulses-sensitive-metadata pulses)
-                  pulses)
+        pulses  (models.pulse/maybe-strip-pulses-sensitive-metadata pulses)
         pulses  (t2/hydrate pulses :can_write)
         queries (pulse.db/card-queries (into #{}
                                              (comp (mapcat :cards) (remove :dataset_query) (map :id))
                                              pulses))
         card-query   (fn [card] (or (:dataset_query card) (get queries (:id card))))
         card-queries (into [] (comp (mapcat :cards) (map card-query) (distinct)) pulses)
-        query->level (zipmap card-queries (perms/download-perms-levels card-queries api/*current-user-id*))]
+        query->level (zipmap card-queries (perms/download-perms-levels card-queries api/*current-user-id*))
+        unreadable   (models.pulse/unreadable-card-ids (into [] (comp (mapcat :cards) (keep :id)) pulses))]
     (mapv
      (fn [pulse]
        (update pulse :cards
                (fn [cards]
-                 (mapv (fn [card] (assoc card :download_perms (case (query->level (card-query card))
-                                                                :no :none
-                                                                :ten-thousand-rows :limited
-                                                                :one-million-rows :full
-                                                                :full :full))) cards))))
+                 ;; a level computed from the query of a card the user cannot read would describe data they cannot see
+                 (mapv (fn [card] (assoc card :download_perms (if (unreadable (:id card))
+                                                                :none
+                                                                (case (query->level (card-query card))
+                                                                  :no :none
+                                                                  :ten-thousand-rows :limited
+                                                                  :one-million-rows :full
+                                                                  :full :full)))) cards))))
      pulses)))
 
 (defn- without-collection-for-dashboard-subscription
@@ -113,17 +115,30 @@
                             dashboard-collection-id
                             collection_id))))))
 
+(defn- without-unreadable-dashboard-cards
+  "When `dashboard-id` is non-nil, `cards` without those the current user cannot read; otherwise `cards`. A ref with no
+  `:id`, or whose `:id` names no Card, is kept."
+  [dashboard-id cards]
+  (if dashboard-id
+    (let [unreadable (models.pulse/unreadable-card-ids (keep :id cards))]
+      (into [] (remove (comp unreadable :id)) cards))
+    cards))
+
 (defn create-pulse-with-perm-checks!
   "Create a new Pulse with permissions checks.
 
   A dashboard subscription goes in the collection of its dashboard, and it has no pin position. After the permission
   checks, throw a 400 when `requested` has a `:collection_position`, or a non-nil `:collection_id` that is not the
   dashboard's. View access to the dashboard is enough to subscribe to it:
-  https://github.com/metabase/metabase/pull/17722"
+  https://github.com/metabase/metabase/pull/17722
+
+  A dashboard subscription may hold `cards` the current user cannot read: they are stored, and the response shows only
+  their id and options. Any other Pulse with such a card is refused."
   [cards channels requested]
   (perms/check-has-application-permission :subscription false)
   (let [pulse-data (without-collection-for-dashboard-subscription requested)]
-    (api/create-check :model/Pulse (assoc pulse-data :cards cards))
+    (api/create-check :model/Pulse (assoc pulse-data
+                                          :cards (without-unreadable-dashboard-cards (:dashboard_id requested) cards)))
     ;; Check after the permission checks, so the error tells a caller nothing about a dashboard they cannot read.
     ;; Check `requested`, not `pulse-data`: for a dashboard subscription, `pulse-data` has both collection keys set
     ;; to nil.
@@ -134,9 +149,10 @@
       (collection/maybe-reconcile-collection-position! (select-keys pulse-data [:collection_id :collection_position]))
       ;; ok, now create the Pulse
       (api/check-500
-       (first (models.pulse/create-pulses! [(assoc pulse-data
-                                                   :cards    (mapv models.pulse/card->ref cards)
-                                                   :channels channels)]))))))
+       (first (models.pulse/hide-unreadable-cards
+               (models.pulse/create-pulses! [(assoc pulse-data
+                                                    :cards    (mapv models.pulse/card->ref cards)
+                                                    :channels channels)])))))))
 
 (def ^:private PulseChannelRecipient
   [:map {:closed true}
@@ -288,7 +304,10 @@
 
   A dashboard subscription stays in the collection of its dashboard, and it has no pin position. Throw a 400 when
   `pulse-updates` has a different `:collection_id` or `:collection_position`. Values equal to the stored ones are
-  accepted and ignored."
+  accepted and ignored.
+
+  A dashboard subscription may be given `:cards` the current user cannot read, as for
+  [[create-pulse-with-perm-checks!]]. Any other Pulse given such a card is refused."
   [id {:keys [cards] :as pulse-updates}]
   ;; Validate `:cards` up front so a bad card ref is a clean 400, not a 500. This fn is called
   ;; directly (e.g. from the agent API), not only through the PUT endpoint whose schema already
@@ -308,7 +327,7 @@
           ;; and the requested collection, and `before-update` throws on any change to `:collection_id`.
           pulse-updates (cond->> pulse-updates
                           (:dashboard_id pulse-before-update) (drop-unchanged-collection-keys pulse-before-update))]
-      (check-card-read-permissions cards)
+      (check-card-read-permissions (without-unreadable-dashboard-cards (:dashboard_id pulse-before-update) cards))
       (let [pulse-updates (maybe-add-recipients pulse-updates pulse-before-update)]
         (t2/with-transaction [_conn]
           ;; If the collection or position changed with this update, we might need to fixup the old and/or new collection,
@@ -317,7 +336,7 @@
           ;; ok, now update the Pulse
           (models.pulse/update-pulse! id (select-keys pulse-updates [:name :cards :channels :skip_if_empty :collection_id
                                                                      :collection_position :archived :parameters]))))))
-  (models.pulse/retrieve-pulse id))
+  (first (models.pulse/hide-unreadable-cards [(models.pulse/retrieve-pulse id)])))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -406,7 +425,8 @@
    (remove (fn [{:keys [id display]}]
              (and (nil? id)
                   (or (= "placeholder" display)
-                      (= "iframe" display)))) cards))
+                      (= "iframe" display))))
+           (without-unreadable-dashboard-cards (:dashboard_id body) cards)))
   ;; make sure any email addresses that are specified are allowed before sending the test Pulse.
   (doseq [channel channels]
     (pulse-channel/validate-email-domains channel))
