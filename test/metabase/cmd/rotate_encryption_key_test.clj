@@ -18,6 +18,7 @@
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
@@ -91,6 +92,7 @@
               (mdb/with-application-db (mdb.connection/application-db driver/*driver* data-source)
                 (when-not (= driver/*driver* :h2)
                   (tx/create-db! driver/*driver* {:database-name db-name}))
+                (initialize.db/load-snapshot-if-empty!)
                 (binding [copy/*copy-h2-database-details* true]
                   (load-from-h2/load-from-h2! h2-fixture-db-file))
                 (t2/insert! :model/Setting {:key "rotate-test-plaintext-setting", :value "unencrypted value"})

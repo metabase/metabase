@@ -19,6 +19,7 @@
    [metabase.settings.core :refer [defsetting]]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util.encryption-test :as encryption-test]
    [metabase.util.i18n.impl :as i18n.impl]
    [toucan2.core :as t2]))
@@ -95,6 +96,9 @@
                                         (persistent-data-source driver/*driver* db-name))
                 (when-not (= driver/*driver* :h2)
                   (tx/create-db! driver/*driver* {:database-name db-name}))
+                (initialize.db/load-snapshot-if-empty!)
+                (cmd.test-util/seed-h2-dump-file! h2-file-plaintext)
+                (cmd.test-util/seed-h2-dump-file! h2-file-enc)
                 (binding [copy/*copy-h2-database-details* true]
                   (load-from-h2/load-from-h2! h2-fixture-db-file)
                   (encryption-test/with-secret-key "89ulvIGoiYw6mNELuOoEZphQafnF/zYe+3vT+v70D1A="
@@ -104,8 +108,8 @@
                     (mdb.encryption/encrypt-db driver/*driver* (:data-source (mdb.connection/current-application-db)) nil)
                     (t2/insert! :model/Setting {:key "dump-to-h2-test-setting", :value "baz"})
                     (t2/update! :model/Database :id 1 {:details {:db "/tmp/test.db"}})
-                    (dump-to-h2/dump-to-h2! h2-file-plaintext {:dump-plaintext? true})
-                    (dump-to-h2/dump-to-h2! h2-file-enc {:dump-plaintext? false})
+                    (dump-to-h2/dump-to-h2! h2-file-plaintext {:dump-plaintext? true, :keep-existing? true})
+                    (dump-to-h2/dump-to-h2! h2-file-enc {:dump-plaintext? false, :keep-existing? true})
                     (dump-to-h2/dump-to-h2! h2-file-default-enc)))
                 (testing "decodes settings and dashboard.details"
                   (with-open [target-conn (.getConnection (copy.h2/h2-data-source h2-file-plaintext))]
@@ -144,6 +148,8 @@
                                         (persistent-data-source driver/*driver* db-name))
                 (when-not (= driver/*driver* :h2)
                   (tx/create-db! driver/*driver* {:database-name db-name}))
+                (initialize.db/load-snapshot-if-empty!)
+                (cmd.test-util/seed-h2-dump-file! h2-file)
                 (binding [copy/*copy-h2-database-details* true]
                   (load-from-h2/load-from-h2! h2-fixture-db-file)
                   (encryption-test/with-secret-key "89ulvIGoiYw6mNELuOoEZphQafnF/zYe+3vT+v70D1A="
@@ -158,7 +164,7 @@
                                                  :name            "attached-dwh"
                                                  :details         {:db "/tmp/test.db"}
                                                  :is_attached_dwh true})
-                    (dump-to-h2/dump-to-h2! h2-file {:dump-plaintext? true})))
+                    (dump-to-h2/dump-to-h2! h2-file {:dump-plaintext? true, :keep-existing? true})))
                 (with-open [target-conn (.getConnection (copy.h2/h2-data-source h2-file))]
                   (testing "preserves details when is_attached_dwh is not set"
                     (is (= "{\"db\":\"/tmp/test.db\"}"

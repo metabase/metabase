@@ -482,18 +482,19 @@
                                                     {:name   "Deleted while running"
                                                      :source {:type :python :source-tables [] :body "pass"}
                                                      :target {:type "table" :schema "public" :name "deadlock_target"}})
-            run-updated    (promise)
-            search-update! (mt/original-fn #'search/update!)]
+            run-updated            (promise)
+            search-update-changed! (mt/original-fn #'search/update-changed!)]
         (try
-          (mt/with-dynamic-fn-redefs [search/update! (fn [instance & more]
-                                                       (when (= :model/Transform (t2/model instance))
-                                                         (deliver run-updated true)
-                                                         ;; Postgres checks a lock wait for a deadlock once,
-                                                         ;; `deadlock_timeout` (1 s by default) after the wait starts.
-                                                         ;; A longer pause gives the delete's wait that check before
-                                                         ;; the run writes the search-index row.
-                                                         (Thread/sleep 1500))
-                                                       (apply search-update! instance more))]
+          (mt/with-dynamic-fn-redefs [search/update-changed!
+                                      (fn [instances]
+                                        (when (some #(= :model/Transform (t2/model %)) instances)
+                                          (deliver run-updated true)
+                                          ;; Postgres checks a lock wait for a deadlock once,
+                                          ;; `deadlock_timeout` (1 s by default) after the wait starts.
+                                          ;; A longer pause gives the delete's wait that check before
+                                          ;; the run writes the search-index row.
+                                          (Thread/sleep 1500))
+                                        (search-update-changed! instances))]
             (let [run     (future
                             (transform/update-transforms! [{:id transform-id :target_table_id (mt/id :venues)}]))
                   delete  (future
@@ -503,6 +504,7 @@
                             (try (deref fut 90000 ::timed-out)
                                  (catch Exception e (ex-message (or (ex-cause e) e)))))]
               (is (= 1 (outcome delete)))
+              (is (realized? run-updated))
               (testing "the run ends without a deadlock"
                 (let [run-outcome (outcome run)]
                   (is (not= ::timed-out run-outcome))
