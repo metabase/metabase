@@ -1,0 +1,111 @@
+import java.sql.*;
+import java.util.*;
+
+class RedshiftMetadataStudy {
+    static final String tag = "mbmd" + System.getenv("GITHUB_RUN_ID") + "_" + System.getenv("GITHUB_RUN_ATTEMPT");
+    static final String left = tag + "a", right = tag + "b", reader = tag + "r";
+    static final String base = """
+        SELECT c.column_name AS name, c.data_type AS "database-type", c.ordinal_position - 1 AS "database-position",
+               c.table_schema AS "table-schema", c.table_name AS "table-name", pk.column_name IS NOT NULL AS "pk?",
+               CASE WHEN c.remarks <> '' THEN c.remarks ELSE NULL END AS "field-comment"
+          FROM svv_columns c LEFT JOIN
+          (SELECT tc.table_schema, tc.table_name, kc.column_name
+             FROM information_schema.table_constraints tc
+             JOIN information_schema.key_column_usage kc ON tc.constraint_name = kc.constraint_name
+              AND tc.table_schema = kc.table_schema AND tc.table_name = kc.table_name
+            WHERE tc.constraint_type = 'PRIMARY KEY' %s) pk
+          ON c.table_schema = pk.table_schema AND c.table_name = pk.table_name AND c.column_name = pk.column_name
+         WHERE c.table_schema !~ '^information_schema|catalog_history|pg_' AND c.table_schema IN (?) AND c.table_name IN (?)
+         ORDER BY "table-schema","table-name","database-position"
+        """;
+    record Sample(String id, long micros) {}
+    static final List<Sample> samples = new ArrayList<>();
+    static void run(Connection c, String sql) throws SQLException {
+        try (var st = c.createStatement()) { st.execute(sql); }
+    }
+    static List<List<String>> rows(Connection c, String query, String... values) throws SQLException {
+        try (var st = c.prepareStatement(query)) {
+            for (int i = 0; i < values.length; i++) st.setString(i+1, values[i]);
+            try (var rs = st.executeQuery()) {
+                var data = new ArrayList<List<String>>();
+                while (rs.next()) {
+                    var row = new ArrayList<String>();
+                    for (int i = 1; i <= rs.getMetaData().getColumnCount(); i++) row.add(rs.getString(i));
+                    data.add(row);
+                }
+                return data;
+            }
+        }
+    }
+    static List<List<String>> read(Connection c, String schema, boolean candidate, String id, boolean explain) throws SQLException {
+        var extra = candidate ? "AND tc.table_schema = ? AND tc.table_name = ? AND kc.table_schema = ? AND kc.table_name = ?" : "";
+        var params = candidate ? new String[]{schema,"sample",schema,"sample",schema,"sample"} : new String[]{schema,"sample"};
+        var sql = (explain ? "EXPLAIN " : "") + "/* " + id + " */ " + base.formatted(extra);
+        long start = System.nanoTime();
+        var result = rows(c, sql, params);
+        if (!explain) samples.add(new Sample(id, (System.nanoTime()-start)/1000));
+        return result;
+    }
+    static void compare(Connection c, String schema,String role,int n, int expected) throws SQLException {
+        for(int i=0;i<n;i++){
+            String id = tag+"_"+role+"_"+schema.charAt(schema.length()-1)+"_"+i;
+            boolean first = i%2==1;
+            var a = read(c,schema,first,id+(first?"_new":"_old"),false);
+            var b = read(c,schema,!first,id+(first?"_old":"_new"),false);
+            if (!a.equals(b) || a.size()!=expected) throw new AssertionError("metadata mismatch "+id+" counts "+a.size()+","+b.size());
+            if (i==0) System.out.println("EQUAL "+role+" schema="+schema.charAt(schema.length()-1)+" rows="+a.stream().map(r->Arrays.asList(r.get(0),r.get(1),r.get(2),r.get(5),r.get(6))).toList());
+        }
+    }
+    static void study(Connection c) throws Exception {
+        run(c,"set enable_result_cache_for_session to off");
+        run(c,"create schema "+left);
+        try {
+            run(c,"create schema "+right);
+            try {
+                run(c,"create table "+left+".sample (a int not null, b int not null, label varchar(20), primary key(a,b))");
+                run(c,"comment on column "+left+".sample.label is 'catalog probe'");
+                run(c,"create table "+right+".sample (b bigint)");
+                var oldPlan = read(c,left,false,tag+"_plan_a",true);
+                var newPlan = read(c,left,true,tag+"_plan_b",true);
+                System.out.println("EXPLAIN equality="+oldPlan.equals(newPlan)+" lines="+oldPlan.size()+","+newPlan.size());
+                for(var plan : List.of(oldPlan,newPlan)) {
+                    System.out.println("PLAN "+(plan==oldPlan?"old":"new"));
+                    for(var line:plan) System.out.println(line.get(0));
+                }
+                compare(c,left,"owner",8,3);
+                compare(c,right,"owner",2,1);
+                run(c,"alter table "+left+".sample add column added date");
+                compare(c,left,"ddl",2,4);
+                run(c,"create user "+reader+" password disable");
+                try {
+                    run(c,"grant usage on schema "+left+" to "+reader);
+                    run(c,"grant select on "+left+".sample to "+reader);
+                    run(c,"set session authorization "+reader);
+                    try {
+                        compare(c,left,"reader",2,4);
+                        compare(c,right,"hidden",2,0);
+                    } finally {run(c,"reset session authorization");}
+                } finally {
+                    run(c,"revoke all on "+left+".sample from "+reader);
+                    run(c,"revoke all on schema "+left+" from "+reader);
+                    run(c,"drop user "+reader);
+                }
+            } finally {run(c,"drop schema "+right+" cascade");}
+        } finally {run(c,"drop schema "+left+" cascade");}
+    }
+    public static void main(String[] args) throws Exception {
+        Properties props = new Properties();
+        props.setProperty("user",System.getenv("MB_REDSHIFT_TEST_USER"));
+        props.setProperty("password",System.getenv("MB_REDSHIFT_TEST_PASSWORD"));
+        props.setProperty("ssl","true");
+        try(var c = DriverManager.getConnection("jdbc:redshift://"+System.getenv("MB_REDSHIFT_TEST_HOST")+":5439/"+System.getenv("MB_REDSHIFT_TEST_DB"),props)) {
+            try { study(c); } finally {
+                var hist = rows(c,"select trim(query_text),query_id,elapsed_time,queue_time,planning_time,compile_time,execution_time,lock_wait_time,result_cache_hit from sys_query_history where session_id=pg_backend_pid() and query_text like ? order by query_id","/* "+tag+"%");
+                for(var s:samples) {
+                    var hit=hist.stream().filter(r->r.get(0).startsWith("/* "+s.id()+" */")).findFirst();
+                    System.out.println("SAMPLE "+s.id()+" "+s.micros()+" "+hit.map(r->r.subList(1,r.size()).toString()).orElse("missing"));
+                }
+            }
+        }
+    }
+}

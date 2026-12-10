@@ -282,6 +282,12 @@ jobs:
         granular-rerun: 'false'
         test-args: >-
           :only-tags [:mb/transforms-python-test]
+    - name: Compare Redshift catalog plans, timing and visibility
+      if: always() && !cancelled()
+      run: |
+        jar=$(find "$HOME/.m2/repository/com/amazon/redshift" -name 'redshift-jdbc42-*.jar' -print -quit)
+        test -n "$jar"
+        java -cp "$jar" .github/scripts/RedshiftMetadataStudy.java
     - name: Cleanup python-runner
       if: always()
       uses: ./.github/actions/cleanup-python-runner
