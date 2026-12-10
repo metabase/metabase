@@ -117,16 +117,21 @@
   (mt/with-dynamic-fn-redefs [mdb/do-after-commit (fn [f] (f))]
     (thunk)))
 
+(defn app-db-sql-args
+  "The statements that `thunk` sends to the app DB, in order, each as its SQL followed by its parameters."
+  [thunk]
+  (let [statements (atom [])
+        run-query  (mt/original-fn #'t2.jdbc.query/reduce-jdbc-query)]
+    (mt/with-dynamic-fn-redefs [t2.jdbc.query/reduce-jdbc-query (fn [rf init conn model sql-args opts]
+                                                                  (swap! statements conj (vec sql-args))
+                                                                  (run-query rf init conn model sql-args opts))]
+      (thunk))
+    @statements))
+
 (defn app-db-statements
   "The SQL statements that `thunk` sends to the app DB, in order."
   [thunk]
-  (let [sqls      (atom [])
-        run-query (mt/original-fn #'t2.jdbc.query/reduce-jdbc-query)]
-    (mt/with-dynamic-fn-redefs [t2.jdbc.query/reduce-jdbc-query (fn [rf init conn model [sql :as sql-args] opts]
-                                                                  (swap! sqls conj sql)
-                                                                  (run-query rf init conn model sql-args opts))]
-      (thunk))
-    @sqls))
+  (mapv first (app-db-sql-args thunk)))
 
 (defn data-app-bundle-reads
   "The SQL statements that `thunk` sends to the app DB and that read the `bundle` column of `data_app`: a `SELECT *`,

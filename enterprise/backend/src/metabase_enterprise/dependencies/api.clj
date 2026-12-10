@@ -768,7 +768,8 @@
             :card-types (if (sequential? card-types) card-types [card-types])
             :search-text query
             :include-personal-collections? include-personal-collections
-            :sort-column sort-column})))
+            :sort-column sort-column
+            :use-types (into {} (map (juxt identity deps.dependency-types/use-types)) selected-types)})))
 
 (mu/defn- dependency-item-page-ids
   "A page of [[dependencies.db/dependency-item-ids]] for `item-params`, sorted in the request's `sort-direction`

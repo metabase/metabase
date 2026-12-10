@@ -202,7 +202,8 @@
    [:sort-column {:optional true} [:maybe [:enum :name :location :dependents-errors :dependents-with-errors]]]
    [:user-id ::lib.schema.id/user]
    [:is-superuser? {:optional true} [:maybe :boolean]]
-   [:is-data-analyst? {:optional true} [:maybe :boolean]]])
+   [:is-data-analyst? {:optional true} [:maybe :boolean]]
+   [:use-types [:map-of ::deps.dependency-types/dependency-types [:set ::deps.dependency-types/dependency-types]]]])
 
 (mr/def ::dependency-item-page-params
   "[[::dependency-item-filter-params]] plus the sort direction and page bounds for [[dependency-item-ids]]."
@@ -227,26 +228,16 @@
   (when model-less?
     :data-actions))
 
-(mu/defn- use-types :- [:set ::deps.dependency-types/dependency-types]
-  "The types whose edges to an entity of `entity-type` the list of unreferenced entities counts as its uses: those whose
-  spec has no `:counts-as-use-of`, or names `entity-type` in it."
-  [entity-type :- ::deps.dependency-types/dependency-types]
-  (into #{}
-        (filter (fn [from-type]
-                  (let [counted (:counts-as-use-of (dependencies/entity-spec from-type))]
-                    (or (nil? counted) (contains? counted entity-type)))))
-        deps.dependency-types/dependency-types))
-
 (mu/defn- item-query-join :- [:map {:closed true}
                               [:join        ::funnysql.schema/clause.left-join]
                               [:join-filter ::funnysql.schema/expr]]
   "The join and join-filter for `query-type`. The join keeps the Dependency and AnalysisFindingError rows that link the
   item to an entity that passes `default-visible-restriction` (see [[edge-restriction-expr]]), whatever archived-items
-  override applies to the item's own visibility. Of the Dependency rows, it keeps the uses: those from the types of
-  [[use-types]]."
+  override applies to the item's own visibility. Of the Dependency rows, it keeps the uses: those from `use-types`."
   [query-type                  :- [:enum :unreferenced :broken :breaking]
    entity-type                 :- ::deps.dependency-types/dependency-types
-   default-visible-restriction :- ::dependencies.schema/edge-restriction]
+   default-visible-restriction :- ::dependencies.schema/edge-restriction
+   use-types                   :- [:set ::deps.dependency-types/dependency-types]]
   (case query-type
     :unreferenced {:join [[(t2/table-name :model/Dependency) :dep]
                           (into [:and
@@ -255,7 +246,7 @@
                                 (remove nil?)
                                 [(edge-restriction-expr :dep.from_entity_type :dep.from_entity_id
                                                         (assoc default-visible-restriction
-                                                               :types (use-types entity-type)))])]
+                                                               :types use-types))])]
                    :join-filter [:= :dep.id nil]}
     :broken {:join [[(t2/table-name :model/AnalysisFinding) :af]
                     [:and
@@ -306,7 +297,7 @@
   selected as `:sort_key`, or nil when the user reads no entity of the type. Throws when `user-id` is missing, since the visibility restriction must always
   be applied."
   [{:keys [query-type entity-type sort-column user-id is-superuser? is-data-analyst? card-types search-text
-           include-personal-collections?]}
+           include-personal-collections? use-types]}
    :- DependencyItemSelectParams]
   (when-not user-id
     (throw (ex-info "dependency-item-select requires a user-id so the visibility restriction is always applied"
@@ -323,7 +314,8 @@
     (let [default-visible-restriction {:visible {:user-id          user-id
                                                  :is-superuser?    is-superuser?
                                                  :is-data-analyst? is-data-analyst?}}
-          {:keys [join join-filter]}  (item-query-join query-type entity-type default-visible-restriction)]
+          {:keys [join join-filter]}  (item-query-join query-type entity-type default-visible-restriction
+                                                       (use-types entity-type))]
       ^:allow-subquery
       {(if (= query-type :breaking) :select-distinct :select)
        [[[:literal (name entity-type)] :entity_type]

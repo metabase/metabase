@@ -24,8 +24,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.warehouses.models.database :as database]
-   [toucan2.core :as t2]
-   [toucan2.jdbc.query :as t2.jdbc.query]))
+   [toucan2.core :as t2]))
 
 (defn- dependencies
   "The dependencies that the dependency job computes for the saved test `test-id` of `model` and `entity-type`."
@@ -257,26 +256,15 @@
             (testing "a fixture that a test reads is not"
               (is (not (contains? (listed :types "test-fixture") ["test-fixture" fixture-id]))))))))))
 
-(defn- statement-params
-  "The parameters of the SQL statements that `thunk` sends to the app DB."
-  [thunk]
-  (let [params    (atom [])
-        run-query (mt/original-fn #'t2.jdbc.query/reduce-jdbc-query)]
-    (mt/with-dynamic-fn-redefs [t2.jdbc.query/reduce-jdbc-query (fn [rf init conn model sql-args opts]
-                                                                  (swap! params into (rest sql-args))
-                                                                  (run-query rf init conn model sql-args opts))]
-      (thunk))
-    @params))
-
 (deftest unreferenced-visibility-conditions-test
-  (testing "The unreferenced list checks whether the user reads an item's users only for the types whose edges count as uses"
+  (testing "The unreferenced list checks visibility only of the dependents whose edges count as uses"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-test-user :crowberto
         (let [saved-test-types #{"transform-test" "card-test" "segment-test" "measure-test" "action-test"}
               checked-types    (fn [entity-type]
                                  (into #{}
-                                       (filter saved-test-types)
-                                       (statement-params
+                                       (comp (mapcat rest) (filter saved-test-types))
+                                       (deps.test/app-db-sql-args
                                         #(dependencies.db/dependency-item-ids
                                           {:query-type                    :unreferenced
                                            :entity-types                  [entity-type]
@@ -286,7 +274,9 @@
                                            :is-superuser?                 true
                                            :sort-direction                :asc
                                            :offset                        0
-                                           :limit                         5}))))]
+                                           :limit                         5
+                                           :use-types                     {entity-type (deps.dependency-types/use-types
+                                                                                        entity-type)}}))))]
           (testing "no saved-test type for a card, since a test's edge to a card is not a use"
             (is (= #{} (checked-types :card))))
           (testing "every saved-test type for a fixture, since a test's edge to a fixture is a use"
