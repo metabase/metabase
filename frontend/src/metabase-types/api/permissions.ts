@@ -6,6 +6,7 @@ import type {
   Database,
   DatabaseId,
   DatasetQuery,
+  NativeQuerySnippetId,
   SchemaName,
   TableId,
 } from "metabase-types/api";
@@ -197,7 +198,46 @@ export type GroupTableAccessPolicy = {
   permission_id: number | null;
   /** The top sandbox question first, then each question it reads at any depth. Empty for an attribute-only sandbox. */
   questions: SandboxQuestion[];
+  /**
+   * Set when the upgrade could not copy the question this sandbox used. The sandbox then has no query and denies its
+   * group the table until a write sets a query (including a `null` query for a column filter).
+   */
+  upgrade_failure: { reason: SandboxUpgradeFailureReason } | null;
 };
+
+export type SandboxSourceQuestion = Pick<Card, "id" | "name">;
+
+type SandboxUpgradeFailureDetails =
+  | { reason: "missing-question"; card_id: CardId }
+  | { reason: "circular-reference"; card_ids: CardId[] }
+  | {
+      reason: "missing-snippet";
+      tag_name: string;
+      snippet_id?: NativeQuerySnippetId;
+    }
+  | {
+      reason: "circular-snippet";
+      tag_name: string;
+      snippet_id: NativeQuerySnippetId;
+    }
+  | { reason: "undefined-card-tag"; tag_name: string }
+  | {
+      reason:
+        | "malformed-template"
+        | "snippet-changes-template"
+        | "invalid-segment-or-measure"
+        | "column-types-mismatch"
+        | "other-database"
+        | "unexpected-error";
+    };
+
+export type SandboxUpgradeFailure = SandboxUpgradeFailureDetails & {
+  message: string;
+  /** The question the sandbox used before the upgrade; `null` once it is deleted. */
+  source_question: SandboxSourceQuestion | null;
+};
+
+export type SandboxUpgradeFailureReason = SandboxUpgradeFailure["reason"];
 
 export type GroupTableAccessPolicyWrite = Pick<
   GroupTableAccessPolicy,

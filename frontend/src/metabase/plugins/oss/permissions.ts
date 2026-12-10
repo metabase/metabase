@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import type { Action, ThunkDispatch } from "@reduxjs/toolkit";
-import type { ReactElement, ReactNode } from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 
 import type { State } from "metabase/redux/store";
 import type { ColorName } from "metabase/ui/colors/types";
@@ -138,6 +138,26 @@ export const PLUGIN_ADMIN_PERMISSIONS_TABLE_FIELDS_ACTIONS = definePluginSlot(
 );
 export const PLUGIN_ADMIN_PERMISSIONS_TABLE_FIELDS_POST_ACTION =
   definePluginSlot(getDefaultAdminPermissionsTableFieldsPostAction);
+
+export type FailedSandboxCellMarkProps = {
+  groupId: GroupId;
+  entityId: PermissionEntityId;
+  permission: DataPermission;
+  value: DataPermissionValue;
+  view: "database" | "group";
+};
+
+const getDefaultFailedSandboxes = (): {
+  CellMark: ComponentType<FailedSandboxCellMarkProps>;
+  PageNotice: ComponentType;
+} => ({
+  CellMark: () => null,
+  PageNotice: () => null,
+});
+
+export const PLUGIN_FAILED_SANDBOXES = definePluginSlot(
+  getDefaultFailedSandboxes,
+);
 
 const getDefaultDataPermissions = () => ({
   permissionsPayloadExtraSelectors: [],
