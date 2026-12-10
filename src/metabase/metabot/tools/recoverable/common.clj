@@ -6,11 +6,20 @@
   specific."
   (:require
    [clojure.string :as str]
+   [metabase.collections.curation :as collections.curation]
    [metabase.metabot.tools.error :as tools.error :refer [defrecoverable]]
    [metabase.util :as u]
    [metabase.util.quoting :as quoting]))
 
 (set! *warn-on-reflection* true)
+
+(defn curated-content-text
+  "The kinds of content that count as curated now, for messages to the model about a curated-only Metabot. An official
+  collection doesn't count while remote sync is on, see [[collections.curation/curated?]]."
+  []
+  (if (:remote-sync-enabled? (collections.curation/curation-opts))
+    "verified, synced, or Library content"
+    "verified, official, or Library content"))
 
 (def ^:private entity-kinds
   "The entity kinds [[not-found!]] can report on. A closed set because the kind reaches the model as
@@ -171,7 +180,7 @@
              ;; never by its own name
              [:label :string]]}
   [{:keys [label]}]
-  {:message  (str "`" label "` is not available: this Metabot only uses curated content (verified, official, or "
-                  "Library content).")
+  {:message  (str "`" label "` is not available: this Metabot only uses curated content (" (curated-content-text)
+                  ").")
    :recovery [{:uses #{"search"}
                :text "Call `search` to find curated tables, models, or metrics and use one of those instead."}]})

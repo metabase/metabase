@@ -136,8 +136,8 @@
    :collection-location     :text
    :root-collection-type    :text
    :data-layer              :text
-   ;; Precomputed at ingestion (see metabase.search.ingestion) from the curation signals above, so the
-   ;; "verified or curated content" filter is a single indexed boolean rather than a composite OR.
+   ;; Precomputed at ingestion (see metabase.search.ingestion) from the curation signals above, with remote sync
+   ;; off; the "verified or curated content" filter applies remote sync at query time.
    :curated                 :boolean})
 
 (def ^:private explicit-attrs

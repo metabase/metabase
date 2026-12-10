@@ -1783,7 +1783,6 @@
               queries
               query-permissions
               query-processor
-              remote-sync
               request
               revisions
               search
@@ -2819,7 +2818,6 @@
            queries
            query-processor
            queue-listener
-           remote-sync
            request
            revisions
            settings
@@ -4683,7 +4681,6 @@
            metabot
            models
            premium-features
-           remote-sync
            search.embeddings
            settings
            startup
@@ -4906,7 +4903,6 @@
            premium-features
            queries
            remote-sync
-           search
            segments.schema
            serialization
            settings
@@ -5005,7 +5001,6 @@
            permissions
            premium-features
            queries
-           remote-sync
            request
            search
            search.embeddings

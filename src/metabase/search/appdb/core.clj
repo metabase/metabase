@@ -56,6 +56,9 @@
        :bookmark   (pos? (:bookmarked index-row 0))
        :score      (:total_score index-row 1)
        :all-scores (search.scoring/all-scores weights active-scorers index-row))
+      ;; `curated` as it stands now, from the query (see search.db/scored-search-rows); legacy_input stores it with
+      ;; remote sync off. Some app DBs give the boolean as 0/1.
+      (cond-> (contains? index-row :curated) (assoc :curated (contains? #{true 1} (:curated index-row))))
       ;; internal permission signal (published tables) — never surfaced in API responses
       (dissoc :is_published)
       (update :created_at parse-datetime)

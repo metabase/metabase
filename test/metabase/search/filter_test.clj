@@ -139,7 +139,7 @@
                 [:or [:= :search_index.collection_id 5] [:like :collection.location "%/5/%"]]
                 [:not= :search_index.model "table"]
                 [:= :search_index.archived true]
-                [:= :search_index.curated true]
+                [:is :search_index.curated true]
                 [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
                 [:or
                  [:= nil :search_index.dashboard_id]

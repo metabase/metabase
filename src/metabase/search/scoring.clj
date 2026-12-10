@@ -3,10 +3,10 @@
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.funnysql.util :as funnysql.util]
    [metabase.premium-features.core :as premium-features]
-   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.config :as search.config]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -115,13 +115,11 @@
                 :else :search_index.model]]]}))
 
 (defn official-collection-columns
-  "The index columns that rank a result higher for its collection: `official_collection` with the official collections
-  feature while remote sync is off, and `is_remote_synced` with the remote sync feature. The frontend stops showing
-  official collections while remote sync is on, as [[metabase.collections.curation/curated?]] stops counting them."
+  "The index columns that rank a result higher for its collection: `official_collection` while
+  [[collections.curation/official-collections-count?]], and `is_remote_synced` with the remote sync feature."
   []
   (cond-> []
-    (and (premium-features/has-feature? :official-collections)
-         (not (remote-sync/enabled?)))
+    (collections.curation/official-collections-count?)
     (conj :official_collection)
 
     (premium-features/has-feature? :remote-sync)

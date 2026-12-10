@@ -2,6 +2,7 @@
   (:require
    [clojure.set :as set]
    [honey.sql.helpers :as sql.helpers]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.parameters.dates :as qp.parameters.dates]
@@ -183,6 +184,13 @@
     [:!= model-col "transform"]
     (transform-source-type-where-clause search-context source-type-col)]))
 
+(defn curated-clause
+  "Whether a `search_index` row is curated now. The index stores `curated` with remote sync off, and this applies the
+  setting, see [[collections.curation/index-curated-honeysql]]."
+  []
+  (collections.curation/index-curated-honeysql #(keyword (str "search_index." (name %)))
+                                               (collections.curation/curation-opts)))
+
 (defn filter-clauses
   "Ordered seq of `[filter-key honeysql-clause]` for the structural filters implied by `search-context`.
   [[with-filters]] ANDs these into the query; the search debug API uses the keys to attribute which specific
@@ -210,8 +218,11 @@
                             ;; documents with an exploration id are similar to a Dashboard Question - they aren't
                             ;; searchable outside of their owning Exploration.
                             [:= nil :search_index.exploration_id]]]]
+    ;; The curated flag applies remote sync at query time, so it isn't a plain column filter.
+    (when (:curated? search-context)
+      [[:curated? (curated-clause)]])
     (for [{t :type :keys [context-key required-feature supported-value? field]}
-          (vals (dissoc search.config/filters :id :native-query))
+          (vals (dissoc search.config/filters :id :native-query :curated))
           :let [v (get search-context context-key)]]
       (when (some? v)
         (assert (supported-value? v) (str "Unsupported value for " context-key " - " v))

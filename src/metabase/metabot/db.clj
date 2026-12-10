@@ -18,7 +18,6 @@
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.queries.core :as queries]
-   [metabase.remote-sync.core :as remote-sync]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
@@ -713,7 +712,7 @@
                   (curation/curated-honeysql {:model        "table"
                                               :is_published :s.is_published
                                               :data_layer   :t.data_layer}
-                                             {:remote-sync-enabled? (remote-sync/enabled?)}))))))
+                                             (curation/curation-opts)))))))
 
 (mu/defn schema-count
   "Number of distinct, nonempty schema names available to browse."
@@ -862,8 +861,7 @@
         metabot-collection-id  (:collection_id metabot-instance)
         use-verified-content?  (:use_verified_content metabot-instance)
         verified?              (premium-features/has-feature? :content-verification)
-        official?              (and (premium-features/has-feature? :official-collections)
-                                    (not (remote-sync/enabled?)))
+        official?              (curation/official-collections-count?)
         remote-synced?         (premium-features/has-feature? :remote-sync)
         library?               (premium-features/has-feature? :library)
         ;; ids of collections under a Library-type root; their metrics/models are library-published content

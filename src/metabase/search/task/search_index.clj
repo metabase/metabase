@@ -8,7 +8,6 @@
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as ingestion]
-   [metabase.settings.core :as setting]
    [metabase.startup.core :as startup]
    [metabase.task.core :as task]
    [metabase.tracing.core :as tracing])
@@ -45,12 +44,6 @@
   (cluster-lock/with-detached-cluster-lock {:lock cluster-lock-name}
     (thunk)))
 
-(defn- refresh-settings!
-  "Reload the settings cache if another node changed a setting, since a job triggered by that change can run here before
-  the cache's next check, and ingestion reads settings such as the remote sync one that decides what is curated."
-  []
-  (setting/restore-cache-if-needed! :force-check? true))
-
 (defn init!
   "Create a new index, if necessary"
   []
@@ -64,7 +57,6 @@
    :concurrent? false
    :worktree-scope :main}
   [_ctx]
-  (refresh-settings!)
   (do-with-index-lock #(search/reindex! {:async? false})))
 
 (task/defjob SearchIndexInit
@@ -73,7 +65,6 @@
    :concurrent? false
    :worktree-scope :main}
   [_ctx]
-  (refresh-settings!)
   (init!))
 
 ;; Atom holding a promise that is delivered when the background init thread finishes.
@@ -105,15 +96,6 @@
   (when (and (seq (remove before (search.engine/active-engines)))
              (task/job-exists? init-job-key))
     (task/trigger-now! init-job-key)))
-
-(defn trigger-reindex!
-  "Rebuild every engine's index now rather than at its next scheduled run, for a change that the index stores but no
-  row's change touches. Runs the reindex job, and the init job too, since the semantic engine has no reindex and its
-  init re-gates every document. No-op for a job that is not registered, i.e. when the scheduler is not running (tests)."
-  []
-  (doseq [job-key [reindex-job-key init-job-key]
-          :when   (task/job-exists? job-key)]
-    (task/trigger-now! job-key)))
 
 ;; A durable job with no schedule: triggered on demand when an engine is activated at runtime,
 ;; e.g. by the additional-search-engines setter.

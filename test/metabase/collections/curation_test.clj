@@ -2,6 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase.collections.curation :as collections.curation]
+   [metabase.remote-sync.core :as remote-sync]
+   [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
 
@@ -70,3 +72,36 @@
                               ;; a row comes back only when the signals are curated
                               (some? (t2/query-one {:select [[[:inline 1] :one]]
                                                     :where  (collections.curation/curated-honeysql signals opts)}))))))))))
+
+(def ^:private index-rows
+  "Search index rows by name: [[official-signals]] with the `curated` flag the index stores, which it computes with remote
+  sync off, and a published table of the semantic index, which has no `is_published`."
+  (assoc (update-vals official-signals #(assoc % :curated (curated? %)))
+         :semantic-table {:model "table" :curated true :data_layer "final"}))
+
+(deftest index-curated-test
+  (testing "the stored curated flag stands while remote sync is off; while it is on, an official collection doesn't make
+           a row curated, without a reindex (BOT-2955)"
+    (doseq [[remote-sync-enabled? expected] {false {:official true, :official-verified true, :official-synced true
+                                                    :official-library true, :semantic-table true}
+                                             true  {:official false, :official-verified true, :official-synced true
+                                                    :official-library true, :semantic-table true}}
+            :let [opts {:remote-sync-enabled? remote-sync-enabled?}]]
+      (testing (str "remote sync enabled: " remote-sync-enabled?)
+        (is (= expected
+               (update-vals index-rows #(collections.curation/index-curated? % opts))))
+        (testing "and the SQL mirror agrees"
+          (is (= expected
+                 (update-vals index-rows
+                              (fn [row]
+                                (some? (t2/query-one {:select [[[:inline 1] :one]]
+                                                      :where  (collections.curation/index-curated-honeysql
+                                                               row opts)})))))))))))
+
+(deftest effective-authority-level-test
+  (testing "Metabot isn't told a collection is official while remote sync is on (BOT-2955)"
+    (doseq [[remote-sync-enabled? expected] {false ["official" :official nil]
+                                             true  [nil nil nil]}]
+      (mt/with-dynamic-fn-redefs [remote-sync/enabled? (constantly remote-sync-enabled?)]
+        (is (= expected
+               (mapv collections.curation/effective-authority-level ["official" :official nil])))))))

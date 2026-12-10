@@ -311,9 +311,10 @@
     :native-query            {:type :native-query, :context-key :search-native-query}
     :verified                {:type :single-value, :supported-value? #{true}, :required-feature :content-verification}
     ;; "Verified or curated content", the browse and search curated filters and Metabot's setting. Backed by the
-    ;; precomputed `curated` index column (an OR over verified + official + remote-synced + library/published,
-    ;; computed at ingestion), so the filter is a single indexed boolean. No :required-feature: the column is
-    ;; written at ingestion, and its signals stay set after their features are gone.
+    ;; `curated` index column (an OR over verified + official + remote-synced + library/published, computed at
+    ;; ingestion with remote sync off), which the filter reads with remote sync applied (see
+    ;; metabase.search.filter/curated-clause). No :required-feature: the column is written at ingestion, and its
+    ;; signals stay set after their features are gone.
     :curated                 {:type :single-value, :context-key :curated?, :supported-value? #{true}}
     :display-type            {:type :list, :field "display_type"}}))
 

@@ -5,6 +5,7 @@
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.collections.core :as collections]
+   [metabase.collections.curation :as collections.curation]
    [metabase.global-system.system :as system]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.config :as metabot.config]
@@ -21,7 +22,6 @@
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
-   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.transforms.core :as transforms]
@@ -51,14 +51,14 @@
   [{:keys [verified moderated_status collection curated data_layer can_write scores] :as result}]
   (let [model (:model result)
         verified? (or (boolean verified) (= moderated_status "verified"))
-        collection-info (select-keys collection [:id :name :authority_level])
+        ;; An official collection loses its official treatment while remote sync is on, so the model isn't told
+        ;; it is official then.
+        collection-info (-> (select-keys collection [:id :name :authority_level])
+                            (m/update-existing :authority_level collections.curation/effective-authority-level))
         ;; Curation signals beyond verified, so the LLM can see *why* content is curated. `:curated` is
         ;; the precomputed rollup (present on the appdb/semantic engines); `:data_layer` is table-only.
         ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
-        ;; The frontend stops showing official collections as official while remote sync is on, and they stop
-        ;; counting as curated (see metabase.collections.curation/curated?), so the model isn't told otherwise.
-        official? (and (= "official" (:authority_level collection-info))
-                       (not (remote-sync/enabled?)))
+        official? (= "official" (:authority_level collection-info))
         ;; Only the indexed engines score :official-collection, so only their results carry `:in_library`.
         indexed-engine? (u/seek #(= :official-collection (:name %)) scores)
         common-fields (m/assoc-some {:id          (:id result)
@@ -692,7 +692,7 @@
                ". If other types could match, add them to `entity_types`."))
 
     (curation/curated-search? metabot profile-id)
-    (conj (if (remote-sync/enabled?)
+    (conj (if (:remote-sync-enabled? (collections.curation/curation-opts))
             "This Metabot searches only curated content, such as verified items and items in synced collections."
             "This Metabot searches only curated content, such as verified items and items in official collections."))
 

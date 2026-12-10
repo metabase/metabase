@@ -9,7 +9,6 @@
    [metabase-enterprise.search.semantic.util :as semantic.util]
    [metabase.collections.curation :as collections.curation]
    [metabase.config.core :as config]
-   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.embeddings.provider :as embeddings.provider]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -328,13 +327,12 @@
   the curated *filter* is correct immediately.
   Changing the rule needs a new migration to recompute this, as [[uncurate-authoritative-tables!]] does; the
   `is_remote_synced` signal counts as false here, since [[add-is-remote-synced-column!]] adds that column and marks the
-  rows of remote-synced collections curated. An official collection counts only while remote sync is off, as at
-  ingestion."
+  rows of remote-synced collections curated."
   [tx index-metadata]
-  (let [remote-sync? (remote-sync/enabled?)
-        curated-expr (collections.curation/curated-honeysql
+  (let [curated-expr (collections.curation/curated-honeysql
                       (fn [signal] (if (#{:is_published :is_remote_synced} signal) [:inline false] signal))
-                      {:remote-sync-enabled? remote-sync?})
+                      ;; the index stores the flag as it stands with remote sync off
+                      {:remote-sync-enabled? false})
         ;; resolved lazily so the appdb sweeps only run once a non-empty index table is found
         tables       (delay (curated-table-ids))
         dashboards   (delay (official-collection-dashboard-ids))]
@@ -353,10 +351,8 @@
            (update-model-rows-in-batches! execute! kw-tbl "table" @tables {:curated true})
            ;; Dashboards: official_collection is new on the spec, so backfill both it and curated for
            ;; official dashboards (curated alone would leave them scoring as non-official until reindex).
-           ;; While remote sync is on, being official doesn't make a dashboard curated.
            (update-model-rows-in-batches! execute! kw-tbl "dashboard" @dashboards
-                                          (cond-> {:official_collection true}
-                                            (not remote-sync?) (assoc :curated true)))))))))
+                                          {:curated true :official_collection true})))))))
 
 (defn- content-btree-index-names
   "Names of the B-tree indexes on `content` of index table `table-name`, read from the catalog."

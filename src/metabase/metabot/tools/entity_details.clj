@@ -4,6 +4,7 @@
    [medley.core :as m]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.api.common :as api]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.documents.core :as documents]
    [metabase.lib-be.core :as lib-be]
@@ -152,7 +153,7 @@
         {:id              collection-id
          :name            (:name (last chain))
          :path            (str/join " / " (map :name chain))
-         :authority_level (:authority_level collection)
+         :authority_level (collections.curation/effective-authority-level (:authority_level collection))
          :archived        (boolean (:archived collection))}))))
 
 (defn visible-dashcards

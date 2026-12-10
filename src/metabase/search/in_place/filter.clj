@@ -14,10 +14,10 @@
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
    [metabase.audit-app.core :as audit]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.parameters.dates :as params.dates]
-   [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.sql :as revisions.sql]
    [metabase.search.config :as search.config :refer [SearchableModel SearchContext]]
    [metabase.search.filter :as search.filter]
@@ -204,8 +204,7 @@
 (defn- curated-card-like-query
   "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type)."
   [model item-type query]
-  (let [official?       (and (premium-features/has-feature? :official-collections)
-                             (not (remote-sync/enabled?)))
+  (let [official?       (collections.curation/official-collections-count?)
         remote-synced?  (premium-features/has-feature? :remote-sync)
         or-clauses      (cond-> []
                           (premium-features/has-feature? :content-verification)

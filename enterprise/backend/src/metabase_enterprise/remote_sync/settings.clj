@@ -12,7 +12,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.collections.core :as collections]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.search.task.search-index :as search.task.search-index]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [toucan2.core :as t2]))
@@ -83,14 +82,6 @@
   :visibility :admin
   :encryption :when-encryption-key-set
   :export? false
-  ;; Setting or clearing the URL turns remote sync on or off, which changes what search counts as curated (official
-  ;; collections count only while it is off), so it reindexes search. The API saves in a transaction, and a reindex on
-  ;; another node must read the committed setting.
-  :setter (fn [new-value]
-            (let [enabled-before? (git-sync-enabled)]
-              (setting/set-value-of-type! :string :git-sync-url new-value)
-              (when (not= enabled-before? (git-sync-enabled))
-                (mdb/do-after-commit search.task.search-index/trigger-reindex!))))
   :can-read-from-env? true)
 
 (defsetting git-sync-type

@@ -13,6 +13,7 @@
    [metabase.search.appdb.scoring :as search.scoring]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
+   [metabase.search.filter :as search.filter]
    [metabase.search.in-place.legacy :as legacy]
    [metabase.search.ingestion.query :as ingestion.query]
    [metabase.search.schema :as search.schema]
@@ -125,7 +126,10 @@
    search-string :- [:maybe :string]
    scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]]
   (t2/query (search.scoring/with-scores search-ctx scorers
-              (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))))
+              (appdb.query/base-filtered-query index-table search-ctx search-string
+                                               ;; `curated` as it stands now; `legacy_input` stores it with remote
+                                               ;; sync off
+                                               [:legacy_input [(search.filter/curated-clause) :curated]]))))
 
 (mu/defn distinct-model-rows
   "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`."

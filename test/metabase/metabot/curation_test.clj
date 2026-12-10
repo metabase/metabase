@@ -84,7 +84,7 @@
 
 (deftest curated-ids-parity-with-search-filter-under-remote-sync-test
   (testing "curated-ids agrees with `search :curated true` about official and remote-synced cards whether remote sync is
-            on or off, and counts the official card only while it is off (BOT-2955)"
+            on or off, and counts the official card only while it is off, without a reindex in between (BOT-2955)"
     (search.tu/with-appdb-search-if-available-without-fallback
       (mt/with-model-cleanup [:model/Card :model/Collection]
         (let [[{off :id}] (collection/create-collections! [{:name (mt/random-name) :authority_level "official"}])
@@ -101,11 +101,10 @@
               [{oq :id} {sq :id}] (card/create-cards! [(card "rsparityfixture official" off)
                                                        (card "rsparityfixture synced" syn)])
               curated     (fn []
-                            ;; the index stores whether an item is curated, so it changes only on reindex
-                            (search/reindex! {:async? false :in-place? true})
                             {:source  (metabot.curation/curated-ids [["card" oq] ["card" sq]])
                              :indexed (into #{} (map (juxt :model :id))
                                             (search.tu/search-results "rsparityfixture" {:curated true}))})]
+          (search/reindex! {:async? false :in-place? true})
           (doseq [[remote-sync-enabled? expected] [[false #{["card" oq] ["card" sq]}]
                                                    [true  #{["card" sq]}]]]
             (testing (str "remote sync enabled: " remote-sync-enabled?)
