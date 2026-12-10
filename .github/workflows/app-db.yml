@@ -283,6 +283,111 @@ jobs:
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     steps: *app-db-test-steps
 
+  be-tests-mysql-tuned-v2:
+    needs: [app-db-matrix]
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/app-db-mysql-tuning-v2' }}
+    runs-on: ${{ fromJSON('"blacksmith-8vcpu-ubuntu-2604"') }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [stock, tuned-v2]
+        job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
+    name: "MySQL 9 ${{ matrix.job.name }} (8vCPU ${{ matrix.arm }})"
+    env:
+      CI: 'true'
+      # Force snapshot drift timing log on Part 1 in both arms so full-changelog vs snapshot timings are directly comparable.
+      MB_APP_DB_SNAPSHOT_DRIFT_TEST: ${{ matrix.job.snapshot-drift != null && 'true' || 'false' }}
+      DRIVERS: mysql
+      MB_DB_TYPE: mysql
+      MB_DB_HOST: localhost
+      MB_DB_PORT: 3306
+      MB_DB_DBNAME: mb_test
+      MB_DB_USER: root
+      MB_MYSQL_TEST_USER: root
+      MB_MYSQL_SSL_TEST_SSL: 'true'
+      MB_MYSQL_SSL_TEST_HOST: ${{ secrets.MYSQL_RDS_SSL_INSTANCE_HOST }}
+      MB_MYSQL_SSL_TEST_ADDITIONAL_OPTIONS: 'verifyServerCertificate=true'
+      MB_MYSQL_SSL_TEST_SSL_CERT: ${{ secrets.MB_MYSQL_SSL_TEST_SSL_CERT }}
+      MB_MYSQL_SSL_TEST_USER: metabase
+      MB_MYSQL_SSL_TEST_PASSWORD: ${{ secrets.MYSQL_RDS_SSL_INSTANCE_PASSWORD }}
+      MB_MYSQL_AWS_IAM_TEST: 'true'
+      MB_MYSQL_AWS_IAM_TEST_HOST: ${{ secrets.MYSQL_AURORA_IAM_INSTANCE_HOST }}
+      MB_MYSQL_AWS_IAM_TEST_PORT: 3306
+      MB_MYSQL_AWS_IAM_TEST_USER: my_iam_user
+      MB_MYSQL_AWS_IAM_TEST_DBNAME: test_db
+      MB_MYSQL_AWS_IAM_TEST_SSL_CERT: trust
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_AURORA_IAM_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_AURORA_IAM_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Log runner CPU and memory
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\):' || true
+          free -h || true
+      - name: Start MySQL 9 container
+        env:
+          ARM: ${{ matrix.arm }}
+        run: |
+          set -euo pipefail
+          if [ "$ARM" = "stock" ]; then
+            docker run -d --name mysql-bench \
+              --tmpfs /var/lib/mysql:rw \
+              -p 3306:3306 \
+              -e MYSQL_ALLOW_EMPTY_PASSWORD=true \
+              -e MYSQL_DATABASE=mb_test \
+              mysql:9
+          else
+            docker run -d --name mysql-bench \
+              --network=host \
+              --tmpfs /var/lib/mysql:rw \
+              -e MYSQL_ALLOW_EMPTY_PASSWORD=true \
+              -e MYSQL_DATABASE=mb_test \
+              mysql:9 \
+              --skip-log-bin \
+              --innodb-doublewrite=0 \
+              --innodb-flush-log-at-trx-commit=0 \
+              --sync-binlog=0 \
+              --performance-schema=OFF \
+              --innodb-file-per-table=OFF \
+              --innodb-stats-persistent=OFF \
+              --innodb-adaptive-hash-index=OFF \
+              --innodb-change-buffering=none \
+              --innodb-buffer-pool-size=128M \
+              --skip-name-resolve \
+              --loose-mysqlx=0
+          fi
+          for _ in $(seq 1 60); do
+            if docker exec mysql-bench mysql -h 127.0.0.1 -u root -e "USE mb_test; SELECT 1;" >/dev/null 2>&1; then
+              if [ "$ARM" = "tuned-v2" ]; then
+                docker exec mysql-bench mysql -h 127.0.0.1 -u root -e "ALTER INSTANCE DISABLE INNODB REDO_LOG;"
+              fi
+              docker exec mysql-bench mysql -h 127.0.0.1 -u root -e "
+                SELECT @@log_bin, @@innodb_doublewrite, @@innodb_flush_log_at_trx_commit,
+                       @@performance_schema, @@innodb_file_per_table, @@innodb_stats_persistent,
+                       @@innodb_adaptive_hash_index, @@innodb_buffer_pool_size;
+                SHOW GLOBAL STATUS LIKE 'Innodb_redo_log_enabled';
+              "
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs mysql-bench
+          exit 1
+      - name: Test MySQL 9 (${{ matrix.arm }})
+        id: test-driver
+        uses: ./.github/actions/test-driver
+        with:
+          build-static-viz: ${{ matrix.job.build-static-viz }}
+          junit-name: mysql-9-8vcpu-${{ matrix.arm }}
+          artifact-suffix: ${{ matrix.job.name }} (${{ matrix.arm }})
+          test-args: ${{ matrix.job.test-args }}
+      - name: Stop MySQL 9 container
+        if: always()
+        run: docker rm -f mysql-bench || true
+
   be-tests-postgres:
     needs: [app-db-matrix, runners]
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-postgres'] }}
