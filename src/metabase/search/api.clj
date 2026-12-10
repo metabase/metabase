@@ -329,7 +329,7 @@
   - `verified`: set to true to search for verified items only (requires the Content verification premium feature)
   - `curated`: set to true to search for curated items only: verified items, items in official or remote-synced
     collections, and Library content (a published table only at the `final` data layer); the in-place engine leaves
-    out Library cards and dashboards
+    out Library cards and dashboards. While remote sync is on, an official collection doesn't make an item curated.
   - `ids`: search for items with those ids, works iff single value passed to `models`
   - `display_type`: search for cards/models with specific display types
 

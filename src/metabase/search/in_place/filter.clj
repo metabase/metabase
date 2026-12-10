@@ -17,6 +17,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.parameters.dates :as params.dates]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.sql :as revisions.sql]
    [metabase.search.config :as search.config :refer [SearchableModel SearchContext]]
    [metabase.search.filter :as search.filter]
@@ -196,14 +197,15 @@
 ;; a precomputed `curated` index column.
 ;; The legacy in-place engine has no such column, so it approximates the rule in SQL over the signals that are
 ;; tractable here: verified + official or remote-synced collection for card-like models, and published-at-final-layer
-;; for tables.
+;; for tables. An official collection counts only while remote sync is off.
 ;; Library-membership-by-root-collection-type is not enforced here; the legacy engine is being retired.
 ;; Keep in sync with [[curated?]].
 
 (defn- curated-card-like-query
   "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type)."
   [model item-type query]
-  (let [official?       (premium-features/has-feature? :official-collections)
+  (let [official?       (and (premium-features/has-feature? :official-collections)
+                             (not (remote-sync/enabled?)))
         remote-synced?  (premium-features/has-feature? :remote-sync)
         or-clauses      (cond-> []
                           (premium-features/has-feature? :content-verification)

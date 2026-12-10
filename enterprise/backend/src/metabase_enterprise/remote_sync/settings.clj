@@ -12,6 +12,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.collections.core :as collections]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.search.task.search-index :as search.task.search-index]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [toucan2.core :as t2]))
@@ -160,6 +161,12 @@
   :encryption :no
   :default 60)
 
+(defenterprise enabled?
+  "Whether remote sync is on: [[git-sync-enabled]], which the frontend reads to stop showing official collections."
+  :feature :remote-sync
+  []
+  (git-sync-enabled))
+
 (defenterprise current-worktree-read-only?
   "Whether remote sync keeps the rows it syncs read-only in the worktree the current thread works in: every worktree of
   a read-only instance, and the default worktree of one whose synced branch is read-only. Without the `:remote-sync`
@@ -245,10 +252,12 @@
 (defn save!
   "Saves the remote sync `settings`, except those set by environment variables, in the default worktree only, checking
   the repository first when they change it, refusing a switch to read-only while there are worktrees, turning remote
-  sync off and deleting the worktrees for a blank URL and syncing `default-branch` when they name none."
+  sync off and deleting the worktrees for a blank URL and syncing `default-branch` when they name none.
+  Turning remote sync on or off reindexes search, whose curated flag counts official collections only while it is off."
   [settings default-branch]
   (mdb/check-default-worktree (tru "Git integration settings can only be changed in the default worktree."))
-  (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))]
+  (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))
+        enabled-before? (enabled?)]
     (if (and (contains? settings :git-sync-url) (str/blank? (:git-sync-url settings)))
       (do (remote-sync-worktree/delete-remote-sync-worktrees! (mapv :id (remote-sync.db/non-default-worktrees)))
           (run! #(setting/set! % nil) [:git-sync-url :git-sync-token :git-sync-branch
@@ -264,7 +273,9 @@
                           (assoc :git-sync-token (token settings)))]
             (setting/set! k v)))
         (when (and (setting/get :git-sync-url) (str/blank? (setting/get :git-sync-branch)))
-          (setting/set! :git-sync-branch default-branch))))))
+          (setting/set! :git-sync-branch default-branch))))
+    (when (not= enabled-before? (enabled?))
+      (search.task.search-index/trigger-reindex!))))
 
 (defn set-synced-collections!
   "Syncs the top-level collections whose id `collections` maps to true, and their descendants, and stops syncing those

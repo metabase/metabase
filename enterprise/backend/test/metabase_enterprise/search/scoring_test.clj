@@ -211,7 +211,12 @@
           (is (= {1 0, 2 0, 3 1, 4 1} (scores)))))
       (testing "items in official collections score only with the official collections feature"
         (mt/with-premium-features #{:remote-sync}
-          (is (= {1 0, 2 1, 3 0, 4 1} (scores))))))))
+          (is (= {1 0, 2 1, 3 0, 4 1} (scores)))))
+      (testing "while remote sync is on, items in official collections don't score, as the frontend stops showing them
+               as official (BOT-2955)"
+        (mt/with-premium-features #{:official-collections :remote-sync}
+          (mt/with-temporary-setting-values [git-sync-url "https://github.com/test/repo.git"]
+            (is (= {1 0, 2 1, 3 0, 4 1} (scores)))))))))
 
 (deftest data-picker-exact-name-match-outranks-library-metric-test
   (mt/id)
@@ -259,7 +264,11 @@
         (is (= [0 1 1 1 1 1 1 0] (mapv score items)))))
     (testing "an item in a remote-synced collection scores only with the remote sync feature"
       (mt/with-premium-features #{:official-collections}
-        (is (= [0 0 0 0 0 1 1 0] (mapv score items)))))))
+        (is (= [0 0 0 0 0 1 1 0] (mapv score items)))))
+    (testing "while remote sync is on, an item in an official collection doesn't score (BOT-2955)"
+      (mt/with-premium-features #{:official-collections :remote-sync}
+        (mt/with-temporary-setting-values [git-sync-url "https://github.com/test/repo.git"]
+          (is (= [0 1 1 1 1 0 1 0] (mapv score items))))))))
 
 (deftest appdb-verified-test
   (appdb.scoring-test/with-index-contents

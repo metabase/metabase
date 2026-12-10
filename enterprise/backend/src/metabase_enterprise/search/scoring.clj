@@ -30,8 +30,9 @@
 ;; ------------ LEGACY ----------
 
 (defn- official-collection-score
-  "1 for an item outside the Library in an official collection while the official collections feature is active, or in
-  a remote-synced collection while the remote sync feature is active, else 0, as the Library tier is 0 by default."
+  "1 for an item outside the Library in an official collection while the official collections feature is active and
+  remote sync is off, or in a remote-synced collection while the remote sync feature is active, else 0, as the Library
+  tier is 0 by default. [[search.scoring/official-collection-columns]] decides which collections count."
   [{:keys [collection_authority_level collection_is_remote_synced collection_type]}]
   (let [columns (set (search.scoring/official-collection-columns))]
     (if (and (not (search.scoring/library-collection-type? collection_type))

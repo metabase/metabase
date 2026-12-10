@@ -1,6 +1,8 @@
 (ns metabase-enterprise.remote-sync.settings-test
   (:require
    [clojure.test :refer [deftest is testing]]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
+   [metabase.search.task.search-index :as search.task.search-index]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]))
 
@@ -40,3 +42,19 @@
       (testing "PUT /api/setting with both names keeps the git-sync-* value"
         (mt/user-http-request :crowberto :put 204 "setting" {:git-sync-branch "current" :remote-sync-branch "old"})
         (is (= "current" (setting/get :git-sync-branch)))))))
+
+(deftest save!-reindexes-search-when-remote-sync-turns-on-or-off-test
+  (testing "save! reindexes search when it turns remote sync on or off, since the index counts official collections as
+           curated only while remote sync is off (BOT-2955)"
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url nil git-sync-token nil git-sync-branch nil]
+        (let [reindexes (atom 0)]
+          (mt/with-dynamic-fn-redefs [remote-sync.settings/check-repository        (constantly nil)
+                                      search.task.search-index/trigger-reindex! #(swap! reindexes inc)]
+            (let [save! (fn [settings]
+                          (remote-sync.settings/save! settings "main")
+                          [(remote-sync.settings/git-sync-enabled) @reindexes])]
+              (is (= [[true 1] [true 1] [false 2]]
+                     (mapv save! [{:git-sync-url "https://github.com/test/repo.git"}
+                                  {:git-sync-branch "develop"}
+                                  {:git-sync-url ""}]))))))))))

@@ -17,6 +17,7 @@
   spec]
  [remote-sync.synced
   current-worktree-read-only?
+  enabled?
   exported-models
   synced-changes?
   synced-models

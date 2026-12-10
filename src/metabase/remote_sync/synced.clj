@@ -25,6 +25,12 @@
   [model entity]
   ((:name (remote-sync.spec/spec model) :name) entity))
 
+(defenterprise enabled?
+  "Whether remote sync is on, which it never is without the `:remote-sync` feature."
+  metabase-enterprise.remote-sync.settings
+  []
+  false)
+
 (defenterprise current-worktree-read-only?
   "Whether remote sync keeps the rows it syncs read-only in the worktree the current thread works in, which it never
   does without remote sync."

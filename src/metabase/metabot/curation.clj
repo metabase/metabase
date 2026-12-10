@@ -20,6 +20,7 @@
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [toucan2.core :as t2]))
@@ -178,12 +179,13 @@
   Reads each item's signals from the source tables and applies [[curation/curated?]], with no search-index
   dependency. Recognizes the Metabot recent-view models: card/dataset/metric, dashboard, table."
   [model+ids]
-  (into #{}
-        (for [[model ids]  (u/group-by first second conj #{} model+ids)
-              batch        (partition-all curation-batch-size ids)
-              [id signals] (curation-signals model (vec batch))
-              :when        (curation/curated? signals)]
-          [model id])))
+  (let [opts {:remote-sync-enabled? (remote-sync/enabled?)}]
+    (into #{}
+          (for [[model ids]  (u/group-by first second conj #{} model+ids)
+                batch        (partition-all curation-batch-size ids)
+                [id signals] (curation-signals model (vec batch))
+                :when        (curation/curated? signals opts)]
+            [model id]))))
 
 ;;; ----- Query sources -----
 ;;;

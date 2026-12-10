@@ -8,6 +8,7 @@
    [metabase.collections.curation :as collections.curation]
    [metabase.lib-be.core :as lib-be]
    [metabase.queue-listener.core :as queue-listener]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion.query :as search.ingestion.query]
@@ -163,7 +164,7 @@
                           :searchable_text (searchable-text m)
                           :embeddable_text (embeddable-text m)))
          document (merge fn-results sql-results)
-         curated  (collections.curation/curated? document)]
+         curated  (collections.curation/curated? document {:remote-sync-enabled? (remote-sync/enabled?)})]
      ;; Both production engines reconstruct results from legacy_input (appdb rehydrate, semantic
      ;; legacy-input-with-score), so curated must live there to reach the search response, not just in the
      ;; search_index column used for filtering. data_layer rides along once it leaves the excluded set.

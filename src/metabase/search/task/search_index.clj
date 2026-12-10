@@ -97,6 +97,13 @@
              (task/job-exists? init-job-key))
     (task/trigger-now! init-job-key)))
 
+(defn trigger-reindex!
+  "Run the reindex job now rather than at its next hourly run, for a change that the index stores but no row's change
+  touches. No-op when the reindex job is not registered, i.e. the scheduler is not running (tests)."
+  []
+  (when (task/job-exists? reindex-job-key)
+    (task/trigger-now! reindex-job-key)))
+
 ;; A durable job with no schedule: triggered on demand when an engine is activated at runtime,
 ;; e.g. by the additional-search-engines setter.
 (defmethod task/init! ::SearchIndexInit [_]

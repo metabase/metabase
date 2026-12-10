@@ -6,6 +6,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.funnysql.util :as funnysql.util]
    [metabase.premium-features.core :as premium-features]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.config :as search.config]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -115,11 +116,16 @@
 
 (defn official-collection-columns
   "The index columns that rank a result higher for its collection: `official_collection` with the official collections
-  feature, and `is_remote_synced` with the remote sync feature."
+  feature while remote sync is off, and `is_remote_synced` with the remote sync feature. The frontend stops showing
+  official collections while remote sync is on, as [[metabase.collections.curation/curated?]] stops counting them."
   []
   (cond-> []
-    (premium-features/has-feature? :official-collections) (conj :official_collection)
-    (premium-features/has-feature? :remote-sync)          (conj :is_remote_synced)))
+    (and (premium-features/has-feature? :official-collections)
+         (not (remote-sync/enabled?)))
+    (conj :official_collection)
+
+    (premium-features/has-feature? :remote-sync)
+    (conj :is_remote_synced)))
 
 (defn library-collection-type?
   "Whether `collection-type`, the `type` of a Collection, puts it in the Library."

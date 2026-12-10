@@ -218,12 +218,13 @@
    Returns `{:library [...] :universe [...] :metabot [...]}` where entity maps are shared *by reference*
    across catalogs — a Card or Table that appears in more than one catalog is one map in memory, not three.
 
-   `metabot-scope` is `{:curated-only? <bool> :collection-id <nil|Long>}` describing how the internal
-   Metabot narrows its retrieval further — it only adds filters, never widens.
-   `:curated-only?` mirrors Metabot search's `use_verified_content` filter (see [[curation/curated?]]).
+   `metabot-scope` is `{:curated-only? <bool> :collection-id <nil|Long> :remote-sync-enabled? <bool>}` describing how
+   the internal Metabot narrows its retrieval further: it only adds filters, never widens.
+   `:curated-only?` mirrors Metabot search's `use_verified_content` filter (see [[curation/curated?]]), and
+   `:remote-sync-enabled?` is the option of [[curation/curated?]] that stops official collections counting.
    The caller owns the scope decision (Metabot row lookup); this namespace does not read settings,
    premium-feature gates, or Metabot rows directly."
-  [{:keys [curated-only? collection-id]}]
+  [{:keys [curated-only? collection-id remote-sync-enabled?]}]
   ;; An earlier revision fetched the three catalogs separately, which duplicated DB work up to 3× per
   ;; scoring run — most expensively on [[table-field-counts]] and [[table-measure-names]], each a
   ;; `GROUP BY` scan over `metabase_field` / `measure`. We now fetch the universe superset once and
@@ -232,7 +233,7 @@
   (let [library-cids      (library-collection-ids)
         metabot-cids      (metabot-collection-scope-ids collection-id)
         verified-ids      (when curated-only? (verified-card-id-set))
-        official-cids     (when curated-only? (official-collection-id-set))
+        official-cids     (when (and curated-only? (not remote-sync-enabled?)) (official-collection-id-set))
         synced-cids       (when curated-only? (remote-synced-collection-id-set))
         routed-db-ids     (routed-child-database-id-set)
         ;; Extra columns (`:collection_id`, `:is_published`, `:db_id`, `:data_layer`) are selected purely to drive
@@ -276,7 +277,8 @@
                                  (not (contains? routed-db-ids db_id))
                                  (or (not curated-only?)
                                      (curation/curated? (assoc (select-keys table-row [:is_published :data_layer])
-                                                               :model "table")))))]
+                                                               :model "table")
+                                                        {:remote-sync-enabled? remote-sync-enabled?}))))]
     {:universe (into card-entities table-entities)
      :library  (into (pick-by-row in-library-card?  universe-cards  card-entities)
                      (pick-by-row in-library-table? universe-tables table-entities))
@@ -583,8 +585,8 @@
     `:text-variant`         — preprocessing variant published into `:meta.text-variant`. Pass nil
                               to omit (the search-index path passes nil because its preprocessing
                               isn't a single named variant).
-    `:metabot-scope`        — `{:curated-only? <bool> :collection-id <nil|Long>}` describing how
-                              the internal Metabot filters its retrieval; see [[enumerate-catalogs]].
+    `:metabot-scope`        — `{:curated-only? <bool> :collection-id <nil|Long> :remote-sync-enabled? <bool>}`
+                              describing how the internal Metabot filters its retrieval; see [[enumerate-catalogs]].
     `:emit-snowplow?`       — whether to publish per-score Snowplow events. Defaults true."
   [& {:keys [embedder embedding-model-meta text-variant metabot-scope emit-snowplow?]
       :or {emit-snowplow? true}}]

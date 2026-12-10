@@ -8,6 +8,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.curation :as metabot.curation]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -80,6 +81,37 @@
                 "source-of-truth marks verified/official cards and published-final tables curated")
             (is (= (->strs source) (->strs indexed))
                 "source-of-truth agrees with the index's precomputed curated column")))))))
+
+(deftest curated-ids-parity-with-search-filter-under-remote-sync-test
+  (testing "curated-ids agrees with `search :curated true` about official and remote-synced cards whether remote sync is
+            on or off, and counts the official card only while it is off (BOT-2955)"
+    (search.tu/with-appdb-search-if-available-without-fallback
+      (mt/with-model-cleanup [:model/Card :model/Collection]
+        (let [[{off :id}] (collection/create-collections! [{:name (mt/random-name) :authority_level "official"}])
+              [{syn :id}] (collection/create-collections! [{:name (mt/random-name) :is_remote_synced true}])
+              mp          (mt/metadata-provider)
+              card        (fn [card-name collection-id]
+                            {:name                   card-name
+                             :collection_id          collection-id
+                             :creator_id             (mt/user->id :rasta)
+                             :database_id            (mt/id)
+                             :display                :table
+                             :visualization_settings {}
+                             :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))})
+              [{oq :id} {sq :id}] (card/create-cards! [(card "rsparityfixture official" off)
+                                                       (card "rsparityfixture synced" syn)])
+              curated     (fn []
+                            ;; the index stores whether an item is curated, so it changes only on reindex
+                            (search/reindex! {:async? false :in-place? true})
+                            {:source  (metabot.curation/curated-ids [["card" oq] ["card" sq]])
+                             :indexed (into #{} (map (juxt :model :id))
+                                            (search.tu/search-results "rsparityfixture" {:curated true}))})]
+          (doseq [[remote-sync-enabled? expected] [[false #{["card" oq] ["card" sq]}]
+                                                   [true  #{["card" sq]}]]]
+            (testing (str "remote sync enabled: " remote-sync-enabled?)
+              (mt/with-dynamic-fn-redefs [remote-sync/enabled? (constantly remote-sync-enabled?)]
+                (is (= {:source expected, :indexed expected}
+                       (curated)))))))))))
 
 (deftest curated-ids-parity-with-search-filter-test
   (testing "curated-ids agrees with `search :curated true` over every model it recognizes, in more than one batch,

@@ -18,6 +18,7 @@
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.queries.core :as queries]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
@@ -711,7 +712,8 @@
                   [:!= :t.db_id audit-app/audit-db-id]
                   (curation/curated-honeysql {:model        "table"
                                               :is_published :s.is_published
-                                              :data_layer   :t.data_layer}))))))
+                                              :data_layer   :t.data_layer}
+                                             {:remote-sync-enabled? (remote-sync/enabled?)}))))))
 
 (mu/defn schema-count
   "Number of distinct, nonempty schema names available to browse."
@@ -853,14 +855,15 @@
 (defn- metabot-metrics-and-models-query
   "Honey SQL query selecting the metric and model Cards in scope of the Metabot with `metabot-id` that are visible to
   the current user, ignoring analytics content. If the Metabot has `:use_verified_content` enabled, restricts to
-  verified-or-curated content (verified, official or remote-synced collection, or library-published). `limit`, if
-  given, caps the number of rows."
+  verified-or-curated content (verified, official or remote-synced collection, or library-published; an official
+  collection counts only while remote sync is off). `limit`, if given, caps the number of rows."
   [metabot-id limit]
   (let [metabot-instance       (metabot metabot-id)
         metabot-collection-id  (:collection_id metabot-instance)
         use-verified-content?  (:use_verified_content metabot-instance)
         verified?              (premium-features/has-feature? :content-verification)
-        official?              (premium-features/has-feature? :official-collections)
+        official?              (and (premium-features/has-feature? :official-collections)
+                                    (not (remote-sync/enabled?)))
         remote-synced?         (premium-features/has-feature? :remote-sync)
         library?               (premium-features/has-feature? :library)
         ;; ids of collections under a Library-type root; their metrics/models are library-published content
