@@ -65,9 +65,9 @@ add that basename; nothing else does. A root-relative URL anywhere else leaves t
   and `fetch` with `getSubpathSafeUrl` from `metabase/urls`.
 - Build an absolute link, such as a copied link, with `getWithSiteUrl`, or as
   `` `${window.location.origin}${getSubpathSafeUrl(path)}` ``. Never use `window.location.origin + path`.
-- `window.location.pathname` and the router state's `location.pathname` include the basename; `useLocation()`
-  does not. Compare paths with `useLocation()` or `getPathnameWithoutSubPath` from `metabase/utils/dom`, and
-  never navigate to `window.location.pathname`.
+- `window.location.pathname` and `getRouterLocation().pathname` include the basename; `useLocation()`,
+  `LOCATION_CHANGE` payloads and `getPendingNavigationPath()` do not. Compare a pathname that includes it only
+  after `stripBasename` from `metabase/router`, and never navigate to `window.location.pathname`.
 - Test a new link or path comparison with `setupBasename("/metabase")` from `__support__/basename`.
 
 ### Scripts
