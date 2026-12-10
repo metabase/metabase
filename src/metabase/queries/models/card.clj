@@ -495,19 +495,6 @@
   (cond-> card
     (dashboard-internal-card? card) check-dashboard-internal-card-shape))
 
-(defenterprise pre-update-check-sandboxes-constraints
-  "Throws when a change of the result metadata of a Card of `card-changes`, `[stored-card changes]` pairs, stops it
-  matching the Tables of its sandboxes, which OSS never does."
-  metabase-enterprise.sandbox.models.sandbox
-  [_])
-
-(defenterprise sandboxes-allow-card-delete?
-  "Whether sandboxing lets the current user delete `card`, which only an admin may when a sandbox is built out of it,
-  and which OSS always does."
-  metabase-enterprise.sandbox.models.sandbox
-  [_card]
-  true)
-
 (defenterprise check-cards-not-sandbox-cards
   "Throws when one of the Cards with `card-ids` is the card of a sandbox, which goes only with the sandbox; OSS has no
   sandboxes to protect beyond the foreign key."
@@ -516,10 +503,9 @@
   nil)
 
 (defn can-delete?
-  "Whether the current user may hard delete `card`: they write it and sandboxing lets them."
+  "Whether the current user may hard delete `card`: they write it."
   [card]
-  (and (mi/can-write? (t2/hydrate card :can_write))
-       (sandboxes-allow-card-delete? card)))
+  (mi/can-write? (t2/hydrate card :can_write)))
 
 (defmulti create-followers!
   "Create the `rows` of `model` that a write of Cards adds, such as the DashboardCard of a dashboard question, which a
@@ -1322,61 +1308,6 @@
   [card-changes]
   (check-new-goal-references (updated-goal-entries card-changes) (updated-touched-references card-changes)))
 
-(defenterprise sandboxes-allow-card-update?
-  "Whether sandboxing lets the current user apply `changes`, the guarded columns of a Card that really change, to
-  `card`, which OSS always does."
-  metabase-enterprise.sandbox.models.sandbox
-  [_card _changes]
-  true)
-
-(defenterprise sandboxes-allow-cards-update?
-  "Whether sandboxing lets the current user change the guarded columns of every one of `cards`, which OSS always
-  does."
-  metabase-enterprise.sandbox.models.sandbox
-  [_cards]
-  true)
-
-(defn- changed?
-  "Return whether there were any changes in the objects. ONLY keys in `after` are compared. If any are missing from
-  `before` an exception will be thrown.
-
-  returns false, `description` has not changed:
-  (changed? {:collection_id 1 :description \"foo\"}
-            {:description \"foo\"})
-
-  returns true, `description` has changed:
-  (changed? {:collection_id 1 :description \"foo\"}
-            {:description \"diff\"})
-
-  throws an exception, `before` is missing keys from `after`:
-  (changed? {:collection_id 1}
-            {:collection_id 1 :description \"foobar\"})
-
-  For keys that will be transformed before we insert them in the database, automatically runs
-  `(out-transform (in-transform ...))` before comparing to make sure we are comparing the canonical form."
-  [card-before updates]
-  ;; normalize the query before comparison
-  (let [transforms (t2/transforms :model/Card)
-        after (->> updates
-                   (map (fn [[k v]]
-                          (let [tvi (get-in transforms [k :in] identity)
-                                tvo (get-in transforms [k :out] identity)
-                                tv (tvo (tvi v))]
-                            [k tv])))
-                   (into {}))
-        before  (select-keys card-before (keys after))]
-    (when-not (set/subset? (set (keys after))
-                           (set (keys before)))
-      (throw (ex-info "`before-card` card is missing keys from `updates`"
-                      {:missing-keys (apply disj
-                                            (set (keys after))
-                                            (set (keys before)))})))
-    (boolean (some (fn [k] (api/column-will-change? (get before k) (get after k))) (keys after)))))
-
-(def ^:private sandbox-guarded-columns
-  "The columns of a Card only an admin may change while a sandbox depends on the Card."
-  [:dataset_query :archived :result_metadata])
-
 (def ^:private embedding-columns
   "The columns that make a Card embedded, which only an admin may change."
   [:enable_embedding :embedding_type :embedding_params])
@@ -1384,11 +1315,6 @@
 (def ^:private public-link-columns
   "The columns that make a Card publicly shared."
   #{:public_uuid :made_public_by_id})
-
-(defn- changing-columns
-  "The entries of `changes` for `columns` whose value differs from the one `card` has."
-  [card changes columns]
-  (into {} (filter (fn [[k v]] (changed? card {k v}))) (select-keys changes columns)))
 
 (defn- changes-embedding?
   "Whether `changes` change the embedding of `card`."
@@ -1477,9 +1403,9 @@
       (when-let [exploration-id (get doc->exploration (:document_id card))]
         (contains? writable exploration-id)))))
 
-(defn- can-update-apart-from-collection-and-sandboxes?
-  "Whether the current user may apply `changes` to `card` as far as every rule but where its Collection changes and
-  sandboxing go, where `owner-writable-fn` answers an archive or restore of a Summary Card, which no user writes,
+(defn- can-update-apart-from-collection?
+  "Whether the current user may apply `changes` to `card` as far as every rule but where its Collection changes goes,
+  where `owner-writable-fn` answers an archive or restore of a Summary Card, which no user writes,
   at its Exploration, `dashboard-move-permitted` is whether they may do what `changes` do to its Dashboard, and
   `goals-readable` is whether they read what the goals `changes` add reference."
   [card changes owner-writable-fn dashboard-move-permitted goals-readable]
@@ -1495,12 +1421,11 @@
 
 (defmethod mi/can-update? :model/Card
   [card changes]
-  (and (can-update-apart-from-collection-and-sandboxes? card changes
-                                                        (summary-owner-writable [[card changes]])
-                                                        (dashboards-move-permitted? [[card changes]])
-                                                        (updated-goals-readable? [[card changes]]))
-       (collection/can-move? card changes)
-       (sandboxes-allow-card-update? card (changing-columns card changes sandbox-guarded-columns))))
+  (and (can-update-apart-from-collection? card changes
+                                          (summary-owner-writable [[card changes]])
+                                          (dashboards-move-permitted? [[card changes]])
+                                          (updated-goals-readable? [[card changes]]))
+       (collection/can-move? card changes)))
 
 (defn can-update-cards?
   "Whether the current user may apply to each Card of `card-changes`, `[card changes]` pairs of Cards hydrated with
@@ -1510,15 +1435,11 @@
              dashboard-move-permitted (dashboards-move-permitted? card-changes)
              goals-readable           (updated-goals-readable? card-changes)]
          (every? (fn [[card changes]]
-                   (can-update-apart-from-collection-and-sandboxes? card changes owner-writable dashboard-move-permitted
-                                                                    goals-readable))
+                   (can-update-apart-from-collection? card changes owner-writable dashboard-move-permitted
+                                                      goals-readable))
                  card-changes))
        (every? (fn [[_ group]] (collection/can-move-all? (mapv first group) (second (first group))))
-               (group-by (comp #(select-keys % [:collection_id]) second) card-changes))
-       (sandboxes-allow-cards-update? (into []
-                                            (comp (filter (fn [[card changes]] (seq (changing-columns card changes sandbox-guarded-columns))))
-                                                  (map first))
-                                            card-changes))))
+               (group-by (comp #(select-keys % [:collection_id]) second) card-changes))))
 
 (defn first-update-refused
   "The first of `card-changes`, `[card changes]` pairs of Cards hydrated with `:can_write`, that [[mi/can-update?]]
@@ -1527,17 +1448,14 @@
   [card-changes]
   (some (fn [[[card changes :as pair] move]]
           (cond
-            (not (can-update-apart-from-collection-and-sandboxes? card changes
-                                                                  (summary-owner-writable [pair])
-                                                                  (dashboards-move-permitted? [pair])
-                                                                  (updated-goals-readable? [pair])))
+            (not (can-update-apart-from-collection? card changes
+                                                    (summary-owner-writable [pair])
+                                                    (dashboards-move-permitted? [pair])
+                                                    (updated-goals-readable? [pair])))
             pair
 
             (= :not-found move) (api/check-404 nil)
-            (not move)          pair
-
-            (not (sandboxes-allow-card-update? card (changing-columns card changes sandbox-guarded-columns)))
-            pair))
+            (not move)          pair))
         (map vector card-changes (collection/move-answers card-changes))))
 
 (defmethod mi/can-update-all? :model/Card
@@ -2577,7 +2495,6 @@
   - a change of the parameters or parameter mappings keeps them well formed
   - a native query that filters on Fields filters on Fields of its Database
   - a new query reads no sandbox question, unless the Card is a sandbox question itself
-  - a change of the result metadata is allowed by the sandboxes
 
   The query, result metadata and type of a sandbox question change only by a `writer` that may change them."
   [entries placement writer]
@@ -2596,9 +2513,7 @@
     (when (contains? changes :parameter_mappings)
       (params/assert-valid-parameter-mappings changes)))
   (check-field-filter-fields-are-from-correct-database
-   (into [] (keep #(when-let [query (:dataset_query (:changes %))] {:dataset_query query})) entries))
-  (pre-update-check-sandboxes-constraints
-   (into [] (keep (fn [{:keys [before changes]}] (when (contains? changes :result_metadata) [before changes]))) entries)))
+   (into [] (keep #(when-let [query (:dataset_query (:changes %))] {:dataset_query query})) entries)))
 
 (defn- write-card-changes!
   "Writes the changes of `entries`, after what a Card that `writer` changes needs: the verification of the Cards whose

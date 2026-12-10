@@ -59,6 +59,14 @@
     (catch StackOverflowError e
       (fail-sandbox! sandbox e))))
 
+(def ^:private lock-wait-seconds
+  "The longest a node waits, in one try, for another node's conversion to finish. When the converting node dies, the
+  app DB ends its session and frees the lock. The wait can end sooner with an error: on MySQL at the app DB's lock
+  wait timeout (50 seconds by default), and on Postgres and MySQL when two nodes take the lock for the first time at
+  once. A node whose wait ends logs the error and serves requests, and each sandbox that is still unconverted denies
+  its group access to its table until a later start converts it."
+  (* 6 60 60))
+
 (defn convert-card-sandboxes!
   "Give each sandbox whose card is not a sandbox question copies of its card and of what the card reads, and point it
   at the copy of its card, leaving the card itself as it is. A sandbox whose copy fails is put in the failed state with
@@ -67,7 +75,9 @@
   second run changes nothing."
   []
   (mdb/with-default-worktree-scope
-    (cluster-lock/with-detached-cluster-lock {:lock ::convert-card-sandboxes}
+    (cluster-lock/with-detached-cluster-lock {:lock            ::convert-card-sandboxes
+                                              :timeout-seconds lock-wait-seconds
+                                              :retry-config    {:max-retries 0}}
       (when-let [collection-id (collections/sandbox-questions-collection-id)]
         (request/as-admin
           (run! convert-or-fail! (sandbox.db/unconverted-card-sandboxes collection-id)))))))

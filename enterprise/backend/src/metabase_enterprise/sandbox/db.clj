@@ -48,6 +48,19 @@
   [sandbox-ids :- [:sequential ::lib.schema.id/sandbox]]
   (mdb/select-batched #(t2/select-pks-vec :model/Card :sandbox_id [:in %]) sandbox-ids))
 
+(mu/defn owned-sandbox-question-ids :- [:set ::lib.schema.id/card]
+  "The ids, among `card-ids`, of the Cards in the Collection with `collection-id` that the Sandbox with `sandbox-id`
+  owns."
+  [sandbox-id    :- ::lib.schema.id/sandbox
+   collection-id :- ::lib.schema.id/collection
+   card-ids      :- [:sequential ::lib.schema.id/card]]
+  (or (mdb/select-batched-set #(t2/select-pks-set :model/Card
+                                                  :id            [:in %]
+                                                  :sandbox_id    sandbox-id
+                                                  :collection_id collection-id)
+                              card-ids)
+      #{}))
+
 (mu/defn sandbox-questions-of-sandboxes :- [:sequential ::queries.schema/card]
   "The sandbox questions of the Sandboxes with `sandbox-ids`, in id order."
   [sandbox-ids :- [:sequential ::lib.schema.id/sandbox]]
@@ -202,18 +215,6 @@
   [card-ids :- [:sequential {:min 1} ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-pk->fn :result_metadata :model/Card :id [:in %])
                           card-ids))
-
-(mu/defn sandboxing-cards
-  "The `:id`, `:dataset_query`, and `:database_id` of the Cards Sandboxes are built on."
-  []
-  (t2/select :model/Card
-             {:select [:c.id :c.dataset_query :c.database_id :c.card_schema
-                       ;; required alongside :card_schema for the Card schema upgrade
-                       :c.type :c.entity_id :c.result_metadata :c.dimensions :c.dimension_mappings]
-              :from   [[(t2/table-name :model/Card) :c]]
-              :where  [:exists ^:allow-subquery {:select [[[:inline 1]]]
-                                                 :from   [[(t2/table-name :model/Sandbox) :s]]
-                                                 :where  [:= :s.card_id :c.id]}]}))
 
 (mu/defn dependency-sandbox-items :- [:maybe :map]
   "The query of the Sandboxes the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`, both the

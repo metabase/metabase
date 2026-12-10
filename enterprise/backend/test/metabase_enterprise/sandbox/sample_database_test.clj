@@ -11,6 +11,7 @@
   the documented path no longer works on the shipped sample data."
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.sandbox.test-util :as met]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.query-processor :as qp]
    [metabase.request.core :as request]
@@ -103,35 +104,37 @@
     (do-with-sample-database
      (fn [db]
        (let [orders-id (table-id db "ORDERS")]
-         (mt/with-temp
-           [:model/PermissionsGroup           group {:name "Customers"}
-            :model/User                        user  {:login_attributes {"user_id" cloyd-user-id}}
-            :model/PermissionsGroupMembership  _     {:group_id (:id group) :user_id (:id user)}
-            ;; "Create a SQL question with a variable" selecting a subset of columns, WHERE user_id = {{user_id}}.
-            :model/Card {card-id :id} {:database_id (:id db)
-                                       :dataset_query
-                                       {:database (:id db)
-                                        :type     :native
-                                        :native   {:query (str "SELECT id, created_at, product_id, quantity, total, user_id "
-                                                               "FROM orders WHERE user_id = {{user_id}}")
-                                                   :template-tags {"user_id" {:name         "user_id"
-                                                                              :display-name "User ID"
-                                                                              :type         :number}}}}}
-            ;; "Use a saved question to create a custom view" + map {{user_id}} to the user_id attribute.
-            :model/Sandbox _ {:group_id             (:id group)
-                              :table_id             orders-id
-                              :card_id              card-id
-                              :attribute_remappings {"user_id" [:variable [:template-tag "user_id"]]}}]
-           (mt/with-no-data-perms-for-all-users!
-             (data-perms/set-database-permission! group (:id db) :perms/view-data :unrestricted)
-             (data-perms/set-table-permission! group orders-id :perms/create-queries :query-builder)
-             (request/with-current-user (:id user)
-               (let [result (qp/process-query {:database (:id db) :type :query
-                                               :query {:source-table orders-id}})]
-                 (testing "only the columns from the custom view are exposed"
-                   (is (= ["ID" "USER_ID" "PRODUCT_ID" "TOTAL" "CREATED_AT" "QUANTITY"]
-                          (mapv :name (get-in result [:data :cols])))))
-                 (testing "rows are filtered to only Cloyd's orders"
-                   (is (= 17 (:row_count result)))
-                   (is (= [cloyd-user-id]
-                          (distinct (map #(nth % (col-index result "USER_ID")) (mt/rows result)))))))))))))))
+         (mt/with-model-cleanup [:model/Card]
+           (mt/with-temp
+             [:model/PermissionsGroup           group {:name "Customers"}
+              :model/User                        user  {:login_attributes {"user_id" cloyd-user-id}}
+              :model/PermissionsGroupMembership  _     {:group_id (:id group) :user_id (:id user)}
+              ;; "Create a SQL question with a variable" selecting a subset of columns, WHERE user_id = {{user_id}}.
+              :model/Card {card-id :id} {:database_id (:id db)
+                                         :dataset_query
+                                         {:database (:id db)
+                                          :type     :native
+                                          :native   {:query (str "SELECT id, created_at, product_id, quantity, total, user_id "
+                                                                 "FROM orders WHERE user_id = {{user_id}}")
+                                                     :template-tags {"user_id" {:name         "user_id"
+                                                                                :display-name "User ID"
+                                                                                :type         :number}}}}}
+              ;; "Use a saved question to create a custom view" + map {{user_id}} to the user_id attribute.
+              :model/Sandbox sandbox {:group_id             (:id group)
+                                      :table_id             orders-id
+                                      :card_id              card-id
+                                      :attribute_remappings {"user_id" [:variable [:template-tag "user_id"]]}}]
+             (met/convert-sandbox! sandbox)
+             (mt/with-no-data-perms-for-all-users!
+               (data-perms/set-database-permission! group (:id db) :perms/view-data :unrestricted)
+               (data-perms/set-table-permission! group orders-id :perms/create-queries :query-builder)
+               (request/with-current-user (:id user)
+                 (let [result (qp/process-query {:database (:id db) :type :query
+                                                 :query {:source-table orders-id}})]
+                   (testing "only the columns from the custom view are exposed"
+                     (is (= ["ID" "USER_ID" "PRODUCT_ID" "TOTAL" "CREATED_AT" "QUANTITY"]
+                            (mapv :name (get-in result [:data :cols])))))
+                   (testing "rows are filtered to only Cloyd's orders"
+                     (is (= 17 (:row_count result)))
+                     (is (= [cloyd-user-id]
+                            (distinct (map #(nth % (col-index result "USER_ID")) (mt/rows result))))))))))))))))

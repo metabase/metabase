@@ -5,9 +5,12 @@
    [malli.core :as mc]
    [mb.hawk.parallel]
    [metabase-enterprise.sandbox.upgrade :as sandbox.upgrade]
+   [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.queries.models.card :as card]
    [metabase.queries.test-util :as queries.tu]
    [metabase.query-processor :as qp]
@@ -35,8 +38,15 @@
   [test-user-name-or-user-id attributes-map & body]
   `(do-with-user-attributes! ~test-user-name-or-user-id ~attributes-map (fn [] ~@body)))
 
+(defn convert-sandbox!
+  "Gives `sandbox`, a Sandbox whose card is an ordinary question, copies of that question and of what it reads as its
+  sandbox questions, as the upgrade does, so that its query is enforced."
+  [sandbox]
+  (request/as-admin
+    (#'sandbox.upgrade/convert-sandbox! sandbox)))
+
 (defn- do-with-gtap-defs!
-  [group [[table-kw {:keys [query remappings]} :as gtap-def] & more] f]
+  [group old-shape? [[table-kw {:keys [query remappings]} :as gtap-def] & more] f]
   (if-not gtap-def
     (f)
     (let [do-with-card (fn [f]
@@ -59,13 +69,21 @@
                                (f card-id)))))]
       (do-with-card
        (fn [card-id]
-         (mt/with-temp [:model/Sandbox _gtap {:group_id             (u/the-id group)
-                                              :table_id             (data/id table-kw)
-                                              :card_id              card-id
-                                              :attribute_remappings remappings}]
-           (data-perms/set-database-permission! group (data/id) :perms/view-data :unrestricted)
-           (data-perms/set-table-permission! group (data/id table-kw) :perms/create-queries :query-builder)
-           (do-with-gtap-defs! group more f)))))))
+         (let [copy-ids (volatile! nil)]
+           (try
+             (mt/with-temp [:model/Sandbox gtap {:group_id             (u/the-id group)
+                                                 :table_id             (data/id table-kw)
+                                                 :card_id              card-id
+                                                 :attribute_remappings remappings}]
+               (when (and card-id (not old-shape?))
+                 (convert-sandbox! gtap)
+                 (vreset! copy-ids (t2/select-pks-vec :model/Card :sandbox_id (:id gtap))))
+               (data-perms/set-database-permission! group (data/id) :perms/view-data :unrestricted)
+               (data-perms/set-table-permission! group (data/id table-kw) :perms/create-queries :query-builder)
+               (do-with-gtap-defs! group old-shape? more f))
+             (finally
+               (when-let [ids (not-empty @copy-ids)]
+                 (t2/delete! :model/Card :id [:in ids]))))))))))
 
 (def ^:private WithGTAPsArgs
   "Schema for valid arguments to `with-gtaps`."
@@ -74,15 +92,16 @@
                               [:map
                                [:query      {:optional true} :map]
                                [:remappings {:optional true} :map]]]]]
-   [:attributes {:optional true} :map]])
+   [:attributes {:optional true} :map]
+   [:old-shape? {:optional true} :boolean]])
 
 (defn do-with-gtaps-for-all-users! [args-fn f]
   (mb.hawk.parallel/assert-test-is-not-parallel "with-gtaps-for-user!")
   (letfn [(thunk []
             (mt/with-no-data-perms-for-all-users!
-              (let [{:keys [gtaps]} (mc/assert WithGTAPsArgs (args-fn))]
+              (let [{:keys [gtaps old-shape?]} (mc/assert WithGTAPsArgs (args-fn))]
                 (mt/with-additional-premium-features #{:sandboxes}
-                  (do-with-gtap-defs! (perms/all-users-group) gtaps f)))))]
+                  (do-with-gtap-defs! (perms/all-users-group) old-shape? gtaps f)))))]
     ;; create a temp copy of the current DB if we haven't already created one. If one is already created, keep using
     ;; that so we can test multiple sandboxed users against the same DB
     (if data.impl/*db-is-temp-copy?*
@@ -102,13 +121,13 @@
             (mt/with-no-data-perms-for-all-users!
               ;; create new perms group
               (test.users/with-group-for-user [group test-user-name-or-user-id]
-                (let [{:keys [gtaps attributes]} (mc/assert WithGTAPsArgs (args-fn))]
+                (let [{:keys [gtaps attributes old-shape?]} (mc/assert WithGTAPsArgs (args-fn))]
                   ;; set user login_attributes
                   (with-user-attributes! test-user-name-or-user-id attributes
                     (mt/with-additional-premium-features #{:sandboxes}
                       ;; create Cards/GTAPs from defs
                       (do-with-gtap-defs!
-                       group gtaps
+                       group old-shape? gtaps
                        (fn []
                          ;; bind user as current user, then run f
                          (if (keyword? test-user-name-or-user-id)
@@ -140,12 +159,16 @@
 
   * `:gtaps` is a map of test ID table name -> gtap def. Both `:query` and `:remappings` are optional.
 
-    * If `:query` is specified, a corresponding Card is created, and the GTAP is saved with that `:card_id`.
-      Otherwise Card ID is nil and the GTAP uses the source table directly.
+    * If `:query` is specified, a corresponding Card is created, and the GTAP is saved with that `:card_id`, then
+      converted as the upgrade converts it: its `:card_id` becomes a sandbox question it owns, a copy of that Card.
+      Without `:query` Card ID is nil and the GTAP uses the source table directly.
 
     * `:remappings`, if specified, is saved as the `:attribute_remappings` property of the GTAP.
 
   * `:attributes`, when specified, sets the user `:login_attributes` to the map in question.
+
+  * `:old-shape? true` leaves each GTAP pointing at its ordinary Card, as before the upgrade; such a GTAP fails every
+    query until it is converted.
 
     (met/with-gtaps! {:gtaps      {:checkins {:query      {:database (data/id), ...}
                                               :remappings {:user_category [\"variable\" ...]}}}
@@ -228,3 +251,34 @@
   []
   (mt/with-test-user :rasta
     (count-of :venues)))
+
+(defn sandboxed-venues
+  "Rasta's Venues through the API: their columns and rows, or the status of a query that did not complete."
+  []
+  (let [query  (lib/order-by (queries.tu/venues-query) (lib.metadata/field (mt/metadata-provider) (data/id :venues :id)))
+        result (mt/user-http-request :rasta :post "dataset" query)]
+    (if (= "completed" (:status result))
+      {:cols (mapv :name (get-in result [:data :cols]))
+       :rows (mt/rows result)}
+      (select-keys result [:status :error_type :row_count]))))
+
+(defn in-db-copy!
+  "Calls `thunk` on a copy of the test database, with the features sandboxes need, cleaning up what it creates."
+  [thunk]
+  (mt/with-premium-features #{:sandboxes :advanced-permissions}
+    (mt/with-temp-copy-of-db
+      (mt/with-model-cleanup [:model/Card :model/NativeQuerySnippet :model/Segment]
+        (thunk)))))
+
+(defn with-writer!
+  "Calls `f` with a non-admin who may query the test database natively and curate the root Collection and
+  `collections`, so that only a sandboxing rule could refuse a write."
+  [collections f]
+  (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                 :model/User             writer          {:is_data_analyst true}]
+    (perms-group-membership/add-users-to-groups! [{:user (:id writer) :group group-id}])
+    (perms/set-database-permission! group-id (data/id) :perms/view-data :unrestricted)
+    (perms/set-database-permission! group-id (data/id) :perms/create-queries :query-builder-and-native)
+    (doseq [coll (cons collection/root-collection collections)]
+      (perms/grant-collection-readwrite-permissions! group-id coll))
+    (f writer)))

@@ -103,18 +103,11 @@
   [_model {:keys [definition]}]
   (definition-writable? definition))
 
-(defenterprise sandboxes-allow-measure-update?
-  "Whether sandboxing lets the current user apply `changes` to `measure`, which OSS always does."
-  metabase-enterprise.sandbox.models.sandbox
-  [_measure _changes]
-  true)
-
 (defmethod mi/can-update? :model/Measure
   [measure changes]
   (and (mi/can-write? measure)
        (or (not (contains? changes :definition))
-           (definition-writable? (:definition changes)))
-       (sandboxes-allow-measure-update? measure changes)))
+           (definition-writable? (:definition changes)))))
 
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
 

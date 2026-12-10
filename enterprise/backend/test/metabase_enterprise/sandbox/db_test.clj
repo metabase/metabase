@@ -40,6 +40,8 @@
       (let [sandbox-ids [sandbox-a sandbox-b sandbox-c]
             card-ids    [owned-a-1 owned-a-2 owned-a-3 owned-b owned-c]
             reads       {:sandbox-question-ids               #(set (sandbox.db/sandbox-question-ids sandbox-ids))
+                         :owned-sandbox-question-ids         #(sandbox.db/owned-sandbox-question-ids
+                                                               sandbox-a collection-id card-ids)
                          :sandbox-questions-of-sandboxes     #(mapv :id (sandbox.db/sandbox-questions-of-sandboxes
                                                                          sandbox-ids))
                          :card-rows-by-ids                   #(update-vals (sandbox.db/card-rows-by-ids card-ids)
@@ -54,4 +56,7 @@
             (let [whole (read-fn)]
               (is (seq whole))
               (is (= whole (mt/with-partition-size 2
-                             (read-fn)))))))))))
+                             (read-fn)))))))
+        (testing "premise: the reads span more than one partition of 2"
+          (is (= #{owned-a-1 owned-a-2 owned-a-3}
+                 (sandbox.db/owned-sandbox-question-ids sandbox-a collection-id card-ids))))))))

@@ -356,13 +356,11 @@
              (put-gtap! sandbox-id {:query (stored-card-query copy), :source_question_id plain-id})
              (is (= ["ID" "NAME" "PRICE"]
                     (map :name (t2/select-one-fn :result_metadata :model/Card :id top))))))
-         (testing "written or edited in the editor, is checked from the result metadata the save computes for it"
-           (is (=? {:message #"(?s).*different types than the Table.*"}
-                   (put-gtap! sandbox-id {:query (lib/native-query (mt/metadata-provider)
-                                                                   "SELECT CAST(ID AS VARCHAR) AS ID, NAME FROM VENUES")}
-                              400)))
-           (is (= top (:card_id (stored sandbox-id))))
-           (is (= 100 (met/venue-count)))))))))
+         (testing "is not checked when it was written or edited in the editor: its first run fails instead"
+           (put-gtap! sandbox-id {:query (lib/native-query (mt/metadata-provider)
+                                                           "SELECT CAST(ID AS VARCHAR) AS ID, NAME FROM VENUES")})
+           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"different types than the Table"
+                                 (met/venue-count)))))))))
 
 (deftest read-returns-snapshot-tree-test
   (met/do-with-venues-sandbox!
