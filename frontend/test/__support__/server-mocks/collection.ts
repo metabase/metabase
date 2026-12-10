@@ -1,23 +1,26 @@
 import fetchMock from "fetch-mock";
 
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import type { StaleCollectionItem } from "metabase-enterprise/clean_up/types";
+import type { StaleCollectionItem } from "metabase-enterprise/collection-cleanup/types";
 import type {
+  BaseEntityId,
   Collection,
   CollectionId,
   CollectionItem,
   CollectionNamespace,
+  CollectionType,
   Dashboard,
   DashboardQuestionCandidate,
 } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
+  createMockCollectionItem,
   createMockDashboard,
 } from "metabase-types/api/mocks";
 
 import { PERMISSION_ERROR } from "./constants";
-import type { MockResponse } from "./types";
+import type { MockRequestOpts, MockResponse } from "./types";
 import { parseObjectRequestBody } from "./util";
 
 const mockTrashCollection = createMockCollection({
@@ -57,6 +60,8 @@ export function setupCollectionsEndpoints({
 
       const excludeOtherUserCollections =
         url.searchParams.get("exclude-other-user-collections") === "true";
+      const authorityLevel = url.searchParams.get("authority-level");
+      const namespace = url.searchParams.get("namespace");
 
       return collections.filter((collection) => {
         // Filter out other users' personal collections if requested
@@ -66,6 +71,17 @@ export function setupCollectionsEndpoints({
           typeof collection.personal_owner_id === "number" &&
           collection.personal_owner_id !== currentUserId
         ) {
+          return false;
+        }
+
+        if (
+          authorityLevel != null &&
+          collection.authority_level !== authorityLevel
+        ) {
+          return false;
+        }
+
+        if ((collection.namespace ?? null) !== namespace) {
           return false;
         }
 
@@ -215,12 +231,14 @@ export function setupCollectionItemsEndpoint({
   collectionItems = [],
   archivedItems,
   models: modelsParam,
+  delay,
 }: {
   collection: Pick<Collection, "id">;
   collectionItems: CollectionItem[];
   /** Items that are only listed when the request asks for `archived=true`. */
   archivedItems?: CollectionItem[];
   models?: string[];
+  delay?: number;
 }) {
   const itemsName = `collection-${collection.id}-items`;
   const metadataName = `collection-${collection.id}-items-metadata`;
@@ -238,7 +256,7 @@ export function setupCollectionItemsEndpoint({
         modelsParam,
       });
     },
-    { name: itemsName },
+    { name: itemsName, delay },
   );
   fetchMock.get(
     `path:/api/collection/${collection.id}/items/metadata`,
@@ -255,22 +273,109 @@ export function setupCollectionItemsEndpoint({
  * `setupCollectionItemsEndpoint`.
  */
 export function setupCollectionItemsByIdEndpoints(
-  getItems: (collectionId: CollectionId) => CollectionItem[],
+  getItems: (
+    collectionId: CollectionId,
+    searchParams: URLSearchParams,
+  ) => CollectionItem[],
 ) {
   const getCollectionId = (id: string | undefined): CollectionId =>
     id === "root" ? "root" : Number(id);
   fetchMock.get("express:/api/collection/:id/items", (call) =>
     handleCollectionItemsResponse({
       call,
-      collectionItems: getItems(getCollectionId(call.expressParams?.id)),
+      collectionItems: getItems(
+        getCollectionId(call.expressParams?.id),
+        new URL(call.url).searchParams,
+      ),
     }),
   );
   fetchMock.get("express:/api/collection/:id/items/metadata", (call) =>
     collectionItemsMetadata(
       call,
-      getItems(getCollectionId(call.expressParams?.id)),
+      getItems(
+        getCollectionId(call.expressParams?.id),
+        new URL(call.url).searchParams,
+      ),
     ),
   );
+}
+
+function flattenCollectionTree(collections: Collection[]): Collection[] {
+  return collections.flatMap((collection) => [
+    collection,
+    ...flattenCollectionTree(collection.children ?? []),
+  ]);
+}
+
+function getParentCollectionId({
+  location,
+  effective_location,
+}: Collection): CollectionId {
+  const parentId = (effective_location ?? location ?? "/")
+    .split("/")
+    .filter(Boolean)
+    .at(-1);
+  return parentId != null ? Number(parentId) : "root";
+}
+
+function createChildCollectionItem(
+  collection: Collection,
+  hasChildCollections: boolean,
+): CollectionItem {
+  return createMockCollectionItem({
+    id: Number(collection.id),
+    name: collection.name,
+    model: "collection",
+    type: collection.type,
+    location: collection.location,
+    effective_location: collection.effective_location,
+    archived: collection.archived,
+    authority_level: collection.authority_level,
+    personal_owner_id: collection.personal_owner_id,
+    is_remote_synced: collection.is_remote_synced,
+    is_library_root: collection.is_library_root,
+    is_sample: collection.is_sample,
+    can_write: collection.can_write,
+    here: [
+      ...(collection.here ?? []).filter((model) => model !== "collection"),
+      ...(hasChildCollections ? ["collection" as const] : []),
+    ],
+    below: collection.below,
+  });
+}
+
+const LIBRARY_COLLECTION_TYPES: CollectionType[] = [
+  "library",
+  "library-data",
+  "library-metrics",
+  "library-dashboards",
+];
+
+function isLibraryCollectionType(type: CollectionType | undefined): boolean {
+  return type != null && LIBRARY_COLLECTION_TYPES.includes(type);
+}
+
+export function setupCollectionTreeItemsEndpoints(collections: Collection[]) {
+  const allCollections = flattenCollectionTree(collections);
+  const getChildCollections = (parentId: CollectionId) =>
+    allCollections.filter(
+      (collection) => getParentCollectionId(collection) === parentId,
+    );
+
+  setupCollectionItemsByIdEndpoints((parentId, searchParams) => {
+    const includeLibrary = searchParams.get("include-library") === "true";
+    return getChildCollections(parentId)
+      .filter(
+        (collection) =>
+          includeLibrary || !isLibraryCollectionType(collection.type),
+      )
+      .map((collection) =>
+        createChildCollectionItem(
+          collection,
+          getChildCollections(collection.id).length > 0,
+        ),
+      );
+  });
 }
 
 export function setupTenantCollectionItemsEndpoint({
@@ -361,6 +466,7 @@ export function setupNamespacedRootCollectionEndpoints({
   rootCollection,
   rootCollectionItems,
   namespaceRootItems = {},
+  forbiddenNamespaces = [],
   delay,
 }: {
   rootCollection: Collection;
@@ -368,6 +474,7 @@ export function setupNamespacedRootCollectionEndpoints({
   namespaceRootItems?: Partial<
     Record<NonNullable<CollectionNamespace>, CollectionItem[]>
   >;
+  forbiddenNamespaces?: NonNullable<CollectionNamespace>[];
   delay?: number;
 }) {
   const getNamespace = (url: string) =>
@@ -378,7 +485,15 @@ export function setupNamespacedRootCollectionEndpoints({
 
   fetchMock.get(
     "path:/api/collection/root",
-    (call) => ({ ...rootCollection, namespace: getNamespace(call.url) }),
+    (call) => {
+      const namespace = getNamespace(call.url);
+      const isForbidden = forbiddenNamespaces.some(
+        (forbiddenNamespace) => forbiddenNamespace === namespace,
+      );
+      return isForbidden
+        ? { status: 403, body: PERMISSION_ERROR }
+        : { ...rootCollection, namespace };
+    },
     { name: "namespaced-collection-root", delay },
   );
   fetchMock.get(
@@ -440,21 +555,50 @@ export function setupCollectionsWithError({
   });
 }
 
+export function setupCollectionItemsEndpointWithError({
+  collectionId,
+  error = "Something went wrong",
+  status = 500,
+}: {
+  collectionId: CollectionId;
+  error?: string;
+  status?: number;
+}) {
+  fetchMock.get(`path:/api/collection/${collectionId}/items`, {
+    body: error,
+    status,
+  });
+}
+
 export function setupUnauthorizedCollectionsEndpoints(
   collections: Collection[],
 ) {
-  collections.forEach(setupUnauthorizedCollectionEndpoints);
+  collections.forEach((collection) =>
+    setupUnauthorizedCollectionEndpoints(collection),
+  );
 }
 
-export function setupUnauthorizedCollectionEndpoints(collection: Collection) {
+export function setupUnauthorizedCollectionEndpoints(
+  collection: Collection,
+  { canListItems = false }: { canListItems?: boolean } = {},
+) {
   fetchMock.get(`path:/api/collection/${collection.id}`, {
     status: 403,
     body: PERMISSION_ERROR,
   });
-  fetchMock.get(`path:/api/collection/${collection.id}/items`, {
-    status: 403,
-    body: PERMISSION_ERROR,
-  });
+  if (!canListItems) {
+    fetchMock.get(`path:/api/collection/${collection.id}/items`, {
+      status: 403,
+      body: PERMISSION_ERROR,
+    });
+  }
+}
+
+export function setupCollectionByEntityIdEndpoint(
+  entityId: BaseEntityId,
+  collection: Collection,
+) {
+  fetchMock.get(`path:/api/collection/${entityId}`, collection);
 }
 
 export function setupCollectionByIdEndpoint({
@@ -684,18 +828,43 @@ export function setupCreateCollectionEndpoint(
 export function setupUpdateCollectionEndpoint(
   collection: Collection,
   response: Collection | Promise<Collection> = collection,
+  opts: MockRequestOpts = {},
 ) {
   fetchMock.put(`path:/api/collection/${collection.id}`, response, {
     name: `update-collection-${collection.id}`,
+    ...opts,
   });
+}
+
+export function setupCreateCollectionEndpointWithError({
+  error = "Something went wrong",
+  status = 500,
+}: {
+  error?: string;
+  status?: number;
+} = {}) {
+  fetchMock.post(
+    "path:/api/collection",
+    { body: error, status },
+    { name: "create-collection" },
+  );
 }
 
 export function setupUpdateCollectionEndpointWithError(
   collectionId: CollectionId,
+  {
+    error = "Something went wrong",
+    status = 500,
+  }: {
+    error?: string;
+    status?: number;
+  } = {},
 ) {
-  fetchMock.put(`path:/api/collection/${collectionId}`, 500, {
-    name: `update-collection-${collectionId}`,
-  });
+  fetchMock.put(
+    `path:/api/collection/${collectionId}`,
+    { body: error, status },
+    { name: `update-collection-${collectionId}` },
+  );
 }
 
 export function setupDeleteCollectionEndpoint(collectionId: number) {

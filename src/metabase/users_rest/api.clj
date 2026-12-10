@@ -472,7 +472,7 @@
             ;; have never been held to the complexity rules that `PUT /api/user/:id/password` enforces.
             [:password               {:optional true} [:maybe ms/NonBlankString]]
             [:user_group_memberships {:optional true} [:maybe [:sequential ::users.schema/user-group-membership]]]
-            [:login_attributes       {:optional true} [:maybe users.schema/LoginAttributes]]
+            [:login_attributes       {:optional true} [:maybe users.schema/LoginAttributesInput]]
             [:source                 {:optional true, :default :admin} [:maybe keyword?]]
             [:tenant_id              {:optional true} [:maybe ms/PositiveInt]]
             [:invite_target          {:optional true} [:maybe users.schema/InviteTarget]]]]
@@ -527,7 +527,7 @@
        [:is_superuser           {:optional true} [:maybe :boolean]]
        [:is_data_analyst        {:optional true} [:maybe :boolean]]
        [:is_group_manager       {:optional true} [:maybe :boolean]]
-       [:login_attributes       {:optional true} [:maybe users.schema/LoginAttributes]]
+       [:login_attributes       {:optional true} [:maybe users.schema/LoginAttributesInput]]
        [:locale                 {:optional true} [:maybe ms/ValidLocale]]
        [:tenant_id              {:optional true} [:maybe ms/PositiveInt]]]]
   (api/read-check (users/fetch-user :id id))

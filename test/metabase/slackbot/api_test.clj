@@ -543,6 +543,16 @@
                       :blocks [{:type "section"} {:type "actions"}]}]
                     @post-calls))))))))
 
+(deftest whitelabeled-auth-link-names-application-test
+  (mt/with-premium-features #{:whitelabel}
+    (mt/with-temporary-setting-values [application-name "Betamase"]
+      (let [post-calls (atom [])]
+        (mt/with-dynamic-fn-redefs [slackbot.client/post-message (fn [_ payload] (swap! post-calls conj payload))]
+          (#'slackbot/send-auth-link {} (:event tu/base-dm-event))
+          (is (=? [{:text (str "Connect your Slack account to Betamase. Once linked, I can use your permissions to "
+                               "query data on your behalf.")}]
+                  @post-calls)))))))
+
 (deftest slack-id->user-id-signing-secret-version-test
   (testing "slack-id->user-id respects signing secret version"
     (let [slack-id "U12345VERSION"]

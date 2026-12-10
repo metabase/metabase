@@ -20,7 +20,7 @@ At a glance:
 - Run [query-based](query.md) and [Python transforms](python.md);
 - Schedule transform [jobs](jobs-and-runs.md).
 - (Pro/Enterprise only) Configure [permissions for transforms](transforms-overview.md#permissions-for-transforms).
-- [Writable connection](../../databases/writable-connection.md): separate database connection used for write operations.
+- [Writable connection](../../databases/writable-connection.md): separate database connection used for write operations. Pro and Enterprise plans include writable connection without the add-on.
 - [Transform inspector](inspector.md).
 
 Availability and pricing depends on your plan and hosting method.
@@ -51,7 +51,7 @@ Advanced transforms include:
 
 - Everything in [basic transforms](#basic-transforms).
 - [Python transforms](python.md) for more flexible data processing.
-- [Writable connection](../../databases/writable-connection.md): separate database connection used for write operations.
+- [Writable connection](../../databases/writable-connection.md): separate database connection used for write operations. Pro and Enterprise plans include writable connection without the add-on.
 - [Transform inspector](inspector.md).
 
 You can buy the Advanced transforms add-on for:
@@ -97,7 +97,7 @@ You can downgrade from Advanced transforms to [Basic transforms](#basic-transfor
 Once you downgrade from advanced transforms:
 
 - Your Python transforms will no longer run and will be removed.
-- Transforms and other write features will stop using the writable connection (if you had one configured.)
+- If you aren't on a Pro or Enterprise plan, transforms and other write features will stop using the writable connection (if you had one configured).
 
 ## How billing works for transforms
 

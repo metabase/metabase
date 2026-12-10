@@ -116,14 +116,16 @@ export const reorderData = (
     return data;
   }
 
-  const keys = data.map((datum) => String(datum[0]));
+  const keys = data.map((datum) => datum[0]);
+  const orderedKeys: Step[] = funnelOrder.map((orderedItem) => orderedItem.key);
 
   return funnelOrder
-    .map((orderedItem) => {
+    .map((orderedItem, orderIndex) => {
       if (orderedItem.enabled) {
-        const dataIndex = keys.findIndex((key) => key === orderedItem.key);
+        const dataIndex = keys.indexOf(orderedKeys[orderIndex]);
         return data[dataIndex];
       }
     })
-    .filter(isNotNull);
+    .filter(isNotNull)
+    .concat(data.filter((_datum, index) => !orderedKeys.includes(keys[index])));
 };

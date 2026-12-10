@@ -1,11 +1,11 @@
-import { PLUGIN_LIBRARY } from "metabase/plugins";
+import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import type { CollectionItemModel, CollectionType } from "metabase-types/api";
 
 export function canPlaceEntityInCollection(
   entityType: CollectionItemModel,
   collectionType: CollectionType | null | undefined,
 ): boolean {
-  if (!PLUGIN_LIBRARY.isLibraryCollectionType(collectionType)) {
+  if (!isLibraryRootOrSubCollection({ type: collectionType })) {
     return true;
   }
 

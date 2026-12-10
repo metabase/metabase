@@ -5,7 +5,7 @@ summary: Box plots, also known as box and whisker plots, show the distribution o
 
 # Box plots
 
-![Box plot](../images/box-plot.png)
+![Box plot](https://cdn.metabase.com/docs/085a3cacdc43a4159d8dfa6df55ece337fc8dfde7f1867dcf46d29a46484637a/box-plot.png)
 
 Box plots are great for comparing how values are spread out across categories or time periods.
 
@@ -63,7 +63,7 @@ You can add multiple metrics to create multiple box plot series, or use a second
 
 To configure your box plot, click the **gear** icon in the bottom left of the visualization.
 
-![Box plot settings](../images/box-plot-settings.png)
+![Box plot settings](https://cdn.metabase.com/docs/8e8d34a6caf5f90861bda40d04e7185b2b41643cdbcd3f661c8c096b479d383f/box-plot-settings.png)
 
 ### Whisker type
 
@@ -90,29 +90,27 @@ Toggle numeric labels on or off. When enabled, you can configure:
 
 - **Values to display**: "Median only" (default) or "All" (min, Q1, median, Q3, max).
 - Labels automatically reposition based on available space: side layout when there's room, column layout when the chart is dense.
-- **Hide overlapping values**: Prevents overlapping labels in tight layouts.
-- **Auto formatting**: Either full or compact (e.g., 42,000 → 42K).
+- **Hide overlapping labels**: Prevents overlapping labels in tight layouts.
+- **Auto formatting**: Either full or compact (e.g., 42,000 → 42.0k).
+
+When your box plot has multiple series, you can turn off values for a single series. See [Show or hide values for one series](./visualization-settings/series.md#show-or-hide-values-for-one-series).
 
 ### Goal line
 
-You can add a goal line to your box plot. Toggle **Show goal**, then set the goal value and an optional label. Note that goal-based alerts aren't available for box plots.
+You can add a [goal line](./visualization-settings/goal-lines.md) to your box plot. You can't set goal line alerts on box plots.
 
-## Axes
+### Legend
 
-### X-axis
+When your box plot has multiple series, you can set the **Legend position**. See [Chart legends](./visualization-settings/legend.md).
 
-- **Label**: Add or rename the axis label.
-- **Line and marks**: Show or hide the axis line and tick marks.
+### Axes
 
-### Y-axis
+You can label the axes, set the y-axis range and scale, and split the y-axis for multiple series. See [Chart axes](./visualization-settings/axes.md).
 
-- **Label**: Add or rename the axis label.
-- **Auto y-axis range**: When toggled off, you can set custom minimum and maximum values.
-- **Scale**: Linear, power, or log.
-- **Split y-axis**: Available when you have multiple series assigned to different axes.
+The x-axis on a box plots always uses the ordinal scale, with one box for each group.
 
 ## Multiple series
 
-![Box plot settings](../images/box-plot-second-breakout.png)
+![Box plot settings](https://cdn.metabase.com/docs/60a57219b2f5d0df3c40fee055c3ab36ba4851a52685cbd666bf3bb7a76e4b65/box-plot-second-breakout.png)
 
-You can add more metrics to display side-by-side box plots, or use a second dimension as a breakout to create a colored series for each category. When you have multiple series, you can assign each to the left or right y-axis.
+You can add more metrics to display side-by-side box plots, or use a second dimension as a breakout to create a colored series for each category. When you have multiple series, you can rename, recolor, and hide them, and assign each to the left or right y-axis. See [Series on box plots](./visualization-settings/series.md#series-on-box-plots).

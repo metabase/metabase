@@ -7,13 +7,41 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
+  `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
+  `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
+  The old names still work as input: in the request bodies of `PUT /api/ee/remote-sync/settings` and
+  `POST /api/ee/remote-sync/test-connection`, in `PUT /api/setting`, `GET /api/setting/:key` and
+  `PUT /api/setting/:key`, in `config.yml`, and as env vars such as `MB_REMOTE_SYNC_URL`. Where a request or a
+  `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
+  name of every setting renamed with `:deprecated-name`, not only these.
+
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
   uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain
   `authoritative`. Uploads are created as `ingested`. Table results from `GET /api/search` no longer contain
   `data_authority`.
 
+- The endpoints that copy warehouse metadata now read and write only format version 2:
+  - `POST /api/warehouse/metadata/request` no longer accepts `after`: the request body is only `database_id`. The
+    response has `receiver_database_id` and `known`, which describes the metadata that the receiver already has, in
+    place of `after`.
+  - `POST /api/warehouse/metadata/changes` requires `format_versions`, and returns `400 Bad Request` with the error code
+    `metadata-sync-format-version-not-read` when it does not include version 2. The request has
+    `receiver_database_id`, which is required, and `known` in place of `after`. The response has
+    `receiver_database_id`, and `more` in place of `next`. Each batch of tables, links or stats has `covers`, the
+    ranges of tables that it describes in full, and each of its entries has a `hash`.
+  - `POST /api/warehouse/metadata/apply` returns `more` and `progress` in place of `next`.
+
 ## Metabase 0.66.0
+
+- `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`
+  without it. Before, the Official collections feature alone was also accepted.
+
+- `GET /api/search/weights` and `PUT /api/search/weights` no longer have the `library` ranker. Library content gets
+  the `official-collection/library` weight of the `official-collection` ranker, in place of `official-collection/official`
+  and never with it. `PUT /api/search/weights` returns `400 Bad Request` for `library`, and a stored `library` override
+  no longer applies.
 
 - Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,
   `GET /api/transform-job/:job-id`, `POST /api/transform-job` and `PUT /api/transform-job/:job-id`. It is `true` when
@@ -78,6 +106,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   `transform-test.transform-failed`. Only the columns that the SQL parser places on one table are checked. The columns
   of tables that Metabase hides, and the columns marked sensitive or retired, are not checked. On a database that keeps
   the case of column names, a declared name that differs from the table's only in case is missing.
+
+- `POST /api/ee/transform-test/:id/run` changes its result in four ways. An integer cell outside ±(2^53 − 1) is
+  returned as a string. A failing `empty` expectation whose query returns duplicate column names has the `status`
+  `error`, with the `error-code` `expectation-failed`, not `failed`. The `truncated` of an `empty` expectation can be
+  positive: it is a lower bound on the number of rows left out of `sample`. The `truncated` of an `equals`
+  expectation is positive whenever differing rows are left out, and is a lower bound.
 
 - The Agent API (`/api/agent`) is deprecated and will be removed in Metabase 67. Use the MCP server for your agents
   instead. The Agent API is now off by default: every endpoint answers `403 Forbidden` until an admin turns it on in
