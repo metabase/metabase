@@ -25,6 +25,13 @@
   ;; received. This would happen if access to the Slack workspace is manually revoked via the Slack UI.
   #{"invalid_auth", "account_inactive", "token_revoked", "token_expired"})
 
+(def ^:private slack-rejected-error-codes
+  "Error codes for a request that Slack will reject again on retry."
+  ;; Each depends only on the request or the workspace setup, so a retry can't succeed (see the method docs on
+  ;; docs.slack.dev).
+  #{"not_in_channel" "missing_scope" "invalid_arguments" "invalid_channel" "posting_to_channel_denied"
+    "file_type_not_allowed"})
+
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *send-token-error-emails?*
   "Whether to send an email to all admins when an invalid or revoked token error is received in response to a Slack
@@ -34,12 +41,14 @@
 (defn- handle-error [body]
   (let [invalid-token?   (slack-token-error-codes (:error body))
         missing-channel? (= (:error body) "channel_not_found")
+        rejected?        (slack-rejected-error-codes (:error body))
         message          (format "Slack API error: %s" (:error body))
         error-stub       {:error-code (:error body)
                           :error-type :slack/unknown}
         error            (cond
                            invalid-token?   (assoc error-stub :error-type :slack/invalid-token)
                            missing-channel? (assoc error-stub :error-type :slack/channel-not-found)
+                           rejected?        (assoc error-stub :error-type :slack/rejected :response body)
                            :else            (assoc error-stub :response body))]
     (when (and invalid-token? *send-token-error-emails?*)
       ;; Check `slack-token-valid?` before sending emails to avoid sending repeat emails for the same invalid token.
@@ -78,7 +87,10 @@
         (try
           (handle-response (request-fn url request))
           (catch Throwable e
-            (throw (ex-info (.getMessage e) (merge (ex-data e) {:url url}) e))))))))
+            (throw (ex-info (.getMessage e)
+                            (cond-> (merge (ex-data e) {:url url})
+                              (= 429 (:status (ex-data e))) (assoc :error-type :slack/rate-limited))
+                            e))))))))
 
 (defn GET
   "Make a GET request to the Slack API."
