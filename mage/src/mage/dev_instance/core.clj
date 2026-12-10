@@ -1,0 +1,465 @@
+(ns mage.dev-instance.core
+  "The `dev-instance` task: one dev instance per worktree, built from components.
+
+  This namespace is the engine. It orders components, runs their operations, and keeps the instance's files under
+  `local/dev-instance/`. It knows nothing about processes, ports, or containers; components do that work."
+  (:require
+   [babashka.fs :as fs]
+   [cheshire.core :as json]
+   [clojure.edn :as edn]
+   [clojure.string :as str]
+   [clojure.tools.cli :as tools.cli]
+   [mage.color :as c]
+   [mage.util :as u])
+  (:import
+   (java.security MessageDigest)))
+
+(set! *warn-on-reflection* true)
+
+(def built-in-components
+  "The components every instance can use."
+  [])
+
+(defn- fail
+  "Stops the command with `message`, which the user reads."
+  [message]
+  (throw (ex-info message {::error true})))
+
+;;; ---------------------------------------------------- Files ----------------------------------------------------
+
+(defn- instance-identity
+  "The worktree directory's name plus a short hash of its full path, so that two worktrees that share a directory
+  name are two instances."
+  [root]
+  (let [path   (str (fs/absolutize root))
+        digest (.digest (MessageDigest/getInstance "SHA-256") (.getBytes path "UTF-8"))]
+    (str (fs/file-name path) "-" (subs (apply str (map #(format "%02x" %) digest)) 0 8))))
+
+(defn- read-edn
+  "The EDN value in `file`, or nil when the file is missing or cannot be read as EDN."
+  [file]
+  (when (fs/exists? file)
+    (try
+      (edn/read-string (slurp (str file)))
+      (catch Exception _
+        (binding [*out* *err*]
+          (println (c/yellow (str "Ignoring " file ": it is not readable EDN."))))
+        nil))))
+
+(defn- write-edn! [file value]
+  (fs/create-dirs (fs/parent file))
+  (spit (str file) (pr-str value)))
+
+(defn- options-file [dir] (fs/path dir "options.edn"))
+(defn- settings-file [dir] (fs/path dir "settings.edn"))
+(defn- state-file [dir] (fs/path dir "state.edn"))
+
+;;; --------------------------------------------------- Options ---------------------------------------------------
+
+(def ^:private core-option-specs
+  [[nil "--wait" "up, restart: return only when every started component is ready"]
+   [nil "--timeout SECONDS" "Longest wait for one component to become ready. Default: 300"
+    :parse-fn parse-double
+    :validate [some? "must be a number"]]
+   [nil "--with NAME" "up: also run a component that is off by default. Repeatable. Saved"
+    :multi true
+    :update-fn (fnil conj [])]
+   [nil "--without NAME" "up: skip a component for this run. Repeatable. Not saved"
+    :multi true
+    :update-fn (fnil conj [])]
+   [nil "--json" "status: print JSON"]
+   ["-h" "--help" "Print this help"]])
+
+(def ^:private one-run-options
+  "Options that apply to one run and are never saved."
+  #{:wait :timeout :without :json :help})
+
+(def ^:private default-timeout-seconds 300)
+
+(defn- option-specs [components]
+  (into core-option-specs (mapcat :options) components))
+
+(defn- parse-args
+  "Splits `args` into the subcommand, its arguments, the options given, and the options' declared defaults."
+  [components args]
+  (let [specs                              (option-specs components)
+        {:keys [options arguments errors]} (tools.cli/parse-opts args specs :no-defaults true)]
+    (when (seq errors)
+      (fail (str/join "\n" errors)))
+    {:subcommand (first arguments)
+     :arguments  (vec (rest arguments))
+     :given      options
+     :defaults   (tools.cli/get-default-options specs)}))
+
+(defn- option-text [[option value]]
+  (let [flag (str "--" (name option))]
+    (cond
+      (true? value)       flag
+      (sequential? value) (str/join " " (map #(str flag " " %) value))
+      :else               (str flag " " value))))
+
+;;; -------------------------------------------------- Components --------------------------------------------------
+
+(defn- check-names!
+  "Fails when `names`, which `source` gave, has a name that no component in `components` has."
+  [components source names]
+  (let [known   (set (map :name components))
+        unknown (remove known names)]
+    (when (seq unknown)
+      (fail (str "Unknown component " (str/join ", " (map pr-str unknown)) " in " source
+                 ". The components are: " (str/join ", " (sort known)) ".")))))
+
+(defn- dependency-order
+  "`components` sorted so that each comes after the components its `:after` names. Components that are free to
+  start at the same point keep their given order. An `:after` name that is not among `components` is ignored."
+  [components]
+  (let [present (set (map :name components))]
+    (loop [remaining components
+           ordered   []
+           placed    #{}]
+      (if (empty? remaining)
+        ordered
+        (if-let [component (first (filter #(every? placed (filter present (:after %))) remaining))]
+          (recur (remove #{component} remaining) (conj ordered component) (conj placed (:name component)))
+          (fail (str "Dependency cycle: each of these components comes after another of them: "
+                     (str/join ", " (map :name remaining)) ".")))))))
+
+(defn- selected?
+  "Whether `component` runs under `options`: on unless `:default?` is false or `--without` names it; `--with`
+  turns on a component that is off by default."
+  [options component]
+  (and (or (:default? component true)
+           (some #{(:name component)} (:with options)))
+       (not (some #{(:name component)} (:without options)))))
+
+(defn- context [component settings state]
+  {:settings settings
+   :state    (get-in state [(:name component) :state])})
+
+(defn- running? [component ctx]
+  (= :running (:state ((:status component) ctx))))
+
+(defn- ready? [component ctx]
+  (if-let [check (:ready? component)]
+    (boolean (check ctx))
+    true))
+
+(defn- wait-until-ready!
+  [{:keys [poll-ms]} component ctx timeout-seconds]
+  (let [deadline (+ (System/nanoTime) (long (* timeout-seconds 1e9)))]
+    (loop []
+      (let [ready (try
+                    (ready? component ctx)
+                    (catch Exception e
+                      (fail (str (:name component) " failed its ready check: " (ex-message e)))))]
+        (cond
+          ready
+          nil
+
+          (>= (System/nanoTime) deadline)
+          (fail (str "Timed out after " timeout-seconds " seconds waiting for " (:name component)
+                     " to be ready. It is still running; `status` shows its state."))
+
+          :else
+          (do (Thread/sleep (long poll-ms))
+              (recur)))))))
+
+(defn- restart-on
+  "The value that decides whether `component` restarts: it restarts when this value differs from the one saved at
+  its last start. Read back from its printed form, so that it compares equal to a saved one."
+  [component settings]
+  (edn/read-string (pr-str ((:restart-on component identity) settings))))
+
+(defn- configure
+  "Runs the configure step of each of `components`, in order, starting from the settings the engine supplies."
+  [{:keys [root dir identity]} components options]
+  (reduce (fn [settings {:keys [configure] component-name :name}]
+            (if-not configure
+              settings
+              (let [extended (try
+                               (configure settings)
+                               (catch Exception e
+                                 (fail (str "Could not configure " component-name ": " (ex-message e)))))]
+                (when-not (map? extended)
+                  (fail (str "The configure step of " component-name " must return the settings map.")))
+                extended)))
+          {:root root :dir dir :identity identity :options options}
+          components))
+
+(defn- stored-settings
+  "The settings of the last `up`, or the engine's own when none are saved."
+  [{:keys [root dir identity]}]
+  (or (read-edn (settings-file dir))
+      {:root root :dir dir :identity identity :options {}}))
+
+(defn- stop-component! [component ctx]
+  (try
+    ((:stop component) ctx)
+    (catch Exception e
+      (fail (str "Could not stop " (:name component) ": " (ex-message e))))))
+
+(defn- start-component!
+  "Waits for the components that `component` comes after to be ready, starts it, and saves its state. Returns
+  the new state of all components."
+  [{:keys [dir] :as env} running component settings state timeout]
+  (doseq [dependency running
+          :when      (some #{(:name dependency)} (:after component))]
+    (wait-until-ready! env dependency (context dependency settings state) timeout))
+  (let [component-state (try
+                          ((:start component) (context component settings state))
+                          (catch Exception e
+                            (fail (str "Could not start " (:name component) ": " (ex-message e)))))
+        state           (assoc state (:name component) {:state      component-state
+                                                        :restart-on (restart-on component settings)})]
+    (write-edn! (state-file dir) state)
+    state))
+
+;;; -------------------------------------------------- Subcommands --------------------------------------------------
+
+(defn- up!
+  [{:keys [dir components] :as env} {:keys [given defaults]}]
+  (let [saved        (or (read-edn (options-file dir)) {})
+        to-save      (merge saved (apply dissoc given one-run-options))
+        options      (merge defaults to-save)
+        from-saved   (apply dissoc saved (keys given))
+        timeout      (:timeout given default-timeout-seconds)
+        selected     (filter (partial selected? (merge options given)) components)
+        old-settings (stored-settings env)
+        old-state    (or (read-edn (state-file dir)) {})
+        settings     (configure env selected options)]
+    (when (seq from-saved)
+      (println "Options from the last run:" (str/join " " (map option-text (sort-by key from-saved)))))
+    (write-edn! (options-file dir) to-save)
+    (write-edn! (settings-file dir) settings)
+    (let [selected-names (set (map :name selected))
+          was-running    (into #{}
+                               (comp (filter #(running? % (context % old-settings old-state)))
+                                     (map :name))
+                               components)
+          changed?       (fn [component]
+                           (not= (get-in old-state [(:name component) :restart-on] ::none)
+                                 (restart-on component settings)))
+          to-stop        (filter #(and (was-running (:name %))
+                                       (or (not (selected-names (:name %))) (changed? %)))
+                                 (reverse components))
+          stopped        (set (map :name to-stop))]
+      (doseq [component to-stop]
+        (stop-component! component (context component old-settings old-state))
+        (when-not (selected-names (:name component))
+          (println (str (:name component) ": stopped"))))
+      (let [state (reduce (fn [state component]
+                            (let [component-name (:name component)]
+                              (if (and (was-running component-name) (not (stopped component-name)))
+                                (do (println (str component-name ": unchanged"))
+                                    state)
+                                (let [state (start-component! env selected component settings state timeout)]
+                                  (println (str component-name ": " (if (stopped component-name) "restarted" "started")))
+                                  state))))
+                          (apply dissoc old-state stopped)
+                          selected)]
+        (write-edn! (state-file dir) state)
+        (when (:wait given)
+          (doseq [component selected]
+            (wait-until-ready! env component (context component settings state) timeout))
+          (println "Every component is ready."))))))
+
+(defn- restart!
+  [{:keys [dir components] :as env} {:keys [given defaults arguments]}]
+  (when-not (= 1 (count arguments))
+    (fail "restart takes one component name: restart <component>."))
+  (check-names! components "restart" arguments)
+  (when-let [saved-kind (seq (remove one-run-options (keys given)))]
+    (fail (str "restart uses the saved options. Change " (str/join ", " (map #(str "--" (name %)) saved-kind))
+               " with up.")))
+  (let [options   (merge defaults (read-edn (options-file dir)))
+        selected  (filter (partial selected? options) components)
+        component (or (first (filter #(= (first arguments) (:name %)) selected))
+                      (fail (str (first arguments) " is off. Turn it on with up --with " (first arguments) ".")))
+        timeout   (:timeout given default-timeout-seconds)
+        old-ctx   (context component (stored-settings env) (read-edn (state-file dir)))
+        settings  (configure env selected options)]
+    (write-edn! (settings-file dir) settings)
+    (stop-component! component old-ctx)
+    (let [state (start-component! env selected component settings (read-edn (state-file dir)) timeout)]
+      (println (str (:name component) ": restarted"))
+      (when (:wait given)
+        (wait-until-ready! env component (context component settings state) timeout)
+        (println (str (:name component) " is ready."))))))
+
+(defn- stop!
+  "Stops every component, in the reverse of the start order, whether or not it reports that it is running. Goes
+  on after a component fails to stop, and fails at the end. With `down?`, also removes the instance directory."
+  [{:keys [dir components] :as env} down?]
+  (let [settings (stored-settings env)
+        state    (read-edn (state-file dir))
+        failures (into []
+                       (keep (fn [component]
+                               (try
+                                 (stop-component! component (assoc (context component settings state) :down? down?))
+                                 (println (str (:name component) ": stopped"))
+                                 nil
+                                 (catch clojure.lang.ExceptionInfo e
+                                   (ex-message e)))))
+                       (reverse components))]
+    (when (seq failures)
+      (fail (str/join "\n" failures)))
+    (if down?
+      (do (fs/delete-tree dir)
+          (println "Removed local/dev-instance/."))
+      (fs/delete-if-exists (state-file dir)))))
+
+(defn- component-status
+  "What `status` reports for `component`: its name, `:state`, `:ready`, and the other keys of its status step."
+  [component ctx]
+  (let [status   ((:status component) ctx)
+        running? (= :running (:state status))]
+    (merge {:name  (:name component)
+            :state (name (:state status))
+            :ready (boolean (and running?
+                                 (try (ready? component ctx) (catch Exception _ false))))}
+           (dissoc status :state))))
+
+(defn- status-line [name-width {:keys [state ready] component-name :name :as status}]
+  (str/join "  " (concat [(format (str "%-" name-width "s") component-name) state]
+                         (when (= "running" state)
+                           [(if ready "ready" "not ready")])
+                         (for [[k v] (dissoc status :name :state :ready)]
+                           (str (name k) "=" v)))))
+
+(defn- status!
+  [{:keys [dir components identity] :as env} {:keys [given]}]
+  (let [settings (stored-settings env)
+        state    (read-edn (state-file dir))
+        statuses (mapv #(component-status % (context % settings state)) components)]
+    (if (:json given)
+      (println (json/generate-string {:identity identity :components statuses}))
+      (let [name-width (inc (apply max 0 (map (comp count :name) statuses)))]
+        (doseq [status statuses]
+          (println (str/trimr (status-line name-width status))))))))
+
+(def ^:private subcommands
+  "  up                   Start the instance in the background. A rerun restarts only what changed
+  stop                 Stop the instance. Keeps its data and the saved options
+  down                 Stop the instance and remove local/dev-instance/
+  status               Show each component and its state
+  restart <component>  Restart one component from the saved options")
+
+(defn- print-help [{:keys [doc examples]} components]
+  (println "Task Name: dev-instance")
+  (when doc
+    (println (str "  " (c/green doc))))
+  (println "\nUsage:\n  dev-instance <subcommand> [OPTIONS]")
+  (println "\nSubcommands:")
+  (println subcommands)
+  (println "\nComponents:")
+  (println (str "  " (if (seq components) (str/join ", " (map :name components)) "(none)")))
+  (println "\nOptions:")
+  (println (:summary (tools.cli/parse-opts [] (option-specs components))))
+  (when (seq examples)
+    (println "\nExamples:")
+    (doseq [[cmd effect] examples]
+      (println "\n" cmd "\n -" (c/magenta effect)))))
+
+(defn- run-subcommand [env {:keys [subcommand] :as parsed}]
+  (case subcommand
+    "up"      (up! env parsed)
+    "stop"    (stop! env false)
+    "down"    (stop! env true)
+    "status"  (status! env parsed)
+    "restart" (restart! env parsed)
+    (fail (str (if subcommand
+                 (str "Unknown subcommand " (pr-str subcommand) ".")
+                 "No subcommand given.")
+               " Use one of: up, stop, down, status, restart <component>."))))
+
+(defn dev-instance!
+  "Runs one `dev-instance` command: `args` is the command line after the task name, `root` the worktree, and
+  `components` every component the instance can use. `task` is the bb.edn task map, used by `--help`. Prints its
+  output. Throws an `ExceptionInfo` whose message is for the user when the command fails. Never prompts.
+
+  Subcommands: `up`, `stop`, `down`, `status [--json]`, `restart <component>`.
+
+  A component is a map:
+
+    :name        String, unique. Required.
+    :after       Names of the components this one comes after. Each must be the name of a component; a name
+                 whose component is off for the run is ignored.
+    :default?    False for a component that is off unless `--with NAME` is given. Default true.
+                 `--without NAME` turns a component off for one run.
+    :options     `clojure.tools.cli` option specs added to the command line. A `:default` here applies when the
+                 option is neither given nor saved.
+    :configure   (fn [settings] settings). Optional. Returns the settings with this component's keys added.
+    :start       (fn [ctx] state). Required. Starts the component and returns at once; `state` is EDN data or nil.
+    :stop        (fn [ctx]). Required. Stops the component. Must succeed when the component is not running.
+    :status      (fn [ctx] {:state :running|:stopped, ...}). Required. Other keys are shown by `status`.
+    :ready?      (fn [ctx] boolean). Optional. Without it a component is ready as soon as it is started.
+    :restart-on  (fn [settings] value). Optional. Default: the whole settings map.
+
+  `settings` is one EDN map shared by all components. The engine supplies `:root` (the worktree), `:dir`
+  (`<root>/local/dev-instance`, for the component's files), `:identity` (the directory name of the worktree plus
+  a hash of its path) and `:options` (the options given, over the saved ones, over the declared defaults, keyed
+  as `clojure.tools.cli` keys them). `ctx` is `{:settings settings, :state state}`, where `state` is what this
+  component's `:start` last returned, or nil. `:stop` also gets `:down?`, true when `down` is removing the
+  instance. An operation reports failure by throwing; the message of the exception is shown to the user.
+
+  `up` runs `:configure` for every component that is on, in dependency order, before anything starts. It then
+  starts them in dependency order. Before a component starts, the engine polls the `:ready?` of each component it
+  comes after until it returns true. `:ready?` returns false for \"not yet\" and throws when the component can no
+  longer become ready. A wait fails after `--timeout` seconds. `up --wait` also waits for every component.
+
+  `up` saves the options it is given in `<dir>/options.edn`, the settings in `<dir>/settings.edn`, and each
+  component's state and `:restart-on` value in `<dir>/state.edn`. On a rerun, a component whose `:status` says
+  `:running` and whose `:restart-on` value equals the saved one is left alone. A running one whose value differs
+  is stopped and started. One that is not running is started. A running one that is now off is stopped. A
+  restart of one component does not restart the components that come after it: a component that must follow
+  another's setting includes that setting in its own `:restart-on` value.
+
+  `stop`, `down` and `status` do not run `:configure`. They pass the settings and state of the last `up`, or only
+  the engine's own settings and a nil state when those files are missing. `stop` and `down` call `:stop` on every
+  component, in reverse dependency order, including those that are off, so `:stop` and `:status` must find what
+  the component started without the saved files. `down` then deletes `<dir>`."
+  [{:keys [args root components poll-ms task]
+    :or   {root       u/project-root-directory
+           components built-in-components
+           poll-ms    500}}]
+  (let [parsed (parse-args components args)]
+    (if (:help (:given parsed))
+      (print-help task components)
+      (do
+        (doseq [component components]
+          (check-names! components (str "the :after of " (:name component)) (:after component)))
+        (check-names! components "--with" (:with (:given parsed)))
+        (check-names! components "--without" (:without (:given parsed)))
+        (run-subcommand {:root       (str root)
+                         :dir        (str (fs/path root "local" "dev-instance"))
+                         :identity   (instance-identity root)
+                         :components (dependency-order components)
+                         :poll-ms    poll-ms}
+                        parsed)))))
+
+(defn- root-and-args
+  "Returns the worktree to act on and the rest of `args`. The worktree is the path after a leading `--root`,
+  made canonical so that it gives the instance identity that the worktree's own task gives. Without the
+  option it is this worktree."
+  [args]
+  (if (= "--root" (first args))
+    (let [root (second args)]
+      (when-not (and root (fs/directory? root))
+        (fail (str "--root needs the path of a worktree, and got " (pr-str root) ".")))
+      [(str (fs/canonicalize root)) (vec (drop 2 args))])
+    [u/project-root-directory (vec args)]))
+
+(defn main!
+  "The bb.edn task: runs `dev-instance!` for this worktree, or for the worktree that a leading `--root PATH`
+  names, and exits with status 1 on an error. The task and the built-in components are this worktree's in both
+  cases, so `--root` works for a worktree whose branch does not have the task."
+  [task args]
+  (try
+    (let [[root args] (root-and-args args)]
+      (dev-instance! {:args args :root root :task task}))
+    (catch clojure.lang.ExceptionInfo e
+      (when-not (::error (ex-data e))
+        (throw e))
+      (binding [*out* *err*]
+        (println (c/red (ex-message e))))
+      (u/exit 1))))

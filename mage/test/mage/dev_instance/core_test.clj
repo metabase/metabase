@@ -1,0 +1,375 @@
+(ns mage.dev-instance.core-test
+  "Drives the `dev-instance` command with test components against a temporary worktree root."
+  (:require
+   [babashka.fs :as fs]
+   [cheshire.core :as json]
+   [clojure.edn :as edn]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]
+   [mage.dev-instance.core :as dev-instance]
+   [mage.util :as u]))
+
+(set! *warn-on-reflection* true)
+
+(defn- new-world
+  "What the test components do to the outside: the calls they received, in order, and which are running."
+  []
+  (atom {:events [] :running #{}}))
+
+(defn- events [world]
+  (:events @world))
+
+(defn- clear-events! [world]
+  (swap! world assoc :events []))
+
+(defn- component
+  "A component named `component-name` that records its calls in `world`. `extra` overrides or adds keys."
+  [world component-name & {:as extra}]
+  (let [event! (fn [& event] (swap! world update :events conj (vec event)))]
+    (merge {:name      component-name
+            :configure (fn [settings]
+                         (event! :configure component-name)
+                         settings)
+            :start     (fn [_]
+                         (event! :start component-name)
+                         (swap! world update :running conj component-name)
+                         nil)
+            :stop      (fn [_]
+                         (event! :stop component-name)
+                         (swap! world update :running disj component-name)
+                         nil)
+            :status    (fn [_]
+                         {:state (if (contains? (:running @world) component-name) :running :stopped)})}
+           extra)))
+
+(defn- mage!
+  "Runs the command with `args`. Returns what it printed."
+  [root components & args]
+  (with-out-str
+    (dev-instance/dev-instance! {:args (vec args) :root (str root) :components components :poll-ms 1})))
+
+(defn- error-message!
+  "The message of the error that the command stops with."
+  [root components & args]
+  (try
+    (apply mage! root components args)
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      (ex-message e))))
+
+(defn- instance-dir [root]
+  (fs/path root "local" "dev-instance"))
+
+(deftest up-configures-everything-then-starts-in-dependency-order-test
+  (fs/with-temp-dir [root {}]
+    (let [world (new-world)]
+      (mage! root [(component world "frontend" :after ["backend"])
+                   (component world "backend" :after ["app-db"])
+                   (component world "app-db")]
+             "up")
+      (is (= [[:configure "app-db"] [:configure "backend"] [:configure "frontend"]
+              [:start "app-db"] [:start "backend"] [:start "frontend"]]
+             (events world))))))
+
+(deftest configure-extends-the-shared-settings-test
+  (fs/with-temp-dir [root {}]
+    (let [world    (new-world)
+          received (atom nil)]
+      (mage! root [(component world "backend"
+                              :after ["app-db"]
+                              :start (fn [{:keys [settings]}] (reset! received settings) nil))
+                   (component world "app-db"
+                              :configure (fn [settings] (assoc settings :app-db/port 5432)))]
+             "up")
+      (testing "a start step sees what an earlier configure step added"
+        (is (= 5432 (:app-db/port @received))))
+      (testing "the engine supplies the worktree root, the instance directory, and the instance identity"
+        (is (= (str root) (:root @received)))
+        (is (= (str (instance-dir root)) (:dir @received)))
+        (is (str/starts-with? (:identity @received) (str (fs/file-name root) "-")))))))
+
+(defn- ready-after
+  "A ready check for `component-name` that records each call in `world` and answers true from call number `n` on."
+  [world component-name n]
+  (let [calls (atom 0)]
+    (fn [_]
+      (swap! world update :events conj [:ready? component-name])
+      (<= n (swap! calls inc)))))
+
+(deftest start-waits-for-the-ready-check-of-earlier-components-test
+  (fs/with-temp-dir [root {}]
+    (let [world (new-world)]
+      (mage! root [(component world "backend" :configure nil :ready? (ready-after world "backend" 3))
+                   (component world "frontend" :configure nil :after ["backend"] :ready? (constantly false))]
+             "up")
+      (testing "the frontend starts only once the backend's ready check passes"
+        (is (= [[:start "backend"]
+                [:ready? "backend"] [:ready? "backend"] [:ready? "backend"]
+                [:start "frontend"]]
+               (events world))))
+      (testing "up without --wait returned although the frontend is never ready"
+        (is (= #{"backend" "frontend"} (:running @world)))))))
+
+(deftest up-wait-test
+  (fs/with-temp-dir [root {}]
+    (testing "up --wait returns when every component is ready"
+      (let [world (new-world)
+            out   (mage! root [(component world "backend" :configure nil :ready? (ready-after world "backend" 2))]
+                         "up" "--wait")]
+        (is (= [[:start "backend"] [:ready? "backend"] [:ready? "backend"]] (events world)))
+        (is (str/includes? out "Every component is ready."))))
+    (testing "up --wait fails on a timeout, and the message names the component"
+      (let [world (new-world)]
+        (is (re-find #"Timed out after 0.05 seconds waiting for backend to be ready"
+                     (error-message! root [(component world "backend" :ready? (constantly false))]
+                                     "up" "--wait" "--timeout" "0.05")))))
+    (testing "a ready check that throws fails the wait at once with its message"
+      (let [world (new-world)]
+        (is (re-find #"backend failed its ready check: exited with status 1"
+                     (error-message! root [(component world "backend"
+                                                      :ready? (fn [_] (throw (ex-info "exited with status 1" {}))))]
+                                     "up" "--wait")))))))
+
+(deftest bad-component-graph-test
+  (fs/with-temp-dir [root {}]
+    (let [world (new-world)]
+      (testing "a dependency cycle is one error, before anything is configured or started"
+        (is (re-find #"Dependency cycle.*backend, frontend"
+                     (error-message! root [(component world "backend" :after ["frontend"])
+                                           (component world "frontend" :after ["backend"])
+                                           (component world "app-db")]
+                                     "up")))
+        (is (= [] (events world))))
+      (testing "an unknown component name is one error, before anything is configured or started"
+        (is (re-find #"Unknown component \"databse\" in the :after of backend"
+                     (error-message! root [(component world "backend" :after ["databse"])] "up")))
+        (is (re-find #"Unknown component \"nope\" in --without"
+                     (error-message! root [(component world "backend")] "up" "--without" "nope")))
+        (is (= [] (events world)))))))
+
+(defn- edition-component
+  "A backend whose `--edition` option reaches the settings as `:edition`, and which restarts when it changes."
+  [world]
+  (component world "backend"
+             :options [[nil "--edition EDITION" "oss or ee" :default "oss"]]
+             :configure (fn [settings] (assoc settings :edition (:edition (:options settings))))
+             :restart-on :edition
+             :start (fn [{:keys [settings]}]
+                      (swap! world update :events conj [:start "backend" (:edition settings)])
+                      (swap! world update :running conj "backend")
+                      nil)))
+
+(deftest saved-options-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          components [(edition-component world)]]
+      (testing "an option that is not given and not saved has the default its component declares"
+        (mage! root components "up")
+        (is (= [[:start "backend" "oss"]] (events world))))
+      (testing "an option given to up is saved under local/dev-instance/"
+        (mage! root components "up" "--edition" "ee")
+        (is (= {:edition "ee"} (edn/read-string (slurp (str (fs/path (instance-dir root) "options.edn")))))))
+      (clear-events! world)
+      (swap! world assoc :running #{})
+      (testing "an option omitted on a rerun comes from the saved ones, and the task says which"
+        (let [out (mage! root components "up")]
+          (is (= [[:start "backend" "ee"]] (events world)))
+          (is (str/includes? out "Options from the last run: --edition ee"))))
+      (testing "an option given on a rerun replaces the saved one, and the task does not report it as saved"
+        (let [out (mage! root components "up" "--edition" "oss")]
+          (is (= "oss" (last (last (events world)))))
+          (is (not (str/includes? out "Options from the last run"))))))))
+
+(deftest rerun-restarts-only-changed-components-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          components [(edition-component world)
+                      (component world "frontend" :configure nil :after ["backend"] :restart-on :frontend/mode)]]
+      (mage! root components "up")
+      (clear-events! world)
+      (testing "a rerun with the same options restarts nothing"
+        (let [out (mage! root components "up")]
+          (is (= [] (events world)))
+          (is (str/includes? out "backend: unchanged"))))
+      (testing "a rerun with a changed option restarts the component whose settings changed, and only that one"
+        (let [out (mage! root components "up" "--edition" "ee")]
+          (is (= [[:stop "backend"] [:start "backend" "ee"]] (events world)))
+          (is (str/includes? out "backend: restarted"))
+          (is (str/includes? out "frontend: unchanged"))))
+      (clear-events! world)
+      (testing "a component that is no longer running is started again"
+        (swap! world update :running disj "frontend")
+        (mage! root components "up")
+        (is (= [[:start "frontend"]] (events world)))))))
+
+(deftest with-and-without-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          components [(component world "backend" :configure nil)
+                      (component world "frontend" :configure nil :after ["backend"])
+                      (component world "mise" :configure nil :default? false)]]
+      (testing "a component with :default? false does not run unless --with names it"
+        (mage! root components "up")
+        (is (= #{"backend" "frontend"} (:running @world))))
+      (testing "--without skips a component, stops it when it is running, and ignores :after edges to it"
+        (mage! root components "up" "--without" "backend")
+        (is (= #{"frontend"} (:running @world))))
+      (testing "--without holds for one run"
+        (mage! root components "up")
+        (is (= #{"backend" "frontend"} (:running @world))))
+      (testing "--with turns a component on, and is saved"
+        (mage! root components "up" "--with" "mise")
+        (mage! root components "up")
+        (is (= #{"backend" "frontend" "mise"} (:running @world)))))))
+
+(defn- three-components [world]
+  [(component world "app-db" :configure nil)
+   (component world "backend" :configure nil :after ["app-db"])
+   (component world "frontend" :configure nil :after ["backend"])])
+
+(deftest stop-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          components (three-components world)]
+      (mage! root components "up" "--timeout" "7")
+      (clear-events! world)
+      (mage! root components "stop")
+      (testing "stop runs in the reverse of the start order"
+        (is (= [[:stop "frontend"] [:stop "backend"] [:stop "app-db"]] (events world))))
+      (testing "stop keeps the saved options, and does not save the options of one run"
+        (is (= {} (edn/read-string (slurp (str (fs/path (instance-dir root) "options.edn")))))))
+      (testing "stop succeeds, and still stops every component, when local/dev-instance/ is missing"
+        (fs/delete-tree (instance-dir root))
+        (clear-events! world)
+        (mage! root components "stop")
+        (is (= [[:stop "frontend"] [:stop "backend"] [:stop "app-db"]] (events world))))
+      (testing "stop succeeds when the saved files are damaged"
+        (mage! root components "up")
+        (doseq [file ["options.edn" "settings.edn" "state.edn"]]
+          (spit (str (fs/path (instance-dir root) file)) "{:cut-off"))
+        (binding [*err* (java.io.StringWriter.)]
+          (mage! root components "stop"))
+        (is (= #{} (:running @world)))))))
+
+(deftest stop-goes-on-after-a-failure-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          components (assoc-in (three-components world) [1 :stop] (fn [_] (throw (ex-info "no such unit" {}))))]
+      (mage! root components "up")
+      (testing "a component that fails to stop does not keep the others running, and the error names it"
+        (is (re-find #"Could not stop backend: no such unit" (error-message! root components "stop")))
+        (is (= #{"backend"} (:running @world)))))))
+
+(deftest down-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          stop-args  (atom [])
+          components [(component world "app-db"
+                                 :configure nil
+                                 :stop (fn [ctx]
+                                         (swap! stop-args conj (:down? ctx))
+                                         (swap! world update :running disj "app-db")))]]
+      (mage! root components "up")
+      (mage! root components "stop")
+      (mage! root components "up")
+      (mage! root components "down")
+      (testing "the stop step can tell down from stop"
+        (is (= [false true] @stop-args)))
+      (testing "down stops the components and removes local/dev-instance/"
+        (is (= #{} (:running @world)))
+        (is (not (fs/exists? (instance-dir root)))))
+      (testing "down succeeds when local/dev-instance/ is already missing"
+        (mage! root components "down")
+        (is (= [false true true] @stop-args))))))
+
+(deftest component-state-test
+  (fs/with-temp-dir [root {}]
+    (let [world    (new-world)
+          received (atom nil)]
+      (mage! root [(component world "backend"
+                              :configure nil
+                              :start (fn [_]
+                                       (swap! world update :running conj "backend")
+                                       {:pid 4242})
+                              :stop (fn [{:keys [state]}] (reset! received state)))]
+             "up")
+      (testing "what start returns is the component's state in a later run"
+        (mage! root [(component world "backend" :stop (fn [{:keys [state]}] (reset! received state)))] "stop")
+        (is (= {:pid 4242} @received))))))
+
+(deftest status-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          components [(component world "app-db" :configure nil)
+                      (component world "backend"
+                                 :configure (fn [settings] (assoc settings :backend/port 3007))
+                                 :after ["app-db"]
+                                 :status (fn [{:keys [settings]}]
+                                           {:state (if (contains? (:running @world) "backend") :running :stopped)
+                                            :port  (:backend/port settings)})
+                                 :ready? (constantly false))
+                      (component world "mise" :configure nil :default? false)]]
+      (mage! root components "up")
+      (testing "status --json reports every component with its state, readiness, and what its status step adds"
+        (let [status (json/parse-string (mage! root components "status" "--json") true)]
+          (is (str/starts-with? (:identity status) (str (fs/file-name root) "-")))
+          (is (= [{:name "app-db" :state "running" :ready true}
+                  {:name "backend" :state "running" :ready false :port 3007}
+                  {:name "mise" :state "stopped" :ready false}]
+                 (:components status)))))
+      (testing "status prints the same as text, one component to a line"
+        (is (= ["app-db    running  ready"
+                "backend   running  not ready  port=3007"
+                "mise      stopped"]
+               (str/split-lines (mage! root components "status")))))
+      (testing "status works when local/dev-instance/ is missing"
+        (fs/delete-tree (instance-dir root))
+        (is (= ["running" "running" "stopped"]
+               (map :state (:components (json/parse-string (mage! root components "status" "--json") true)))))))))
+
+(deftest restart-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          components [(edition-component world)
+                      (component world "frontend" :configure nil :after ["backend"])]]
+      (mage! root components "up" "--edition" "ee")
+      (clear-events! world)
+      (testing "restart restarts one component, from the saved options"
+        (mage! root components "restart" "backend")
+        (is (= [[:stop "backend"] [:start "backend" "ee"]] (events world))))
+      (testing "restart needs the name of a known component"
+        (is (re-find #"Unknown component \"backnd\"" (error-message! root components "restart" "backnd")))
+        (is (re-find #"restart takes one component name" (error-message! root components "restart"))))
+      (testing "restart does not take options that up saves"
+        (is (re-find #"restart uses the saved options"
+                     (error-message! root components "restart" "backend" "--edition" "oss")))))))
+
+(deftest unknown-subcommand-test
+  (fs/with-temp-dir [root {}]
+    (is (re-find #"Unknown subcommand \"start\"" (error-message! root [] "start")))
+    (is (re-find #"No subcommand given" (error-message! root [])))
+    (is (re-find #"Unknown option: \"--nope\"" (error-message! root [] "up" "--nope")))))
+
+(deftest root-option-test
+  (testing "without --root, the instance is that of the worktree that holds the task"
+    (is (= [u/project-root-directory ["up" "--wait"]]
+           (#'dev-instance/root-and-args ["up" "--wait"])))
+    (is (= [u/project-root-directory []]
+           (#'dev-instance/root-and-args []))))
+  (fs/with-temp-dir [parent {}]
+    (let [root (fs/create-dirs (fs/path parent "session"))
+          link (fs/create-sym-link (fs/path parent "link") root)]
+      (testing "a leading --root names the worktree, by the path that the worktree's own task would use"
+        (doseq [given [root link (fs/path link ".")]]
+          (is (= [(str (fs/canonicalize root)) ["status" "--json"]]
+                 (#'dev-instance/root-and-args ["--root" (str given) "status" "--json"]))
+              (str given))))
+      (testing "a --root that is not a directory is an error"
+        (doseq [args [["--root"] ["--root" (str (fs/path parent "missing")) "up"]]]
+          (is (re-find #"--root needs the path of a worktree"
+                       (str (try
+                              (#'dev-instance/root-and-args args)
+                              nil
+                              (catch clojure.lang.ExceptionInfo e
+                                (ex-message e)))))
+              (pr-str args)))))))

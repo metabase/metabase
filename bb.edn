@@ -165,6 +165,20 @@
    :arg-schema [:or [:tuple] [:tuple [:string {:name "repo-path" :description "The Metabase repo or worktree with the docs. Default: this repo"}]]]
    :task (task! (docs-preview/docs-preview! parsed))}
 
+  dev-instance
+  {:group "Local dev"
+   :doc "Run a dev instance for this worktree in the background. It is built from components, and its files are in local/dev-instance/"
+   :examples [["./bin/mage dev-instance up" "Start the instance, or restart the components whose settings changed, and return"]
+              ["./bin/mage dev-instance up --wait" "The same, and return only when every component is ready"]
+              ["./bin/mage dev-instance status --json" "Print each component and its state as JSON"]
+              ["./bin/mage dev-instance restart backend" "Restart one component from the saved options"]
+              ["./bin/mage dev-instance stop" "Stop the instance and keep its data and saved options"]
+              ["./bin/mage dev-instance down" "Stop the instance and remove local/dev-instance/"]
+              ["./bin/mage dev-instance --root /path/to/worktree status" "Act on the instance of another worktree, whose branch need not have this task"]]
+   :requires [[mage.dev-instance.core :as dev-instance]]
+   ;; Components add options of their own, so this task parses its command line itself.
+   :task (dev-instance/main! (current-task) *command-line-args*)}
+
   tail-d
   {:group "Local dev"
    :doc     "Tail the #d debug log in real time (see dev.debug). Asks the running REPL for the exact path; falls back to DEV_DEBUG_LOG or /tmp/<dir>_debug.log."
