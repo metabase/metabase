@@ -12,7 +12,7 @@ Check first:
 - Call `database_status` for that database. It gives the engine and the connection details that are not secret, such as host, port, database name, user, SSL and SSH tunnel settings, so do not ask the admin for the details it shows. It does not show every detail of every engine. When a detail that can cause the error is not in its output, ask the admin for it. Look at its failed tasks for a connection error.
 - Call `check_database_connection` for that database. It tests the stored details now, as a sync does, and gives the error if the test fails.
 - When they are adding a new database with SSL off, Metabase may try with SSL first, so one Save can log two failures. The last one is the real error.
-- Call `read_logs` with the `database_id` of that database and level `warn`. A line that names the database and is newer than the newest change that the admin made can give the error.
+- Call `read_logs` with level `warn` and the name of that database as the text. A line that names the database and is newer than the newest change that the admin made can give the error.
 - If the connection test passes but questions still fail, call `question_status` for a failing question (find its id with `search`). It gives the error of each failed run. Call `read_logs` with level `error` and the text `Error processing query` for the time of a failed run. Only if neither shows the error, ask them to run the question again, and read the logs again.
 - Use the error to sort it into one of the groups below. If it does not clearly fit one, quote it to the admin and carry on with the questions instead of guessing.
 
