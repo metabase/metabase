@@ -16,7 +16,7 @@ Despite the name, trend lines are not related to the [Trend chart](../trend.md),
 
 ## Add a trend line
 
-You can add trend lines only when the query results have exactly one date column (for example, a grouping by date), that column is plotted on the x-axis, and the chart isn't grouped by any other column. For example, Count by Created At can have a trend line, but Count by Created At and Category can't.
+You can add trend lines only when the query results have exactly one date column (for example, a grouping by date), that column is plotted on the x-axis, and the chart isn't grouped by any other column. For example, `Count by Created At` can have a trend line, but `Count by Created At and Category` can't.
 
 In particular, this means you currently can't add a trend line to a scatterplot with two numeric axes.
 
@@ -56,7 +56,7 @@ On a chart with more than one series, change each series' trend line separately.
 
 When your chart shows multiple series, and those series correspond to different metrics with a shared date dimension (like Count and Average of Total by month), you can add trend lines for each series.
 
-If multiple series correspond to one metric with multiple groupings (like Count by month and category) as opposed to multiple metrics, you _cannot_ add multiple trend lines.
+If multiple series correspond to one metric with multiple groupings (like `Count by month and category`) as opposed to multiple metrics, you _cannot_ add multiple trend lines.
 
 To add trend lines to all series on the chart, toggle **Trend line** in the **Display** tab of the visualization settings. See [Add a trend line](#add-a-trend-line).
 

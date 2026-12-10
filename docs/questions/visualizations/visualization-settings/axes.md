@@ -81,7 +81,7 @@ For charts with multiple series (metrics), Metabase adds a second y-axis on the 
 
 ![A combo chart of orders per month as bars and average order total as a line. Without a split, the average runs low across the bars. With a split, the average gets its own axis on the right.](../../images/axes-split-y-axis.png)
 
-Turn off **Split y-axis when necessary** to keep every series on one y-axis. You can also configure which axis - left or right - should be used by which series.
+Turn off **Split y-axis when necessary** to keep every series on one y-axis. You can also configure which axis (left or right) should be used by which series.
 
 See [Use dual y-axes](#use-dual-y-axes) for working with split (dual) axes.
 

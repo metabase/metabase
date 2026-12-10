@@ -31,7 +31,7 @@ You can add columns to the tooltips on these charts:
 - [Scatterplots and bubble charts](../scatterplot-or-bubble-chart.md)
 - [Waterfall charts](../waterfall-chart.md)
 
-This lets you keep a chart simple while still showing extra values on hover. For example, if you have a question with two metrics (i.e., two summarizations - they don't have to be Metabase [metrics](../../../data-modeling/semantic-layer/metrics.md)), like this question that has both the count and average of subtotal:
+This lets you keep a chart simple while still showing extra values on hover. For example, if you have a question with two metrics (i.e., two summarizations, they don't have to be Metabase [metrics](../../../data-modeling/semantic-layer/metrics.md)), like this question that has both the count and average of subtotal:
 
 ![Question with multiple summarizations](../../images/multiple-metrics.png)
 

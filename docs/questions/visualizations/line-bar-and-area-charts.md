@@ -79,7 +79,7 @@ Some chart settings aren't available on row charts:
 - **Labels for each segment of a stacked bar.** On a stacked row chart, Metabase labels only the total for each row, not the segment for each series.
 - **Time-based or numeric category axes.** Each value of the column you group by gets its own row, in the order of your results, even when you group by a date or a number.
 - **Compacting or rotating category labels.** You can only show or hide the labels on the y-axis.
-- **Setting the number of tick marks** on the value axis.
+- **Setting the number of tick marks** on the value axis is not supported.
 - **Selecting a range to filter.** On line, bar, and area charts, you can drag across the chart to filter the results to that range. Row charts don't support this.
 
 ## Combo charts

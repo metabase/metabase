@@ -131,7 +131,7 @@ To show a number as a length of time, like how long a task took, set **Format** 
 
 ### Unit of duration
 
-The unit the column's values are in, from **Nanoseconds** to **Weeks**. The default is **Seconds**. For example, if your column stores the number of minutes a task took, choose **Minutes**, and Metabase displays `62` as `1:02:00`.
+The unit the column's values are stored in, from **Nanoseconds** to **Weeks**. The default is **Seconds**. For example, if your column stores the number of minutes a task took, choose **Minutes**, and Metabase displays `62` as `1:02:00`.
 
 ### Duration style
 
