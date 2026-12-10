@@ -1,0 +1,116 @@
+/* PROTOTYPE: the version menus inside the floating prototype panel.
+   The panel is Leva's, so these use Leva's theme variables (--leva-…), not
+   Metabase tokens: the panel should read as a tool, not as part of the design. */
+
+/* One menu: the versions of one setting, stacked */
+.menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--leva-space-sm);
+}
+
+/* The menus after the first get a line above them */
+.menu + .menu {
+  border-top: 1px solid var(--leva-colors-elevation1);
+}
+
+/* The setting's name above its items. Only shown when there are several menus. */
+.heading {
+  padding: 2px var(--leva-space-sm) 4px;
+  color: var(--leva-colors-highlight1);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* A version */
+.item {
+  padding: 6px var(--leva-space-sm);
+  border: 0;
+  border-radius: var(--leva-radii-sm);
+  background: transparent;
+  color: var(--leva-colors-highlight2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--leva-colors-elevation3);
+    color: var(--leva-colors-highlight3);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--leva-colors-accent2);
+  }
+
+  /* The version that's showing */
+  &[aria-checked="true"] {
+    background: var(--leva-colors-accent2);
+    color: var(--leva-colors-highlight3);
+  }
+}
+
+/* A switch for an on/off setting: its name on the left, the switch on the right.
+   It sits under the version menus, with a line above it. */
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--leva-space-sm);
+  width: 100%;
+  padding: 8px calc(2 * var(--leva-space-sm));
+  border: 0;
+  border-top: 1px solid var(--leva-colors-elevation1);
+  background: transparent;
+  color: var(--leva-colors-highlight2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--leva-colors-highlight3);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--leva-colors-accent2);
+  }
+}
+
+/* The setting's name */
+.toggleLabel {
+  flex: 1;
+}
+
+/* The switch: a pill with a round knob that slides right when it's on */
+.toggleTrack {
+  position: relative;
+  flex: none;
+  width: 26px;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--leva-colors-elevation3);
+  transition: background 120ms;
+
+  &::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--leva-colors-highlight2);
+    transition: transform 120ms;
+  }
+}
+
+/* The switch when the setting is on */
+.toggle[aria-checked="true"] .toggleTrack {
+  background: var(--leva-colors-accent2);
+
+  &::after {
+    background: var(--leva-colors-highlight3);
+    transform: translateX(12px);
+  }
+}
