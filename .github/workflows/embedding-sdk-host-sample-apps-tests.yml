@@ -68,7 +68,9 @@ jobs:
 
             if (isMainBranchRef) {
               return {
-                branch_name: '${{ env.SAMPLE_APP_MAIN_BRANCH_NAME }}',
+                // TEMPORARY (GRO-1240 verification, do not merge): test the
+                // sample repo's Next 16 branch instead of main.
+                branch_name: 'upgrade-next-16',
                 matrix: testSuites,
               };
             }
