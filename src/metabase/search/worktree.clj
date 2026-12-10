@@ -24,12 +24,12 @@
 (defn- do-with-build-lock
   "Call `thunk` holding the cluster lock that worktree index builds take, so that the nodes build one at a time."
   [thunk]
-  (if (= :mysql (mdb/db-type))
-    ;; MySQL index DDL commits implicitly, so the lock stays on a connection of its own.
-    (cluster-lock/with-detached-cluster-lock {:lock build-lock}
-      (thunk))
-    (cluster-lock/with-cluster-lock build-lock
-      (thunk))))
+  ;; The lock stays on a connection of its own, so the build's writes commit as they go, as a rebuild of the default
+  ;; worktree's index does, see `metabase.search.task.search-index`. The build writes its batches on other connections,
+  ;; which could not see a table and metadata row left uncommitted in the lock's transaction, and MySQL index DDL
+  ;; commits implicitly, which would end that transaction and release the lock.
+  (cluster-lock/with-detached-cluster-lock {:lock build-lock}
+    (thunk)))
 
 (defn served?
   "Whether an active engine serves searches in the remote sync worktree this thread works in from an index of it."
