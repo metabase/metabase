@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { createContext, useContext, useMemo } from "react";
 
 import { useSelector } from "metabase/redux";
 import type { State } from "metabase/redux/store";
@@ -12,10 +12,33 @@ import type {
 } from "metabase-types/api";
 
 import {
+  type CardMetadataOverrides,
   type MetadataSelectorOpts,
   getMetadata,
   getMetadataUnfiltered,
+  withCardMetadataOverrides,
 } from "./selectors";
+
+/**
+ * Cards whose metadata the hooks of this module use, below the provider, in
+ * place of the stored metadata of the cards with the same ids.
+ */
+export const CardMetadataOverridesContext =
+  createContext<CardMetadataOverrides | null>(null);
+
+/**
+ * The card metadata overrides in effect, for a component that calls a
+ * selector of this module rather than a hook.
+ */
+export const useCardMetadataOverrides = (): CardMetadataOverrides | null =>
+  useContext(CardMetadataOverridesContext);
+
+const getOverriddenMetadata = (
+  state: State,
+  opts: MetadataSelectorOpts | undefined,
+  cardOverrides: CardMetadataOverrides | null,
+): Lib.JsMetadata =>
+  withCardMetadataOverrides(getMetadata(state, opts), cardOverrides);
 
 /**
  * The metabase-lib provider for a database, built from the mirror.
@@ -33,7 +56,23 @@ export const selectMetadataProvider = (
   Lib.metadataProvider(databaseId, getMetadata(state, opts));
 
 /**
- * `selectMetadataProvider` for components.
+ * `selectMetadataProvider` with the cards of `cardOverrides` in place of the
+ * stored ones, for a component that takes the overrides from
+ * `useCardMetadataOverrides` and builds the provider at call time.
+ */
+export const selectMetadataProviderWithCardOverrides = (
+  state: State,
+  databaseId: DatabaseId | null,
+  cardOverrides: CardMetadataOverrides | null,
+): Lib.MetadataProvider =>
+  Lib.metadataProvider(
+    databaseId,
+    getOverriddenMetadata(state, undefined, cardOverrides),
+  );
+
+/**
+ * `selectMetadataProvider` for components, with the card metadata overrides
+ * in effect.
  *
  * Prefer this over reading `getMetadata` and calling `Lib.metadataProvider`,
  * so the metadata object stays inside this module. Code that cannot call
@@ -42,8 +81,15 @@ export const selectMetadataProvider = (
 export const useMetadataProvider = (
   databaseId: DatabaseId | null,
   opts?: MetadataSelectorOpts,
-): Lib.MetadataProvider =>
-  useSelector((state) => selectMetadataProvider(state, databaseId, opts));
+): Lib.MetadataProvider => {
+  const cardOverrides = useCardMetadataOverrides();
+  return useSelector((state) =>
+    Lib.metadataProvider(
+      databaseId,
+      getOverriddenMetadata(state, opts, cardOverrides),
+    ),
+  );
+};
 
 /**
  * A lookup from database id to provider, for callers that learn the database
@@ -187,11 +233,7 @@ const cardQuestionBuilders = new WeakMap<Lib.JsMetadata, CardQuestionBuilder>();
  * components. Memoised on the metadata object so it is stable in a
  * dependency array and as a selector result.
  */
-export const selectQuestionFromCardBuilder = (
-  state: State,
-  opts?: MetadataSelectorOpts,
-): CardQuestionBuilder => {
-  const metadata = getMetadata(state, opts);
+const cardQuestionBuilder = (metadata: Lib.JsMetadata): CardQuestionBuilder => {
   const cached = cardQuestionBuilders.get(metadata);
 
   if (cached) {
@@ -205,6 +247,11 @@ export const selectQuestionFromCardBuilder = (
   return build;
 };
 
+export const selectQuestionFromCardBuilder = (
+  state: State,
+  opts?: MetadataSelectorOpts,
+): CardQuestionBuilder => cardQuestionBuilder(getMetadata(state, opts));
+
 /**
  * `selectQuestionFromCardBuilder` for components that build at call time: in a
  * callback, in an effect, or once per item in a list. A component that wants
@@ -212,8 +259,12 @@ export const selectQuestionFromCardBuilder = (
  */
 export const useQuestionFromCardBuilder = (
   opts?: MetadataSelectorOpts,
-): CardQuestionBuilder =>
-  useSelector((state) => selectQuestionFromCardBuilder(state, opts));
+): CardQuestionBuilder => {
+  const cardOverrides = useCardMetadataOverrides();
+  return useSelector((state) =>
+    cardQuestionBuilder(getOverriddenMetadata(state, opts, cardOverrides)),
+  );
+};
 
 /**
  * The `Question` for a card, or `undefined` when there is no card to build
@@ -253,10 +304,9 @@ const draftQuestionBuilders = new WeakMap<
  * `selectQuestionFromOpts` as a builder. A builder for the same reason as
  * `selectQuestionFromCardBuilder`.
  */
-export const selectQuestionFromOptsBuilder = (
-  state: State,
+const draftQuestionBuilder = (
+  metadata: Lib.JsMetadata,
 ): DraftQuestionBuilder => {
-  const metadata = getMetadata(state);
   const cached = draftQuestionBuilders.get(metadata);
 
   if (cached) {
@@ -270,9 +320,19 @@ export const selectQuestionFromOptsBuilder = (
   return build;
 };
 
+export const selectQuestionFromOptsBuilder = (
+  state: State,
+): DraftQuestionBuilder => draftQuestionBuilder(getMetadata(state));
+
 /**
  * `selectQuestionFromOptsBuilder` for components. A builder rather than a
  * question, because a draft's options are assembled at call time.
  */
-export const useQuestionFromOptsBuilder = (): DraftQuestionBuilder =>
-  useSelector(selectQuestionFromOptsBuilder);
+export const useQuestionFromOptsBuilder = (): DraftQuestionBuilder => {
+  const cardOverrides = useCardMetadataOverrides();
+  return useSelector((state) =>
+    draftQuestionBuilder(
+      getOverriddenMetadata(state, undefined, cardOverrides),
+    ),
+  );
+};

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import { createSelector } from "@reduxjs/toolkit";
 import { normalize } from "normalizr";
+import _ from "underscore";
 
 import type { EntitiesState, State } from "metabase/redux/store";
 import { getSettings } from "metabase/settings";
@@ -8,6 +9,7 @@ import { formatField } from "metabase/utils/formatting";
 import type { JsMetadata } from "metabase-lib";
 import { getUniqueFieldId } from "metabase-lib/v1/metadata/utils/fields";
 import type {
+  Card,
   DatabaseId,
   FieldId,
   FieldReference,
@@ -201,6 +203,13 @@ function toJsMetadata(
   return metadata as unknown as JsMetadata;
 }
 
+function fromJsMetadata(
+  metadata: JsMetadata,
+): ReturnType<typeof getMetadataForOpts> {
+  // The inverse of `toJsMetadata`: every JsMetadata this module hands out is made by it
+  return metadata as unknown as ReturnType<typeof getMetadataForOpts>;
+}
+
 const NO_OPTS: MetadataSelectorOpts = {};
 
 /**
@@ -213,6 +222,69 @@ export const getMetadata = (
   state: State,
   props: MetadataSelectorOpts = NO_OPTS,
 ): JsMetadata => toJsMetadata(getMetadataForOpts(state, props));
+
+/**
+ * Cards whose metadata stands in for the stored metadata of cards with the same ids.
+ */
+export type CardMetadataOverrides = Pick<
+  Card,
+  | "id"
+  | "name"
+  | "type"
+  | "display"
+  | "database_id"
+  | "table_id"
+  | "result_metadata"
+  | "dataset_query"
+>[];
+
+const overriddenMetadata = new WeakMap<
+  JsMetadata,
+  WeakMap<CardMetadataOverrides, JsMetadata>
+>();
+
+/**
+ * `metadata` with each card of `cards` in place of the stored card of its id. The card's columns come from its
+ * `result_metadata`, so the virtual table that carries the stored card's columns is left out. Memoised on both
+ * arguments, so metabase-lib's caches on the result live as long as they do.
+ */
+export function withCardMetadataOverrides(
+  metadata: JsMetadata,
+  cards: CardMetadataOverrides | null,
+): JsMetadata {
+  if (cards == null || cards.length === 0) {
+    return metadata;
+  }
+  let byCards = overriddenMetadata.get(metadata);
+  if (byCards == null) {
+    byCards = new WeakMap();
+    overriddenMetadata.set(metadata, byCards);
+  }
+  const cached = byCards.get(cards);
+  if (cached != null) {
+    return cached;
+  }
+  const records = fromJsMetadata(metadata);
+  const overridden = toJsMetadata({
+    ...records,
+    questions: {
+      ...records.questions,
+      ...Object.fromEntries(
+        cards.map((card) => [
+          card.id,
+          // metabase-lib reads only the fields an override has.
+          { ...records.questions[card.id], ...card } as Card,
+        ]),
+      ),
+    },
+    tables: _.omit(
+      records.tables,
+      cards.map((card) => `card__${card.id}`),
+    ),
+  });
+  byCards.set(cards, overridden);
+  return overridden;
+}
 
 const UNFILTERED_OPTS: MetadataSelectorOpts = {
   includeHiddenTables: true,
