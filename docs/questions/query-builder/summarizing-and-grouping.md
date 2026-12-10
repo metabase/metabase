@@ -229,7 +229,7 @@ Each aggregation and grouping shows up as a chip in its section.
 
 To summarize or group by something that isn't a column yet, write a [custom expression](./expressions.md).
 
-1. In **Summarize by** or **Group by**, type `=`.
+1. In **Summarize by** or **Group by**, type `=`. Or click in the section, and pick **Custom aggregation** (in **Summarize by**) or **Custom column** (in **Group by**).
 
    A formula bar opens above the results.
 
@@ -263,7 +263,7 @@ In the sidebar, you can lay out your aggregations and groupings as a pivot table
 
 1. Click the **pivot table** icon next to **Group by**.
 
-   The sections become **Values**, **Columns**, and **Rows**.
+   The sections become **Values**, **Columns**, and **Rows**, and your groupings move to **Columns**.
 
 2. Add aggregations to **Values**, and columns to **Columns** and **Rows**, the same way you would in the other sections.
 

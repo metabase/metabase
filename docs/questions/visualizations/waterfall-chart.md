@@ -59,9 +59,9 @@ To compute the change from one row to the next, use the `Offset` [custom express
 
 To compute the change in sales from the previous month:
 
-1. In the query builder, click **Summarize**.
-2. Group by **Created At: Month**.
-3. Add a **Custom Expression** with the formula: `Sum([Sales]) - Offset(Sum([Sales]), -1)`. Name the column "Change in sales".
+1. On the results page of a query builder question, click **Summarize** to open the summarize sidebar.
+2. In **Summarize by**, select **Custom aggregation**, write the formula `Sum([Sales]) - Offset(Sum([Sales]), -1)` in the formula bar, and press Enter. To name the column "Change in sales", double-click its chip.
+3. In **Group by**, select **Created At**. To group by month, click the arrow on its chip, and select **Month**.
 
 The resulting question returns the data shape you need for a waterfall chart.
 
