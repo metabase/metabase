@@ -185,6 +185,7 @@
                    "a raw variable is a literal you wrap yourself (WHERE total > {{tag}}). "
                    "get_content's template_tags are accepted back verbatim; "
                    "snippet/card reference entries are ignored (the SQL configures them). "
+                   "On an update that keeps the database, a tag you leave out keeps its stored settings. "
                    "Full doc: learn(\"native-parameters\").")]
              (str/split-lines (ex-message e)))))))
 
@@ -414,7 +415,9 @@
         (doseq [condition ["total > {{d}}"
                            "total > ({{d}})"
                            "total IN (({{d}}))"
-                           "total BETWEEN {{d}} AND 100"]]
+                           "total BETWEEN {{d}} AND 100"
+                           "{{d}} = 10"
+                           "{{d}} <= total"]]
           (testing condition
             (let [sql     (str "SELECT * FROM orders WHERE " condition " LIMIT 50")
                   updated (call-tool scopes (str (random-uuid)) "question_write"
@@ -463,7 +466,7 @@
                                            :sql         "SELECT '{{d}}' AS example FROM orders WHERE {{d}}"}})
               saved   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
           (is (:isError updated))
-          (is (str/includes? (-> updated :content first :text) "outside quotes"))
+          (is (str/includes? (-> updated :content first :text) "outside quotes as a condition (WHERE {{d}})"))
           (is (= (lib/raw-native-query query) (lib/raw-native-query saved))))))))
 
 (deftest ^:parallel invalid-field-filter-use-test
@@ -480,6 +483,11 @@
                      "SELECT * FROM orders WHERE total >= ({{d}})"                                   comparison
                      "SELECT * FROM orders WHERE {{d}} AND f(x -> {{d}})"                            nil
                      "SELECT * FROM orders WHERE {{d}} AND f(flag => {{d}})"                         nil
+                     "SELECT * FROM orders WHERE {{d}} = 10"                                         comparison
+                     "SELECT * FROM orders WHERE ({{d}}) <= total"                                   comparison
+                     "SELECT * FROM orders WHERE {{d}} NOT IN (1, 2)"                                comparison
+                     "SELECT * FROM orders WHERE {{x}} = {{d}}"                                      comparison
+                     "SELECT * FROM orders WHERE {{d}} IS TRUE AND COALESCE({{d}}, FALSE)"           nil
                      ;; Comments and quoting rules of other dialects, with the placeholder outside quotes
                      "SELECT * FROM orders WHERE {{d}} -- was: category = '{{d}}'"                   nil
                      "/* category = '{{d}}' */ SELECT * FROM orders WHERE {{d}}"                     nil
@@ -496,6 +504,11 @@
     (let [sql (str "SELECT 1 FROM orders WHERE {{d}}"
                    (apply str (for [i (range 16000)] (str " $t" i "$"))))]
       (is (= ::done (deref (future (#'v2.question/invalid-field-filter-use sql #{"d"}) ::done) 5000 ::timeout))))))
+
+(deftest ^:parallel invalid-field-filter-use-scans-a-long-literal-test
+  (testing "the quoted-text scan does not recurse once per character of a literal"
+    (let [sql (str "SELECT * FROM orders WHERE {{d}} AND category = '" (str/join (repeat 200000 "ab''c")) "'")]
+      (is (nil? (#'v2.question/invalid-field-filter-use sql #{"d"}))))))
 
 (deftest update-native-sql-via-query-handle-keeps-field-filter-test
   (mt/with-model-cleanup [:model/McpQueryHandle]

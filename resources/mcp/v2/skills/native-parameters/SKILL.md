@@ -67,7 +67,7 @@ Wrap any clause that should drop when its value is empty, keyword included: `WHE
 - `{{#42}}` (or `{{#42-slug}}`) inlines card 42 as a subquery: `SELECT * FROM {{#42}}`, `WITH x AS {{#42}} …`. It runs with its own saved defaults; its parameters can't be set from the parent.
 - Its columns are the card's result columns. MBQL aggregations get machine names (`count`, `avg`, then `avg_2`) that collide with SQL keywords — quote them: `SELECT cs."avg", cs."count" FROM {{#42}} cs`. Run the card once to see the exact names.
 - `{{snippet: Name}}` splices an existing shared snippet (find via `search` or `get_content` type `snippet`).
-- Neither takes a value or wires to a dashboard parameter; nothing to configure in `template_tags` (entries `get_content` returns for them round-trip and are ignored).
+- Neither takes a value or wires to a dashboard parameter; nothing to configure in `template_tags` (entries `get_content` returns for them round-trip and are ignored). When an update keeps a card's database, a snippet reference the card already has keeps its snippet, even if that snippet was renamed and another snippet now has the name.
 
 ## Running and wiring
 
