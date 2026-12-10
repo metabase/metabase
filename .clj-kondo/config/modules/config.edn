@@ -4873,6 +4873,7 @@
            query-processor
            request
            startup
+           task
            users
            users.schema
            users.tenants
