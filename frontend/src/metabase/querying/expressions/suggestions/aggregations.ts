@@ -7,6 +7,7 @@ import { getSupportedClauses } from "../clause";
 import { tokenAtPos } from "../position";
 import { GROUP } from "../pratt";
 
+import { functionMatcher } from "./function-matcher";
 import {
   expressionClauseCompletion,
   fuzzyMatcher,
@@ -17,18 +18,29 @@ import {
 export type Options = {
   expressionMode: Lib.ExpressionMode;
   database: Pick<Database, "features"> | undefined;
+  hasCodeAssistance?: boolean;
 };
 
-export function suggestAggregations({ expressionMode, database }: Options) {
+export function suggestAggregations({
+  expressionMode,
+  database,
+  hasCodeAssistance = false,
+}: Options) {
   if (expressionMode !== "aggregation") {
     return null;
   }
 
   const aggregations = getSupportedClauses({ expressionMode, database }).map(
-    (agg) => expressionClauseCompletion(agg, { type: "aggregation" }),
+    (agg) =>
+      expressionClauseCompletion(agg, {
+        type: "aggregation",
+        hasPlaceholders: hasCodeAssistance,
+      }),
   );
 
-  const matcher = fuzzyMatcher(aggregations);
+  const matcher = hasCodeAssistance
+    ? functionMatcher(aggregations)
+    : fuzzyMatcher(aggregations);
 
   return function (context: CompletionContext) {
     const source = context.state.doc.toString();
@@ -49,10 +61,8 @@ export function suggestAggregations({ expressionMode, database }: Options) {
       apply: next?.type === GROUP ? undefined : option.apply,
     }));
 
-    return {
-      from: token.start,
-      to: token.end,
-      options,
-    };
+    const result = { from: token.start, to: token.end, options };
+    // Aliases match words that CodeMirror's own filter would drop.
+    return hasCodeAssistance ? { ...result, filter: false } : result;
   };
 }

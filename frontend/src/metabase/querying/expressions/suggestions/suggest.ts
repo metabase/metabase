@@ -1,8 +1,10 @@
 import {
   type Completion,
   type CompletionContext,
+  type CompletionResult,
   autocompletion,
 } from "@codemirror/autocomplete";
+import type { Extension } from "@codemirror/state";
 
 import { isNotNull } from "metabase/utils/types";
 import type * as Lib from "metabase-lib";
@@ -15,28 +17,89 @@ export type SuggestOptions = {
   expressionMode: Lib.ExpressionMode;
   availableColumns: Lib.ColumnMetadata[];
   availableMetrics?: Lib.MetricMetadata[];
+  /**
+   * Suggests common functions in an empty editor, matches functions by alias, inserts argument
+   * placeholders, and only suggests the columns that fit the argument at the cursor.
+   */
+  hasCodeAssistance?: boolean;
 };
 
+import { getSupportedClauses } from "../clause";
+
 import { suggestAggregations } from "./aggregations";
+import { openWhenEmpty, suggestCommonFunctions } from "./common-functions";
 import { suggestFields } from "./fields";
 import { suggestFunctions } from "./functions";
 import { suggestLiterals } from "./literals";
 import { suggestMeasures } from "./measures";
 import { suggestMetrics } from "./metrics";
+import { placeholderTyping } from "./placeholder-typing";
+import { argumentPlaceholders, isOnPlaceholder } from "./placeholders";
+import { inSections } from "./sections";
 import { suggestSegments } from "./segments";
+import { hasLettersInOrder } from "./util";
 
-export function suggestions(options: SuggestOptions) {
+export function suggestions(options: SuggestOptions): Extension {
+  if (options.hasCodeAssistance) {
+    return assistedSuggestions(options);
+  }
+  return autocompletion({
+    ...AUTOCOMPLETION_CONFIG,
+    override: [
+      combine(
+        [
+          suggestLiterals(),
+          suggestFunctions(options),
+          suggestAggregations(options),
+          suggestFields(options),
+          suggestMetrics(options),
+          suggestMeasures(options),
+          suggestSegments(options),
+        ].filter(isNotNull),
+      ),
+    ],
+  });
+}
+
+const AUTOCOMPLETION_CONFIG = {
+  closeOnBlur: false,
+  activateOnTyping: true,
+  activateOnTypingDelay: 0,
+};
+
+function assistedSuggestions(options: SuggestOptions): Extension {
   const sources = [
-    suggestLiterals(),
-    suggestFunctions(options),
-    suggestAggregations(options),
+    suggestCommonFunctions(options),
+    quietOnPlaceholder(suggestFunctions(options)),
+    quietOnPlaceholder(suggestAggregations(options)),
     suggestFields(options),
-    suggestMetrics(options),
-    suggestMeasures(options),
-    suggestSegments(options),
+    quietOnPlaceholder(suggestLiterals()),
+    quietOnPlaceholder(suggestMetrics(options)),
+    quietOnPlaceholder(suggestMeasures(options)),
+    quietOnPlaceholder(suggestSegments(options)),
   ].filter(isNotNull);
+  const completion = autocompletion({
+    ...AUTOCOMPLETION_CONFIG,
+    override: [inSections(combine(sources.map(withOwnFilter)))],
+  });
 
-  function complete(context: CompletionContext) {
+  const clauses = getSupportedClauses(options);
+  const getClause = (name: string) =>
+    clauses.find(
+      (clause) => clause.displayName.toLowerCase() === name.toLowerCase(),
+    );
+  return [
+    completion,
+    argumentPlaceholders(getClause),
+    placeholderTyping(),
+    openWhenEmpty(),
+  ];
+}
+
+type Source = (context: CompletionContext) => CompletionResult | null;
+
+function combine(sources: Source[]) {
+  return function complete(context: CompletionContext) {
     const results = sources
       .map((source) => source(context))
       .filter(isNotNull)
@@ -51,12 +114,35 @@ export function suggestions(options: SuggestOptions) {
       ...matches[0],
       options: matches.flatMap<Completion>((result) => result.options),
     };
-  }
+  };
+}
 
-  return autocompletion({
-    closeOnBlur: false,
-    activateOnTyping: true,
-    activateOnTypingDelay: 0,
-    override: [complete],
-  });
+/**
+ * Filters the options of a source that relies on CodeMirror's filter, which keeps the options
+ * whose label has the typed letters in order. The combined result can't use that filter, because
+ * it would drop the functions matched by an alias.
+ */
+function withOwnFilter(source: Source): Source {
+  return (context) => {
+    const result = source(context);
+    if (result == null || result.filter === false) {
+      return result;
+    }
+    const word = context.state.sliceDoc(result.from, context.pos);
+    return {
+      ...result,
+      options: result.options.filter((option) =>
+        hasLettersInOrder(option.label, word),
+      ),
+      filter: false,
+    };
+  };
+}
+
+/** On a placeholder, only the columns that can replace it show. */
+function quietOnPlaceholder(source: Source | null): Source | null {
+  if (source == null) {
+    return null;
+  }
+  return (context) => (isOnPlaceholder(context.state) ? null : source(context));
 }

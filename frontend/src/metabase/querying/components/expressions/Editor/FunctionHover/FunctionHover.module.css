@@ -1,0 +1,9 @@
+.card {
+  width: 400px;
+  max-height: 500px;
+  overflow-y: auto;
+  font-size: 14px;
+  background-color: var(--mb-color-background_surface-primary);
+  border-radius: var(--mantine-radius-md);
+  box-shadow: var(--mantine-shadow-sm_outline);
+}

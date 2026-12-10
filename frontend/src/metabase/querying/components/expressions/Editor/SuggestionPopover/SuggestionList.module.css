@@ -1,0 +1,153 @@
+.heading {
+  flex-shrink: 0;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-xl);
+  box-shadow: inset 0 -0.5px 0 0 var(--mb-color-border-neutral-strong);
+  color: var(--mb-color-text-secondary);
+  font-size: 12px;
+  line-height: 1.15;
+}
+
+/* Mantine's scroll area, with its thin scrollbar. Its viewport takes the height of the options,
+   up to what is left of the 500px popover. */
+.scrollArea {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+
+  .viewport {
+    flex: 0 1 auto;
+    height: auto;
+    min-height: 0;
+  }
+}
+
+.listbox {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--mantine-spacing-sm);
+}
+
+/* The heading of a group, like "Suggested". */
+.section {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding-inline: var(--mantine-spacing-sm);
+  color: var(--mb-color-text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* The line between two groups, across the whole list. */
+.divider {
+  flex-shrink: 0;
+  margin: var(--mantine-spacing-sm) calc(-1 * var(--mantine-spacing-sm));
+  border-top: 0.5px solid var(--mb-color-border-neutral-strong);
+}
+
+.item {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding-inline: var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--mb-color-background_surface-brand-subtle);
+  }
+
+  &[aria-selected="true"] {
+    background-color: var(--mb-color-background_surface-brand-strong-hover);
+
+    .name,
+    .description,
+    .hint {
+      color: var(--mb-color-text-primary-inverse);
+    }
+
+    .parens {
+      color: var(--mb-color-text-disabled-inverse);
+    }
+
+    /* The icons have their own colors. */
+    .icon {
+      filter: brightness(0) invert(1);
+    }
+  }
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  flex: 1;
+  min-width: 0;
+  color: var(--mb-color-text-primary);
+  font-family: var(--mb-default-monospace-font-family);
+  font-size: 13.5px;
+  line-height: 1.22;
+  white-space: nowrap;
+
+  &.withDescription {
+    flex: 0 0 200px;
+  }
+
+  &.columnName {
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 20px;
+  }
+}
+
+.icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.functionIcon {
+  color: var(--mb-color-core-red-saturated);
+}
+
+.columnIcon {
+  color: var(--mb-color-icon-brand);
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.matchText {
+  white-space: nowrap;
+}
+
+.parens {
+  color: var(--mb-color-text-disabled);
+}
+
+.description {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--mb-color-text-secondary);
+  font-size: 12px;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Why an option matches when its label doesn't show it, like an alias. */
+.hint {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--mb-color-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}

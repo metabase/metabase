@@ -120,7 +120,7 @@ export function HelpText({
         className={S.usage}
         onMouseDown={handleMouseDown}
         data-testid="expression-helper-popover-structure"
-        role="button"
+        role={onToggle ? "button" : undefined}
       >
         <Box>
           {structure}
@@ -145,13 +145,15 @@ export function HelpText({
             </>
           }
         </Box>
-        <UnstyledButton className={S.toggle} px="sm">
-          <Icon
-            name="chevronright"
-            width={12}
-            className={cx(S.chevron, { [S.open]: open })}
-          />
-        </UnstyledButton>
+        {onToggle && (
+          <UnstyledButton className={S.toggle} px="sm">
+            <Icon
+              name="chevronright"
+              width={12}
+              className={cx(S.chevron, { [S.open]: open })}
+            />
+          </UnstyledButton>
+        )}
       </Flex>
 
       {open && (

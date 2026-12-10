@@ -37,6 +37,18 @@
   :global(.cm-placeholder) {
     color: var(--mb-color-text-disabled);
   }
+
+  :global(.cm-content .cm-snippetField) {
+    font-style: normal;
+  }
+
+  /* The argument names of an inserted function, until the user changes them */
+  :global(.cm-content .cm-argument-placeholder) {
+    &,
+    & * {
+      color: var(--mb-color-text-disabled);
+    }
+  }
 }
 
 .equalsSign {

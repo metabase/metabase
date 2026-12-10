@@ -4,6 +4,7 @@ import { isNotNull } from "metabase/utils/types";
 import type * as Lib from "metabase-lib";
 import {
   AGGREGATION_FUNCTIONS,
+  CLAUSE_ALIASES,
   EXPRESSION_FUNCTIONS,
   type MBQLClauseDefinition,
   type MBQLClauseFunctionConfig,
@@ -40,6 +41,7 @@ export function getClauseDefinition(
     hasOptions: Boolean(defn.hasOptions),
     multiple: Boolean(defn.multiple),
     args,
+    aliases: CLAUSE_ALIASES[name] ?? [],
   };
 }
 

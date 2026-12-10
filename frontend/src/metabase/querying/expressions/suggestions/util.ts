@@ -15,6 +15,8 @@ import {
   type Token,
 } from "../pratt";
 
+import { withPlaceholders } from "./placeholders";
+import { signatureSnippet } from "./signature";
 import type { ExpressionSuggestion } from "./types";
 
 export function expressionClauseCompletion(
@@ -22,17 +24,32 @@ export function expressionClauseCompletion(
   {
     type,
     matches,
+    hasPlaceholders = false,
   }: {
     type: string;
     matches?: [number, number][];
+    /** Inserts the required arguments as placeholders, with a stop after the call. */
+    hasPlaceholders?: boolean;
   },
 ): ExpressionSuggestion {
-  const completion = snippetCompletion(expressionClauseSnippet(clause), {
+  const options = {
     type,
     label: clause.displayName,
     displayLabel: clause.displayName,
-  });
-  return { ...completion, icon: "function", matches };
+  };
+  if (!hasPlaceholders) {
+    const completion = snippetCompletion(
+      expressionClauseSnippet(clause),
+      options,
+    );
+    return { ...completion, icon: "function", matches };
+  }
+  const template = signatureSnippet(clause);
+  const completion = withPlaceholders(
+    snippetCompletion(template, options),
+    template,
+  );
+  return { ...completion, icon: "function", clauseName: clause.name, matches };
 }
 
 export function expressionClauseSnippet(clause: Lib.MBQLClauseFunctionConfig) {
@@ -89,4 +106,17 @@ export function isPotentialFunctionPrefix(token: Token) {
 
 export function isFieldReference(token: Token | null) {
   return token != null && token.type === FIELD;
+}
+
+/** True when the label has the letters of the word in order, like CodeMirror's own filter. */
+export function hasLettersInOrder(label: string, word: string) {
+  const text = label.toLowerCase();
+  let position = 0;
+  for (const letter of word.toLowerCase()) {
+    position = text.indexOf(letter, position) + 1;
+    if (position === 0) {
+      return false;
+    }
+  }
+  return true;
 }

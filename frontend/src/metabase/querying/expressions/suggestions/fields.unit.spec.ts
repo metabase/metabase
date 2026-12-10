@@ -10,7 +10,11 @@ import {
   createMockField,
   createMockTable,
 } from "metabase-types/api/mocks";
-import { ORDERS_ID, REVIEWS_ID } from "metabase-types/api/mocks/presets";
+import {
+  ORDERS_ID,
+  PRODUCTS_ID,
+  REVIEWS_ID,
+} from "metabase-types/api/mocks/presets";
 
 import { columnsForExpressionMode } from "../mode";
 import { queryWithAggregation, sharedProvider } from "../test/shared";
@@ -176,6 +180,55 @@ describe("suggestFields", () => {
     const complete = setup();
     const results = complete("[Em|a]");
     expect(results).toEqual({ ...RESULTS, to: 5 });
+  });
+
+  describe("with code assistance", () => {
+    async function getLabels(doc: string) {
+      const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+      });
+      const source = suggestFields({
+        query,
+        stageIndex: 0,
+        availableColumns: columnsForExpressionMode({
+          query,
+          stageIndex: 0,
+          expressionMode: "expression",
+        }),
+        hasCodeAssistance: true,
+      });
+      const result = await complete(source, doc);
+      return result?.options.map((option) => option.displayLabel);
+    }
+
+    it("should suggest only the columns of the type a function argument takes", async () => {
+      expect(await getLabels("lower([|")).toEqual([
+        "Category",
+        "Ean",
+        "Title",
+        "Vendor",
+      ]);
+      expect(await getLabels("year([|")).toEqual(["Created At"]);
+    });
+
+    it("should suggest every column for an argument of any type", async () => {
+      expect(await getLabels("coalesce([|")).toHaveLength(8);
+    });
+
+    it("should suggest no column for an argument that must be typed out", async () => {
+      expect(
+        await getLabels("datetimeDiff([Created At], [Created At], [|"),
+      ).toEqual([]);
+    });
+
+    it("should use the type of the repeated argument after the defined ones", async () => {
+      expect(await getLabels("contains([Title], [Vendor], [|")).toEqual([
+        "Category",
+        "Ean",
+        "Title",
+        "Vendor",
+      ]);
+    });
   });
 
   it("should suggest foreign fields", () => {
