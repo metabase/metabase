@@ -146,8 +146,8 @@
   "Call `f` with the id of a Transform whose target is in `db-id` and whose checkpoint is \"9\"."
   [db-id f]
   (mt/with-temp [:model/Transform {transform-id :id} {:target {:type     "table"
-                                                                 :name     (str "t_" (u/generate-nano-id))
-                                                                 :database db-id}}]
+                                                               :name     (str "t_" (u/generate-nano-id))
+                                                               :database db-id}}]
     ;; on the table: a plain insert derives no `target_db_id`, and a run saves the checkpoint this way
     (t2/update! (t2/table-name :model/Transform) :id transform-id {:target_db_id db-id :last_checkpoint_value "9"})
     (f transform-id)))
