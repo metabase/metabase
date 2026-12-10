@@ -14,7 +14,7 @@ Git integration stores your [Library](./library.md), [transforms](../transforms/
 
 Git integration syncs:
 
-- The Library: published tables with their segments and measures, metrics, [data apps](../../data-apps/build.md#what-syncs-with-a-data-app), SQL snippets, [data actions](../data-actions.md), and the glossary.
+- The Library: published tables (with their metadata, segments, and measures), metrics, [data apps](../../data-apps/build.md#what-syncs-with-a-data-app), SQL snippets, [data actions](../data-actions.md), and the glossary.
 - Transforms: their tags, tests, folders, and Python libraries.
 - [Other collections](#syncing-other-collections) you choose: their questions, models, dashboards, documents, timelines, and events.
 
@@ -24,11 +24,11 @@ Metabase doesn't sync any of your data. All Metabase stores in Git are [YAML fil
 
 Here's a basic Git integration workflow:
 
-1. In your development Metabase (set to pull and push changes), publish a table or create a metric in the Library, or build a dashboard in a synced collection.
+1. In your development Metabase (set to **Pull and push changes**), publish a table or create a metric in the Library, or build a dashboard in a synced collection.
 2. From the development Metabase, push the change to a Git branch.
 3. Open a pull request for review.
 4. Merge the pull request to your main branch.
-5. Your production Metabase (set to pull changes only) pulls in the change.
+5. Your production Metabase (set to **Pull changes only**) pulls in the change.
 
 Two Metabases that point at the same branch share the same Library. A new Metabase has nothing to push, so its first pull doesn’t conflict.
 
@@ -43,15 +43,15 @@ Your repository can't change users, groups, or permissions, because those [don't
 ### Git integration has two modes for different roles
 
 - **Pull and push changes, for your development Metabase.** Create and edit Library content, transforms, and the content of other synced collections. You can [push](#pushing-changes-to-git) and [pull](#pulling-changes-from-git) changes to and from your repository. To have multiple people work on different branches in the same Metabase, use [worktrees](#worktrees).
-- **Pull changes only, for your production Metabase.** Metabase only [pulls](#pulling-changes-from-git) changes, typically from your main branch. You can't edit content in the Library or other synced collections, create segments or measures on published tables, or edit transforms. By default, Metabase [pulls changes automatically](#pulling-changes-automatically) every five minutes. Keep your production Metabase on Pull changes only so that every change goes through Git.
+- **Pull changes only, for your production Metabase.** Metabase only [pulls](#pulling-changes-from-git) changes, typically from your main branch. You can't edit content in the Library or other synced collections, create segments or measures on published tables, or edit transforms. By default, Metabase [pulls changes automatically](#pulling-changes-automatically) every five minutes. Keep your production Metabase set to **Pull changes only** so that every change goes through Git.
 
 ### Content is stored as YAML files
 
 Git integration stores your content as [YAML files](../../installation-and-operation/serialization.md#example-of-a-serialized-question) in your Git repository. Each published table, metric, transform, and item in a synced collection becomes a YAML file that can be reviewed in pull requests and versioned like code.
 
-### Git integration excludes table metadata
+### Git integration syncs metadata for published tables only
 
-Table metadata doesn't sync. Table metadata includes things like table names, column types, descriptions, and visibility settings. If you need to version table metadata, use [serialization](../../installation-and-operation/serialization.md) instead.
+For tables that you publish to the Library, Git integration syncs the metadata you set in Metabase, including display names, descriptions, visibility settings, and field settings like semantic types. Metadata for tables that aren't published doesn't sync. To version metadata for all your tables, use [serialization](../../installation-and-operation/serialization.md) instead.
 
 ### One main branch
 
@@ -59,7 +59,7 @@ Each Metabase syncs with one main branch, which is what people see by default. T
 
 ### Protect the main branch
 
-When your Metabase is set to pull and push changes, you can turn on **Protect the main branch**. When you protect the main branch, you can't edit synced content on the main branch directly. Instead, you must make changes in [worktrees](#worktrees) and merge your changes into the main branch through a pull request.
+When your Metabase is set to **Pull and push changes**, you can turn on **Protect the main branch**. When you protect the main branch, you can't edit synced content on the main branch directly. Instead, you must make changes in [worktrees](#worktrees) and merge your changes into the main branch through a pull request.
 
 When the main branch has unpushed changes, you can't turn on **Protect the main branch**. Push your changes first.
 
@@ -111,7 +111,7 @@ Create a personal access token with read and write repository access. Copy the t
 
 ### 3. Connect your development Metabase to your repository
 
-You can set any Metabase to pull and push changes. We also offer [Development instances](../../installation-and-operation/development-instance.md) that you can use for Git integration or any other kind of development.
+You can set any Metabase to **Pull and push changes**. We also offer [Development instances](../../installation-and-operation/development-instance.md) that you can use for Git integration or any other kind of development.
 
 In the Metabase that you use for development:
 
@@ -201,14 +201,14 @@ In your production Metabase:
 
 By default, Metabase checks the branch for changes every five minutes. To stop automatic pulls, expand **Advanced** and turn off **Pull changes automatically**.
 
-A Metabase that only pulls changes doesn’t create a Library of its own. It gets the Library from the pull.
+A Metabase set to **Pull changes only** doesn’t create a Library of its own. It gets the Library from the pull.
 
 At this point, you should be all set up. Exit Admin, then reload your browser. You should see the Library in your production Metabase.
 
 On self-hosted Metabases, you can also set up Git integration on a production Metabase with environment variables.
 
 - [`MB_GIT_SYNC_URL`](../../configuring-metabase/environment-variables.md#mb_git_sync_url)
-- [`MB_GIT_SYNC_TYPE`](../../configuring-metabase/environment-variables.md#mb_git_sync_type). Use `read-only` for Pull changes only and `read-write` for Pull and push changes.
+- [`MB_GIT_SYNC_TYPE`](../../configuring-metabase/environment-variables.md#mb_git_sync_type). Use `read-only` for **Pull changes only** and `read-write` for **Pull and push changes**.
 - [`MB_GIT_SYNC_TOKEN`](../../configuring-metabase/environment-variables.md#mb_git_sync_token)
 - [`MB_GIT_SYNC_BRANCH`](../../configuring-metabase/environment-variables.md#mb_git_sync_branch)
 - [`MB_GIT_SYNC_AUTO_IMPORT`](../../configuring-metabase/environment-variables.md#mb_git_sync_auto_import)
@@ -334,7 +334,7 @@ Git integration uses the same serialization format as the [Metabase CLI serializ
 **What syncs:**
 
 - The Library's collection structure
-- Published tables with their segments and measures
+- Published tables with their metadata, segments, and measures
 - Metrics
 - [Data apps](../../data-apps/build.md#what-syncs-with-a-data-app). Metabase syncs the app's manifest, bundle, and collection, but ignores the app's source code. You (or your agent) commit all of these to the same repository, including the source code, so that you can edit the app over time.
 - SQL snippets
@@ -352,7 +352,7 @@ If you [sync other collections](#syncing-other-collections), Metabase also syncs
 - Transform jobs
 - Built-in transform tags and the default `common.py`
 - Personal collections, and any other collections you don't [choose to sync](#syncing-other-collections)
-- Table metadata (table names, column types, descriptions, visibility settings, etc.)
+- Metadata for tables that aren't published to the Library
 - A data app's live or draft status, and its group access
 
 ### Synced content that uses a database your Metabase doesn't have
@@ -363,11 +363,11 @@ Synced content points to databases by their display name, so give the database t
 
 A worktree is a working copy of your synced content. Each worktree is tied to one Git branch. With worktrees, multiple admins can work on different branches in the same Metabase at the same time.
 
-Your Metabase has one main branch, which is what people see by default. To change the main branch, go to **Admin** > **Settings** > **Git integration**. When you check out a worktree, only your view changes.
+Your Metabase has one main branch, which is what people see by default. To change the main branch, go to **Admin** > **Settings** > **Git integration** and expand **Advanced**. When you check out a worktree, only your view changes.
 
 Only admins can use worktrees, but anyone with [write access to your repository](#treat-write-access-to-your-repository-like-admin-access) can create branches and push changes.
 
-Worktrees are only available when your Metabase is set to pull and push changes. To switch to Pull changes only, you must delete your worktrees first.
+Worktrees are only available when your Metabase is set to **Pull and push changes**. To switch to **Pull changes only**, you must delete your worktrees first.
 
 ### Create a worktree
 
@@ -408,7 +408,7 @@ Metabase commits your changes to the worktree's branch. To merge your changes in
 1. In your Git repository, open a pull request from the worktree's branch to the main branch.
 2. Review the changes and merge the pull request.
 
-After you merge, check out the main branch in Metabase and pull the changes. You can also wait for Metabase to [pull the changes automatically](#pulling-changes-automatically).
+After you merge, check out the main branch in Metabase and pull the changes. A production Metabase set to **Pull changes only** [pulls the merged changes automatically](#pulling-changes-automatically).
 
 ### Delete a worktree
 
@@ -423,12 +423,13 @@ Deleting a worktree discards the changes you haven't pushed. The branch stays in
 A worktree isolates your content, not the data in your database. Some features are unavailable while you're in a worktree.
 
 - You can't write to your database. This includes running transforms, running data actions, editing table data, and uploading CSV files.
+- You can't make some changes in Admin, including adding people, creating tenants, adding or editing database connections, granting collection permissions, changing caching settings, and changing the Git integration settings. Check out the main branch first.
 - You can't create alerts or subscriptions.
 - Usage analytics is unavailable.
 
 ## Pushing changes to Git
 
-You can only push changes from a Metabase that's set to pull and push changes.
+You can only push changes from a Metabase that's set to **Pull and push changes**.
 
 ### Committing and pushing your changes
 
@@ -449,11 +450,11 @@ If the branch changed since your last sync, Metabase asks how to handle the bran
 
 You can pull changes in either mode.
 
-If your Metabase is set to pull and push changes, click the branch name at the top of the Data Studio sidebar and select **Pull changes**. Metabase imports the latest content from Git.
+If your Metabase is set to **Pull and push changes**, click the branch name at the top of the Data Studio sidebar and select **Pull changes**. Metabase imports the latest content from Git.
 
 If you're in a worktree, Metabase pulls from the worktree's branch. Otherwise, Metabase pulls from the main branch.
 
-If your Metabase is set to pull changes only, go to **Admin** > **Settings** > **Git integration**, expand **Advanced**, and click **Pull changes now**.
+If your Metabase is set to **Pull changes only**, go to **Admin** > **Settings** > **Git integration**, expand **Advanced**, and click **Pull changes now**.
 
 If changes don't appear after pulling:
 
@@ -472,7 +473,7 @@ When in doubt, keep your changes. That way you won't lose any work.
 
 ### Pulling changes automatically
 
-When your Metabase is set to pull changes only, Metabase checks your branch for changes every five minutes and pulls them. Automatic pulls are on by default.
+When your Metabase is set to **Pull changes only**, Metabase checks your branch for changes every five minutes and pulls them. Automatic pulls are on by default.
 
 To turn automatic pulls off or on:
 
@@ -493,7 +494,7 @@ In your development Metabase:
 3. Click **Save changes**.
 4. [Push your changes](#committing-and-pushing-your-changes).
 
-Your production Metabase gets these collections when it pulls, and they're read-only there. You can't change which collections sync on a Metabase that only pulls changes.
+Your production Metabase gets these collections when it pulls, and they're read-only there. You can't change which collections sync on a Metabase set to **Pull changes only**.
 
 If a collection uses items from a collection that isn't synced, Metabase shows you what's missing when you save. You can sync those collections from there. See [Items in synced collections must be self-contained](#items-in-synced-collections-must-be-self-contained).
 
@@ -558,7 +559,7 @@ When you turn off Git integration:
 - Your Library, transforms, and any other synced content remain in your Metabase (they're not deleted).
 - Synced collections become regular collections that you can edit like any other collection.
 - Metabase deletes your worktrees, including changes you haven't pushed.
-- You can turn Git integration back on later by reconnecting to a repository, but any changes you made after disabling can be overwritten when you enable sync again.
+- You can turn Git integration back on later by reconnecting to a repository, but any changes you make while it's off can be overwritten when you sync again.
 
 ## Migrating existing content to Git integration
 
@@ -575,12 +576,12 @@ Keep doing what you're doing.
 
 If you want to switch fully to Git integration, we recommend starting with a new repo:
 
-1. In a Metabase that's set to pull and push changes, [create a worktree](#create-a-worktree) for a new branch.
+1. In a Metabase that's set to **Pull and push changes**, [create a worktree](#create-a-worktree) for a new branch.
 2. Import your data to your Metabase with the serialization command as you normally would.
 3. Publish the tables and move the metrics you want to sync into the Library, and [sync the collections](#syncing-other-collections) that hold your other content.
 4. Push up your changes to the new repo.
 
-Git integration does NOT sync table metadata, so if you're importing and exporting your [table metadata](../metadata/metadata-editing.md), you should stick with serialization.
+Git integration only syncs metadata for published tables. If you import and export [table metadata](../metadata/metadata-editing.md) for other tables, stick with serialization.
 
 ## Further reading
 

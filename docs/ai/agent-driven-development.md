@@ -107,7 +107,7 @@ The agent writes the CLI commands and creates the questions and dashboard for yo
 
 ### 1. Configure Git integration on both Metabase instances
 
-In your development Metabase, configure [Git integration set to pull and push changes](../data-modeling/semantic-layer/git-integration.md#setting-up-git-integration) pointed at your repo.
+In your development Metabase, configure [Git integration set to **Pull and push changes**](../data-modeling/semantic-layer/git-integration.md#setting-up-git-integration) pointed at your repo.
 
 Set up Git integration in your production Metabase with **Pull changes only**, pointed at the same repo.
 
