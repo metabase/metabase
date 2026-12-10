@@ -94,15 +94,32 @@
         (finally
           (set-session-timeout! conn set-sql previous))))))
 
+(defn- do-with-postgres-lock-timeout
+  [^Connection conn timeout-ms thunk]
+  (if (.getAutoCommit conn)
+    (mdb.connection/do-with-independent-connection-transaction
+     conn (fn [conn] (do-with-postgres-lock-timeout conn timeout-ms thunk)))
+    ;; SET LOCAL ends with the transaction, so a transaction-pooling proxy such as PgBouncer applies the limit to the
+    ;; server connection that runs the statements and never hands it to another client.
+    (let [previous (read-session-timeout conn "SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'")
+          timeout  (if (zero? previous) timeout-ms (min timeout-ms previous))]
+      (if (= timeout previous)
+        (thunk)
+        (do
+          (set-session-timeout! conn "SET LOCAL lock_timeout = " timeout)
+          ;; A thunk that throws leaves the transaction to roll back, and the rollback drops the limit.
+          (let [result (thunk)]
+            (set-session-timeout! conn "SET LOCAL lock_timeout = " previous)
+            result))))))
+
 (defn do-with-lock-timeout
   "Run `thunk` with the app DB's native lock wait limited to `timeout-ms`.
   Keep shorter session limits and restore them after the call.
+  On PostgreSQL, `thunk` runs in a transaction on `conn`, joining the open one if there is one.
   MySQL and MariaDB use whole seconds, with a one-second minimum."
   [conn timeout-ms thunk]
   (case (mdb.connection/db-type)
-    :postgres (with-session-timeout conn
-                "SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'"
-                "SET lock_timeout = " timeout-ms zero? thunk)
+    :postgres (do-with-postgres-lock-timeout conn timeout-ms thunk)
     :h2       (with-session-timeout conn "SELECT LOCK_TIMEOUT()" "SET LOCK_TIMEOUT " timeout-ms (constantly false) thunk)
     :mysql    (let [seconds (max 1 (quot timeout-ms 1000))]
                 (with-session-timeout

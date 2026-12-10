@@ -684,11 +684,21 @@
    [:last_renewed_at ms/TemporalInstant]
    [:expires_at ms/TemporalInstant]])
 
-(mu/defn insert-lease!
-  "Insert the search index lease `row` on `conn`."
+(mu/defn insert-lease! :- :boolean
+  "Insert the search index lease `row` on `conn`, and return true.
+  On PostgreSQL, return false when a lease already holds the coordinate.
+  Other app databases throw a duplicate-key error then."
   [conn :- (ms/InstanceOfClass java.sql.Connection)
    row  :- LeaseRow]
-  (t2/insert! :conn conn :search_index_lease row))
+  (if (= :postgres (mdb/db-type))
+    ;; A failed INSERT would abort the caller's transaction.
+    (pos? (t2/query-one conn {:insert-into :search_index_lease
+                              :values      [row]
+                              :on-conflict [:engine :version :lang_code]
+                              :do-nothing  true}))
+    (do
+      (t2/insert! :conn conn :search_index_lease row)
+      true)))
 
 (mu/defn lease-status
   "Return the lease status at the sampled database time. Return nil when the row is absent."

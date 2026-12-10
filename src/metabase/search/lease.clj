@@ -151,7 +151,6 @@
   (try
     (search.db/insert-lease! conn (select-keys claim [:engine :version :lang_code :owner
                                                       :acquired_at :last_renewed_at :expires_at]))
-    true
     (catch Exception e
       (if (duplicate-key-violation? e)
         false
@@ -183,7 +182,7 @@
                                 :last-renewal-start-ns attempt-start-ns)
         row              (select-keys claim [:owner :acquired_at :last_renewed_at :expires_at])]
     ;; The reads above spend part of the budget, so bound the write's lock wait by what is left now.
-    ;; Record the write inside the bound: restoring the session limit can throw after the row has committed.
+    ;; Record the write inside the bound: restoring the limit can throw after the write.
     (when (with-remaining-lock-wait
             conn deadline-ns
             #(when (case status
