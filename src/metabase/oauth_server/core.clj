@@ -6,6 +6,7 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.mcp.core :as mcp]
    [metabase.oauth-server.db :as oauth-server.db]
+   [metabase.oauth-server.last-use]
    [metabase.oauth-server.scopes :as scopes]
    [metabase.oauth-server.settings :as oauth-settings]
    [metabase.oauth-server.store :as store]
@@ -14,9 +15,17 @@
    [metabase.util :as u]
    [oidc-provider.core :as oidc]
    [oidc-provider.protocol :as oidc.proto]
-   [oidc-provider.store :as oidc.store]))
+   [oidc-provider.store :as oidc.store]
+   [potemkin :as p]))
 
 (set! *warn-on-reflection* true)
+
+(comment metabase.oauth-server.last-use/keep-me)
+
+(p/import-vars
+ [metabase.oauth-server.last-use
+  clear-client-use-cache!
+  touch-client-if-due!])
 
 (def full-access-scope
   "The OAuth scope string that grants a bearer token full, user-equivalent access to the
@@ -199,7 +208,7 @@
 
 (defn resolve-access-token
   "Validate an OAuth bearer access token string against the token store. Returns
-   `{:user-id <int> :scopes <set-of-strings>}` on success, or nil on failure (unknown,
+   `{:user-id <int> :scopes <set-of-strings> :client-id <string>}` on success, or nil on failure (unknown,
    expired, or revoked token, a token with no associated user, or a token whose user has since
    been deactivated).
 
@@ -225,8 +234,9 @@
                      (oauth-server.db/oauth-client-exists? (:client-id token-data)))
             (when-let [user-id (some-> (:user-id token-data) parse-long)]
               (when (oauth-server.db/active-user-exists? user-id)
-                {:user-id user-id
-                 :scopes  (or (some->> (:scope token-data) (into #{})) #{})}))))))))
+                {:user-id   user-id
+                 :scopes    (or (some->> (:scope token-data) (into #{})) #{})
+                 :client-id (:client-id token-data)}))))))))
 
 (defenterprise jwt-bearer-grant-enabled?
   "Return whether JWT authentication is enabled and configured.

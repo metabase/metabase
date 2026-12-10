@@ -34,6 +34,11 @@
   [updates :- [:sequential ::oauth-server.schema/oauth-client.update]]
   (app-db/update-batched! :model/OAuthClient updates {}))
 
+(mu/defn touch-oauth-client!
+  "Set `last_used_at` of the OAuthClient with `client-id` to now, returning the number updated."
+  [client-id :- :string]
+  (oauth-server.db/touch-client! client-id))
+
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/OAuthClient [_model]

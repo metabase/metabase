@@ -188,7 +188,8 @@
    [:resolve-token     ifn?]
    [:full-access-scope ms/NonBlankString]
    [:mcp-scopes        [:set ms/NonBlankString]]
-   [:bearer-only-paths [:set [:re #"^/"]]]])
+   [:bearer-only-paths [:set [:re #"^/"]]]
+   [:touch-client      ifn?]])
 
 (defn- bearer-only-path?
   "Whether request `path` is one of `bearer-only-paths` or below one. Compares paths, never a host, and follows segment
@@ -242,13 +243,14 @@
    request                                                           :- ::request.schema/request]
   (when (and extract-token (init-status/complete?))
     (when-let [token (extract-token request)]
-      (when-let [{:keys [user-id scopes]} (resolve-token token)]
+      (when-let [{:keys [user-id scopes client-id]} (resolve-token token)]
         ;; Downstream, nil `:token-scopes` passes as scope-unaware auth, so a scope-less token is refused here.
         (when (seq scopes)
           (some-> (server.db/oauth-user-info user-id (premium-features/enable-advanced-permissions?))
                   (m/update-existing :is-group-manager? boolean)
                   (assoc :token-scopes             (oauth-token->token-scopes full-access-scope mcp-scopes scopes)
                          :authenticated-via-oauth? true
+                         :metabase/authed-oauth-client-id client-id
                          :embedding/auth-method "oauth")))))))
 
 (defn- current-user-info-for-mcp-ui-credential
@@ -338,8 +340,9 @@
 
   Elsewhere, an `X-Metabase-Preview-Token` header is the only credential read, even when its token is refused.
 
-  `:metabase/authed-session-key-hash` is set only when it was the session that authenticated the request, and carries
-  the `key_hashed` value of the one that did."
+  `:metabase/authed-session-key-hash` is set only when a session authenticated the request, and carries that session's
+  `key_hashed`. `:metabase/authed-oauth-client-id` is set only when an OAuth bearer token authenticated the request,
+  and carries the `client_id` of the client that issued the token."
   ([handler]
    (wrap-current-user-info handler nil))
   ([handler options]
@@ -384,7 +387,7 @@
       (handler request respond raise))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
-;;; |                                         session activity tracking                                              |
+;;; |                                            activity tracking                                                   |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (defn- maybe-update-session-activity!
@@ -413,17 +416,24 @@
     response))
 
 (defn reset-session-timeout
-  "Middleware that records session activity on every session-authenticated request, and additionally resets the expiry
-   date on session cookies when the session-timeout setting is set. The cookie is left alone if that setting is nil or
-   the timeout cookie has already expired."
-  [handler]
-  (fn [request respond raise]
-    (let [;; The expiry time for the cookie is relative to the time the request is received, rather than the time of the
-          ;; response.
-          request-time (t/zoned-date-time (t/zone-id "GMT"))]
-      (handler request
-               (fn [response]
-                 (when-let [session-key-hash (:metabase/authed-session-key-hash request)]
-                   (maybe-update-session-activity! session-key-hash))
-                 (respond (reset-session-timeout* request response request-time)))
-               raise))))
+  "Middleware that records the activity of a session-authenticated request (the session's `last_active_at`) and of an
+   OAuth bearer request (the issuing client's `last_used_at`), each at most once per throttle window, and resets the
+   expiry date on session cookies when the session-timeout setting is set. The cookie is left alone if that setting is
+   nil or the timeout cookie has already expired."
+  ([handler]
+   (reset-session-timeout handler nil))
+  ([handler options]
+   (let [touch-client (get-in options [:oauth-bearer :touch-client])]
+     (fn [request respond raise]
+       (let [;; The expiry time for the cookie is relative to the time the request is received, rather than the time of
+             ;; the response.
+             request-time (t/zoned-date-time (t/zone-id "GMT"))]
+         (handler request
+                  (fn [response]
+                    (when-let [session-key-hash (:metabase/authed-session-key-hash request)]
+                      (maybe-update-session-activity! session-key-hash))
+                    (when-let [oauth-client-id (and touch-client
+                                                    (:metabase/authed-oauth-client-id request))]
+                      (touch-client oauth-client-id))
+                    (respond (reset-session-timeout* request response request-time)))
+                  raise))))))

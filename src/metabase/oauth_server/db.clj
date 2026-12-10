@@ -117,6 +117,14 @@
     (throw (ex-info "OAuth client values must be strings" {:row row})))
   (t2/insert! :model/OAuthClient row))
 
+(mu/defn touch-client!
+  "Set `last_used_at` of the OAuthClient with `client-id` to now, returning the number updated."
+  [client-id :- :string]
+  ;; not `t2/update!`: the model's `:hook/timestamped?` would bump `updated_at`
+  (t2/query-one {:update (t2/table-name :model/OAuthClient)
+                 :set    {:last_used_at [:now]}
+                 :where  [:= :client_id client-id]}))
+
 (mu/defn insert-authorization-code!
   "Insert the OAuthAuthorizationCode `row`, returning the number inserted."
   [row :- (mut/dissoc ::oauth-server.schema/oauth-authorization-code.update :id)]

@@ -96,6 +96,7 @@
    [:client_type                    {:optional true} [:maybe [:or :keyword :string]]]
    [:application_type               {:optional true} [:maybe [:or :keyword :string]]]
    [:registration_access_token_hash {:optional true} [:maybe :string]]
+   [:last_used_at                   {:optional true} [:maybe ms/TemporalInstant]]
    [:created_at                     {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at                     {:optional true} [:maybe ms/TemporalInstant]]])
 

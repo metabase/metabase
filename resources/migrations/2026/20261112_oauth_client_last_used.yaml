@@ -1,0 +1,19 @@
+databaseChangeLog:
+  - changeSet:
+      id: qajyt7
+      author: johnswanson
+      comment: Add last_used_at to oauth_client
+      changes:
+        - addColumn:
+            tableName: oauth_client
+            columns:
+              - column:
+                  name: last_used_at
+                  type: ${timestamp_type}
+                  remarks: When a bearer token this client issued last authenticated a request; null until it is used
+                  constraints:
+                    nullable: true
+      rollback:
+        - dropColumn:
+            tableName: oauth_client
+            columnName: last_used_at
