@@ -42,6 +42,7 @@ interface TagEditorSidebarProps {
   onClose: () => void;
   getEmbeddedParameterVisibility: GetEmbeddedParamVisibility;
   parametersAreUserVisible?: boolean;
+  parametersCanBeRequired?: boolean;
 }
 
 export function TagEditorSidebar({
@@ -55,6 +56,7 @@ export function TagEditorSidebar({
   onClose,
   getEmbeddedParameterVisibility,
   parametersAreUserVisible = true,
+  parametersCanBeRequired = true,
 }: TagEditorSidebarProps) {
   const [section, setSection] = useState<TabId>("settings");
 
@@ -92,6 +94,7 @@ export function TagEditorSidebar({
             setParameterValue={setParameterValue}
             getEmbeddedParameterVisibility={getEmbeddedParameterVisibility}
             parametersAreUserVisible={parametersAreUserVisible}
+            parametersCanBeRequired={parametersCanBeRequired}
           />
         ) : (
           <Box p="xl">
@@ -122,6 +125,7 @@ interface SettingsPaneProps {
   setParameterValue: (tagId: TemplateTagId, value: RowValue) => void;
   getEmbeddedParameterVisibility: GetEmbeddedParamVisibility;
   parametersAreUserVisible?: boolean;
+  parametersCanBeRequired?: boolean;
 }
 
 const SettingsPane = ({
@@ -134,6 +138,7 @@ const SettingsPane = ({
   setParameterValue,
   getEmbeddedParameterVisibility,
   parametersAreUserVisible = true,
+  parametersCanBeRequired = true,
 }: SettingsPaneProps) => {
   if (tags.length === 0) {
     return (
@@ -162,6 +167,7 @@ const SettingsPane = ({
         setTemplateTagConfig={setTemplateTagConfig}
         setParameterValue={setParameterValue}
         parametersAreUserVisible={parametersAreUserVisible}
+        parametersCanBeRequired={parametersCanBeRequired}
       />
     </div>
   ));

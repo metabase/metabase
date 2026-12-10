@@ -31,11 +31,14 @@ export type QueryEditorProps = {
   onChangeQuery: (newQuery: Lib.Query) => void;
   onChangeUiState: (newUiState: QueryEditorUiState) => void;
   onRunQueryStart?: (query: DatasetQuery) => boolean | void;
+  /** The query sent when the editor runs `query`; the run waits for it, and runs nothing when it throws. */
+  transformRunQuery?: (query: DatasetQuery) => Promise<DatasetQuery>;
   onBlur?: () => void;
   topBarInnerContent?: ReactNode;
   height?: string | number;
   extraEditorButton?: ReactNode;
   parametersAreUserVisible?: boolean;
+  parametersCanBeRequired?: boolean;
   parametersList: ReactNode;
   templateTagsSidebar: ComponentType<TemplateTagsSidebarProps>;
 };
@@ -47,11 +50,13 @@ export function QueryEditor({
   onChangeQuery,
   onChangeUiState,
   onRunQueryStart,
+  transformRunQuery,
   onBlur,
   topBarInnerContent,
   height = "100%",
   extraEditorButton,
   parametersAreUserVisible = true,
+  parametersCanBeRequired = true,
   parametersList,
   templateTagsSidebar,
 }: QueryEditorProps) {
@@ -89,6 +94,7 @@ export function QueryEditor({
     onChangeQuery,
     onChangeUiState,
     onRunQueryStart,
+    transformRunQuery,
   });
 
   const { ref, height: availableHeight } = useElementSize();
@@ -149,6 +155,7 @@ export function QueryEditor({
             hideRunButton={uiOptions?.hideRunButton}
             hidePreview={uiOptions?.hidePreview}
             hidePreviewQueryButton={uiOptions?.hidePreviewQueryButton}
+            hideSnippets={uiOptions?.hideSnippets}
             onBlur={onBlur}
             topBarInnerContent={topBarInnerContent}
             extraButton={extraEditorButton}
@@ -195,6 +202,7 @@ export function QueryEditor({
             }
             onChangeQuery={onChangeQuery}
             parametersAreUserVisible={parametersAreUserVisible}
+            parametersCanBeRequired={parametersCanBeRequired}
             canUseSampleDatabase={uiOptions?.canUseSampleDatabase}
             templateTagsSidebar={templateTagsSidebar}
           />

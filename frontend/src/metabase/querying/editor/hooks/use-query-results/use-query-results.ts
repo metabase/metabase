@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLatest } from "react-use";
 
 import { useLazyGetAdhocQueryQuery } from "metabase/api";
@@ -11,15 +11,21 @@ import { isObject } from "metabase-types/guards";
 import type { QueryEditorUiState, SelectionRange } from "../../types";
 import { locationToPosition } from "../use-query-controls";
 
+/**
+ * `transformRunQuery`, when given, returns the query that is sent for the query a run shows as its `lastRunQuery`.
+ * The run counts as running while it waits for it, and runs nothing when it throws.
+ */
 export function useQueryResults(
   question: Question,
   uiState: QueryEditorUiState,
   onChangeUiState: (newUiState: QueryEditorUiState) => void,
   onRunQueryStart?: (query: DatasetQuery) => boolean | void,
+  transformRunQuery?: (query: DatasetQuery) => Promise<DatasetQuery>,
 ) {
   const { lastRunResult, lastRunQuery } = uiState;
-  const [runAdhocQuery, { isFetching: isRunning = false }] =
-    useLazyGetAdhocQueryQuery();
+  const [runAdhocQuery, { isFetching = false }] = useLazyGetAdhocQueryQuery();
+  const [isPreparing, setIsPreparing] = useState(false);
+  const isRunning = isFetching || isPreparing;
   const abortRef = useRef<() => void>(undefined);
   const uiStateRef = useLatest(uiState);
 
@@ -60,8 +66,24 @@ export function useQueryResults(
       onChangeUiState({ ...uiState, lastRunResult: null, lastRunQuery });
       return;
     }
+    let queryToRun = lastRunQuery;
+    if (transformRunQuery != null) {
+      setIsPreparing(true);
+      try {
+        queryToRun = await transformRunQuery(lastRunQuery);
+      } catch {
+        onChangeUiState({
+          ...uiStateRef.current,
+          lastRunResult: null,
+          lastRunQuery,
+        });
+        return;
+      } finally {
+        setIsPreparing(false);
+      }
+    }
     const action = runAdhocQuery({
-      ...lastRunQuery,
+      ...queryToRun,
       parameters: normalizeParameters(runQuestion.parameters()),
     });
     abortRef.current = action.abort;
