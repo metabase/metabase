@@ -149,5 +149,5 @@
       (drill->mbql actors-query drill)
       (-> actors-query
           (lib/aggregate (named (habit-period-aggregation habit-values) "people"))
-          (add-breakout "periods" nil)
-          (cond-> breakout (add-breakout "breakout" breakout))))))
+          (cond-> breakout (add-breakout "breakout" breakout))
+          (add-breakout "periods" nil)))))

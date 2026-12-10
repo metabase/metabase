@@ -194,9 +194,11 @@
     (testing "breakouts in stage 1"
       (is (=? [:field {} "breakout"]
               (-> stage1 :breakout second))))
-    (testing "breakouts in stage 2"
-      (is (=? [:field {} "breakout"]
-              (-> stage2 :breakout second))))))
+    (testing "breakouts in stage 2, the group first: rows are ordered by their breakouts, and the chart orders its
+              series by each group's first row, so the groups stay in order even when one has no row for a period"
+      (is (=? [[:field {} "breakout"]
+               [:field {} "periods"]]
+              (:breakout stage2))))))
 
 (deftest ^:parallel binned-breakout-test
   (testing "binning on the breakout is kept off first-value and re-applied at each stage that breaks out by it"
@@ -215,7 +217,7 @@
                 (-> stage1 :breakout second))))
       (testing "the breakout in stage 2 carries the binning back"
         (is (=? [:field {:binning binning} "breakout"]
-                (-> stage2 :breakout second)))))))
+                (-> stage2 :breakout first)))))))
 
 (deftest ^:parallel breakout-column-inherits-fingerprint-test
   (testing "the breakout column carries the underlying field's fingerprint — it's drawn from first-value, whose result
