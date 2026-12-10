@@ -316,23 +316,23 @@
     (let [^SqlGenerator create-gen (#'liquibase.mysql/create-table-generator)
           ^SqlGenerator add-gen    (#'liquibase.mysql/add-column-generator)
           ^SqlGenerator remark-gen (#'liquibase.mysql/column-remarks-generator)
-          db         (MySQLDatabase.)
-          int-type   (.fromDescription (DataTypeFactory/getInstance) "int" db)
-          create-st  (doto (CreateTableStatement. nil nil "foo")
-                       (.addColumn "id" int-type))
-          add-st     (AddColumnStatement. nil nil "foo" "bar" "int" nil (into-array ColumnConstraint []))
-          remark-st  (SetColumnRemarksStatement. nil nil "foo" "bar" "rem")
-          chain      (SqlGeneratorChain. nil)
-          futures    (mapv (fn [_]
-                             (future
-                               (dotimes [_ 250]
-                                 (let [^"[Lliquibase.sql.Sql;" create-sqls (.generateSql create-gen create-st db chain)
-                                       ^"[Lliquibase.sql.Sql;" add-sqls    (.generateSql add-gen add-st db chain)
-                                       ^"[Lliquibase.sql.Sql;" remark-sqls (.generateSql remark-gen remark-st db chain)]
-                                   (assert (= 1 (alength create-sqls)))
-                                   (assert (str/includes? (.toSql ^Sql (aget create-sqls 0))
-                                                          "ENGINE InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"))
-                                   (assert (= 1 (alength add-sqls)))
-                                   (assert (zero? (alength remark-sqls)))))))
-                           (range 8))]
+          int-type                 (.fromDescription (DataTypeFactory/getInstance) "int" (MySQLDatabase.))
+          create-st                (doto (CreateTableStatement. nil nil "foo")
+                                     (.addColumn "id" int-type))
+          add-st                   (AddColumnStatement. nil nil "foo" "bar" "int" nil (into-array ColumnConstraint []))
+          remark-st                (SetColumnRemarksStatement. nil nil "foo" "bar" "rem")
+          futures                  (mapv (fn [_]
+                                           (future
+                                             (let [db    (MySQLDatabase.)
+                                                   chain (SqlGeneratorChain. nil)]
+                                               (dotimes [_ 250]
+                                                 (let [^"[Lliquibase.sql.Sql;" create-sqls (.generateSql create-gen create-st db chain)
+                                                       ^"[Lliquibase.sql.Sql;" add-sqls    (.generateSql add-gen add-st db chain)
+                                                       ^"[Lliquibase.sql.Sql;" remark-sqls (.generateSql remark-gen remark-st db chain)]
+                                                   (assert (= 1 (alength create-sqls)))
+                                                   (assert (str/includes? (.toSql ^Sql (aget create-sqls 0))
+                                                                          "ENGINE InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"))
+                                                   (assert (= 1 (alength add-sqls)))
+                                                   (assert (zero? (alength remark-sqls))))))))
+                                         (range 8))]
       (is (every? nil? (mapv deref futures))))))
