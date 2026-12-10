@@ -10,6 +10,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.sync :as sync]
+   [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.util :as sync-util]
    [metabase.test :as mt]
    [metabase.test.mock.util :as mock.util]
@@ -393,3 +394,15 @@
         (reset! seen [])
         (sync/sync-tables-in-background! [(t2/select-one :model/Table :id (mt/id :venues))])
         (is (= expected @seen))))))
+
+(deftest sync-table-log-context-test
+  (testing "sync-table! runs with the database of the table in the log context"
+    (let [seen (atom nil)]
+      (mt/with-dynamic-fn-redefs [sync-metadata/sync-table-metadata!
+                                  (fn [& _]
+                                    (reset! seen (select-keys (ThreadContext/getImmutableContext)
+                                                              ["mb-db-id" "mb-db-name"]))
+                                    (throw (ex-info "stop here" {::stop true})))]
+        (is (thrown-with-msg? Exception #"stop here"
+                              (sync/sync-table! (t2/select-one :model/Table :id (mt/id :venues))))))
+      (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))

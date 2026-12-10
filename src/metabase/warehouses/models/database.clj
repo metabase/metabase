@@ -12,7 +12,6 @@
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.impl :as driver.impl]
-   [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -677,9 +676,8 @@
   (try
     (log/info (u/format-color :cyan "Health check [%s]: checking database {:id %d}"
                               connection-type (:id database)))
-    (u/with-timeout (driver.settings/db-connection-timeout-ms)
-      (or (driver/can-connect? driver details-map)
-          (throw (Exception. (format "Failed to connect to Database (%s)" connection-type)))))
+    (or (driver.u/can-connect-before-timeout? driver details-map)
+        (throw (Exception. (format "Failed to connect to Database (%s)" connection-type))))
     (log/info (u/format-color :green "Health check [%s]: success database {:id %d}"
                               connection-type (:id database)))
     (analytics/inc! :metabase-database/status {:driver engine :healthy true :connection-type connection-type})

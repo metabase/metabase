@@ -39,7 +39,8 @@
    (java.security.spec PKCS8EncodedKeySpec)
    (java.util ArrayList Collections)
    (javax.net SocketFactory)
-   (javax.net.ssl KeyManagerFactory SSLContext TrustManagerFactory X509TrustManager)))
+   (javax.net.ssl KeyManagerFactory SSLContext TrustManagerFactory X509TrustManager)
+   (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -414,6 +415,20 @@
   [database & body]
   `(do-with-database-log-context ~database (fn [] ~@body)))
 
+(defn can-connect-before-timeout?
+  "Whether `driver` can connect with `details-map`, as [[metabase.driver/can-connect?]] tells. Throws a
+  `TimeoutException` when the test takes longer than [[metabase.driver.settings/db-connection-timeout-ms]]. The events
+  that the driver logs have the log context of the caller."
+  [driver details-map]
+  (let [log-context (ThreadContext/getImmutableContext)]
+    (u/with-timeout (driver.settings/db-connection-timeout-ms)
+      ;; this runs on a pool thread, which does not inherit the log context and has none of its own to keep
+      (ThreadContext/putAll log-context)
+      (try
+        (driver/can-connect? driver details-map)
+        (finally
+          (ThreadContext/clearMap))))))
+
 (defn can-connect-with-details?
   "Check whether we can connect to a database with `driver` and `details-map` and perform a basic query such as `SELECT
   1`. Specify optional param `throw-exceptions` if you want to handle any exceptions thrown yourself (e.g., so you
@@ -430,9 +445,8 @@
       ;; revealing. The boolean arity reaches it through its own `try`, so that one still answers `false`.
       (validate-connection-hosts! driver details-map)
       (try
-        (u/with-timeout (driver.settings/db-connection-timeout-ms)
-          (or (driver/can-connect? driver details-map)
-              (throw (Exception. "Failed to connect to Database"))))
+        (or (can-connect-before-timeout? driver details-map)
+            (throw (Exception. "Failed to connect to Database")))
         ;; actually if we are going to `throw-exceptions` we'll rethrow the original but attempt to humanize the
         ;; message first
         (catch Throwable e

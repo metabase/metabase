@@ -100,11 +100,12 @@
   [table :- ::warehouse-schema.schema/table]
   (database-routing/with-anonymous-router-access
     (let [database (driver.u/lib-database (:db_id table))]
-      (sync-metadata/sync-table-metadata! database table)
-      (analyze/analyze-table! table)
-      (sync.field-values/update-field-values-for-table! database table)
-      (sync.updates/set-initial-table-sync-complete! table)
-      table)))
+      (driver.u/with-database-log-context database
+        (sync-metadata/sync-table-metadata! database table)
+        (analyze/analyze-table! table)
+        (sync.field-values/update-field-values-for-table! database table)
+        (sync.updates/set-initial-table-sync-complete! table)
+        table))))
 
 (mu/defn start-initial-sync!
   "Start the first sync of `database`, which a user created through the API when `previous-database` is nil, or
@@ -119,12 +120,13 @@
     (mdb/do-after-commit
      #(quick-task/submit-task!
        (fn []
-         (try
-           (if (:is_full_sync database)
-             (sync-database! (u/the-id database))
-             (sync-metadata/sync-db-metadata! (u/the-id database)))
-           (catch Throwable e
-             (log/errorf "Error syncing Database %s: %s" (u/the-id database) (ex-message e)))))))))
+         (driver.u/with-database-log-context database
+           (try
+             (if (:is_full_sync database)
+               (sync-database! (u/the-id database))
+               (sync-metadata/sync-db-metadata! (u/the-id database)))
+             (catch Throwable e
+               (log/errorf "Error syncing Database %s: %s" (u/the-id database) (ex-message e))))))))))
 
 (defn sync-tables-in-background!
   "Syncs `tables` on a background thread, Database by Database, skipping the Databases it cannot connect to."

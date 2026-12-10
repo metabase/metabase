@@ -1,8 +1,10 @@
 (ns metabase.sync.initial-sync-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.driver.settings :as driver.settings]
+   [metabase.logger.core :as logger]
    [metabase.serialization.core :as serialization]
    [metabase.sync.core :as sync]
    [metabase.sync.sync :as sync.sync]
@@ -48,6 +50,17 @@
       (sync/start-initial-sync! {:id 1 :is_full_sync true} nil)
       (sync/start-initial-sync! {:id 1 :is_full_sync false} nil))
     (is (= [:full :metadata] @calls))))
+
+(deftest start-initial-sync-error-log-context-test
+  (testing "the error of a failed first sync has the database in the log context"
+    (let [marker (str "start-initial-sync-error-log-context-test " (random-uuid))]
+      (mt/with-dynamic-fn-redefs [quick-task/submit-task!  (fn [task] (task))
+                                  sync.sync/sync-database! (fn [_id] (throw (Exception. marker)))]
+        (sync/start-initial-sync! {:id 12345 :name "Toucans" :is_full_sync true} nil))
+      (is (= {"db-id" "12345", "db-name" "Toucans"}
+             (some #(when (str/includes? (str (:msg %)) marker)
+                      (select-keys (:context %) ["db-id" "db-name"]))
+                   (logger/messages)))))))
 
 (deftest start-initial-sync-after-commit-test
   (let [submitted (atom 0)]

@@ -69,6 +69,19 @@
          end-time
          (< (.toMinutes (t/duration start-time end-time)) analyze-duration-threshold-for-refingerprinting))))
 
+(defn- do-with-database-error-logging
+  "Calls `thunk` with `database` in the log context. When `thunk` throws, logs the error, with `action` as what failed,
+  and throws it again."
+  {:style/indent [:form]}
+  [database action thunk]
+  (driver.u/with-database-log-context database
+    (try
+      (thunk)
+      (catch Throwable e
+        ;; Quartz logs the error that a job throws too, but outside this log context, so that line has no database
+        (log/errorf "Error %s Database %d: %s" action (:id database) (ex-message e))
+        (throw e)))))
+
 (defn- sync-and-analyze-database*!
   [database-id]
   (log/infof "Starting sync task for Database %d." database-id)
@@ -76,31 +89,33 @@
                           (do
                             (sync-databases-trigger/unschedule-tasks-for-db! (mi/instance :model/Database {:id database-id}))
                             (log/warnf "Cannot sync Database %d: Database does not exist." database-id)))]
-    (driver.u/with-database-log-context database
-      (if-let [ex (try
-                    ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
-                    ;; purposes of creating a new H2 database.
-                    (binding [driver.settings/*allow-testing-h2-connections* true
-                              driver.settings/*allow-testing-sqlite-connections* true]
-                      (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))
-                    nil
-                    (catch Throwable e
-                      e))]
-        (log/warnf "Cannot sync Database %d: %s" database-id (ex-message ex))
-        (database-routing/with-anonymous-router-access
-          (let [db-id            (:id database)
-                metadata-results (tracing/with-span :sync "sync.metadata" {:db/id db-id}
-                                   (sync-metadata/sync-db-metadata! db-id))
-                analyze-results  (when (:is_full_sync database)
-                                   (tracing/with-span :sync "sync.analyze" {:db/id db-id}
-                                     (analyze/analyze-db! db-id)))
-                refingerprint-results (when (and (:refingerprint database)
-                                                 (should-refingerprint-fields? analyze-results))
-                                        (tracing/with-span :sync "sync.refingerprint" {:db/id db-id}
-                                          (analyze/refingerprint-db! db-id)))]
-            (cond-> {:metadata-results metadata-results}
-              analyze-results (assoc :analyze-results analyze-results)
-              refingerprint-results (assoc :refingerprint-results refingerprint-results))))))))
+    (do-with-database-error-logging
+     database "syncing"
+     (fn []
+       (if-let [ex (try
+                     ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
+                     ;; purposes of creating a new H2 database.
+                     (binding [driver.settings/*allow-testing-h2-connections* true
+                               driver.settings/*allow-testing-sqlite-connections* true]
+                       (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))
+                     nil
+                     (catch Throwable e
+                       e))]
+         (log/warnf "Cannot sync Database %d: %s" database-id (ex-message ex))
+         (database-routing/with-anonymous-router-access
+           (let [db-id            (:id database)
+                 metadata-results (tracing/with-span :sync "sync.metadata" {:db/id db-id}
+                                    (sync-metadata/sync-db-metadata! db-id))
+                 analyze-results  (when (:is_full_sync database)
+                                    (tracing/with-span :sync "sync.analyze" {:db/id db-id}
+                                      (analyze/analyze-db! db-id)))
+                 refingerprint-results (when (and (:refingerprint database)
+                                                  (should-refingerprint-fields? analyze-results))
+                                         (tracing/with-span :sync "sync.refingerprint" {:db/id db-id}
+                                           (analyze/refingerprint-db! db-id)))]
+             (cond-> {:metadata-results metadata-results}
+               analyze-results (assoc :analyze-results analyze-results)
+               refingerprint-results (assoc :refingerprint-results refingerprint-results)))))))))
 
 (defn- sync-and-analyze-database!
   "The sync and analyze database job, as a function that can be used in a test"
@@ -146,7 +161,9 @@
                                   (sync-databases-trigger/unschedule-tasks-for-db! (mi/instance :model/Database {:id database-id}))
                                   (log/warnf "Cannot update Field values for Database %d: Database does not exist." database-id)))]
           (if (:is_full_sync database)
-            (sync.field-values/update-field-values! database-id)
+            (do-with-database-error-logging
+             database "updating Field values for"
+             (fn [] (sync.field-values/update-field-values! database-id)))
             (log/infof "Skipping update, automatic Field value updates are disabled for Database %d." database-id)))))))
 
 (task/defjob UpdateFieldValues

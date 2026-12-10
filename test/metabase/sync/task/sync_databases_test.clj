@@ -8,8 +8,10 @@
    [clojurewerkz.quartzite.conversion :as qc]
    [java-time.api :as t]
    [metabase.driver.util :as driver.u]
+   [metabase.logger.core :as logger]
    [metabase.sync.field-values :as sync.field-values]
    [metabase.sync.schedules :as sync.schedules]
+   [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.sync.task.sync-databases-trigger :as sync-databases-trigger]
    [metabase.task.core :as task]
@@ -438,3 +440,20 @@
                                     (throw (Exception. "connection refused")))]
         (#'task.sync-databases/sync-and-analyze-database*! (mt/id)))
       (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))
+
+(deftest scheduled-job-error-log-context-test
+  (mt/with-temp [:model/Database {db-id :id} {:name "Toucans", :engine :h2, :details (:details (mt/db)), :is_full_sync true}]
+    (let [marker (str "scheduled-job-error-log-context-test " (random-uuid))
+          fail   (fn [& _] (throw (Exception. marker)))]
+      (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details?     (constantly true)
+                                  sync-metadata/sync-db-metadata!        fail
+                                  sync.field-values/update-field-values! fail]
+        (doseq [[job message] {#'task.sync-databases/sync-and-analyze-database! "Error syncing Database %d: %s"
+                               #'task.sync-databases/update-field-values!       "Error updating Field values for Database %d: %s"}]
+          (testing (str job " logs the error with the database in the log context, and throws it")
+            (is (thrown-with-msg? Exception (re-pattern marker)
+                                  (job (MockJobExecutionContext. {"db-id" db-id}))))
+            (is (= {"db-id" (str db-id), "db-name" "Toucans"}
+                   (some #(when (= (format message db-id marker) (str (:msg %)))
+                            (select-keys (:context %) ["db-id" "db-name"]))
+                         (logger/messages))))))))))
