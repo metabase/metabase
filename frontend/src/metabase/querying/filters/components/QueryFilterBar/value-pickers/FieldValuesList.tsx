@@ -17,14 +17,23 @@ import type { FieldId, FieldValue } from "metabase-types/api";
 
 import { CheckboxValueList } from "./CheckboxValueList";
 
+const PICKER_MESSAGE_HEIGHT = "3.5rem";
+
 const PickerMessage = ({ children }: { children: string }) => (
-  <Text w="20rem" c="text-secondary" px="lg" py="lg">
+  <Text
+    w="20rem"
+    h={PICKER_MESSAGE_HEIGHT}
+    c="text-secondary"
+    px="lg"
+    py="lg"
+    truncate
+  >
     {children}
   </Text>
 );
 
 const PickerLoader = () => (
-  <Center w="20rem" h="2.5rem">
+  <Center w="20rem" h={PICKER_MESSAGE_HEIGHT}>
     <Loader size="sm" />
   </Center>
 );
