@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.engine :as search.engine]
@@ -68,6 +69,26 @@
             (finally
               (deliver release true)
               @holder)))))))
+
+(deftest ^:synchronized a-worktree-without-an-index-does-not-wait-for-the-slot-lock-test
+  (when config/ee-available?
+    (testing "checking for a worktree's index, when it has none, reads the database without waiting behind a writer"
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "slot-lock-test-branch"}]
+        (let [handle  (search.index/indexes-handle)
+              release (promise)
+              held    (promise)]
+          (mc/with-bindings {handle {worktree-id {:active nil, :pending nil, :next-sync-at Long/MAX_VALUE}}}
+            (let [holder (future (mc/with-slot-lock handle
+                                   (deliver held true)
+                                   @release))]
+              @held
+              (try
+                (is (false? (deref (future (mdb/with-worktree-scope worktree-id
+                                             (search.index/tracks-a-table?)))
+                                   5000 ::waited)))
+                (finally
+                  (deliver release true)
+                  @holder)))))))))
 
 (deftest ^:synchronized one-stale-read-waits-for-the-slot-lock-test
   (testing "when a sync is due while a writer holds the slot lock, one reader waits to sync and the others read on"
