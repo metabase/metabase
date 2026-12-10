@@ -3,7 +3,8 @@
    [clj-kondo.hooks-api :as hooks]
    [clojure.string :as str]
    [hooks.common]
-   [hooks.common.modules :as modules]))
+   [hooks.common.modules :as modules]
+   [hooks.metabase.toucan.db-ns]))
 
 (defn- ns-form-node->require-node [ns-form-node]
   (some (fn [node]
@@ -160,6 +161,7 @@
     lint-namespace-name
     lint-test-parallel-metadata
     lint-jsqlparser-imports)
+  (hooks.metabase.toucan.db-ns/lint-ns-instrumentation x)
   x)
 
 (comment

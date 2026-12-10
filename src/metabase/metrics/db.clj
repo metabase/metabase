@@ -1,4 +1,4 @@
-(ns metabase.metrics.db
+(ns ^{:instrument/args true} metabase.metrics.db
   "Application database queries for the metrics module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require

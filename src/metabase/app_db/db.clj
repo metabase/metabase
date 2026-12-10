@@ -1,4 +1,4 @@
-(ns metabase.app-db.db
+(ns ^{:instrument/args true} metabase.app-db.db
   "Application database queries for the app-db module: the generic query, batched-write and upsert helpers that
   [[metabase.app-db.core]] re-exports, the Liquibase bookkeeping, and the encryption and setting storage. Every function
   here runs its query through Toucan 2, so no other namespace in the module runs a query itself -- except the custom

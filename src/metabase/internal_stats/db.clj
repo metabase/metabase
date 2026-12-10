@@ -1,4 +1,4 @@
-(ns metabase.internal-stats.db
+(ns ^{:instrument/args true} metabase.internal-stats.db
   "Application database queries for the internal stats module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module never talks to `toucan2.core` itself."
   (:require

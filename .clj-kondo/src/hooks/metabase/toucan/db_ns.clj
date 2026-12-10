@@ -325,3 +325,18 @@
        (assoc (meta fn-name)
               :message "Public functions in a <module>.db namespace that query the app DB must use mu/defn"
               :type :metabase/db-public-fn-uses-mu-defn)))))
+
+(defn lint-ns-instrumentation
+  "Register a `:metabase/db-ns-instrument-args` finding when a `<module>.db` namespace has no `:instrument/args`
+  metadata. With it, the namespace's `mu/defn`s check their arguments in prod as well as in dev and test."
+  [{:keys [node filename] :as input}]
+  (let [name-node (second (:children node))
+        ns-sym    (hooks/sexpr name-node)]
+    (when (and (symbol? ns-sym)
+               (db-namespace? (modules/config input) ns-sym)
+               (not (test-file? filename))
+               (not (true? (:instrument/args (meta ns-sym)))))
+      (hooks/reg-finding!
+       (assoc (meta name-node)
+              :message "A <module>.db namespace checks its arguments in prod: write (ns ^{:instrument/args true} ...)"
+              :type :metabase/db-ns-instrument-args)))))

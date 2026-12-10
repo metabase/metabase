@@ -136,13 +136,16 @@
      [multifn dispatch-value & fn-tail]
      (let [dispatch-value-symb (gensym "dispatch-value-")
            error-context-symb  (gensym "error-context-")
-           instrument? (mu.fn/instrument-ns? *ns*)]
+           level               (mu.fn/instrumentation *ns*)]
        `(let [~dispatch-value-symb ~dispatch-value
-              ~error-context-symb  {:fn-name        '~(or (some-> (resolve multifn) symbol)
-                                                          (symbol multifn))
-                                    :dispatch-value ~dispatch-value-symb}
-              f#                   ~(if instrument?
-                                      (mu.fn/instrumented-fn-form error-context-symb :clj (mu.fn/parse-fn-tail fn-tail))
+              ~error-context-symb  ~(mu.fn/instrumented-error-context
+                                     {:fn-name        (list 'quote (or (some-> (resolve multifn) symbol)
+                                                                       (symbol multifn)))
+                                      :dispatch-value dispatch-value-symb}
+                                     level)
+              f#                   ~(if level
+                                      (mu.fn/instrumented-fn-form error-context-symb :clj (mu.fn/parse-fn-tail fn-tail)
+                                                                  {:args-only? (= level :args-only)})
                                       (mu.fn/deparameterized-fn-form :clj (mu.fn/parse-fn-tail fn-tail)))]
           (.addMethod ~(vary-meta multifn assoc :tag 'clojure.lang.MultiFn)
                       ~dispatch-value-symb

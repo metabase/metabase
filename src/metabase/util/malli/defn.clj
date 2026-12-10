@@ -70,8 +70,9 @@
   https://metaboat.slack.com/archives/CKZEMT1MJ/p1690496060299339 and #32843 for more information. This new
   implementation solves most of our memory consumption problems.
 
-  Unless it's in a skipped namespace during prod, (see: [[mu.fn/instrument-ns?]]) this macro emits clojure code to
-  validate its inputs and outputs based on its malli schema annotations.
+  In dev and test, and in a namespace with `:instrument/always`, this macro emits code that validates its inputs and
+  outputs against its malli schema annotations. Outside dev and test, a namespace with `:instrument/args` validates
+  inputs only, and any other namespace nothing (see [[mu.fn/instrumentation]]).
 
   Supports a map after the arg list with `:pre` and `:post`, like regular Clojure functions, but also allows `:test/pre`
   and `:test/post` which are \"weightless\" in release builds. The `:pre` and `:post` are always included, and are
@@ -117,13 +118,15 @@
                           (macros/case
                             :clj  {:doc docstring}
                             :cljs nil))
-        instrument?      (mu.fn/instrument-ns? *ns*)]
+        level            (mu.fn/instrumentation *ns*)]
     `(def ~(vary-meta fn-name merge attr-map)
-       ~(if instrument?
+       ~(if level
           (macros/case
-            :clj  (let [error-context {:fn-name (list 'quote fn-name)}]
-                    (mu.fn/instrumented-fn-form error-context :clj parsed cosmetic-name
-                                                (symbol (str *ns*) (str fn-name))))
+            :clj  (mu.fn/instrumented-fn-form (mu.fn/instrumented-error-context {:fn-name (list 'quote fn-name)} level)
+                                              :clj parsed
+                                              {:fn-name      cosmetic-name
+                                               :checked-name (symbol (str *ns*) (str fn-name))
+                                               :args-only?   (= level :args-only)})
             :cljs (mu.fn/deparameterized-fn-form :cljs parsed cosmetic-name))
           (mu.fn/deparameterized-fn-form (macros/case :clj :clj, :cljs :cljs) parsed)))))
 

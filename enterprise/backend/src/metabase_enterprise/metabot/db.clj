@@ -1,4 +1,4 @@
-(ns metabase-enterprise.metabot.db
+(ns ^{:instrument/args true} metabase-enterprise.metabot.db
   "Application database queries for the metabot module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods, and transactions."
   (:require

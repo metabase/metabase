@@ -1,4 +1,4 @@
-(ns metabase.serialization.db
+(ns ^{:instrument/args true} metabase.serialization.db
   "Application database queries for the serialization module."
   (:require
    [metabase.app-db.core :as app-db]
