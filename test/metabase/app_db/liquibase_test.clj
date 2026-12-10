@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.app-db.liquibase-test
+(ns ^:mb/app-db-migrations-test metabase.app-db.liquibase-test
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
