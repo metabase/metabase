@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 type Options = {
   initialPath: string | undefined;
@@ -7,23 +7,13 @@ type Options = {
 
 /**
  * Returns the path `DataApp` shows. That is `path` when set, otherwise the first `initialPath`.
- * When `path` is removed, the app stays on the last `path`. Warns when both are set.
+ * When the host switches from `path` to `initialPath`, the app stays on the last `path`.
  * Returns `undefined` when neither has been set.
  */
 export const useDataAppPath = ({
   initialPath,
   path,
 }: Options): string | undefined => {
-  const hasConflictingPaths = initialPath !== undefined && path !== undefined;
-
-  useEffect(() => {
-    if (hasConflictingPaths) {
-      console.warn(
-        "`initialPath` is ignored when `path` is set. Pass only one.",
-      );
-    }
-  }, [hasConflictingPaths]);
-
   const [lastShownPath, setLastShownPath] = useState(path ?? initialPath);
   const shownPath = path ?? lastShownPath;
 

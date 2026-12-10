@@ -351,41 +351,18 @@ describe("DataApp", () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
-  it("stays on the last path when path is removed", () => {
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
-    const { iframe, postMessage, rerender } = setup({ initialPath: "boba-hq" });
+  it("stays on the last path when the host switches from path to initialPath", () => {
+    const { iframe, postMessage, rerender } = setup({
+      path: "boba-hq/orders/42",
+    });
 
     message(iframe, "metabase.embed.iframeReady");
-
-    // @ts-expect-error -- a JS host can pass both, and removing path must still keep its page
-    rerender(<DataApp initialPath="boba-hq" path="boba-hq/orders/42" />);
-    expect(postMessage).toHaveBeenLastCalledWith(
-      navigateMessage("boba-hq/orders/42"),
-      ORIGIN,
-    );
     postMessage.mockClear();
 
     rerender(<DataApp initialPath="boba-hq" />);
 
     expect(screen.getByTestId("data-app-frame")).toBe(iframe);
     expect(postMessage).not.toHaveBeenCalled();
-
-    warn.mockRestore();
-  });
-
-  it("uses path and warns when initialPath is also set", () => {
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
-    // @ts-expect-error -- a JS host can still pass both, so check the warning
-    const { iframe } = setup({ initialPath: "milk-tea-hq", path: "boba-hq" });
-
-    expect(new URL(iframe.src).pathname).toBe(
-      "/mb/embed/embedded-apps/boba-hq",
-    );
-    expect(warn).toHaveBeenCalledWith(
-      "`initialPath` is ignored when `path` is set. Pass only one.",
-    );
-
-    warn.mockRestore();
   });
 
   it("navigates to the latest path once the iframe is ready after a route change", () => {
@@ -701,22 +678,52 @@ describe("DataApp", () => {
     expect(requestSession).not.toHaveBeenCalled();
   });
 
-  it("asks for a path without loading the iframe when neither path prop is set", () => {
+  it.each([
+    {
+      name: "neither initialPath nor path",
+      // @ts-expect-error -- a JS host can omit both props
+      element: <DataApp />,
+    },
+    {
+      name: "both initialPath and path",
+      // @ts-expect-error -- a JS host can pass both props
+      element: <DataApp initialPath="milk-tea-hq" path="boba-hq" />,
+    },
+  ])(
+    "asks for exactly one path prop without loading the iframe when given $name",
+    ({ element }) => {
+      store.dispatch(
+        setErrorComponent(({ message }) => (
+          <span data-testid="custom-error">{message}</span>
+        )),
+      );
+
+      render(element);
+
+      expect(screen.getByTestId("custom-error")).toHaveTextContent(
+        "Pass exactly one of initialPath or path to DataApp.",
+      );
+
+      expect(screen.queryByTestId("data-app-frame")).not.toBeInTheDocument();
+      expect(requestSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it("asks for exactly one path prop when the host adds initialPath next to path", () => {
     store.dispatch(
       setErrorComponent(({ message }) => (
         <span data-testid="custom-error">{message}</span>
       )),
     );
+    const { rerender } = setup({ path: "boba-hq" });
 
-    // @ts-expect-error -- a JS host can still omit both props
-    render(<DataApp />);
+    // @ts-expect-error -- a JS host can pass both props
+    rerender(<DataApp initialPath="boba-hq" path="boba-hq/orders" />);
 
     expect(screen.getByTestId("custom-error")).toHaveTextContent(
-      "Pass either initialPath or path to DataApp.",
+      "Pass exactly one of initialPath or path to DataApp.",
     );
-
     expect(screen.queryByTestId("data-app-frame")).not.toBeInTheDocument();
-    expect(requestSession).not.toHaveBeenCalled();
   });
 
   it("does not load the iframe for guest embeds", () => {

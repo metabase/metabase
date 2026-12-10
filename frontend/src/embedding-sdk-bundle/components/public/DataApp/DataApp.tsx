@@ -93,6 +93,8 @@ function DataAppInner({
   ...props
 }: DataAppProps) {
   const path = useDataAppPath({ initialPath, path: controlledPath });
+  const hasOnePathProp =
+    (initialPath === undefined) !== (controlledPath === undefined);
 
   const {
     state: { props: providerProps },
@@ -109,8 +111,8 @@ function DataAppInner({
       return null;
     }
 
-    if (path === undefined) {
-      return { error: "Pass either initialPath or path to DataApp." };
+    if (!hasOnePathProp || path === undefined) {
+      return { error: "Pass exactly one of initialPath or path to DataApp." };
     }
 
     try {
@@ -138,7 +140,7 @@ function DataAppInner({
     } catch (error) {
       return { error: getErrorMessage(error, String(error)) };
     }
-  }, [instanceUrl, path, id]);
+  }, [instanceUrl, hasOnePathProp, path, id]);
 
   if (authConfig?.isGuest) {
     return <SdkError message="Guest embeds are not supported for data apps." />;
