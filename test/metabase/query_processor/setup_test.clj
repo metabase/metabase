@@ -4,6 +4,8 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.driver.settings :as driver.settings]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.cached-provider :as lib.metadata.cached-provider]
    [metabase.lib.test-metadata :as meta]
    [metabase.logger.core :as logger]
@@ -137,9 +139,10 @@
 
 (deftest ^:parallel database-log-context-test
   (testing "the QP puts the database of the query in the log context, and takes it out after"
-    (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))}
-           (qp.setup/with-qp-setup [_query (mt/mbql-query venues)]
-             (db-log-context))))
+    (let [mp (mt/metadata-provider)]
+      (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))}
+             (qp.setup/with-qp-setup [_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+               (db-log-context)))))
     (is (= {} (db-log-context))))
   (testing "an internal query has no database"
     (is (= {} (qp.setup/with-qp-setup [_query {:type :internal}]
