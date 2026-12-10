@@ -37,42 +37,83 @@ describe("Collections > utils (enterprise)", () => {
   describe("isRegularCollection", () => {
     it("returns 'true' if collection is missing an authority level", () => {
       const collection = COLLECTION.NO_AUTHORITY_LEVEL;
-      expect(isRegularCollection(collection)).toBe(true);
+      expect(
+        isRegularCollection(collection, { isSyncedContentOfficial: false }),
+      ).toBe(true);
     });
 
     it("returns 'true' for regular collections", () => {
       const collection = COLLECTION.REGULAR;
-      expect(isRegularCollection(collection)).toBe(true);
+      expect(
+        isRegularCollection(collection, { isSyncedContentOfficial: false }),
+      ).toBe(true);
     });
 
     it("returns 'false' for official collections", () => {
       const collection = COLLECTION.OFFICIAL;
-      expect(isRegularCollection(collection)).toBe(false);
+      expect(
+        isRegularCollection(collection, { isSyncedContentOfficial: false }),
+      ).toBe(false);
+    });
+
+    it("returns 'true' for official collections when synced content is official", () => {
+      const collection = COLLECTION.OFFICIAL;
+      expect(
+        isRegularCollection(collection, { isSyncedContentOfficial: true }),
+      ).toBe(true);
     });
   });
 
   describe("getCollectionTypeConfig", () => {
     it("regular collection", () => {
       const collection = createMockCollection();
-      expect(getCollectionTypeConfig(collection).icon).toBe("folder");
+      expect(
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: false })
+          .icon,
+      ).toBe("folder");
     });
 
     it("official collection", () => {
       const collection = createMockCollection({ authority_level: "official" });
-      expect(getCollectionTypeConfig(collection).icon).toBe(
-        "official_collection",
-      );
+      expect(
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: false })
+          .icon,
+      ).toBe("official_collection");
+    });
+
+    it("official collection when synced content is official", () => {
+      const collection = createMockCollection({ authority_level: "official" });
+      expect(
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: true })
+          .icon,
+      ).toBe("folder");
+    });
+
+    it("instance analytics collection when synced content is official", () => {
+      const collection = createMockCollection({ type: "instance-analytics" });
+      expect(
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: true })
+          .icon,
+      ).toBe("audit");
     });
 
     it("instance analytics collection", () => {
       const collection = createMockCollection({ type: "instance-analytics" });
-      expect(getCollectionTypeConfig(collection).icon).toBe("audit");
+      expect(
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: false })
+          .icon,
+      ).toBe("audit");
     });
 
     it("root collection", () => {
       const collection = createMockCollection();
-      expect(getCollectionTypeConfig(collection).type).toBe(null);
-      expect(getCollectionTypeConfig({}).type).toBe(null);
+      expect(
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: false })
+          .type,
+      ).toBe(null);
+      expect(
+        getCollectionTypeConfig({}, { isSyncedContentOfficial: false }).type,
+      ).toBe(null);
     });
   });
 

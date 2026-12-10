@@ -5,7 +5,7 @@ import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getIsNavbarOpen } from "metabase/selectors/app";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Box, Flex } from "metabase/ui";
 
 import { BookmarksSection } from "./BookmarksSection";
@@ -51,9 +51,9 @@ export function MainNavbar() {
 function NavbarContent() {
   const { data, isLoading, isError } = useNavbarData();
   const handleItemSelect = useCloseNavbarOnSmallScreen();
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
-  const hasSyncedCollections =
-    PLUGIN_REMOTE_SYNC.isEnabled && isRemoteSyncEnabled;
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
+  const hasOfficialCollections =
+    PLUGIN_REMOTE_SYNC.isEnabled && isSyncedContentOfficial;
 
   if (isError) {
     return <NavbarErrorView />;
@@ -90,7 +90,7 @@ function NavbarContent() {
           libraryCollections={data.libraryCollections}
           treeSelection={data.treeSelection}
         />
-        {hasSyncedCollections && (
+        {hasOfficialCollections && (
           <OfficialCollectionsSection
             rootCollections={data.rootCollections}
             treeSelection={data.treeSelection}

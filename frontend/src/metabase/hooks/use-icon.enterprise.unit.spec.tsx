@@ -20,12 +20,16 @@ describe("useGetIcon (enterprise)", () => {
     setupEnterprisePlugins();
   });
 
-  const createGetIcon = ({ isRemoteSyncEnabled = false } = {}) => {
+  const createGetIcon = ({
+    isRemoteSyncEnabled = false,
+    isRemoteSyncMarkOfficial = false,
+  } = {}) => {
     const { result } = renderHookWithProviders(() => useGetIcon(), {
       storeInitialState: createMockState({
         settings: mockSettings({
           "token-features": TOKEN_FEATURES,
           "git-sync-enabled": isRemoteSyncEnabled,
+          "git-sync-mark-official": isRemoteSyncMarkOfficial,
         }),
       }),
     });
@@ -106,7 +110,51 @@ describe("useGetIcon (enterprise)", () => {
       ).toEqual({ name: "model_with_badge" });
     });
 
-    it("should return the official icon for an official collection when remote sync is enabled", () => {
+    it("should return regular icon for official collection when synced content is official", () => {
+      const getIcon = createGetIcon({
+        isRemoteSyncEnabled: true,
+        isRemoteSyncMarkOfficial: true,
+      });
+      expect(
+        getIcon({ model: "collection", authority_level: "official" }),
+      ).toEqual({ name: "folder" });
+    });
+
+    it("should return regular icon for verified model when synced content is official", () => {
+      const getIcon = createGetIcon({
+        isRemoteSyncEnabled: true,
+        isRemoteSyncMarkOfficial: true,
+      });
+      expect(
+        getIcon({ model: "dataset", moderated_status: "verified" }),
+      ).toEqual({ name: "model" });
+    });
+
+    it("should return official icon for official collection when remote sync is disabled and setting is on", () => {
+      const getIcon = createGetIcon({
+        isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: true,
+      });
+      expect(
+        getIcon({ model: "collection", authority_level: "official" }),
+      ).toEqual({
+        name: "official_collection",
+        color: "core-yellow-saturated",
+        tooltip: "Official collection",
+      });
+    });
+
+    it("should return verified icon for verified model when remote sync is disabled and setting is on", () => {
+      const getIcon = createGetIcon({
+        isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: true,
+      });
+      expect(
+        getIcon({ model: "dataset", moderated_status: "verified" }),
+      ).toEqual({ name: "model_with_badge" });
+    });
+
+    it("should return official icon for official collection when remote sync is enabled and synced content is not official", () => {
       const getIcon = createGetIcon({ isRemoteSyncEnabled: true });
       expect(
         getIcon({ model: "collection", authority_level: "official" }),
@@ -117,7 +165,7 @@ describe("useGetIcon (enterprise)", () => {
       });
     });
 
-    it("should return the verified icon for a verified model when remote sync is enabled", () => {
+    it("should return verified icon for verified model when remote sync is enabled and synced content is not official", () => {
       const getIcon = createGetIcon({ isRemoteSyncEnabled: true });
       expect(
         getIcon({ model: "dataset", moderated_status: "verified" }),
