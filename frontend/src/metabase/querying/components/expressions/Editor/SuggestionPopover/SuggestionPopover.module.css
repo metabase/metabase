@@ -1,9 +1,8 @@
-/* The shadow draws the outline. */
 .dropdown {
   display: flex;
   flex-direction: row;
   border: none;
-  border-radius: 12px;
+  border-radius: 0.75rem;
   box-shadow: var(--mantine-shadow-sm_outline);
   overflow: hidden;
 
@@ -13,28 +12,25 @@
 }
 
 .target {
-  /* Mantine needs a target with a size to position the popover. */
   width: 2px;
   height: 2px;
 }
 
-/* Wide enough for the name and the description of each function. */
 .tooltip {
   display: flex;
   flex-grow: 1;
   flex-direction: column;
-  width: 680px;
+  width: 42.5rem;
   max-width: calc(100vw - 2rem);
-  max-height: 500px;
+  max-height: 31.25rem;
   background: var(--mb-color-background_page-primary);
-  font-size: 14px;
+  font-size: 0.875rem;
 
   &:empty {
     display: none;
   }
 }
 
-/* Columns only: a 200px name and a 200px table name. */
 .narrow .tooltip {
-  width: 439px;
+  width: 27.4375rem;
 }

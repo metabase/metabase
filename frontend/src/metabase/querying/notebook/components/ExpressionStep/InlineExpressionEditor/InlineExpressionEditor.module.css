@@ -42,7 +42,6 @@
     font-style: normal;
   }
 
-  /* The argument names of an inserted function, until the user changes them */
   :global(.cm-content .cm-argument-placeholder) {
     &,
     & * {
