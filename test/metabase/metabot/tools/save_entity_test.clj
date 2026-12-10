@@ -331,7 +331,7 @@
             (testing "under curated-only, a chart that reads an uncurated table is refused, and nothing is saved"
               (is (=? {:class :recoverable
                        :code  ::recoverable.common/not-curated
-                       :text  #"(?s)`chart c-1` is not available: this Metabot only uses curated content.*"}
+                       :text  #"(?s)`chart c-1` is not available. This Metabot only uses curated content.*"}
                       (as-metabot curated-metabot
                                   #(failure seeded (assoc chart-args :destination destination)))))
               (is (not (t2/exists? :model/Card :collection_id coll))))

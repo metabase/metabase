@@ -13,13 +13,16 @@
 
 (set! *warn-on-reflection* true)
 
-(defn curated-content-text
-  "The kinds of content that count as curated now, for messages to the model about a curated-only Metabot.
+(defn curated-only-text
+  "The sentences that tell the model a curated-only Metabot uses only curated content, and what counts as curated now.
   See [[collections.curation/curated?]]."
   []
+  ;; The two lists differ only while remote sync is on. Its reason is spelled out, as an official collection keeps
+  ;; its badge then and the user may ask why its content is left out.
   (if (:remote-sync-enabled? (collections.curation/curation-opts))
-    "verified, synced, or Library content"
-    "verified, official, or Library content"))
+    (str "This Metabot only uses curated content: verified, synced, or Library content. "
+         "Git integration is on, so being in an official collection doesn't count.")
+    "This Metabot only uses curated content: verified, official, synced, or Library content."))
 
 (def ^:private entity-kinds
   "The entity kinds [[not-found!]] can report on. A closed set because the kind reaches the model as
@@ -180,7 +183,6 @@
              ;; never by its own name
              [:label :string]]}
   [{:keys [label]}]
-  {:message  (str "`" label "` is not available: this Metabot only uses curated content (" (curated-content-text)
-                  ").")
+  {:message  (str "`" label "` is not available. " (curated-only-text))
    :recovery [{:uses #{"search"}
                :text "Call `search` to find curated tables, models, or metrics and use one of those instead."}]})

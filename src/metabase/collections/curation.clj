@@ -119,8 +119,9 @@
   the `curated` flag of results.
   The index stores `curated` as [[curated?]] gives it with remote sync off, and this applies the setting: while it is
   on, a row curated only through its official collection doesn't count.
-  The column fn `col` is that of [[curated-honeysql]]; a row whose index lacks `is_published` keeps its stored flag,
-  as only tables carry it and a table is never in an official collection."
+  The column fn `col` is that of [[curated-honeysql]].
+  Where an index lacks `is_published`, its table rows keep their stored flag, as a table is never in an official
+  collection."
   [col {:keys [remote-sync-enabled?] :as opts}]
   ;; Remote sync is a setting rather than a signal of the row, so applying it here keeps every row right when it
   ;; turns on or off, with no reindex.

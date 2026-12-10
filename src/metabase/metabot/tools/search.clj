@@ -16,6 +16,7 @@
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tmpl :as te]
    [metabase.metabot.tools.core :as tools]
+   [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.instructions :as instructions]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
@@ -692,9 +693,7 @@
                ". If other types could match, add them to `entity_types`."))
 
     (curation/curated-search? metabot profile-id)
-    (conj (if (:remote-sync-enabled? (collections.curation/curation-opts))
-            "This Metabot searches only curated content, such as verified items and items in synced collections."
-            "This Metabot searches only curated content, such as verified items and items in official collections."))
+    (conj (recoverable.common/curated-only-text))
 
     (confined-collection-id metabot profile-id)
     (conj "This Metabot searches only inside its own collection.")))

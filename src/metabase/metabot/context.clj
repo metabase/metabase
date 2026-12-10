@@ -419,7 +419,8 @@
   (Excludes collections and documents for now, which aren't searchable by Metabot.)
 
   When the search of the profile returns only curated content (see [[curation/curated-search?]]), filters recents down
-  to curated content (verified, official or remote-synced collection, or library/published) before taking the top 5.
+  to curated content (verified, official or remote-synced collection, or library/published; an official collection
+  counts only while remote sync is off) before taking the top 5.
 
   Skips recents entirely for profiles in [[profiles-excluding-recent-views]]."
   [context {:keys [metabot profile-id] :as _opts}]

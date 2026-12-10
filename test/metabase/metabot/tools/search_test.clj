@@ -351,7 +351,7 @@
                 :notes        ["Total results: 0"
                                "<no-results>"
                                "Only these entity types were searched: dashboard, metric. If other types could match, add them to `entity_types`."
-                               "This Metabot searches only curated content, such as verified items and items in official collections."
+                               "This Metabot only uses curated content: verified, official, synced, or Library content."
                                "This Metabot searches only inside its own collection."
                                retry-note
                                "</no-results>"]}
@@ -364,7 +364,7 @@
                 :notes        ["Total results: 0"
                                failed-note
                                "<no-results>"
-                               "This Metabot searches only curated content, such as verified items and items in official collections."
+                               "This Metabot only uses curated content: verified, official, synced, or Library content."
                                retry-note
                                "</no-results>"]}
                (explain #'search/search-tool {:keyword_queries ["zzz" "broken"]} {:use_verified_content true})))))))
@@ -810,7 +810,8 @@
                 :database_id  1
                 :table_schema "public"
                 :collection   {:id 3 :name "Official" :authority_level "official"}})))
-      (is (= ["This Metabot searches only curated content, such as verified items and items in synced collections."]
+      (is (= [(str "This Metabot only uses curated content: verified, synced, or Library content. "
+                   "Git integration is on, so being in an official collection doesn't count.")]
              (#'search/search-restrictions [] {:metabot {:use_verified_content true}} {}))))))
 
 (deftest ^:parallel search-result-xml-renders-curation-signals-test

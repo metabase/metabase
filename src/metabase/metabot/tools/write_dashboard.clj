@@ -206,8 +206,8 @@
   {:payload [:map {:closed true} [:card-ids [:sequential {:min 1} :int]]]}
   [{:keys [card-ids]}]
   {:message  (str (if (next card-ids) "Questions " "Question ") (ids-text card-ids)
-                  " can't be added or give a filter its values: this Metabot only uses curated content ("
-                  (recoverable.common/curated-content-text) "). Nothing was saved.")
+                  " can't be added or give a filter its values. " (recoverable.common/curated-only-text)
+                  " Nothing was saved.")
    :recovery [{:uses #{"search"}
                :text "Call `search` to find curated questions, models, or metrics and add one of those instead."}]})
 

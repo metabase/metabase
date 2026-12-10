@@ -1127,9 +1127,9 @@
           (let [before (dashcards dash-id)]
             (is (= {:class :recoverable
                     :code  ::write-dashboard/cards-not-curated
-                    :text  (str "Question " plain-id " can't be added or give a filter its values: this Metabot"
-                                " only uses curated content (verified, official, or Library content). Nothing was"
-                                " saved.\n"
+                    :text  (str "Question " plain-id " can't be added or give a filter its values. This Metabot"
+                                " only uses curated content: verified, official, synced, or Library content. Nothing"
+                                " was saved.\n"
                                 "Call `search` to find curated questions, models, or metrics and add one of those"
                                 " instead.")}
                    (failure {:dashboard_id dash-id
@@ -1196,7 +1196,7 @@
             (let [cards (t2/count :model/Card)]
               (is (=? {:class :recoverable
                        :code  ::recoverable.common/not-curated
-                       :text  #"(?s)`chart A` is not available: this Metabot only uses curated content.*"}
+                       :text  #"(?s)`chart A` is not available. This Metabot only uses curated content.*"}
                       (binding [shared/*memory-atom* (chart-memory)]
                         (failure {:dashboard_id dash-id
                                   :ops          [{:op "add_card", :id -1, :chart_id "A", :name "Venues"}]}))))
