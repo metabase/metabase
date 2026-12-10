@@ -4,30 +4,15 @@
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [mage.dev-instance.core :as dev-instance]))
+   [mage.dev-instance.test-util :as tu]))
 
-(set! *warn-on-reflection* true)
+(defn- mage! [root repository-dir components & args]
+  (apply tu/mage!
+         {:root root :repository-dir (some-> repository-dir str) :components components :env {}}
+         args))
 
-(defn- mage!
-  "Runs the command with `args` and the repository component directory `repository-dir`. Returns what it
-  printed."
-  [root repository-dir components & args]
-  (with-out-str
-    (dev-instance/dev-instance! {:args           (vec args)
-                                 :root           (str root)
-                                 :repository-dir (some-> repository-dir str)
-                                 :components     components
-                                 :env            {}
-                                 :poll-ms        1})))
-
-(defn- error-message!
-  "The message of the error that the command stops with, or nil when it does not fail."
-  [root repository-dir components & args]
-  (try
-    (apply mage! root repository-dir components args)
-    nil
-    (catch clojure.lang.ExceptionInfo e
-      (ex-message e))))
+(defn- error-message! [& args]
+  (tu/error-message #(apply mage! args)))
 
 (defn- write-marker-file!
   "Writes, in `repository-dir`, the component file of a component named `component-name`. The component counts

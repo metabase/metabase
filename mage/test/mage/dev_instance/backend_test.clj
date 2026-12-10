@@ -5,29 +5,22 @@
    [babashka.fs :as fs]
    [babashka.process :as p]
    [cheshire.core :as json]
-   [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [mage.dev-instance.backend :as backend]
    [mage.dev-instance.containment :as containment]
-   [mage.dev-instance.core :as dev-instance]
    [mage.dev-instance.ports :as ports]
-   [mage.dev-instance.process :as process])
+   [mage.dev-instance.process :as process]
+   [mage.dev-instance.test-util :as tu])
   (:import
    (java.net ServerSocket)))
 
 (set! *warn-on-reflection* true)
 
-(def ^:private bb
-  "The Babashka that runs the tests, to run the stand-in with."
-  (or (some-> (.orElse (.command (.info (java.lang.ProcessHandle/current))) nil) str)
-      (some-> (fs/which "bb") str)
-      "bb"))
-
 (defn- stand-in
   "A backend component whose command is a Babashka process that runs `code`."
   [code]
-  (backend/component {:argv (constantly [bb "-e" code])}))
+  (backend/component {:argv (constantly [tu/bb "-e" code])}))
 
 (def ^:private health-server
   "A stand-in that says where its H2 file would be, creates it, and answers every request with status 200 on the
@@ -44,43 +37,17 @@
         "(println \"listening on\" (System/getenv \"MB_JETTY_PORT\"))"
         "@(promise)")))
 
-(defn- mage!
-  "Runs the command with `args`. Returns what it printed."
-  [root components & args]
-  (with-out-str
-    (dev-instance/dev-instance! {:args (vec args) :root (str root) :components components :poll-ms 50})))
+(defn- mage! [root components & args]
+  (apply tu/mage! {:root root :components components :poll-ms 50} args))
 
-(defn- error-message!
-  "The message of the error that the command stops with, or nil when it does not fail."
-  [root components & args]
-  (try
-    (apply mage! root components args)
-    nil
-    (catch clojure.lang.ExceptionInfo e
-      (ex-message e))))
+(defn- error-message! [& args]
+  (tu/error-message #(apply mage! args)))
 
 (defn- status! [root components]
   (json/parse-string (mage! root components "status" "--json") true))
 
-(defn- instance-dir [root]
-  (fs/path root "local" "dev-instance"))
-
-(defn- free-slot
-  "A slot in which the backend's ports are free on this machine."
-  []
-  (or (first (filter (fn [slot]
-                       (every? #(ports/free? (ports/port {:options {:slot slot}} %)) [:jetty :nrepl]))
-                     (shuffle (range ports/slot-count))))
-      (throw (ex-info "No slot has free backend ports." {}))))
-
-(defn- do-with-instance!
-  "Calls `(f root)` with a new worktree root, and takes the instance of that root down afterwards."
-  [components f]
-  (fs/with-temp-dir [root {}]
-    (try
-      (f root)
-      (finally
-        (mage! root components "down")))))
+(defn- do-with-instance! [components f]
+  (tu/do-with-instance! #(mage! % components "down") f))
 
 (deftest identity-test
   (fs/with-temp-dir [parent {}]
@@ -98,12 +65,12 @@
 
 (deftest up-wait-status-logs-stop-down-test
   (let [components [health-server]
-        slot       (free-slot)
+        slot       (tu/free-slot)
         jetty      (+ 3000 slot)]
     (do-with-instance!
      components
      (fn [root]
-       (let [dir     (instance-dir root)
+       (let [dir     (tu/instance-dir root)
              h2-file (fs/path dir "h2" "metabase.mv.db")]
          (testing "up --wait returns once the backend answers its health check"
            (let [out (mage! root components "up" "--wait" "--slot" (str slot) "--timeout" "30")]
@@ -155,8 +122,8 @@
     (do-with-instance!
      components
      (fn [root]
-       (mage! root components "up" "--wait" "--slot" (str (free-slot)) "--timeout" "30")
-       (fs/delete-tree (instance-dir root))
+       (mage! root components "up" "--wait" "--slot" (str (tu/free-slot)) "--timeout" "30")
+       (fs/delete-tree (tu/instance-dir root))
        (testing "status finds the processes of the instance through its containment"
          (let [{:keys [components processes]} (status! root components)]
            (is (= "running" (:state (first components))))
@@ -186,7 +153,7 @@
 
 (deftest port-clash-test
   (let [components [health-server]
-        slot       (free-slot)]
+        slot       (tu/free-slot)]
     (do-with-instance!
      components
      (fn [root]
@@ -199,7 +166,7 @@
                           message)))
            (testing "and has started nothing and saved nothing"
              (is (= [] (:processes (status! root components))))
-             (is (not (fs/exists? (fs/path (instance-dir root) "options.edn")))))))
+             (is (not (fs/exists? (fs/path (tu/instance-dir root) "options.edn")))))))
        (testing "a running backend's own ports do not count as a clash on a rerun"
          (mage! root components "up" "--wait" "--slot" (str slot) "--timeout" "30")
          (is (str/includes? (mage! root components "up") "backend: unchanged")))))))
@@ -216,7 +183,7 @@
     (do-with-instance!
      components
      (fn [root]
-       (let [message (error-message! root components "up" "--wait" "--slot" (str (free-slot)) "--timeout" "30")]
+       (let [message (error-message! root components "up" "--wait" "--slot" (str (tu/free-slot)) "--timeout" "30")]
          (testing "up --wait fails at once, and points at the log"
            (is (re-find #"backend failed its ready check: its process has exited\. The reason is in .*backend\.log"
                         message)))
@@ -244,15 +211,15 @@
     (do-with-instance!
      components
      (fn [root]
-       (mage! root components "up" "--slot" (str (free-slot)))
+       (mage! root components "up" "--slot" (str (tu/free-slot)))
        (let [identity    (:identity (status! root components))
-             log         (fs/path (instance-dir root) "backend.log")
+             log         (fs/path (tu/instance-dir root) "backend.log")
              process-env (do (loop [tries 100]
                                (when (and (pos? tries) (not (str/includes? (slurp (str log)) "MB_JETTY_PORT=")))
                                  (Thread/sleep 50)
                                  (recur (dec tries))))
                              (set (str/split-lines (slurp (str log)))))
-             env-file    (slurp (str (fs/path (instance-dir root) "env.sh")))]
+             env-file    (slurp (str (fs/path (tu/instance-dir root) "env.sh")))]
          (testing "the process has the tag and the instance's environment"
            (is (contains? process-env (str "MB_DEV_INSTANCE_CONTAINMENT=" identity)))
            (is (contains? process-env "MB_DEV_INSTANCE_CONTAINMENT_GROUP=backend"))
@@ -262,7 +229,7 @@
            (is (not (str/includes? env-file "CONTAINMENT"))))
          (testing "only the owner can read the environment file"
            (is (= "rw-------" (str (fs/posix->str (fs/posix-file-permissions
-                                                   (fs/path (instance-dir root) "env.sh")))))))
+                                                   (fs/path (tu/instance-dir root) "env.sh")))))))
          (testing "stop finds the tagged process"
            (mage! root components "stop")
            (is (= [] (:processes (status! root components))))))))))
@@ -276,9 +243,8 @@
                    (do-with-instance!
                     components
                     (fn [root]
-                      (mage! root components "up" "--slot" (str (free-slot)))
-                      (get-in (edn/read-string (slurp (str (fs/path (instance-dir root) "settings.edn"))))
-                              [:env "MB_JETTY_HOST"]))))]
+                      (mage! root components "up" "--slot" (str (tu/free-slot)))
+                      (get-in (tu/saved root "settings.edn") [:env "MB_JETTY_HOST"]))))]
     (testing "by default"
       (is (= "127.0.0.1" (host-of [sleeping]))))
     (testing "a value that an earlier configure step set wins"

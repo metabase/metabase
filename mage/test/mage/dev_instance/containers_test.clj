@@ -9,7 +9,8 @@
    [clojure.test :refer [deftest is testing]]
    [mage.bot.env :as bot.env]
    [mage.dev-instance.core :as dev-instance]
-   [mage.dev-instance.ports :as ports]))
+   [mage.dev-instance.ports :as ports]
+   [mage.dev-instance.test-util :as tu]))
 
 (set! *warn-on-reflection* true)
 
@@ -99,20 +100,11 @@
                       :ready? (constantly true)})))
           (dev-instance/components opts))))
 
-(defn- mage!
-  "Runs the command with `args`. Returns what it printed."
-  [root world & args]
-  (with-out-str
-    (dev-instance/dev-instance! {:args (vec args) :root (str root) :components (components world) :poll-ms 1})))
+(defn- mage! [root world & args]
+  (apply tu/mage! {:root root :components (components world)} args))
 
-(defn- error-message!
-  "The message of the error that the command stops with, or nil when it does not fail."
-  [root world & args]
-  (try
-    (apply mage! root world args)
-    nil
-    (catch clojure.lang.ExceptionInfo e
-      (ex-message e))))
+(defn- error-message! [& args]
+  (tu/error-message #(apply mage! args)))
 
 (defn- status! [root world]
   (json/parse-string (mage! root world "status" "--json") true))
@@ -120,13 +112,8 @@
 (defn- component-status! [root world component-name]
   (first (filter #(= component-name (:name %)) (:components (status! root world)))))
 
-(defn- free-slots
-  "Slots in which every port of an instance is free on this machine. The engine checks the ports before `up`."
-  []
-  (or (seq (filter (fn [slot]
-                     (every? #(ports/free? (+ % slot)) (vals ports/port-bases)))
-                   (shuffle (range ports/slot-count))))
-      (throw (ex-info "No slot has all its ports free." {}))))
+(defn- free-slots []
+  (tu/free-slots (keys ports/port-bases)))
 
 (defn- calls
   "The `docker` calls of `world` whose subcommand is one of `subcommands`."

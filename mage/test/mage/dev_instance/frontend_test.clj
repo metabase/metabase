@@ -7,58 +7,43 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [mage.dev-instance.backend :as backend]
-   [mage.dev-instance.core :as dev-instance]
    [mage.dev-instance.frontend :as frontend]
-   [mage.dev-instance.ports :as ports])
+   [mage.dev-instance.ports :as ports]
+   [mage.dev-instance.test-util :as tu])
   (:import
    (java.net ServerSocket)))
 
 (set! *warn-on-reflection* true)
 
-(def ^:private bb
-  "The Babashka that runs the tests, to run the stand-ins with."
-  (or (some-> (.orElse (.command (.info (java.lang.ProcessHandle/current))) nil) str)
-      (some-> (fs/which "bb") str)
-      "bb"))
-
 (def ^:private backend-stand-in
   "A backend whose command answers every request with status 200 on the backend's port."
   (backend/component
-   {:argv (constantly [bb "-e" (str "(require '[org.httpkit.server :as server])"
-                                    "(server/run-server (fn [_] {:status 200 :body \"ok\"})"
-                                    "                   {:port (parse-long (System/getenv \"MB_JETTY_PORT\"))})"
-                                    "@(promise)")])}))
+   {:argv (constantly [tu/bb "-e" (str "(require '[org.httpkit.server :as server])"
+                                       "(server/run-server (fn [_] {:status 200 :body \"ok\"})"
+                                       "                   {:port (parse-long (System/getenv \"MB_JETTY_PORT\"))})"
+                                       "@(promise)")])}))
 
 (def ^:private frontend-stand-in
   "A frontend whose command says which mode it was started in, serves on the dev server's port in hot mode, and
   then writes the page."
   (frontend/component
    {:argv (fn [settings]
-            [bb "-e" (str "(require '[org.httpkit.server :as server] '[babashka.fs :as fs])"
-                          "(println \"mode\" " (pr-str (name (:frontend-mode settings))) ")"
-                          "(println \"edition\" (System/getenv \"MB_EDITION\"))"
-                          "(when-let [port (System/getenv \"MB_FRONTEND_DEV_PORT\")]"
-                          "  (server/run-server (fn [_] {:status 200 :body \"js\"}) {:port (parse-long port)}))"
-                          "(fs/create-dirs \"resources/frontend_client\")"
-                          "(spit \"resources/frontend_client/index.html\" \"page\")"
-                          "@(promise)")])}))
+            [tu/bb "-e" (str "(require '[org.httpkit.server :as server] '[babashka.fs :as fs])"
+                             "(println \"mode\" " (pr-str (name (:frontend-mode settings))) ")"
+                             "(println \"edition\" (System/getenv \"MB_EDITION\"))"
+                             "(when-let [port (System/getenv \"MB_FRONTEND_DEV_PORT\")]"
+                             "  (server/run-server (fn [_] {:status 200 :body \"js\"}) {:port (parse-long port)}))"
+                             "(fs/create-dirs \"resources/frontend_client\")"
+                             "(spit \"resources/frontend_client/index.html\" \"page\")"
+                             "@(promise)")])}))
 
 (def ^:private components [backend-stand-in frontend-stand-in])
 
-(defn- mage!
-  "Runs the command with `args`. Returns what it printed."
-  [root components & args]
-  (with-out-str
-    (dev-instance/dev-instance! {:args (vec args) :root (str root) :components components :poll-ms 50})))
+(defn- mage! [root components & args]
+  (apply tu/mage! {:root root :components components :poll-ms 50} args))
 
-(defn- error-message!
-  "The message of the error that the command stops with, or nil when it does not fail."
-  [root components & args]
-  (try
-    (apply mage! root components args)
-    nil
-    (catch clojure.lang.ExceptionInfo e
-      (ex-message e))))
+(defn- error-message! [& args]
+  (tu/error-message #(apply mage! args)))
 
 (defn- status!
   "What `status --json` reports: `:processes`, and `:components` as a map of name to status."
@@ -66,29 +51,14 @@
   (-> (json/parse-string (mage! root components "status" "--json") true)
       (update :components #(into {} (map (juxt :name identity)) %))))
 
-(defn- instance-dir [root]
-  (fs/path root "local" "dev-instance"))
-
 (defn- env-file [root]
-  (slurp (str (fs/path (instance-dir root) "env.sh"))))
+  (slurp (str (fs/path (tu/instance-dir root) "env.sh"))))
 
-(defn- free-slot
-  "A slot in which the backend's and the frontend's ports are free on this machine."
-  []
-  (or (first (filter (fn [slot]
-                       (every? #(ports/free? (ports/port {:options {:slot slot}} %))
-                               [:jetty :nrepl :frontend-dev]))
-                     (shuffle (range ports/slot-count))))
-      (throw (ex-info "No slot has free backend and frontend ports." {}))))
+(defn- free-slot []
+  (tu/free-slot [:jetty :nrepl :frontend-dev]))
 
-(defn- do-with-instance!
-  "Calls `(f root)` with a new worktree root, and takes the instance of that root down afterwards."
-  [components f]
-  (fs/with-temp-dir [root {}]
-    (try
-      (f root)
-      (finally
-        (mage! root components "down")))))
+(defn- do-with-instance! [components f]
+  (tu/do-with-instance! #(mage! % components "down") f))
 
 (defn- setting
   "A component that sets the settings key `k` to the current value of the atom `value` in its configure step,
@@ -106,7 +76,7 @@
     (do-with-instance!
      components
      (fn [root]
-       (let [dir (instance-dir root)]
+       (let [dir (tu/instance-dir root)]
          (testing "up starts the backend and the frontend, and --wait returns once both are ready"
            (let [out (mage! root components "up" "--wait" "--slot" (str slot) "--timeout" "30")]
              (is (str/includes? out "backend: started"))

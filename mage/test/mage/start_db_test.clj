@@ -3,8 +3,6 @@
    [clojure.test :refer [deftest is testing]]
    [mage.start-db :as start-db]))
 
-(set! *warn-on-reflection* true)
-
 (def ^:private mysql-versions
   "A list in the form of endoflife.date: newest first, with one version that has no announced end of support,
   versions whose support ended on a date, and one whose support ended with no date."

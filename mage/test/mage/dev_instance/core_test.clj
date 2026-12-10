@@ -7,6 +7,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [mage.dev-instance.core :as dev-instance]
+   [mage.dev-instance.test-util :as tu]
    [mage.util :as u]))
 
 (set! *warn-on-reflection* true)
@@ -42,23 +43,11 @@
                          {:state (if (contains? (:running @world) component-name) :running :stopped)})}
            extra)))
 
-(defn- mage!
-  "Runs the command with `args`. Returns what it printed."
-  [root components & args]
-  (with-out-str
-    (dev-instance/dev-instance! {:args (vec args) :root (str root) :components components :poll-ms 1})))
+(defn- mage! [root components & args]
+  (apply tu/mage! {:root root :components components} args))
 
-(defn- error-message!
-  "The message of the error that the command stops with."
-  [root components & args]
-  (try
-    (apply mage! root components args)
-    nil
-    (catch clojure.lang.ExceptionInfo e
-      (ex-message e))))
-
-(defn- instance-dir [root]
-  (fs/path root "local" "dev-instance"))
+(defn- error-message! [& args]
+  (tu/error-message #(apply mage! args)))
 
 (deftest up-configures-everything-then-starts-in-dependency-order-test
   (fs/with-temp-dir [root {}]
@@ -85,7 +74,7 @@
         (is (= 5432 (:app-db/port @received))))
       (testing "the engine supplies the worktree root, the instance directory, and the instance identity"
         (is (= (str root) (:root @received)))
-        (is (= (str (instance-dir root)) (:dir @received)))
+        (is (= (str (tu/instance-dir root)) (:dir @received)))
         (is (str/starts-with? (:identity @received) (str (fs/file-name root) "-")))))))
 
 (deftest a-component-with-no-start-stop-or-status-only-configures-test
@@ -108,7 +97,7 @@
         (is (= ["backend"]
                (map :name (:components (json/parse-string (mage! root components "status" "--json") true))))))
       (testing "it has no saved state"
-        (is (not (contains? (edn/read-string (slurp (str (fs/path (instance-dir root) "state.edn")))) "site-url"))))
+        (is (not (contains? (edn/read-string (slurp (str (fs/path (tu/instance-dir root) "state.edn")))) "site-url"))))
       (testing "restart refuses it"
         (is (= "site-url only configures the instance, so it cannot be restarted."
                (error-message! root components "restart" "site-url"))))
@@ -218,7 +207,7 @@
         (is (= [[:start "backend" "oss"]] (events world))))
       (testing "an option given to up is saved under local/dev-instance/"
         (mage! root components "up" "--edition" "ee")
-        (is (= {:edition "ee"} (edn/read-string (slurp (str (fs/path (instance-dir root) "options.edn")))))))
+        (is (= {:edition "ee"} (edn/read-string (slurp (str (fs/path (tu/instance-dir root) "options.edn")))))))
       (clear-events! world)
       (swap! world assoc :running #{})
       (testing "an option omitted on a rerun comes from the saved ones, and the task says which"
@@ -281,7 +270,7 @@
                                  :restart-on (constantly nil)
                                  :configure  (fn [settings] (reset! received (:with (:options settings))) settings))
                       (off "mysql") (off "mongo") (off "mise")]
-          saved      #(:with (edn/read-string (slurp (str (fs/path (instance-dir root) "options.edn")))))
+          saved      #(:with (edn/read-string (slurp (str (fs/path (tu/instance-dir root) "options.edn")))))
           error!     (fn [& args] (apply error-message! root components args))]
       (mage! root components "up" "--with" "mysql:oldest")
       (testing "a later --with adds to the saved values, and leaves the components of the saved ones alone"
@@ -346,16 +335,16 @@
       (testing "stop runs in the reverse of the start order"
         (is (= [[:stop "frontend"] [:stop "backend"] [:stop "app-db"]] (events world))))
       (testing "stop keeps the saved options, and does not save the options of one run"
-        (is (= {} (edn/read-string (slurp (str (fs/path (instance-dir root) "options.edn")))))))
+        (is (= {} (edn/read-string (slurp (str (fs/path (tu/instance-dir root) "options.edn")))))))
       (testing "stop succeeds, and still stops every component, when local/dev-instance/ is missing"
-        (fs/delete-tree (instance-dir root))
+        (fs/delete-tree (tu/instance-dir root))
         (clear-events! world)
         (mage! root components "stop")
         (is (= [[:stop "frontend"] [:stop "backend"] [:stop "app-db"]] (events world))))
       (testing "stop succeeds when the saved files are damaged"
         (mage! root components "up")
         (doseq [file ["options.edn" "settings.edn" "state.edn"]]
-          (spit (str (fs/path (instance-dir root) file)) "{:cut-off"))
+          (spit (str (fs/path (tu/instance-dir root) file)) "{:cut-off"))
         (binding [*err* (java.io.StringWriter.)]
           (mage! root components "stop"))
         (is (= #{} (:running @world)))))))
@@ -386,7 +375,7 @@
         (is (= [false true] @stop-args)))
       (testing "down stops the components and removes local/dev-instance/"
         (is (= #{} (:running @world)))
-        (is (not (fs/exists? (instance-dir root)))))
+        (is (not (fs/exists? (tu/instance-dir root)))))
       (testing "down succeeds when local/dev-instance/ is already missing"
         (mage! root components "down")
         (is (= [false true true] @stop-args))))))
@@ -444,7 +433,7 @@
             (is (= "Could not read the status of app-db: the socket is gone"
                    (error-message! root components "up"))))))
       (testing "status works when local/dev-instance/ is missing"
-        (fs/delete-tree (instance-dir root))
+        (fs/delete-tree (tu/instance-dir root))
         (is (= ["running" "running" "stopped"]
                (map :state (:components (json/parse-string (mage! root components "status" "--json") true)))))))))
 
@@ -518,9 +507,5 @@
       (testing "a --root that is not a directory is an error"
         (doseq [args [["--root"] ["--root" (str (fs/path parent "missing")) "up"]]]
           (is (re-find #"--root needs the path of a worktree"
-                       (str (try
-                              (#'dev-instance/root-and-args args)
-                              nil
-                              (catch clojure.lang.ExceptionInfo e
-                                (ex-message e)))))
+                       (str (tu/error-message #(#'dev-instance/root-and-args args))))
               (pr-str args)))))))

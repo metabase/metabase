@@ -8,25 +8,13 @@
    [clojure.test :refer [deftest is testing]]
    [mage.dev-instance.backend :as backend]
    [mage.dev-instance.containment :as containment]
-   [mage.dev-instance.core :as dev-instance]
-   [mage.dev-instance.ports :as ports]
-   [mage.dev-instance.process :as process]))
+   [mage.dev-instance.process :as process]
+   [mage.dev-instance.test-util :as tu]))
 
 (set! *warn-on-reflection* true)
 
-(defn- mage!
-  "Runs the command with `args`. Returns what it printed."
-  [root components & args]
-  (with-out-str
-    (dev-instance/dev-instance! {:args (vec args) :root (str root) :components components :poll-ms 50})))
-
-(defn- free-slot
-  "A slot in which the backend's ports are free on this machine."
-  []
-  (or (first (filter (fn [slot]
-                       (every? #(ports/free? (ports/port {:options {:slot slot}} %)) [:jetty :nrepl]))
-                     (shuffle (range ports/slot-count))))
-      (throw (ex-info "No slot has free backend ports." {}))))
+(defn- mage! [root components & args]
+  (apply tu/mage! {:root root :components components :poll-ms 50} args))
 
 (defn- settings-component
   "A component that starts nothing, and whose configure step is `configure`."
@@ -60,16 +48,6 @@
    {:name "hog"
     :argv (constantly ["perl" "-e" "my $block = \"a\" x (200 * 1024 * 1024); $| = 1; print \"allocated\\n\"; sleep 300"])}))
 
-(defn- wait-for
-  "Calls `f` until it returns a truthy value or 10 seconds pass. Returns the last value."
-  [f]
-  (let [deadline (+ (System/currentTimeMillis) 10000)]
-    (loop []
-      (let [result (f)]
-        (if (or result (> (System/currentTimeMillis) deadline))
-          result
-          (do (Thread/sleep 50) (recur)))))))
-
 (defn- log [root component-name]
   (let [file (fs/path root "local" "dev-instance" (str component-name ".log"))]
     (if (fs/exists? file) (slurp (str file)) "")))
@@ -77,7 +55,7 @@
 (defn- clojure-arguments
   "The arguments that the backend component gave to the `clojure` command, as one line."
   [root]
-  (wait-for #(first (filter (fn [line] (str/starts-with? line "clojure ")) (str/split-lines (log root "backend"))))))
+  (tu/wait-for #(first (filter (fn [line] (str/starts-with? line "clojure ")) (str/split-lines (log root "backend"))))))
 
 (defn- do-with-instance!
   "Calls `(f root components)` with a new worktree root and the backend component on a stand-in `clojure`, plus
@@ -98,23 +76,23 @@
       (do-with-instance!
        [(with-implementation implementation) hog]
        (fn [root components]
-         (let [output (mage! root components "up" "--slot" (str (free-slot)))]
+         (let [output (mage! root components "up" "--slot" (str (tu/free-slot)))]
            (is (not (str/includes? output "memory limit")))
            (is (not (str/includes? (clojure-arguments root) "-Xmx")))
-           (is (wait-for #(= "allocated\n" (log root "hog"))))))))))
+           (is (tu/wait-for #(= "allocated\n" (log root "hog"))))))))))
 
 (deftest the-fallback-containment-limits-only-the-jvm-heap-and-says-so-test
   (do-with-instance!
    [(with-implementation :process-group) hog]
    (fn [root components]
-     (let [slot   (str (free-slot))
+     (let [slot   (str (tu/free-slot))
            output (mage! root components "up" "--slot" slot "--memory-limit" "50m")]
        (testing "up says what the limit covers"
          (is (str/includes? output "The memory limit of 50M applies only to the heap of the backend's JVM")))
        (testing "the JVM gets the limit as its greatest heap size"
          (is (str/starts-with? (clojure-arguments root) "clojure -J-Xmx50M -M:")))
        (testing "a process that is not the JVM is not limited"
-         (is (wait-for #(= "allocated\n" (log root "hog")))))
+         (is (tu/wait-for #(= "allocated\n" (log root "hog")))))
        (testing "a rerun uses the saved limit, says so again, and restarts nothing"
          (let [output (mage! root components "up")]
            (is (str/includes? output "--memory-limit 50M"))
@@ -131,7 +109,7 @@
    [(with-implementation :process-group)
     (settings-component "limit" #(assoc-in % [:containment :memory-limit] "3G"))]
    (fn [root components]
-     (let [output (mage! root components "up" "--slot" (str (free-slot)))]
+     (let [output (mage! root components "up" "--slot" (str (tu/free-slot)))]
        (is (str/includes? output "The memory limit of 3G applies only to the heap"))
        (is (str/includes? (clojure-arguments root) " -J-Xmx3G "))))))
 
@@ -142,23 +120,23 @@
     (do-with-instance!
      [(with-implementation :systemd) hog]
      (fn [root components]
-       (let [slot   (str (free-slot))
+       (let [slot   (str (tu/free-slot))
              output (mage! root components "up" "--slot" slot "--memory-limit" "50M")
              hog-running? #(boolean (re-find #"hog\s+running" (mage! root components "status")))]
          (testing "the limit covers the instance, so up has no warning and the JVM gets no heap option"
            (is (not (str/includes? output "memory limit")))
            (is (not (str/includes? (clojure-arguments root) "-Xmx"))))
          (testing "a process of the instance that takes it over the limit is killed"
-           (is (wait-for #(not (hog-running?))))
+           (is (tu/wait-for #(not (hog-running?))))
            (is (= "" (log root "hog"))))
          (testing "a rerun without the limit removes it: the same process now gets its memory"
            (mage! root components "up" "--memory-limit" "none")
-           (is (wait-for #(= "allocated\n" (log root "hog"))))
+           (is (tu/wait-for #(= "allocated\n" (log root "hog"))))
            (is (hog-running?)))
          (testing "down removes the limit: a new instance of the same worktree has none"
            (mage! root components "down")
            (mage! root components "up" "--slot" slot)
-           (is (wait-for #(= "allocated\n" (log root "hog"))))))))))
+           (is (tu/wait-for #(= "allocated\n" (log root "hog"))))))))))
 
 (deftest memory-limit-must-be-a-size-test
   (fs/with-temp-dir [root {}]

@@ -3,13 +3,11 @@
   token, and the config file."
   (:require
    [babashka.fs :as fs]
-   [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [mage.dev-instance.backend :as backend]
-   [mage.dev-instance.core :as dev-instance]
    [mage.dev-instance.edition :as edition]
-   [mage.dev-instance.ports :as ports])
+   [mage.dev-instance.test-util :as tu])
   (:import
    (java.io StringReader)
    (java.net ServerSocket)))
@@ -18,26 +16,11 @@
 
 (def ^:private secret "the-licence-token-0123456789")
 
-(defn- mage!
-  "Runs the command with `args`, with `env` as the environment of the caller. Returns what it printed."
-  [root components env & args]
-  (with-out-str
-    (dev-instance/dev-instance! {:args (vec args) :root (str root) :components components :env env :poll-ms 20})))
+(defn- mage! [root components env & args]
+  (apply tu/mage! {:root root :components components :env env :poll-ms 20} args))
 
-(defn- error-message!
-  "The message of the error that the command stops with, or nil when it does not fail."
-  [root components env & args]
-  (try
-    (apply mage! root components env args)
-    nil
-    (catch clojure.lang.ExceptionInfo e
-      (ex-message e))))
-
-(defn- instance-dir [root]
-  (fs/path root "local" "dev-instance"))
-
-(defn- saved [root file]
-  (edn/read-string (slurp (str (fs/path (instance-dir root) file)))))
+(defn- error-message! [& args]
+  (tu/error-message #(apply mage! args)))
 
 (defn- recorder
   "A component named `component-name` that starts nothing and keeps the settings of its last start in `received`."
@@ -56,7 +39,7 @@
           :configure (fn [configure] #(update (configure %) :ports dissoc "backend"))))
 
 (defn- backend-argv [root]
-  (get-in (saved root "state.edn") ["backend" :restart-on :argv]))
+  (get-in (tu/saved root "state.edn") ["backend" :restart-on :argv]))
 
 (deftest edition-test
   (fs/with-temp-dir [root {}]
@@ -132,7 +115,7 @@
                                              "up" "--edition" "ee" "--token" "all-features"))))
       (testing "and nothing has started, and nothing is saved"
         (is (nil? @received))
-        (is (not (fs/exists? (fs/path (instance-dir root) "options.edn")))))
+        (is (not (fs/exists? (fs/path (tu/instance-dir root) "options.edn")))))
       (testing "a rerun from the saved options runs the same check"
         (mage! root components {"MBDEV_ALL_FEATURES_TOKEN" secret} "up" "--edition" "ee" "--token" "all-features")
         (reset! received nil)
@@ -174,19 +157,10 @@
           (mage! root [eager (recording-backend received)] {} "up" "--edition" "oss" "--token" "pro-cloud")
           (is (empty? (:secret-env @received))))))))
 
-(defn- free-slot []
-  (or (first (filter (fn [slot]
-                       (every? #(ports/free? (ports/port {:options {:slot slot}} %)) [:jetty :nrepl]))
-                     (shuffle (range ports/slot-count))))
-      (throw (ex-info "No slot has free backend ports." {}))))
-
 (defn- wait-for-log [file text]
-  (loop [tries 200]
-    (let [content (if (fs/exists? file) (slurp (str file)) "")]
-      (if (or (zero? tries) (str/includes? content text))
-        content
-        (do (Thread/sleep 50)
-            (recur (dec tries)))))))
+  (let [content #(if (fs/exists? file) (slurp (str file)) "")]
+    (tu/wait-for #(str/includes? (content) text))
+    (content)))
 
 (deftest the-secret-reaches-the-process-and-nothing-else-test
   (fs/with-temp-dir [root {}]
@@ -201,11 +175,11 @@
                       :status   (constantly {:state :stopped})}
           components [printing failing]
           env        {"MBDEV_ALL_FEATURES_TOKEN" secret}
-          dir        (instance-dir root)
+          dir        (tu/instance-dir root)
           output     (atom "")
           run!       (fn [env & args] (swap! output str (apply mage! root components env args)))]
       (try
-        (run! env "up" "--edition" "ee" "--token" "all-features" "--slot" (str (free-slot)))
+        (run! env "up" "--edition" "ee" "--token" "all-features" "--slot" (str (tu/free-slot)))
         (testing "the process has the secret in its environment"
           (is (str/includes? (wait-for-log (fs/path dir "backend.log") "MB_PREMIUM_EMBEDDING_TOKEN=")
                              (str "MB_PREMIUM_EMBEDDING_TOKEN=" secret "\n"))))

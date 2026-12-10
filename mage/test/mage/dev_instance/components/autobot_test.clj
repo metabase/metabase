@@ -6,25 +6,15 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [mage.bot.env :as bot.env]
-   [mage.dev-instance.core :as dev-instance]
    [mage.dev-instance.mise :as mise]
+   [mage.dev-instance.test-util :as tu]
    [mage.util :as u]))
-
-(set! *warn-on-reflection* true)
 
 (def ^:private repository-dir
   (str (fs/path u/project-root-directory "mage" "src" "mage" "dev_instance" "components")))
 
-(defn- mage!
-  "Runs the command with `args`, with no built-in component other than `components`. Returns what it printed."
-  [root components & args]
-  (with-out-str
-    (dev-instance/dev-instance! {:args           (vec args)
-                                 :root           (str root)
-                                 :repository-dir repository-dir
-                                 :components     components
-                                 :env            {}
-                                 :poll-ms        1})))
+(defn- mage! [root components & args]
+  (apply tu/mage! {:root root :repository-dir repository-dir :components components :env {}} args))
 
 (defn- instance-file [root file]
   (slurp (str (fs/path root "local" "dev-instance" file))))

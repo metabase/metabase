@@ -5,23 +5,10 @@
    [babashka.process :as p]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [mage.dev-instance.containment :as containment]))
+   [mage.dev-instance.containment :as containment]
+   [mage.dev-instance.test-util :as tu]))
 
 (set! *warn-on-reflection* true)
-
-(def ^:private wait-timeout-ms (* 10 1000))
-
-(def ^:private poll-interval-ms 50)
-
-(defn- wait-for
-  "Calls `f` until it returns a truthy value or [[wait-timeout-ms]] passes. Returns the last value."
-  [f]
-  (let [deadline (+ (System/currentTimeMillis) wait-timeout-ms)]
-    (loop []
-      (let [result (f)]
-        (if (or result (> (System/currentTimeMillis) deadline))
-          result
-          (do (Thread/sleep (long poll-interval-ms)) (recur)))))))
 
 (defn- running?
   "Returns true if `pid` is a process that has not exited. A zombie has exited."
@@ -64,8 +51,8 @@
                                                :argv     escaping-argv
                                                :dir      (str dir)
                                                :log-file (str (fs/path dir "out.log"))))
-           (let [members (wait-for #(let [found (sleepers identity opts)]
-                                      (when (= 2 (count found)) found)))]
+           (let [members (tu/wait-for #(let [found (sleepers identity opts)]
+                                         (when (= 2 (count found)) found)))]
              (is (= 2 (count members))
                  "both sleeps are members, including the one that started its own session")
              (is (not (contains? (set (map :pid (containment/members identity opts))) outside-pid))
@@ -92,9 +79,9 @@
                                                :env      {"GREETING" "hello"}
                                                :log-file (str log-file)))
            (is (= ["to-stdout hello" "to-stderr"]
-                  (wait-for #(when (fs/exists? log-file)
-                               (let [lines (fs/read-all-lines log-file)]
-                                 (when (= 2 (count lines)) lines))))))
+                  (tu/wait-for #(when (fs/exists? log-file)
+                                  (let [lines (fs/read-all-lines log-file)]
+                                    (when (= 2 (count lines)) lines))))))
            (finally
              (containment/stop! identity opts))))))))
 
@@ -114,7 +101,7 @@
            (start! "backend" "301")
            (start! "front-end" "302")
            (start! nil "303")
-           (wait-for #(= 3 (count (sleepers identity opts))))
+           (tu/wait-for #(= 3 (count (sleepers identity opts))))
            (testing "the members of a group are the processes started in it"
              (is (= #{"sleep 301"} (commands (assoc opts :group "backend"))))
              (is (= #{"sleep 302"} (commands (assoc opts :group "front-end")))))
@@ -146,8 +133,8 @@
                                                :env       {"PATH" "/usr/bin:/bin"}
                                                :log-file  (str log-file)))
            (is (= ["home=[] path=[/usr/bin:/bin]"]
-                  (wait-for #(when (fs/exists? log-file)
-                               (seq (fs/read-all-lines log-file)))))
+                  (tu/wait-for #(when (fs/exists? log-file)
+                                  (seq (fs/read-all-lines log-file)))))
                "an unset variable is not inherited, and one that :env also names has the value from :env")
            (finally
              (containment/stop! identity opts))))))))
@@ -164,9 +151,9 @@
                                          :dir      (str dir)
                                          :log-file (str log-file)))
            (is (= ["[$HOME]" "[${HOME}]" "[a$HOME]" "[$$]" "[%h]" "[a b]"]
-                  (wait-for #(when (fs/exists? log-file)
-                               (let [lines (fs/read-all-lines log-file)]
-                                 (when (= 6 (count lines)) lines))))))
+                  (tu/wait-for #(when (fs/exists? log-file)
+                                  (let [lines (fs/read-all-lines log-file)]
+                                    (when (= 6 (count lines)) lines))))))
            (finally
              (containment/stop! id opts))))))))
 
@@ -195,14 +182,14 @@
           (testing "a stop removes the slices of the containment and of its groups"
             (start! "backend" ["sleep" "300"])
             (start! nil ["sleep" "300"])
-            (wait-for #(= 2 (count (sleepers id opts))))
+            (tu/wait-for #(= 2 (count (sleepers id opts))))
             (is (= 2 (count (slices id))))
             (containment/stop! id opts)
             (is (= [] (slices id))))
           (testing "also when the members had exited before the stop, and when the containment had a memory limit"
             (start! "backend" ["true"])
             (containment/limit-memory! id "1G" opts)
-            (wait-for #(empty? (containment/members id opts)))
+            (tu/wait-for #(empty? (containment/members id opts)))
             (is (= 2 (count (slices id))))
             (containment/stop! id opts)
             (containment/limit-memory! id nil opts)
@@ -210,7 +197,7 @@
           (testing "stopping a group whose members had exited removes the slice of the group"
             (start! "backend" ["true"])
             (start! nil ["sleep" "300"])
-            (wait-for #(= 1 (count (containment/members id opts))))
+            (tu/wait-for #(= 1 (count (containment/members id opts))))
             (containment/stop! id (assoc opts :group "backend"))
             (is (= 1 (count (slices id)))))
           (finally
@@ -267,8 +254,8 @@
                                                 :argv     escaping-argv
                                                 :dir      (str dir)
                                                 :log-file (str (fs/path dir "out.log"))))
-            (let [members (wait-for #(let [found (sleepers identity opts)]
-                                       (when (= 2 (count found)) found)))]
+            (let [members (tu/wait-for #(let [found (sleepers identity opts)]
+                                          (when (= 2 (count found)) found)))]
               (is (= 2 (count members)))
               (containment/stop! identity opts)
               (doseq [{:keys [pid]} members]
@@ -287,7 +274,7 @@
   (let [log-file (fs/path dir (str (random-uuid) ".log"))
         opts     (assoc opts :group "hog")]
     (containment/start! identity (assoc opts :argv allocating-argv :dir (str dir) :log-file (str log-file)))
-    (is (wait-for #(empty? (containment/members identity opts))) "the command ended")
+    (is (tu/wait-for #(empty? (containment/members identity opts))) "the command ended")
     (= ["allocated"] (fs/read-all-lines log-file))))
 
 (deftest a-member-that-exceeds-the-memory-limit-is-killed-test
@@ -344,7 +331,7 @@
             (try
               (start! "backend")
               (start! nil)
-              (wait-for #(= 4 (count (sleepers id {:implementation started-under}))))
+              (tu/wait-for #(= 4 (count (sleepers id {:implementation started-under}))))
               (with-redefs [containment/systemd-available? (constantly reachable?)]
                 (let [members (sleepers id stop-opts)]
                   (is (= 4 (count members)))

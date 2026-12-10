@@ -3,37 +3,21 @@
   (:require
    [babashka.fs :as fs]
    [cheshire.core :as json]
-   [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [mage.dev-instance.backend :as backend]
    [mage.dev-instance.containment :as containment]
-   [mage.dev-instance.core :as dev-instance]
    [mage.dev-instance.frontend :as frontend]
-   [mage.dev-instance.ports :as ports]
+   [mage.dev-instance.test-util :as tu]
    [mage.dev-instance.user :as user]))
 
 (set! *warn-on-reflection* true)
 
-(defn- mage!
-  "Runs the command with `args` and the user directory `user-dir`. Returns what it printed."
-  [root user-dir components & args]
-  (with-out-str
-    (dev-instance/dev-instance! {:args       (vec args)
-                                 :root       (str root)
-                                 :user-dir   (some-> user-dir str)
-                                 :components components
-                                 :env        {}
-                                 :poll-ms    1})))
+(defn- mage! [root user-dir components & args]
+  (apply tu/mage! {:root root :user-dir (some-> user-dir str) :components components :env {}} args))
 
-(defn- error-message!
-  "The message of the error that the command stops with, or nil when it does not fail."
-  [root user-dir components & args]
-  (try
-    (apply mage! root user-dir components args)
-    nil
-    (catch clojure.lang.ExceptionInfo e
-      (ex-message e))))
+(defn- error-message! [& args]
+  (tu/error-message #(apply mage! args)))
 
 (defn- write-config! [user-dir config]
   (spit (str (fs/path user-dir "config.edn")) (pr-str config)))
@@ -89,9 +73,6 @@
 (defn- write-journal-file! [user-dir component-name & {:as extra}]
   (apply write-file! user-dir (str component-name ".clj") (journal-file-forms component-name extra)))
 
-(defn- saved [root file]
-  (edn/read-string (slurp (str (fs/path root "local" "dev-instance" file)))))
-
 (deftest a-user-component-takes-part-in-every-subcommand-test
   (fs/with-temp-dir [root {}]
     (fs/with-temp-dir [user-dir {}]
@@ -121,14 +102,6 @@
         (mage! root user-dir [] "down")
         (is (= ["down route"] (journal root)))))))
 
-(defn- free-slot
-  "A slot in which the backend's ports are free on this machine."
-  []
-  (or (first (filter (fn [slot]
-                       (every? #(ports/free? (ports/port {:options {:slot slot}} %)) [:jetty :nrepl]))
-                     (shuffle (range ports/slot-count))))
-      (throw (ex-info "No slot has free backend ports." {}))))
-
 (deftest a-user-component-supplies-settings-that-built-in-components-use-test
   (fs/with-temp-dir [root {}]
     (fs/with-temp-dir [user-dir {}]
@@ -151,7 +124,7 @@
                        :status    (constantly {:state :stopped})})
         (write-config! user-dir {:components ["proxy.clj"]})
         (mage! root user-dir [(backend/component (record "backend")) (frontend/component (record "frontend"))]
-               "up" "--edition" "ee" "--token" "all-features" "--slot" (str (free-slot)))
+               "up" "--edition" "ee" "--token" "all-features" "--slot" (str (tu/free-slot)))
         (testing "the backend gets the public site URL and the token secret"
           (is (= "https://dev.example.com" (get-in @received ["backend" :env "MB_SITE_URL"])))
           (is (= "a-secret-from-a-secret-store"
@@ -265,7 +238,7 @@
             (is (= "sweet" (:flavor @received)))
             (is (str/includes? output (str "Options from " (fs/path user-dir "config.edn") ": --flavor sweet")))))
         (testing "a default option is not saved"
-          (is (= {} (saved root "options.edn"))))
+          (is (= {} (tu/saved root "options.edn"))))
         (testing "a flag overrides it"
           (mage! root user-dir components "up" "--flavor" "sour")
           (is (= "sour" (:flavor @received))))
@@ -312,11 +285,11 @@
         (testing "the default values apply, and up says so"
           (is (str/includes? (up!) (str from-user " --with route --with mysql:oldest\n")))
           (is (= ["route" "mysql:oldest"] @received))
-          (is (= {} (saved root "options.edn"))))
+          (is (= {} (tu/saved root "options.edn"))))
         (testing "a --with adds to them"
           (is (str/includes? (up! "--with" "mongo") (str from-user " --with route --with mysql:oldest\n")))
           (is (= ["route" "mysql:oldest" "mongo"] @received))
-          (is (= {:with ["mongo"]} (saved root "options.edn"))))
+          (is (= {:with ["mongo"]} (tu/saved root "options.edn"))))
         (testing "a --with for the name of a default value replaces it"
           (let [output (up! "--with" "mysql:8.4")]
             (is (str/includes? output (str from-user " --with route\n")))
@@ -359,10 +332,10 @@
                          :status    (constantly {:state :stopped})}]]
         (testing "the limit in config.edn is the instance's memory limit"
           (is (str/includes? (mage! root user-dir components "up") "The memory limit of 8G applies only to the heap"))
-          (is (= "8G" (get-in (saved root "settings.edn") [:containment :memory-limit]))))
+          (is (= "8G" (get-in (tu/saved root "settings.edn") [:containment :memory-limit]))))
         (testing "--memory-limit none removes it for this instance"
           (mage! root user-dir components "up" "--memory-limit" "none")
-          (is (nil? (get-in (saved root "settings.edn") [:containment :memory-limit]))))))))
+          (is (nil? (get-in (tu/saved root "settings.edn") [:containment :memory-limit]))))))))
 
 (deftest without-skips-a-user-component-for-one-run-test
   (fs/with-temp-dir [root {}]
@@ -397,7 +370,7 @@
   (let [run (fn [user-dir]
               (fs/with-temp-dir [root {}]
                 (let [output (mage! root user-dir [(journal-component "backend")] "up")]
-                  [output (journal root) (saved root "options.edn")])))]
+                  [output (journal root) (tu/saved root "options.edn")])))]
     (fs/with-temp-dir [parent {}]
       (let [expected (run nil)]
         (testing "a directory that does not exist"

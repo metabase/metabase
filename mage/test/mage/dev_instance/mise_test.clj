@@ -8,10 +8,8 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [mage.bot.env :as bot.env]
-   [mage.dev-instance.core :as dev-instance]
-   [mage.dev-instance.mise :as mise]))
-
-(set! *warn-on-reflection* true)
+   [mage.dev-instance.mise :as mise]
+   [mage.dev-instance.test-util :as tu]))
 
 (def ^:private instance-env
   {"MB_JETTY_PORT"        "3042"
@@ -29,11 +27,8 @@
 (defn- components [env]
   [(env-component env) mise/component])
 
-(defn- mage!
-  "Runs the command with `args`. Returns what it printed."
-  [root components & args]
-  (with-out-str
-    (dev-instance/dev-instance! {:args (vec args) :root (str root) :components components :poll-ms 1})))
+(defn- mage! [root components & args]
+  (apply tu/mage! {:root root :components components} args))
 
 (defn- mise-file [root]
   (str (fs/path root "mise.local.toml")))
