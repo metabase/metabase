@@ -108,27 +108,18 @@
         db-id->mp   (metadata-providers-by-database-id (into #{} (keep test-db-id) saved-tests))
         context     {:tables      (tables-by-database-id (keys db-id->mp) saved-tests)
                      :fixture-ids (fixture-ids-by-entity-id saved-tests)}]
-    (mapv (fn [saved-test]
-            (vary-meta saved-test assoc ::dependencies
-                       (try
-                         (let [db-id (test-db-id saved-test)]
-                           (test-dependencies test-spec
-                                              (assoc context :database-id db-id :metadata-provider (db-id->mp db-id))
-                                              saved-test))
-                         (catch Exception e
-                           e))))
-          saved-tests)))
+    (dependencies/with-row-values saved-tests ::dependencies
+      (fn [saved-test]
+        (let [db-id (test-db-id saved-test)]
+          (test-dependencies test-spec
+                             (assoc context :database-id db-id :metadata-provider (db-id->mp db-id))
+                             saved-test))))))
 
 (mu/defn- saved-test-dependencies :- :metabase.dependencies.schema/dependencies
   "The dependencies of the saved test `saved-test`, which [[hydrate]] put in its metadata. Throws the exception that
   computing them threw."
   [saved-test :- ::data-testing.schema/saved-test]
-  (let [dependencies (::dependencies (meta saved-test))]
-    (cond
-      (nil? dependencies)                (throw (ex-info "The dependencies of the saved test were not hydrated"
-                                                         {:id (:id saved-test)}))
-      (instance? Throwable dependencies) (throw dependencies)
-      :else                              dependencies)))
+  (dependencies/row-value saved-test ::dependencies))
 
 (mu/defn- items :- [:maybe :map]
   "Returns the query of the saved tests of `model` whose subject the dependencies lists hold for `opts` without its

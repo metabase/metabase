@@ -41,6 +41,22 @@
       (is (not-any? #(contains? (meta %) ::dependencies.calculation/native-dependencies) (rest rows)))
       (is (= [{:id 1 :query native} {:id 2 :query mbql} {:id 3}] rows)))))
 
+(deftest ^:parallel row-values-test
+  (let [[ok failed none] (dependencies/with-row-values [{:id 1 :x 2} {:id 2} {:id 3 :x nil}] ::value
+                           (fn [{:keys [x] :as row}]
+                             (when-not (contains? row :x)
+                               (throw (ex-info "boom" {})))
+                             (some-> x inc)))]
+    (testing "the rows keep their own keys"
+      (is (= [{:id 1 :x 2} {:id 2} {:id 3 :x nil}] [ok failed none])))
+    (testing "a row reads back the value computed for it"
+      (is (= 3 (dependencies/row-value ok ::value))))
+    (testing "a row whose computation threw rethrows that exception"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom" (dependencies/row-value failed ::value))))
+    (testing "a row whose computation returned nil, and a row never given a value, throw"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not hydrated" (dependencies/row-value none ::value)))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not hydrated" (dependencies/row-value {:id 4} ::value))))))
+
 (deftest ^:parallel parameters-dependencies-test
   (testing "parameters depend on the cards they take their values from"
     (is (= {:card #{7}}

@@ -15,20 +15,43 @@
   [& deps]
   (apply merge-with into {} deps))
 
+(mu/defn with-row-values :- [:sequential :map]
+  "`rows`, each with `(f row)` under `k` in its metadata, where no closed schema of a row sees it. A row for which `f`
+  throws gets the exception instead, and a row for which `f` returns nil gets nothing. [[row-value]] reads it back."
+  [rows :- [:sequential :map]
+   k    :- :keyword
+   f    :- ifn?]
+  (mapv (fn [row]
+          (let [value (try
+                        (f row)
+                        (catch Exception e
+                          e))]
+            (cond-> row
+              (some? value) (vary-meta assoc k value))))
+        rows))
+
+(mu/defn row-value :- :any
+  "The value that [[with-row-values]] stored under `k` in the metadata of `row`. Rethrows the exception that computing
+  it threw, and throws when nothing is stored there."
+  [row :- :map
+   k   :- :keyword]
+  (let [value (get (meta row) k ::missing)]
+    (cond
+      (= ::missing value)         (throw (ex-info "The row was not hydrated: its metadata holds no value under the key"
+                                                  {:id (:id row) :key k}))
+      (instance? Throwable value) (throw value)
+      :else                       value)))
+
 (mu/defn with-native-dependencies :- [:sequential :map]
   "`rows` with the dependencies of the native-only query that `query-fn` returns of each, or the exception that
-  resolving them threw, in their metadata, where no closed schema of a row sees them, for [[query-dependencies]]."
+  resolving them threw, in their metadata, for [[query-dependencies]]."
   [rows     :- [:sequential :map]
    query-fn :- ifn?]
-  (mapv (fn [row]
-          (try
-            (let [query (query-fn row)]
-              (cond-> row
-                (and query (lib/native-only-query? query))
-                (vary-meta assoc ::native-dependencies (dependencies.native/native-query-dependencies query))))
-            (catch Exception e
-              (vary-meta row assoc ::native-dependencies e))))
-        rows))
+  (with-row-values rows ::native-dependencies
+    (fn [row]
+      (let [query (query-fn row)]
+        (when (and query (lib/native-only-query? query))
+          (dependencies.native/native-query-dependencies query))))))
 
 (mu/defn- mbql-query-dependencies :- ::dependencies.schema/dependencies
   "The cards, measures, segments and tables that the MBQL `query` reads."
@@ -46,11 +69,7 @@
   [row   :- :map
    query :- ::lib.schema/query]
   (if (lib/native-only-query? query)
-    (let [deps (get (meta row) ::native-dependencies ::missing)]
-      (cond
-        (= ::missing deps)          (throw (ex-info "The native dependencies of the row were not hydrated" {:id (:id row)}))
-        (instance? Throwable deps) (throw deps)
-        :else                       deps))
+    (row-value row ::native-dependencies)
     (mbql-query-dependencies query)))
 
 (mu/defn parameters-dependencies :- ::dependencies.schema/dependencies

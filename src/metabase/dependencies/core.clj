@@ -31,8 +31,10 @@
   merge-dependencies
   parameters-dependencies
   query-dependencies
+  row-value
   visualization-settings-dependencies
-  with-native-dependencies]
+  with-native-dependencies
+  with-row-values]
  [metabase.dependencies.native
   native-query-dependencies]
  [metabase.dependencies.registry
