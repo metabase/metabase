@@ -1,26 +1,36 @@
 import { createSelector } from "@reduxjs/toolkit";
 
-import { getUser } from "metabase/current-user";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
+import {
+  getUser,
+  getUserIsAdmin,
+  getUserIsEntitledAnalyst,
+} from "metabase/current-user";
 import type { State } from "metabase/redux/store";
 import { getPlan, getSetting, getTokenFeature } from "metabase/settings";
 
+export const canReadTransforms = (state: State): boolean =>
+  getUserIsAdmin(state) || getUserIsEntitledAnalyst(state);
+
 export const canAccessTransforms = (state: State): boolean =>
-  getUser(state)?.permissions?.can_access_transforms ?? false;
+  getSetting(state, "transforms-enabled")
+    ? canReadTransforms(state)
+    : getUserIsAdmin(state) && !getSetting(state, "transforms-setup-complete");
 
 export const canCreateTransforms = (state: State): boolean =>
-  getUser(state)?.permissions?.can_create_transforms ?? false;
+  (getUser(state)?.permissions?.can_create_transforms ?? false) &&
+  !getIsCurrentWorktreeReadOnly(state);
 
-export const canCreateTransformCollections = (state: State): boolean =>
-  getUser(state)?.permissions?.can_create_transform_collections ?? false;
+const canCreateTransformContent = (state: State): boolean =>
+  canReadTransforms(state) && !getIsCurrentWorktreeReadOnly(state);
 
-export const canCreateTransformJobs = (state: State): boolean =>
-  getUser(state)?.permissions?.can_create_transform_jobs ?? false;
+export const canCreateTransformCollections = canCreateTransformContent;
 
-export const canCreateTransformTags = (state: State): boolean =>
-  getUser(state)?.permissions?.can_create_transform_tags ?? false;
+export const canCreateTransformJobs = canCreateTransformContent;
 
-export const canCreatePythonLibraries = (state: State): boolean =>
-  getUser(state)?.permissions?.can_create_python_libraries ?? false;
+export const canCreateTransformTags = canCreateTransformContent;
+
+export const canCreatePythonLibraries = canCreateTransformContent;
 
 export const getShouldShowTransformsUpsell = createSelector(
   (state: State) => getSetting(state, "is-hosted?"),

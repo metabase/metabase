@@ -48,7 +48,6 @@ describe("python transform routes", () => {
       const state = createMockState({
         currentUser: createMockUser({
           permissions: createMockUserPermissions({
-            can_access_transforms: true,
             can_create_transforms: true,
           }),
         }),

@@ -33,14 +33,12 @@ type TagMultiSelectProps = {
   tagIds: TransformTagId[];
   onChange: (tagIds: TransformTagId[], undoable?: boolean) => void;
   readOnly?: boolean;
-  requireTransformWriteAccess?: boolean;
 };
 
 export function TagMultiSelect({
   tagIds,
   onChange,
   readOnly,
-  requireTransformWriteAccess,
 }: TagMultiSelectProps) {
   const { data: tags = [], isLoading } = useListTransformTagsQuery();
   const canCreateTags = useSelector(canCreateTransformTags);
@@ -109,7 +107,6 @@ export function TagMultiSelect({
           tags,
           trimmedSearchValue,
           canCreateTags,
-          requireTransformWriteAccess,
         })}
         placeholder={readOnly ? t`Tags are read-only` : t`Add tags`}
         classNames={{
@@ -140,7 +137,6 @@ export function TagMultiSelect({
               selected={item.checked}
               onUpdateClick={handleUpdateClick}
               onDeleteClick={handleDeleteClick}
-              requireTransformWriteAccess={requireTransformWriteAccess}
             />
           )
         }
@@ -194,14 +190,12 @@ function NewTagSelectItem({
 
 type ExistingTagSelectItemProps = SelectItemProps & {
   tag: TransformTag;
-  requireTransformWriteAccess?: boolean;
   onUpdateClick: (tag: TransformTag) => void;
   onDeleteClick: (tag: TransformTag) => void;
 };
 
 function ExistingTagSelectItem({
   tag,
-  requireTransformWriteAccess,
   selected,
   onUpdateClick,
   onDeleteClick,
@@ -218,8 +212,6 @@ function ExistingTagSelectItem({
     onDeleteClick(tag);
   };
 
-  const selectable = requireTransformWriteAccess ? tag.can_run : true;
-
   return (
     <SelectItem
       className={cx(S.selectItem, { [S.editable]: tag.can_write })}
@@ -227,18 +219,6 @@ function ExistingTagSelectItem({
     >
       <Text c="inherit" lh="inherit" flex={1}>
         {tag.name}
-        {!selectable && (
-          <Tooltip
-            label={t`This tag contains a transform that you can't edit here.`}
-          >
-            <Icon
-              className={S.lockIcon}
-              name="lock_filled"
-              size={14}
-              ml="xxs"
-            />
-          </Tooltip>
-        )}
       </Text>
       <Tooltip label={t`Rename tag`}>
         <ActionIcon
@@ -280,20 +260,17 @@ type GetOptionsOpts = {
   tags: TransformTag[];
   trimmedSearchValue: string;
   canCreateTags: boolean;
-  requireTransformWriteAccess?: boolean;
 };
 
 function getOptions({
   tags,
   trimmedSearchValue,
   canCreateTags,
-  requireTransformWriteAccess,
 }: GetOptionsOpts) {
   const options = tags.map((tag) => ({
     tag,
     value: getValue(tag.id),
     label: tag.name,
-    disabled: requireTransformWriteAccess ? !tag.can_run : false,
   }));
 
   if (

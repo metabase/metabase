@@ -211,19 +211,14 @@ function CancelationSection({ run }: CancelationSectionProps) {
   return (
     <>
       <Group justify="flex-end">
-        <Tooltip
-          label={t`You don't have permission to cancel this run`}
-          disabled={run.can_cancel}
+        <Button
+          variant="filled"
+          color="negative"
+          disabled={isCanceling}
+          onClick={openModal}
         >
-          <Button
-            variant="filled"
-            color="negative"
-            disabled={isCanceling || !run.can_cancel}
-            onClick={openModal}
-          >
-            {t`Cancel run`}
-          </Button>
-        </Tooltip>
+          {t`Cancel run`}
+        </Button>
       </Group>
       <ConfirmModal
         title={t`Cancel this run?`}

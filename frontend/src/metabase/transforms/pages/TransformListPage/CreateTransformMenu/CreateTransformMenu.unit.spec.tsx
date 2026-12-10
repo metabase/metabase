@@ -34,29 +34,37 @@ import {
 import { CreateTransformMenu } from "./CreateTransformMenu";
 
 const USER = createMockUser({
-  permissions: createMockUserPermissions({
-    can_access_transforms: true,
-    can_create_transforms: true,
-    can_create_transform_collections: true,
-  }),
+  is_superuser: true,
+  permissions: createMockUserPermissions({ can_create_transforms: true }),
 });
 
 type SetupOpts = {
   canCreateTransforms: boolean;
-  canCreateCollections: boolean;
+  isDataAnalyst?: boolean;
+  isRemoteSyncReadOnly?: boolean;
 };
 
-function setup({ canCreateTransforms, canCreateCollections }: SetupOpts) {
+function setup({
+  canCreateTransforms,
+  isDataAnalyst = true,
+  isRemoteSyncReadOnly = false,
+}: SetupOpts) {
   setupDatabasesEndpoints([createMockDatabase()]);
   renderWithProviders(<CreateTransformMenu />, {
     withRouter: true,
     storeInitialState: createMockState({
       currentUser: createMockUser({
+        is_data_analyst: isDataAnalyst,
         permissions: createMockUserPermissions({
-          can_access_transforms: true,
           can_create_transforms: canCreateTransforms,
-          can_create_transform_collections: canCreateCollections,
         }),
+      }),
+      settings: mockSettings({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+        "git-sync-enabled": isRemoteSyncReadOnly,
+        "git-sync-type": isRemoteSyncReadOnly ? "read-only" : "read-write",
       }),
     }),
   });
@@ -67,8 +75,8 @@ describe("CreateTransformMenu", () => {
     jest.restoreAllMocks();
   });
 
-  it("offers only folders to a user who can create folders and not transforms", async () => {
-    setup({ canCreateTransforms: false, canCreateCollections: true });
+  it("offers only folders to a data analyst who cannot create transforms", async () => {
+    setup({ canCreateTransforms: false });
 
     await userEvent.click(
       await screen.findByRole("button", { name: "Create a transform" }),
@@ -88,8 +96,8 @@ describe("CreateTransformMenu", () => {
     ).toBeEnabled();
   });
 
-  it("offers only transforms to a user who can create transforms and not folders", async () => {
-    setup({ canCreateTransforms: true, canCreateCollections: false });
+  it("offers transforms and folders to a data analyst who can create transforms", async () => {
+    setup({ canCreateTransforms: true });
 
     await userEvent.click(
       await screen.findByRole("button", { name: "Create a transform" }),
@@ -100,11 +108,24 @@ describe("CreateTransformMenu", () => {
     ).toBeEnabled();
     expect(
       screen.getByRole("menuitem", { name: /Transform folder/ }),
-    ).toBeDisabled();
+    ).toBeEnabled();
   });
 
-  it("disables the button with a permission tooltip for a user who can create neither", async () => {
-    setup({ canCreateTransforms: false, canCreateCollections: false });
+  it("disables the button with a read-only tooltip where synced content is read-only", async () => {
+    setup({ canCreateTransforms: true, isRemoteSyncReadOnly: true });
+
+    const button = await screen.findByRole("button", {
+      name: "Create a transform",
+    });
+    expect(button).toBeDisabled();
+    await userEvent.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Transforms can't be created while synced content is read-only here",
+    );
+  });
+
+  it("disables the button with a permission tooltip for a user who is neither an admin nor a data analyst", async () => {
+    setup({ canCreateTransforms: false, isDataAnalyst: false });
 
     const button = await screen.findByRole("button", {
       name: "Create a transform",

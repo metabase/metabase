@@ -255,7 +255,6 @@ export type TransformTag = {
   name: string;
   created_at: string;
   updated_at: string;
-  can_run: boolean;
   can_write?: boolean;
 };
 
@@ -445,7 +444,6 @@ export type TransformGraphRun = {
   end_time: string | null;
   message: string | null;
   user_id: UserId | null;
-  can_cancel: boolean;
 };
 
 export type ListTransformGraphRunsRequest = {

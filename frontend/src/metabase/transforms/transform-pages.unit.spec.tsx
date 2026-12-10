@@ -132,13 +132,7 @@ function setup({
   withRemoteSyncSettingsModal = false,
   currentUser = createMockUser({
     is_superuser: true,
-    permissions: createMockUserPermissions({
-      can_access_transforms: true,
-      can_create_transforms: !(isRemoteSyncEnabled && isRemoteSyncReadOnly),
-      can_create_transform_collections: !(
-        isRemoteSyncEnabled && isRemoteSyncReadOnly
-      ),
-    }),
+    permissions: createMockUserPermissions({ can_create_transforms: true }),
   }),
 }: SetupOpts) {
   const isReadOnlyHere = isRemoteSyncEnabled && isRemoteSyncReadOnly;
@@ -693,10 +687,7 @@ describe("new transform page (GDGT-2429)", () => {
 const ANALYST = createMockUser({
   is_superuser: false,
   is_data_analyst: true,
-  permissions: createMockUserPermissions({
-    can_access_transforms: true,
-    can_create_transforms: true,
-  }),
+  permissions: createMockUserPermissions({ can_create_transforms: true }),
 });
 
 const QUERY_TRANSFORM = createMockTransform({

@@ -19,7 +19,6 @@ import {
   createMockTransformJob,
   createMockTransformTag,
   createMockUser,
-  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { NewJobPage } from "./NewJobPage";
@@ -71,10 +70,10 @@ function setupJobsServer() {
 }
 
 type SetupOpts = {
-  canCreateJobs?: boolean;
+  isAdmin?: boolean;
 };
 
-function setup({ canCreateJobs = true }: SetupOpts = {}) {
+function setup({ isAdmin = true }: SetupOpts = {}) {
   setupUserMetabotPermissionsEndpoint();
   setupDatabaseListEndpoint([createMockDatabase()]);
   setupListTransformTagsEndpoint(DEFAULT_TAGS);
@@ -96,11 +95,7 @@ function setup({ canCreateJobs = true }: SetupOpts = {}) {
       withUndos: true,
       initialRoute: Urls.newTransformJob(),
       storeInitialState: createMockState({
-        currentUser: createMockUser({
-          permissions: createMockUserPermissions({
-            can_create_transform_jobs: canCreateJobs,
-          }),
-        }),
+        currentUser: createMockUser({ is_superuser: isAdmin }),
       }),
     },
   );
@@ -126,7 +121,7 @@ const getSchedulePicker = () => within(screen.getByTestId("schedule-picker"));
 
 describe("NewJobPage", () => {
   it("shows not found to a user who cannot create jobs", async () => {
-    setup({ canCreateJobs: false });
+    setup({ isAdmin: false });
     expect(
       await screen.findByText("We're a little lost..."),
     ).toBeInTheDocument();

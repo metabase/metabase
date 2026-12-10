@@ -58,12 +58,9 @@ export interface BaseUser {
 export interface UserPermissions {
   can_create_queries?: boolean;
   can_create_native_queries?: boolean;
-  can_access_transforms?: boolean;
   can_create_transforms?: boolean;
-  can_create_transform_collections?: boolean;
-  can_create_transform_jobs?: boolean;
-  can_create_transform_tags?: boolean;
-  can_create_python_libraries?: boolean;
+
+  // requires advanced_permissions feature
   is_group_manager?: boolean;
   is_data_analyst?: boolean;
   can_access_data_model?: boolean;
@@ -71,6 +68,7 @@ export interface UserPermissions {
   can_access_monitoring?: boolean;
   can_access_setting?: boolean;
   can_access_subscription?: boolean;
+  can_access_data_studio?: boolean;
 }
 
 export interface User extends BaseUser {

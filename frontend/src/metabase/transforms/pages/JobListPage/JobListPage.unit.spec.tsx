@@ -17,9 +17,9 @@ import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { TransformJob, TransformJobId } from "metabase-types/api";
 import {
+  createMockTokenFeatures,
   createMockTransformJob,
   createMockUser,
-  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { JobListPage } from "./JobListPage";
@@ -79,14 +79,14 @@ jest.mock("metabase/ui/components/data-display/TreeTable/TreeTable", () => {
 type SetupOpts = {
   jobs: TransformJob[];
   isAdmin?: boolean;
-  canCreateJobs?: boolean;
+  isDataAnalyst?: boolean;
   isRemoteSyncReadOnly?: boolean;
 };
 
 async function setup({
   jobs,
   isAdmin = false,
-  canCreateJobs = true,
+  isDataAnalyst = true,
   isRemoteSyncReadOnly = false,
 }: SetupOpts) {
   setupUserMetabotPermissionsEndpoint();
@@ -103,11 +103,12 @@ async function setup({
       storeInitialState: createMockState({
         currentUser: createMockUser({
           is_superuser: isAdmin,
-          permissions: createMockUserPermissions({
-            can_create_transform_jobs: canCreateJobs,
-          }),
+          is_data_analyst: isDataAnalyst,
         }),
         settings: mockSettings({
+          "token-features": createMockTokenFeatures({
+            advanced_permissions: true,
+          }),
           "git-sync-enabled": isRemoteSyncReadOnly,
           "git-sync-type": isRemoteSyncReadOnly ? "read-only" : "read-write",
         }),
@@ -126,7 +127,7 @@ async function findRow(jobId: number) {
 
 describe("JobListPage", () => {
   it("disables New with a permission tooltip for a user who cannot create jobs", async () => {
-    await setup({ jobs: [], canCreateJobs: false });
+    await setup({ jobs: [], isDataAnalyst: false });
     const button = screen.getByRole("button", { name: /New/ });
     expect(button).toBeDisabled();
     expect(screen.queryByRole("link", { name: /New/ })).not.toBeInTheDocument();
@@ -137,11 +138,7 @@ describe("JobListPage", () => {
   });
 
   it("disables New with a read-only tooltip where synced content is read-only", async () => {
-    await setup({
-      jobs: [],
-      canCreateJobs: false,
-      isRemoteSyncReadOnly: true,
-    });
+    await setup({ jobs: [], isRemoteSyncReadOnly: true });
     const button = screen.getByRole("button", { name: /New/ });
     expect(button).toBeDisabled();
     await userEvent.hover(button);
@@ -374,12 +371,7 @@ function setupWithJobsServer(jobs: TransformJob[]) {
       withUndos: true,
       initialRoute: path,
       storeInitialState: createMockState({
-        currentUser: createMockUser({
-          is_superuser: true,
-          permissions: createMockUserPermissions({
-            can_create_transform_jobs: true,
-          }),
-        }),
+        currentUser: createMockUser({ is_superuser: true }),
       }),
     },
   );

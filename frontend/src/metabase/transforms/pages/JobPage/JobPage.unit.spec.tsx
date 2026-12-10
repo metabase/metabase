@@ -35,7 +35,6 @@ import {
   createMockTransformJob,
   createMockTransformTag,
   createMockUser,
-  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { JobPage } from "./JobPage";
@@ -70,13 +69,7 @@ const setup = ({
       withRouter: true,
       initialRoute: path,
       storeInitialState: createMockState({
-        currentUser: createMockUser({
-          is_superuser: true,
-          permissions: createMockUserPermissions({
-            can_access_transforms: true,
-            can_create_transform_tags: remoteSyncType !== "read-only",
-          }),
-        }),
+        currentUser: createMockUser({ is_superuser: true }),
         settings: mockSettings({
           "git-sync-enabled": remoteSyncType != null,
           "git-sync-type": remoteSyncType ?? null,
@@ -95,6 +88,8 @@ describe("JobPage", () => {
     jest.useFakeTimers({ advanceTimers: true });
     setup({ transformsDelay: TRANSFORMS_DELAY });
 
+    // The job header and its details render without waiting for the slow
+    // transforms endpoint.
     const header = await screen.findByTestId("jobs-header");
     expect(within(header).getByDisplayValue("My Job")).toBeInTheDocument();
     expect(screen.getByText("Transforms")).toBeInTheDocument();
@@ -108,6 +103,7 @@ describe("JobPage", () => {
       jest.advanceTimersByTime(TRANSFORMS_DELAY);
     });
 
+    // Once the plan resolves, the transforms list renders.
     expect(
       await screen.findByText("There are no transforms for this job."),
     ).toBeInTheDocument();
@@ -131,7 +127,6 @@ describe("JobPage tag creation with remote sync", () => {
         createMockTransformTag({
           id: 2,
           name: "daily",
-          can_run: true,
           can_write: false,
         }),
       ],

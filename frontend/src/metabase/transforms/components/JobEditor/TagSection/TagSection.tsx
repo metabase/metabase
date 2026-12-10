@@ -23,7 +23,6 @@ export function TagSection({ job, readOnly, onTagsChange }: TagSectionProps) {
         <TagMultiSelect
           tagIds={job.tag_ids ?? []}
           readOnly={readOnly}
-          requireTransformWriteAccess
           onChange={onTagsChange}
         />
       </Box>

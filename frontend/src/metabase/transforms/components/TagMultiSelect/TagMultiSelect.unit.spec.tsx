@@ -10,7 +10,6 @@ import type { TransformTag, TransformTagId } from "metabase-types/api";
 import {
   createMockTransformTag,
   createMockUser,
-  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { TagMultiSelect } from "./TagMultiSelect";
@@ -20,7 +19,7 @@ type SetupOpts = {
   tagIds?: TransformTagId[];
   newTag?: TransformTag;
   readOnly?: boolean;
-  canCreateTags?: boolean;
+  isAdmin?: boolean;
 };
 
 function setup({
@@ -28,7 +27,7 @@ function setup({
   tagIds = [],
   newTag,
   readOnly,
-  canCreateTags = true,
+  isAdmin = true,
 }: SetupOpts) {
   setupListTransformTagsEndpoint(tags);
   if (newTag != null) {
@@ -40,11 +39,7 @@ function setup({
     <TagMultiSelect tagIds={tagIds} onChange={onChange} readOnly={readOnly} />,
     {
       storeInitialState: createMockState({
-        currentUser: createMockUser({
-          permissions: createMockUserPermissions({
-            can_create_transform_tags: canCreateTags,
-          }),
-        }),
+        currentUser: createMockUser({ is_superuser: isAdmin }),
       }),
     },
   );
@@ -74,7 +69,7 @@ describe("TagMultiSelect", () => {
 
   it("should not offer to create a tag for a user who cannot create tags", async () => {
     const tag = createMockTransformTag({ name: "daily" });
-    const { input } = setup({ tags: [tag], canCreateTags: false });
+    const { input } = setup({ tags: [tag], isAdmin: false });
     await userEvent.type(input, "dai");
     expect(
       await screen.findByRole("option", { name: /^daily/ }),
@@ -85,7 +80,7 @@ describe("TagMultiSelect", () => {
   });
 
   it("should not invite a user who cannot create tags to create one when there are no tags", async () => {
-    const { input } = setup({ tags: [], canCreateTags: false });
+    const { input } = setup({ tags: [], isAdmin: false });
     await userEvent.click(input);
     expect(await screen.findByText("No tags yet")).toBeInTheDocument();
     expect(

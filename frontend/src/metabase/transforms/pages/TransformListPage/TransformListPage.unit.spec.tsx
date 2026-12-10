@@ -18,7 +18,6 @@ import type { TokenFeatures } from "metabase-types/api";
 import {
   createMockTokenFeatures,
   createMockUser,
-  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { TransformListPage } from "./TransformListPage";
@@ -64,9 +63,7 @@ async function setup({ tokenFeatures = {} }: SetupOpts = {}) {
   setupUserMetabotPermissionsEndpoint();
 
   const state = createMockState({
-    currentUser: createMockUser({
-      permissions: createMockUserPermissions({ can_access_transforms: true }),
-    }),
+    currentUser: createMockUser({ is_superuser: true }),
     settings: mockSettings({
       "token-features": createMockTokenFeatures(tokenFeatures),
     }),

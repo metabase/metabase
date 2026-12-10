@@ -180,10 +180,7 @@ function setup({
 
   const state = createMockState({
     currentUser: createMockUser({
-      permissions: createMockUserPermissions({
-        can_access_transforms: true,
-        can_create_transforms: true,
-      }),
+      permissions: createMockUserPermissions({ can_create_transforms: true }),
     }),
     settings: mockSettings({
       "transforms-enabled": true,

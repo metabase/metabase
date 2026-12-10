@@ -40,7 +40,6 @@ import {
   createMockTransform,
   createMockTransformTag,
   createMockUser,
-  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { TransformRunPage } from "./TransformRunPage";
@@ -159,11 +158,7 @@ function setup({
   });
 
   const state = createMockState({
-    currentUser: createMockUser({
-      permissions: createMockUserPermissions({
-        can_create_transform_tags: true,
-      }),
-    }),
+    currentUser: createMockUser({ is_superuser: true }),
     settings: mockSettings({
       "token-features": createMockTokenFeatures({ "transforms-basic": true }),
       "transforms-enabled": true,

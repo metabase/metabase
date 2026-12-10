@@ -27,7 +27,7 @@ import { DataStudioLayout } from "../DataStudioLayout";
 interface SetupOpts {
   remoteSyncBranch?: string | null;
   isAdmin?: boolean;
-  canAccessTransforms?: boolean;
+  isDataAnalyst?: boolean;
   isNavbarOpened?: boolean;
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
   tokenFeatures?: Partial<TokenFeatures>;
@@ -38,7 +38,7 @@ interface SetupOpts {
 export const setup = ({
   remoteSyncBranch = null,
   isAdmin = true,
-  canAccessTransforms = isAdmin,
+  isDataAnalyst = false,
   isNavbarOpened = true,
   enterprisePlugins,
   tokenFeatures,
@@ -78,10 +78,10 @@ export const setup = ({
   const state = createMockState({
     currentUser: createMockUser({
       is_superuser: isAdmin,
+      is_data_analyst: isDataAnalyst,
       permissions: {
         can_access_data_model: isAdmin,
         can_access_db_details: false,
-        can_access_transforms: canAccessTransforms,
       },
     }),
     settings: mockSettings(settings),

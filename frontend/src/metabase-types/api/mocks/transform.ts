@@ -202,7 +202,6 @@ export function createMockTransformGraphRun(
     end_time: "2024-01-01T00:01:00Z",
     message: null,
     user_id: null,
-    can_cancel: true,
     ...opts,
   };
 }
@@ -227,7 +226,6 @@ export function createMockTransformTag(
     name: "Tag",
     created_at: "2000-01-01T00:00:00Z",
     updated_at: "2000-01-01T00:00:00Z",
-    can_run: true,
     can_write: true,
     ...opts,
   };
