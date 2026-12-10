@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { t } from "ttag";
 
 import {
@@ -7,53 +6,20 @@ import {
   SettingsSection,
 } from "metabase/settings-components";
 import { Text } from "metabase/ui";
-import type {
-  Collection,
-  RegularCollectionId,
-  RemoteSyncType,
-} from "metabase-types/api";
+import type { Collection } from "metabase-types/api";
 
 import { OfficialCollectionsTable } from "./OfficialCollectionsTable";
-import { getUnsyncedCollections } from "./utils";
 
 type OfficialCollectionsWarningProps = {
-  syncType: RemoteSyncType;
-  protectMainBranch: boolean;
-  collectionIds: Record<RegularCollectionId, boolean>;
   collections: Collection[];
   tenantCollections: Collection[];
 };
 
 export function OfficialCollectionsWarning({
-  syncType,
-  protectMainBranch,
-  collectionIds,
   collections,
   tenantCollections,
 }: OfficialCollectionsWarningProps) {
-  const unsyncedCollections = useMemo(
-    () =>
-      getUnsyncedCollections(collections, {
-        syncType,
-        protectMainBranch,
-        collectionIds,
-      }),
-    [collections, syncType, protectMainBranch, collectionIds],
-  );
-  const unsyncedTenantCollections = useMemo(
-    () =>
-      getUnsyncedCollections(tenantCollections, {
-        syncType,
-        protectMainBranch,
-        collectionIds,
-      }),
-    [tenantCollections, syncType, protectMainBranch, collectionIds],
-  );
-
-  if (
-    unsyncedCollections.length === 0 &&
-    unsyncedTenantCollections.length === 0
-  ) {
+  if (collections.length === 0 && tenantCollections.length === 0) {
     return null;
   }
 
@@ -64,21 +30,21 @@ export function OfficialCollectionsWarning({
       stackProps={SETTINGS_CARD_STACK_PROPS}
     >
       <Text>
-        {t`Git integration replaces the old Official collections and content verification features. Synced content is what's official now. When git integration is enabled, the old features are hidden, including their badges. Metabot's "Only use verified or curated content" setting stays while it's on.`}
+        {t`Git integration replaces Official collections and content verification: synced content is what's official now. While git integration is on, those features and their badges are hidden.`}
       </Text>
       <Text>
-        {t`To keep their content official, move your old Official collections into a synced collection. Each one goes into git with all of its contents and sub-collections. Here's every collection that was marked as official and isn't synced yet, under its parent collections.`}
+        {t`The collections below are still marked as official, each under its parent collections. To keep them official, sync them: choose "Use git-backed version control", turn off "Protect the main branch", then turn on each one's top-level collection under Advanced. A collection you turn on syncs with everything in it, including sub-collections.`}
       </Text>
-      {unsyncedCollections.length > 0 && (
+      {collections.length > 0 && (
         <OfficialCollectionsTable
           title={t`Collections`}
-          collections={unsyncedCollections}
+          collections={collections}
         />
       )}
-      {unsyncedTenantCollections.length > 0 && (
+      {tenantCollections.length > 0 && (
         <OfficialCollectionsTable
           title={t`Shared tenant collections`}
-          collections={unsyncedTenantCollections}
+          collections={tenantCollections}
         />
       )}
     </SettingsSection>

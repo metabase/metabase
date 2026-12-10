@@ -6,7 +6,6 @@ import {
   setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
-import { createMockEmbeddingDataPickerState } from "__support__/state/embedding-data-picker";
 import {
   getIcon,
   renderWithProviders,
@@ -15,24 +14,27 @@ import {
   within,
 } from "__support__/ui";
 import { waitForRequestsToSettle } from "__support__/utils";
-import type { EmbeddingEntityType } from "metabase/redux/store/embedding-data-picker";
 import { Route } from "metabase/router";
-import * as iframeUtils from "metabase/utils/iframe";
 import {
   createMockDatabase,
   createMockEngines,
   createMockUser,
 } from "metabase-types/api/mocks";
 
+import type { DataLinks } from "../types";
+
 import { DataSection } from "./DataSection";
 
-describe("DataSection", () => {
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
+const ALL_LINKS: DataLinks = {
+  hasDatabasesLink: true,
+  hasModelsLink: true,
+  hasMetricsLink: true,
+  hasAddDataButton: true,
+};
 
+describe("DataSection", () => {
   it("should render a section title and an 'Add data' button", async () => {
-    await setup({ isAdmin: true });
+    await setup();
 
     const section = screen.getByRole("section", { name: "Data" });
 
@@ -45,22 +47,8 @@ describe("DataSection", () => {
     ).toBeInTheDocument();
   });
 
-  it("should not render a section title and an 'Add data' button for users without enough permissions", async () => {
-    await setup({ isAdmin: false, canUpload: false });
-
-    const section = screen.getByRole("section", { name: "Data" });
-
-    expect(section).toBeInTheDocument();
-    expect(
-      within(section).getByRole("heading", { name: "Data" }),
-    ).toBeInTheDocument();
-    expect(
-      within(section).queryByRole("button", { name: "Add data" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("should not render the 'Add data' button for full app embedding", async () => {
-    await setup({ isEmbeddingIframe: true });
+  it("should not render 'Add data' button without its link", async () => {
+    await setup({ links: { ...ALL_LINKS, hasAddDataButton: false } });
 
     const section = screen.getByRole("section", { name: "Data" });
 
@@ -111,7 +99,7 @@ describe("DataSection", () => {
     ).toBeInTheDocument();
   });
 
-  it("should render Models, Databases, and Metrics when not embedding in iframe", async () => {
+  it("should render Models, Databases, and Metrics when given every link", async () => {
     await setup();
 
     expect(
@@ -127,107 +115,45 @@ describe("DataSection", () => {
     ).toHaveAttribute("href", "/browse/metrics");
   });
 
-  describe("interactive embedding with `entity_types` (EMB-229)", () => {
-    it("should show models and tables when no `entity_types` is provided", async () => {
-      await setup({ isEmbeddingIframe: true });
+  it.each<{ link: string; links: DataLinks }>([
+    { link: "Browse models", links: { ...ALL_LINKS, hasModelsLink: false } },
+    {
+      link: "Browse databases",
+      links: { ...ALL_LINKS, hasDatabasesLink: false },
+    },
+    { link: "Browse metrics", links: { ...ALL_LINKS, hasMetricsLink: false } },
+  ])("should not render $link without its link", async ({ link, links }) => {
+    await setup({ links });
 
-      expect(
-        screen.getByRole("listitem", { name: "Browse models" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("listitem", { name: "Browse databases" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByRole("listitem", { name: "Browse metrics" }),
-      ).not.toBeInTheDocument();
-    });
-
-    it('should show models and tables when `entity_types` is `["model", "table"]`', async () => {
-      await setup({ isEmbeddingIframe: true, entityTypes: ["model", "table"] });
-
-      expect(
-        screen.getByRole("listitem", { name: "Browse models" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("listitem", { name: "Browse databases" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByRole("listitem", { name: "Browse metrics" }),
-      ).not.toBeInTheDocument();
-    });
-
-    it('should show only models when `entity_types` is `["model"]`', async () => {
-      await setup({ isEmbeddingIframe: true, entityTypes: ["model"] });
-
-      expect(
-        screen.getByRole("listitem", { name: "Browse models" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByRole("listitem", { name: "Browse databases" }),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("listitem", { name: "Browse metrics" }),
-      ).not.toBeInTheDocument();
-    });
-
-    it('should show only tables when `entity_types` is `["table"]`', async () => {
-      await setup({ isEmbeddingIframe: true, entityTypes: ["table"] });
-
-      expect(
-        screen.queryByRole("listitem", { name: "Browse models" }),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.getByRole("listitem", { name: "Browse databases" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByRole("listitem", { name: "Browse metrics" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(
+      screen.queryByRole("listitem", { name: link }),
+    ).not.toBeInTheDocument();
   });
 });
 
-interface SetupOpts {
-  isEmbeddingIframe?: boolean;
-  entityTypes?: EmbeddingEntityType[];
-  isAdmin?: boolean;
-  canUpload?: boolean;
-}
+type SetupOpts = {
+  links?: DataLinks;
+};
 
-async function setup({
-  isEmbeddingIframe,
-  entityTypes,
-  isAdmin = true,
-  canUpload = true,
-}: SetupOpts = {}) {
-  const database = createMockDatabase({
-    uploads_enabled: true,
-    can_upload: canUpload,
-  });
-  setupDatabaseListEndpoint([database]);
+async function setup({ links = ALL_LINKS }: SetupOpts = {}) {
+  setupDatabaseListEndpoint([
+    createMockDatabase({ uploads_enabled: true, can_upload: true }),
+  ]);
   setupEnginesEndpoint(createMockEngines());
   setupUpdateSettingEndpoint();
 
-  if (isEmbeddingIframe) {
-    jest.spyOn(iframeUtils, "isWithinIframe").mockReturnValue(true);
-  }
-
-  const embeddingDataPickerState = entityTypes
-    ? {
-        embeddingDataPicker: createMockEmbeddingDataPickerState({
-          entityTypes,
-        }),
-      }
-    : undefined;
-
-  const storeInitialState = createMockState({
-    ...embeddingDataPickerState,
-    currentUser: createMockUser({ is_superuser: isAdmin }),
-  });
-
-  renderWithProviders(<Route path="/" element={<DataSection />} />, {
-    storeInitialState,
-    withRouter: true,
-  });
+  renderWithProviders(
+    <Route
+      path="/"
+      element={<DataSection links={links} navbarSelection={{}} />}
+    />,
+    {
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: true }),
+      }),
+      withRouter: true,
+    },
+  );
 
   await waitForRequestsToSettle();
   await waitFor(() =>

@@ -1,4 +1,4 @@
-import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
+import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route } from "metabase/router";
 
 /**
@@ -112,6 +112,7 @@ export function getDataStudioTableRoutes() {
           <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
         </Route>
       )}
+      {PLUGIN_DATA_TESTING.getPublishedTableSegmentTestRoutes()}
       <Route path=":tableId/measures" lazy={tableMeasuresPage} />
       <Route path=":tableId/measures/new" lazy={newMeasurePage} />
       <Route path=":tableId/measures/:measureId" lazy={measureDetailPage} />
@@ -127,6 +128,7 @@ export function getDataStudioTableRoutes() {
           <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
         </Route>
       )}
+      {PLUGIN_DATA_TESTING.getPublishedTableMeasureTestRoutes()}
       {PLUGIN_DEPENDENCIES.isEnabled && (
         <Route path=":tableId/dependencies" lazy={tableDependenciesPage}>
           <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />

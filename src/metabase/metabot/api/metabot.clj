@@ -5,6 +5,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.curation :as metabot.curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.models.metabot :as metabot]
    [metabase.metabot.models.metabot-prompt :as metabot-prompt]
@@ -53,9 +54,9 @@
   (api/check-superuser)
   (api/check-404 (metabot.db/metabot-exists? id))
   (let [old-metabot (metabot.db/metabot id)]
-    ;; Prevent enabling verified content without the premium feature
     (when (:use_verified_content metabot-updates)
-      (premium-features/assert-has-feature :content-verification (tru "Content verification")))
+      (premium-features/assert-has-any-features (vec (vals metabot.curation/curation-features))
+                                                (tru "Verified or curated content")))
     (let [old-vals (select-keys old-metabot (keys metabot-updates))]
       (when (not= old-vals metabot-updates)
         (metabot/update-metabots! [(assoc metabot-updates :id id)])

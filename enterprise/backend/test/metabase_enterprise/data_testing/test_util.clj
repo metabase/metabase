@@ -2,6 +2,7 @@
   "Helpers shared by the data-testing tests."
   (:require
    [clojure.string :as str]
+   [clojure.test :refer :all]
    [malli.error :as me]
    [medley.core :as m]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
@@ -393,3 +394,42 @@
   [& body]
   `(mt/with-actions-test-data-and-actions-enabled
      (do-with-writable-connection! (fn [] ~@body))))
+
+(defn- list-endpoint
+  [test-type]
+  (case test-type
+    :card    ["ee/card-test" :card-id]
+    :segment ["ee/segment-test" :segment-id]
+    :measure ["ee/measure-test" :measure-id]))
+
+(defn can-run-flags
+  "The `can_run` that `user` gets for the test with `test-id`, a `test-type` test of the subject with `subject-id`:
+  under `:get` from the endpoint of the test, and under `:list` from the list of the subject's tests."
+  [test-type user subject-id test-id]
+  (let [[path subject-param] (list-endpoint test-type)]
+    {:get  (:can_run (mt/user-http-request user :get 200 (str path "/" test-id)))
+     :list (:can_run (m/find-first #(= test-id (:id %))
+                                   (mt/user-http-request user :get 200 path
+                                                         subject-param subject-id
+                                                         :include-archived true)))}))
+
+(defn check-list-statements-do-not-grow!
+  [test-type one-test-subject-id three-tests-subject-id]
+  (let [[path subject-param] (list-endpoint test-type)]
+    (mt/with-data-analyst-role! (mt/user->id :lucky)
+      (doseq [user [:crowberto :lucky]]
+        (testing user
+          (let [calls (fn [subject-id]
+                        (t2/with-call-count [call-count]
+                          (let [listed (mt/user-http-request user :get 200 path subject-param subject-id)]
+                            {:can-run (map :can_run listed)
+                             :calls   (call-count)})))]
+            (calls one-test-subject-id)
+            (let [one   (calls one-test-subject-id)
+                  three (calls three-tests-subject-id)]
+              (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
+                (is (= [true] (:can-run one)))
+                (is (= [true true true] (:can-run three))))
+              (testing (str "GET /api/" path " of a subject with three tests sends as many statements as of a "
+                            "subject with one")
+                (is (= (:calls one) (:calls three)))))))))))

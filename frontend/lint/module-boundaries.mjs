@@ -479,12 +479,18 @@ const elements = [
         mode: "full",
       }),
   ),
-  createElement({
-    type: "app",
-    name: "routes-stable-id-aware",
-    pattern: "frontend/src/metabase/routes-stable-id-aware.tsx",
-    mode: "full",
-  }),
+  ...[
+    "frontend/src/metabase/routes-stable-id-aware.tsx",
+    "frontend/src/metabase/routes-stable-id-aware.unit.spec.tsx",
+    "frontend/src/metabase/EntityRedirect.tsx",
+  ].map((pattern) =>
+    createElement({
+      type: "app",
+      name: "routes-stable-id-aware",
+      pattern,
+      mode: "full",
+    }),
+  ),
   createElement({
     type: "shared",
     name: "redux-store",

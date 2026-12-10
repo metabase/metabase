@@ -7,7 +7,7 @@ redirect_from:
 
 # Trend
 
-![Trend settings](../images/trend-settings.png)
+![Trend settings](https://cdn.metabase.com/docs/4e5ed9c4b67bd21558faab6066493571984e193064afe567ddc94f09c456bd50/trend-settings.png)
 
 The **Trend** visualization is great for displaying how a single number compares with:
 
@@ -21,9 +21,11 @@ By default, the Trend chart will display the value of the number during the most
 
 By default, Trends will display increases as green (i.e., "good") and decreases as red ("bad"). If your number is something where an increase is bad and a decrease is good (such as Bounce Rate, or Costs), you can reverse this behavior in the visualization settings.
 
+To format the number, like adding a currency symbol or changing the number of decimal places, go to the **Display** tab and click the three-dot menu (**...**). See [Formatting values on a chart](./visualization-settings/formatting.md).
+
 ## Adding comparisons
 
-![Add comparison to a trend chart](../images/add-comparison.png)
+![Add comparison to a trend chart](https://cdn.metabase.com/docs/a973448e2889660a645679661dd24522353a858cd0efaa21373abf40ab9fe1c7/add-comparison.png)
 
 To add a comparison, click on the **gear** icon in the lower left (next to Visualization). In the **Data** tab in the left sidebar, click **Add comparison**. You can select from:
 

@@ -25,8 +25,9 @@
   "Metrics the browser is allowed to report through `POST /internal`. No frontend code reports metrics today, so
   this is empty and the endpoint ignores every event.
 
-  To let the frontend report a counter, make sure it is defined in `metabase.analytics.prometheus`, then map it to its
-  labels: each label key to the set of values the browser may send for it. A metric with no labels maps to `{}`.
+  To let the frontend report a counter, declare it in `metabase.analytics.prometheus.metrics` and map it to its labels:
+  each label key to the set of values the browser may send for it.
+  A metric with no labels maps to `{}`.
   Value sets are required because Prometheus keeps a time series for every distinct label value forever, so accepting
   arbitrary strings from any logged-in user would let them grow memory without bound.
 
