@@ -98,7 +98,8 @@
 (declare exists?)
 
 (defn- database-indexes
-  "The index tables of the worktree whose indexes this thread uses that the database metadata names, by status."
+  "The index tables of the worktree whose indexes this thread uses that the database metadata names, by status.
+  A table missing from the database is keyed `:<status>/not-found`."
   []
   ;; read only the metadata of that worktree, also for a thread that works in every worktree
   (u/for-map [[status table-name] (mdb/with-worktree-scope (index-worktree-id)
@@ -185,8 +186,8 @@
   []
   (boolean (or (active-table)
                (pending-table)
-               ;; Most worktrees have no index, so the read takes no slot lock, which every worktree's writers share, and
-               ;; the sync that does follows only when it finds one.
+               ;; Every worktree's writers share the slot lock and most worktrees have no index, so read without it, and
+               ;; sync only when the read finds a table.
                (let [{:keys [active pending]} (database-indexes)]
                  (when (or active pending)
                    (let [{:keys [active pending]} (sync-tracking-atoms!)]

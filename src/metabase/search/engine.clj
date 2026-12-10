@@ -114,8 +114,8 @@
   :hierarchy #'search.hierarchy/hierarchy)
 
 (defmulti indexes-worktree?
-  "Whether `engine` keeps an index of the remote sync worktree, other than the default one, that this thread works in,
-  so that its writes there update it."
+  "Whether `engine` keeps an index of the remote sync worktree, other than the default one, that this thread
+  works in, so that its writes there update it."
   {:arglists '([engine])}
   identity
   :hierarchy #'search.hierarchy/hierarchy)
@@ -123,9 +123,9 @@
 (defmethod indexes-worktree? :default [_engine] false)
 
 (defmulti build-worktree-index!
-  "Build the index of the remote sync worktree, other than the default one, that this thread works in, and make it
-  active once it holds every document. Returns a map of the number of documents indexed in each model, or nil when
-  `engine` keeps no index of worktrees."
+  "Build the index of the remote sync worktree, other than the default one, that this thread works in, and
+  make it active once it holds every document.
+  Returns a map of the number of documents indexed in each model, or nil when `engine` keeps no index of worktrees."
   {:arglists '([engine])}
   identity
   :hierarchy #'search.hierarchy/hierarchy)
@@ -255,8 +255,9 @@
     []))
 
 (defn writing-engines
-  "The active engines whose indexes a write in this thread's remote sync worktree updates: every one in the default
-  worktree, else those that keep an index of the worktree."
+  "The active engines whose indexes a write in this thread's remote sync worktree updates.
+  When this thread works in one non-default worktree, those are the ones that keep an index of it, see
+  [[indexes-worktree?]]; otherwise, every one."
   []
   (cond->> (active-engines)
     (mdb/non-default-worktree?) (filter indexes-worktree?)))
