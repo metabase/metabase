@@ -2734,3 +2734,48 @@
                 (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
             (finally
               (sql-jdbc.conn/invalidate-pool-for-db! (mt/id)))))))))
+
+;; Temporary paired warehouse measurement, never for merge.
+(defn- fixture-probe [baseline? fail-first? pk?]
+  (let [calls (atom 0)
+        describe driver/describe-fields
+        full-sync sync/sync-table!
+        normalize #(dissoc % :id :entity_id :created_at :updated_at :table_id :field_id)]
+    (with-redefs [driver/describe-fields
+                  (fn [& args]
+                    (when (and (= 1 (swap! calls inc)) fail-first?)
+                      (throw (ex-info "once-only catalog failure" {})))
+                    (apply describe args))
+                  sync/sync-table!
+                  (fn [table]
+                    (when baseline? (sync/sync-fields-for-table! table))
+                    (full-sync table))]
+      (with-upload-table!
+        [table (create-upload-table!
+                :col->upload-type (cond-> (ordered-map/ordered-map :name vchar-type :amount int-type)
+                                    pk? (#'upload/columns-with-auto-pk))
+                :rows [["Ada" 3]])]
+        (let [fields (t2/select :model/Field :table_id (:id table))]
+          {:reads @calls
+           :table (dissoc (normalize table) :name :display_name :unique_table_helper)
+           :fields (into {} (for [f fields]
+                              [(:name f) (-> (normalize f) (update :last_analyzed some?))]))
+           :values (into {} (for [f fields]
+                              [(:name f) (mapv normalize (t2/select :model/FieldValues :field_id (:id f)))]))
+           :indexes (mapv normalize (t2/select :model/TableIndex :table_id (:id table)))
+           :rows (when (seq fields) (rows-for-table table))})))))
+
+(deftest paired-upload-fixture-probe-test
+  (mt/test-drivers #{:redshift}
+    (doseq [pk? [true false]]
+      (let [before (fixture-probe true false pk?)
+            after  (fixture-probe false false pk?)]
+        (is (= [2 1] (mapv :reads [before after])))
+        (is (= (dissoc before :reads) (dissoc after :reads)))))
+    (let [before (fixture-probe true true false)
+          after (fixture-probe false true false)]
+      (println "First catalog read failed; [reads, fields, initial status] baseline and candidate:"
+               (mapv (fn [x] [(:reads x) (count (:fields x)) (get-in x [:table :initial_sync_status])])
+                     [before after]))
+      (is (= 2 (count (:fields before))))
+      (is (empty? (:fields after))))))
