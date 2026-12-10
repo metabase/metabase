@@ -189,6 +189,7 @@
     "metabase_enterprise.remote_sync.task.import.AutoImport"
     "metabase_enterprise.remote_sync.task.table_cleanup.RemoteSyncTableCleanup"
     "metabase_enterprise.replacement.timeout.TimeoutReplacementRuns"
+    "metabase_enterprise.sandbox.task.sweep_sandbox_questions.SweepSandboxQuestions"
     "metabase_enterprise.security_center.task.run_health_checks.RunHealthChecks"
     "metabase_enterprise.security_center.task.sync_advisories.SyncAdvisories"
     "metabase_enterprise.semantic_search.task.index_cleanup.SemanticIndexCleanup"

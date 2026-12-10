@@ -3,7 +3,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase.collections.core :as collections]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
 
 (deftest partitioned-reads-test
   (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
@@ -32,13 +33,16 @@
                    :model/Sandbox          {sandbox-a :id} {:group_id group-1 :table_id (mt/id :venues)}
                    :model/Sandbox          {sandbox-b :id} {:group_id group-2 :table_id (mt/id :venues)}
                    :model/Sandbox          {sandbox-c :id} {:group_id group-3 :table_id (mt/id :venues)}
+                   :model/Card             {ordinary-1 :id} {}
+                   :model/Card             {ordinary-2 :id} {}
+                   :model/Card             {ordinary-3 :id} {}
                    :model/Card             {owned-a-1 :id} {:collection_id collection-id :sandbox_id sandbox-a}
                    :model/Card             {owned-a-2 :id} {:collection_id collection-id :sandbox_id sandbox-a}
                    :model/Card             {owned-a-3 :id} {:collection_id collection-id :sandbox_id sandbox-a}
                    :model/Card             {owned-b :id}   {:collection_id collection-id :sandbox_id sandbox-b}
                    :model/Card             {owned-c :id}   {:collection_id collection-id :sandbox_id sandbox-c}]
       (let [sandbox-ids [sandbox-a sandbox-b sandbox-c]
-            card-ids    [owned-a-1 owned-a-2 owned-a-3 owned-b owned-c]
+            card-ids    [ordinary-1 ordinary-2 ordinary-3 owned-a-1 owned-a-2 owned-a-3 owned-b owned-c]
             reads       {:sandbox-question-ids               #(set (sandbox.db/sandbox-question-ids sandbox-ids))
                          :owned-sandbox-question-ids         #(sandbox.db/owned-sandbox-question-ids
                                                                sandbox-a collection-id card-ids)
@@ -50,7 +54,9 @@
                                                                     [group-1 group-2 group-3]))
                          :sandbox-ids-of-databases           #(set (sandbox.db/sandbox-ids-of-databases
                                                                     [(mt/id) Integer/MAX_VALUE (dec Integer/MAX_VALUE)]))
-                         :default-worktree-card-database-ids #(sandbox.db/default-worktree-card-database-ids card-ids)}]
+                         :default-worktree-card-database-ids #(sandbox.db/default-worktree-card-database-ids card-ids)
+                         :lock-unowned-card-ids              #(t2/with-transaction [_conn]
+                                                                (set (sandbox.db/lock-unowned-card-ids card-ids)))}]
         (doseq [[read-name read-fn] reads]
           (testing read-name
             (let [whole (read-fn)]
@@ -59,4 +65,7 @@
                              (read-fn)))))))
         (testing "premise: the reads span more than one partition of 2"
           (is (= #{owned-a-1 owned-a-2 owned-a-3}
-                 (sandbox.db/owned-sandbox-question-ids sandbox-a collection-id card-ids))))))))
+                 (sandbox.db/owned-sandbox-question-ids sandbox-a collection-id card-ids)))
+          (is (= #{ordinary-1 ordinary-2 ordinary-3}
+                 (t2/with-transaction [_conn]
+                   (set (sandbox.db/lock-unowned-card-ids card-ids))))))))))

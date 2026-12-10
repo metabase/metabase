@@ -6,6 +6,7 @@
   See documentation in [[metabase.permissions.models.permissions]] for more information about the Metabase permissions
   system."
   (:require
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase-enterprise.sandbox.dependencies :as sandbox.dependencies]
@@ -305,6 +306,32 @@
       (when (seq question-ids)
         (queries.card/delete-cards! question-ids {:writer :cascade}))
       nil)))
+
+(def ^:private unused-sandbox-question-max-age
+  "How long a sandbox question that no Sandbox owns is kept: long enough for a draft that reads it to be saved."
+  (t/hours 24))
+
+(defn- unused-sandbox-question-ids
+  [collection-id cutoff]
+  (when-let [candidates (not-empty (sandbox.db/unowned-sandbox-question-ids-created-before collection-id cutoff))]
+    (let [roots (into (vec (sandbox.db/sandbox-card-ids)) (sandbox.db/other-sandbox-question-ids collection-id cutoff))
+          kept  (set (keys (:cards (queries/reached-questions roots))))]
+      (not-empty (into [] (remove kept) candidates)))))
+
+(mu/defn delete-unused-sandbox-questions! :- :nil
+  "Delete each sandbox question that no Sandbox owns, that is more than a day old, and that neither a Sandbox's card
+  nor a sandbox question that is owned or newer reads at any depth: drafts never saved, the copies left by \"copy from
+  question\", and those left unowned when their Sandbox row was deleted directly. A question that a save adopts while
+  the sweep runs is not deleted."
+  []
+  (when-let [collection-id (collections/sandbox-questions-collection-id)]
+    (t2/with-transaction [_conn]
+      (when-let [ids (some-> (unused-sandbox-question-ids collection-id
+                                                          (t/minus (t/offset-date-time) unused-sandbox-question-max-age))
+                             sandbox.db/lock-unowned-card-ids
+                             not-empty)]
+        (queries.card/delete-cards! ids {:writer :cascade}))))
+  nil)
 
 (defenterprise check-cards-not-sandbox-cards
   "Throws a 400 when one of the Cards with `card-ids` is the card of a Sandbox, which goes only with the Sandbox.

@@ -250,6 +250,38 @@
                                             [:= :c.collection_id sandbox-questions-collection-id]]}]]]
                 :order-by [[:id :asc]]})))
 
+(mu/defn unowned-sandbox-question-ids-created-before :- [:maybe [:sequential ::lib.schema.id/card]]
+  "The ids of the Cards in the Collection with `sandbox-questions-collection-id`, the Collection of sandbox questions,
+  that no Sandbox owns and that were created before `cutoff`."
+  [sandbox-questions-collection-id :- ::lib.schema.id/collection
+   cutoff                          :- ms/TemporalInstant]
+  (t2/select-pks-vec :model/Card {:where [:and
+                                          [:= :collection_id sandbox-questions-collection-id]
+                                          [:= :sandbox_id nil]
+                                          [:< :created_at cutoff]]}))
+
+(mu/defn lock-unowned-card-ids :- [:sequential ::lib.schema.id/card]
+  "The ids, among `card-ids`, of the Cards that no Sandbox owns, each row locked for update until the transaction
+  ends."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched #(t2/select-pks-vec :model/Card {:where [:and [:in :id %] [:= :sandbox_id nil]]
+                                                       :for   :update})
+                      card-ids))
+
+(mu/defn other-sandbox-question-ids :- [:maybe [:sequential ::lib.schema.id/card]]
+  "The ids of the Cards in the Collection with `sandbox-questions-collection-id`, the Collection of sandbox questions,
+  that a Sandbox owns or that were created at or after `cutoff`."
+  [sandbox-questions-collection-id :- ::lib.schema.id/collection
+   cutoff                          :- ms/TemporalInstant]
+  (t2/select-pks-vec :model/Card {:where [:and
+                                          [:= :collection_id sandbox-questions-collection-id]
+                                          [:or [:not= :sandbox_id nil] [:>= :created_at cutoff]]]}))
+
+(mu/defn sandbox-card-ids :- [:maybe [:sequential ::lib.schema.id/card]]
+  "The `card_id` of every Sandbox that has one."
+  []
+  (t2/select-fn-vec :card_id [:model/Sandbox :card_id] {:where [:not= :card_id nil]}))
+
 (mu/defn card-name :- [:maybe [:map [:id ::lib.schema.id/card] [:name :string]]]
   "The `:id` and `:name` of the Card with `card-id`, or nil when there is none."
   [card-id :- ::lib.schema.id/card]
