@@ -19,6 +19,8 @@
    [mage.dev-instance.containment-test]
    [mage.dev-instance.core-test]
    [mage.dev-instance.edition-test]
+   [mage.dev-instance.memory-limit-test]
+   [mage.dev-instance.mise-test]
    [mage.dev-instance.ports-test]
    [mage.docs-docker-tags-test]
    [mage.docs-generate-test]

@@ -186,3 +186,50 @@
                 (is (not (running? pid)))))
             (finally
               (containment/stop! identity opts))))))))
+
+;; Allocates 200 MB, writes to all of it, and then says so.
+(def ^:private allocating-argv
+  ["perl" "-e" "my $block = \"a\" x (200 * 1024 * 1024); print \"allocated\\n\""])
+
+(defn- allocate!
+  "Runs [[allocating-argv]] in the containment of `identity`, waits for it to end, and returns whether it got
+  its memory."
+  [identity opts dir]
+  (let [log-file (fs/path dir (str (random-uuid) ".log"))
+        opts     (assoc opts :group "hog")]
+    (containment/start! identity (assoc opts :argv allocating-argv :dir (str dir) :log-file (str log-file)))
+    (is (wait-for #(empty? (containment/members identity opts))) "the command ended")
+    (= ["allocated"] (fs/read-all-lines log-file))))
+
+(deftest a-member-that-exceeds-the-memory-limit-is-killed-test
+  (if-not (containment/systemd-available?)
+    (println "SKIPPED: no systemd user session here, so the memory limit of the systemd containment was not"
+             "tested in" (str (ns-name *ns*)))
+    (fs/with-temp-dir [dir {}]
+      (let [identity (new-identity)
+            opts     {:implementation :systemd}]
+        (try
+          (testing "with no limit, the command gets its memory"
+            (is (true? (allocate! identity opts dir))))
+          (testing "under a limit smaller than what it allocates, the command is killed, swap space or not"
+            (is (true? (containment/limit-memory! identity "50M" opts)))
+            (is (false? (allocate! identity opts dir))))
+          (testing "the limit is still there after the containment was stopped"
+            (containment/stop! identity opts)
+            (is (false? (allocate! identity opts dir))))
+          (testing "with the limit removed, the command gets its memory again"
+            (is (true? (containment/limit-memory! identity nil opts)))
+            (is (true? (allocate! identity opts dir))))
+          (finally
+            (containment/limit-memory! identity nil opts)
+            (containment/stop! identity opts)))))))
+
+(deftest the-process-group-containment-does-not-limit-memory-test
+  (fs/with-temp-dir [dir {}]
+    (let [identity (new-identity)
+          opts     {:implementation :process-group}]
+      (try
+        (is (false? (containment/limit-memory! identity "50M" opts)))
+        (is (true? (allocate! identity opts dir)))
+        (finally
+          (containment/stop! identity opts))))))

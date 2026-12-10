@@ -111,13 +111,11 @@
 (defn- systemd-run-argv
   "Returns the start of an argv that runs the rest of the argv in a new scope of the slice of `identity`
   and `group`."
-  [identity group memory-limit]
-  (concat ["systemd-run" "--user" "--scope" "--quiet" "--collect"
-           (str "--slice=" (slice-name identity group))
-           "-p" (str "TimeoutStopSec=" (quot stop-grace-period-ms 1000))]
-          (when memory-limit
-            ["-p" (str "MemoryMax=" memory-limit)])
-          ["--"]))
+  [identity group]
+  ["systemd-run" "--user" "--scope" "--quiet" "--collect"
+   (str "--slice=" (slice-name identity group))
+   "-p" (str "TimeoutStopSec=" (quot stop-grace-period-ms 1000))
+   "--"])
 
 (defn start!
   "Starts a command as a member of the containment of `identity`, and returns nil without waiting for the
@@ -134,17 +132,14 @@
   - `:unset-env`: names of environment variables of the calling process that the command must not
     inherit. A name that is also in `:env` has the value from `:env`.
   - `:group`: the group of the containment that the command belongs to. Default: no group.
-  - `:memory-limit`: the most memory that the command and its descendants may use together, as a number
-    of bytes or a string such as \"6G\". If they use more, the kernel kills one of them. Only the
-    `:systemd` implementation applies it; the `:process-group` implementation ignores it.
   - `:implementation`: see [[implementation]].
 
   Throws if the containment could not be set up. Does not throw if the command itself cannot be run or
   fails: the reason is then in the log file."
-  [identity {:keys [argv dir env unset-env group log-file memory-limit] :as opts}]
+  [identity {:keys [argv dir env unset-env group log-file] :as opts}]
   (check-identity! identity group)
   (let [systemd? (= :systemd (implementation opts))
-        command  (concat (when systemd? (systemd-run-argv identity group memory-limit))
+        command  (concat (when systemd? (systemd-run-argv identity group))
                          (detach-argv)
                          (map str argv))]
     (when-let [parent (fs/parent log-file)]
@@ -167,6 +162,54 @@
                              ". The reason is at the end of " log-file)
                         {:identity identity, :argv argv, :log-file (str log-file)})))
       nil)))
+
+;;; Limiting memory
+
+(defn limit-memory!
+  "Sets the most memory that the processes in the containment of `identity` may use together, groups
+  included. `memory-limit` is a number of bytes, or a string of digits followed by K, M, G or T for
+  powers of 1024, such as \"6G\". A nil `memory-limit` removes the limit.
+
+  Returns true if the containment now has this limit, and false if the implementation cannot limit
+  memory, in which case nothing has changed. Only the `:systemd` implementation can. Under it the limit
+  holds for the members that are running and for those started later, until it is set again or removed,
+  or the user's systemd session ends. When the members together use more, the kernel kills one of them,
+  and systemd then stops what is left of the command that the killed member belonged to: the command
+  given to one [[start!]], and its descendants. The members cannot avoid the limit by using swap space:
+  under a limit they get none. Setting a limit that the running members already exceed kills none of them
+  at that moment.
+
+  `opts` may hold `:implementation`: see [[implementation]]. Throws if systemd refuses the limit."
+  ([identity memory-limit] (limit-memory! identity memory-limit nil))
+  ([identity memory-limit opts]
+   (check-identity! identity)
+   (if-not (= :systemd (implementation opts))
+     false
+     (let [slice              (slice-name identity nil)
+           limited?           (fn []
+                                (not= "infinity"
+                                      (str/trim (:out (p/sh "systemctl" "--user" "show" slice
+                                                            "--property=MemoryMax" "--value")))))
+           {:keys [exit err]} (cond
+                                memory-limit
+                                (p/sh "systemctl" "--user" "set-property" "--runtime" slice
+                                      (str "MemoryMax=" memory-limit)
+                                      ;; Without this the kernel moves the members' memory to swap space at
+                                      ;; the limit, and kills nothing until the swap space is full.
+                                      "MemorySwapMax=0")
+
+                                ;; Removes the two settings above, which are all that is ever set on the
+                                ;; slice. It makes systemd reload its units, so it runs only when needed.
+                                (limited?)
+                                (p/sh "systemctl" "--user" "revert" slice)
+
+                                :else
+                                {:exit 0})]
+       (when-not (zero? exit)
+         (throw (ex-info (str "systemd did not " (if memory-limit "set" "remove") " the memory limit of "
+                              identity ": " (str/trim err))
+                         {:identity identity, :memory-limit memory-limit})))
+       true))))
 
 ;;; Finding members
 

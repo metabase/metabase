@@ -39,11 +39,16 @@
                                  "NREPL_PORT"    (str nrepl)}))))
 
 (defn- argv
-  "The command that starts the backend, with the aliases of the enterprise code when the edition is EE."
+  "The command that starts the backend, with the aliases of the enterprise code when the edition is EE. Where
+  the instance has a memory limit that the containment cannot apply, the limit is the greatest size of the
+  JVM's heap."
   [settings]
-  ["clojure"
-   (str "-M:dev:dev-start:drivers:drivers-dev" (when (= "ee" (:edition settings)) ":ee:ee-dev"))
-   "-p" (str (:nrepl (backend-ports settings)))])
+  (into ["clojure"]
+        cat
+        [(when-let [heap-option (process/jvm-heap-option settings)]
+           [(str "-J" heap-option)])
+         [(str "-M:dev:dev-start:drivers:drivers-dev" (when (= "ee" (:edition settings)) ":ee:ee-dev"))
+          "-p" (str (:nrepl (backend-ports settings)))]]))
 
 (defn- health-url [settings]
   (str "http://localhost:" (:jetty (backend-ports settings)) "/api/health"))

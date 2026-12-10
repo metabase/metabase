@@ -173,6 +173,8 @@
               ["./bin/mage dev-instance up --slot 7" "Use the ports of slot 7: the backend on 3007, its nREPL on 50612"]
               ["./bin/mage dev-instance up --edition ee --token all-features" "Run the enterprise edition, with the licence token in the environment variable MBDEV_ALL_FEATURES_TOKEN"]
               ["./bin/mage dev-instance up --edition ee --token none --config-file local/config.yml" "Run the enterprise edition without a licence, and preseed it from a Metabase config file"]
+              ["./bin/mage dev-instance up --memory-limit 8G" "Let the instance use 8 GB at most. Without a systemd user session the limit is only the backend's JVM heap"]
+              ["./bin/mage dev-instance up --with mise" "Also write the instance's environment to mise.local.toml, until stop or down"]
               ["./bin/mage dev-instance status --json" "Print each component with its state and ports, and the processes of the instance, as JSON"]
               ["./bin/mage dev-instance logs backend -f" "Print the end of the backend's log, and go on printing what is added"]
               ["./bin/mage dev-instance restart backend" "Restart one component from the saved options"]

@@ -10,7 +10,8 @@
   of the same form, for the variables whose values are secrets, such as a licence token. A process gets them too,
   and they are in the sourceable file, but the engine keeps them out of every other file and out of what it
   prints: see [[redact]]. The `:containment` key of the settings, when set, is a map of options passed on to
-  `mage.dev-instance.containment`, such as `:memory-limit`."
+  `mage.dev-instance.containment`, such as `:implementation`. Its `:memory-limit` is the memory limit of the
+  instance, which [[limit-memory!]] applies."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as p]
@@ -52,8 +53,8 @@
           text
           (vals (:secret-env settings))))
 
-(defn- full-env
-  "Every variable of the instance's environment, the secret ones included."
+(defn full-env
+  "Every variable of the instance's environment, the secret ones included: a map of name to value."
   [settings]
   (merge (:env settings) (:secret-env settings)))
 
@@ -104,6 +105,35 @@
 (defn- containment-opts [settings component-name]
   (cond-> (into {} (:containment settings))
     component-name (assoc :group component-name)))
+
+(defn memory-limit
+  "The memory limit of the instance: a number of bytes, or a string of digits followed by K, M, G or T, such as
+  \"6G\". Nil when the instance has no limit."
+  [settings]
+  (get-in settings [:containment :memory-limit]))
+
+(defn- containment-limits-memory? [settings]
+  (= :systemd (containment/implementation (:containment settings))))
+
+(defn limit-memory!
+  "Makes the [[memory-limit]] of `settings` the limit of all processes of the instance together, those running
+  and those started later. Removes the limit when `settings` have none. Returns `:instance` when the limit is
+  now in force for the whole instance, `:jvm-heap` when the containment cannot limit memory, so that only a
+  JVM started with [[jvm-heap-option]] is limited, and nil when `settings` have no limit."
+  [settings]
+  (let [limit    (memory-limit settings)
+        limited? (containment/limit-memory! (:identity settings) limit (:containment settings))]
+    (when limit
+      (if limited? :instance :jvm-heap))))
+
+(defn jvm-heap-option
+  "The JVM option that makes the [[memory-limit]] of `settings` the greatest size of the heap, such as
+  \"-Xmx6G\". Nil when there is no limit, and when the containment limits the memory of the whole instance, so
+  that a JVM needs no limit of its own."
+  [settings]
+  (when-let [limit (memory-limit settings)]
+    (when-not (containment-limits-memory? settings)
+      (str "-Xmx" limit))))
 
 (defn start!
   "Starts the command `argv` in the worktree, as a process of the component named `component-name`, and returns

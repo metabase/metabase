@@ -14,6 +14,7 @@
    [mage.color :as c]
    [mage.dev-instance.backend :as backend]
    [mage.dev-instance.edition :as edition]
+   [mage.dev-instance.mise :as mise]
    [mage.dev-instance.ports :as ports]
    [mage.dev-instance.process :as process]
    [mage.util :as u])
@@ -24,7 +25,7 @@
 
 (def built-in-components
   "The components every instance can use."
-  [(backend/component)])
+  [(backend/component) mise/component])
 
 (defn- fail
   "Stops the command with `message`, which the user reads."
@@ -80,6 +81,10 @@
     :parse-fn parse-long
     :validate [#(and (some? %) (< -1 % ports/slot-count)) (str "must be a whole number from 0 to "
                                                                (dec ports/slot-count))]]
+   [nil "--memory-limit SIZE" (str "up: the most memory the instance may use, as bytes or with K, M, G or T, such"
+                                   " as 6G. 'none' removes a saved limit. Default: no limit. Saved")
+    :parse-fn str/upper-case
+    :validate [#(re-matches #"[1-9][0-9]*[KMGT]?|NONE" %) "must be a number of bytes, a number with K, M, G or T, or none"]]
    [nil "--json" "status: print JSON"]
    [nil "--tail LINES" "logs: print this many of the last lines. Default: 200"
     :parse-fn parse-long
@@ -210,7 +215,11 @@
                                    (fail (str "The configure step of " component-name
                                               " must return the settings map.")))
                                  extended)))
-                           (user-error #(edition/configure {:root root :dir dir :identity identity :options options}))
+                           (user-error
+                            #(edition/configure
+                              (cond-> {:root root :dir dir :identity identity :options options}
+                                (not (contains? #{nil "NONE"} (:memory-limit options)))
+                                (assoc :containment {:memory-limit (:memory-limit options)}))))
                            components)]
     (reset! configured (user-error #(edition/resolve-token settings caller-env)))))
 
@@ -219,6 +228,19 @@
   [{:keys [root dir identity]}]
   (or (read-edn (settings-file dir))
       {:root root :dir dir :identity identity :options {}}))
+
+(defn- limit-memory!
+  "Applies the memory limit in `settings`, or removes the limit when they have none. Tells the user when the
+  limit covers less than the whole instance."
+  [settings]
+  (when (= :jvm-heap (try
+                       (process/limit-memory! settings)
+                       (catch clojure.lang.ExceptionInfo e
+                         (fail (ex-message e)))))
+    (println (c/yellow (str "The memory limit of " (process/memory-limit settings) " applies only to the heap of the"
+                            " backend's JVM (-Xmx). Limiting the whole instance needs Linux with a systemd user"
+                            " session. The rest of that JVM's memory and the other processes of the instance have"
+                            " no limit.")))))
 
 (defn- stop-component! [component ctx]
   (try
@@ -285,6 +307,7 @@
       (write-edn! (options-file dir) to-save)
       (write-edn! (settings-file dir) (process/redact settings))
       (process/write-env-file! settings)
+      (limit-memory! settings)
       (doseq [component to-stop]
         (stop-component! component (context component old-settings old-state))
         (when-not (selected-names (:name component))
@@ -322,6 +345,7 @@
         settings  (configure env selected options)]
     (write-edn! (settings-file dir) (process/redact settings))
     (process/write-env-file! settings)
+    (limit-memory! settings)
     (stop-component! component old-ctx)
     (let [state (start-component! env selected component settings (read-edn (state-file dir)) timeout)]
       (println (str (:name component) ": restarted"))
@@ -353,7 +377,8 @@
     (when (seq failures)
       (fail (str/join "\n" failures)))
     (if down?
-      (do (fs/delete-tree dir)
+      (do (limit-memory! (update settings :containment dissoc :memory-limit))
+          (fs/delete-tree dir)
           (println "Removed local/dev-instance/."))
       (fs/delete-if-exists (state-file dir)))))
 
@@ -500,10 +525,18 @@
                   here: after the last configure step, the engine takes it from the caller's environment variable
                   for the `--token` kind, unless a configure step has supplied it with
                   `mage.dev-instance.edition/supply-token`, and `up` fails when it finds none.
-    :containment  Options for the containment that the instance's processes start in.
+    :containment  Options for the containment that the instance's processes start in. Its `:memory-limit` is
+                  the most memory the instance may use: a number of bytes, or a string such as \"6G\". The
+                  engine sets it from the `--memory-limit` option, and a configure step may set it too. No
+                  limit applies without it.
 
   Every process of the instance starts in the containment keyed by `:identity`, in the group named after its
   component. `status` lists all of them. `logs <component>` prints `<dir>/<component>.log`.
+
+  `up` and `restart` apply the memory limit, and `up` removes a limit that is no longer set. On Linux with a
+  systemd user session the limit covers all processes of the instance together, and the kernel kills one that
+  takes them over it. Elsewhere the limit is only the greatest heap of the backend's JVM, and `up` says so.
+  `down` removes the limit.
 
   `up` runs `:configure` for every component that is on, in dependency order, before anything starts. It then
   starts them in dependency order. Before a component starts, the engine polls the `:ready?` of each component it
