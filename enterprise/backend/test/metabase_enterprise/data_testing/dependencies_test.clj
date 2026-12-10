@@ -404,8 +404,9 @@
                      :model/Card     {tested-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}
                      :model/Card     {mixed-id :id}  {:dataset_query (data-testing.test-util/table-query :orders)}
                      :model/Card     _               {:type          :question
-                                                      :dataset_query (mt/mbql-query nil
-                                                                       {:source-table (str "card__" mixed-id)})}
+                                                      :dataset_query {:database (mt/id)
+                                                                      :type     :query
+                                                                      :query    {:source-table (str "card__" mixed-id)}}}
                      :model/CardTest _               {:card_id tested-id :inputs [] :expectations []}
                      :model/CardTest _               {:card_id mixed-id :inputs [] :expectations []}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
@@ -454,7 +455,7 @@
     (mt/with-temp [model instance (attrs)]
       (with-instances model (dec n) attrs #(f (cons instance %))))))
 
-(defn- hydration-statements
+(defn- hydration-statements!
   "The number of statements that computing the dependencies of `n` saved tests of `test-model` and `entity-type` takes,
   each test for a subject of its own, which `subject-attrs` creates as a `subject-model`."
   [{:keys [test-model entity-type subject-model subject-attrs subject-key]} input n]
@@ -478,8 +479,8 @@
                 :subject-attrs #(hash-map :dataset_query (data-testing.test-util/table-query :orders))
                 :subject-key :card_id}
           input (rows-input (table-ref :orders))]
-      (hydration-statements spec input 1)
-      (is (= (hydration-statements spec input 2) (hydration-statements spec input 6))))))
+      (hydration-statements! spec input 1)
+      (is (= (hydration-statements! spec input 2) (hydration-statements! spec input 6))))))
 
 (deftest other-subject-types-statement-count-test
   (testing "computing the dependencies of transform, segment and measure tests of distinct subjects reads the app DB a
@@ -497,8 +498,8 @@
                                     :subject-model :model/Measure :subject-key :measure_id
                                     :subject-attrs #(data-testing.test-util/from-google-measure)}}]
           (testing description
-            (hydration-statements spec input 1)
-            (is (= (hydration-statements spec input 2) (hydration-statements spec input 6)))))))))
+            (hydration-statements! spec input 1)
+            (is (= (hydration-statements! spec input 2) (hydration-statements! spec input 6)))))))))
 
 (deftest action-tests-statement-count-test
   (testing "computing the dependencies of action tests of distinct actions reads the app DB a number of times that does
@@ -591,7 +592,7 @@
               (testing "a fixture node has its creator"
                 (is (=? creator (:creator (:data (graph-node :crowberto :test-fixture fixture-id)))))))))))))
 
-(defn- schemaless-input-edges
+(defn- schemaless-input-edges!
   "Runs `check` with the id of a card test whose input names `ORDERS` without a schema, and the id of the table
   `PUBLIC.ORDERS`, when the card's database has the default schema `default-schema`."
   [default-schema check]
@@ -607,7 +608,7 @@
 
 (deftest ^:synchronized schemaless-input-with-default-schema-edge-test
   (testing "with the default schema recorded, an input without a schema has an edge to the table of that name in it"
-    (schemaless-input-edges
+    (schemaless-input-edges!
      "PUBLIC"
      (fn [{:keys [card-id table-id test-id]}]
        (deps.test/synchronously-run-dependency-job!)
@@ -615,7 +616,7 @@
               (edges-from :card-test test-id)))))))
 
 (deftest ^:synchronized schemaless-input-without-default-schema-edge-test
-  (schemaless-input-edges
+  (schemaless-input-edges!
    nil
    (fn [{:keys [db-id card-id table-id test-id]}]
      (deps.test/synchronously-run-dependency-job!)
