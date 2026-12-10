@@ -9,6 +9,14 @@
    [metabase.util.match :as match]
    [metabase.util.performance :refer [mapv]]))
 
+(def max-snippet-expansions
+  "The most native query snippets that one expansion of the snippets of a native query may expand."
+  10000)
+
+(def max-substituted-sql-length
+  "The longest SQL that substituting the parameters and snippets of a native query may produce."
+  10000000)
+
 (mr/def ::parsed-token
   [:or
    :string
