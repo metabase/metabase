@@ -219,8 +219,8 @@ function SliceTag({ label }: { label: string }) {
       fw={700}
       lh={1.5}
       px="xs"
-      bg="core-brand"
-      c="text-primary-inverse"
+      bg="background_surface-primary"
+      c="text-primary"
     >
       {label}
     </Text>
@@ -520,17 +520,17 @@ function Investigation(size: CanvasSize) {
                     pl="md"
                     pr="xs"
                     wrap="nowrap"
-                    bg="core-brand"
-                    c="text-primary-inverse"
+                    bg="background_surface-primary"
+                    c="text-primary"
                   >
-                    <FixedSizeIcon name="filter" />
+                    <FixedSizeIcon name="filter" c="text-filter" />
                     <Text fw={700} c="inherit">
                       {filter.prefix} {filter.label}
                     </Text>
                     <UnstyledButton
                       className={S.filterChipClear}
-                      c="inherit"
-                      p="xs"
+                      c="icon-secondary"
+                      p={2}
                       aria-label="Clear filter"
                       onClick={() => setFilter(null)}
                     >
@@ -619,21 +619,6 @@ function TreeCanvas({
         <Controls showInteractive={false} />
       </ReactFlow>
     </Box>
-  );
-}
-
-function Delta({ delta, size = "sm" }: { delta: number; size?: string }) {
-  return (
-    <Group
-      gap={2}
-      wrap="nowrap"
-      c={delta >= 0 ? "feedback-positive" : "feedback-negative"}
-    >
-      <FixedSizeIcon name={delta >= 0 ? "arrow_up" : "arrow_down"} size={12} />
-      <Text fz={size} fw={700} c="inherit">
-        {formatPct(delta).slice(1)}
-      </Text>
-    </Group>
   );
 }
 
@@ -780,24 +765,7 @@ function ChangeLine({
   view: View;
   note: string;
 }) {
-  return (
-    <Group gap={6} wrap="nowrap" miw={0}>
-      <Delta delta={view.delta} size="sm" />
-      <Text fz="sm" c="text-secondary">
-        ·
-      </Text>
-      <Text
-        fz="sm"
-        fw={700}
-        c={view.delta >= 0 ? "feedback-positive" : "feedback-negative"}
-      >
-        {formatEffect(node, view.current - view.previous)}
-      </Text>
-      <Text fz="sm" c="text-secondary" className={T.truncate}>
-        {note}
-      </Text>
-    </Group>
-  );
+  return <CardChangeLine node={node} view={view} note={note} />;
 }
 
 /**
@@ -1308,7 +1276,6 @@ function MoverRows({
   hasBars,
   locked,
   filter,
-  rerunCountOf,
   onLock,
   onFilter,
   onHover,
@@ -1376,11 +1343,19 @@ function MoverRows({
                   <Text
                     fz="sm"
                     lh={1.25}
-                    fw={isLocked || isFocus ? 700 : undefined}
                     className={S.truncate}
+                    style={{ flex: "0 1 auto" }}
                   >
                     {row.label}
                   </Text>
+                  {isFocus && (
+                    <FixedSizeIcon
+                      name="filter"
+                      size={12}
+                      c="text-filter"
+                      ml={-4}
+                    />
+                  )}
                 </Group>
                 <ImpactBar impact={row.impact} maxImpact={maxImpact} />
                 <Text
@@ -1388,6 +1363,7 @@ function MoverRows({
                   lh={1.25}
                   fw={700}
                   w={EFFECT_W}
+                  className={S.rowValue}
                   ta="right"
                   c={
                     row.impact >= 0 ? "feedback-positive" : "feedback-negative"
@@ -1400,6 +1376,7 @@ function MoverRows({
                   lh={1.25}
                   fw={700}
                   w={CHANGE_W}
+                  className={S.rowValue}
                   ta="right"
                   c={row.delta >= 0 ? "feedback-positive" : "feedback-negative"}
                 >
@@ -1427,6 +1404,7 @@ function MoverRows({
                   lh={1.25}
                   c="text-secondary"
                   w={EFFECT_W}
+                  className={S.rowValue}
                   ta="right"
                 >
                   {formatEffect(node, change - row.impact)}
@@ -1436,35 +1414,29 @@ function MoverRows({
                   lh={1.25}
                   c="text-secondary"
                   w={CHANGE_W}
+                  className={S.rowValue}
                   ta="right"
                 >
                   {formatPct(restDeltaOf(node, row), 0)}
                 </Text>
               </Group>
             </UnstyledButton>
-            {(isLocked || isFocus) && (
-              <Group gap="sm" px="sm" pb="sm" wrap="nowrap">
-                <Button
-                  size="compact-sm"
-                  variant={isFocus ? "default" : "filled"}
-                  leftSection={<FixedSizeIcon name="filter" />}
-                  onClick={() =>
-                    onFilter(
-                      isFocus
-                        ? null
-                        : { ...slice, prefix: row.tab.filterPrefix },
-                    )
-                  }
-                >
-                  {isFocus ? "Clear focus" : `Focus tree on ${row.label}`}
-                </Button>
-                {!isFocus && (
-                  <Text fz="xs" c="text-secondary">
-                    {rerunLabelOf(rerunCountOf(row.tab.id))}
-                  </Text>
-                )}
+            <UnstyledButton
+              className={S.rowFilter}
+              c={isFocus ? "text-secondary" : "text-filter"}
+              onClick={() =>
+                onFilter(
+                  isFocus ? null : { ...slice, prefix: row.tab.filterPrefix },
+                )
+              }
+            >
+              <Group gap={4} wrap="nowrap">
+                <FixedSizeIcon name={isFocus ? "close" : "filter"} />
+                <Text fz="sm" fw={700} c="inherit">
+                  {isFocus ? t`Clear` : t`Filter`}
+                </Text>
               </Group>
-            )}
+            </UnstyledButton>
           </Box>
         );
       })}
@@ -1510,9 +1482,6 @@ function PendingRows({ tabs }: { tabs: BreakoutTab[] }) {
     </Stack>
   );
 }
-
-const rerunLabelOf = (count: number) =>
-  count === 1 ? "Re-runs 1 open card" : `Re-runs ${count} open cards`;
 
 const LABEL_W = 136;
 const EFFECT_W = 48;
