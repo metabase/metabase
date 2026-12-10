@@ -27,11 +27,15 @@ const setup = ({
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [string[]]>();
   const keys = createRef<(event: KeyboardEvent) => boolean>();
-  type ListProps = { selectedValues: string[]; query: string };
-  const initialProps: ListProps = { selectedValues, query };
+  type ListProps = {
+    options: CheckboxValueOption[];
+    selectedValues: string[];
+    query: string;
+  };
+  const initialProps: ListProps = { options, selectedValues, query };
   const renderList = (props: ListProps) => (
     <CheckboxValueList
-      options={options}
+      options={props.options}
       selectedValues={props.selectedValues}
       query={props.query}
       keys={keys}
@@ -247,6 +251,19 @@ describe("CheckboxValueList", () => {
       expect(pressKey("Enter")).toBe(true);
       expect(onChange).toHaveBeenCalledTimes(1);
       expect(onChange).toHaveBeenLastCalledWith(["1"]);
+    });
+
+    it("highlights the first match again when new results arrive for the same text", () => {
+      const { onChange, pressKey, update } = setup({ query: "a" });
+
+      pressKey("ArrowDown");
+      update({
+        options: [{ value: "4", label: "Alphabet" }, ...OPTIONS],
+      });
+
+      expect(pressKey("Enter")).toBe(true);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith(["4"]);
     });
 
     it("leaves Enter to the host once the typed text is cleared", () => {

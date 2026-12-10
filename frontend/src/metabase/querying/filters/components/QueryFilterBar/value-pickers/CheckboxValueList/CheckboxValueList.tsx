@@ -91,13 +91,15 @@ export const CheckboxValueList = ({
 
   const { selectOption, resetSelectedOption } = store;
 
+  // reset highlight when items list changes
+  const itemsKey = JSON.stringify(items.map(({ value }) => value));
   useEffect(() => {
     if (isSearching && hasItems) {
       selectOption(0);
     } else {
       resetSelectedOption();
     }
-  }, [isSearching, hasItems, query, selectOption, resetSelectedOption]);
+  }, [isSearching, hasItems, itemsKey, selectOption, resetSelectedOption]);
 
   useImperativeHandle(keys, () => (event: KeyboardEvent) => {
     return match(event.key)
