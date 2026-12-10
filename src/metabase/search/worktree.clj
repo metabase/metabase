@@ -120,7 +120,7 @@
       (when (claim-build! worktree-id)
         (try
           ;; a quick task runs outside any transaction of the caller, on a connection of its own
-          (quick-task/submit-task!
+          (quick-task/submit-task-on!
            (build-executor)
            (fn []
              (let [failed? (volatile! true)]

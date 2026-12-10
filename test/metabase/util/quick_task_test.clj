@@ -52,6 +52,6 @@
   (let [executor (Executors/newSingleThreadExecutor (u/thread-factory "quick-task-test-%d"))]
     (try
       (is (= "quick-task-test-1"
-             @(quick-task/submit-task! executor #(.getName (Thread/currentThread)))))
+             @(quick-task/submit-task-on! executor #(.getName (Thread/currentThread)))))
       (finally
         (.shutdownNow ^ExecutorService executor)))))

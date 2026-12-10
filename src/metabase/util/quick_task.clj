@@ -82,9 +82,8 @@
                                           (run-on-named-thread-with-timeout!
                                            task timeout-ms (.getName (Thread/currentThread)))))))
 
-(defn submit-task!
-  "Submit a task to the single thread executor, or to `executor-service`, which queues the tasks of a caller that
-  should not wait behind these.
+(defn submit-task-on!
+  "Submit a task to `executor-service`, for a caller whose tasks should not queue behind those of [[submit-task!]].
   Each task is run on a separate thread, named as the executor's threads are, with a timeout controlled by the
   `MB_QUICK_TASK_TIMEOUT_MINUTES` env var (default 120 minutes).
   If a task exceeds the timeout, it is cancelled and the executor moves on to the next queued task.
@@ -92,11 +91,15 @@
   The task conveys the bindings of the submitting thread as the [[register-submission-wrapper!]] wrappers leave them,
   so a task submitted inside a transaction of the app DB runs outside it, on a connection of its own.
   Returns the `Future` of the task."
-  (^Future [^Callable f]
-   (submit-task! @executor f))
-  (^Future [^ExecutorService executor-service ^Callable f]
-   {:pre [(some? f)]}
-   (let [result (volatile! nil)
-         submit (fn [] (vreset! result (submit-now! executor-service f)))]
-     ((reduce (fn [thunk [_k wrap]] #(wrap thunk)) submit (rseq @submission-wrappers)))
-     @result)))
+  ^Future [^ExecutorService executor-service ^Callable f]
+  {:pre [(some? f)]}
+  (let [result (volatile! nil)
+        submit (fn [] (vreset! result (submit-now! executor-service f)))]
+    ((reduce (fn [thunk [_k wrap]] #(wrap thunk)) submit (rseq @submission-wrappers)))
+    @result))
+
+(defn submit-task!
+  "Submit a task to the single thread executor, as [[submit-task-on!]] does to another.
+  Returns the `Future` of the task."
+  ^Future [^Callable f]
+  (submit-task-on! @executor f))
