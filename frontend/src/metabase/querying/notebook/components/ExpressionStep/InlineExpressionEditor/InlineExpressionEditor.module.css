@@ -1,0 +1,51 @@
+.frame {
+  /* the height of one line of code, so the frame doesn't jump when the editor loads */
+  --inline-editor-line-height: 3.9375rem;
+
+  border: 0.5px solid var(--mb-color-border-neutral-strong);
+  border-radius: var(--mantine-radius-sm);
+  box-shadow: var(--mantine-shadow-xs);
+  overflow: hidden;
+}
+
+.code {
+  min-height: var(--inline-editor-line-height);
+}
+
+.editor {
+  --mb-expression-field-color: var(--mb-color-core-blue-saturated);
+
+  max-height: 20rem;
+  overflow: auto;
+  margin-left: -2px;
+
+  :global(.cm-editor),
+  :global(.cm-content) {
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+
+  :global(.cm-editor .cm-content) {
+    padding: calc((var(--inline-editor-line-height) - 1.6em) / 2) 0
+      calc((var(--inline-editor-line-height) - 1.6em) / 2) 2px;
+  }
+
+  :global(.cm-line) {
+    padding: 0;
+  }
+
+  :global(.cm-placeholder) {
+    color: var(--mb-color-text-disabled);
+  }
+}
+
+.equalsSign {
+  margin-right: 1ch;
+  color: var(--mb-color-text-primary);
+}
+
+.errorMark {
+  text-decoration: underline wavy var(--mb-color-feedback-negative);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}

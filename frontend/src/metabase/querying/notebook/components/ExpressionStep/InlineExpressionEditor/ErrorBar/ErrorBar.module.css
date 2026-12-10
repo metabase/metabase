@@ -1,0 +1,4 @@
+.errorBar {
+  box-shadow: inset 0 0.5px 0 var(--mb-color-border-neutral);
+  white-space: pre-wrap;
+}

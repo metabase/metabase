@@ -25,6 +25,7 @@ export function Tooltip({
   reportTimezone,
   tooltipRef,
   expressionMode,
+  hasHelpText = true,
 
   state,
   view,
@@ -34,6 +35,7 @@ export function Tooltip({
   database: Pick<Database, "engine" | "features"> | undefined;
   reportTimezone?: string;
   expressionMode: Lib.ExpressionMode;
+  hasHelpText?: boolean;
 
   // from tooltip extension
   tooltipRef: RefObject<HTMLDivElement | null>;
@@ -76,7 +78,7 @@ export function Tooltip({
   }, [completions.length, enclosingFn]);
 
   const shouldShowHelpText =
-    completions.length === 0 ? isHelpTextOpen : preferHelpText;
+    hasHelpText && (completions.length === 0 ? isHelpTextOpen : preferHelpText);
   const shouldShowCompletions =
     completions.length === 0 ? false : !preferHelpText;
 
@@ -99,14 +101,16 @@ export function Tooltip({
         data-ignore-editor-clicks="true"
       >
         <div className={S.tooltip} ref={tooltipRef}>
-          <HelpText
-            enclosingFunction={enclosingFn}
-            database={database}
-            reportTimezone={reportTimezone}
-            open={shouldShowHelpText}
-            onToggle={handleToggleHelpText}
-            expressionMode={expressionMode}
-          />
+          {hasHelpText && (
+            <HelpText
+              enclosingFunction={enclosingFn}
+              database={database}
+              reportTimezone={reportTimezone}
+              open={shouldShowHelpText}
+              onToggle={handleToggleHelpText}
+              expressionMode={expressionMode}
+            />
+          )}
           {shouldShowCompletions && (
             <Listbox
               state={state}

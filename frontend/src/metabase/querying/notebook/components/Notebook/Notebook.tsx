@@ -1,3 +1,5 @@
+import { useRef } from "react";
+
 import type { DataPickerValue } from "metabase/common/components/Pickers/DataPicker";
 import { useDispatch } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
@@ -5,6 +7,7 @@ import { Box } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 
 import type { NotebookDataPickerOptions } from "../../types";
+import { NotebookEditorProvider } from "../NotebookEditorProvider";
 import { NotebookStepList } from "../NotebookStepList";
 
 import { VisualizeButton } from "./VisualizationButton";
@@ -40,6 +43,7 @@ export const Notebook = ({
   dataPickerOptions,
 }: NotebookProps) => {
   const dispatch = useDispatch();
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const handleUpdateQuestion = (question: Question): Promise<void> => {
     dispatch(setUIControls({ isModifiedFromNotebook: true }));
@@ -51,25 +55,27 @@ export const Notebook = ({
       modelsFilterList={modelsFilterList}
       dataPickerOptions={dataPickerOptions}
     >
-      <Box pos="relative" p={{ base: "1rem", sm: "2rem" }}>
-        <NotebookStepList
-          updateQuestion={handleUpdateQuestion}
-          question={question}
-          reportTimezone={reportTimezone}
-          readOnly={readOnly}
-        />
-        {hasVisualizeButton && runQuestionQuery && (
-          <VisualizeButton
+      <NotebookEditorProvider rootRef={rootRef}>
+        <Box ref={rootRef} pos="relative" p={{ base: "1rem", sm: "2rem" }}>
+          <NotebookStepList
+            updateQuestion={handleUpdateQuestion}
             question={question}
-            isDirty={isDirty}
-            isRunnable={isRunnable}
-            isResultDirty={isResultDirty}
-            updateQuestion={updateQuestion}
-            runQuestionQuery={runQuestionQuery}
-            setQueryBuilderMode={setQueryBuilderMode}
+            reportTimezone={reportTimezone}
+            readOnly={readOnly}
           />
-        )}
-      </Box>
+          {hasVisualizeButton && runQuestionQuery && (
+            <VisualizeButton
+              question={question}
+              isDirty={isDirty}
+              isRunnable={isRunnable}
+              isResultDirty={isResultDirty}
+              updateQuestion={updateQuestion}
+              runQuestionQuery={runQuestionQuery}
+              setQueryBuilderMode={setQueryBuilderMode}
+            />
+          )}
+        </Box>
+      </NotebookEditorProvider>
     </NotebookProvider>
   );
 };

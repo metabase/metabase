@@ -1,0 +1,140 @@
+import {
+  type ReactNode,
+  type RefObject,
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import { OverlayStackItem } from "metabase/ui";
+
+import { CloseModal } from "../../../components/expressions/Editor/CloseModal";
+
+import type {
+  NotebookEditor,
+  NotebookEditorContextValue,
+  NotebookEditorTarget,
+} from "./types";
+import { useHostDialogGuard } from "./use-host-dialog-guard";
+
+const NotebookEditorContext = createContext<NotebookEditorContextValue | null>(
+  null,
+);
+
+type NotebookEditorProviderProps = {
+  rootRef?: RefObject<HTMLElement | null>;
+  children: ReactNode;
+};
+
+/**
+ * Keeps one inline editor open in the notebook, and asks before an action
+ * discards its changed draft.
+ */
+export function NotebookEditorProvider({
+  rootRef,
+  children,
+}: NotebookEditorProviderProps) {
+  const [activeEditor, setActiveEditor] = useState<NotebookEditor | null>(null);
+  const [isDirty, setIsDirtyState] = useState(false);
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+  // event handlers read the latest value before React renders again
+  const isDirtyRef = useRef(false);
+  const sessionRef = useRef(0);
+
+  const setIsDirty = useCallback((isDirty: boolean) => {
+    isDirtyRef.current = isDirty;
+    setIsDirtyState(isDirty);
+  }, []);
+
+  const closeEditor = useCallback(() => {
+    setIsDirty(false);
+    setActiveEditor(null);
+  }, [setIsDirty]);
+
+  const runAfterDiscard = useCallback((action: () => void) => {
+    if (isDirtyRef.current) {
+      setPendingAction(() => action);
+    } else {
+      action();
+    }
+  }, []);
+
+  const openEditor = useCallback(
+    (stepId: string, target: NotebookEditorTarget) => {
+      if (activeEditor && isSameEditor(activeEditor, stepId, target)) {
+        return;
+      }
+      runAfterDiscard(() => {
+        setIsDirty(false);
+        sessionRef.current += 1;
+        setActiveEditor({ stepId, target, session: sessionRef.current });
+      });
+    },
+    [activeEditor, runAfterDiscard, setIsDirty],
+  );
+
+  const handleDiscard = () => {
+    const action = pendingAction;
+    setPendingAction(null);
+    closeEditor();
+    action?.();
+  };
+
+  useHostDialogGuard({
+    rootRef,
+    isEnabled: isDirty && activeEditor != null,
+    isDirtyRef,
+    runAfterDiscard,
+  });
+
+  const value = useMemo(
+    () => ({
+      activeEditor,
+      openEditor,
+      closeEditor,
+      setIsDirty,
+      runAfterDiscard,
+    }),
+    [activeEditor, openEditor, closeEditor, setIsDirty, runAfterDiscard],
+  );
+
+  return (
+    <NotebookEditorContext.Provider value={value}>
+      {children}
+      <OverlayStackItem opened={isDirty && activeEditor != null} />
+      {pendingAction != null && (
+        <CloseModal
+          onKeepEditing={() => setPendingAction(null)}
+          onDiscardChanges={handleDiscard}
+        />
+      )}
+    </NotebookEditorContext.Provider>
+  );
+}
+
+export function useNotebookEditor(): NotebookEditorContextValue {
+  const context = useContext(NotebookEditorContext);
+  if (context == null) {
+    throw new Error(
+      "useNotebookEditor must be used within a NotebookEditorProvider",
+    );
+  }
+  return context;
+}
+
+function isSameEditor(
+  editor: NotebookEditor,
+  stepId: string,
+  target: NotebookEditorTarget,
+) {
+  if (editor.stepId !== stepId) {
+    return false;
+  }
+  if (editor.target.type === "edit" && target.type === "edit") {
+    return editor.target.clause === target.clause;
+  }
+  return editor.target.type === target.type;
+}

@@ -63,6 +63,22 @@ export interface NotebookStepProps {
   reportTimezone: string;
   readOnly?: boolean;
   updateQuery: (query: Lib.Query) => Promise<void>;
+  draftPreview?: NotebookStepDraftPreview;
+}
+
+/**
+ * Shows a query that the working question doesn't have yet in the step's preview.
+ */
+export interface NotebookStepDraftPreview {
+  /** Opens the preview on `query`. The same query again keeps the loaded rows. */
+  show: (query: Lib.Query) => void;
+  /**
+   * Drops the draft query, and puts the preview back as it was before `show`.
+   * Does nothing after `commit`.
+   */
+  discard: () => void;
+  /** Drops the draft query once the question has it, and keeps the preview open. */
+  commit: () => void;
 }
 
 export interface NotebookStepHeaderProps {
