@@ -49,10 +49,12 @@
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping]
+   [metabase-enterprise.workspaces.output-schemas :as output-schemas]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase.app-db.core :as app-db]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.sql-tools.core :as sql-tools]
@@ -418,25 +420,40 @@
   ;; The store's `exists?` check, not [[ws.remapping/enabled-for-db?]]: sync must not honour `*skip-remapping?*`.
   (boolean (ws.remapping/enabled-for-db?* ws.remapping/*remapping-store* db-id)))
 
+(defn- other-workspace-schema?
+  "Whether `schema` has the name of a workspace's schema and is not `own-schema`, the one that the instance's own
+   workspace writes to. Ignores case in the comparison with `own-schema`, as a warehouse can."
+  [own-schema schema]
+  (and (driver.u/workspace-isolated-schema? schema)
+       (not= (u/lower-case-en schema) (some-> own-schema u/lower-case-en))))
+
 (defenterprise filter-workspace-side-tables
   "Enterprise impl of the table-list filter. Drops tuples whose `(schema, name)`
    matches the to-side of a `TableRemapping` row for `db-id` in any remote sync worktree. Workspace
    isolation tables show up in `describe-database` because the connection has
    GRANT on the isolation schema, but they must not become `:model/Table` rows —
-   canonical Tables back them via remap. Like the read-side hook, deliberately
-   ungated on premium features: if rows exist, the filter must apply. See DEV-1898."
+   canonical Tables back them via remap. While the instance is a workspace, also drops the tuples in every
+   workspace schema but the Database's own: the copies of a worktree's workspace stay there after the workspace,
+   with its remappings, is gone. While it is not, `metabase.driver.sync/include-schema?` leaves all those schemas out.
+   Like the read-side hook, deliberately ungated on premium features: if rows exist, the filter must apply. See
+   DEV-1898."
   :feature :none
   [tuples db-id]
   ;; Storage rows carry the `""` sentinel for absent slots; sync tuples carry
   ;; `nil` (e.g. MySQL `:schema` is always nil). Denormalize both sides so the
   ;; comparison matches across the boundary.
   ;; The copies of every worktree: sync runs in the default worktree, and a worktree's copy is no warehouse table either.
-  (let [to-pairs (into #{}
-                       (map (fn [to-spec] [(denormalize-level (:schema to-spec)) (:table to-spec)]))
-                       (ws.remapping/targets-in-every-worktree db-id))]
-    (if (empty? to-pairs)
-      tuples
-      (into #{} (remove (fn [t] (contains? to-pairs [(denormalize-level (:schema t)) (:name t)]))) tuples))))
+  (let [to-pairs   (into #{}
+                         (map (fn [to-spec] [(denormalize-level (:schema to-spec)) (:table to-spec)]))
+                         (ws.remapping/targets-in-every-worktree db-id))
+        own-schema (when (some #(driver.u/workspace-isolated-schema? (:schema %)) tuples)
+                     (output-schemas/database-workspace-schema (ws.db/database db-id)))
+        drop?      (fn [{:keys [schema name]}]
+                     (or (contains? to-pairs [(denormalize-level schema) name])
+                         (other-workspace-schema? own-schema schema)))]
+    (if (some drop? tuples)
+      (into #{} (remove drop?) tuples)
+      tuples)))
 
 (defenterprise expand-schema-names-with-workspace
   "Enterprise impl: augment a `:schema-names` list with `to_schema` values for

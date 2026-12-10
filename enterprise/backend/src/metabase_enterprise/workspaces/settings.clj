@@ -2,6 +2,7 @@
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase-enterprise.workspaces.output-schemas :as output-schemas]
    [metabase.app-db.core :as mdb]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru tru]]))
@@ -48,7 +49,13 @@
                              (setting/get-value-of-type :boolean :workspaces-enabled))
                     (mdb/with-default-worktree-scope
                       (table-remapping/delete-all-table-remappings!)))
-                  (setting/set-value-of-type! :boolean :workspaces-enabled new-value)))
+                  (if (and (true? new-value) (not (setting/get-value-of-type :boolean :workspaces-enabled)))
+                    ;; a worktree can have taken a schema of the instance while its workspace was off
+                    (output-schemas/do-with-output-schemas-lock
+                     (fn []
+                       (output-schemas/check-instance-output-schemas-free)
+                       (setting/set-value-of-type! :boolean :workspaces-enabled new-value)))
+                    (setting/set-value-of-type! :boolean :workspaces-enabled new-value))))
   ;; Outside workspace mode a node trusts its cache of the Databases with remappings, and rows may have changed
   ;; while it was in workspace mode. Fires on every node when its settings cache picks up the change.
   :on-change  (fn [_old-value _new-value]

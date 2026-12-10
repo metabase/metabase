@@ -4,6 +4,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
+   [metabase-enterprise.advanced-config.file.interface :as advanced-config.file.i]
    [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
@@ -13,9 +14,11 @@
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.settings :as ws.settings]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
+   [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.encryption :as mdb.encryption]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
@@ -240,6 +243,119 @@
         (testing "it accepts a free schema"
           (post 200 "ws_main")
           (is (= {:databases {database-id "ws_main"}} (ws/current-workspace))))))))
+
+(defn- post-current
+  "`POST /current` in the worktree with `worktree-id`, to write to `schema` of the test Database."
+  [worktree-id status schema]
+  (apply mt/user-http-request :crowberto :post status "ee/workspace-instance/current"
+         (if (= mdb/default-worktree-id worktree-id)
+           [{:databases [{:database_id (mt/id) :schema schema}]}]
+           [(worktree.tu/worktree-request-options worktree-id)
+            {:databases [{:database_id (mt/id) :schema schema :details (guest-details)}]}])))
+
+(deftest schemas-that-differ-in-case-are-one-schema-test
+  (testing "a warehouse can ignore case in the name of a schema, so no two workspaces take names that differ only in it"
+    (worktree.tu/with-worktree [tree-a]
+      (worktree.tu/with-worktree [tree-b]
+        (post-current tree-a 200 "mb__isolation_Tree")
+        (is (re-find #"mb__isolation_tREE " (post-current tree-b 400 "mb__isolation_tREE")))
+        (post-current mdb/default-worktree-id 400 "MB__isolation_tree")
+        (testing "a worktree keeps its own, and a name can have upper-case letters"
+          (post-current tree-a 200 "mb__isolation_tree")
+          (post-current tree-b 200 "mb__isolation_Other"))))))
+
+(deftest a-schema-name-that-the-warehouse-cuts-is-refused-test
+  (testing "PostgreSQL keeps 63 bytes of a name, so two longer names can name one schema"
+    (mt/with-temp [:model/Database {database-id :id} {:engine :postgres, :details {}}]
+      (let [post (fn [status schema]
+                   (mt/user-http-request :crowberto :post status "ee/workspace-instance/current"
+                                         {:databases [{:database_id database-id :schema schema}]}))
+            name-of (fn [n] (apply str "mb__isolation_" (repeat (- n 14) "x")))]
+        (is (re-find #"longer than the 63 bytes" (post 400 (name-of 64))))
+        (is (re-find #"longer than the 63 bytes" (post 400 (str (name-of 61) "éx")))
+            "the limit counts bytes")
+        (is (nil? (ws/current-workspace)))
+        (post 200 (name-of 63))
+        (testing "PUT /api/database/:id refuses it too"
+          (is (re-find #"longer than the 63 bytes"
+                       (str (mt/user-http-request :crowberto :put 400 (str "database/" database-id)
+                                                  {:settings {:database-workspace-schema (name-of 64)}})))))))
+    (testing "in a worktree too"
+      (worktree.tu/with-worktree [worktree-id]
+        (is (re-find #"longer than the \d+ bytes"
+                     (post-current worktree-id 400 (apply str "mb__isolation_" (repeat 300 "x")))))))))
+
+(deftest put-database-refuses-the-schema-of-a-worktree-test
+  (mt/with-temp-vals-in-db :model/Database (mt/id) {:settings {}}
+    (worktree.tu/with-worktree [worktree-id]
+      (post-current worktree-id 200 "mb__isolation_tree")
+      (let [put    (fn [status body]
+                     (mt/user-http-request :crowberto :put status (str "database/" (mt/id)) body))
+            schema (fn [value] {:settings {:database-workspace-schema value}})
+            stored #(get-in (t2/select-one :model/Database :id (mt/id)) [:settings :database-workspace-schema])]
+        (testing "PUT /api/database/:id refuses the schema that a worktree's workspace writes to, as POST /current does"
+          (doseq [value ["mb__isolation_tree" " mb__isolation_tree " "mb__isolation_TREE"]]
+            (is (re-find #"Another workspace already writes to schema" (str (put 400 (schema value)))))
+            (is (nil? (stored)))))
+        (testing "it accepts a free schema, and stores it trimmed"
+          (put 200 (schema " mb__isolation_main "))
+          (is (= "mb__isolation_main" (stored))))
+        (testing "it still drops the schema"
+          (put 200 (schema nil))
+          (is (nil? (stored))))))))
+
+(deftest config-file-refuses-the-schema-of-a-worktree-test
+  (mt/with-premium-features #{:workspaces :config-text-file}
+    (mt/with-temp [:model/Database {database-id :id database-name :name} {:engine :h2 :details (:details (mt/db))}]
+      (worktree.tu/with-worktree [worktree-id]
+        (mdb/with-worktree-scope worktree-id
+          (ws/set-worktree-workspace! [{:database_id database-id :schema "ws_tree" :details (guest-details)}]))
+        (let [init!  (fn [schema]
+                       (advanced-config.file.i/initialize-section!
+                        :databases
+                        [{:name     database-name
+                          :engine   "h2"
+                          :details  (:details (mt/db))
+                          :settings {:database-workspace-schema schema}}]))
+              stored #(get-in (t2/select-one :model/Database :id database-id) [:settings :database-workspace-schema])]
+          (binding [driver.settings/*allow-testing-h2-connections* true]
+            (testing "the databases section of config.yml refuses the schema that a worktree's workspace writes to"
+              (is (thrown-with-msg? ExceptionInfo #"Another workspace already writes to schema" (init! " ws_tree ")))
+              (is (nil? (stored))))
+            (testing "it takes a free one, and stores it trimmed"
+              (init! " ws_main ")
+              (is (= "ws_main" (stored))))))))))
+
+(deftest the-schema-of-an-instance-that-is-no-workspace-is-free-test
+  (mt/with-temp-vals-in-db :model/Database (mt/id) {:settings {}}
+    (worktree.tu/with-worktree [worktree-id]
+      (post-current mdb/default-worktree-id 200 "mb__isolation_x")
+      (testing "while the instance is a workspace, a worktree cannot take its schema"
+        (post-current worktree-id 400 "mb__isolation_x"))
+      (mt/user-http-request :crowberto :delete 204 "ee/workspace-instance/current")
+      (testing "after DELETE /current, which leaves the setting in place, it can"
+        (is (= "mb__isolation_x"
+               (get-in (t2/select-one :model/Database :id (mt/id)) [:settings :database-workspace-schema])))
+        (post-current worktree-id 200 "mb__isolation_x"))
+      (testing "and then nothing makes the instance a workspace again with that schema"
+        (doseq [[path turn-on!] {"the setting"  #(mt/user-http-request :crowberto :put 400 "setting/workspaces-enabled"
+                                                                       {:value true})
+                                 "POST /current" #(post-current mdb/default-worktree-id 400 "mb__isolation_x")
+                                 "the removed setting"
+                                 #(mt/with-temporary-setting-values
+                                    [workspaces-enabled nil
+                                     instance-workspace {:databases {(mt/id) {:output {:schema "mb__isolation_x"}}}}]
+                                    (is (thrown-with-msg? ExceptionInfo #"Another workspace already writes to schema"
+                                                          (ws/translate-instance-workspace-setting!))))}]
+          (testing path
+            (turn-on!)
+            (is (false? (ws.settings/workspaces-enabled))))))
+      (testing "a write that leaves the Database's stored schema as it is passes"
+        (mt/user-http-request :crowberto :put 200 (str "database/" (mt/id))
+                              {:settings {:database-workspace-schema "mb__isolation_x"}}))
+      (testing "another schema makes the instance a workspace"
+        (post-current mdb/default-worktree-id 200 "mb__isolation_y")
+        (is (true? (ws.settings/workspaces-enabled)))))))
 
 (deftest post-current-tests-the-connection-test
   (worktree.tu/with-worktree [worktree-id]
@@ -501,6 +617,73 @@
          (mdb/with-worktree-scope worktree-id (ws/clear-current-workspace!)))
        (is (= 1 (count (filter #{"ws_shared"}
                                (schemas-after-simultaneous-requests! tree-a "ws_shared" tree-b "ws_shared")))))))))
+
+(deftest a-request-waits-for-another-that-checked-its-schema-test
+  (testing "a request for a schema that another one has checked and not yet stored waits, and is then refused"
+    (do-with-committed-worktrees!
+     (fn [tree-a tree-b]
+       (let [request! (fn [worktree-id]
+                        (try
+                          (own-workspace! worktree-id "ws_shared" (guest-details))
+                          :stored
+                          (catch ExceptionInfo e
+                            (:status-code (ex-data e)))))
+             checked  (promise)
+             second!  (future
+                        (deref checked 20000 nil)
+                        (request! tree-b))
+             schemas  (mt/original-fn #'ws.db/output-schemas-of-other-worktrees)]
+         (is (= :stored
+                (mt/with-dynamic-fn-redefs [ws.db/output-schemas-of-other-worktrees
+                                            (fn [& args]
+                                              (let [result (apply schemas args)]
+                                                (deliver checked true)
+                                                (deref second! 2000 nil)
+                                                result))]
+                  (request! tree-a))))
+         (is (= 400 (deref second! 60000 ::waiting))))))))
+
+(deftest runs-of-two-worktrees-do-not-wait-for-each-other-test
+  (do-with-committed-worktrees!
+   (fn [tree-a tree-b]
+     (own-workspace! tree-a "ws_a" (guest-details))
+     (own-workspace! tree-b "ws_b" (guest-details))
+     (let [record!   (fn [worktree-id schema thunk]
+                       (mdb/with-worktree-scope worktree-id
+                         (ws/do-in-unchanged-worktree-workspace (mt/id) {:schema schema} thunk)))
+           in-a      (promise)
+           release-a (promise)
+           a         (future (record! tree-a "ws_a" (fn []
+                                                      (deliver in-a true)
+                                                      (deref release-a 60000 ::timeout))))]
+       (try
+         (is (true? (deref in-a 20000 ::timeout)) "premise: a run in one worktree holds what it needs to record")
+         (testing "while a run in one worktree records what it wrote, a run in another one does too"
+           (is (= :recorded (deref (future (record! tree-b "ws_b" (constantly :recorded))) 20000 ::timeout))))
+         (testing "but a change of its own workspace waits for it"
+           (let [change! (future (mdb/with-worktree-scope tree-a (ws/clear-current-workspace!)) :changed)]
+             (is (= ::waiting (deref change! 1000 ::waiting)))
+             (deliver release-a :recorded)
+             (is (= :recorded (deref a 20000 ::timeout)))
+             (is (= :changed (deref change! 20000 ::timeout)))))
+         (finally
+           (deliver release-a ::stopped)))))))
+
+(deftest a-run-waits-minutes-to-record-what-it-wrote-test
+  (testing "the rows of the run are in the warehouse, so it does not give up as soon as a request does"
+    (worktree.tu/with-worktree [worktree-id]
+      (own-workspace! worktree-id "ws_tree" (guest-details))
+      (let [options (atom nil)
+            lock!   (mt/original-fn #'cluster-lock/do-with-cluster-lock)]
+        (mt/with-dynamic-fn-redefs [cluster-lock/do-with-cluster-lock (fn [opts thunk]
+                                                                        (reset! options opts)
+                                                                        (lock! opts thunk))]
+          (mdb/with-worktree-scope worktree-id
+            (ws/do-in-unchanged-worktree-workspace (mt/id) {:schema "ws_tree"} (constantly nil))))
+        (let [{:keys [timeout-seconds retry-config retry-transient?]} @options]
+          (is (<= 300 (* (or timeout-seconds 1) (inc (:max-retries retry-config 4)))))
+          (testing "nor when the app DB ends its wait for a row that another transaction holds"
+            (is (true? retry-transient?))))))))
 
 (defn- schema-and-reads
   "The output schema of the test Database in the workspace of the worktree with `worktree-id`, and the number of app-DB

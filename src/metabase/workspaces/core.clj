@@ -104,6 +104,17 @@
   [_stored-schema _new-schema]
   nil)
 
+(defenterprise do-with-checked-database-settings
+  "Call `write!`, which stores its argument as the whole settings of `database`, with `settings`, and return its value.
+   `database` is the Database as it is stored, before the write. The EE implementation trims the
+   `database-workspace-schema` of `settings`. When it differs from the stored one, it throws an HTTP 400 `ex-info`
+   when the workspace of a remote sync worktree writes to that schema or the name is longer than the warehouse keeps,
+   and no other workspace can take the schema while `write!` runs, in an app-DB transaction. The OSS fallback only
+   calls `write!`."
+  metabase-enterprise.workspaces.core
+  [_database settings write!]
+  (write! settings))
+
 (defn check-not-in-workspace-mode!
   "Throws an HTTP 400 `ex-info` if the remote sync worktree this thread works in is in workspace mode.
 

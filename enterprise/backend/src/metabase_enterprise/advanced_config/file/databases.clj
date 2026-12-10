@@ -15,7 +15,8 @@
    [metabase.util.log :as log]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouses.models.database :as database]
-   [metabase.warehouses.schema :as warehouses.schema]))
+   [metabase.warehouses.schema :as warehouses.schema]
+   [metabase.workspaces.core :as workspaces]))
 
 (s/def :metabase-enterprise.advanced-config.file.databases.config-file-spec/name
   string?)
@@ -149,17 +150,20 @@
           (let [previous      (advanced-config.db/database (:id existing))
                 stored-schema (get-in previous [:settings :database-workspace-schema])]
             (log/info (u/format-color :blue "Updating Database %s with ID %s" (:engine database) (:id existing)))
-            (database/update-databases! [(assoc (cond-> (normalize-settings database)
-                                                  ;; The entry's `settings` replace the stored map. Keep the stored
-                                                  ;; `database-workspace-schema` when the entry does not name the key:
-                                                  ;; dropping it deletes the database's remap rows below.
-                                                  (and (some? stored-schema)
-                                                       (:settings database)
-                                                       (not (contains? (:settings database) :database-workspace-schema)))
-                                                  (assoc-in [:settings :database-workspace-schema] stored-schema)
-                                                  (:is_attached_dwh database) strip-attached-dwh-update-ks
-                                                  (:is_stub existing)         (assoc :is_stub             false
-                                                                                     :initial_sync_status "incomplete")) :id (:id existing))])
+            (let [update-row (cond-> (assoc (normalize-settings database) :id (:id existing))
+                               ;; The entry's `settings` replace the stored map. Keep the stored
+                               ;; `database-workspace-schema` when the entry does not name the key: dropping it deletes
+                               ;; the database's remap rows below.
+                               (and (some? stored-schema)
+                                    (:settings database)
+                                    (not (contains? (:settings database) :database-workspace-schema)))
+                               (assoc-in [:settings :database-workspace-schema] stored-schema)
+                               (:is_attached_dwh database) strip-attached-dwh-update-ks
+                               (:is_stub existing)         (assoc :is_stub false, :initial_sync_status "incomplete"))]
+              (if (:settings update-row)
+                (workspaces/do-with-checked-database-settings
+                 previous (:settings update-row) #(database/update-databases! [(assoc update-row :settings %)]))
+                (database/update-databases! [update-row])))
             (when (:is_stub existing)
               (sync-if-configured! (advanced-config.db/database (:id existing)))))
 

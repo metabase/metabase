@@ -578,3 +578,29 @@
                   (t2/select-one :model/Field :id field-id)))
           (testing "and a nested Field stays active as the shared row says"
             (is (true? (t2/select-one-fn :active :model/Field :id nested-id)))))))))
+
+(deftest a-workspace-instance-syncs-only-its-own-workspace-schema-test
+  (testing "on an instance that is a workspace, sync takes the instance's own workspace schema and no other one"
+    (ws.worktree.tu/do-with-warehouse!
+     ["CREATE TABLE PUBLIC.ORDERS (ID INT)" "CREATE SCHEMA \"mb__isolation_a\"" "CREATE SCHEMA \"mb__isolation_main\""
+      "CREATE TABLE \"mb__isolation_a\".PUBLIC__ORDERS (ID INT)"
+      "CREATE TABLE \"mb__isolation_main\".OWN (ID INT)"]
+     (fn [database]
+       (let [tables    (fn []
+                         (sync/sync-database! (:id database))
+                         (t2/select-fn-set (juxt :schema :name) :model/Table :db_id (:id database) :active true))
+             instance! #(ws/set-instance-workspace! {(:id database) %})]
+         (try
+           (instance! "mb__isolation_main")
+           (worktree.tu/with-worktree [worktree-id]
+             (ws.worktree.tu/own-workspace! worktree-id database "mb__isolation_a")
+             (ws.worktree.tu/remap! worktree-id database "mb__isolation_a" "ORDERS")
+             (is (= #{["PUBLIC" "ORDERS"] ["mb__isolation_main" "OWN"]} (tables)))
+             (testing "nor the one that a worktree left its copies in"
+               (mdb/with-worktree-scope worktree-id (ws/clear-current-workspace!))
+               (is (= #{["PUBLIC" "ORDERS"] ["mb__isolation_main" "OWN"]} (tables)))))
+           (testing "an instance whose own schema has another name syncs none"
+             (instance! "WS_MAIN")
+             (is (= #{["PUBLIC" "ORDERS"]} (tables))))
+           (finally
+             (ws/clear-current-workspace!))))))))

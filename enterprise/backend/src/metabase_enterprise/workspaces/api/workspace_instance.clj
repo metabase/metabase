@@ -83,9 +83,9 @@
   "Make this instance a workspace: turn `workspaces-enabled` on and set each listed
   database's `database-workspace-schema`, clearing it on every other database. A database
   whose schema changes or is cleared loses its `TableRemapping` rows. Returns 400 for an
-  unknown database id, for a schema that a worktree's workspace writes to, when this instance
-  manages workspaces, while
-  `MB_WORKSPACES_ENABLED=false`, or when the request would change or clear a database's
+  unknown database id, for a schema that a worktree's workspace writes to, in upper or lower
+  case, for a schema name longer than the warehouse keeps, when this instance manages
+  workspaces, while `MB_WORKSPACES_ENABLED=false`, or when the request would change or clear a database's
   schema while `MB_WORKSPACES_ENABLED` is set. A request that names the schema each
   database already has is not a change. Returns 400 when a database carries `details`.
 
@@ -93,8 +93,9 @@
   its own instead, for the listed databases only: each database needs `details`, the whole
   connection details that the worktree uses in place of the Database's own, which no response
   returns, and a `schema` whose name starts with `mb__isolation_`, which a sync leaves out.
-  Returns 400, and changes nothing, for another schema name, a schema that another worktree's
-  workspace or the instance's writes to, details that are missing or do not connect, a database
+  Returns 400, and changes nothing, for another schema name or one longer than the warehouse
+  keeps, a schema that another worktree's workspace or the instance's writes to, in upper or
+  lower case, details that are missing or do not connect, a database
   id that is unknown or named twice, and a router or destination database of database routing,
   and when this instance manages workspaces. The instance's workspace stays as it is."
   [_route-params

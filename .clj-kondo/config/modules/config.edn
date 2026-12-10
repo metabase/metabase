@@ -4014,6 +4014,7 @@
            users
            util
            warehouses
+           workspaces
            enterprise/workspaces}
    :model-imports #{:model/ApiKey
                     :model/Database
