@@ -133,6 +133,15 @@ Instead, Metabase gets a sample of the fields in a collection by scanning a samp
 
 If you're not seeing all of the fields show up for a collection in Metabase, one workaround is to include all possible keys in the first document of the collection, and give those keys null values. That way, Metabase will be able to recognize the correct schema for the entire collection.
 
+## Using questions and models as data sources
+
+You can build new questions on top of MongoDB questions and models. In the query builder, [pick the question or model](../../questions/query-builder/editor.md#pick-data) as your starting data. The source can be a query builder question or a native MongoDB query.
+
+There are some limitations with MongoDB:
+
+- You can't [reference a question or model in a native query](../../questions/native-editor/referencing-saved-questions-in-queries.md) with `{% raw %}{{#123}}{% endraw %}`. That syntax only works with SQL databases.
+- You can't use a saved question to set up row and column security. MongoDB [only supports row-level security](../../permissions/row-and-column-security.md#mongodb-only-supports-row-level-security).
+
 ## Writable connection
 
 Set up an additional connection used for write operations. See [Writable connections](../writable-connection.md).
