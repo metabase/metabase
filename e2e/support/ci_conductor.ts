@@ -316,6 +316,29 @@ export async function reportFailedTestsToConductor(
     return;
   }
 
+  // Multi-variant runs defer rerun passes so a pass in one variant cannot mask
+  // a persistent failure in another variant and manufacture a fake flake.
+  const deferPassesFile = process.env.CI_CONDUCTOR_DEFER_PASSES_FILE;
+  let immediateTests = tests;
+  if (deferPassesFile) {
+    try {
+      const lines =
+        tests
+          .map(({ screenshotPath: _screenshotPath, ...rest }) =>
+            JSON.stringify(rest),
+          )
+          .join("\n") + "\n";
+      mkdirSync(dirname(deferPassesFile), { recursive: true });
+      appendFileSync(deferPassesFile, lines);
+    } catch (error) {
+      console.error("[ci-conductor] failed to record deferred outcomes", error);
+    }
+    immediateTests = tests.filter((test) => test.status !== "passed");
+    if (immediateTests.length === 0) {
+      return;
+    }
+  }
+
   // Everything below is wrapped so the reporter can never throw into the test
   // run, regardless of payload contents or network behavior.
   try {
@@ -323,7 +346,7 @@ export async function reportFailedTestsToConductor(
     // ci-conductor to upload. encodeScreenshot never throws — a test simply goes
     // without a screenshot if it can't be read. The transient `screenshotPath`
     // is dropped here so it never reaches the wire.
-    const outgoing = tests.map(({ screenshotPath, ...rest }) => {
+    const outgoing = immediateTests.map(({ screenshotPath, ...rest }) => {
       const failure_screenshot = screenshotPath
         ? encodeScreenshot(screenshotPath)
         : undefined;

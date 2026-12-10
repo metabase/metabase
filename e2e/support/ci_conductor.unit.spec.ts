@@ -655,6 +655,168 @@ describe("reportFailedTestsToConductor", () => {
     // Unjustified type cast. FIXME
     (console.error as jest.Mock).mockRestore();
   });
+
+  it("defers passed tests to CI_CONDUCTOR_DEFER_PASSES_FILE while still POSTing failures and flakes", async () => {
+    const fs = await import("node:fs");
+    const deferFile = join(tmpdir(), `ci-conductor-defer-${process.pid}.jsonl`);
+    const shotFile = join(
+      tmpdir(),
+      `ci-conductor-defer-shot-${process.pid}.png`,
+    );
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
+    fs.writeFileSync(shotFile, bytes);
+    try {
+      const { reportFailedTestsToConductor } = await loadConductor({
+        CI_CONDUCTOR_BASE_URL: url,
+        CI_CONDUCTOR_DEFER_PASSES_FILE: deferFile,
+      });
+
+      await reportFailedTestsToConductor([
+        {
+          name: "still failing",
+          path: "suite",
+          file: "f.cy.spec.ts",
+          status: "failure",
+          message: "boom",
+          screenshotPath: shotFile,
+        },
+        {
+          name: "flaky",
+          path: "suite",
+          file: "f.cy.spec.ts",
+          status: "flake",
+          message: null,
+        },
+        {
+          name: "passed",
+          path: "suite",
+          file: "f.cy.spec.ts",
+          status: "passed",
+          message: null,
+        },
+      ]);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const payload: unknown = JSON.parse(mockFetch.mock.calls[0][1].body);
+      expect(payload).toMatchObject({
+        tests: [
+          expect.objectContaining({
+            name: "still failing",
+            failure_screenshot: `data:image/png;base64,${bytes.toString("base64")}`,
+          }),
+          expect.objectContaining({ name: "flaky" }),
+        ],
+      });
+      expect(
+        typeof payload === "object" &&
+          payload !== null &&
+          "tests" in payload &&
+          Array.isArray(payload.tests) &&
+          payload.tests.length,
+      ).toBe(2);
+
+      const recorded: unknown[] = readFileSync(deferFile, "utf8")
+        .trim()
+        .split("\n")
+        .map((line): unknown => JSON.parse(line));
+      expect(recorded).toEqual([
+        {
+          name: "still failing",
+          path: "suite",
+          file: "f.cy.spec.ts",
+          status: "failure",
+          message: "boom",
+        },
+        {
+          name: "flaky",
+          path: "suite",
+          file: "f.cy.spec.ts",
+          status: "flake",
+          message: null,
+        },
+        {
+          name: "passed",
+          path: "suite",
+          file: "f.cy.spec.ts",
+          status: "passed",
+          message: null,
+        },
+      ]);
+    } finally {
+      for (const file of [deferFile, shotFile]) {
+        if (existsSync(file)) {
+          rmSync(file);
+        }
+      }
+    }
+  });
+
+  it("skips POST when CI_CONDUCTOR_DEFER_PASSES_FILE is set and all tests passed", async () => {
+    const deferFile = join(
+      tmpdir(),
+      `ci-conductor-defer-pass-only-${process.pid}.jsonl`,
+    );
+    try {
+      const { reportFailedTestsToConductor } = await loadConductor({
+        CI_CONDUCTOR_BASE_URL: url,
+        CI_CONDUCTOR_DEFER_PASSES_FILE: deferFile,
+      });
+
+      await reportFailedTestsToConductor([
+        {
+          name: "passed",
+          path: "suite",
+          file: "f.cy.spec.ts",
+          status: "passed",
+          message: null,
+        },
+      ]);
+
+      expect(mockFetch).not.toHaveBeenCalled();
+      const recorded: unknown[] = readFileSync(deferFile, "utf8")
+        .trim()
+        .split("\n")
+        .map((line): unknown => JSON.parse(line));
+      expect(recorded).toEqual([
+        {
+          name: "passed",
+          path: "suite",
+          file: "f.cy.spec.ts",
+          status: "passed",
+          message: null,
+        },
+      ]);
+    } finally {
+      if (existsSync(deferFile)) {
+        rmSync(deferFile);
+      }
+    }
+  });
+
+  it("still suppresses passed POST if CI_CONDUCTOR_DEFER_PASSES_FILE cannot be written", async () => {
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    const { reportFailedTestsToConductor } = await loadConductor({
+      CI_CONDUCTOR_BASE_URL: url,
+      CI_CONDUCTOR_DEFER_PASSES_FILE: "/tmp/\0/nope.jsonl",
+    });
+
+    await reportFailedTestsToConductor([
+      {
+        name: "passed",
+        path: "suite",
+        file: "f.cy.spec.ts",
+        status: "passed",
+        message: null,
+      },
+    ]);
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining("failed to record deferred outcomes"),
+      expect.anything(),
+    );
+    errorSpy.mockRestore();
+  });
 });
 
 describe("recordFailedTestsForQuarantine", () => {

@@ -404,4 +404,12 @@ describe("file-paths.yaml", () => {
   ])("lints and tests %s", (file) => {
     expect(matches("ci_scripts", file)).toBe(true);
   });
+
+  it("runs host-app tests, required builds, and CI-script tests when run-sdk-host-apps.ts changes", () => {
+    const file = ".github/scripts/run-sdk-host-apps.ts";
+    expect(matches("embedding_sdk_host_sample_apps", file)).toBe(true);
+    expect(matches("build_uberjar", file)).toBe(true);
+    expect(matches("build_embedding_sdk_package", file)).toBe(true);
+    expect(matches("ci_scripts", file)).toBe(true);
+  });
 });
