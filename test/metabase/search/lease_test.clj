@@ -768,21 +768,48 @@
       (finally
         (delete-coordinate! coordinate)))))
 
+(defn- committed-owner? [owner]
+  ;; Lease operations bind their own connection, so open another to see only committed rows.
+  (with-open [^Connection other (.getConnection ^javax.sql.DataSource (mdb/app-db))]
+    (t2/exists? :conn other :search_index_lease :owner owner)))
+
+(deftest acquisition-confirms-its-claim-after-the-write-commits-test
+  (let [coordinate  (coordinate)
+        live-lease? (dynamic-redefs/original-fn #'search.db/live-lease?)
+        committed?  (atom nil)]
+    (try
+      (mt/with-dynamic-fn-redefs [search.db/live-lease? (fn [conn where owner]
+                                                          (reset! committed? (committed-owner? owner))
+                                                          (live-lease? conn where owner))]
+        (is (some? (lease/try-acquire! coordinate))))
+      (is (true? @committed?))
+      (finally
+        (delete-coordinate! coordinate)))))
+
 (deftest postgres-lock-limit-ends-with-its-transaction-test
   ;; A transaction-pooling proxy such as PgBouncer can run each autocommit statement on a different server connection.
   (when (= :postgres (mdb/db-type))
     (t2/with-connection [^java.sql.Connection conn (mdb/app-db)]
-      (let [lock-ms #(:lock-ms (search.db/postgres-fence-timeouts-ms conn))
-            before  (lock-ms)]
-        (testing "an autocommit connection gets a transaction that holds the limit"
-          (is (= {:autocommit? false, :lock-ms 1234}
-                 (mdb/do-with-lock-timeout conn 1234 #(hash-map :autocommit? (.getAutoCommit conn), :lock-ms (lock-ms)))))
-          (is (= {:autocommit? true, :lock-ms before}
-                 {:autocommit? (.getAutoCommit conn), :lock-ms (lock-ms)})))
-        (testing "an open transaction gets its limit back after the call"
-          (t2/with-transaction [_ conn]
-            (mdb/do-with-lock-timeout conn 1234 (constantly nil))
-            (is (= before (lock-ms)))))))))
+      (let [lock-ms  #(:lock-ms (search.db/postgres-fence-timeouts-ms conn))
+            original (lock-ms)
+            state    #(hash-map :autocommit? (.getAutoCommit conn), :lock-ms (lock-ms))]
+        (try
+          (set-postgres-session-timeouts! conn {:lock-ms 5000})
+          (testing "an autocommit connection gets a transaction that holds the limit"
+            (is (= {:autocommit? false, :lock-ms 1234} (mdb/do-with-lock-timeout conn 1234 state)))
+            (is (= {:autocommit? true, :lock-ms 5000} (state))))
+          (testing "an open transaction gets its limit back after the call, and after a thrown exception"
+            (t2/with-transaction [_ conn]
+              (mdb/do-with-lock-timeout conn 1234 (constantly nil))
+              (is (= 5000 (lock-ms)))
+              (is (thrown? clojure.lang.ExceptionInfo
+                           (mdb/do-with-lock-timeout conn 1234 #(throw (ex-info "thunk failed" {})))))
+              (is (= 5000 (lock-ms)))))
+          (testing "a shorter session limit is kept"
+            (set-postgres-session-timeouts! conn {:lock-ms 500})
+            (is (= 500 (mdb/do-with-lock-timeout conn 1234 lock-ms))))
+          (finally
+            (set-postgres-session-timeouts! conn {:lock-ms original})))))))
 
 (deftest postgres-lease-insert-conflict-keeps-the-transaction-test
   (when (= :postgres (mdb/db-type))
@@ -805,12 +832,13 @@
         with-timeout (dynamic-redefs/original-fn #'mdb/do-with-lock-timeout)
         failed?      (atom false)]
     (try
-      ;; The limit around the claim write returns true once the row commits. Fail restoring that limit, once,
+      ;; The limit around the claim write returns the claim once its row commits. Fail restoring that limit, once,
       ;; so the cleanup that releases the row runs normally.
       (mt/with-dynamic-fn-redefs [mdb/do-with-lock-timeout
                                   (fn [conn timeout-ms thunk]
                                     (let [result (with-timeout conn timeout-ms thunk)]
-                                      (when (and (true? result) (compare-and-set! failed? false true))
+                                      (when (and (:owner result) (compare-and-set! failed? false true))
+                                        (is (committed-owner? (:owner result)))
                                         (throw (SQLException. "Restoring the lock timeout failed" "40001"
                                                               (if (= :mysql (mdb/db-type)) 1205 40001))))
                                       result))]
