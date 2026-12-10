@@ -770,13 +770,15 @@
 
 (deftest failed-lock-timeout-restore-removes-its-written-owner-test
   (let [coordinate   (coordinate)
-        with-timeout (dynamic-redefs/original-fn #'mdb/do-with-lock-timeout)]
+        with-timeout (dynamic-redefs/original-fn #'mdb/do-with-lock-timeout)
+        failed?      (atom false)]
     (try
-      ;; The limit around the claim write returns true once the row commits. Fail restoring that limit.
+      ;; The limit around the claim write returns true once the row commits. Fail restoring that limit, once,
+      ;; so the cleanup that releases the row runs normally.
       (mt/with-dynamic-fn-redefs [mdb/do-with-lock-timeout
                                   (fn [conn timeout-ms thunk]
                                     (let [result (with-timeout conn timeout-ms thunk)]
-                                      (when (true? result)
+                                      (when (and (true? result) (compare-and-set! failed? false true))
                                         (throw (SQLException. "Restoring the lock timeout failed" "40001"
                                                               (if (= :mysql (mdb/db-type)) 1205 40001))))
                                       result))]
