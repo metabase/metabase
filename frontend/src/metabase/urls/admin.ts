@@ -169,7 +169,7 @@ export function uploadsSettings() {
 }
 
 export function remoteSyncSettings() {
-  return "/admin/settings/remote-sync";
+  return "/admin/settings/git-sync";
 }
 
 export function publicSharingSettings() {
