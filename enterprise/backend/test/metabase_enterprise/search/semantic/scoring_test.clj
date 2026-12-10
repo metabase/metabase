@@ -352,11 +352,12 @@
   (mt/with-premium-features #{:semantic-search}
     (let [crowberto (mt/user->id :crowberto)
           rasta     (mt/user->id :rasta)]
-      (doseq [[search-model model            bookmark-model            fk]
-              [["card"       :model/Card       :model/CardBookmark       :card_id]
-               ["dashboard"  :model/Dashboard  :model/DashboardBookmark  :dashboard_id]
-               ["collection" :model/Collection :model/CollectionBookmark :collection_id]
-               ["document"   :model/Document   :model/DocumentBookmark   :document_id]]]
+      (doseq [[search-model  model             bookmark-model             fk]
+              [["card"        :model/Card        :model/CardBookmark        :card_id]
+               ["dashboard"   :model/Dashboard   :model/DashboardBookmark   :dashboard_id]
+               ["collection"  :model/Collection  :model/CollectionBookmark  :collection_id]
+               ["document"    :model/Document    :model/DocumentBookmark    :document_id]
+               ["exploration" :model/Exploration :model/ExplorationBookmark :exploration_id]]]
         (testing (str "a bookmarked " search-model " ranks higher")
           (mt/with-temp [model {id-1 :id} {}
                          model {id-2 :id} {}]

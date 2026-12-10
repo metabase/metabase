@@ -197,10 +197,11 @@
 
 ;; TODO move these to the spec definitions
 (def ^:private bookmark-models
-  {:card       :model/CardBookmark
-   :collection :model/CollectionBookmark
-   :dashboard  :model/DashboardBookmark
-   :document   :model/DocumentBookmark})
+  {:card        :model/CardBookmark
+   :collection  :model/CollectionBookmark
+   :dashboard   :model/DashboardBookmark
+   :document    :model/DocumentBookmark
+   :exploration :model/ExplorationBookmark})
 
 (def ^:private bookmarked-models (sort (keys bookmark-models)))
 
