@@ -217,6 +217,25 @@
         (is (=? [:field {:binning binning} "breakout"]
                 (-> stage2 :breakout second)))))))
 
+(deftest ^:parallel breakout-column-inherits-fingerprint-test
+  (testing "the breakout column carries the underlying field's fingerprint — it's drawn from first-value, whose result
+            values are drawn from the field, so min/max still hold and the QP's binner can resolve bin bounds"
+    (let [analysis    (make-analysis)
+          columns     (m/index-by :name (lib/returned-columns (:base-query analysis)))
+          discount    (columns "DISCOUNT")
+          binning     {:strategy :num-bins, :num-bins 10}
+          analysis    (assoc analysis :breakout (lib/with-binning (lib/ref discount) binning))
+          mbql        (analysis/->mbql analysis)
+          breakout-in (fn [stage-number]
+                        (m/find-first #(= "breakout" (:lib/original-name %))
+                                      (lib/returned-columns mbql stage-number)))]
+      (testing "on the stage that defines the window expression"
+        (is (= (:fingerprint discount)
+               (:fingerprint (breakout-in 0)))))
+      (testing "on the actors stage (via previous-stage resolution)"
+        (is (= (:fingerprint discount)
+               (:fingerprint (breakout-in 1))))))))
+
 (deftest ^:parallel breakout-with-habit-active-test
   (testing "the breakout window is computed after the habit.active filter"
     (let [base     (orders-query)
