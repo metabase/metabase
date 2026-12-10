@@ -52,7 +52,6 @@
    ::errors/parameters-not-taken       400
    ::errors/impersonated-user          403
    ::errors/unreadable-fixture         403
-   ::errors/routed-user                403
    ::errors/unsupported-transform      422
    ::errors/unsupported-driver         422
    ::errors/uncompilable-subject       422
@@ -63,6 +62,7 @@
    ::errors/expectation-failed         422
    ::errors/unsupported-action         422
    ::errors/actions-disabled           422
+   ::errors/routing-database           422
    ::errors/shared-write-login         422
    ::errors/writable-default-login     422
    ::errors/privilege-check-failed     422
@@ -105,8 +105,7 @@
            (types-with-status 400))))
   (testing "permission refusals — the current user may not save or run the test, or read what it reads — are 403"
     (is (= #{::errors/impersonated-user
-             ::errors/unreadable-fixture
-             ::errors/routed-user}
+             ::errors/unreadable-fixture}
            (types-with-status 403))))
   (testing "environment errors — the subject or its database prevents a run here — are 422"
     (is (= #{::errors/unsupported-transform
@@ -119,6 +118,7 @@
              ::errors/expectation-failed
              ::errors/unsupported-action
              ::errors/actions-disabled
+             ::errors/routing-database
              ::errors/shared-write-login
              ::errors/writable-default-login
              ::errors/privilege-check-failed}
@@ -168,7 +168,7 @@
    ::errors/shared-write-login         "transform-test.shared-write-login"
    ::errors/writable-default-login     "transform-test.writable-default-login"
    ::errors/privilege-check-failed     "transform-test.privilege-check-failed"
-   ::errors/routed-user                "transform-test.routed-user"
+   ::errors/routing-database           "transform-test.routing-database"
    ::errors/impersonated-user          "transform-test.impersonated-user"
    ::errors/archived-subject           "transform-test.archived-subject"
    ::errors/unsupported-transform      "transform-test.unsupported-transform"

@@ -3,9 +3,9 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
-   [metabase-enterprise.test :as met]
    [metabase-enterprise.workspaces.test-util :as ws.tu]
    [metabase.driver :as driver]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.premium-features.core :as premium-features]
@@ -122,45 +122,45 @@
                       (t2/delete! :model/DataTestRun :test_type test-type :test_id test-id)
                       (t2/delete! test-model :id test-id))))))))))))
 
-(deftest a-routed-user-s-test-is-refused-test
-  (testing "a user whom database routing sends to a destination may not save or run a test, whatever the router's writable connection"
+(deftest a-test-is-refused-on-a-database-that-uses-routing-test
+  (testing "a test on a router or a destination is refused for every user, at save and at run, whatever its writable connection"
     (mt/test-driver :postgres
       (data-testing.test-util/with-test-features (conj features :database-routing)
-        (mt/with-temp [:model/DatabaseRouter _             {:database_id (mt/id) :user_attribute "db_name"}
-                       :model/Database       _             {:engine             :postgres
-                                                            :name               "data-test-destination"
-                                                            :details            (:details (mt/db))
-                                                            :router_database_id (mt/id)}
-                       :model/Card           {card-id :id} (get-in (subjects) ["card" :subject])
-                       :model/TestSuite      {suite-id :id} {}]
-          (let [{:keys [inputs expectations]} (get (subjects) "card")
-                body {:card_id card-id :name "My test" :inputs inputs :expectations expectations}]
-            (testing "premise: the router has a writable connection"
-              (is (some? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
-            (testing "control: an admin with no routing attribute reaches the router itself, and saves the test"
-              (let [{test-id :id eid :entity_id} (mt/user-http-request :crowberto :post 200 "ee/card-test" body)]
-                (data-testing.test-util/add-members! suite-id [[:card eid]])
-                (testing "a routed admin's run of that test is refused, and no run is recorded"
-                  (met/with-user-attributes! :crowberto {"db_name" "data-test-destination"}
-                    (is (=? {:error-code "card-test.routed-user"}
-                            (mt/user-http-request :crowberto :post 403 (str "ee/card-test/" test-id "/run"))))
-                    (is (not (t2/exists? :model/DataTestRun :test_type "card" :test_id test-id)))))
-                (testing "a suite run by a routed admin finds the member forbidden, with no error, and records no run of it"
-                  (met/with-user-attributes! :crowberto {"db_name" "data-test-destination"}
-                    (let [result (mt/user-http-request :crowberto :post 200 (str "ee/test-suite/" suite-id "/run"))]
-                      (is (= ["forbidden"] (map :status (:members result))) (pr-str result))
-                      (is (not-any? :error (:members result)) (pr-str result))
-                      (is (not (t2/exists? :model/DataTestRun :test_type "card" :test_id test-id))))))
-                (testing "control: the same suite run by the admin with no routing attribute runs the member"
-                  (let [result (mt/user-http-request :crowberto :post 200 (str "ee/test-suite/" suite-id "/run"))]
-                    (is (= ["passed"] (map :status (:members result))) (pr-str result))))
-                (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)
-                (t2/delete! :model/CardTest :id test-id)))
-            (testing "a routed admin's save is refused, and nothing is saved"
-              (met/with-user-attributes! :crowberto {"db_name" "data-test-destination"}
-                (is (=? {:error-code "card-test.routed-user"}
-                        (mt/user-http-request :crowberto :post 403 "ee/card-test" body)))
-                (is (not (t2/exists? :model/CardTest :card_id card-id)))))))))))
+        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+          (testing "premise: the router has a writable connection"
+            (is (some? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
+          (doseq [[test-type {:keys [subject-model subject test-model subject-key inputs expectations]}] (subjects)]
+            (testing (str "router: " test-type)
+              (mt/with-temp [subject-model {subject-id :id} subject
+                             test-model    {test-id :id}    {subject-key   subject-id
+                                                             :name         "Saved earlier"
+                                                             :inputs       inputs
+                                                             :expectations expectations}]
+                (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
+                  (let [path (str "ee/" test-type "-test")
+                        code (str test-type "-test.routing-database")]
+                    (is (=? {:error-code code}
+                            (mt/user-http-request :crowberto :post 422 path
+                                                  {subject-key subject-id :name "My test"
+                                                   :inputs inputs :expectations expectations})))
+                    (is (= 1 (t2/count test-model subject-key subject-id)))
+                    (is (=? {:error-code code}
+                            (mt/user-http-request :crowberto :post 422 (str path "/" test-id "/run"))))
+                    (is (not (t2/exists? :model/DataTestRun :test_type test-type :test_id test-id))))))))
+          (testing "destination: card"
+            (mt/with-temp [:model/DatabaseRouter _               {:database_id (mt/id) :user_attribute "db_name"}
+                           :model/Database       {dest-id :id}   {:engine             :postgres
+                                                                  :details            (:details (mt/db))
+                                                                  :router_database_id (mt/id)}
+                           :model/Card           {card-id :id}   {:dataset_query
+                                                                  (lib/native-query
+                                                                   (lib-be/application-database-metadata-provider dest-id)
+                                                                   "SELECT id, name FROM public.people")}]
+              (let [{:keys [inputs expectations]} (get (subjects) "card")]
+                (is (=? {:error-code "card-test.routing-database"}
+                        (mt/user-http-request :crowberto :post 422 "ee/card-test"
+                                              {:card_id card-id :name "My test"
+                                               :inputs inputs :expectations expectations})))))))))))
 
 (defn- do-with-a-writable-default-login!
   "Calls `thunk` with a writable connection on the test database, and its default login left as it is: the test

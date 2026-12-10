@@ -105,8 +105,8 @@
   when loading the test's subject or checking the caller's permission threw, or the run threw an exception that is not
   a refusal; `forbidden` when the caller may not run it (with no name when the caller cannot read it); `missing` when
   this instance has no such test, or the thing the test tests is gone. One exception: a member on a Database where the
-  caller's connection is impersonated or routed to another database is `forbidden`, with no error; its run endpoint
-  returns the typed `impersonated-user` or `routed-user` 403.
+  caller's connection is impersonated is `forbidden`, with no error; its run endpoint returns the typed
+  `impersonated-user` 403.
 
   The suite's `status` is `timeout` when the server timed the run out while it ran, because its heartbeat stopped;
   otherwise `passed` when every member passed, and `failed` when not."

@@ -133,14 +133,14 @@
 
   A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed` or `query-failed` means the run started and
   failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was refused and
-  nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was, including the two
-  403s for a user whose connection to the database is impersonated or routed to another database; a missing test (404),
-  missing read or run permission (403) or missing feature (402) carries none."
+  nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was, including the 403
+  for a user whose connection to the database is impersonated; a missing test (404), missing read or run permission
+  (403) or missing feature (402) carries none."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [action-test (api/read-check :model/ActionTest id)
         action      (data-testing.db/action (:action_id action-test))]
-    (refusing #(data-testing.subject/check-not-impersonated-or-routed (:database_id action)))
+    (refusing #(data-testing.subject/check-not-impersonated (:database_id action)))
     (api/check-403 (mi/can-query? (t2/hydrate action-test :can_query)))
     (refusing #(data-testing.runner/run-test! :action action action-test))))
 

@@ -12,8 +12,9 @@
 
   Flow — compile the subject once, then thread that one result so the guard and the rewrite agree:
 
-    subject-plan (app-db)     : the database, the subject's SQL, the names of its output
-      → user (app-db)           : refuse a user whose connection to the database is impersonated or routed
+    subject-plan (app-db)     : the database, the subject's SQL, the names of its output; refuse a database that
+                                uses database routing
+      → user (app-db)           : refuse a user whose connection to the database is impersonated
       → write login (app-db)    : refuse a database with no writable connection
       → default login (warehouse): refuse a database whose default login may change a table
       → comments (pure)         : refuse SQL with a comment form that the database reads differently
@@ -342,32 +343,22 @@
                                (expectations.protocol/build expectation) labels))
           expectations)))
 
-(defn- unimpersonated-native-database-ids
+(defn runnable-database-ids
   "Those of `db-ids` where the current user may run native SQL and their connection is not impersonated. A run sends
   a test's SQL outside the query processor, which is what refuses an impersonated user's SQL that could leave the
-  impersonation role."
+  impersonation role. A database that uses database routing is not left out: a run refuses it for every user."
   [db-ids]
   (let [native (query-perms/native-query-database-ids db-ids)]
     ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
     (cond->> native
       (and (seq native) (perms/impersonated-user?)) (into #{} (remove perms/impersonation-enforced-for-db?)))))
 
-(defn runnable-database-ids
-  "Those of `db-ids` where the current user may run native SQL and their connection is neither impersonated nor
-  [[data-testing.subject/routed?]]."
-  [db-ids]
-  (let [ids (unimpersonated-native-database-ids db-ids)]
-    ;; `routed-user?` first, for performance reasons.
-    (cond->> ids
-      (and (seq ids) (perms/routed-user?)) (into #{} (remove data-testing.subject/routed?)))))
-
 (mu/defn- check-runnable :- :nil
-  "Throw what [[data-testing.subject/check-not-impersonated-or-routed]] throws for the Database with `db-id`, and a 403
-  unless [[runnable-database-ids]] holds it, as it never does when `db-id` is nil."
+  "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
+  impersonated, and a 403 unless [[runnable-database-ids]] holds it, as it never does when `db-id` is nil."
   [db-id :- [:maybe ::lib.schema.id/database]]
-  (data-testing.subject/check-not-impersonated-or-routed db-id)
-  ;; The check above refused a routed user, so the routing part of `runnable-database-ids` would only cost a statement.
-  (api/check-403 (and db-id (contains? (unimpersonated-native-database-ids [db-id]) db-id)))
+  (data-testing.subject/check-not-impersonated db-id)
+  (api/check-403 (and db-id (contains? (runnable-database-ids [db-id]) db-id)))
   nil)
 
 (mu/defn- subject-plan :- ::data-testing.subject/subject-plan
@@ -451,14 +442,14 @@
   after the subject's query is compiled and before its SQL is parsed or checked, and throws when the current user may
   not go on.
 
-  Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read
-  or this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current
-  user whose connection to the database is impersonated or routed, an untestable subject or driver, a database with no
-  writable connection or whose default login may change tables, SQL that holds a comment form the database reads
-  differently, SQL that will not parse, SQL that holds a statement the parser keeps as text, SQL that names one table
-  under two catalogs, a table reference that cannot be replaced in the SQL's text, a test the validator rejects — so a
-  caller that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws a
-  403 when no current user is bound.
+  Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read or
+  this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current user
+  whose connection to the database is impersonated, an untestable subject or driver, a database that uses database
+  routing, a database with no writable connection or whose default login may change tables, SQL that holds a comment
+  form the database reads differently, SQL that will not parse, SQL that holds a statement the parser keeps as text, SQL
+  that names one table under two catalogs, a table reference that cannot be replaced in the SQL's text, a test the
+  validator rejects — so a caller that only wants the answer to \"could this run?\" gets it by asking for the plan and
+  discarding it. Throws a 403 when no current user is bound.
 
   An input that names a fixture is read as the fixture's rows written in the test, so every check on rows applies to
   it, and the subject's plan reads it as those rows."
@@ -519,7 +510,7 @@
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]
-  (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated-or-routed)
+  (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated)
   nil)
 
 (mu/defn- run-refusal :- [:maybe ::data-testing.schema/run-refusal]

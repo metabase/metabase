@@ -22,7 +22,8 @@ summary: Breaking changes to the Metabase API, listed by release.
   database's driver lists table privileges, they also refuse a test when the database's default login may insert,
   update or delete on a table, with `422` and `<type>-test.writable-default-login`. When that list cannot be read,
   they answer `422` and `<type>-test.privilege-check-failed`, and a run of a saved test is recorded with the status
-  `error`. A database with a workspace schema is not refused.
+  `error`. A database with a workspace schema is refused for none of these reasons. They also refuse every test on a
+  router or a destination of database routing, with `422` and `<type>-test.routing-database`.
 
 - Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,
   `GET /api/transform-job/:job-id`, `POST /api/transform-job` and `PUT /api/transform-job/:job-id`. It is `true` when

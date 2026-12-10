@@ -9,7 +9,7 @@
    [metabase-enterprise.workspaces.core :as ee.workspaces]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
-   [metabase.driver.connection :as driver.conn]
+   [metabase.database-routing.core :as database-routing]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
@@ -145,22 +145,9 @@
   [db-id :- ::lib.schema.id/database]
   (some? (ee.workspaces/db-workspace-namespace db-id)))
 
-(mu/defn routed? :- :boolean
-  "Whether database routing sends the current user's connections to the Database with `db-id` to another database, or
-  refuses them. Never for a [[workspace-database?]]."
-  [db-id :- ::lib.schema.id/database]
-  (and (not (workspace-database? db-id))
-       (let [database (driver.u/lib-database db-id)]
-         (try
-           (not= db-id (:id (driver.conn/connection-database database)))
-           ;; Routing refuses a user with no destination; such a user may not run tests here either.
-           (catch clojure.lang.ExceptionInfo _
-             true)))))
-
-(mu/defn check-not-impersonated-or-routed :- :nil
+(mu/defn check-not-impersonated :- :nil
   "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
-  impersonated, and `::data-testing.errors/routed-user` when it is [[routed?]]; do nothing when `db-id` is nil. Throws
-  a 403 when `db-id` is given and no current user is bound."
+  impersonated; do nothing when `db-id` is nil. Throws a 403 when `db-id` is given and no current user is bound."
   [db-id :- [:maybe ::lib.schema.id/database]]
   ;; A run executes its statements on a connection of its own, outside the query processor, which checks an
   ;; impersonated user's native SQL statement by statement.
@@ -168,11 +155,6 @@
     (throw (data-testing.errors/ex
             ::data-testing.errors/impersonated-user
             (tru "A user whose connection to this database is impersonated can''t create or run data tests, or change what they test.")
-            {})))
-  (when (and db-id (routed? db-id))
-    (throw (data-testing.errors/ex
-            ::data-testing.errors/routed-user
-            (tru "Tests on this database are not available to you: database routing sends your queries to another database.")
             {}))))
 
 (def output-token
@@ -226,7 +208,8 @@
 
 (mu/defn testable-database :- ::lib.schema.metadata/database
   "The Database with `database-id`, if its driver can run a test. 404 when there is no such Database. Throws
-  `::data-testing.errors/unsupported-driver` when its driver cannot."
+  `::data-testing.errors/unsupported-driver` when its driver cannot, and `::data-testing.errors/routing-database` when
+  it is a router or a destination of database routing."
   [database-id :- [:maybe ::lib.schema.id/database]]
   (api/check-404 (some-> database-id data-testing.db/database-exists?))
   (let [database (driver.u/lib-database database-id)
@@ -236,4 +219,9 @@
               ::data-testing.errors/unsupported-driver
               (tru "This database ({0}) does not support tests." (name driver))
               {:driver driver})))
+    (when (database-routing/db-routing-enabled? database)
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/routing-database
+              (tru "Data tests are not available on databases that use database routing.")
+              {})))
     database))

@@ -657,8 +657,8 @@
 ;;;
 ;;; A data test runs on the database's default connection, and an action runs on its writable connection when one is
 ;;; configured. With none configured the action falls back to the default connection, so the login a test runs on is
-;;; one that must be able to write. A test of an action is refused there. A workspace instance runs no action at all,
-;;; so nothing is refused there: see [[action-tests-run-on-a-workspace-instance-test]].
+;;; one that must be able to write. A test of an action is refused there. A database with a workspace schema is not
+;;; refused: see [[action-tests-run-on-a-workspace-instance-test]].
 
 (deftest an-action-test-runs-where-the-action-has-a-writable-connection-test
   (testing "control: with a writable connection configured, even one with the default connection's own details, a test is saved and its run passes"
@@ -694,6 +694,35 @@
            (is (=? {:error-code "action-test.shared-write-login"}
                    (mt/user-http-request :crowberto :post 422 (str "ee/action-test/" test-id "/run"))))
            (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id)))))))))
+
+(deftest an-action-test-is-refused-where-the-default-login-may-change-a-table-test
+  (testing "a writable connection does not help when the default login, which a test runs on, may change a table"
+    (mt/with-premium-features #{:transforms-testing :writable-connection}
+      (do-with-action-and-no-writable-connection!
+       nil
+       (constantly {})
+       (fn [action-id]
+         ;; The default login stays the test login, which may change every table.
+         (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (:details (mt/db))}
+           (is (=? {:error-code "action-test.writable-default-login"}
+                   (mt/user-http-request :crowberto :post 422 "ee/action-test" (body action-id))))
+           (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+             (is (=? {:error-code "action-test.writable-default-login"}
+                     (mt/user-http-request :crowberto :post 422 (str "ee/action-test/" test-id "/run"))))
+             (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id))))))))))
+
+(deftest an-action-test-is-refused-on-a-router-test
+  (mt/with-premium-features #{:transforms-testing :database-routing}
+    (do-with-action!
+     nil
+     (fn [action-id]
+       (mt/with-temp [:model/ActionTest     {test-id :id} (body action-id)
+                      :model/DatabaseRouter _             {:database_id (mt/id) :user_attribute "db_name"}]
+         (is (=? {:error-code "action-test.routing-database"}
+                 (mt/user-http-request :crowberto :post 422 "ee/action-test" (body action-id))))
+         (is (=? {:error-code "action-test.routing-database"}
+                 (mt/user-http-request :crowberto :post 422 (str "ee/action-test/" test-id "/run"))))
+         (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id))))))))
 
 (deftest an-action-test-is-refused-where-the-writable-connection-feature-is-missing-test
   (testing "a writable connection that is saved on the database, on an instance without the feature, is not one the action uses"

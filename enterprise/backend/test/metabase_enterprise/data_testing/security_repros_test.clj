@@ -962,7 +962,7 @@
           added      (fn [user db-id]
                        (- (statements user #(try (#'data-testing.runner/check-runnable db-id)
                                                  (catch clojure.lang.ExceptionInfo _)))
-                          (statements user #(data-testing.subject/check-not-impersonated-or-routed db-id))))]
+                          (statements user #(data-testing.subject/check-not-impersonated db-id))))]
       (testing "premise: rasta may run on both databases, so the check reads the same things on each"
         (is (= #{(mt/id) one-table-db}
                (mt/with-test-user :rasta
