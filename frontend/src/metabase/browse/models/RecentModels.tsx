@@ -5,7 +5,7 @@ import {
   CompactPinnedItemCardSkeleton,
 } from "metabase/common/collections/components/CompactPinnedItemCard";
 import { Box, Repeat, SimpleGrid, Text } from "metabase/ui";
-import type { RecentCollectionItem } from "metabase-types/api";
+import type { RecentModel } from "metabase-types/api";
 
 import { trackModelClick } from "./analytics";
 
@@ -13,7 +13,7 @@ export function RecentModels({
   models = [],
   skeleton,
 }: {
-  models?: RecentCollectionItem[];
+  models?: RecentModel[];
   skeleton?: boolean;
 }) {
   if (!skeleton && models.length === 0) {

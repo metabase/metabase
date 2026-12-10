@@ -6,7 +6,7 @@ import * as Analytics from "metabase/analytics";
 import {
   createMockCollection,
   createMockDatabase,
-  createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockRecentTableItem,
   createMockSearchResult,
 } from "metabase-types/api/mocks";
@@ -115,8 +115,7 @@ describe("PaletteResults", () => {
   it("should show recent items with the same name", async () => {
     setup({
       recents: [
-        createMockRecentCollectionItem({
-          model: "dataset",
+        createMockRecentModel({
           name: "My Awesome Data",
         }),
         createMockRecentTableItem({
