@@ -63,6 +63,8 @@
                 (doseq [f [#(set (map :field_id (warehouse-schema.db/field-workspace-copies field-ids)))
                            #(set (map :copy_id (warehouse-schema.db/table-workspace-copies table-ids)))
                            #(warehouse-schema.db/table-ids-of-fields field-ids)
+                           ;; returns the ids of the records it locked
+                           #(warehouse-schema.db/lock-table-workspace-copies! (set table-ids))
                            copy-ids]]
                   (is (= (f) (mt/with-partition-size 2 (f))))))
               (testing "deletes delete every record"

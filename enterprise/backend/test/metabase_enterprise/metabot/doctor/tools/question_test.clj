@@ -4,11 +4,15 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.tools.question :as doctor.question]
+   [metabase-enterprise.workspaces.worktree-test-util :as ws.worktree.tu]
+   [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.error :as tools.error]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -119,6 +123,32 @@
       (is (str/starts-with? (run-tool card-id)
                             (str "Question: Old model (id " card-id "), a model, built in the query builder, "
                                  "in the trash"))))))
+
+(deftest question-status-of-a-copied-table-test
+  (testing "in a remote sync worktree that has a copy of the table, the tool names the copy, and what the sync found"
+    (doseq [[production-ddl found] {nil                                "not active in Metabase: the newest sync did not"
+                                    "CREATE TABLE PUBLIC.T (ID INT)" "active in Metabase: the newest sync found it"}]
+      (ws.worktree.tu/do-with-warehouse!
+       (remove nil? [production-ddl "CREATE SCHEMA WS_A" "CREATE TABLE WS_A.PUBLIC__T (ID INT)"])
+       (fn [{db-id :id, :as database}]
+         (sync/sync-database! db-id)
+         (worktree.tu/with-worktree [worktree-id]
+           (ws.worktree.tu/own-workspace! worktree-id database "WS_A")
+           (ws.worktree.tu/remap! worktree-id database "WS_A" "T")
+           (ws.worktree.tu/record-copy! worktree-id database "T")
+           (let [table-id (t2/select-one-pk :model/Table :db_id db-id :name "T")
+                 copy     "This worktree reads its own copy of the table"
+                 out      (fn [worktree-id]
+                            (mdb/with-worktree-scope worktree-id
+                              (mt/with-temp [:model/Card {card-id :id}
+                                             {:dataset_query (let [mp (lib-be/application-database-metadata-provider
+                                                                       db-id)]
+                                                               (lib/query mp (lib.metadata/table mp table-id)))}]
+                                (run-tool card-id))))]
+             (is (str/includes? (out mdb/default-worktree-id) (str ", " found)))
+             (is (not (str/includes? (out mdb/default-worktree-id) copy)))
+             (is (str/includes? (out worktree-id) (str ", " found)))
+             (is (str/includes? (out worktree-id) copy)))))))))
 
 (deftest question-status-unknown-question-test
   (testing "a missing question is the declared not-found tool error"

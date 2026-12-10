@@ -70,14 +70,15 @@
   {:data (some-> (ws/current-workspace) present-workspace-instance)})
 
 (defn- check-worktree-output-schemas
-  "Throws a 400 unless each schema of `databases` has the name of a workspace's schema. Sync leaves such a schema out
-  for good, also once no worktree writes to it. A copy in any other schema would become a Table for everyone as soon as
-  the worktree gave up its workspace, and a run could replace a production table there."
+  "Throws a 400 unless each schema of `databases` has the name of a workspace's schema. Sync leaves out every such
+  schema but the instance's own, also once no worktree writes to it. A copy in any other schema would become a Table for
+  everyone as soon as the worktree gave up its workspace, and a run could replace a production table there."
   [databases]
   (doseq [{:keys [schema]} databases]
     (api/check-400 (driver.u/workspace-isolated-schema? (str/trim schema))
-                   (tru "A worktree''s workspace can only write to a workspace schema, whose name starts with {0}, and {1} is not one."
-                        driver.u/workspace-isolated-prefix (pr-str schema)))))
+                   (tru
+                    "A worktree''s workspace can only write to a workspace schema, whose name starts with {0}, and {1} is not one."
+                    driver.u/workspace-isolated-prefix (pr-str schema)))))
 
 (api.macros/defendpoint :post "/current" :- WorkspaceInstance
   "Make this instance a workspace: turn `workspaces-enabled` on and set each listed
@@ -89,10 +90,11 @@
   schema while `MB_WORKSPACES_ENABLED` is set. A request that names the schema each
   database already has is not a change. Returns 400 when a database carries `details`.
 
-  In a remote sync worktree other than the default one, makes that worktree a workspace of
+  In a remote sync worktree other than the default one, gives that worktree a workspace of
   its own instead, for the listed databases only: each database needs `details`, the whole
   connection details that the worktree uses in place of the Database's own, which no response
-  returns, and a `schema` whose name starts with `mb__isolation_`, which a sync leaves out.
+  returns, and a `schema` whose name starts with `mb__isolation_`: a sync leaves out every
+  such schema but the one that the instance itself writes to.
   Returns 400, and changes nothing, for another schema name or one longer than the warehouse
   keeps, a schema that another worktree's workspace or the instance's writes to, in upper or
   lower case, details that are missing or do not connect, a database
@@ -110,7 +112,8 @@
       (ws/set-worktree-workspace! (:databases body)))
     (let [schemas (into {} (map (juxt :database_id :schema)) (:databases body))]
       (api/check-400 (not-any? :details (:databases body))
-                     (tru "The default worktree''s workspace takes no `details`: its connections use the Database''s own."))
+                     (tru
+                      "The default worktree''s workspace takes no `details`: its connections use the Database''s own."))
       (ws/check-instance-workspace-schemas-unlocked! schemas)
       (ws/set-instance-workspace! schemas)))
   (present-workspace-instance (or (ws/current-workspace) {:databases {}})))

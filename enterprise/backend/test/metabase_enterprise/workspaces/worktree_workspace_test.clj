@@ -792,6 +792,17 @@
         (is (thrown-with-msg? ExceptionInfo #"Only a worktree other than the default one"
                               (workspace-instance-database/delete-worktree-workspace-databases!)))))))
 
+(deftest a-workspace-that-takes-another-schema-keeps-its-pool-test
+  (testing "the pool of a worktree stays open when its workspace takes another schema with the same details"
+    (worktree.tu/with-worktree [worktree-id]
+      (own-workspace! worktree-id "ws_a" (guest-details))
+      (let [before (mdb/with-worktree-scope worktree-id (pool))]
+        (own-workspace! worktree-id "ws_b" (guest-details))
+        (is (identical? before (mdb/with-worktree-scope worktree-id (pool))))
+        (testing "and is replaced when the details change"
+          (own-workspace! worktree-id "ws_b" (other-guest-details))
+          (is (not (identical? before (mdb/with-worktree-scope worktree-id (pool))))))))))
+
 (deftest a-workspace-keeps-its-number-while-it-keeps-its-schema-test
   (worktree.tu/with-worktree [worktree-id]
     (let [number (fn [schema details]

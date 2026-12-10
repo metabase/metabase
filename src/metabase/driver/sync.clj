@@ -79,7 +79,8 @@
 
   Workspace isolation schemas (`mb__isolation_*`) are excluded outside workspace mode: they are state that
   workspace provisioning creates, and must not appear in the view of the warehouse that manages workspaces. In
-  workspace mode they are included: they hold the workspace's own data. The gate is
+  workspace mode they are included, since one of them can hold the workspace's own data: sync then leaves out the tables
+  of those that the Database does not name as its own. The gate is
   `(metabase.workspaces.core/workspace-mode?)`, which follows the remote sync worktree of the thread: sync runs in
   the default worktree, so it follows the instance; `GET /api/database/:id/syncable_schemas` follows the worktree
   of the request. See GHY-3489 for context."

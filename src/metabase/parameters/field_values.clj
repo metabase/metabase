@@ -59,8 +59,8 @@
     (ws.table-remapping/hash-input-for-worktree-copies-in-database database-id)))
 
 (defn- hash-input-in-database
-  "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database and
-  `copies-input` its [[worktree-copies-hash-input]]."
+  "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database
+  and `copies-input` its [[worktree-copies-hash-input]]."
   [field database-input copies-input constraints extra]
   (let [hash-input (merge
                     {:field-id (u/the-id field)}
@@ -131,6 +131,11 @@
     (fn [{:keys [id table_id]}]
       (some-> (table-id->hash-input table_id) (assoc :field-id id)))))
 
+(defn hash-input->key
+  "The `:hash_key` of the advanced FieldValues stored under `hash-input`, a [[hash-input-for-field-values]]."
+  [hash-input]
+  (str (hash hash-input)))
+
 (defn- stored-advanced-field-values
   "A function of a Field id and a hash key that returns the stored advanced FieldValues of that pair, for the pairs of
   `fields` that `hash-input` keys as advanced, read at once."
@@ -140,7 +145,7 @@
                       :when (and input
                                  (not= input {:field-id (:id field)})
                                  (field-values/field-should-have-field-values? field))]
-                  [(:id field) (str (hash input))])
+                  [(:id field) (hash-input->key input)])
         by-pair (when (seq keyed)
                   (into {} (map (juxt (juxt :field_id :hash_key) identity))
                         (parameters.db/advanced-field-values-of-fields (vec (distinct (map first keyed)))
@@ -175,9 +180,10 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (defn- scan-distinct-values
-  "The rows of `field-values/distinct-values` of `field`. The default worktree's connection scans them unless
-  `hash-input`, the [[hash-input-for-field-values]] they are stored under, names the remote sync worktree this thread
-  works in: every worktree reads them then, and a worktree's own login may read other rows than the Database's."
+  "The rows of `field-values/distinct-values` of `field`. When `hash-input`, the [[hash-input-for-field-values]] they
+  are stored under, names the remote sync worktree this thread works in, that worktree's connection scans them.
+  Otherwise every worktree reads the stored values, so the default worktree's connection scans them: a worktree's own
+  login may read other rows than the Database's."
   [field hash-input]
   (:values (if (or (:worktree-id hash-input) (not (mdb/non-default-worktree?)))
              (field-values/distinct-values field)
@@ -202,11 +208,6 @@
     {:values          limited-values
      :has_more_values (or (> (count values) (count limited-values))
                           has_more_values)}))
-
-(defn- hash-input->key
-  "The `:hash_key` of the advanced FieldValues stored under `hash-input`, a [[hash-input-for-field-values]]."
-  [hash-input]
-  (str (hash hash-input)))
 
 (defn prepare-advanced-field-values
   "Fetch and construct the advanced FieldValues for `field` stored under `hash-input`, its

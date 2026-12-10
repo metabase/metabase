@@ -1187,7 +1187,8 @@
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (app-db/select-batched #(t2/query {:select    [:t.id :t.schema :t.name [:copy.id :copy_id]]
                                      :from      [[(t2/table-name :model/Table) :t]]
-                                     :left-join [[(t2/table-name :model/TableWorkspaceCopy) :copy] [:= :copy.table_id :t.id]]
+                                     :left-join [[(t2/table-name :model/TableWorkspaceCopy) :copy]
+                                                 [:= :copy.table_id :t.id]]
                                      :where     [:in :t.id %]})
                          table-ids))
 

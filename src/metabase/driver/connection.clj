@@ -94,7 +94,8 @@
   default worktree, or a transform run into a database that the worktree has a workspace for, can make."
   []
   (mdb/check-default-worktree
-   (tru "In this worktree, only a transform can write to a database, and only to one that the worktree has a workspace for.")))
+   (tru
+    "In this worktree, only a transform can write to a database, and only to one that the worktree has a workspace for.")))
 
 ;; Per-call context, like `*connection-type*`: it must reach the write connections that drivers open deep inside a run.
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
@@ -288,8 +289,8 @@
    overrides on top. In a remote sync worktree that has a workspace of its own for the
    database, uses that worktree's details in place of the Database's, for every connection
    type, before any swap, and adds the worktree's id under `::worktree-id`. Adds the key of the pool that serves the
-   connection, the connection type or `:default` when that type has no details of its own, under
-   `::connection-pool-type`."
+   connection under `::connection-pool-type`: the connection type, or `:default` for a write or admin connection that
+   has no details of its own."
   [database :- ::lib.schema.metadata/database]
   (let [database         (connection-database database)
         ;; read once, so that the check of a write connection and the details it uses agree

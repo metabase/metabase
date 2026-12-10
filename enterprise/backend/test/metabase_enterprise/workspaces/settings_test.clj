@@ -36,7 +36,7 @@
     (is (true? (ws/workspace-mode?)))))
 
 (deftest workspace-mode?-flips-back-to-false-on-clear-test
-  (testing "workspace-mode? returns to false after clear-instance-workspace!"
+  (testing "workspace-mode? returns to false after clear-current-workspace!"
     (ws/set-instance-workspace! {})
     (is (true? (ws/workspace-mode?)))
     (ws/clear-current-workspace!)
@@ -67,7 +67,7 @@
       (is (nil? (ws/db-workspace-namespace other-id))))))
 
 (deftest workspaces-enabled-env-var-test
-  (testing "MB_WORKSPACES_ENABLED turns workspace mode on, and clear-instance-workspace! throws while it is set"
+  (testing "MB_WORKSPACES_ENABLED turns workspace mode on, and clear-current-workspace! throws while it is set"
     (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
       (is (true? (ws/workspace-mode?)))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"MB_WORKSPACES_ENABLED"

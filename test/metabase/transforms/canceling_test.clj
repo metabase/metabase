@@ -8,13 +8,14 @@
    [metabase.events.core :as events]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.run-tracking.core :as rt]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.transforms.canceling :as canceling]
    [metabase.transforms.models.transform-run-cancelation :as trc]
    [toucan2.core :as t2])
   (:import
    (java.time OffsetDateTime)
-   (java.util.concurrent Future)
+   (java.util.concurrent Future ScheduledThreadPoolExecutor)
    (org.quartz JobExecutionContext)))
 
 (set! *warn-on-reflection* true)
@@ -25,6 +26,22 @@
    :status "started"
    :is_active true
    :run_method "manual"})
+
+(deftest the-cancelation-poll-reads-nothing-while-no-run-is-here-test
+  (testing "the poll of a process that executes no run runs no app-DB statement"
+    (let [poll       (atom nil)
+          statements (fn [connections]
+                       (with-redefs [canceling/connections (atom connections)]
+                         (t2/with-call-count [call-count]
+                           (.run ^Runnable @poll)
+                           (call-count))))]
+      (with-redefs [canceling/scheduler (proxy [ScheduledThreadPoolExecutor] [1]
+                                          (scheduleAtFixedRate [task _delay _period _unit]
+                                            (reset! poll task)
+                                            nil))]
+        (task/init! ::canceling/CancelRuns))
+      (is (zero? (statements {})))
+      (is (pos? (statements {Integer/MAX_VALUE (a/promise-chan)}))))))
 
 (deftest cancelation-observability-test
   ;; Consolidated into a single `with-prometheus-system!` boot — registry boot is expensive. Each block calls

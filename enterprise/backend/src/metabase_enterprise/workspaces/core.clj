@@ -267,7 +267,8 @@
          (app-db/with-default-worktree-scope
            (check-output-schemas (seq schemas)))
          (let [changed (filterv #(not= (get schemas (:id %)) (output-schemas/database-workspace-schema %)) databases)]
-           (database/update-databases! (mapv #(workspace-schema-row % (get schemas (:id %))) changed) {:databases changed})
+           (database/update-databases! (mapv #(workspace-schema-row % (get schemas (:id %))) changed)
+                                       {:databases changed})
            ;; Rows pointing at the old schema would keep redirecting reads there.
            (when (seq changed)
              (app-db/with-default-worktree-scope
@@ -504,7 +505,8 @@
 
 (defenterprise worktrees-deleted!
   "EE impl: drop the workspaces that the enclosing `with-workspace-cache` read, and close the connection pools of the
-   remote sync worktrees with `worktree-ids`. Ungated like [[workspace-mode?]]: the cleanup does not depend on the token."
+   remote sync worktrees with `worktree-ids`. Ungated like [[workspace-mode?]]: the cleanup does not depend on the
+   token."
   :feature :none
   [worktree-ids]
   (workspace-instance-database/drop-cache!)

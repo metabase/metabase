@@ -374,8 +374,8 @@
   (identical? cache (:swapped @pools-component)))
 
 (defn- new-swapped-pools-cache
-  "A Guava cache of swapped connection pools with TTL-based expiration, keyed by `[database-id details-hash worktree-id]`
-  (see [[swap-cache-key]]).
+  "A Guava cache of swapped connection pools with TTL-based expiration, keyed by
+  `[database-id details-hash worktree-id]` (see [[swap-cache-key]]).
   Pools are evicted after inactivity, and the removal listener closes each one it removes.
   Different swapped details for the same database get separate pools, while identical details share a pool."
   ^Cache []

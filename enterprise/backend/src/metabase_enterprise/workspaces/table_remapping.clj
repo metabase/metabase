@@ -442,7 +442,8 @@
   ;; Storage rows carry the `""` sentinel for absent slots; sync tuples carry
   ;; `nil` (e.g. MySQL `:schema` is always nil). Denormalize both sides so the
   ;; comparison matches across the boundary.
-  ;; The copies of every worktree: sync runs in the default worktree, and a worktree's copy is no warehouse table either.
+  ;; The copies of every worktree: sync runs in the default worktree, and a worktree's copy is no warehouse table
+  ;; either.
   (let [to-pairs   (into #{}
                          (map (fn [to-spec] [(denormalize-level (:schema to-spec)) (:table to-spec)]))
                          (ws.remapping/targets-in-every-worktree db-id))

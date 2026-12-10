@@ -984,7 +984,7 @@
          ;; moot), and only with constraints does `:extra` key the advanced entry.
          (let [hash-input (params.field-values/hash-input-for-field-values field constraints
                                                                            (when (seq constraints) extra))
-               hash-key   (str (hash hash-input))]
+               hash-key   (params.field-values/hash-input->key hash-input)]
            (if (not= hash-input {:field-id field-id})
              (parameters.db/advanced-field-values-exist? field-id hash-key)
              (parameters.db/full-field-values-exist? field-id))))))

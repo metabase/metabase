@@ -1,4 +1,4 @@
-## A table remapping belongs to a remote sync worktree: a worktree that is a workspace of its own reads its own copies.
+## A table remapping belongs to a remote sync worktree: a worktree that has a workspace of its own reads its own copies.
 
 databaseChangeLog:
   - changeSet:

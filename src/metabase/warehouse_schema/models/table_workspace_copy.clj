@@ -59,8 +59,8 @@
                     {:status-code 400}))))
 
 (mr/def ::field-copy
-  "What the copy of a table has of one column: the shared Field row of the column, its name, types and flags in the copy,
-  and the semantic type and kind of field values that follow from those."
+  "What the copy of a table has of one column: the shared Field row of the column, its name, types and flags in the
+  copy, and the semantic type and kind of field values that follow from those."
   [:map {:closed true}
    [:field_id                   ::lib.schema.id/field]
    [:name                       :string]

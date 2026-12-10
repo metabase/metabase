@@ -1,8 +1,7 @@
 (ns metabase.sync.core
   "API namespace for the `sync` module. Sync is in charge of taking a connected Database and recording metadata about it
   -- Tables and Fields. That metadata belongs to every remote sync worktree, so a function here runs in the default
-  worktree, whatever worktree its caller works in. The exceptions say so: they record the metadata of a worktree's own
-  copies of tables."
+  worktree, whatever worktree its caller works in, unless its docstring says otherwise."
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]

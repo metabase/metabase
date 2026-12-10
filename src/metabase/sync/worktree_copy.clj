@@ -29,8 +29,8 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private insert-attempts
-  "How many times a run tries to insert rows. Another writer can insert some of the same rows at the same time, such as a
-  sync or another worktree's run for the shared rows: the insert then fails on the unique key, and the next attempt
+  "How many times a run tries to insert rows. Another writer can insert some of the same rows at the same time, such as
+  a sync or another worktree's run for the shared rows: the insert then fails on the unique key, and the next attempt
   reads or replaces them."
   3)
 
@@ -110,15 +110,15 @@
       (assoc :field_id (:id field))))
 
 (defn- copy-spec
-  "The `:schema` and `:name` of the copy of `table`, or of a map with its `:schema` and `:name`, that `remap-table` gives,
-  or nil when the worktree reads the table itself."
+  "The `:schema` and `:name` of the copy of `table`, or of a map with its `:schema` and `:name`, that `remap-table`
+  gives, or nil when the worktree reads the table itself."
   [remap-table table]
   (some-> (remap-table {:schema (:schema table) :name (:name table)})
           (select-keys [:schema :name])))
 
 (defn- call-analyzing-copy
-  "Call `f`, which analyzes the worktree's copy of the Table with `table-id`, and return its value. What it finds is saved
-  only while the record of the copy is the one there is now."
+  "Call `f`, which analyzes the worktree's copy of the Table with `table-id`, and return its value. What it finds is
+  saved only while the record of the copy is the one there is now."
   [table-id f]
   (binding [sync.updates/*sampled-copy-id* (:copy_id (first (table-workspace-copy/tables-with-copy-ids [table-id])))]
     (database-routing/with-anonymous-router-access

@@ -2,6 +2,7 @@
   "The metadata of the tables that a transform run in a remote sync worktree writes into the worktree's own workspace:
   the worktree sees its copy's tables and columns, and no other worktree does."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase-enterprise.workspaces.core :as ws]
@@ -12,6 +13,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.sync.core :as sync]
    [metabase.sync.sync :as sync.sync]
    [metabase.sync.updates :as sync.updates]
@@ -452,6 +454,48 @@
              (is (= field-count (t2/count :model/Field :table_id (table-id database "RACE"))))
              (doseq [worktree-id worktree-ids]
                (is (= {:tables 1 :fields 3} (copy-record-counts worktree-id)))))))))))
+
+(deftest a-field-found-by-name-has-the-values-of-the-copy-test
+  (testing "a lookup of Fields by name gives the values that the worktree reads, also those beyond the name"
+    (do-with-warehouse!
+     ["CREATE TABLE PUBLIC.ORDERS (TOTAL VARCHAR(9))"
+      "CREATE SCHEMA WS_A"
+      "CREATE TABLE WS_A.PUBLIC__ORDERS (TOTAL INT)"]
+     (fn [database]
+       (sync/sync-database! (:id database))
+       (worktree.tu/with-worktree [a-id]
+         (ws.worktree.tu/own-workspace! a-id database "WS_A")
+         (ws.worktree.tu/remap! a-id database "WS_A" "ORDERS")
+         (complete-run! a-id database "ORDERS")
+         (let [field-ref [(:name database) "PUBLIC" "ORDERS" "TOTAL"]
+               base-type (fn [worktree-id]
+                           (mdb/with-worktree-scope worktree-id
+                             (:base_type (get (protocol.app-db/field-rows-by-refs #{field-ref} [:id :base_type])
+                                              field-ref))))]
+           (is (= :type/Text (base-type mdb/default-worktree-id)))
+           (is (= :type/Integer (base-type a-id)))))))))
+
+(deftest a-renewed-copy-runs-a-fixed-number-of-statements-test
+  (testing "a new id for the record of a copy costs as many statements with six columns as with two"
+    (let [statements (fn [column-count]
+                       (do-with-warehouse!
+                        (let [column-ddl (str/join ", " (map #(str "C" % " INT") (range column-count)))]
+                          [(format "CREATE TABLE PUBLIC.ORDERS (%s)" column-ddl)
+                           "CREATE SCHEMA WS_A"
+                           (format "CREATE TABLE WS_A.PUBLIC__ORDERS (%s)" column-ddl)])
+                        (fn [database]
+                          (sync/sync-database! (:id database))
+                          (worktree.tu/with-worktree [a-id]
+                            (ws.worktree.tu/own-workspace! a-id database "WS_A")
+                            (ws.worktree.tu/remap! a-id database "WS_A" "ORDERS")
+                            (complete-run! a-id database "ORDERS")
+                            (is (= {:tables 1 :fields column-count} (copy-record-counts a-id)))
+                            (mdb/with-worktree-scope a-id
+                              (let [table-id (table-id database "ORDERS")
+                                    renew!   #(table-workspace-copy/renew-table-copy! table-id)]
+                                (renew!)
+                                (ws.worktree.tu/statement-count renew!)))))))]
+      (is (= (statements 2) (statements 6))))))
 
 (deftest a-copy-that-another-writer-records-first-test
   (testing "a run records its copy when another writer inserts a record of the same copy first"

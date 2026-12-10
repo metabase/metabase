@@ -11,6 +11,7 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.metabot.tools.core :as tools]
@@ -102,13 +103,20 @@
          (str/join ";"))
     v))
 
+(defn- connection-details
+  "The connection details that Metabase uses for `db`: those of the workspace that the remote sync worktree this thread
+  works in has for it, or the stored ones of `db`."
+  [{:keys [id details]}]
+  (or (driver.conn/worktree-workspace-details id) details))
+
 (defn- connection-detail-lines
   "One line for each non-secret connection detail of `db` that is set."
-  [{:keys [details]}]
-  (for [k     connection-detail-keys
-        :let  [v (get details k)]
-        :when (some? v)]
-    (str "- " (name k) ": " (connection-detail-value k v))))
+  [db]
+  (let [details (connection-details db)]
+    (for [k     connection-detail-keys
+          :let  [v (get details k)]
+          :when (some? v)]
+      (str "- " (name k) ": " (connection-detail-value k v)))))
 
 (defn- error-entries
   "The entries of `task-details` whose key names an error, as JSON, or nil when there are none. A job that does not
@@ -213,22 +221,22 @@
     (doctor.common/error-text message)))
 
 (defn- connection-error
-  "The error text of a connection test of `db` with its stored details, or nil when Metabase connects. It is the test
-  that a scheduled sync runs. A stub database has placeholder details, so it is not tested and the text says so. With
-  `:throw-exceptions`, the test returns true or throws. A failure can have no message, for example when the driver
+  "The error text of a connection test of `db` with its [[connection-details]], or nil when Metabase connects. It is the
+  test that a scheduled sync runs. A stub database has placeholder details, so it is not tested and the text says so.
+  With `:throw-exceptions`, the test returns true or throws. A failure can have no message, for example when the driver
   throws an exception with no message.
 
   The text is the message of the driver, then the exception chain, as [[connection-error-text]] makes it. The message
   of a driver is for a person who edits the connection form, and it can hide the cause: the chain has it, for example
   an `UnknownHostException`."
-  [{:keys [engine details is_stub]}]
+  [{:keys [engine is_stub] :as db}]
   (if is_stub
     "it has placeholder connection details. Replace them with real connection details."
     ;; A scheduled sync tests an H2 or SQLite database too, so this test does the same.
     (binding [driver.settings/*allow-testing-h2-connections*     true
               driver.settings/*allow-testing-sqlite-connections* true]
       (try
-        (driver.u/can-connect-with-details? (keyword engine) details :throw-exceptions)
+        (driver.u/can-connect-with-details? (keyword engine) (connection-details db) :throw-exceptions)
         nil
         (catch Throwable e
           (let [message (or (:message (ex-data e)) (ex-message e))]

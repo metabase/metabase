@@ -33,10 +33,12 @@
   (when (not= (:initial_sync_status table) "complete")
     (table/update-tables! [{:id (u/the-id table) :initial_sync_status "complete"}])))
 
+;; Per-call context: every step of analysis saves the Fields it sampled on its own, with no argument in common.
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *sampled-copy-id*
-  "The id of the Table record of the copy that the analysis on this thread reads in a remote sync worktree other than the
-  default one, or nil when it reads none in particular. Every step of analysis saves through [[update-fields!]], which
-  must not save what it found in one copy to the records of a later one."
+  "The id of the Table record of the copy that the analysis on this thread reads in a remote sync worktree other than
+  the default one, or nil when it reads none in particular. Every step of analysis saves through [[update-fields!]],
+  which must not save what it found in one copy to the records of a later one."
   nil)
 
 (defn update-fields!

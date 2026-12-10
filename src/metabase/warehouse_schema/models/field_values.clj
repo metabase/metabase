@@ -373,8 +373,8 @@
 (defenterprise hash-inputs-for-worktree-copies
   "Hash inputs for the fieldvalues of the Fields of the Tables with `_table-ids`, of the Database with `_database-id`,
   by Table id, for the Tables that the remote sync worktree this thread works in reads its own copy of. The input
-  names the worktree and the copy, so it changes when a transform run writes the copy again. The values of any other
-  Table belong to every worktree, so they are to be scanned in the default one."
+  names the worktree and the record of the copy, so it changes when a transform run writes a recorded copy again. The
+  values of any other Table belong to every worktree, so a caller that scans them must do so in the default one."
   metabase-enterprise.workspaces.table-remapping
   [_database-id _table-ids]
   {})

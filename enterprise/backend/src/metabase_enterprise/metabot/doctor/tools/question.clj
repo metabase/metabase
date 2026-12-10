@@ -10,10 +10,12 @@
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.metabot.tools.core :as tools]
    [metabase.queries.core :as queries]
    [metabase.task-history.core :as task-history]
    [metabase.warehouse-schema.core :as warehouse-schema]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [metabase.warehouses.core :as warehouses]))
 
 (set! *warn-on-reflection* true)
@@ -37,15 +39,20 @@
 (defn- table-line
   "The state in Metabase of the source table of `card`. Only a question that is built in the query builder records a
   table, and it is the source table of the first stage only: a joined table is not in `table_id`. A SQL question names
-  its tables in its SQL."
+  its tables in its SQL. A sync runs in the default worktree, and a remote sync worktree that has its own copy of the
+  table reads that copy, so the line names both."
   [{:keys [table_id query_type]}]
-  (let [table (some-> table_id warehouse-schema/table)]
+  (let [table (when table_id
+                (mdb/with-default-worktree-scope
+                  (warehouse-schema/table table_id)))]
     (cond
       table
       (str "Source table: " (some-> (:schema table) (str ".")) (doctor.common/label table)
            (if (:active table)
              ", active in Metabase: the newest sync found it in the database."
              ", not active in Metabase: the newest sync did not find it in the database.")
+           (when (:copy_id (first (table-workspace-copy/tables-with-copy-ids [table_id])))
+             " This worktree reads its own copy of the table, which a transform run in it wrote.")
            " A join can read other tables. Read the question with read_resource to see them.")
 
       (= :native query_type)

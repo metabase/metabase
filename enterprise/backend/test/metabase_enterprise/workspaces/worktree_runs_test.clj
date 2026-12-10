@@ -340,8 +340,26 @@
        (testing "when the copy cannot be described either, the run keeps its own error"
          (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata (fn [& _]
                                                                             (throw (ex-info "No description" {})))]
-           (is (thrown-with-msg? ExceptionInfo #"The write failed"
-                                 (run-python! worktree-id transform-id #(throw (ex-info "The write failed" {})))))))))))
+           (let [copy-id #(mdb/with-worktree-scope worktree-id
+                            (t2/select-one-pk :model/TableWorkspaceCopy
+                                              :table_id (t2/select-one-pk :model/Table
+                                                                          :db_id (:id database) :name "FRAMES")))
+                 before  (copy-id)]
+             (is (thrown-with-msg? ExceptionInfo #"The write failed"
+                                   (run-python! worktree-id transform-id #(throw (ex-info "The write failed" {})))))
+             (testing "and nothing that was cached from the copy before the run is read again"
+               (is (some? before))
+               (is (not= before (copy-id)))))))))))
+
+(deftest a-first-run-that-fails-records-no-copy-test
+  (do-with-copied-orders!
+   (fn [database worktree-id _table-id]
+     (let [before       (copy-record-count worktree-id)
+           transform-id (insert-python-transform! worktree-id database)]
+       (is (thrown-with-msg? ExceptionInfo #"The write failed"
+                             (run-python! worktree-id transform-id #(throw (ex-info "The write failed" {})))))
+       (is (= before (copy-record-count worktree-id)))
+       (is (nil? (frames-columns worktree-id database)))))))
 
 (deftest a-workspace-that-changes-while-its-copy-is-described-keeps-no-copy-records-test
   (doseq [[change change!] {"is deleted"
@@ -380,6 +398,15 @@
                                               (ws.worktree.tu/own-workspace! worktree-id database "WS_A")))))
          (is (=? {:status :failed} (last-run worktree-id transform-id)))
          (is (false? (remapped?))))
+       (testing "a run records nothing when its workspace took another schema"
+         (ws.worktree.tu/exec! (:details database) "CREATE SCHEMA WS_B")
+         (is (thrown-with-msg? ExceptionInfo #"The workspace of this worktree changed during the run"
+                               (run-python! worktree-id transform-id
+                                            (fn []
+                                              (write-frames! database "COL_A")
+                                              (ws.worktree.tu/own-workspace! worktree-id database "WS_B")))))
+         (is (false? (remapped?)))
+         (ws.worktree.tu/own-workspace! worktree-id database "WS_A"))
        (testing "a request that repeats the workspace leaves the run alone"
          (run-python! worktree-id transform-id (fn []
                                                  (write-frames! database "COL_B")

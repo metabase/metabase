@@ -4,9 +4,12 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.tools.warehouse :as doctor.warehouse]
+   [metabase-enterprise.workspaces.worktree-test-util :as ws.worktree.tu]
+   [metabase.app-db.core :as mdb]
    [metabase.driver.util :as driver.u]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.error :as tools.error]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -302,6 +305,27 @@
     (mt/with-temp [:model/Database {db-id :id} {:name "Stub" :engine :h2 :details {:db "mem:stub"} :is_stub true}]
       (is (str/includes? (run-tool doctor.warehouse/check-database-connection-tool db-id)
                          "placeholder connection details")))))
+
+(deftest connection-of-a-worktree-workspace-test
+  (testing "in a worktree with a workspace of its own for the database, the tools read the connection details of that
+            workspace"
+    (ws.worktree.tu/do-with-warehouse!
+     ["CREATE SCHEMA WS_A"]
+     (fn [{db-id :id, :as database}]
+       (worktree.tu/with-worktree [worktree-id]
+         (ws.worktree.tu/own-workspace! worktree-id database "WS_A")
+         (mdb/with-worktree-scope worktree-id
+           (t2/update! :model/WorkspaceInstanceDatabase :database_id db-id
+                       {:details {:db "file:/doctor-test/does/not/exist;IFEXISTS=TRUE"}}))
+         (let [out (fn [worktree-id tool]
+                     (mdb/with-worktree-scope worktree-id
+                       (run-tool tool db-id)))]
+           (is (str/starts-with? (out mdb/default-worktree-id doctor.warehouse/check-database-connection-tool)
+                                 "Metabase connects to "))
+           (is (str/starts-with? (out worktree-id doctor.warehouse/check-database-connection-tool)
+                                 "Metabase cannot connect to "))
+           (is (not (str/includes? (out mdb/default-worktree-id doctor.warehouse/database-status-tool) "doctor-test")))
+           (is (str/includes? (out worktree-id doctor.warehouse/database-status-tool) "doctor-test"))))))))
 
 (deftest check-database-connection-long-error-test
   (testing "a long error keeps its innermost exception, which is usually the cause, and shortens the outer ones"

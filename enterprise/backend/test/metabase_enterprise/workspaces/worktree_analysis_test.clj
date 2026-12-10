@@ -16,6 +16,7 @@
    [metabase.sync.analyze :as analyze]
    [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.core :as sync]
+   [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.updates :as sync.updates]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -187,6 +188,27 @@
          (is (=? {:database_is_pk not :database_is_nullable true :database_is_auto_increment false}
                  (flags worktree-id "ID")))
          (is (=? {:database_default nil :database_required false} (flags worktree-id "TOTAL"))))))))
+
+(deftest a-run-records-the-flags-of-its-columns-test
+  (testing "a run records which columns of its copy are generated or partition the table"
+    (do-with-copied-orders!
+     (fn [database worktree-id table-id]
+       (ws.worktree.tu/exec! (:details database)
+                             "DROP TABLE WS_A.PUBLIC__ORDERS"
+                             "CREATE TABLE WS_A.PUBLIC__ORDERS (ID INT, TOTAL INT GENERATED ALWAYS AS (ID * 2))")
+       (let [describe (mt/original-fn #'fetch-metadata/table-fields-metadata)]
+         ;; no H2 table has partitions
+         (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata
+                                     (fn [& args]
+                                       (into #{}
+                                             (map #(assoc % :database-partitioned (= "ID" (:name %))))
+                                             (apply describe args)))]
+           (ws.worktree.tu/record-copy! worktree-id database "ORDERS")))
+       (let [flags (fn [worktree-id]
+                     (update-vals (select-keys (fields worktree-id table-id) ["ID" "TOTAL"])
+                                  (juxt (comp boolean :database_is_generated) (comp boolean :database_partitioned))))]
+         (is (= {"ID" [false false] "TOTAL" [false false]} (flags mdb/default-worktree-id)))
+         (is (= {"ID" [false true] "TOTAL" [true false]} (flags worktree-id))))))))
 
 (deftest a-failed-analysis-does-not-fail-the-run-test
   (do-with-copied-orders!

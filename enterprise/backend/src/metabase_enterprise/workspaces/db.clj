@@ -296,8 +296,8 @@
 ;;; ----------------------------------------- WorkspaceInstanceDatabase -----------------------------------------
 
 (mr/def ::workspace-instance-database.create
-  "What creating a WorkspaceInstanceDatabase takes: its Database, the connection details used in place of the Database's,
-  the output schema, and the id, to keep that of the row it replaces. The sandbox writes the worktree."
+  "What creating a WorkspaceInstanceDatabase takes: its Database, the connection details used in place of the
+  Database's, the output schema, and the id, to keep that of the row it replaces. The sandbox writes the worktree."
   [:map {:closed true}
    [:id            {:optional true} pos-int?]
    [:database_id   ::lib.schema.id/database]
