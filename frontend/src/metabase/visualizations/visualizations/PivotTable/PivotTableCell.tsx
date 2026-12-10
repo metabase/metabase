@@ -236,7 +236,7 @@ export const TopHeaderCell = ({
 };
 
 type LeftHeaderCellProps = TopHeaderCellProps & {
-  rowIndex: RowValue[][];
+  getRowPathsForDepth: (depth: number) => RowValue[][];
   settings: VisualizationSettings;
   onUpdateVisualizationSettings: (settings: VisualizationSettings) => void;
 };
@@ -245,7 +245,7 @@ export const LeftHeaderCell = ({
   item,
   style,
   getCellClickHandler,
-  rowIndex,
+  getRowPathsForDepth,
   settings,
   onUpdateVisualizationSettings,
   onResize,
@@ -271,7 +271,7 @@ export const LeftHeaderCell = ({
             settings={settings}
             updateSettings={onUpdateVisualizationSettings}
             hideUnlessCollapsed={isSubtotal}
-            rowIndex={rowIndex} // used to get a list of "other" paths when open one item in a collapsed column
+            getRowPathsForDepth={getRowPathsForDepth}
           />
         )
       }
