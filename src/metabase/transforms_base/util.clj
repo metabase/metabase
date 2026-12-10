@@ -39,6 +39,7 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.humanize :as mu.humanize]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.models.table :as table]
@@ -239,6 +240,15 @@
   (when-let [default-schema (:default-schema database)]
     (when (driver/table-exists? driver database {:schema default-schema :name (:name table)})
       default-schema)))
+
+(mu/defn check-target-identifiers :- :nil
+  "Throws a 400 unless the `:name` of `target`, and its `:schema` when it has one, are
+  `::transforms-base.schema/target-identifier`s."
+  [{:keys [schema name]} :- ::transforms-base.schema/transform-target]
+  (when-let [error (some #(mr/explain ::transforms-base.schema/target-identifier %)
+                         (cond-> [name] schema (conj schema)))]
+    (throw (ex-info (str (mu.humanize/humanize error)) {:status-code 400})))
+  nil)
 
 (mu/defn qualified-table-name :- :keyword
   "Return the transform target as a `:schema/name` (or bare `:name`) HoneySQL
@@ -747,8 +757,9 @@
   outside it. With no row, the drop names the workspace copy for a database with a workspace
   schema, and throws a 409 when another target's row already holds that copy name. For a database
   with no workspace schema (outside workspace mode, or not in the workspace config), it names the
-  canonical table when workspace mode is off, and throws a 400 when workspace mode is on. A throw
-  leaves the warehouse and the app-db Table row unchanged.
+  canonical table when workspace mode is off, and throws a 400 when workspace mode is on. It also
+  throws a 400 for a target that [[check-target-identifiers]] refuses. A throw leaves the warehouse
+  and the app-db Table row unchanged.
 
   The app-db Table row to deactivate is the canonical `:target`, since that is what sync
   surfaces. It is deactivated when the drop names the canonical table, and when a
@@ -762,6 +773,7 @@
         (if-let [{driver :engine :as database} (when (transforms-base.db/database-exists? database-id)
                                                  (driver.u/lib-database database-id))]
           (let [target      (update target :type keyword)
+                _           (check-target-identifiers target)
                 drop-target (isolated-drop-target database-id target)]
             (driver.conn/with-write-connection
               (driver/drop-transform-target! driver database drop-target))

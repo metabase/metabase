@@ -34,6 +34,22 @@
         (is (= 1 @peak))
         (is (= 1 @calls))))))
 
+(deftest ^:parallel check-target-identifiers-test
+  (testing "a target schema or name with a `.` or a `/` is refused with a 400 (#75973)"
+    (doseq [identifiers [{:schema "public" :name "new.transform"}
+                         {:schema "public" :name "new/transform"}
+                         {:schema "public.other" :name "transform"}
+                         {:schema "public/other" :name "transform"}
+                         {:name "new.transform"}]]
+      (testing (pr-str identifiers)
+        (is (= [{:status-code 400} "A target schema or table name cannot contain a period or a slash."]
+               (try (transforms-base.u/check-target-identifiers (assoc identifiers :type "table"))
+                    nil
+                    (catch clojure.lang.ExceptionInfo e [(ex-data e) (ex-message e)])))))))
+  (testing "an ordinary schema and name, a nil schema and no schema pass"
+    (doseq [identifiers [{:schema "public" :name "new_transform"} {:schema nil :name "t"} {:name "t"}]]
+      (is (nil? (transforms-base.u/check-target-identifiers (assoc identifiers :type "table")))))))
+
 ;;; ------------------------------------------------- Merge target helpers -------------------------------------------------
 
 (defn- transform-with-target

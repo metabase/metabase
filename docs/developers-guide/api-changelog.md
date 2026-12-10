@@ -22,6 +22,14 @@ summary: Breaking changes to the Metabase API, listed by release.
   `authoritative`. Uploads are created as `ingested`. Table results from `GET /api/search` no longer contain
   `data_authority`.
 
+- `POST /api/transform`, `PUT /api/transform/:id` and the `transform_target` of the model-to-transform replacement
+  endpoint return `400 Bad Request` for a target whose `schema` or `name` contains `.` or `/`, also when a `PUT`
+  sends back the stored target unchanged. `POST /api/revision/revert` returns `400 Bad Request` for a transform
+  revision with such a target. For a transform stored with such a target, `POST /api/transform/:id/run` starts a run
+  that fails with "A target schema or table name cannot contain a period or a slash.", and
+  `DELETE /api/transform/:id/table` and `DELETE /api/transform/collection/:id?delete-tables=true` return
+  `400 Bad Request`.
+
 ## Metabase 0.66.0
 
 - `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`

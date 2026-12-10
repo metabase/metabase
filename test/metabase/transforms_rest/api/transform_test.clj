@@ -34,6 +34,7 @@
                                                             with-transform-cleanup!
                                                             with-transforms-api-users!]]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -153,6 +154,145 @@
                                                       (format "transform/%s" transform-id)
                                                       {:name "Renamed"})]
                     (is (= "Renamed" (:name updated)))))))))))))
+
+(def ^:private target-identifiers-message
+  "A target schema or table name cannot contain a period or a slash.")
+
+(defn- target-errors
+  "The messages that the 400 `body` of a request gives for its target."
+  [body]
+  (flatten (vals (get-in body [:specific-errors :target]))))
+
+(def ^:private refused-target-errors
+  "The `target-errors` of a request whose target has one schema or name with a `.` or a `/`."
+  [(re-pattern (str "^" (java.util.regex.Pattern/quote target-identifiers-message) ".*"))])
+
+(defn- refused-target-identifiers
+  "Target schemas and names, made from `schema` and `table-name`, with a `.` or a `/`, by what each holds."
+  [schema table-name]
+  {"a period in the name"   {:schema schema :name (str table-name ".x")}
+   "a slash in the name"    {:schema schema :name (str table-name "/x")}
+   "a period in the schema" {:schema (str schema ".x") :name table-name}
+   "a slash in the schema"  {:schema (str schema "/x") :name table-name}})
+
+(deftest create-transform-target-identifiers-are-checked-test
+  (testing "POST /api/transform refuses a target schema or name with a `.` or a `/` (#75973)"
+    (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+      (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
+        (mt/dataset transforms-dataset/transforms-test
+          (with-transform-cleanup! [table-name "identifier_products"]
+            (let [schema  (get-test-schema)
+                  request (fn [identifiers]
+                            {:name   "Identifier Products"
+                             :source {:type  :query
+                                      :query (make-query "Gadget")}
+                             :target (assoc identifiers :type "table")})]
+              (doseq [[what identifiers] (refused-target-identifiers schema table-name)]
+                (testing what
+                  (is (=? refused-target-errors
+                          (target-errors
+                           (mt/user-http-request :crowberto :post 400 "transform" (request identifiers)))))
+                  (is (not (t2/exists? :model/Transform :name "Identifier Products")))))
+              (testing "an ordinary schema and name are accepted"
+                (is (some? (:id (mt/user-http-request :crowberto :post 200 "transform"
+                                                      (request {:schema schema :name table-name})))))))))))))
+
+(deftest update-transform-target-identifiers-are-checked-test
+  (testing "PUT /api/transform/:id refuses a target schema or name with a `.` or a `/` (#75973)"
+    (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+      (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
+        (mt/dataset transforms-dataset/transforms-test
+          (with-transform-cleanup! [table-name "update_identifier_products"]
+            (let [schema       (get-test-schema)
+                  transform-id (:id (mt/user-http-request :crowberto :post 200 "transform"
+                                                          {:name   "Update Identifier Products"
+                                                           :source {:type  :query
+                                                                    :query (make-query "Gadget")}
+                                                           :target {:type   "table"
+                                                                    :schema schema
+                                                                    :name   table-name}}))
+                  url          (format "transform/%s" transform-id)]
+              (doseq [[what identifiers] (refused-target-identifiers schema table-name)]
+                (testing what
+                  (is (=? refused-target-errors
+                          (target-errors (mt/user-http-request :crowberto :put 400 url
+                                                               {:target (assoc identifiers :type "table")}))))
+                  (is (= {:schema schema :name table-name}
+                         (t2/select-one-fn #(select-keys (:target %) [:schema :name])
+                                           :model/Transform :id transform-id)))))
+              (testing "an ordinary new name is accepted"
+                (is (= (str table-name "_2")
+                       (get-in (mt/user-http-request :crowberto :put 200 url
+                                                     {:target {:type   "table"
+                                                               :schema schema
+                                                               :name   (str table-name "_2")}})
+                               [:target :name])))))))))))
+
+(defn- run-until-done!
+  "Start a run of the transform with `transform-id` and return its last run once that run has ended."
+  [transform-id]
+  (mt/user-http-request :crowberto :post 202 (format "transform/%s/run" transform-id))
+  (let [deadline (seconds-from-now-ns transform-run-timeout-seconds)]
+    (loop []
+      (let [last-run (:last_run (mt/user-http-request :crowberto :get 200 (format "transform/%s" transform-id)))]
+        (cond
+          (not (contains? #{nil "started"} (:status last-run))) last-run
+          (> (System/nanoTime) deadline) (throw (ex-info "Transform run timed out" {:last-run last-run}))
+          :else (do (Thread/sleep 100) (recur)))))))
+
+(deftest stored-target-with-separators-is-not-run-test
+  (testing (str "A transform stored with a `.` in its target name is not run and its table is not dropped until its "
+                "target is renamed; a save that sends the stored target is refused (#75973)")
+    (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+      (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
+        (mt/dataset transforms-dataset/transforms-test
+          (with-transform-cleanup! [table-name "stored_identifier_products"]
+            ;; The transform schemas refuse the stored target, so dev and test instrumentation would refuse the row
+            ;; wherever it is read; production does not instrument.
+            (mu/disable-enforcement
+              (let [schema      (get-test-schema)
+                    source      {:type :query :query (make-query "Gadget")}
+                    created     (mt/user-http-request :crowberto :post 200 "transform"
+                                                      {:name   "Stored Identifier Products"
+                                                       :source source
+                                                       :target {:type "table" :schema schema :name table-name}})
+                    id          (:id created)
+                    url         (format "transform/%s" id)
+                    dotted-name (str table-name ".x")
+                    ;; A target stored before the schemas refused it.
+                    _           (t2/update! :model/Transform :id id
+                                            {:target (assoc (:target created) :name dotted-name)})
+                    stored      (t2/select-one-fn :target :model/Transform :id id)
+                    exists?     #(driver/table-exists? driver/*driver* (driver.u/lib-database (mt/id))
+                                                       {:schema schema :name %})]
+                (testing "an update that does not send the target succeeds"
+                  (is (= "Renamed" (:name (mt/user-http-request :crowberto :put 200 url {:name "Renamed"})))))
+                (testing "an update that sends the stored target is refused"
+                  (is (=? refused-target-errors
+                          (target-errors (mt/user-http-request :crowberto :put 400 url
+                                                               {:source source :target stored}))))
+                  (is (= stored (t2/select-one-fn :target :model/Transform :id id))))
+                (testing "a run fails with the message and writes no table"
+                  (is (=? {:status "failed" :message target-identifiers-message}
+                          (run-until-done! id)))
+                  (is (not-any? exists? [dotted-name table-name])))
+                (when schema
+                  (testing "a run of a target stored with a `.` in its schema fails before it creates that schema"
+                    (let [dotted-schema (str schema "_" (mt/random-name) ".x")]
+                      (t2/update! :model/Transform :id id {:target (assoc stored :schema dotted-schema)})
+                      (is (=? {:status "failed" :message target-identifiers-message}
+                              (run-until-done! id)))
+                      (is (not (driver/schema-exists? driver/*driver* (mt/id) dotted-schema))))
+                    (t2/update! :model/Transform :id id {:target stored})))
+                (testing "dropping its table is refused"
+                  (is (= target-identifiers-message
+                         (mt/user-http-request :crowberto :delete 400 (format "transform/%s/table" id)))))
+                (testing "once its target is renamed to an ordinary name, it runs and its table can be dropped"
+                  (mt/user-http-request :crowberto :put 200 url {:target (assoc stored :name table-name)})
+                  (is (=? {:status "succeeded"} (run-until-done! id)))
+                  (is (exists? table-name))
+                  (mt/user-http-request :crowberto :delete 204 (format "transform/%s/table" id))
+                  (is (not (exists? table-name))))))))))))
 
 (deftest create-transform-without-schema-test
   (testing "Creating a transform without a schema is rejected on databases that support schemas, and allowed on those that don't"
@@ -2486,6 +2626,35 @@
                       (is (false? (t2/exists? :model/Transform :id (:id dropped))))
                       (is (false? (transforms-base.u/target-table-exists? dropped))))))))))))))
 
+(deftest delete-transforms-folder-with-tables-checks-every-target-first-test
+  (testing (str "DELETE /api/transform/collection/:id?delete-tables=true drops no table when one transform's stored "
+                "target has a `.` in its name (#75973)")
+    (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+      (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
+        (mt/dataset transforms-dataset/transforms-test
+          (with-transform-cleanup! [plain-table  "folder_plain_table"
+                                    dotted-table "folder_dotted_table"]
+            (mt/with-temp [:model/Collection {folder-id :id} {:name "Mixed targets" :namespace :transforms}]
+              (let [plain   (create-and-run-transform! :crowberto folder-id plain-table)
+                    created (mt/user-http-request :crowberto :post 200 "transform"
+                                                  {:name          dotted-table
+                                                   :collection_id folder-id
+                                                   :source        {:type :query :query (make-query "Gadget")}
+                                                   :target        {:type   "table"
+                                                                   :schema (get-test-schema)
+                                                                   :name   dotted-table}})]
+                ;; A target stored before the schemas refused it.
+                (t2/update! :model/Transform :id (:id created)
+                            {:target (update (:target created) :name str ".x")})
+                ;; Dev and test instrumentation would refuse the stored row wherever it is read; production does not
+                ;; instrument.
+                (is (= target-identifiers-message
+                       (mu/disable-enforcement
+                         (mt/user-http-request :crowberto :delete 400
+                                               (format "transform/collection/%d?delete-tables=true" folder-id)))))
+                (is (true? (transforms-base.u/target-table-exists? plain)))
+                (is (= 2 (t2/count :model/Transform :collection_id folder-id)))))))))))
+
 (deftest transform-run-bookkeeping-records-no-audit-row-or-revision-test
   (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
     (mt/with-premium-features #{:transforms-basic :audit-app}
@@ -2529,6 +2698,43 @@
               (mt/user-http-request :crowberto :post 200 "revision/revert"
                                     {:entity "transform" :id id :revision_id legacy-id})
               (is (=? {:name "Edited" :last_checkpoint_value "9" :target_table_id table-id}
+                      (t2/select-one :model/Transform :id id))))))))))
+
+(deftest reverting-to-a-target-with-separators-is-refused-test
+  (testing "POST /api/revision/revert refuses a Revision whose target name has a `.` or a `/` (#75973)"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-premium-features #{:transforms-basic}
+        (mt/with-temp [:model/Transform {id :id} {:name "Original"}]
+          (mt/with-current-user (mt/user->id :crowberto)
+            (transform.model/update-transforms! [{:id id :name "Edited"}]))
+          (let [snapshot (:object (t2/select-one :model/Revision :model "Transform" :model_id id
+                                                 {:order-by [[:id :desc]]}))
+                stored   (t2/select-one :model/Transform :id id)
+                revert   (fn [target status]
+                           (let [revision-id (t2/insert-returning-pk! :model/Revision
+                                                                      {:model       "Transform"
+                                                                       :model_id    id
+                                                                       :user_id     (mt/user->id :crowberto)
+                                                                       :object      (assoc snapshot :name "Reverted"
+                                                                                           :target target)
+                                                                       :is_creation false
+                                                                       :is_reversion false})]
+                             ;; The revert checks permissions on the row merged with the snapshot before it decodes
+                             ;; the snapshot, and dev and test instrumentation would refuse that row; production does
+                             ;; not instrument.
+                             (mu/disable-enforcement
+                               (mt/user-http-request :crowberto :post status "revision/revert"
+                                                     {:entity "transform" :id id :revision_id revision-id}))))]
+            (doseq [target [(assoc (:target stored) :name "reverted.x")
+                            (assoc (:target stored) :name "reverted/x")]]
+              (testing (pr-str target)
+                (is (re-find #"A target schema or table name cannot contain a period or a slash"
+                             (str (revert target 400))))
+                (is (= (select-keys stored [:name :target])
+                       (select-keys (t2/select-one :model/Transform :id id) [:name :target])))))
+            (testing "a Revision with an ordinary target name is reverted to"
+              (revert (assoc (:target stored) :name "reverted_x") 200)
+              (is (=? {:name "Reverted" :target {:name "reverted_x"}}
                       (t2/select-one :model/Transform :id id))))))))))
 
 (deftest transform-entity-id-test
