@@ -87,7 +87,9 @@
    (fn [{:keys [sandbox group top y x-copy y-copy]}]
      (edit-question! y {:dataset_query (queries.tu/price-venues-query 2)})
      (mt/with-dynamic-fn-redefs [card/create-cards! (fn [& _] (throw (ex-info "A read wrote a Card." {})))]
-       (is (= {top nil, x-copy "current", y-copy "changed"} (states sandbox group)))))))
+       (is (= {top nil, x-copy "current", y-copy "changed"} (states sandbox group)))
+       (is (=? [{:id sandbox, :reason "changed"}]
+               (mt/user-http-request :crowberto :get 200 "mt/gtap/downgrade")))))))
 
 (defn- fingerprint []
   (mt/with-test-user :rasta

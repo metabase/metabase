@@ -19,6 +19,7 @@
    [metabase.app-db.format]
    [metabase.app-db.jdbc-protocols :as mdb.jdbc-protocols]
    [metabase.app-db.liquibase :as liquibase]
+   [metabase.app-db.liquibase.rollback :as mdb.rollback]
    [metabase.app-db.query]
    [metabase.app-db.query-cancelation]
    [metabase.app-db.setup :as mdb.setup]
@@ -126,7 +127,9 @@
  [metabase.app-db.query-cancelation
   query-canceled-exception?]
  [liquibase
-  changelog-by-id])
+  changelog-by-id]
+ [mdb.rollback
+  before-rollback!])
 
 ;; TODO -- consider whether we can just do this automatically when `getConnection` is called on
 ;; the application DB (or its data source)

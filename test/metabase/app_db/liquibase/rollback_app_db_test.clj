@@ -469,6 +469,38 @@
             (is (not (has-changeset? conn ct "unknown_to_this_changelog"))
                 "its bookkeeping row is still cleared, as before")))))))
 
+(deftest before-rollback-methods-run-before-anything-is-reversed-test
+  (mt/test-drivers #{:h2 :mysql :postgres}
+    (mt/with-temp-empty-app-db [conn driver/*driver*]
+      (liquibase/with-liquibase [liquibase conn]
+        (let [db    (.getDatabase liquibase)
+              ct    (liquibase/changelog-table-name liquibase)
+              calls (atom [])]
+          (versions/ensure-version-tracking! conn db)
+          (mdb.test-util/fabricate-history! conn ct
+                                            [{:deployment "d64" :ran "x.64.0.0" :changesets ["base"]}
+                                             {:deployment "d65" :ran "x.65.0.0" :changesets ["c65a" "c65b"]}])
+          (.addMethod ^clojure.lang.MultiFn mdb/before-rollback! ::recording
+                      (fn [_hook-name changeset-ids]
+                        (swap! calls conj changeset-ids)
+                        (when (= 1 (count @calls))
+                          (throw (ex-info "refused" {})))))
+          (try
+            (with-redefs [config/mb-version-info (tag "v0.65.0")]
+              (testing "a throw stops the rollback before it reverses anything"
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"refused"
+                                      (rollback/rollback-major-version! conn liquibase false "64")))
+                (is (= ["base" "c65a" "c65b"] (changelog-ids conn ct))))
+              (testing "a method gets the ids of the changesets the rollback reverses"
+                (rollback/rollback-major-version! conn liquibase false "64")
+                (is (= [#{"c65a" "c65b"} #{"c65a" "c65b"}] @calls))
+                (is (= ["base"] (changelog-ids conn ct))))
+              (testing "a rollback that reverses nothing runs no method"
+                (rollback/rollback-major-version! conn liquibase false "64")
+                (is (= 2 (count @calls)))))
+            (finally
+              (remove-method mdb/before-rollback! ::recording))))))))
+
 ;;; ---------------------------------------------- the development rollback ----------------------------------------
 
 (deftest rollback-to-deployment-test

@@ -39,7 +39,9 @@
    [metabase.warehouses.models.database :as database]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
-   [toucan2.tools.before-update :as t2.before-update]))
+   [toucan2.tools.before-update :as t2.before-update])
+  (:import
+   (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
@@ -129,6 +131,19 @@
   (when card-id
     (when-let [result-metadata (not-empty (card-id->result-metadata card-id))]
       (check-columns-match-table-cols (table-cols (table-id->database-id table-id) table-id) result-metadata))))
+
+(defn sandboxes-with-mismatched-columns
+  "Those of the sandbox `rows` whose Card returns columns whose types differ from those of its Table."
+  [rows]
+  (let [inputs (columns-check-inputs rows)]
+    (filterv (fn [row]
+               (try
+                 (check-sandbox-columns inputs row)
+                 false
+                 (catch ExceptionInfo e
+                   (or (= 400 (:status-code (ex-data e)))
+                       (throw e)))))
+             rows)))
 
 (t2/define-before-update :model/Sandbox
   [sandbox]

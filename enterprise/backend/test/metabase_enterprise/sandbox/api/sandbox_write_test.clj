@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase-enterprise.sandbox.downgrade :as sandbox.downgrade]
    [metabase-enterprise.sandbox.models.params.field-values :as sandbox.field-values]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase-enterprise.sandbox.test-util :as met]
@@ -120,9 +121,10 @@
            (testing "the top sandbox question takes the type of the question it was copied from"
              (is (= "model" (:type (first (:questions saved)))))
              (is (= met/price-1-venues (met/venue-count))))
-           (testing "so that it equals a copy of that question taken now"
+           (testing "so that it equals a copy of that question taken now, and a downgrade would not block the sandbox"
              (is (= {:changed #{}, :added #{}, :dropped #{}}
-                    (get (queries/fresh-copy-differences [(:card_id saved)]) (:card_id saved)))))
+                    (get (queries/fresh-copy-differences [(:card_id saved)]) (:card_id saved))))
+             (is (not-any? #(= sandbox-id (:id %)) (sandbox.downgrade/sandboxes-to-block))))
            (testing "a query written without a source question is a plain question again"
              (is (= "question" (-> (write! sandbox-id {:query (queries.tu/price-venues-query 2) :source_question_id nil})
                                    :questions first :type))))))))))

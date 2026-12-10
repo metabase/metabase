@@ -250,6 +250,23 @@
                                             [:= :c.collection_id sandbox-questions-collection-id]]}]]]
                 :order-by [[:id :asc]]})))
 
+(mu/defn card-origins :- [:map-of ::lib.schema.id/card [:map
+                                                        [:collection_id [:maybe ::lib.schema.id/collection]]
+                                                        [:source_question_id [:maybe ::lib.schema.id/card]]]]
+  "The `:collection_id` and `:source_question_id` of each Card with an id among `card-ids`, by Card id."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (if (seq card-ids)
+    (mdb/select-batched-map #(t2/select-pk->fn (fn [card] (select-keys card [:collection_id :source_question_id]))
+                                               [:model/Card :id :collection_id :source_question_id]
+                                               :id [:in %])
+                            card-ids)
+    {}))
+
+(mu/defn collection-card-ids :- [:sequential ::lib.schema.id/card]
+  "The ids of the Cards in the Collection with `collection-id`."
+  [collection-id :- ::lib.schema.id/collection]
+  (vec (t2/select-pks-vec :model/Card :collection_id collection-id)))
+
 (mu/defn unowned-sandbox-question-ids-created-before :- [:maybe [:sequential ::lib.schema.id/card]]
   "The ids of the Cards in the Collection with `sandbox-questions-collection-id`, the Collection of sandbox questions,
   that no Sandbox owns and that were created before `cutoff`."
