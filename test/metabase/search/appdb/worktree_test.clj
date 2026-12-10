@@ -5,6 +5,7 @@
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
@@ -293,6 +294,56 @@
                           :set-name (some #(when (= ["table" set-table] ((juxt :model :id) %))
                                              (:display_name %))
                                           results)})))))))))))
+
+(deftest ^:synchronized available-models-in-a-worktree-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Database  {database :id}    {:name "Zqwm database"}
+                     :model/Table     {plain-table :id} {:db_id (mt/id) :name "zqwm_plain"}
+                     :model/Dashboard {dashboard :id}   {:name "Zqwm main dashboard"}]
+        (written! :model/Database database)
+        (written! :model/Table plain-table)
+        (written! :model/Dashboard dashboard)
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (mt/with-temp [:model/Card {wt-card :id} {:name "Zqwm worktree card"}]
+             (written! :model/Card wt-card)
+             (mt/with-current-user (mt/user->id :crowberto)
+               (testing "the available models are the worktree's own and main's shared ones, not main's own content"
+                 (is (= #{"card" "table" "database"}
+                        (set (:available_models
+                              (search.impl/search
+                               (search.impl/search-context
+                                {:search-string               "zqwm"
+                                 :search-engine               "appdb"
+                                 :archived                    false
+                                 :models                      search.config/all-models
+                                 :calculate-available-models? true
+                                 :current-user-id             (mt/user->id :crowberto)
+                                 :is-superuser?               true
+                                 :is-impersonated-user?       false
+                                 :is-sandboxed-user?          false
+                                 :is-routed-user?             false})))))))))))))))
+
+(deftest ^:synchronized worktree-search-before-main-table-tracked-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {plain-table :id} {:db_id (mt/id) :name "zqwv_plain"}]
+        (written! :model/Table plain-table)
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (let [handle (search.index/indexes-handle)]
+             ;; as on a node that last synced before another node built main's index, and is not due to sync again
+             (mc/swap! handle assoc mdb/default-worktree-id {:next-sync-at Long/MAX_VALUE})
+             (try
+               (testing "a worktree search finds main's shared tables when this node tracks no index table of main's"
+                 (is (= #{["table" plain-table]}
+                        (set (map (juxt :model :id) (search.tu/search-results "zqwv" {:search-engine "appdb"}))))))
+               (finally
+                 ;; so main's tracking syncs on its next read
+                 (mc/swap! handle dissoc mdb/default-worktree-id))))))))))
 
 (deftest ^:synchronized worktree-search-after-main-table-dropped-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))

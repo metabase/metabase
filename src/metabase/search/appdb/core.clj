@@ -113,7 +113,7 @@
 
 (defn- from-main-table
   "The result of `f` called with the default worktree's active index table, in this thread's remote sync worktree.
-  Returns nil when the default worktree tracks no index table.
+  Returns nil when the default worktree has no active index table.
   When another node has dropped the tracked table meanwhile, calls `f` again with the table that a sync finds, see
   [[search.index/do-with-active-table]].
   When that sync finds none, throws an ex-info with `:search/index-not-found?` in its ex-data.
@@ -121,7 +121,8 @@
   [f]
   (let [worktree-id (mdb/worktree-id)]
     (mdb/with-default-worktree-scope
-      (when (search.index/active-table)
+      ;; reads the database only when no table is tracked, so main's index that another node built is found at once
+      (when (search.index/has-active-table?)
         (search.index/do-with-active-table
          (fn [main-table]
            (mdb/with-worktree-scope worktree-id

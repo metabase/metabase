@@ -175,8 +175,8 @@
   (boolean (or (active-table)
                (pending-table)
                ;; Every worktree's writers share the slot lock and most worktrees have no index, so read without it, and
-               ;; sync only when the read finds a table.
-               (let [{:keys [active pending]} (database-indexes)]
+               ;; sync only when the read finds a table. A test's temporary index stands in for the real ones.
+               (when-let [{:keys [active pending]} (when-not *mocking-tables* (database-indexes))]
                  (when (or active pending)
                    (let [{:keys [active pending]} (sync-tracking-atoms!)]
                      (or active pending)))))))
@@ -187,7 +187,7 @@
   []
   (boolean (or (active-table)
                ;; as in [[tracks-a-table?]], without the slot lock unless there is one
-               (when (:active (database-indexes))
+               (when (and (not *mocking-tables*) (:active (database-indexes)))
                  (:active (sync-tracking-atoms!))))))
 
 (defn gen-table-name
