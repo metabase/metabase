@@ -38,7 +38,7 @@ Metabase has four options for aggregations:
 - [Basic functions](#basic-aggregation-functions) - your usual counts and sums and averages and things of that nature;
 - [Custom aggregations](#custom-aggregations) - advanced aggregations like conditional counts and sums, or custom formulas like `Average([Total])/Max([Total]) * 100`;
 - [Saved measures](../../data-modeling/semantic-layer/measures.md) - named aggregation on a table. For example, formula `Sum([Discount]) / Sum([Subtotal])` can be saved as "Average discount rate" measure, and people can reuse it whenever they're working with the table; See [Measures](../../data-modeling/semantic-layer/measures.md).
-- Saved metrics - your team's official numbers. For example, "Net revenue", Sum([Subtotal]) - Sum([Discount]), displayed by month, which people can break out by product category or other columns.
+- [Saved metrics](../../data-modeling/semantic-layer/metrics.md) - your team's official numbers. For example, "Net revenue", `Sum([Subtotal]) - Sum([Discount])`, displayed by month, which people can break out by product category or other columns.
 
 ### Basic aggregation functions
 
@@ -58,7 +58,7 @@ Metabase has four options for aggregations:
 
 - **Number of distinct values...** counts, well, the number of distinct values. This is useful when trying to find out things like how many different _types_ of products were sold last month (not how many were sold in total).
 
-  "Number of distinct values" function will not give you the distinct values themselves - meaning it will tell you that there are 3 categories but won't tell you that they are "Widget", "Gadget", and "Gizmo". In SQL terms, it does `COUNT(DISTINCT([Column]))`, not `DISTINCT([Column])`
+  "Number of distinct values" function will not give you the distinct values themselves - meaning it will tell you that there are 3 categories but won't tell you that they are "Widget", "Gadget", and "Gizmo". In SQL terms, it does `COUNT(DISTINCT([Column]))`, not `DISTINCT([Column])`.
 
   To get just the distinct values from a column (not their number), add a grouping by that column but don't specify any aggregation.
 
@@ -74,7 +74,7 @@ Metabase has four options for aggregations:
 
 Metabase comes with more built-in aggregations beyond the basic ones - like conditional aggregations, [Variance](./expressions-list.md#variance), or [Offset](expressions/offset.md). You can also write your own formulas combining aggregations and other expressions, like `Sum([Subtotal]) / Count()`. See [custom expressions](./expressions.md) and the list of [aggregation functions](./expressions-list.md#aggregations).
 
-To write a formula for custom aggregation, see [Write a formula](#write-a-formula) in the editor, or [Write a formula](#write-a-formula-1) on the results page.
+To write a formula for custom aggregation, see [Write a summary formula in the query builder](#write-a-summary-formula-in-the-query-builder), or [Write a formula](#write-a-formula) on the results page.
 
 You can reference metrics, measures, and previously defined aggregations in your formula.
 
@@ -163,7 +163,7 @@ Each aggregation and grouping shows up as a chip in the **Summarize** step.
 
 To write a formula for summary (like `Average([Total])/Max([Total]) * 100`) or use advanced aggregations (like `CountIf`), you'll need to add a **Custom Expression** aggregation:
 
-1. In the **Summarize** step (not in the "Custom column" step!), click **Pick a function or metric** (or the **+**)
+1. In the **Summarize** step (not in the "Custom column" step!), click **Pick a function or metric** (or the **+**).
 2. Scroll down to **Custom Expression** and click it.
 3. In the editor, write a custom expression, like `Average([Total])/Max([Total]) * 100`. See [custom expressions](expressions.md) for more.
 
@@ -175,7 +175,7 @@ To write a formula for summary (like `Average([Total])/Max([Total]) * 100`) or u
 
 To edit a formula, click its chip.
 
-To summarize or group by something that isn't a column yet, write a [custom expression](./expressions.md).
+To group by a formula, add a custom column and group by it. See [Group by custom columns](#group-by-custom-columns).
 
 ### Summarize again in the query builder
 
@@ -277,6 +277,6 @@ You can also drag a column from the field list to **Create pivot**, at the botto
 
 To turn the pivot table off, click the **pivot table** icon again. The columns in **Rows** move back to **Group by**.
 
-The pivot table icon shows up only when you're summarizing the last step of the query.
+The pivot table icon shows up only if your database supports pivot tables, and only when you're summarizing the last step of the query.
 
 ![Building a pivot table in the summarize sidebar](../images/summarize-sidebar-pivot.png)
