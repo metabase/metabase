@@ -6,6 +6,7 @@ import type {
   To,
 } from "react-router";
 
+import { stripBasename } from "./basename";
 import type { Location as HistoryLocation } from "./types";
 
 /**
@@ -101,7 +102,8 @@ export const getRouterLocation = (): Location | undefined =>
 
 /**
  * The pathname of the navigation the router has accepted but not committed, or
- * null when none is pending.
+ * null when none is pending. It is relative to the basename, like the paths
+ * passed to `navigate`.
  *
  * Callers that only want to avoid clobbering a navigation to a *different*
  * destination need the target, not just whether one is pending: a pending
@@ -111,7 +113,10 @@ export const getRouterLocation = (): Location | undefined =>
  * drops legitimate same-destination URL syncs.
  */
 export function getPendingNavigationPath(): string | null {
-  return currentRouter?.state.navigation.location?.pathname ?? null;
+  const pathname = currentRouter?.state.navigation.location?.pathname;
+  return currentRouter && pathname != null
+    ? stripBasename(pathname, currentRouter.basename)
+    : null;
 }
 
 /**
