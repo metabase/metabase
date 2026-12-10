@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.permission-debug.impl :as permission-debug.impl]
+   [metabase-enterprise.sandbox.test-util :as met]
    [metabase.audit-app.core :as audit]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
@@ -180,24 +181,26 @@
 
 (deftest sandbox-card-joins-in-tables-the-person-is-blocked-on-test
   (mt/with-no-data-perms-for-all-users!
-    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
-                   :model/User {user-id :id} {:login_attributes {"category" "2"}}
-                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
-                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
-                   :model/Card {sandbox-card-id :id} {:dataset_query (joined-query :venues :category_id :categories)}
-                   :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id sandbox-card-id}
-                                           (category-sandbox))
-                   :model/Card {card-id :id} {:dataset_query (table-query :venues)}]
-      (grant-venues! group)
-      (perms/set-table-permission! group (mt/id :categories) :perms/view-data :blocked)
-      (is (some? (run-error user-id card-id)))
-      (let [result (debug :card/query user-id card-id)]
-        (testing "the query is expanded as the person, so the table their policy joins in is checked"
-          (is (= "denied" (:decision result)))
-          (is (= {"test-data (h2).PUBLIC.CATEGORIES" #{"All Users"
-                                                       (:name (t2/select-one :model/PermissionsGroup :id group-id))}}
-                 (-> result :data :blocked-tables)))
-          (is (some? (table-entry result "Categories"))))))))
+    (mt/with-model-cleanup [:model/Card]
+      (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
+                     :model/User {user-id :id} {:login_attributes {"category" "2"}}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                     :model/Card {sandbox-card-id :id} {:dataset_query (joined-query :venues :category_id :categories)}
+                     :model/Sandbox sandbox (merge {:group_id group-id :table_id (mt/id :venues) :card_id sandbox-card-id}
+                                                   (category-sandbox))
+                     :model/Card {card-id :id} {:dataset_query (table-query :venues)}]
+        (met/convert-sandbox! sandbox)
+        (grant-venues! group)
+        (perms/set-table-permission! group (mt/id :categories) :perms/view-data :blocked)
+        (is (some? (run-error user-id card-id)))
+        (let [result (debug :card/query user-id card-id)]
+          (testing "the query is expanded as the person, so the table their policy joins in is checked"
+            (is (= "denied" (:decision result)))
+            (is (= {"test-data (h2).PUBLIC.CATEGORIES" #{"All Users"
+                                                         (:name (t2/select-one :model/PermissionsGroup :id group-id))}}
+                   (-> result :data :blocked-tables)))
+            (is (some? (table-entry result "Categories")))))))))
 
 (defn- sql-query []
   (lib/native-query (mt/metadata-provider) "SELECT * FROM VENUES"))
@@ -287,24 +290,27 @@
 
 (deftest query-builder-question-with-a-sql-security-rule-lists-what-it-and-its-rules-read-test
   (mt/with-no-data-perms-for-all-users!
-    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
-                   :model/User {user-id :id} {}
-                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
-                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
-                   :model/Card {sql-rule-id :id} {:dataset_query (sql-query)}
-                   :model/Card {join-rule-id :id} {:dataset_query (joined-query :categories :id :users)}
-                   :model/Sandbox _ {:group_id             group-id
-                                     :table_id             (mt/id :venues)
-                                     :card_id              sql-rule-id
-                                     :attribute_remappings {}}
-                   :model/Sandbox _ {:group_id             group-id
-                                     :table_id             (mt/id :categories)
-                                     :card_id              join-rule-id
-                                     :attribute_remappings {}}
-                   :model/Card {card-id :id} {:dataset_query (joined-query :venues :category_id :categories)}]
-      (grant-venues! group)
-      (is (= #{(mt/id :venues) (mt/id :categories) (mt/id :users)}
-             (reason-table-ids (debug :card/query user-id card-id)))))))
+    (mt/with-model-cleanup [:model/Card]
+      (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
+                     :model/User {user-id :id} {}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                     :model/Card {sql-rule-id :id} {:dataset_query (sql-query)}
+                     :model/Card {join-rule-id :id} {:dataset_query (joined-query :categories :id :users)}
+                     :model/Sandbox venues-rule {:group_id             group-id
+                                                 :table_id             (mt/id :venues)
+                                                 :card_id              sql-rule-id
+                                                 :attribute_remappings {}}
+                     :model/Sandbox categories-rule {:group_id             group-id
+                                                     :table_id             (mt/id :categories)
+                                                     :card_id              join-rule-id
+                                                     :attribute_remappings {}}
+                     :model/Card {card-id :id} {:dataset_query (joined-query :venues :category_id :categories)}]
+        (met/convert-sandbox! venues-rule)
+        (met/convert-sandbox! categories-rule)
+        (grant-venues! group)
+        (is (= #{(mt/id :venues) (mt/id :categories) (mt/id :users)}
+               (reason-table-ids (debug :card/query user-id card-id))))))))
 
 (deftest sql-question-is-never-answered-yes-or-no-test
   (mt/with-no-data-perms-for-all-users!

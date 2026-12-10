@@ -6,10 +6,12 @@
    [clojure.string :as str]
    [medley.core :as m]
    [metabase-enterprise.sandbox.api.util :as sandbox.api.util]
+   [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase-enterprise.sandbox.schema :as sandbox.schema]
    [metabase.analytics.settings :as analytics.settings]
    [metabase.api.common :as api :refer [*current-user* *current-user-id*]]
+   [metabase.collections.core :as collections]
    ;; allowed (for now) since sandboxing needs to manipulate legacy metadata
    ^{:clj-kondo/ignore [:discouraged-namespace]}
    [metabase.legacy-mbql.schema :as mbql.s]
@@ -244,11 +246,7 @@
                 (log/infof "Saving results metadata for Sandbox Card %d" card-id)
                 ;; TODO (Cam 9/9/25) -- we should switch to saving Lib-style metadata in the app DB instead of legacy
                 ;; style in the near future
-                ;;
-                ;; `cols` come from running the Card's own query, not from the caller, so this is a server-side write
-                ;; and must not trip the guard that refuses non-admin edits to a sandbox's result metadata.
-                (request/as-admin
-                  (queries.card/update-cards! [{:id card-id :result_metadata cols}] {:writer :sync})))
+                (queries.card/update-cards! [{:id card-id :result_metadata cols}] {:writer :sync}))
               (lib/update-query-stage query 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols))))))
       query))
 
@@ -268,11 +266,52 @@
   (when failure
     (throw (bad-configuration sandbox "it failed its upgrade"))))
 
+(defn- reached-cards
+  "The Card with `card-id` and every Card it reads at any depth, by id, nil for each that does not exist."
+  [metadata-providerable card-id]
+  (let [ids   (into #{card-id}
+                    (some->> (lib.metadata/card metadata-providerable card-id)
+                             :dataset-query
+                             not-empty
+                             (lib/query metadata-providerable)
+                             lib/all-source-card-ids-recursive))
+        found (m/index-by :id (lib.metadata/bulk-metadata metadata-providerable :metadata/card ids))]
+    (zipmap ids (map found ids))))
+
+(defn- live-reference?
+  "Whether the query of `card` still reads a segment, a measure or a snippet, whose content is not part of the copy."
+  [metadata-providerable {query :dataset-query}]
+  (when-let [query (some->> (not-empty query) (lib/query metadata-providerable))]
+    (boolean (or (lib/all-segment-ids query)
+                 (lib/all-measure-ids query)
+                 (some #(= :snippet (:type %)) (lib/all-template-tags query))))))
+
+(defn- check-owned-questions
+  "Throws a configuration error unless the card of `sandbox` and every Card it reads at any depth are sandbox questions
+  that `sandbox` owns, and none of their queries reads a segment, a measure or a snippet."
+  [metadata-providerable {sandbox-id :id, card-id :card_id, :as sandbox}]
+  (lib.metadata/general-cached-value
+   metadata-providerable
+   [::owned-questions sandbox-id card-id]
+   (fn []
+     (let [cards         (reached-cards metadata-providerable card-id)
+           collection-id (collections/sandbox-questions-collection-id)
+           owned         (if (and collection-id sandbox-id)
+                           (sandbox.db/owned-sandbox-question-ids sandbox-id collection-id (vec (keys cards)))
+                           #{})]
+       (when-let [card-id (first (sort (remove owned (keys cards))))]
+         (throw (bad-configuration sandbox (format "card %d is not one of its sandbox questions" card-id))))
+       (when-let [card (first (filter #(live-reference? metadata-providerable %) (vals cards)))]
+         (throw (bad-configuration sandbox (format "card %d reads a segment, a measure or a snippet" (:id card)))))
+       true))))
+
 (mu/defn- sandbox->query :- ::lib.schema/query
   "Get the query associated with a `sandbox`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
    {card-id :card_id, :as sandbox} :- ::sandbox]
   (check-not-failed sandbox)
+  (when card-id
+    (check-owned-questions metadata-providerable sandbox))
   (-> ((if card-id
          card-sandbox->query
          table-sandbox->query) metadata-providerable sandbox)

@@ -28,10 +28,12 @@
 
 (deftest converted-sandbox-keeps-its-rows-test
   (mt/with-model-cleanup [:model/Card]
-    (met/with-gtaps! {:gtaps {:venues {:query (queries.tu/price-venues-query 1)}}}
+    (met/with-gtaps! {:old-shape? true, :gtaps {:venues {:query (queries.tu/price-venues-query 1)}}}
       (let [original-id (:card_id (met/sandbox-of &group :venues))
-            _           (testing "before the upgrade"
-                          (is (= met/price-1-venues (met/count-of :venues))))
+            _           (testing "before the upgrade the sandbox is not enforced, and its queries fail"
+                          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                                #"there is a problem with permissions configuration"
+                                                (met/count-of :venues))))
             ;; running a card stamps its last use
             stored      #(dissoc (t2/select-one :model/Card :id original-id) :last_used_at)
             original    (stored)]
@@ -60,8 +62,8 @@
 
 (deftest second-run-changes-nothing-test
   (mt/with-model-cleanup [:model/Card]
-    (met/with-gtaps! {:gtaps {:checkins {:query (missing-snippet-query)}
-                              :venues   {:query (queries.tu/price-venues-query 1)}}}
+    (met/with-gtaps! {:old-shape? true, :gtaps {:checkins {:query (missing-snippet-query)}
+                                                :venues   {:query (queries.tu/price-venues-query 1)}}}
       (met/convert-sandboxes!)
       (let [sandboxes (t2/select :model/Sandbox :group_id (:id &group) {:order-by [:id]})
             cards     (card-count)]
@@ -71,8 +73,8 @@
 
 (deftest failed-sandbox-test
   (mt/with-model-cleanup [:model/Card]
-    (met/with-gtaps! {:gtaps {:checkins {:query (missing-snippet-query)}
-                              :venues   {:query (queries.tu/price-venues-query 1)}}}
+    (met/with-gtaps! {:old-shape? true, :gtaps {:checkins {:query (missing-snippet-query)}
+                                                :venues   {:query (queries.tu/price-venues-query 1)}}}
       (let [original-id (:card_id (met/sandbox-of &group :checkins))]
         (testing "the failing sandbox comes first"
           (is (< (:id (met/sandbox-of &group :checkins)) (:id (met/sandbox-of &group :venues)))))
@@ -106,8 +108,8 @@
 
 (deftest failure-endpoint-test
   (mt/with-model-cleanup [:model/Card]
-    (met/with-gtaps! {:gtaps {:checkins {:query (missing-snippet-query)}
-                              :venues   {:query (queries.tu/price-venues-query 1)}}}
+    (met/with-gtaps! {:old-shape? true, :gtaps {:checkins {:query (missing-snippet-query)}
+                                                :venues   {:query (queries.tu/price-venues-query 1)}}}
       (let [original-id (:card_id (met/sandbox-of &group :checkins))
             original    (t2/select-one :model/Card :id original-id)]
         (met/convert-sandboxes!)
@@ -136,7 +138,7 @@
                                                                  (lib-be/application-database-metadata-provider other-db)
                                                                  "SELECT ID, NAME FROM VENUES")}]
     (mt/with-model-cleanup [:model/Card]
-      (met/with-gtaps! {:gtaps {:venues {}}}
+      (met/with-gtaps! {:old-shape? true, :gtaps {:venues {}}}
         (let [sandbox-id (:id (met/sandbox-of &group :venues))]
           (t2/update! :model/Sandbox :id sandbox-id {:card_id card-id})
           (met/convert-sandboxes!)
