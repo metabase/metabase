@@ -185,7 +185,7 @@
             (is (true? (unreferenced? :types "card-test")))))))))
 
 (deftest hydrate-statement-count-test
-  (testing "computing the dependencies of saved tests reads the app DB a number of times that does not grow with them"
+  (testing "the dependencies of saved tests with rows and fixture inputs take a fixed number of app DB reads"
     (mt/with-temp [:model/Card {card-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}]
       (mt/with-model-cleanup [:model/CardTest]
         (let [inputs  [(rows-input (table-ref :orders)) (fixture-input (table-ref :venues) "some-fixture")]
