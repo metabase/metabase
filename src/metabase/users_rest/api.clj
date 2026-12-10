@@ -301,23 +301,10 @@
             :can_create_queries        can-create-queries
             :can_create_native_queries can-create-native-queries)))
 
-(defenterprise current-user-can-create-python-libraries?
-  "Whether the current user may create a Python library, which only the enterprise edition has."
-  metabase-enterprise.transforms-python.models.python-library
-  []
-  false)
-
 (defn- add-transforms-permissions
-  "Add to the current `user` the flags of the transforms UI: whether they reach transforms, and which of its entities
-  they may create, each as the entity's create endpoint checks it."
+  "Add to the current `user` whether they may create a transform on some Database."
   [user]
-  (update user :permissions assoc
-          :can_access_transforms            (transforms/current-user-can-access-transforms?)
-          :can_create_transforms            (transforms/current-user-can-create-transforms?)
-          :can_create_transform_collections (transforms/current-user-can-create-transform-collections?)
-          :can_create_transform_jobs        (transforms/current-user-can-create-transform-jobs?)
-          :can_create_transform_tags        (transforms/current-user-can-create-transform-tags?)
-          :can_create_python_libraries      (current-user-can-create-python-libraries?)))
+  (assoc-in user [:permissions :can_create_transforms] (transforms/current-user-can-create-transforms?)))
 
 (defenterprise maybe-add-advanced-permissions
   "If `advanced-permissions` is enabled, add to `user` a permissions map."
@@ -377,25 +364,19 @@
              (= :read-and-write (perms/some-collection-permission-for-user (collection-user-info user))))))
 
 (mr/def ::user-permissions
-  "Permission flags for the current user, used by the FE to decide which UI elements to show. `is_data_analyst`,
-  `is_group_manager`, and every `can_access_*` flag except `can_access_transforms` are only included when
-  `advanced-permissions` is enabled; the transforms flags always are."
+  "Permission flags for the current user, used by the FE to decide which UI elements to show. The `can_access_*`,
+  `is_data_analyst`, and `is_group_manager` flags are only included when `advanced-permissions` is enabled."
   [:map
-   [:can_create_queries               :boolean]
-   [:can_create_native_queries        :boolean]
-   [:can_access_setting               {:optional true} :boolean]
-   [:can_access_subscription          {:optional true} :boolean]
-   [:can_access_monitoring            {:optional true} :boolean]
-   [:can_access_data_model            {:optional true} :boolean]
-   [:can_access_db_details            {:optional true} :boolean]
-   [:can_access_transforms            :boolean]
-   [:can_create_transforms            :boolean]
-   [:can_create_transform_collections :boolean]
-   [:can_create_transform_jobs        :boolean]
-   [:can_create_transform_tags        :boolean]
-   [:can_create_python_libraries      :boolean]
-   [:is_data_analyst                  {:optional true} :boolean]
-   [:is_group_manager                 {:optional true} :boolean]])
+   [:can_create_queries        :boolean]
+   [:can_create_native_queries :boolean]
+   [:can_access_setting        {:optional true} :boolean]
+   [:can_access_subscription   {:optional true} :boolean]
+   [:can_access_monitoring     {:optional true} :boolean]
+   [:can_access_data_model     {:optional true} :boolean]
+   [:can_access_db_details     {:optional true} :boolean]
+   [:can_create_transforms     :boolean]
+   [:is_data_analyst           {:optional true} :boolean]
+   [:is_group_manager          {:optional true} :boolean]])
 
 (mr/def ::current-user-response
   "Response for `GET /api/user/current`."

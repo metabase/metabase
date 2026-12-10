@@ -9,11 +9,11 @@
    [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.models.job-run :as transforms.job-run]
    [metabase.transforms.models.transform-job-transform-tag :as transform-job-transform-tag]
-   [metabase.transforms.models.transform-tag :as transform-tag]
    [metabase.transforms.schedule :as transforms.schedule]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.transforms.serialization :as transforms.serialization]
@@ -94,33 +94,20 @@
 
 ;;; ------------------------------------------------- Permissions --------------------------------------------------
 
-(mu/defn- tags-writable? :- :boolean
-  "Whether the current user writes every Transform tagged with one of `tag-ids`."
-  [tag-ids :- [:maybe [:sequential ms/PositiveInt]]]
-  (every? true? (vals (transform-tag/tag-id->permitted (set tag-ids) :can_write))))
-
-(mu/defn- job-writable? :- :boolean
-  "Whether the current user writes a job carrying `tag-ids`."
-  [tag-ids :- [:maybe [:sequential ms/PositiveInt]]]
-  (boolean
-   (or api/*is-superuser?*
-       (and (api/entitled-data-analyst?)
-            (tags-writable? tag-ids)))))
+(defn- jobs-writable?
+  "Whether the current user may create and change TransformJobs: synced content is not read-only where they work, and
+  they are a superuser or an entitled data analyst."
+  []
+  (boolean (and (not (remote-sync/current-worktree-read-only?))
+                (api/entitled-data-analyst?))))
 
 (defmethod mi/can-create? :model/TransformJob
-  [_model instance]
-  (job-writable? (:tag_ids instance)))
-
-(defn current-user-can-create-transform-jobs?
-  "Whether the current user may create a TransformJob with no tags, as `POST /api/transform-job` checks it."
-  []
-  (boolean (mi/can-create? :model/TransformJob {})))
+  [_model _instance]
+  (jobs-writable?))
 
 (defmethod mi/can-update? :model/TransformJob
-  [job changes]
-  (and (mi/can-write? job)
-       (or (not (contains? changes :tag_ids))
-           (job-writable? (:tag_ids changes)))))
+  [job _changes]
+  (mi/can-write? job))
 
 ;;; -------------------------------------------------- Hydration ---------------------------------------------------
 
@@ -130,35 +117,19 @@
     (mapv #(vary-meta % assoc k answer) jobs)))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformJob :can_run]
-  "Whether the current user can run each of `jobs`: the job has tags, the user can read it and run every Transform its
-  tags hold, and the request is in the default remote sync worktree."
+  "Whether the current user can run each of `jobs`: the job has tags, the user can read it, and the request is in the
+  default remote sync worktree."
   [_model k jobs]
-  (let [jobs   (t2/hydrate jobs :can_read :tag_ids)
-        by-tag (transform-tag/tag-id->permitted (into #{} (mapcat :tag_ids) jobs) :can_run)]
-    (for [job jobs]
-      (when job
-        (assoc job k (boolean (and (not (mdb/non-default-worktree?))
-                                   (seq (:tag_ids job))
-                                   (mi/can-read? job)
-                                   (every? #(get by-tag % true) (:tag_ids job)))))))))
-
-(defn- check-can-write-keys
-  "Throws unless `job` has the `:tag_ids` its `:can_write` hydration reads."
-  [job]
-  (api/check-500 (contains? job :tag_ids) "No :tag_ids is set for a TransformJob."))
+  (for [job (t2/hydrate jobs :can_read :tag_ids)]
+    (when job
+      (assoc job k (boolean (and (not (mdb/non-default-worktree?))
+                                 (seq (:tag_ids job))
+                                 (mi/can-read? job)))))))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformJob :can_write]
-  "Whether the current user can write each of `jobs`, which must carry their `:tag_ids`: always for a superuser, and
-  for an entitled data analyst when they write every Transform the job's tags hold."
+  "Whether the current user can write `jobs`, one answer for all of them."
   [_model k jobs]
-  (run! check-can-write-keys (remove nil? jobs))
-  (let [lookup? (and (not api/*is-superuser?*) (api/entitled-data-analyst?) (seq jobs))
-        by-tag  (when lookup?
-                  (transform-tag/tag-id->permitted (into #{} (mapcat :tag_ids) jobs) :can_write))]
-    (mapv (fn [job]
-            (assoc job k (boolean (or api/*is-superuser?*
-                                      (and lookup? (every? #(get by-tag % true) (:tag_ids job)))))))
-          jobs)))
+  (mi/assoc-each jobs k (jobs-writable?)))
 
 (mi/define-batched-hydration-method tag-ids
   :tag_ids

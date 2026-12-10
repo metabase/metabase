@@ -358,16 +358,3 @@
   (boolean
    (when-let [table-name (and (premium-features/any-transforms-enabled?) (:name table))]
      (str/starts-with? (u/lower-case-en table-name) driver.u/transform-temp-table-prefix))))
-
-(mu/defn source-readable? :- :boolean
-  "Whether the current user may read `transform`, saved or not: its kind of transform is enabled, and the user is a
-  superuser or a data analyst who may query its source, looked up in `models-cache` when given."
-  ([transform :- ::transforms.schema/transform.definition]
-   (source-readable? transform nil))
-  ([transform    :- ::transforms.schema/transform.definition
-    models-cache :- [:maybe ::source-models]]
-   (boolean
-    (and (check-feature-enabled transform)
-         (or api/*is-superuser?*
-             (and (api/entitled-data-analyst?)
-                  (source-tables-readable? transform models-cache)))))))

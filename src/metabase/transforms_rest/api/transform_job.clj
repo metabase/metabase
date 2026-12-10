@@ -4,6 +4,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.app-db.core :as mdb]
    [metabase.models.interface :as mi]
    [metabase.request.core :as request]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -256,7 +257,7 @@
   (api/check-404 (transforms-rest.db/job-pk job-id))
   (let [transforms   (transforms.core/job-transforms job-id)
         models-cache (transforms.u/prefetch-source-models transforms)]
-    (api/check-403 (every? mi/can-read? (transforms.core/assoc-permissions transforms models-cache [:can_read])))
+    (api/check-403 (every? mi/can-read? (transforms.core/assoc-permissions transforms [:can_read])))
     (-> (t2/hydrate transforms :creator)
         (transforms.u/add-source-readable models-cache))))
 
@@ -332,12 +333,13 @@
          (map transforms-base.u/present-run))))
 
 (api.macros/defendpoint :post "/:job-id/runs/:run-id/cancel" :- :nil
-  "Cancel an in-progress job run and request cancellation of its still-running transforms, refused with a 403 unless
-  the job's `can_run` is true."
+  "Cancel an in-progress job run and request cancellation of its still-running transforms, refused with a 403 in a
+  remote sync worktree other than the default one."
   [{:keys [job-id run-id]} :- [:map {:closed true}
                                [:job-id ms/PositiveInt]
                                [:run-id ms/PositiveInt]]]
-  (api/check-403 (:can_run (t2/hydrate (api/read-check (transforms-rest.db/job job-id)) :can_run)))
+  (api/read-check :model/TransformJob job-id)
+  (api/check-403 (not (mdb/non-default-worktree?)))
   (api/check-404 (transforms-rest.db/job-run run-id job-id))
   (api/check-400 (transforms.core/cancel-job-run! run-id))
   nil)

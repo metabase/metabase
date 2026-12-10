@@ -237,8 +237,7 @@
   transform run (one not belonging to a job/DAG run). Identified by `(run_type, id)`; `entity_id`
   is the id of the associated job/transform (nil if it was deleted) and `name` its name — live if
   it still exists, otherwise the name snapshotted at run start. `direction` and `transform_count`
-  (the number of transforms the run's plan selected to run) are set only for DAG runs. `can_cancel` says whether the
-  current user may cancel the run."
+  (the number of transforms the run's plan selected to run) are set only for DAG runs."
   [:map {:closed true}
    [:run_type [:enum :job :dag :transform]]
    [:id pos-int?]
@@ -252,8 +251,7 @@
    [:start_time :any]
    [:end_time {:optional true} [:maybe :any]]
    [:message [:maybe :string]]
-   [:user_id [:maybe pos-int?]]
-   [:can_cancel :boolean]])
+   [:user_id [:maybe pos-int?]]])
 
 (api.macros/defendpoint :get "/runs" :- [:map {:closed true}
                                          [:data [:sequential RunSummaryResponse]]

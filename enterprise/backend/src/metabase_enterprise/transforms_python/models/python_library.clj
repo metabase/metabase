@@ -8,8 +8,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
-   [metabase.permissions.core :as perms]
-   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
@@ -54,19 +52,10 @@
 
 (defn current-user-can-write?
   "Whether the current user may create or change PythonLibrary rows: synced content is not read-only where they work,
-  and they are a superuser, or an entitled data analyst with the transforms permission on some Database."
+  and they are a superuser or an entitled data analyst."
   []
-  (boolean
-   (and (not (remote-sync/current-worktree-read-only?))
-        (or api/*is-superuser?*
-            (and (api/entitled-data-analyst?)
-                 (perms/user-has-transforms-permission-anywhere? (perms/user-info api/*current-user-id*)))))))
-
-(defenterprise current-user-can-create-python-libraries?
-  "Whether the current user may create a Python library, as `PUT /api/ee/transforms-python/library/:path` checks it."
-  :feature :transforms-python
-  []
-  (current-user-can-write?))
+  (boolean (and (not (remote-sync/current-worktree-read-only?))
+                (api/entitled-data-analyst?))))
 
 (methodical/defmethod t2/batched-hydrate [:model/PythonLibrary :can_read]
   "Whether the current user can read each of `libraries`, answered once for all of them: a superuser or an entitled

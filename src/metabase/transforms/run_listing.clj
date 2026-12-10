@@ -16,8 +16,7 @@
    [metabase.transforms.schema :as transforms.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
 
@@ -36,8 +35,7 @@
    [:start_time      [:maybe :string]]
    [:end_time        {:optional true} [:maybe :string]]
    [:message         [:maybe :string]]
-   [:user_id         [:maybe ::lib.schema.id/user]]
-   [:can_cancel      :boolean]])
+   [:user_id         [:maybe ::lib.schema.id/user]]])
 
 (def run-types
   "The `run_type` discriminator values a listing row can have."
@@ -85,31 +83,15 @@
      :total  (transforms.db/root-run-summaries-count types statuses run-methods start-at end-at ended-at end-end
                                                      transform-ids)}))
 
-(defn- id->can-run
-  "The map from the id of each of `rows`, TransformJobs or Transforms, to its `:can_run` for the current user."
-  [rows]
-  (into {} (map (juxt :id :can_run)) (t2/hydrate rows :can_run)))
-
-(defn- can-cancel?
-  "Whether the current user may cancel the run of `row`, as its cancel endpoint checks it: its job or transform answers
-  `:can_run`, and a DAG run whose seed was deleted needs only the access the listing already checked."
-  [{:keys [run_type entity_id]} job->can-run transform->can-run]
-  (boolean (case run_type
-             :job       (get job->can-run entity_id)
-             :transform (get transform->can-run entity_id)
-             :dag       (or (nil? entity_id) (get transform->can-run entity_id)))))
-
 (mu/defn present-run-summaries :- [:sequential ::run-summary.response]
   "Prepare summary rows for an API response: hydrate each row's `:name` (nil when the underlying job/transform was
-  deleted) and `:can_cancel`, and localize timestamps."
+  deleted) and localize timestamps."
   [rows :- [:sequential ::transforms.schema/run-summary]]
-  (let [by-type            (group-by :run_type rows)
-        job-ids            (seq (keep :entity_id (get by-type :job)))
-        transform-ids      (seq (keep :entity_id (concat (get by-type :dag) (get by-type :transform))))
-        job->name          (when job-ids (transforms.db/job-names-by-id job-ids))
-        transform->name    (when transform-ids (transforms.db/transform-names-by-id transform-ids))
-        job->can-run       (when job-ids (id->can-run (transforms.db/jobs job-ids)))
-        transform->can-run (when transform-ids (id->can-run (transforms.db/transforms transform-ids)))]
+  (let [by-type         (group-by :run_type rows)
+        job-ids         (seq (keep :entity_id (get by-type :job)))
+        transform-ids   (seq (keep :entity_id (concat (get by-type :dag) (get by-type :transform))))
+        job->name       (when job-ids (transforms.db/job-names-by-id job-ids))
+        transform->name (when transform-ids (transforms.db/transform-names-by-id transform-ids))]
     (map (fn [{:keys [run_type entity_id entity_name] :as row}]
            (-> row
                (assoc :name (or (if (= run_type :job)
@@ -117,6 +99,5 @@
                                   (get transform->name entity_id))
                                 entity_name))
                (dissoc :entity_name)
-               transforms-base.u/localize-run-timestamps
-               (assoc :can_cancel (can-cancel? row job->can-run transform->can-run))))
+               transforms-base.u/localize-run-timestamps))
          rows)))

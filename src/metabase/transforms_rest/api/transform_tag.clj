@@ -25,7 +25,6 @@
    [:created_at :any]
    [:updated_at :any]
    [:built_in_type {:optional true} [:maybe :string]]
-   [:can_run {:optional true} :boolean]
    [:can_write {:optional true} :boolean]])
 
 (api.macros/defendpoint :post "/" :- TransformTagResponse
@@ -67,7 +66,7 @@
    _query-params]
   (log/info "Getting all transform tags")
   (api/check-data-studio-access)
-  (t2/hydrate (transforms-rest.db/tags) :can_run :can_write))
+  (t2/hydrate (transforms-rest.db/tags) :can_write))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/transform-tag` routes."
