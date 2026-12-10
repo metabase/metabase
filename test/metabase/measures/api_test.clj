@@ -436,7 +436,13 @@
                                                  (format "measure/%d/dimension/%s/search" id (:id name-dim))
                                                  :query "Red")]
               ;; Should return matching venue names
-              (is (sequential? response)))))))))
+              (is (sequential? response))))
+          (let [price-dim (find-dimension-by-name hydrated "PRICE")]
+            (is (some? price-dim) "PRICE dimension should exist")
+            (let [response (mt/user-http-request :rasta :get 200
+                                                 (format "measure/%d/dimension/%s/search" id (:id price-dim))
+                                                 :query "2")]
+              (is (= [[2]] response)))))))))
 
 (deftest dimension-remapping-test
   (testing "GET /api/measure/:id/dimension/:dimension-key/remapping"
