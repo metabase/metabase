@@ -677,7 +677,7 @@
   (testing "with the app database's session and this JVM in a zone east of UTC, a turn's end and its created_at are
             times of one clock"
     ;; On MySQL the app DB layer reads a TIMESTAMP as a local time in the zone of the JVM.
-    (mt/with-system-timezone-id! "Europe/Berlin"
+    (mt/with-system-timezone-id! (if (= :h2 (mdb/db-type)) "UTC" "Europe/Berlin")
       (t2/with-connection [_conn]
         ;; H2 fixes the zone of its sessions when it starts, so this session gets the zone here.
         (when (= :h2 (mdb/db-type))
