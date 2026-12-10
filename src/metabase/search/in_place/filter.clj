@@ -262,7 +262,7 @@
                                                          :where  [:and
                                                                   [:in :cur_root.type library-types]
                                                                   [:like :collection.location
-                                                                   [:concat [:inline "/"] :cur_root.id [:inline "/%"]]]]}])
+                                                                   [:concat [:literal "/"] :cur_root.id [:literal "/%"]]]]}])
                         (premium-features/has-feature? :official-collections)
                         (conj [:= :collection.authority_level "official"])
                         (premium-features/has-feature? :remote-sync)
