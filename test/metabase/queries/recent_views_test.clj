@@ -5,7 +5,10 @@
    [metabase.queries.db :as queries.db]
    [metabase.queries.recent-views :as recent-views]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (deftest recent-model-curation-test
   (collections.tu/with-library [{data :data}]
