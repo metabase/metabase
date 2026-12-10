@@ -354,6 +354,27 @@ const configs = [
     },
   },
   {
+    files: [
+      "{frontend,enterprise/frontend,e2e,.storybook}/**/*.{js,jsx,ts,tsx,mjs,cjs}",
+    ],
+    ignores: ["{frontend,enterprise/frontend}/**/*.spec.{js,jsx,ts,tsx}"],
+    rules: {
+      "import/no-restricted-paths": [
+        "error",
+        {
+          zones: [
+            {
+              target: ".",
+              from: "{frontend,enterprise/frontend}/**/tests/setup.{ts,tsx}",
+              message:
+                "Only frontend specs may import test setup. Move shared data into a fixture.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ["**/*.js", "**/*.jsx"],
     languageOptions: {
       parserOptions: {
