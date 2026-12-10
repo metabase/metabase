@@ -51,6 +51,9 @@ databaseChangeLog:
             tableName: search_index_metadata
             constraintName: idx_search_index_metadata_unique_status
       rollback:
+        # The other worktrees' indexes break the old key, and a release without worktrees cannot use them.
+        - sql:
+            sql: DELETE FROM search_index_metadata WHERE worktree_id <> 1
         - addUniqueConstraint:
             tableName: search_index_metadata
             constraintName: idx_search_index_metadata_unique_status
