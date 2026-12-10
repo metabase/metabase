@@ -26,7 +26,7 @@ const canCreateTransformContent = (state: State): boolean =>
 
 export const canCreateTransformCollections = canCreateTransformContent;
 
-export const canCreateTransformJobs = canCreateTransformContent;
+export const canCreateTransformJobs = canReadTransforms;
 
 export const canCreateTransformTags = canCreateTransformContent;
 

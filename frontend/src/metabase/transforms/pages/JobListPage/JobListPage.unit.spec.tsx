@@ -137,13 +137,11 @@ describe("JobListPage", () => {
     );
   });
 
-  it("disables New with a read-only tooltip where synced content is read-only", async () => {
+  it("offers New as a link where synced content is read-only", async () => {
     await setup({ jobs: [], isRemoteSyncReadOnly: true });
-    const button = screen.getByRole("button", { name: /New/ });
-    expect(button).toBeDisabled();
-    await userEvent.hover(button);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Jobs can't be created while synced content is read-only here",
+    expect(screen.getByRole("link", { name: /New/ })).toHaveAttribute(
+      "href",
+      Urls.newTransformJob(),
     );
   });
 

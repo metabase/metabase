@@ -111,17 +111,17 @@
           (is (mi/can-write? (t2/hydrate (t2/instance :model/TransformJob {}) :can_write)))
           (is (mi/can-create? :model/TransformJob {})))))))
 
-(deftest jobs-are-read-only-where-synced-content-is-test
-  (testing "a superuser neither writes nor creates transform jobs where synced content is read-only, and still runs them"
+(deftest jobs-ignore-read-only-synced-content-test
+  (testing "a superuser writes, creates and runs transform jobs where synced content is read-only, since jobs are not synced"
     (mt/with-temp [:model/TransformTag             {tag-id :id} {}
                    :model/TransformJob             {job-id :id} {}
                    :model/TransformJobTransformTag _            {:job_id job-id :tag_id tag-id :position 0}]
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
           (let [job (t2/hydrate (t2/select-one :model/TransformJob :id job-id) :can_write :can_run)]
-            (is (false? (:can_write job)))
+            (is (true? (:can_write job)))
             (is (true? (:can_run job)))
-            (is (false? (mi/can-create? :model/TransformJob {})))))))))
+            (is (true? (mi/can-create? :model/TransformJob {})))))))))
 
 (deftest schema-checks-schedule-test
   (is (mr/validate ::transforms.schema/transform-job.schedule "0 0 0 * * ?"))

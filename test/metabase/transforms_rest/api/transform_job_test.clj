@@ -657,7 +657,7 @@
                               (str "transform-job/" job-id "/runs/" run-id "/cancel"))))))
 
 (deftest job-run-endpoints-need-read-access-to-job-test
-  (testing "running a job and canceling its run need read access to the job, not write access"
+  (testing "running a job and canceling its run need read access to the job"
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
         (mt/with-temp [:model/Transform                {transform-id :id} {:name "Tagged"}
@@ -684,8 +684,6 @@
                                             (mt/user-http-request :lucky :get 200 "transform-job"))))))
                (testing "an analyst who reads the job, on an instance where remote sync keeps synced content read-only"
                  (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
-                   (testing "premise: the analyst cannot write the job"
-                     (mt/user-http-request :lucky :put 403 (str "transform-job/" job-id) {:name "Renamed"}))
                    (mt/user-http-request :lucky :post 204 (str "transform-job/" job-id "/runs/" run-id "/cancel"))
                    (is (= :canceled (t2/select-one-fn :status :model/TransformJobRun :id run-id)))
                    (mt/with-model-cleanup [:model/TransformJobRun]
@@ -714,9 +712,9 @@
                  (testing "an analyst without the transforms permission"
                    (is (= [true true] (read-can-write :lucky)))
                    (is (true? (put-can-write :lucky))))
-                 (testing "an analyst where synced content is read-only"
+                 (testing "an analyst where synced content is read-only, since jobs are not synced"
                    (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
-                     (is (= [false false] (read-can-write :lucky))))))))))))))
+                     (is (= [true true] (read-can-write :lucky))))))))))))))
 
 (deftest list-jobs-statement-count-test
   (testing "GET /api/transform-job hydrates its permission keys with no statement per job"

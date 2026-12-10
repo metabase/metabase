@@ -33,7 +33,7 @@ the request, and when it is false the endpoint answers 403.
 
 - One `canCreate<X>` selector per entity, in the feature's `selectors.ts`: the user's `can_create_<entities>` key where
   one exists, otherwise what the current user already carries (`getUserIsAdmin`, `getUserIsEntitledAnalyst`, an
-  existing permission flag), and `!getIsCurrentWorktreeReadOnly(state)`.
+  existing permission flag), and, for an entity that remote sync syncs, `!getIsCurrentWorktreeReadOnly(state)`.
 - A button, menu item, link or page that creates an entity is enabled, disabled or hidden only from its `canCreate<X>`
   selector. A page whose purpose is to create (a "new" page) renders not found when the selector is false.
 - A control that changes an existing entity reads the entity's `can_write`; one that runs it reads `can_run`.

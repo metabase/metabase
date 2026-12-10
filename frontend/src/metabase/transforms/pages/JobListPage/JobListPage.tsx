@@ -7,7 +7,6 @@ import { ForwardRefLink } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
-import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
@@ -47,7 +46,6 @@ export const JobListPage = () => {
 
   const isAdmin = useSelector(getUserIsAdmin);
   const canCreateJobs = useSelector(canCreateTransformJobs);
-  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const { data: jobs = [], error, isLoading } = useListTransformJobsQuery({});
 
@@ -147,13 +145,7 @@ export const JobListPage = () => {
               to={Urls.newTransformJob()}
             >{t`New`}</Button>
           ) : (
-            <Tooltip
-              label={
-                isRemoteSyncReadOnly
-                  ? t`Jobs can't be created while synced content is read-only here`
-                  : t`You don't have permission to create jobs`
-              }
-            >
+            <Tooltip label={t`You don't have permission to create jobs`}>
               <Button leftSection={<Icon name="add" />} disabled>
                 {t`New`}
               </Button>

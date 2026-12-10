@@ -9,7 +9,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
-   [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.models.job-run :as transforms.job-run]
@@ -95,11 +94,10 @@
 ;;; ------------------------------------------------- Permissions --------------------------------------------------
 
 (defn- jobs-writable?
-  "Whether the current user may create and change TransformJobs: synced content is not read-only where they work, and
-  they are a superuser or an entitled data analyst."
+  "Whether the current user may create and change TransformJobs, which remote sync does not sync: they are a superuser or
+  an entitled data analyst."
   []
-  (boolean (and (not (remote-sync/current-worktree-read-only?))
-                (api/entitled-data-analyst?))))
+  (boolean (api/entitled-data-analyst?)))
 
 (defmethod mi/can-create? :model/TransformJob
   [_model _instance]
