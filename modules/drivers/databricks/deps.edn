@@ -6,4 +6,6 @@
   com.databricks/databricks-jdbc-thin {:mvn/version "3.0.7"}
   ;; pin Bouncy Castle explicitly so the bundled driver JAR uses the patched version
   org.bouncycastle/bcpkix-jdk18on     {:mvn/version "1.87"}
-  org.bouncycastle/bcprov-jdk18on     {:mvn/version "1.87"}}}
+  org.bouncycastle/bcprov-jdk18on     {:mvn/version "1.87"}
+  ;; pinned: databricks-jdbc-thin pulls org.json 20240303 (CVE-2026-59171)
+  org.json/json                       {:mvn/version "20260719"}}}
