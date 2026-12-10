@@ -20,7 +20,7 @@ Before frontend edits, including test-only changes, read `frontend/AGENTS.md`, `
 
 ## Permission flags — hard rule
 
-- **Enable, disable or hide an action's control only from the backend flag for that action**: the entity's `can_*` key or the current user's `can_create_*` key. No decision from `is_superuser` or remote sync settings; a disabled tooltip's text may use them. The [`permission-flags`](../permission-flags/SKILL.md) skill holds the whole rule.
+- **Enable, disable or hide an action's control only from its permission selector or flag**: a create control from the feature's `canCreate<X>` selector, an update control from the entity's `can_write`, a run control from its `can_run`. No decision in a component from `is_superuser` or remote sync settings; a disabled tooltip's text may use them. The [`permission-flags`](../permission-flags/SKILL.md) skill holds the whole rule.
 
 ## Type tightening
 
