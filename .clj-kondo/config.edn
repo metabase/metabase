@@ -1010,22 +1010,15 @@
    :name    agent-exit-namespaces}]
 
  :config-in-ns
- {;; Doctor tools read instance state only through the `:api` of the module that owns it. The module lint does not
-  ;; stop a `metabase-enterprise.metabot.doctor.db` namespace with its own app-DB queries, so these linters do.
+ {;; Doctor tools read instance state only through the `:api` of the module that owns it, and they change nothing. The
+  ;; module lint does not stop a `metabase-enterprise.metabot.doctor.db` namespace with its own app-DB queries, so these
+  ;; linters do. They discourage all of `metabase.app-db.core`, not a list of its query functions, so that a new read
+  ;; or write function there is covered too. A harmless use, such as `mdb/db-type`, gets an inline ignore with a reason.
   doctor-namespaces
   {:linters
-   {:discouraged-namespace    {toucan2.core {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}}
-    :discouraged-var          {clojure.core/defn                               {:message "Write a public function in doctor code with mu/defn and schemas"}
-                               metabase.app-db.core/query                      {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
-                               metabase.app-db.core/streaming-reducible        {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
-                               metabase.app-db.core/streaming-reducible-query  {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
-                               metabase.app-db.core/select-partitions          {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
-                               metabase.app-db.core/select-batched             {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
-                               metabase.app-db.core/select-batched-by-keys     {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
-                               metabase.app-db.core/select-batched-map         {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
-                               metabase.app-db.core/select-batched-reducible   {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
-                               metabase.app-db.core/select-batched-set         {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
-                               metabase.app-db.core/sum-batched                {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}}
+   {:discouraged-namespace    {toucan2.core         {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
+                               metabase.app-db.core {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}}
+    :discouraged-var          {clojure.core/defn {:message "Write a public function in doctor code with mu/defn and schemas"}}
     :metabase/mu-defn-schemas {:level :warning}}}
 
   dev.search-semantics-report
