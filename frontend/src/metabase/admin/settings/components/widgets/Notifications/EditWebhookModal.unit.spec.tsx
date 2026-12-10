@@ -1,11 +1,9 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
+import { findRequestBodies } from "__support__/server-mocks";
 import {
   setupChannelUsageInfoEndpoint,
-  setupChannelUsageInfoErrorEndpoint,
   setupUpdateChannelEndpoint,
-  setupUpdateChannelErrorEndpoint,
 } from "__support__/server-mocks/channel";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
@@ -34,18 +32,10 @@ const setup = ({
   const channel = createMockChannel();
   const onClose = jest.fn<void, []>();
 
-  if (usageInfoErrorMessage === undefined) {
-    setupChannelUsageInfoEndpoint(channel.id, usageInfo);
-  } else {
-    setupChannelUsageInfoErrorEndpoint(channel.id, {
-      message: usageInfoErrorMessage,
-    });
-  }
-  if (deleteErrorMessage === undefined) {
-    setupUpdateChannelEndpoint(channel);
-  } else {
-    setupUpdateChannelErrorEndpoint(channel, { message: deleteErrorMessage });
-  }
+  setupChannelUsageInfoEndpoint(channel.id, usageInfo, {
+    error: usageInfoErrorMessage,
+  });
+  setupUpdateChannelEndpoint(channel, { error: deleteErrorMessage });
 
   renderWithProviders(
     <>
@@ -57,10 +47,8 @@ const setup = ({
   return { channel, onClose };
 };
 
-const getDeleteRequests = (channel: NotificationChannel) =>
-  fetchMock.callHistory.calls(`path:/api/channel/${channel.id}`, {
-    method: "PUT",
-  });
+const getDeleteRequestBodies = (channel: NotificationChannel) =>
+  findRequestBodies({ method: "PUT", urlSuffix: `/api/channel/${channel.id}` });
 
 describe("EditWebhookModal", () => {
   it("should say which alerts lose the webhook and stop before it deletes the webhook", async () => {
@@ -72,7 +60,7 @@ describe("EditWebhookModal", () => {
     });
 
     await userEvent.click(
-      await screen.findByRole("button", { name: /Delete this destination/ }),
+      screen.getByRole("button", { name: /Delete this destination/ }),
     );
 
     const confirmation = await screen.findByTestId("confirm-modal");
@@ -84,17 +72,14 @@ describe("EditWebhookModal", () => {
         "This webhook will be removed from 3 alerts. 2 alerts have no other destination and will stop. You can't undo this.",
       ),
     ).toBeInTheDocument();
-    expect(getDeleteRequests(channel)).toHaveLength(0);
+    expect(await getDeleteRequestBodies(channel)).toEqual([]);
 
     await userEvent.click(
       within(confirmation).getByRole("button", { name: "Delete" }),
     );
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    const deleteRequests = getDeleteRequests(channel);
-    expect(deleteRequests).toHaveLength(1);
-    const deleteBody: unknown = await deleteRequests[0].request?.json();
-    expect(deleteBody).toEqual({ active: false });
+    expect(await getDeleteRequestBodies(channel)).toEqual([{ active: false }]);
   });
 
   it("should keep the webhook when the deletion is cancelled", async () => {
@@ -106,7 +91,7 @@ describe("EditWebhookModal", () => {
     });
 
     await userEvent.click(
-      await screen.findByRole("button", { name: /Delete this destination/ }),
+      screen.getByRole("button", { name: /Delete this destination/ }),
     );
 
     const confirmation = await screen.findByTestId("confirm-modal");
@@ -117,7 +102,7 @@ describe("EditWebhookModal", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("confirm-modal")).not.toBeInTheDocument(),
     );
-    expect(getDeleteRequests(channel)).toHaveLength(0);
+    expect(await getDeleteRequestBodies(channel)).toEqual([]);
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -128,16 +113,16 @@ describe("EditWebhookModal", () => {
     });
 
     await userEvent.click(
-      await screen.findByRole("button", { name: /Delete this destination/ }),
+      screen.getByRole("button", { name: /Delete this destination/ }),
     );
 
     expect(
-      await within(await screen.findByTestId("toast-undo")).findByText(
+      within(await screen.findByTestId("toast-undo")).getByText(
         "Webhooks can only be changed in the default worktree.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("confirm-modal")).not.toBeInTheDocument();
-    expect(getDeleteRequests(channel)).toHaveLength(0);
+    expect(await getDeleteRequestBodies(channel)).toEqual([]);
   });
 
   it("should show the error and keep the webhook modal open when the delete fails", async () => {
@@ -146,7 +131,7 @@ describe("EditWebhookModal", () => {
     });
 
     await userEvent.click(
-      await screen.findByRole("button", { name: /Delete this destination/ }),
+      screen.getByRole("button", { name: /Delete this destination/ }),
     );
     await userEvent.click(
       within(await screen.findByTestId("confirm-modal")).getByRole("button", {
@@ -155,7 +140,7 @@ describe("EditWebhookModal", () => {
     );
 
     expect(
-      await within(await screen.findByTestId("toast-undo")).findByText(
+      within(await screen.findByTestId("toast-undo")).getByText(
         "The webhook could not be deleted.",
       ),
     ).toBeInTheDocument();
