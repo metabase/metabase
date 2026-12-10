@@ -37,6 +37,27 @@
   [inputs :- ::data-testing.schema/inputs]
   (into [] (comp (filter #(= :fixture (:format %))) (map :fixture_id) (distinct)) inputs))
 
+(mu/defn readable-inputs? :- :boolean
+  "Whether `inputs` name no test fixture, or the current user may read test fixtures."
+  [inputs :- ::data-testing.schema/inputs]
+  (boolean (or (empty? (fixture-ids inputs))
+               (data-testing.permissions/may-read?))))
+
+(defn- missing-fixture-ids
+  "The entity ids of the test fixtures that `inputs` name and `fixture-exists?` does not hold."
+  [inputs fixture-exists?]
+  (into [] (remove fixture-exists?) (fixture-ids inputs)))
+
+(mu/defn runnable-flags :- [:sequential :boolean]
+  "For each of `inputs-list`, whether [[resolve-inputs]] accepts those inputs for the current user: they name no test
+  fixture, or the user may read test fixtures and every fixture named exists."
+  [inputs-list :- [:sequential ::data-testing.schema/inputs]]
+  (let [named   (into [] (comp (filter readable-inputs?) (mapcat fixture-ids) (distinct)) inputs-list)
+        exists? (if (seq named)
+                  (into #{} (map :entity_id) (data-testing.db/test-fixtures-by-entity-ids named [:entity_id]))
+                  #{})]
+    (mapv #(and (readable-inputs? %) (empty? (missing-fixture-ids % exists?))) inputs-list)))
+
 (mu/defn resolve-inputs :- ::data-testing.schema/inputs
   "`inputs` with each input that names a fixture replaced by a `:rows` input for the same table, with the fixture's
   columns and rows.
@@ -48,18 +69,18 @@
   (let [ids (fixture-ids inputs)]
     (if (empty? ids)
       inputs
-      (let [_       (when-not (data-testing.permissions/may-read?)
+      (let [_       (when-not (readable-inputs? inputs)
                       (throw (data-testing.errors/ex
                               ::data-testing.errors/unreadable-fixture
                               (tru "This test names a test fixture, and you do not have permission to read test fixtures.")
                               {})))
             by-id   (into {} (map (juxt :entity_id row->fixture)) (data-testing.db/test-fixtures-by-entity-ids ids))
-            missing (remove by-id ids)]
+            missing (missing-fixture-ids inputs by-id)]
         (when (seq missing)
           (throw (data-testing.errors/ex
                   ::data-testing.errors/missing-fixture
                   (tru "There is no test fixture with these entity ids: {0}" (str/join ", " missing))
-                  {:fixture_ids   (vec missing)
+                  {:fixture_ids   missing
                    :response/keys #{:fixture_ids}})))
         (mapv (fn [{:keys [format fixture_id table] :as input}]
                 (if (= :fixture format)

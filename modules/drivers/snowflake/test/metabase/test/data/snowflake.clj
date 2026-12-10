@@ -129,7 +129,13 @@
       (jdbc/execute! conn [(format "DROP DATABASE \"%s\";" name)]))
     {:server server :name name :status :deleted}
     (catch Exception e
-      {:server server :name name :status :error :error (ex-message e)})))
+      {:server server :name name :status :failed :error (ex-message e)})))
+
+;; `resultset-seq` returns each row as a map, so the name is its `:name` value.
+(defn- old-temp-database-names
+  "Database names from the `SHOW TERSE DATABASES` rows of [[gc-orphans!]] that are more than `hours` old."
+  [hours rows]
+  (into [] (comp (map :name) (filter (partial sql.tu.unique-prefix/old-temp-dataset? hours))) rows))
 
 (defn- gc-orphans! [conn {:keys [hours dry-run?]}]
   (with-open [^PreparedStatement stmt (sql-jdbc.execute/prepared-statement
@@ -137,7 +143,7 @@
                                        "SHOW TERSE DATABASES STARTS WITH 'temp_'" [])
               ^ResultSet rs (sql-jdbc.execute/execute-prepared-statement! :snowflake stmt)]
     (->> (resultset-seq rs)
-         (filter (partial sql.tu.unique-prefix/old-temp-dataset? hours))
+         (old-temp-database-names hours)
          (mapv (partial drop-orphan conn (account) dry-run?)))))
 
 (defn- drop-tracked-dataset [conn server dry-run? {:keys [database_name]}]
@@ -148,7 +154,7 @@
                            database_name]))
     {:server server :name database_name :status :deleted}
     (catch Exception e
-      {:server server :name database_name :status :error :error (ex-message e)})))
+      {:server server :name database_name :status :failed :error (ex-message e)})))
 
 (def ^:private tracked-sql
   (str "select d.database_name
@@ -392,7 +398,7 @@
   [_driver _feature _database] true)
 
 (defmethod tx/fake-sync-schema :snowflake
-  [_driver]
+  [_driver _database-name]
   "PUBLIC")
 
 (defmethod tx/fake-sync-table-name :snowflake

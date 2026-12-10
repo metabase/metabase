@@ -139,8 +139,8 @@
                                                     :ops [{:op "add_card" :id -1 :card_id (:id card)}]})))))
         (is (empty? (t2/select :model/DashboardCard :dashboard_id (:id dashboard))))))))
 
-(deftest add-card-with-restricted-goal-to-shared-dashboard-test
-  (testing "adding a card to a shared dashboard needs read access to the sources of its goals, as in the REST writer"
+(deftest add-card-with-restricted-goal-to-dashboard-test
+  (testing "adding a card to a dashboard needs read access to the sources of its goals, as in the REST writer"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (mt/with-temp [:model/Collection restricted {}
                      :model/Card goal-source {:collection_id (:id restricted)}
@@ -166,16 +166,17 @@
                   (tool-result (add-card! :crowberto))
                   (is (= [(:id card)]
                          (map :card_id (t2/select :model/DashboardCard :dashboard_id (:id dashboard))))))))))
-        (testing "private: the same user can add it"
+        (testing "private: the same user can't add it either"
           (mt/with-temp [:model/Dashboard dashboard {}]
-            (tool-result (call-tool! :rasta v2.tu/all-scopes "dashboard_write"
-                                     (wire {:method "update" :id (:id dashboard)
-                                            :ops [{:op "add_card" :id -1 :card_id (:id card)}]})))
-            (is (= [(:id card)]
-                   (map :card_id (t2/select :model/DashboardCard :dashboard_id (:id dashboard)))))))))))
+            (is (re-find #"You don't have permissions to do that"
+                         (tool-error (call-tool! :rasta v2.tu/all-scopes "dashboard_write"
+                                                 (wire {:method "update" :id (:id dashboard)
+                                                        :ops [{:op "add_card" :id -1 :card_id (:id card)}]})))))
+            (is (empty? (t2/select :model/DashboardCard :dashboard_id (:id dashboard))))))))))
 
 (deftest duplicate-dashcard-with-inaccessible-goal-test
-  (testing "a new dashcard may carry a goal the caller cannot read when the dashboard already carries it, as in the REST writer"
+  (testing (str "a new dashcard can't carry a goal the caller cannot read, even when the dashboard already carries "
+                "it, as in the REST writer")
     (mt/with-temp [:model/Collection restricted {}
                    :model/Card goal-source {:collection_id (:id restricted)}
                    :model/Card card {:display :gauge}
@@ -188,12 +189,11 @@
                                                                                              :max   100
                                                                                              :color "red"}]}}]
       (perms/revoke-collection-permissions! (perms-group/all-users) restricted)
-      (tool-result (call-tool! :rasta v2.tu/all-scopes "dashboard_write"
-                               (wire {:method "update" :id (:id dashboard)
-                                      :ops [{:op "duplicate_card" :id -1 :dashcard_id (:id dashcard)}]})))
-      (is (= [(:id goal-source) (:id goal-source)]
-             (map #(get-in % [:visualization_settings :gauge.segments 0 :min :id])
-                  (t2/select :model/DashboardCard :dashboard_id (:id dashboard))))))))
+      (is (re-find #"You don't have permissions to do that"
+                   (tool-error (call-tool! :rasta v2.tu/all-scopes "dashboard_write"
+                                           (wire {:method "update" :id (:id dashboard)
+                                                  :ops [{:op "duplicate_card" :id -1 :dashcard_id (:id dashcard)}]})))))
+      (is (= [(:id dashcard)] (map :id (t2/select :model/DashboardCard :dashboard_id (:id dashboard))))))))
 
 (deftest move-card-between-tabs-on-shared-dashboard-test
   (testing "deleting a tab and re-adding its card on another tab in one update exposes nothing new, as in REST"

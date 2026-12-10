@@ -80,7 +80,7 @@ In a new terminal process in the Prometheus directory, run:
 
 Then check `http://localhost:9090`. You should see the Prometheus app, and be able to search for various metrics emitted by Metabase.
 
-![Prometheus page showing `jvm_thread_state` graph](./images/prometheus.png)
+![Prometheus page showing `jvm_thread_state` graph](https://cdn.metabase.com/docs/e4d1dfaf2e0553d6bb815f71f582d43fd1d74886888c190c65f118e516a8bb3a/prometheus.png)
 
 ## Sample metrics output
 

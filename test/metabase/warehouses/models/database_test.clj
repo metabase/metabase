@@ -12,6 +12,7 @@
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -1496,6 +1497,22 @@
       (extra 1)
       (is (= (extra 2) (extra 6))))))
 
+(defn- insert-measure-and-segment!
+  "Give the Table with `table-id`, of the Database with `db-id`, a Measure and a Segment and, where the enterprise code
+  is present, one test of each. The Table must have a Field."
+  [db-id table-id]
+  (let [mp         (lib-be/application-database-metadata-provider db-id)
+        query      (lib/query mp (lib.metadata/table mp table-id))
+        field      (lib.metadata/field mp (t2/select-one-pk :model/Field :table_id table-id))
+        creator-id (mt/user->id :crowberto)
+        measure-id (t2/insert-returning-pk! :model/Measure {:name "M" :table_id table-id :creator_id creator-id
+                                                            :definition (lib/aggregate query (lib/count))})
+        segment-id (t2/insert-returning-pk! :model/Segment {:name "S" :table_id table-id :creator_id creator-id
+                                                            :definition (lib/filter query (lib/not-null field))})]
+    (when config/ee-available?
+      (t2/insert! :model/MeasureTest {:measure_id measure-id :name "T" :inputs [] :expectations [] :creator_id creator-id})
+      (t2/insert! :model/SegmentTest {:segment_id segment-id :name "T" :inputs [] :expectations [] :creator_id creator-id}))))
+
 (deftest delete-databases-call-count-test
   (testing "deleting Databases with Tables and Fields runs the same number of statements for 2 and 6 rows"
     (let [counted (fn [n]
@@ -1507,6 +1524,20 @@
                       (t2/with-call-count [call-count]
                         (database/delete-databases! ids)
                         (call-count))))]
+      (counted 1)
+      (is (= (counted 2) (counted 6)))))
+  (testing "deleting Databases whose Tables have Measures and Segments with tests runs the same number of statements for 2 and 6 rows"
+    (let [counted (fn [n]
+                    (let [ids (create-test-databases! (str "Delete Measures and Segments Count " n) n)]
+                      (try
+                        (doseq [db-id ids]
+                          (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :name "T" :active true})]
+                            (t2/insert! :model/Field {:table_id table-id :name "F" :base_type :type/Text
+                                                      :database_type "TEXT"})
+                            (insert-measure-and-segment! db-id table-id)))
+                        (events.tu/statement-count! #(database/delete-databases! ids))
+                        (finally
+                          (database/delete-databases! ids)))))]
       (counted 1)
       (is (= (counted 2) (counted 6))))))
 

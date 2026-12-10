@@ -72,16 +72,7 @@ describe("isSameDestination", () => {
 
 describe("canMoveCollectionToLibraryDestination", () => {
   beforeEach(() => {
-    PLUGIN_LIBRARY.isLibraryCollectionType = (type) => {
-      return (
-        type === "library" ||
-        type === "library-data" ||
-        type === "library-metrics"
-      );
-    };
-    PLUGIN_LIBRARY.isLibrarySubCollectionType = (type) => {
-      return type === "library-data" || type === "library-metrics";
-    };
+    PLUGIN_LIBRARY.isEnabled = true;
   });
 
   afterEach(() => {

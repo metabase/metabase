@@ -97,6 +97,7 @@
   #{:dataset_query
     :document
     :exploration_id
+    :is_remote_synced
     :last_viewed_at
     :native_query
     :pinned
@@ -123,6 +124,7 @@
    :name                    :text
    :native-query            nil
    :official-collection     :boolean
+   :is-remote-synced        :boolean
    :pinned                  :boolean
    :updated-at              :timestamp
    :verified                :boolean
@@ -151,6 +153,7 @@
         [:id                                                ;;  in addition to being a filter, this is a key property
          :name
          :official-collection
+         :is-remote-synced
          :dashboard-id
          :dashboardcard-count
          :exploration-id

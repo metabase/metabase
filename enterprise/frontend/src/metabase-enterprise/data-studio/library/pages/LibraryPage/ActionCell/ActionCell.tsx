@@ -1,11 +1,11 @@
 import type { CollectionRowModalState } from "metabase/common/collections/components/CollectionRowModal";
+import { isLibrarySubCollection } from "metabase/common/collections/utils";
 import type { TreeItem } from "metabase/data-studio/common/types";
 import {
   isCollectionData,
   isEmptyStateData,
   isTableData,
 } from "metabase/data-studio/common/utils";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
 import { TableMoreMenu } from "metabase-enterprise/data-studio/library/tables/components/TableHeader/TableMoreMenu";
 import type { TableModalState } from "metabase-enterprise/data-studio/library/tables/components/TableModal";
 
@@ -37,8 +37,7 @@ export function ActionCell({
   }
 
   const isLibraryCollection =
-    PLUGIN_LIBRARY.isLibrarySubCollectionType(data.type) &&
-    !data.is_library_root;
+    isLibrarySubCollection(data) && !data.is_library_root;
 
   if (isLibraryCollection) {
     return (

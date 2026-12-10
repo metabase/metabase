@@ -2,7 +2,9 @@
   (:require
    [clojure.test :refer :all]
    [malli.core :as mc]
+   [medley.core :as m]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.expectations.report :as expectations.report]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
@@ -253,6 +255,49 @@
             (testing "the next expectation reports its own result"
               (is (= :passed (statuses "passes"))
                   (pr-str (:expectations result))))))))))
+
+(deftest run-transform-test-empty-expectation-rows-test
+  (mt/test-driver :postgres
+    (with-people-transform
+      (fn [schema table transform]
+        (let [output  (data-testing.test-util/qualified schema "people_summary")
+              result  (run-test! schema table transform one-row
+                                 [{:type :empty :name "two ids" :sql (str "SELECT id, id FROM " output)}
+                                  {:type :empty
+                                   :name "many rows"
+                                   :sql  (str "SELECT s.n FROM " output ", generate_series(1, 60) AS s(n)")}])
+              by-name (m/index-by :name (:expectations result))]
+          (testing "rows with two columns of one name are an error that names the column"
+            (is (=? {:status :error
+                     :error  {:type    ::data-testing.errors/expectation-failed
+                              :message #".*more than one column with the same name: id\..*"}}
+                    (by-name "two ids"))))
+          (testing "more rows than the report's cap are reported as truncated"
+            (is (=? {:status    :failed
+                     :truncated pos-int?}
+                    (by-name "many rows")))
+            (is (= expectations.report/row-cap (count (:sample (by-name "many rows")))))))))))
+
+(deftest run-transform-test-equals-expectation-many-differing-rows-test
+  (mt/test-driver :postgres
+    (with-people-transform
+      (fn [schema table transform]
+        (let [expected (fn [n]
+                         {:type   :equals
+                          :name   (str n " rows")
+                          :format :sql
+                          :sql    (format "SELECT s.n + 100 AS id, 'abc' AS name FROM generate_series(1, %d) AS s(n)"
+                                          n)})
+              result   (run-test! schema table transform
+                                  "SELECT s.n AS id, 'abc' AS name FROM generate_series(1, 30) AS s(n)"
+                                  [(expected 30) (expected 150)])
+              by-name  (m/index-by :name (:expectations result))]
+          (testing "30 extra and 30 missing rows are all reported, and nothing is truncated"
+            (is (=? {:status :failed :truncated 0} (by-name "30 rows")))
+            (is (= [30 30] (map #(count (% (by-name "30 rows"))) [:extra-rows :missing-rows]))))
+          (testing "more differing rows than a result reports are reported as truncated"
+            (is (=? {:status :failed :truncated pos-int?} (by-name "150 rows")))
+            (is (= expectations.report/row-cap (count (:missing-rows (by-name "150 rows")))))))))))
 
 (defn- check-persisted-run!
   [schema table transform where expected]

@@ -71,7 +71,8 @@ export type HealthCheckId =
   | "sso-login"
   | "scim-provisioning"
   | "mfa-required"
-  | "all-users-permissions";
+  | "all-users-permissions"
+  | "notification-channels";
 
 export const HEALTH_CHECK_STATUSES = ["pass", "fail", "unknown"] as const;
 export type HealthCheckStatus = (typeof HEALTH_CHECK_STATUSES)[number];
