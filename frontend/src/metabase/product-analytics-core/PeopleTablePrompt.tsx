@@ -1,14 +1,13 @@
 import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
-import { canAccessDataStudio } from "metabase/common/data-studio/selectors";
-import { useSelector } from "metabase/redux";
 import { Text, type TextProps } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Table } from "metabase-types/api";
 
 import { isEventTable } from "./event-tables";
 import { getPeopleTableId, getPersonField } from "./people-table";
+import { useCanEditTableInDataStudio } from "./use-can-edit-table-in-data-studio";
 
 type PeopleTablePromptProps = Pick<TextProps, "size" | "className"> & {
   table: Table;
@@ -29,7 +28,7 @@ export function PeopleTablePrompt({
   askAdminMessage,
   ...textProps
 }: PeopleTablePromptProps) {
-  const hasDataStudioAccess = useSelector(canAccessDataStudio);
+  const canEditTable = useCanEditTableInDataStudio(table);
   const personField = getPersonField(table);
 
   if (
@@ -40,7 +39,7 @@ export function PeopleTablePrompt({
     return null;
   }
 
-  if (!table.can_write || !hasDataStudioAccess) {
+  if (!canEditTable) {
     return (
       <Text c="text-secondary" {...textProps}>
         {askAdminMessage}

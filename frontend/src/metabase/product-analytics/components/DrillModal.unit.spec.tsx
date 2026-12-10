@@ -1,5 +1,10 @@
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
-import { createMockField, createMockTable } from "metabase-types/api/mocks";
+import {
+  createMockField,
+  createMockTable,
+  createMockUser,
+} from "metabase-types/api/mocks";
 
 import type { DrillBuild } from "../use-analysis";
 
@@ -10,15 +15,17 @@ const EVENTS_ID = 1;
 const EVENT_TABLE = createMockTable({
   id: EVENTS_ID,
   entity_type: "entity/EventTable",
+  can_write: true,
   fields: [createMockField({ id: 2, table_id: EVENTS_ID, name: "user_id" })],
   event_settings: { "columns.person": "user_id" },
 });
 
 type SetupOpts = {
   drill: DrillBuild;
+  isAdmin?: boolean;
 };
 
-const setup = ({ drill }: SetupOpts) => {
+const setup = ({ drill, isAdmin = false }: SetupOpts) => {
   renderWithProviders(
     <DrillModal
       title="People active on 6 days"
@@ -26,6 +33,11 @@ const setup = ({ drill }: SetupOpts) => {
       drill={drill}
       onClose={jest.fn()}
     />,
+    {
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: isAdmin }),
+      }),
+    },
   );
 };
 
@@ -50,7 +62,18 @@ describe("DrillModal", () => {
     expect(screen.getByText("Something went wrong")).toBeInTheDocument();
   });
 
-  it("asks for a people table while the person column links to none", () => {
+  it("links someone who can edit the table to set up a people table", () => {
+    setup({ drill: { error: null }, isAdmin: true });
+
+    expect(
+      screen.getByText(/Link a people table to see their properties here/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Set up a foreign key" }),
+    ).toBeInTheDocument();
+  });
+
+  it("asks anyone else to ask an admin for a people table", () => {
     setup({ drill: { error: null } });
 
     expect(

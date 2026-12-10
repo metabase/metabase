@@ -15,3 +15,4 @@ export {
   isEventTableSetUp,
 } from "./event-tables";
 export { PeopleTablePrompt } from "./PeopleTablePrompt";
+export { useCanEditTableInDataStudio } from "./use-can-edit-table-in-data-studio";
