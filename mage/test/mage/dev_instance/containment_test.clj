@@ -78,3 +78,57 @@
            (finally
              (containment/stop! identity opts)
              (p/destroy-tree outside))))))))
+
+(deftest output-goes-to-the-log-file-test
+  (do-with-each-implementation
+   (fn [opts]
+     (fs/with-temp-dir [dir {}]
+       (let [identity (new-identity)
+             log-file (fs/path dir "logs" "out.log")]
+         (try
+           (containment/start! identity (assoc opts
+                                               :argv     ["sh" "-c" "echo to-stdout $GREETING; echo to-stderr >&2"]
+                                               :dir      (str dir)
+                                               :env      {"GREETING" "hello"}
+                                               :log-file (str log-file)))
+           (is (= ["to-stdout hello" "to-stderr"]
+                  (wait-for #(when (fs/exists? log-file)
+                               (let [lines (fs/read-all-lines log-file)]
+                                 (when (= 2 (count lines)) lines))))))
+           (finally
+             (containment/stop! identity opts))))))))
+
+(deftest an-identity-with-no-processes-test
+  (do-with-each-implementation
+   (fn [opts]
+     (let [identity (new-identity)]
+       (is (empty? (containment/members identity opts)))
+       (is (nil? (containment/stop! identity opts)))))))
+
+(deftest implementation-test
+  (testing "the implementation is chosen from what the machine has"
+    (is (= (if (containment/systemd-available?) :systemd :process-group)
+           (containment/implementation))))
+  (testing "a caller can force either implementation"
+    (is (= :process-group (containment/implementation {:implementation :process-group})))
+    (is (= :systemd (containment/implementation {:implementation :systemd})))))
+
+(deftest process-group-members-are-found-without-proc-test
+  (testing "where /proc cannot be read, as on macOS, the members are found through ps"
+    (with-redefs [containment/proc-environ-readable? (constantly false)]
+      (fs/with-temp-dir [dir {}]
+        (let [identity (new-identity)
+              opts     {:implementation :process-group}]
+          (try
+            (containment/start! identity (assoc opts
+                                                :argv     escaping-argv
+                                                :dir      (str dir)
+                                                :log-file (str (fs/path dir "out.log"))))
+            (let [members (wait-for #(let [found (sleepers identity opts)]
+                                       (when (= 2 (count found)) found)))]
+              (is (= 2 (count members)))
+              (containment/stop! identity opts)
+              (doseq [{:keys [pid]} members]
+                (is (not (running? pid)))))
+            (finally
+              (containment/stop! identity opts))))))))
