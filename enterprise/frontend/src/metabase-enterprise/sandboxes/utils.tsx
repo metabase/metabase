@@ -1,14 +1,32 @@
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
+import {
+  getMappingOptionByTarget,
+  getParameterMappingOptions,
+} from "metabase/parameters/utils/mapping-options";
+import type { QueryEditorDataPickerItem } from "metabase/querying/editor/types";
 import { Group, Icon, type SelectProps, Tooltip } from "metabase/ui";
+import * as Lib from "metabase-lib";
+import type Question from "metabase-lib/v1/Question";
 import type {
-  GroupTableAccessPolicy,
+  CardId,
+  DatabaseId,
+  DatasetQuery,
+  GroupTableAccessPolicyWrite,
+  ParameterTarget,
+  SandboxQuestion,
   StructuredUserAttributes,
   Tenant,
+  UnsavedCard,
 } from "metabase-types/api";
+import {
+  isDimensionTarget,
+  isStructuredDimensionTarget,
+} from "metabase-types/guards";
 
 import type {
+  AttributeRemappingsDraft,
   GroupTableAccessPolicyParams,
   MappingEditorEntry,
   MappingType,
@@ -29,8 +47,109 @@ export const getPolicyKeyFromParams = ({
   tableId,
 }: GroupTableAccessPolicyParams) => `${groupId}:${tableId}`;
 
-export const getPolicyKey = (policy: GroupTableAccessPolicy) =>
-  `${policy.group_id}:${policy.table_id}`;
+export const getPolicyKey = (
+  policy: Pick<GroupTableAccessPolicyWrite, "group_id" | "table_id">,
+) => `${policy.group_id}:${policy.table_id}`;
+
+export const setsSandboxQuery = (write: GroupTableAccessPolicyWrite) =>
+  write.query !== undefined;
+
+export const getSandboxQueryCard = (query: DatasetQuery): UnsavedCard => ({
+  display: "table",
+  dataset_query: query,
+  visualization_settings: {},
+});
+
+export const getReachedQuestions = (
+  questionIds: CardId[],
+  questions: SandboxQuestion[],
+): SandboxQuestion[] => {
+  const questionById = new Map(
+    questions.map((question) => [question.id, question]),
+  );
+  const reachedIds = new Set<CardId>();
+  const pendingIds = [...questionIds];
+  while (pendingIds.length > 0) {
+    const id = pendingIds.pop();
+    const question = id !== undefined ? questionById.get(id) : undefined;
+    if (question !== undefined && !reachedIds.has(question.id)) {
+      reachedIds.add(question.id);
+      pendingIds.push(...question.question_ids);
+    }
+  }
+  return questions.filter((question) => reachedIds.has(question.id));
+};
+
+export const getNewNativeSandboxQuery = (
+  databaseId: DatabaseId,
+  metadataProvider: Lib.MetadataProvider,
+): DatasetQuery =>
+  Lib.toJsQuery(Lib.nativeQuery(databaseId, metadataProvider, ""));
+
+const getPickerItemDatabaseId = (item: QueryEditorDataPickerItem) => {
+  if (item.model === "database") {
+    return item.id;
+  }
+  if ("db_id" in item) {
+    return item.db_id;
+  }
+  if ("database_id" in item) {
+    return item.database_id;
+  }
+  return undefined;
+};
+
+export const isPickerItemOnOtherDatabase =
+  (databaseId: DatabaseId) =>
+  (item: QueryEditorDataPickerItem): boolean => {
+    const itemDatabaseId = getPickerItemDatabaseId(item);
+    return itemDatabaseId != null && itemDatabaseId !== databaseId;
+  };
+
+export const hasAnyRemapping = (remappings: AttributeRemappingsDraft) =>
+  Object.keys(remappings).some((attribute) => attribute !== "");
+
+export const unsetMissingRemappingTargets = (
+  remappings: AttributeRemappingsDraft,
+  question: Question,
+): AttributeRemappingsDraft => {
+  const mappingOptions = getParameterMappingOptions(
+    question,
+    null,
+    question.card(),
+    null,
+    null,
+    { includeSensitiveFields: true },
+  );
+  return Object.fromEntries(
+    Object.entries(remappings).map(([attribute, target]) => [
+      attribute,
+      Array.isArray(target) &&
+      getMappingOptionByTarget(
+        mappingOptions,
+        withNativeStageNumber(target),
+        question,
+      ) == null
+        ? null
+        : target,
+    ]),
+  );
+};
+
+// Older field filter remappings were stored without a stage number.
+const withNativeStageNumber = (target: ParameterTarget): ParameterTarget =>
+  isDimensionTarget(target) &&
+  !isStructuredDimensionTarget(target) &&
+  target.length === 2
+    ? [target[0], target[1], { "stage-number": 0 }]
+    : target;
+
+export const hasRemappingWithoutTarget = (
+  remappings: AttributeRemappingsDraft,
+) =>
+  Object.entries(remappings).some(
+    ([attribute, target]) => attribute !== "" && !Array.isArray(target),
+  );
 
 export const renderUserAttributesForSelect: SelectProps["renderOption"] = ({
   option,

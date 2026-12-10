@@ -1,0 +1,17 @@
+.preview {
+  height: 20rem;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--mb-color-border);
+  border-radius: var(--mantine-radius-md);
+  overflow: hidden;
+}
+
+.rows {
+  height: 16rem;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--mb-color-border);
+  border-radius: var(--mantine-radius-md);
+  overflow: hidden;
+}

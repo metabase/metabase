@@ -1,4 +1,11 @@
-import type { GroupTableAccessPolicy } from "metabase-types/api";
+import type {
+  CopySandboxQuestionsRequest,
+  CopySandboxQuestionsResponse,
+  GroupTableAccessPolicy,
+  GroupTableAccessPolicyWrite,
+  TranslateSandboxQueryRequest,
+  TranslateSandboxQueryResponse,
+} from "metabase-types/api";
 
 import { Api } from "./api";
 import { listTag } from "./tags";
@@ -31,9 +38,29 @@ export const groupTableAccessPolicyApi = Api.injectEndpoints({
       }),
       providesTags: () => [listTag("group-table-access-policy")],
     }),
+    copySandboxQuestions: builder.mutation<
+      CopySandboxQuestionsResponse,
+      CopySandboxQuestionsRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/mt/gtap/copy",
+        body,
+      }),
+    }),
+    translateSandboxQuery: builder.query<
+      TranslateSandboxQueryResponse,
+      TranslateSandboxQueryRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/mt/gtap/translate",
+        body,
+      }),
+    }),
     validateGroupTableAccessPolicy: builder.mutation<
       void,
-      GroupTableAccessPolicy
+      GroupTableAccessPolicyWrite
     >({
       query: (body) => ({
         method: "POST",
@@ -47,5 +74,8 @@ export const groupTableAccessPolicyApi = Api.injectEndpoints({
 export const {
   useListGroupTableAccessPoliciesQuery,
   useGetGroupTableAccessPolicyQuery,
+  useCopySandboxQuestionsMutation,
   useValidateGroupTableAccessPolicyMutation,
+  useTranslateSandboxQueryQuery,
+  useLazyTranslateSandboxQueryQuery,
 } = groupTableAccessPolicyApi;

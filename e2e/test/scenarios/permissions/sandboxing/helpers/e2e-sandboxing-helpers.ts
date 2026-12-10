@@ -333,6 +333,26 @@ export const assignAttributeToUser = ({
     });
 };
 
+export const sandboxQueryEditor = () =>
+  cy.findByRole("dialog", { name: "Sandbox query" });
+
+export const copySandboxQueryFromQuestion = (questionName: string) => {
+  H.modal()
+    .button(/New query/)
+    .click();
+  H.popover()
+    .findByRole("menuitem", {
+      name: /Copy a query from an existing question/,
+    })
+    .click();
+  H.entityPickerModal().within(() => {
+    cy.findByText(/Our analytics/).click();
+    cy.findByText(/Sandboxing/).click();
+    cy.contains(questionName).click();
+    cy.button("Copy query").click();
+  });
+};
+
 export const configureSandboxPolicy = (
   policy: SandboxPolicy,
   { databaseId = 1, tableName = "Products" } = {},
@@ -372,23 +392,32 @@ export const configureSandboxPolicy = (
     }).as("activityRecents");
     cy.intercept("GET", "/api/collection/*/items*").as("getCollectionItems");
 
-    cy.findByText(
-      /Use a saved question to create a custom view for this table/,
-    ).click();
-    cy.findByTestId("custom-view-picker-button").click();
+    cy.intercept("POST", "/api/mt/gtap/copy").as("copyQuestions");
 
-    cy.wait(["@getCollectionItems", "@getCollectionItems"]);
-    H.entityPickerModal().within(() => {
-      cy.findByText(/Our analytics/).click();
-      cy.findByText(/Sandboxing/).click();
-      cy.contains(customViewName).click();
-      cy.findByText("Select").click();
-    });
+    cy.findByText(/Use a query to create a custom view for this table/).click();
+    copySandboxQueryFromQuestion(customViewName);
+    cy.wait("@copyQuestions").its("response.statusCode").should("eq", 200);
+    cy.findByTestId("sandbox-query-preview").should("be.visible");
   }
 
-  if (filterColumn) {
+  if (filterColumn && filterTableBy === "custom_view") {
+    cy.log("Remap the attribute beside the query, in the query editor");
     H.modal()
-      .findByRole("button", { name: /Pick a column|parameter/ })
+      .button(/Edit query/)
+      .click();
+    sandboxQueryEditor()
+      .findByRole("button", { name: /Pick a column|Pick a parameter/ })
+      .click();
+    cy.findByRole("option", { name: filterColumn }).click();
+    sandboxQueryEditor()
+      .findByPlaceholderText(/Pick a user attribute/)
+      .click();
+    cy.findByRole("option", { name: "filter-attribute" }).click();
+    sandboxQueryEditor().button("Done").click();
+    sandboxQueryEditor().should("not.exist");
+  } else if (filterColumn) {
+    H.modal()
+      .findByRole("button", { name: /Pick a column/ })
       .click();
     cy.findByRole("option", { name: filterColumn }).click();
     H.modal()

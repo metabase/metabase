@@ -39,6 +39,7 @@ import {
   createMockCard,
   createMockDatabase,
   createMockGroup,
+  createMockGroupTableAccessPolicy,
   createMockTenant,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -119,16 +120,15 @@ function setup({
       : [],
   );
   const target: ParameterTarget = ["dimension", ["field", 1, null]];
-  const createPolicy = (groupId: number, attributes: string[]) => ({
-    id: groupId,
-    group_id: groupId,
-    table_id: 10,
-    card_id: null,
-    permission_id: null,
-    attribute_remappings: Object.fromEntries(
-      attributes.map((attribute) => [attribute, target]),
-    ),
-  });
+  const createPolicy = (groupId: number, attributes: string[]) =>
+    createMockGroupTableAccessPolicy({
+      id: groupId,
+      group_id: groupId,
+      table_id: 10,
+      attribute_remappings: Object.fromEntries(
+        attributes.map((attribute) => [attribute, target]),
+      ),
+    });
   setupGroupTableAccessPoliciesEndpoint([
     createPolicy(4, policyAttributes),
     ...(hasAllUsersRules ? [createPolicy(1, ["rating"])] : []),

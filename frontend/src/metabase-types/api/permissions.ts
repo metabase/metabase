@@ -1,7 +1,11 @@
 import type {
+  Card,
+  CardId,
+  CardType,
   CollectionId,
   Database,
   DatabaseId,
+  DatasetQuery,
   SchemaName,
   TableId,
 } from "metabase-types/api";
@@ -171,15 +175,83 @@ export type CollectionPermissions = {
 
 export type CollectionPermission = "write" | "read" | "none";
 
+/** A question a sandbox owns: its top sandbox question, or a copy of a saved question that the top question reads. */
+export type SandboxQuestion = {
+  id: CardId;
+  name: string;
+  type: CardType;
+  source_question_id: CardId | null;
+  copied_at: string;
+  query: DatasetQuery | null;
+  /** The sandbox questions this one reads directly. */
+  question_ids: CardId[];
+};
+
 export type GroupTableAccessPolicy = {
   id: number;
   group_id: number;
   table_id: number;
-  card_id: number | null;
   attribute_remappings: {
     [key: UserAttributeKey]: ParameterTarget;
   };
   permission_id: number | null;
+  /** The top sandbox question first, then each question it reads at any depth. Empty for an attribute-only sandbox. */
+  questions: SandboxQuestion[];
+};
+
+export type GroupTableAccessPolicyWrite = Pick<
+  GroupTableAccessPolicy,
+  "group_id" | "table_id"
+> & {
+  id?: number;
+  /** Left out, the stored remappings stay. */
+  attribute_remappings?: GroupTableAccessPolicy["attribute_remappings"];
+  /**
+   * The query of the top sandbox question. Left out, the stored query stays; `null` makes the sandbox
+   * attribute-only.
+   */
+  query?: DatasetQuery | null;
+  /** The saved question `query` was copied from. Left out, the stored value stays. */
+  source_question_id?: CardId | null;
+};
+
+export type CopySandboxQuestionsRequest = {
+  card_ids?: CardId[];
+  /** The sandbox questions of the draft, reused in place of copies of their originals. */
+  snapshot_ids?: CardId[];
+};
+
+export type TranslateSandboxQueryRequest = {
+  query: DatasetQuery;
+  /** The sandbox questions the draft holds besides those `query` reads. */
+  snapshot_ids: CardId[];
+  to: "originals" | "snapshots";
+};
+
+/** A snapshot as the editor shows it: under the id and name of its original. */
+export type SandboxShownCard = Pick<
+  Card,
+  | "id"
+  | "name"
+  | "type"
+  | "display"
+  | "database_id"
+  | "table_id"
+  | "result_metadata"
+  | "dataset_query"
+>;
+
+export type TranslateSandboxQueryResponse = {
+  query: DatasetQuery;
+  /** With `to: "originals"`: each snapshot the query reads, shown under its original's id. */
+  cards?: SandboxShownCard[];
+};
+
+export type CopySandboxQuestionsResponse = {
+  /** The copies, those of `card_ids` first. */
+  questions: SandboxQuestion[];
+  /** The id of the copy of each original, by the original's id. */
+  copy_ids: Record<string, CardId>;
 };
 
 export type Impersonation = {

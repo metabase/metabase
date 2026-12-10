@@ -314,7 +314,7 @@ describe("admin > database > database routing", { tags: ["@external"] }, () => {
         cy.sandboxTable({
           table_id: this.leadDb_db_identifier_table_ID,
           group_id: COLLECTION_GROUP,
-          card_id: redColorQuestionId,
+          source_question_id: redColorQuestionId,
         });
         signInAs(DB_ROUTER_USERS.userA);
         H.visitQuestion(questionId);

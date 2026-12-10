@@ -28,7 +28,7 @@ const MARKETING_GROUP_ID = 5;
 const ORDERS_POLICY_DRAFT: Omit<GroupTableAccessPolicy, "id"> = {
   group_id: MARKETING_GROUP_ID,
   table_id: ORDERS_ID,
-  card_id: null,
+  questions: [],
   attribute_remappings: {
     user_id: [
       "dimension",

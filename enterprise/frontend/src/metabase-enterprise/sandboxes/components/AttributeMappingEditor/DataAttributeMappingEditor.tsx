@@ -17,7 +17,6 @@ import { QuestionParameterTargetWidget } from "metabase-enterprise/sandboxes/con
 import { useTableCard } from "metabase-enterprise/sandboxes/hooks/use-table-card";
 import type {
   DataAttributeMap,
-  GroupTableAccessPolicyDraft,
   MappingEditorEntry,
 } from "metabase-enterprise/sandboxes/types";
 import {
@@ -30,9 +29,9 @@ import {
   replaceEntryValue,
 } from "metabase-enterprise/sandboxes/utils";
 import type {
-  GroupTableAccessPolicy,
   ParameterTarget,
   Table,
+  UnsavedCard,
   UserAttributeKey,
 } from "metabase-types/api";
 
@@ -44,7 +43,7 @@ export interface MappingEditorProps {
   shouldUseSavedQuestion: boolean;
   attributesOptions: UserAttributeKey[];
   policyTable: Table | undefined;
-  policy: GroupTableAccessPolicy | GroupTableAccessPolicyDraft;
+  queryCard: UnsavedCard | null;
 }
 
 export const DataAttributeMappingEditor = ({
@@ -52,7 +51,7 @@ export const DataAttributeMappingEditor = ({
   onChange,
   shouldUseSavedQuestion,
   attributesOptions,
-  policy,
+  queryCard,
   policyTable,
 }: MappingEditorProps) => {
   const [entries, setEntries] = useState<MappingEditorEntry<ValueType>[]>(
@@ -109,7 +108,7 @@ export const DataAttributeMappingEditor = ({
                     )
                   }
                   policyTable={policyTable}
-                  policy={policy}
+                  queryCard={queryCard}
                   shouldUseSavedQuestion={shouldUseSavedQuestion}
                 />
               </td>
@@ -204,20 +203,18 @@ const ColumnPicker = ({
   value,
   onChange,
   policyTable,
-  policy,
+  queryCard,
   shouldUseSavedQuestion,
 }: {
   value: ValueType;
   onChange: (value: ParameterTarget) => void;
   policyTable?: Table;
-  policy: GroupTableAccessPolicy | GroupTableAccessPolicyDraft;
+  queryCard: UnsavedCard | null;
   shouldUseSavedQuestion: boolean;
 }) => {
   const tableCard = useTableCard(policyTable);
-  const filterByTableColumn =
-    !shouldUseSavedQuestion && policy.table_id != null;
-  const filterBySavedQuestion =
-    shouldUseSavedQuestion && policy.card_id != null;
+  const filterByTableColumn = !shouldUseSavedQuestion;
+  const filterBySavedQuestion = shouldUseSavedQuestion && queryCard != null;
 
   if (filterByTableColumn || filterBySavedQuestion) {
     // ValueType's string member is the "no value set yet" sentinel.
@@ -227,8 +224,7 @@ const ColumnPicker = ({
         <QuestionParameterTargetWidget
           target={target}
           onChange={onChange}
-          questionObject={filterByTableColumn ? tableCard : null}
-          questionId={filterBySavedQuestion ? policy.card_id : undefined}
+          questionObject={filterByTableColumn ? tableCard : queryCard}
           placeholder={
             filterByTableColumn ? t`Pick a column` : t`Pick a parameter`
           }

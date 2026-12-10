@@ -1,6 +1,7 @@
 import { SAMPLE_DB_TABLES, USER_GROUPS } from "e2e/support/cypress_data";
 import type {
   CardId,
+  CopySandboxQuestionsResponse,
   GroupId,
   ParameterTarget,
   Table,
@@ -12,7 +13,8 @@ const { STATIC_ORDERS_ID } = SAMPLE_DB_TABLES;
 const { COLLECTION_GROUP } = USER_GROUPS;
 
 type SandboxTableOptions = {
-  card_id?: CardId | null;
+  /** A saved question whose query, copied, becomes the sandbox's query. */
+  source_question_id?: CardId;
   group_id?: GroupId;
   table_id?: TableId;
   attribute_remappings?: Record<string, ParameterTarget>;
@@ -30,7 +32,7 @@ Cypress.Commands.add(
   "sandboxTable",
   ({
     attribute_remappings = {},
-    card_id = null,
+    source_question_id,
     group_id = COLLECTION_GROUP,
     table_id = STATIC_ORDERS_ID,
   } = {}) => {
@@ -57,11 +59,24 @@ Cypress.Commands.add(
             },
           },
         });
-        cy.request("POST", "/api/mt/gtap", {
-          attribute_remappings,
-          card_id,
-          group_id,
-          table_id,
+        if (source_question_id == null) {
+          cy.request("POST", "/api/mt/gtap", {
+            attribute_remappings,
+            group_id,
+            table_id,
+          });
+          return;
+        }
+        cy.request<CopySandboxQuestionsResponse>("POST", "/api/mt/gtap/copy", {
+          card_ids: [source_question_id],
+        }).then(({ body: { questions } }) => {
+          cy.request("POST", "/api/mt/gtap", {
+            attribute_remappings,
+            query: questions[0].query,
+            source_question_id,
+            group_id,
+            table_id,
+          });
         });
       },
     );

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { t } from "ttag";
 
 import {
@@ -11,17 +12,22 @@ import { getGroupsBasePath } from "metabase/permissions";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Modal } from "metabase/ui";
 import { parseIntParam } from "metabase/urls";
-import { getGroupTableAccessPolicy } from "metabase-enterprise/sandboxes/selectors";
-import type { GroupTableAccessPolicy } from "metabase-types/api";
+import { getSandboxDraft } from "metabase-enterprise/sandboxes/selectors";
 
 import { updatePolicy, updateTableSandboxingPermission } from "../actions";
 import EditSandboxingModal from "../components/EditSandboxingModal";
+import type { SandboxDraft } from "../types";
+
+type EditSandboxingModalBodyProps = ModalComponentProps & {
+  onEditingChange: (isEditing: boolean) => void;
+};
 
 const EditSandboxingModalBody = ({
   params,
   location,
   onClose,
-}: ModalComponentProps) => {
+  onEditingChange,
+}: EditSandboxingModalBodyProps) => {
   const dispatch = useDispatch();
 
   const groupId = parseIntParam(params.groupId);
@@ -30,7 +36,7 @@ const EditSandboxingModalBody = ({
 
   const {
     data: fetchedPolicy,
-    isLoading: isPoliciesLoading,
+    isFetching: isPoliciesLoading,
     error: policiesError,
   } = useGetGroupTableAccessPolicyQuery(
     tableId == null || groupId == null
@@ -39,6 +45,8 @@ const EditSandboxingModalBody = ({
           group_id: groupId,
           table_id: tableId,
         },
+    // The modal builds its state from this read once, so a cached read would show a sandbox as it was.
+    { refetchOnMountOrArgChange: true },
   );
 
   const {
@@ -49,15 +57,13 @@ const EditSandboxingModalBody = ({
 
   const draftPolicy = useSelector((state) =>
     groupId != null && tableId != null
-      ? getGroupTableAccessPolicy(state, { params: { groupId, tableId } })
+      ? getSandboxDraft(state, { params: { groupId, tableId } })
       : undefined,
   );
 
   if (groupId == null || tableId == null || databaseId == null) {
     return <LoadingAndErrorWrapper error={t`Invalid table id`} />;
   }
-
-  const policy = draftPolicy ?? fetchedPolicy ?? undefined;
 
   const isLoading = isPoliciesLoading || isAttributesLoading;
   const error = policiesError || attributesError;
@@ -70,8 +76,8 @@ const EditSandboxingModalBody = ({
     return <LoadingAndErrorWrapper loading />;
   }
 
-  const handleSave = async (policy: GroupTableAccessPolicy) => {
-    dispatch(updatePolicy(policy));
+  const handleSave = (draft: SandboxDraft) => {
+    dispatch(updatePolicy(draft));
     dispatch(
       updateTableSandboxingPermission({
         groupId,
@@ -88,34 +94,45 @@ const EditSandboxingModalBody = ({
 
   return (
     <EditSandboxingModal
-      policy={policy}
+      policy={fetchedPolicy ?? undefined}
+      draft={draftPolicy}
       attributes={attributes || []}
       params={{ groupId, tableId }}
       onCancel={onClose}
       onSave={handleSave}
+      onEditingChange={onEditingChange}
     />
   );
 };
+
+const HIDDEN_MODAL_STYLES = { root: { display: "none" } };
 
 const EditSandboxingModalContainer = ({
   params,
   location,
   onClose,
-}: ModalComponentProps) => (
-  <Modal
-    opened
-    density="relaxed"
-    withCloseButton={false}
-    title={t`Configure row and column security for this table`}
-    onClose={onClose}
-  >
-    <EditSandboxingModalBody
-      params={params}
-      location={location}
+}: ModalComponentProps) => {
+  const [isEditing, setIsEditing] = useState(false);
+
+  return (
+    // Hide rather than close: a closed `Modal` unmounts the editor and the policy's draft.
+    <Modal
+      opened
+      styles={isEditing ? HIDDEN_MODAL_STYLES : undefined}
+      density="relaxed"
+      withCloseButton={false}
+      title={t`Configure row and column security for this table`}
       onClose={onClose}
-    />
-  </Modal>
-);
+    >
+      <EditSandboxingModalBody
+        params={params}
+        location={location}
+        onClose={onClose}
+        onEditingChange={setIsEditing}
+      />
+    </Modal>
+  );
+};
 
 // eslint-disable-next-line import/no-default-export -- deprecated usage
 export default EditSandboxingModalContainer;

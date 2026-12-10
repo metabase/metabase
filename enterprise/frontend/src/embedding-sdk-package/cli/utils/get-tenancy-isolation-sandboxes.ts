@@ -12,7 +12,7 @@ type Options = {
 
 type Sandbox = Pick<
   GroupTableAccessPolicy,
-  "table_id" | "group_id" | "card_id" | "attribute_remappings"
+  "table_id" | "group_id" | "attribute_remappings"
 >;
 
 /**
@@ -52,7 +52,6 @@ export function getTenancyIsolationSandboxes(options: Options): Sandbox[] {
       ];
 
       sandboxes.push({
-        card_id: null,
         group_id: groupId,
         table_id: parseInt(tableId, 10),
         attribute_remappings: {
