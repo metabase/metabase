@@ -1,5 +1,6 @@
 (ns metabase.notification.payload.impl.card
   (:require
+   [medley.core :as m]
    [metabase.channel.email.result-attachment :as email.result-attachment]
    [metabase.channel.render.core :as channel.render]
    [metabase.events.core :as events]
@@ -92,7 +93,8 @@
     (events/publish-event! :event/alert-send
                            {:id      id
                             :user-id creator_id
-                            :object  {:recipients (notification.dashboard/handlers->audit-recipients handlers)
-                                      :filters    (-> notification-info :alert :parameters)
-                                      :status     delivery-status
-                                      :run_id     (task-history/current-run-id)}})))
+                            :object  (m/assoc-some
+                                      {:recipients (notification.dashboard/handlers->audit-recipients handlers)
+                                       :filters    (-> notification-info :alert :parameters)
+                                       :status     delivery-status}
+                                      :run_id (task-history/current-run-id))})))

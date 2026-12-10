@@ -1,5 +1,6 @@
 (ns metabase.notification.payload.impl.dashboard
   (:require
+   [medley.core :as m]
    [metabase.channel.email.result-attachment :as email.result-attachment]
    [metabase.channel.render.core :as channel.render]
    [metabase.events.core :as events]
@@ -128,7 +129,8 @@
     (events/publish-event! :event/subscription-send
                            {:id      id
                             :user-id creator_id
-                            :object  {:recipients (handlers->audit-recipients handlers)
-                                      :filters    (-> notification-info :dashboard_subscription :parameters)
-                                      :status     delivery-status
-                                      :run_id     (task-history/current-run-id)}})))
+                            :object  (m/assoc-some
+                                      {:recipients (handlers->audit-recipients handlers)
+                                       :filters    (-> notification-info :dashboard_subscription :parameters)
+                                       :status     delivery-status}
+                                      :run_id (task-history/current-run-id))})))

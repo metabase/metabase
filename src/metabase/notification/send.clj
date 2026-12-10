@@ -184,12 +184,9 @@
     notification-info))
 
 (defmulti do-after-notification-sent
-  "Runs after the handlers of a send, by `:payload_type`: also when the send was skipped or failed, and before the
-  send throws its delivery failure. `skipped?` is true when the payload gave a skip reason and no handler ran.
-  `delivery-status` is `:failed` when a message failed or a handler failed to render, and no message was delivered;
-  `:partial` when such a failure happened and at least one message was delivered; and `:delivered` otherwise, also
-  for a skipped send. A message is one item that `channel/render-notification` returned, for example one email to
-  several recipients; it counts as delivered when `channel/send!` returned for it."
+  "Runs after the handlers of a send, by `:payload_type`, also when the send was skipped or a message failed.
+  `skipped?` is true when the payload gave a skip reason and no handler ran. `delivery-status` is the value of
+  [[delivery-status]]."
   {:arglists '([notification-info notification-payload skipped? delivery-status])}
   (fn [notification-info _notification-payload _skipped? _delivery-status]
     (:payload_type notification-info)))
@@ -198,6 +195,9 @@
   nil)
 
 (defn- delivery-status
+  "The outcome of the messages of a send, from the `failures` of its handlers and the count of `delivered` messages:
+  `:failed` when something failed and no message was delivered, `:partial` when something failed and at least one
+  message was delivered, and `:delivered` otherwise, also when there were no messages."
   [failures delivered]
   (cond
     (empty? failures) :delivered
@@ -283,6 +283,7 @@
                         (finally
                           (channel/delete-attachment-dir! attachment-dir)))))
                   (log/info "Done processing notification")))
+              ;; before the throw, so that a send that failed still gets its audit row
               (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason)
                                           (delivery-status @failures @delivered))
               (throw-when-handlers-failed id @failures)
