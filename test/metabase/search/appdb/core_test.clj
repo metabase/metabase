@@ -14,6 +14,7 @@
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.search.permissions :as search.permissions]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -108,6 +109,18 @@
           (events/publish-event! :event/setting-update {:details {:key :site-locale}})
           (is (not (realized? reindex-connectable))))
         (is (nil? (deref reindex-connectable 5000 ::timed-out)))))))
+
+(deftest locale-change-in-a-worktree-reindexes-the-default-worktree-test
+  (when (and config/ee-available? (contains? #{:mysql :postgres} (mdb/db-type)))
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "locale-change-test-branch"}]
+      (let [reindexed-in-a-worktree? (promise)]
+        (with-redefs [search.engine/reindex! (fn [& _]
+                                               (deliver reindexed-in-a-worktree? (mdb/non-default-worktree?)))]
+          ;; synchronous, since the transaction of `mt/with-temp` rolls back, which drops an after-commit reindex
+          (binding [search.ingestion/*force-sync* true]
+            (mdb/with-worktree-scope worktree-id
+              (events/publish-event! :event/setting-update {:details {:key :site-locale}})))
+          (is (false? (deref reindexed-in-a-worktree? 5000 ::timed-out))))))))
 
 (deftest locale-change-rebuilds-the-index-in-the-new-language-test
   (when (= :postgres (mdb/db-type))

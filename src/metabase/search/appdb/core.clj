@@ -198,7 +198,9 @@
   (when (and (= :site-locale (-> event :details :key)) (contains? #{:mysql :postgres} (mdb/db-type)))
     (let [reindex! (fn []
                      (log/info "Reindexing appdb index because the site locale changed.")
-                     (search.engine/reindex! :search.engine/appdb {}))]
+                     ;; the index holds the default worktree's rows, whichever worktree the admin works in
+                     (mdb/with-default-worktree-scope
+                       (search.engine/reindex! :search.engine/appdb {})))]
       (if search.ingestion/*force-sync*
         (reindex!)
         (mdb/do-after-commit #(future (reindex!)))))))
