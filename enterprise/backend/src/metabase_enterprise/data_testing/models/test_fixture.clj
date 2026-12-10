@@ -164,8 +164,8 @@
   {:synced-items data-testing.db/synced-test-fixture-items})
 
 (mu/defn- dependency-items :- [:maybe :map]
-  "The query of the TestFixtures that the dependencies lists hold for `opts`: every TestFixture for a user who may
-  enter Data Studio, and none for anyone else."
+  "The `:items` fn of the fixture spec: the query of every TestFixture for an admin or a data analyst, and nil for any
+  other user."
   [{:keys [is-superuser? is-data-analyst?]} :- :metabase.dependencies.items/items-opts]
   (when (or is-superuser? is-data-analyst?)
     (data-testing.db/dependency-test-fixture-items)))

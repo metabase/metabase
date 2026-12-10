@@ -883,7 +883,8 @@
             [:= (u/qualified-key :saved_test subject-key) :subject_items.entity_id]]})
 
 (mu/defn dependency-test-fixture-items :- :map
-  "The query of every TestFixture, as `entity_id`, `name`, and a null `location`."
+  "A HoneySQL query that selects every TestFixture, with the columns `entity_id`, `name`, and `location`. Nothing holds
+  a fixture, so `location` is null."
   []
   {:select [[:test_fixture.id :entity_id] [:test_fixture.name :name] [nil :location]]
    :from   [[(t2/table-name :model/TestFixture) :test_fixture]]})

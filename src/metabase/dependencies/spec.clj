@@ -11,10 +11,13 @@
     leaves it out unless the request names its type.
   - `:counts-as-use-of`, the entity types to which an edge from the entity counts as a use in the list of
     unreferenced entities. Without it, every edge from the entity counts.
-  - `:items`, a fn of the `:metabase.dependencies.items/items-opts` returning the full HoneySQL query of the entities
-    the dependencies lists hold for them, as `entity_id`, `name` and `location`, which reads the user's permissions
-    itself, or nil when the user reads none; the lists and the visibility of the graph hold no entity of a model
-    without it.
+  - `:items`, a fn that takes the options of a dependency list (`:metabase.dependencies.items/items-opts`) and
+    returns a HoneySQL query, or nil. The query selects one row for each entity of the model that the user is allowed
+    to see in the dependency graph: `{:keys [entity_id name location]}`. The fn returns nil when the user is
+    allowed to see none of them. The dependency graph shows no entity of a model whose spec has no `:items`.
+    - `items-opts`: `{:keys [user-id is-superuser? is-data-analyst? include-archived include-personal-collections?
+      include-internal? include-sample-databases? card-types]}`
+    - `location`: the name of what holds the entity, such as its collection.
   - `:hydrate`, a fn of a vector of rows returning them with what `:dependencies` needs, loaded in bulk.
   - `:dependencies`, a pure fn of a hydrated row returning its dependencies as `{entity-type #{entity-id}}`, which
     makes the job compute the entity's dependencies.
