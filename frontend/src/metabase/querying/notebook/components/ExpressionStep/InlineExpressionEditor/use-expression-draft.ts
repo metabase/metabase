@@ -28,7 +28,6 @@ type DraftRun = {
   source: string;
   formula: string;
   name: string;
-  /** The name that AI gave the formula, which a new column takes unless the user named it. */
   suggestedName?: string;
   previewQuery: Lib.Query | null;
 };
@@ -140,7 +139,7 @@ export function useExpressionDraft({
       }
       // running the same formula again keeps the name that AI gave it
       const suggestedName =
-        generated != null
+        generated !== undefined
           ? generated.suggestedName
           : getSuggestedName(source, lastRun);
       const submission = ++submissionRef.current;
@@ -197,14 +196,13 @@ export function useExpressionDraft({
   );
 
   /**
-   * Puts a formula that AI generated in the draft and runs it, with the name that AI gave
-   * it. A formula that doesn't compile in this step leaves the draft as it is, and its
-   * error is returned.
+   * A formula that doesn't compile in this step leaves the draft as it is, and its error
+   * is returned.
    */
   const runGenerated = useCallback(
     async (source: string, name?: string): Promise<string | null> => {
       const { error, expressionClause } = compile(source);
-      if (error != null || expressionClause == null) {
+      if (error !== null || expressionClause === null) {
         return error?.message ?? t`Invalid expression`;
       }
       const suggestedName = name?.trim() || undefined;

@@ -2,14 +2,13 @@ import cx from "classnames";
 import { type KeyboardEvent, type RefObject, useEffect } from "react";
 import { jt, t } from "ttag";
 
-import { Icon, Textarea, UnstyledButton } from "metabase/ui";
+import { Box, Flex, Icon, Textarea, UnstyledButton } from "metabase/ui";
 
 import S from "./AiPrompt.module.css";
 
 type AiPromptProps = {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   prompt: string;
-  /** The current formula, which the prompt asks AI to change. */
   attachment: string | null;
   isGenerating: boolean;
   onPromptChange: (prompt: string) => void;
@@ -57,13 +56,20 @@ export function AiPrompt({
     </kbd>
   );
   const placeholder =
-    attachment != null
+    attachment !== null
       ? jt`Ask AI, or type ${key} to edit the expression`
       : jt`Ask AI, or type ${key} to write an expression`;
 
   return (
-    <div className={S.aiPrompt}>
-      <div className={S.field}>
+    <Flex
+      className={S.aiPrompt}
+      direction="column"
+      flex={1}
+      gap="1.375rem"
+      miw={0}
+      maw="50rem"
+    >
+      <Box pos="relative" miw={0}>
         <Textarea
           ref={inputRef}
           variant="unstyled"
@@ -82,18 +88,41 @@ export function AiPrompt({
           onKeyDown={handleKeyDown}
         />
         {prompt === "" && (
-          <div className={S.placeholder} aria-hidden>
+          <Box
+            className={S.placeholder}
+            pos="absolute"
+            inset={0}
+            c="text-disabled"
+            fz="md"
+            lh="1.25rem"
+            aria-hidden
+          >
             {placeholder}
-          </div>
+          </Box>
         )}
-      </div>
-      {attachment != null && (
-        <div
+      </Box>
+      {attachment !== null && (
+        <Flex
           className={cx(S.attachment, { [S.isDisabled]: isGenerating })}
+          align="center"
+          gap="xxs"
+          maw="20rem"
+          h="1.5rem"
+          px="sm"
           data-testid="ai-prompt-attachment"
           onDoubleClick={isGenerating ? undefined : onEnterCode}
         >
-          <span className={S.attachmentCode}>= {attachment}</span>
+          <Box
+            component="span"
+            className={S.attachmentCode}
+            flex={1}
+            miw={0}
+            fz="0.6875rem"
+            fw={500}
+            lh="0.75rem"
+          >
+            = {attachment}
+          </Box>
           <UnstyledButton
             className={S.removeButton}
             aria-label={t`Remove the expression`}
@@ -102,8 +131,8 @@ export function AiPrompt({
           >
             <Icon name="close" size={12} />
           </UnstyledButton>
-        </div>
+        </Flex>
       )}
-    </div>
+    </Flex>
   );
 }

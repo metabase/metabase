@@ -19,10 +19,8 @@ type UseFormulaGenerationOptions = {
 };
 
 /**
- * Asks AI for a custom column formula, one request at a time.
- *
- * `stop`, a newer request, and unmounting cancel the request in flight, so its answer is
- * never returned.
+ * Runs one request at a time. `stop`, a newer request, and unmounting cancel the request
+ * in flight, so its answer is never returned.
  */
 export function useFormulaGeneration({
   query,
@@ -46,7 +44,7 @@ export function useFormulaGeneration({
       prompt: string,
       source: string,
     ): Promise<FormulaGenerationResult> => {
-      if (generator == null) {
+      if (generator === null) {
         return { status: "cancelled" };
       }
       const result = getFormulaGenerationRequest({

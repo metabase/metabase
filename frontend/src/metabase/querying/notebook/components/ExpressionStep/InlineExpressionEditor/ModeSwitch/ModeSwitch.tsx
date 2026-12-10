@@ -2,7 +2,7 @@ import cx from "classnames";
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
-import { Icon, Tooltip, UnstyledButton } from "metabase/ui";
+import { Flex, Icon, Tooltip, UnstyledButton } from "metabase/ui";
 
 import type { EditorMode } from "../use-ask-ai";
 
@@ -17,11 +17,7 @@ type ModeSwitchProps = {
   onChange: (mode: EditorMode) => void;
 };
 
-/**
- * The switch between the Ask AI prompt and the code, on the left edge of the editor.
- *
- * Ask AI uses the single sparkle of the design. The shared `sparkles` icon has two.
- */
+/** Ask AI uses the single sparkle of the design, because the shared `sparkles` icon has two. */
 export function ModeSwitch({ mode, disabled, onChange }: ModeSwitchProps) {
   const options: { value: EditorMode; label: string; icon: ReactNode }[] = [
     {
@@ -37,7 +33,13 @@ export function ModeSwitch({ mode, disabled, onChange }: ModeSwitchProps) {
   ];
 
   return (
-    <div className={S.modeSwitch} role="radiogroup" aria-label={t`Mode`}>
+    <Flex
+      className={S.modeSwitch}
+      direction="column"
+      w="2rem"
+      role="radiogroup"
+      aria-label={t`Mode`}
+    >
       {options.map((option) => {
         const isSelected = mode === option.value;
         return (
@@ -55,6 +57,6 @@ export function ModeSwitch({ mode, disabled, onChange }: ModeSwitchProps) {
           </Tooltip>
         );
       })}
-    </div>
+    </Flex>
   );
 }

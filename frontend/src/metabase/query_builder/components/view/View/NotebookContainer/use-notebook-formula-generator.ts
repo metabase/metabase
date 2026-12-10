@@ -14,7 +14,6 @@ import type {
 } from "metabase/querying/notebook/components/FormulaGeneratorProvider";
 import { useSetting } from "metabase/settings";
 
-/** Generates the notebook's formulas with Metabot, for users who may ask it questions. */
 export function useNotebookFormulaGenerator(): FormulaGenerator {
   const [generateCustomExpression] = useGenerateCustomExpressionMutation();
   const { hasNlqAccess, isLoading } = useUserMetabotPermissions();
@@ -38,7 +37,7 @@ export function useNotebookFormulaGenerator(): FormulaGenerator {
       if (signal.aborted || isAbortError(error)) {
         return { status: "cancelled" };
       }
-      if (data == null) {
+      if (data === undefined) {
         return {
           status: "error",
           message: getErrorMessage(

@@ -9,7 +9,7 @@ type FormulaGeneratorProviderProps = {
   children: ReactNode;
 };
 
-/** Lets the notebook's expression editors generate formulas with AI. Without it, they offer code only. */
+/** Without this provider, the expression editors offer code only. */
 export function FormulaGeneratorProvider({
   generator,
   children,

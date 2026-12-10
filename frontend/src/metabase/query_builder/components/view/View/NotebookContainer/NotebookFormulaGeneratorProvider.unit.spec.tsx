@@ -36,7 +36,7 @@ function FormulaGeneratorConsumer() {
     <div>
       <div>{`Access: ${generator?.access}`}</div>
       <button onClick={handleGenerate}>Generate</button>
-      {expression != null && <div>{`Generated: ${expression}`}</div>}
+      {expression !== null && <div>{`Generated: ${expression}`}</div>}
     </div>
   );
 }

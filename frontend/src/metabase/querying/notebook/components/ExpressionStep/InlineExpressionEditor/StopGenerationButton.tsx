@@ -6,7 +6,6 @@ type StopGenerationButtonProps = {
   onStop: () => void;
 };
 
-/** The loader while AI generates a formula, and the button that stops it. */
 export function StopGenerationButton({ onStop }: StopGenerationButtonProps) {
   return (
     <Group gap="lg" wrap="nowrap">

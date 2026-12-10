@@ -12,7 +12,6 @@ export type FormulaGenerationResult =
   | { status: "error"; message: string }
   | { status: "cancelled" };
 
-/** Generates formulas with AI for the notebook's expression editors. */
 export type FormulaGenerator = {
   access: FormulaGeneratorAccess;
   /** Resolves to `cancelled` when `signal` aborts the request. */

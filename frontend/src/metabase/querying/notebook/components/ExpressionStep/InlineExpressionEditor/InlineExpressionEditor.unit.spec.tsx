@@ -121,7 +121,7 @@ function Harness({
 
   useMount(() => openEditor(STEP_ID, target));
 
-  if (activeEditor == null) {
+  if (activeEditor === null) {
     return null;
   }
   return (
@@ -186,7 +186,7 @@ async function setup({
     </NotebookWithSidePanel>
   );
   renderWithProviders(
-    generator != null ? (
+    generator !== undefined ? (
       <FormulaGeneratorProvider generator={generator}>
         {harness}
       </FormulaGeneratorProvider>
@@ -199,7 +199,7 @@ async function setup({
   function getAddedExpressionNames() {
     expect(updateQuery).toHaveBeenCalled();
     const lastQuery = updateQuery.mock.lastCall?.[0];
-    if (lastQuery == null) {
+    if (lastQuery === undefined) {
       return [];
     }
     return Lib.expressions(lastQuery, 0).map(

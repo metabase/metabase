@@ -9,7 +9,6 @@
 }
 
 .modeSwitch {
-  display: flex;
   flex-shrink: 0;
   align-self: stretch;
   /* over the frame's border, so that two 32px cells fill the frame's height */

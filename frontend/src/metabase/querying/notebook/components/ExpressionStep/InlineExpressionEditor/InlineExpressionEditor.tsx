@@ -19,6 +19,7 @@ import {
 import { ExpressionListPanel } from "metabase/querying/components/expressions/ExpressionListPanel";
 import type { ExpressionError } from "metabase/querying/expressions";
 import { Box, Flex } from "metabase/ui";
+import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 
 import { findExpression } from "../../../../components/FormulaEditor";
@@ -115,8 +116,8 @@ export function InlineExpressionEditor({
   const rowRef = useRef<HTMLDivElement>(null);
 
   /**
-   * Moves the focus to the end of the code, unless the user has moved it out of the editor,
-   * for example to rename the column while AI answers.
+   * Does nothing when the user has moved the focus out of the editor, for example to rename
+   * the column while AI answers.
    */
   const focusCodeEnd = useCallback(() => {
     const focused = document.activeElement;
@@ -171,7 +172,7 @@ export function InlineExpressionEditor({
 
   useEffect(() => {
     const view = editorRef.current?.view;
-    if (isAiMode && view != null) {
+    if (isAiMode && view !== undefined) {
       closeCompletion(view);
     }
   }, [isAiMode]);
@@ -280,7 +281,7 @@ export function InlineExpressionEditor({
         pr="xl"
       >
         {ai.isAvailable && (
-          <div className={S.modeSwitch}>
+          <Flex className={S.modeSwitch}>
             <ModeSwitch
               mode={ai.mode}
               disabled={ai.isGenerating}
@@ -288,7 +289,7 @@ export function InlineExpressionEditor({
                 mode === "ai" ? ai.enterAi() : ai.enterCode()
               }
             />
-          </div>
+          </Flex>
         )}
         {isAiMode && (
           <AiPrompt
@@ -352,7 +353,7 @@ export function InlineExpressionEditor({
           )}
         </Flex>
       </Flex>
-      {errorMessage != null && <ErrorBar message={errorMessage} />}
+      {isNotNull(errorMessage) && <ErrorBar message={errorMessage} />}
       {!isAiMode && portal}
       {!isAiMode && functionHoverPortal}
       {sidePanelContainer !== null &&

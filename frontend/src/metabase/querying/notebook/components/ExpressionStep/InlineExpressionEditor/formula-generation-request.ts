@@ -27,15 +27,12 @@ type FormulaGenerationRequestOptions = {
   stageIndex: number;
   columns: Lib.ColumnMetadata[];
   prompt: string;
-  /** The current formula, which the prompt changes. Empty for a new formula. */
   source: string;
 };
 
 /**
- * Builds the request that asks AI for a custom column formula. Columns are named the way
- * the formula references them.
- *
- * Returns an error for the user when the endpoint would reject the request.
+ * Columns are named the way the formula references them. Returns an error for the user
+ * when the endpoint would reject the request.
  */
 export function getFormulaGenerationRequest({
   query,
@@ -72,7 +69,7 @@ export function getFormulaGenerationRequest({
       message: t`AI can't change a formula longer than ${MAX_SOURCE_LENGTH} characters.`,
     };
   }
-  if (databaseId == null || references.length === 0) {
+  if (databaseId === null || references.length === 0) {
     return {
       status: "error",
       message: t`There are no columns a formula could use.`,
@@ -86,7 +83,7 @@ export function getFormulaGenerationRequest({
   }
   const isAnyNameTooLong =
     references.some(({ name }) => name.length > MAX_NAME_LENGTH) ||
-    (tableName != null && tableName.length > MAX_NAME_LENGTH);
+    (tableName !== null && tableName.length > MAX_NAME_LENGTH);
   if (isAnyNameTooLong) {
     return {
       status: "error",
@@ -133,7 +130,7 @@ function getColumnType(column: Lib.ColumnMetadata): ColumnType | null {
 function getTableName(query: Lib.Query, stageIndex: number): string | null {
   const tableId = Lib.primarySourceTableId(query);
   const table =
-    tableId != null ? Lib.tableOrCardMetadata(query, tableId) : null;
+    tableId !== null ? Lib.tableOrCardMetadata(query, tableId) : null;
   const name = table
     ? Lib.displayInfo(query, stageIndex, table).displayName.trim()
     : "";

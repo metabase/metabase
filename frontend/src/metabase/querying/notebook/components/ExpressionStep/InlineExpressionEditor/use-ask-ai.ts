@@ -16,21 +16,14 @@ type UseAskAiOptions = {
   stageIndex: number;
   target: NotebookEditorTarget;
   availableColumns: Lib.ColumnMetadata[];
-  /** The formula in the code editor. */
   source: string;
   onSourceChange: (source: string) => void;
-  /**
-   * Puts a generated formula in the code and runs it, with the name that AI gave it.
-   * Returns why it can't, or null.
-   */
+  /** Returns why the generated formula can't run, or null. */
   onGenerated: (expression: string, name?: string) => Promise<string | null>;
-  /** Called after the editor switches to code mode, to focus the code. */
   onEnterCode: () => void;
 };
 
 /**
- * The Ask AI mode of the editor: the prompt, the formula attached to it, and the request.
- *
  * A new column starts in Ask AI mode when AI is available. An existing one starts in code
  * mode. A generated formula that is valid goes into the code and runs.
  */
@@ -110,7 +103,7 @@ export function useAskAi({
       return;
     }
     const compileError = await onGenerated(result.expression, result.name);
-    if (compileError != null) {
+    if (compileError !== null) {
       setError(t`The generated formula doesn't work here: ${compileError}`);
       return;
     }

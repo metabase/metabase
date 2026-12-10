@@ -9,8 +9,6 @@ type NotebookFormulaGeneratorProviderProps = {
 };
 
 /**
- * Lets the notebook's custom column editor ask Metabot for formulas.
- *
  * The request state re-renders only this component, and not the notebook. A notebook
  * render builds new step queries, and a draft preview of a step ends when its query changes.
  */
