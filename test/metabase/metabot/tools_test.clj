@@ -314,17 +314,17 @@
   (let [entries (agent-tools/->entries [tool-var] (atom {}) nil :internal)]
     (self.schema/tool-function (val (first entries)))))
 
-(deftest ^:parallel construct-notebook-query-hides-reasoning-test
+(deftest ^:parallel construct-notebook-query-published-definition-test
   (let [{:keys [description parameters]} (published #'agent-tools/construct-notebook-query-tool)]
-    (testing "the published parameters hold no `reasoning`, which no code reads"
-      (is (not (contains? (:properties parameters) :reasoning))))
+    (testing "the published parameters keep the optional `reasoning`"
+      (is (contains? (:properties parameters) :reasoning)))
     (testing "the description holds no repository path"
       (is (not (str/includes? description "resources/"))))
-    (testing "the description says that the tool takes an MBQL 5 query"
-      (is (str/includes? description "MBQL 5")))))
+    (testing "the description keeps the sentence that the evals measured on master"
+      (is (str/includes? description "Accepts an MBQL 5 query as a JSON object")))))
 
 (deftest ^:parallel construct-notebook-query-accepts-reasoning-test
-  (testing "a call that still sends `reasoning` passes the argument check"
+  (testing "a call that sends `reasoning` passes the argument check"
     (mt/with-dynamic-fn-redefs [construct/execute-representations-query
                                 (fn [_ & _]
                                   {:structured-output {:query-id "q-1", :query {:database 1}, :result-columns []}})
