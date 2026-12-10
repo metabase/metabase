@@ -243,6 +243,17 @@ export const V5_SIDE_BY_SIDE_EXAMPLES: SideBySideExample[] = [
     hint: "Six components sharing twenty dimensions, to show how the two halves scroll.",
     terms: SIX_TERMS_MANY_DIMENSIONS,
   },
+  {
+    id: "cancellations-per-new-account",
+    name: "Cancellations per new account (one measure twice)",
+    hint: "New accounts · Canceled ÷ New accounts. A measure used twice gets one column, so Canceled At on top and Created At below can't be mapped yet.",
+    terms: [
+      term("new-accounts", "New accounts", "top", [
+        ...dimensionsOf("Accounts"),
+        column("Accounts", "Canceled At", "date"),
+      ]),
+    ],
+  },
 ];
 
 const DEFAULT_V5_SIDE_BY_SIDE_EXAMPLE = "revenue-per-active-user";

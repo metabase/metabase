@@ -73,6 +73,13 @@ export const SEGMENTS: Segment[] = [
     conditions: ["Active subscription = true"],
   },
   {
+    id: "segment:accounts-canceled",
+    name: "Canceled",
+    table: "Accounts",
+    // In the Sample Database, exactly the accounts with a Canceled At.
+    conditions: ["Active subscription = false"],
+  },
+  {
     id: "segment:invoices-business",
     name: "Business plan",
     table: "Invoices",

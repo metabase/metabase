@@ -428,6 +428,17 @@ export const EXAMPLES: MetricExample[] = [
     where: [],
   },
   {
+    id: "cancellations-per-new-account",
+    name: "Cancellations per new account",
+    hint: "Accounts canceled in a month over accounts created that month: the same measure twice, by Canceled At on top and Created At below. One column per measure can't map that yet.",
+    formula: [
+      { measure: "New accounts", filters: ["Active subscription = false"] },
+      "÷",
+      "New accounts",
+    ],
+    where: [],
+  },
+  {
     id: "gizmo-average-order-value",
     name: "Gizmo average order value",
     hint: "The same filter on each measure.",
