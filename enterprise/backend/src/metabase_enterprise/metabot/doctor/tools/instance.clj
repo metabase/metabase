@@ -6,7 +6,7 @@
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    ;; Only for `mdb/db-type`: the app-DB type is a status field, and no other module's `:api` gives it.
-   #_{:clj-kondo/ignore [:discouraged-namespace]}
+   ^{:clj-kondo/ignore [:discouraged-namespace]}
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.metabot.tools.core :as tools]
