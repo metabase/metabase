@@ -227,7 +227,6 @@
                     (shell/sh* {:quiet? true}
                                "tmux" "new-session" "-d" "-s" bootstrap)
                     true)))]
-
           ;; Synchronous workmux invocation. With --config we don't touch
           ;; ./.workmux.yaml. When not attached we pass -s (own session)
           ;; and -b (background — skip switch-client, which fails with no
@@ -239,7 +238,6 @@
                           "--name" session-name
                           "-P" prompt-file]
                          (when-not attached? ["-s" "-b"])))
-
           ;; If we had to spin up the bootstrap session and the real
           ;; autobot session is now live, clean up the bootstrap so it
           ;; doesn't clutter `tmux ls`. Only kill it when at least one
@@ -421,7 +419,6 @@
       (when (str/blank? command)
         (println (c/red "--command is required"))
         (u/exit 1))
-
       ;; Check for running tmux session
       (when (tmux-session-running? session-name)
         (println (c/red "Session " session-name " is already running!"))
@@ -431,7 +428,6 @@
         (println)
         (println (str "Stop it first with: /autobot-stop " session-name))
         (u/exit 1))
-
       ;; Write the prompt to a temp file — passed to workmux -P for the agent's initial prompt.
       ;; The file is consumed before this fn returns; deleteOnExit ensures cleanup even on crash.
       (let [prompt-file (str (System/getProperty "java.io.tmpdir") "/.autobot-prompt-" session-name ".md")]
@@ -518,16 +514,29 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Session management
 
+(defn- dev-instance!
+  "Run `dev-instance <subcommand>` for the session's worktree, and warn when it fails. The task is this
+   checkout's, since the session's branch can be older than the task.
+   `stop` and `down` kill every process the instance started, through the instance's containment.
+   Does nothing for a session whose worktree is gone."
+  [wt-path subcommand]
+  (when (and (seq wt-path) (fs/directory? wt-path))
+    (println (c/yellow "Running dev-instance " subcommand " for " wt-path "..."))
+    (let [mage                   (str (fs/path u/project-root-directory "bin" "mage"))
+          {:keys [exit out err]} (shell/sh* {:quiet? true} mage "dev-instance" "--root" wt-path subcommand)]
+      (when-not (zero? exit)
+        (println (c/red "dev-instance " subcommand " failed. Processes or containers of the instance may be left:"))
+        (doseq [line (concat out err)]
+          (println (c/red "  " line)))
+        (println (c/red "Run " mage " dev-instance --root " wt-path " status to see them."))))))
+
 (defn stop!
-  "Stop a session (kill tmux + dev env, keep worktree).
+  "Stop a session (kill tmux + dev instance, keep worktree).
    Works with a session name argument, or detects current session if no args."
   [{:keys [arguments]}]
   (let [session (resolve-session-name (first arguments))
         wt-path (worktree-path session)]
-    ;; Stop dev environment
-    (when (and wt-path (seq wt-path))
-      (println (c/yellow "Stopping dev environment in " wt-path "..."))
-      (shell/sh* {:quiet? true :dir wt-path} "./bin/mage" "-bot-dev-env" "--down"))
+    (dev-instance! wt-path "stop")
     ;; Kill tmux session
     (println (c/yellow "Stopping tmux session: " session "..."))
     (shell/sh* {:quiet? true} "tmux" "kill-session" "-t" session)
@@ -540,6 +549,9 @@
    Works with a session name argument, or detects current session if no args."
   [{:keys [arguments]}]
   (let [session (resolve-session-name (first arguments))]
+    ;; Remove the dev instance here, and not only in the template's pre_remove hook: the per-launch config
+    ;; file that holds the hook is deleted once the session is launched.
+    (dev-instance! (worktree-path session) "down")
     (println (c/yellow "Removing worktree: " session "..."))
     (shell/sh* {:quiet? true} "workmux" "remove" "-f" session)
     (shell/sh* {:quiet? true} "tmux" "kill-session" "-t" session)

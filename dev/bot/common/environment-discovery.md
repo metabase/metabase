@@ -5,11 +5,11 @@
    ```bash
    mkdir -p .bot/autobot {{OUTPUT_DIR}}/output {{OUTPUT_DIR}}/tmp && touch .bot/autobot/llm-status.txt
    ```
-   - `.bot/autobot/llm-status.txt` is displayed in the status pane in autobot mode. Nothing else creates it, so it must be touched here. In direct-run mode no one reads it but having it present is harmless.
+   - `.bot/autobot/llm-status.txt` is displayed in the status pane in autobot mode. The autobot component of the dev instance creates it when it starts. Where that component doesn't run, such as PR-env mode, nothing else creates it, so it must be touched here. In direct-run mode no one reads it but having it present is harmless.
    - `{{OUTPUT_DIR}}/output/` is where Playwright screenshots and API-response captures land. Playwright calls fail with `ENOENT` if this doesn't exist before the first screenshot.
    - `{{OUTPUT_DIR}}/tmp/` is where intermediate files go (prompt fragments, etc).
 3. Read `.bot/autobot/llm-status.txt` using the `Read` tool — it now exists (from step 2) so Read will succeed, and this unlocks later `Write` calls to the same file (the Write tool requires a prior Read on existing files).
-4. Wait for backend: run `./bin/mage -bot-preflight-health` (retries for up to 5 minutes). If it times out, **STOP and tell the user** to check the backend logs. In PR-env mode the backend is already running remotely; this still works because preflight only polls the health endpoint.
+4. Wait for backend: run `./bin/mage -bot-preflight-health` (retries for up to 5 minutes). If it times out, **STOP and tell the user** to check the backend logs (in an autobot session: `./bin/mage dev-instance logs backend`). In PR-env mode the backend is already running remotely; this still works because preflight only polls the health endpoint.
 5. Load Playwright MCP tools:
    ```
    ToolSearch: select:mcp__playwright__browser_navigate,mcp__playwright__browser_snapshot,mcp__playwright__browser_click,mcp__playwright__browser_fill,mcp__playwright__browser_type,mcp__playwright__browser_press_key,mcp__playwright__browser_hover,mcp__playwright__browser_take_screenshot,mcp__playwright__browser_close,mcp__playwright__browser_evaluate,mcp__playwright__browser_console_messages,mcp__playwright__browser_network_requests

@@ -88,7 +88,8 @@
 
 (defn print-log!
   "Prints the last `line-count` lines of the log of the component named `component-name`. With `follow?`, goes on
-  printing what is added to the log until the user interrupts. Throws when the component has no log file."
+  printing what is added to the log until the user interrupts, and goes over to the new log when the component
+  restarts. Throws when the component has no log file."
   [settings component-name {:keys [line-count follow?]}]
   (let [file (log-file settings component-name)]
     (when-not (fs/exists? file)
@@ -96,7 +97,8 @@
                            " starts.")
                       {:file file})))
     (if follow?
-      (p/shell {:continue true} "tail" "-n" (str line-count) "-f" file)
+      ;; -F and not -f: a restart replaces the log file.
+      (p/shell {:continue true} "tail" "-n" (str line-count) "-F" file)
       (run! println (take-last line-count (fs/read-all-lines file))))
     nil))
 

@@ -177,6 +177,7 @@
               ["./bin/mage dev-instance up --edition ee --token none --config-file local/config.yml" "Run the enterprise edition without a licence, and preseed it from a Metabase config file"]
               ["./bin/mage dev-instance up --memory-limit 8G" "Let the instance use 8 GB at most. Without a systemd user session the limit is only the backend's JVM heap"]
               ["./bin/mage dev-instance up --with mise" "Also write the instance's environment to mise.local.toml, until stop or down"]
+              ["./bin/mage dev-instance up --edition ee --token all-features --app-db postgres --with mise --with autobot --bot fixbot" "What an autobot session runs: also set up the bots' directories and environment"]
               ["./bin/mage dev-instance up --app-db postgres:17 --with mysql:oldest" "Use a Postgres 17 container as the app database, and also run the oldest supported MySQL"]
               ["./bin/mage dev-instance status --json" "Print each component with its state and ports, and the processes of the instance, as JSON"]
               ["./bin/mage dev-instance logs backend -f" "Print the end of the backend's log, and go on printing what is added"]
@@ -933,29 +934,6 @@
    :examples [["mage -escherize-fix-whitespace '**/*.clj{,c,s}'" "Removes all lines like '  ' from all clj files"]]
    :arg-schema [:sequential [:string {:name "glob-pattern" :description "Glob pattern to match files"}]]
    :task (task! (fix-whitespace/run-clean parsed))}
-
-  -bot-dev-env
-  {:doc "Stand up (or tear down) an isolated dev environment for this worktree. Interactive prompts when flags omitted."
-   :examples [["./bin/mage -bot-dev-env" "Interactive TUI to configure infra (saves config)"]
-              ["./bin/mage -bot-dev-env --run" "Configure + launch backend/frontend"]
-              ["./bin/mage -bot-dev-env --run --no-frontend" "Configure + backend only"]
-              ["./bin/mage -bot-dev-env --down" "Stop everything for this worktree"]
-              ["./bin/mage -bot-dev-env --status" "Show running containers and processes"]]
-   :requires [[mage.bot.dev-env :as jds-dev-env]]
-   :options [["-e" "--edition EDITION" "ee or oss (default: prompt)"]
-             ["-t" "--token TOKEN" "Token type: all-features, starter-cloud, pro-cloud, pro-self-hosted, none"]
-             [nil "--app-db DB" "App database: h2, postgres, mysql, mariadb (default: prompt)"]
-             [nil "--with SERVICE" "Warehouse service (repeatable): postgres, mysql, mariadb, mongo, clickhouse, ldap, maildev"
-              :multi true :default nil :update-fn conj]
-             [nil "--bot BOT" "Bot name (enables bot-specific config: Docker containers, bot dirs, Playwright dirs)"]
-             [nil "--run" "Also launch backend + frontend in background"]
-             [nil "--no-frontend" "Skip frontend dev server (only with --run)"]
-             [nil "--down" "Stop everything for this worktree"]
-             [nil "--status" "Show current env status"]
-             [nil "--slot SLOT" "Override port slot (0-99)" :parse-fn Integer/parseInt]
-             [nil "--fresh" "Recreate containers from scratch"]
-             [nil "--worktree PATH" "Target a different worktree (default: current)"]]
-   :task (task! (jds-dev-env/dev-env! parsed))}
 
   -bot-setup-worktree
   {:doc "Run final configuration steps after a new worktree is created."

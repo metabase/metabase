@@ -60,7 +60,7 @@
 
 (def ^:private steps [:configure :start :stop :status :ready? :restart-on :logs])
 
-(defn- load-components
+(defn load-components
   "The component maps that the component file `file` yields, each with the file's path as the `:file` of its
   metadata. Throws one error that names the file when the file is missing, fails to load, or yields something
   other than a component map or a vector of component maps."

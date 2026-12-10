@@ -225,3 +225,15 @@ Could not load the component file /home/you/.config/metabase-dev/proxy_route.clj
 ```
 
 That includes `stop` and `down`. Fix the file, or remove it from `:components`, and run the command again.
+
+## Add a component to the repository
+
+A component that other developers or tools need ships in the repository. Put its component file in `mage/src/mage/dev_instance/components/`. The file follows the same contract as a file in your user directory, and `dev-instance` loads every `.clj` file in that directory.
+
+A repository component is off unless you turn it on by name, and the choice is saved like any other `--with` value:
+
+```sh
+./bin/mage dev-instance up --with autobot
+```
+
+`autobot` is the one repository component so far. An autobot session turns it on, together with `mise`, to get the bots' directories under `.bot/`, the Playwright paths, and the Linear API key.

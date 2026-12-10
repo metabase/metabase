@@ -84,8 +84,8 @@ Only pass `--base` when the user explicitly wrote `from <base>`. Omitting it mea
 
 This will:
 - Create a worktree based on the branch (or reuse an existing one)
-- Set up the dev environment with the correct database
-- Start backend + frontend dev servers in tmux panes
+- Start a dev instance with the correct database (`./bin/mage dev-instance up`): the backend and frontend run in the background, not in tmux panes
+- Show the backend and frontend logs in tmux panes
 - Launch Claude with the inner command as its prompt
 
 If a session already exists for this bot+branch, it will tell you to stop it first.

@@ -186,17 +186,30 @@
               component))
           components)))
 
-(defn- with-user-components
-  "`components` followed by the components of the user's component files. Fails when one of those has the name
-  of another component."
-  [components user-components]
+(defn- repository-components
+  "The components of the repository's component files: every `.clj` file directly in `dir`, in the order of the
+  file names. Each is off unless `--with` names it. None when `dir` is nil or does not exist."
+  [dir]
+  (when (and dir (fs/directory? dir))
+    (try
+      (into []
+            (comp (mapcat #(user/load-components (str %)))
+                  (map #(assoc % :default? false)))
+            (sort (fs/glob dir "*.clj")))
+      (catch clojure.lang.ExceptionInfo e
+        (fail (ex-message e))))))
+
+(defn- with-file-components
+  "`components` followed by `file-components`, the components of component files. Fails when one of those has
+  the name of another component."
+  [components file-components]
   (reduce (fn [components component]
             (when (some #(= (:name component) (:name %)) components)
               (fail (str "The component file " (:file (meta component)) " yields a component named "
                          (pr-str (:name component)) ", and another component has that name.")))
             (conj components component))
           (vec components)
-          user-components))
+          file-components))
 
 (defn- dependency-order
   "`components` sorted so that each comes after the components its `:after` names. Components that are free to
@@ -597,7 +610,10 @@
   process, and the only thing read from it is the secret of a licence token. `user-dir` is the developer's
   user directory, which `mage.dev-instance.user` describes: the components of its component files are added
   after `components`, and its default options apply to every instance. Nothing is read when `user-dir` is nil,
-  the default. Prints its output. Throws an `ExceptionInfo` whose message is for the user when the command
+  the default. `repository-dir` is the directory of the repository's component files: every `.clj` file in it
+  is a component file as `mage.dev-instance.user` describes one, and its component is off unless `--with` names
+  it. Those components come after `components` and before the user's. Nothing is read when `repository-dir` is
+  nil, the default. Prints its output. Throws an `ExceptionInfo` whose message is for the user when the command
   fails. Never prompts.
 
   Subcommands: `up`, `stop`, `down`, `status [--json]`, `logs <component>`, `restart <component>`.
@@ -690,7 +706,7 @@
   component, in reverse dependency order, including those that are off, so `:stop` and `:status` must find what
   the component started without the saved files. `stop` and `down` then kill every process that is still in the
   containment, whichever component started it. `down` then deletes `<dir>`."
-  [{:keys [args root components poll-ms task env user-dir]
+  [{:keys [args root components poll-ms task env user-dir repository-dir]
     :or   {root       u/project-root-directory
            components built-in-components
            poll-ms    500
@@ -699,7 +715,9 @@
                       (user/load-config user-dir)
                       (catch clojure.lang.ExceptionInfo e
                         (fail (ex-message e))))
-        components  (with-user-components components (:components user-config))
+        components  (-> components
+                        (with-file-components (repository-components repository-dir))
+                        (with-file-components (:components user-config)))
         parsed      (parse-args components args)]
     (if (:help (:given parsed))
       (print-help task components user-dir)
@@ -727,6 +745,10 @@
               ;; A component's error can quote its settings. No message leaves here with a secret in it.
               (throw (ex-info (process/hide-secrets @configured (ex-message e)) (ex-data e))))))))))
 
+(def ^:private repository-component-directory
+  "The directory of the component files that ship in the repository."
+  (str (fs/path u/project-root-directory "mage" "src" "mage" "dev_instance" "components")))
+
 (defn- root-and-args
   "Returns the worktree to act on and the rest of `args`. The worktree is the path after a leading `--root`,
   made canonical so that it gives the instance identity that the worktree's own task gives. Without the
@@ -746,10 +768,11 @@
   [task args]
   (try
     (let [[root args] (root-and-args args)]
-      (dev-instance! {:args     args
-                      :root     root
-                      :task     task
-                      :user-dir (user/directory (into {} (System/getenv)) (System/getProperty "user.home"))}))
+      (dev-instance! {:args           args
+                      :root           root
+                      :task           task
+                      :repository-dir repository-component-directory
+                      :user-dir       (user/directory (into {} (System/getenv)) (System/getProperty "user.home"))}))
     (catch clojure.lang.ExceptionInfo e
       (when-not (::error (ex-data e))
         (throw e))

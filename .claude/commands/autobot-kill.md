@@ -1,4 +1,4 @@
-Tear down and remove an autobot session (worktree, Docker containers, and tmux).
+Tear down and remove an autobot session (its dev instance with `./bin/mage dev-instance down`, which removes the Docker containers, then the worktree and tmux).
 
 The user provided: `$ARGUMENTS`
 

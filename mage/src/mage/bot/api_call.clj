@@ -19,7 +19,7 @@
   (or (bot-env/resolve-env "MB_JETTY_PORT")
       (do
         (println (c/red "Could not resolve MB_JETTY_PORT for this worktree."))
-        (println (c/yellow "Run ./bin/mage -bot-dev-env to configure the dev environment,"))
+        (println (c/yellow "Start the dev instance with ./bin/mage dev-instance up --with mise,"))
         (println (c/yellow "or export MB_JETTY_PORT in your shell."))
         (u/exit 1))))
 
@@ -58,7 +58,6 @@
     (when (str/blank? api-path)
       (println (c/red "Usage: ./bin/mage -bot-api-call /api/<path> [--method GET|POST|PUT|DELETE] [--api-key <key>] [--body '{...}'] [--raw]"))
       (u/exit 1))
-
     (let [method     (keyword (str/lower-case (or (:method options) "GET")))
           api-key    (:api-key options)
           body       (:body options)
@@ -74,13 +73,11 @@
           headers    (cond-> base-hdr
                        api-key (assoc "x-api-key" api-key)
                        session (assoc "X-Metabase-Session" session))]
-
       ;; Print request info to stderr unless --raw
       (when-not raw?
         (binding [*out* *err*]
           (println (str (str/upper-case (name method)) " " path
                         (if remote? " (remote PR env)" (str " (port " (discover-port) ")"))))))
-
       (let [first-response (do-request {:method method :url url :headers headers :body body})
             ;; In remote mode with session auth, retry once on 401 with a fresh token
             response       (if (and remote? session (= 401 (:status first-response)))
@@ -95,12 +92,10 @@
                              first-response)
             status         (:status response)
             body-str       (:body response)]
-
         ;; Print status to stderr unless --raw
         (when-not raw?
           (binding [*out* *err*]
             (println (str "Status: " status))))
-
         ;; Print response body to stdout
         (when (seq body-str)
           (if (not= (:pretty options) "false")

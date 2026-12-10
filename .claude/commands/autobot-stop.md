@@ -1,4 +1,4 @@
-Stop an autobot session (kill tmux and dev environment, but keep the worktree).
+Stop an autobot session (stop its dev instance with `./bin/mage dev-instance stop` and kill tmux, but keep the worktree and the instance's data).
 
 The user provided: `$ARGUMENTS`
 

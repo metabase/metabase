@@ -89,10 +89,20 @@
     (copy-file! main-path worktree-root path)))
 
 (defn- copy-dirs!
-  "Copy directory trees (APFS copy-on-write) from main worktree to new worktree."
+  "Copy directory trees (APFS copy-on-write) from main worktree to new worktree.
+   `local/dev-instance/` holds the files of a worktree's own dev instance, so the main worktree's is not
+   copied, and the new worktree's survives a rerun."
   [main-path worktree-root]
-  (doseq [path [".cpcache" ".clj-kondo/.cache" ".shadow-cljs" "plugins" "local"]]
-    (copy-tree-if-exists! main-path worktree-root path)))
+  (let [instance-dir (fs/path worktree-root "local" "dev-instance")
+        kept         (fs/path worktree-root ".dev-instance-kept")]
+    (when (and (fs/exists? instance-dir) (not (fs/exists? kept)))
+      (fs/move instance-dir kept))
+    (doseq [path [".cpcache" ".clj-kondo/.cache" ".shadow-cljs" "plugins" "local"]]
+      (copy-tree-if-exists! main-path worktree-root path))
+    (fs/delete-tree instance-dir)
+    (when (fs/exists? kept)
+      (fs/create-dirs (fs/parent instance-dir))
+      (fs/move kept instance-dir))))
 
 (defn- create-symlinks!
   "Create symlinks from main worktree to new worktree."
@@ -184,4 +194,4 @@
     (create-postgres-db! worktree-root)
     (println)
     (println (c/green "Done."))
-    (println (c/cyan "Run ./bin/mage -bot-dev-env to configure the dev environment."))))
+    (println (c/cyan "Run ./bin/mage dev-instance up to start a dev instance."))))
