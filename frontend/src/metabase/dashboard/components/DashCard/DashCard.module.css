@@ -133,3 +133,10 @@
 .isDimmed {
   opacity: 0.5;
 }
+
+/* The card that stays in its place while a copy of it is dragged with Alt (Option) */
+.CopyDragGhost {
+  opacity: 0.5;
+  pointer-events: none;
+  transition: none !important;
+}

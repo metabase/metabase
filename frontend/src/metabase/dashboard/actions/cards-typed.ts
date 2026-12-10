@@ -38,6 +38,10 @@ import {
   trackQuestionReplaced,
   trackSectionAdded,
 } from "../analytics";
+import {
+  generateAdhocCardId,
+  hasUnsavedQuery,
+} from "../components/CardQuerySidebar/adhoc-card";
 import type { SectionLayout } from "../sections";
 import {
   getCurrentDashcards,
@@ -396,9 +400,50 @@ export const replaceCardWithVisualization =
   };
 
 export const DUPLICATE_CARD = "metabase/dashboard/DUPLICATE_CARD";
+/**
+ * PROTOTYPE: the questions that the dashboard owns (built or written on it) are copied too, as new
+ * unsaved questions. Then a change to the copy doesn't change the original card.
+ */
+function copyBuiltQuestions<T extends DashboardCard>(dashcard: T): T {
+  if (!isQuestionDashCard(dashcard)) {
+    return dashcard;
+  }
+  const newIds = new Map<CardId, CardId>();
+  const copy = (card: Card): Card => {
+    if (!hasUnsavedQuery(card) && card.dashboard_id == null) {
+      return card;
+    }
+    const id = generateAdhocCardId();
+    newIds.set(card.id, id);
+    return { ...card, id, dashboard_id: null };
+  };
+  const card = copy(dashcard.card);
+  return {
+    ...dashcard,
+    card,
+    card_id: card.id,
+    series: dashcard.series?.map(copy),
+    parameter_mappings: dashcard.parameter_mappings?.map((mapping) =>
+      "card_id" in mapping && typeof mapping.card_id === "number"
+        ? {
+            ...mapping,
+            card_id: newIds.get(mapping.card_id) ?? mapping.card_id,
+          }
+        : mapping,
+    ),
+  };
+}
+
 export const duplicateCard = createThunkAction(
   DUPLICATE_CARD,
-  ({ id }: { id: DashCardId }) =>
+  ({
+    id,
+    position: droppedAt,
+  }: {
+    id: DashCardId;
+    /** Where the copy goes. Without it, the copy goes in the first free place. */
+    position?: { col: number; row: number };
+  }) =>
     (dispatch, getState) => {
       const dashboard = getDashboard(getState());
       const originalDashcard = getDashCardById(getState(), id);
@@ -410,14 +455,16 @@ export const duplicateCard = createThunkAction(
       const dashcards = getDashcards(getState());
       const tabId = getSelectedTabId(getState());
 
-      const position = getPositionForNewDashCard(
-        getExistingDashCards(dashboards, dashcards, dashboard.id, tabId),
-        originalDashcard.size_x,
-        originalDashcard.size_y,
-      );
+      const position =
+        droppedAt ??
+        getPositionForNewDashCard(
+          getExistingDashCards(dashboards, dashcards, dashboard.id, tabId),
+          originalDashcard.size_x,
+          originalDashcard.size_y,
+        );
 
       const dashcard = {
-        ...originalDashcard,
+        ...copyBuiltQuestions(originalDashcard),
         ...position,
         id: generateTemporaryDashcardId(),
       };

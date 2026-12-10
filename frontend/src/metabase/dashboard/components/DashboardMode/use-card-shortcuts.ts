@@ -1,9 +1,7 @@
 import { useWindowEvent } from "@mantine/hooks";
-import { useRef } from "react";
 
 import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
-import type { DashCardId } from "metabase-types/api";
 
 import { duplicateCard, removeCardFromDashboard } from "../../actions";
 import { SIDEBAR_NAME } from "../../constants";
@@ -25,23 +23,16 @@ const OWN_KEYS_SELECTOR = [
 const usesOwnKeys = (target: EventTarget | null) =>
   target instanceof Element && target.closest(OWN_KEYS_SELECTOR) != null;
 
-const hasSelectedText = () => {
-  const selection = window.getSelection();
-  return selection != null && !selection.isCollapsed;
-};
-
 /**
  * PROTOTYPE (Version B): keys for the selected card while a dashboard is edited. The selected
  * card is the one the "Card" side panel is open on. Backspace or Delete removes it, as its
- * "Delete" button does. Cmd/Ctrl+C remembers it, and Cmd/Ctrl+V then makes a copy of it, as its
- * "Duplicate" button does. The copy is remembered in the app only, not on the clipboard.
+ * "Delete" button does. Cmd/Ctrl+D makes a copy of it, as its "Duplicate" button does.
  */
 export function useCardShortcuts() {
   const dispatch = useDispatch();
   const { isEditing, sidebar } = useDashboardContext();
   const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
   const dashcards = useSelector(getDashcards);
-  const copiedIdRef = useRef<DashCardId | null>(null);
 
   const selectedId =
     sidebar.name === SIDEBAR_NAME.cardQuery ? sidebar.props.dashcardId : null;
@@ -67,18 +58,11 @@ export function useCardShortcuts() {
       }
       return;
     }
-    // copying text that is selected on the page stays the browser's
-    if (isCommand && key === "c" && selected != null && !hasSelectedText()) {
-      copiedIdRef.current = selected.id;
-      return;
-    }
-    if (isCommand && key === "v" && !event.shiftKey) {
-      const copied =
-        copiedIdRef.current == null ? null : dashcards[copiedIdRef.current];
-      if (copied != null && !copied.isRemoved) {
-        // no paste event: the dashboard's own paste of a chart doesn't run as well
+    if (isCommand && key === "d" && !event.shiftKey) {
+      if (selected != null && !selected.isRemoved) {
+        // not the browser's bookmark
         event.preventDefault();
-        dispatch(duplicateCard({ id: copied.id }));
+        dispatch(duplicateCard({ id: selected.id }));
       }
     }
   });

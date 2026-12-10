@@ -2,6 +2,7 @@
 import cx from "classnames";
 import type { ComponentType, ForwardedRef } from "react";
 import { Component, forwardRef } from "react";
+import type { ItemCallback } from "react-grid-layout";
 import type { ConnectedProps } from "react-redux";
 import { t } from "ttag";
 import _ from "underscore";
@@ -20,6 +21,7 @@ import { ContentViewportContext } from "metabase/common/context/ContentViewportC
 import DashboardS from "metabase/css/dashboard.module.css";
 import { getVisibleCardIds } from "metabase/dashboard/utils";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { connect } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import { addUndo } from "metabase/redux/undo";
@@ -40,6 +42,7 @@ import type {
   BaseDashboardCard,
   Card,
   CardId,
+  DashCardId,
   Dashboard,
   DashboardCard,
   DashboardTabId,
@@ -50,6 +53,7 @@ import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 import type { SetDashCardAttributesOpts } from "../actions";
 import {
   addCardToDashboard,
+  duplicateCard,
   fetchCardData,
   markNewCardSeen,
   removeCardFromDashboard,
@@ -121,6 +125,7 @@ const mapStateToProps = (state: State) => ({
 
 const mapDispatchToProps = {
   addCardToDashboard,
+  duplicateCard,
   addUndo,
   removeCardFromDashboard,
   trashDashboardQuestion,
@@ -174,6 +179,8 @@ type DashboardGridInnerProps = DashboardGridForwardedRefProps &
   DashboardGridContext & {
     /** PROTOTYPE: draws dots behind the cards, not the grid's cells */
     hasDotBackground: boolean;
+    /** PROTOTYPE: dragging a card with Alt (Option) held drops a copy of it */
+    canCopyByDragging: boolean;
   };
 
 class DashboardGridInner extends Component<
@@ -442,15 +449,106 @@ class DashboardGridInner extends Component<
     );
   }
 
-  // we need to track whether or not we're dragging so we can disable pointer events on action buttons :-/
-  onDrag = () => {
-    if (!this.state.isDragging) {
-      this.setState({ isDragging: true });
+  // The card that is dragged, and its picture that stays in its place while Alt (Option) is held:
+  // then the drop makes a copy of the card. Pressing or releasing Alt during the drag switches.
+  copyDrag: {
+    id: DashCardId;
+    element: HTMLElement;
+    ghost: HTMLElement;
+    isCopy: boolean;
+  } | null = null;
+
+  setCopyMode = (isCopy: boolean) => {
+    const copyDrag = this.copyDrag;
+    if (copyDrag == null || copyDrag.isCopy === isCopy) {
+      return;
+    }
+    copyDrag.isCopy = isCopy;
+    copyDrag.ghost.style.display = isCopy ? "" : "none";
+    // styles, not classes: the grid sets the classes of its items on each render
+    copyDrag.element.style.cursor = isCopy ? "copy" : "";
+  };
+
+  onCopyKey = (event: KeyboardEvent) => {
+    if (event.key === "Alt") {
+      event.preventDefault();
+      this.setCopyMode(event.type === "keydown");
     }
   };
 
-  onDragStop = () => {
+  onDragStart: ItemCallback = (
+    _layout,
+    oldItem,
+    _newItem,
+    _placeholder,
+    event,
+    element,
+  ) => {
+    const dashcard = this.getVisibleCards().find(
+      (card) => String(card.id) === oldItem.i,
+    );
+    const ghost = element.cloneNode(true);
+    if (
+      !this.props.canCopyByDragging ||
+      dashcard == null ||
+      !(ghost instanceof HTMLElement)
+    ) {
+      return;
+    }
+    ghost.classList.add(DashCardS.CopyDragGhost);
+    ghost.style.display = "none";
+    element.before(ghost);
+    this.copyDrag = { id: dashcard.id, element, ghost, isCopy: false };
+    this.setCopyMode(event.altKey);
+    window.addEventListener("keydown", this.onCopyKey);
+    window.addEventListener("keyup", this.onCopyKey);
+  };
+
+  // we need to track whether or not we're dragging so we can disable pointer events on action buttons :-/
+  onDrag: ItemCallback = (_layout, _oldItem, _newItem, _placeholder, event) => {
+    if (!this.state.isDragging) {
+      this.setState({ isDragging: true });
+    }
+    this.setCopyMode(event.altKey);
+  };
+
+  onDragStop: ItemCallback = (_layout, oldItem, newItem) => {
     this.setState({ isDragging: false });
+    const copyDrag = this.copyDrag;
+    if (copyDrag == null) {
+      return;
+    }
+    this.copyDrag = null;
+    window.removeEventListener("keydown", this.onCopyKey);
+    window.removeEventListener("keyup", this.onCopyKey);
+    const { element, ghost } = copyDrag;
+    element.style.cursor = "";
+    if (
+      !copyDrag.isCopy ||
+      (oldItem.x === newItem.x && oldItem.y === newItem.y)
+    ) {
+      ghost.remove();
+      return;
+    }
+    // The dragged card is hidden and goes back to its place at once, under its picture. The copy
+    // appears where it was dropped. Then the picture gives way to the card.
+    element.style.visibility = "hidden";
+    element.style.transition = "none";
+    setTimeout(() => {
+      this.props.setDashCardAttributes({
+        id: copyDrag.id,
+        attributes: { col: oldItem.x, row: oldItem.y },
+      });
+      this.props.duplicateCard({
+        id: copyDrag.id,
+        position: { col: newItem.x, row: newItem.y },
+      });
+      setTimeout(() => {
+        ghost.remove();
+        element.style.visibility = "";
+        element.style.transition = "";
+      }, 150);
+    });
   };
 
   onDashCardRemove = (dc: DashboardCard) => {
@@ -660,6 +758,7 @@ class DashboardGridInner extends Component<
         containerPadding={[0, 0]}
         rowHeight={rowHeight}
         onLayoutChange={this.onLayoutChange}
+        onDragStart={this.onDragStart}
         onDrag={this.onDrag}
         onDragStop={this.onDragStop}
         isEditing={this.isEditingLayout && !visualizerModalStatus}
@@ -755,6 +854,7 @@ const DashboardGrid = forwardRef<
     onReplaceAllDashCardVisualizationSettings,
     onUpdateDashCardVisualizationSettings,
   } = useDashboardContext();
+  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
 
   if (!dashboard) {
     return null;
@@ -785,6 +885,7 @@ const DashboardGrid = forwardRef<
       {...restProps}
       forwardedRef={ref}
       hasDotBackground
+      canCopyByDragging={prototypeVersion !== "a"}
     />
   );
 });
