@@ -8,6 +8,10 @@ name: Test gate
 # `stack-skip` runs nothing, but callers still enter each suite so that its
 # result job reports the required check.
 #
+# With `throttle` set and `vars.CI_THROTTLE_INTERVAL` at N >= 2, a first-attempt
+# push to master runs CI when it passes a commit count that is a multiple of N.
+# The others get `force-skip` and their run is cancelled (see .github/scripts/ci-throttle.ts).
+#
 # In a stack of PRs, only the ends run CI: the lowest unmerged PR (the one whose
 # base ref is the stack base) and the top PR (the one at the last position).
 # Every PR in between receives a verdict of `stack-skip` which skips tests so it
@@ -25,6 +29,12 @@ on:
           Leave empty to decide on the overrides alone and skip the paths filter.
         type: string
         default: ''
+      throttle:
+        description: >-
+          Apply master slow mode (vars.CI_THROTTLE_INTERVAL). Only the gate of
+          the whole Run tests workflow sets it.
+        type: boolean
+        default: false
     outputs:
       run:
         description: Whether the calling suite should run.
@@ -33,14 +43,14 @@ on:
           && jobs.should-run.outputs.verdict != 'stack-skip'
           && (inputs.filters == ''
           || jobs.should-run.outputs.verdict == 'force-run'
-          || jobs.files-changed.outputs.any == 'true') }}
+          || jobs.should-run.outputs.any == 'true') }}
       matched:
         description: >-
           Which of the requested filters the diff touched, as a JSON array, for suites whose jobs
           map to different filters. A force-run reports every requested filter.
         value: >-
           ${{ (jobs.should-run.outputs.verdict == 'force-run' && jobs.should-run.outputs.filters)
-          || jobs.files-changed.outputs.matched || '[]' }}
+          || jobs.should-run.outputs.matched || '[]' }}
       force-run:
         description: Whether the suite should run in full, ignoring the diff.
         value: ${{ jobs.should-run.outputs.verdict == 'force-run' }}
@@ -58,11 +68,13 @@ jobs:
   should-run:
     name: Decide whether to run
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
-      verdict: ${{ steps.decide.outputs.verdict }}
+      verdict: ${{ steps.throttle.outputs.verdict || steps.decide.outputs.verdict }}
       filters: ${{ steps.decide.outputs.filters }}
       diff-base: ${{ steps.diff-base.outputs.sha }}
+      matched: ${{ steps.match.outputs.matched }}
+      any: ${{ steps.match.outputs.any }}
     steps:
       - name: Decide
         id: decide
@@ -81,6 +93,27 @@ jobs:
           echo "verdict=$VERDICT" | tee -a "$GITHUB_OUTPUT"
           # Echoed back as JSON so a force-run can report every requested filter as matched.
           echo "filters=$(jq -Rc 'split("[,\\s]+";"") | map(select(length > 0))' <<< "$FILTERS")" | tee -a "$GITHUB_OUTPUT"
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        if: &throttle >-
+          ${{ inputs.throttle
+          && github.event_name == 'push'
+          && github.ref_name == 'master'
+          && github.run_attempt == 1
+          && vars.CI_THROTTLE_INTERVAL != '' }}
+        with:
+          sparse-checkout: .github/scripts
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: *throttle
+        with:
+          bun-version-file: package.json
+      - name: Apply master slow mode
+        id: throttle
+        if: *throttle
+        env:
+          CI_THROTTLE_INTERVAL: ${{ vars.CI_THROTTLE_INTERVAL }}
+          BEFORE_SHA: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun .github/scripts/ci-throttle.ts
       # A stacked PR that defers is the bottom or the top, and only the top has a base ref other
       # than the stack's. Callers diff the checkout, which is the PR's merge commit, so the base is
       # the newest commit of the stack's base branch that the merge commit contains. Where the stack
@@ -106,35 +139,27 @@ jobs:
             });
             core.info(`diff-base: ${data.merge_base_commit.sha}`);
             core.setOutput('sha', data.merge_base_commit.sha);
-
-  files-changed:
-    name: Detect changed files
-    needs: should-run
-    if: ${{ needs.should-run.outputs.verdict == 'defer' && inputs.filters != '' }}
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
-    timeout-minutes: 5
-    outputs:
-      matched: ${{ steps.match.outputs.matched }}
-      any: ${{ steps.match.outputs.any }}
-    steps:
       # The filter definitions are the only thing on disk that paths-filter reads.
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        if: ${{ steps.decide.outputs.verdict == 'defer' && inputs.filters != '' }}
         with:
           sparse-checkout: .github
       # No file lists: one filter's list can outgrow the 128 KiB a single environment variable may
       # hold on Linux, and every caller after the gate pays for it. A job that needs the paths runs
       # its own paths filter.
       - name: Test which files changed
+        if: ${{ steps.decide.outputs.verdict == 'defer' && inputs.filters != '' }}
         uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
         id: changes
         with:
           # The API only lists the PR's own files, so a `diff-base` needs git, which an empty token
           # switches paths-filter to. It fetches the commit itself.
-          token: ${{ needs.should-run.outputs.diff-base == '' && github.token || '' }}
-          base: ${{ needs.should-run.outputs.diff-base }}
+          token: ${{ steps.diff-base.outputs.sha == '' && github.token || '' }}
+          base: ${{ steps.diff-base.outputs.sha }}
           filters: .github/file-paths.yaml
       - name: Match the diff against the requested filters
         id: match
+        if: ${{ steps.decide.outputs.verdict == 'defer' && inputs.filters != '' }}
         uses: actions/github-script@v9
         env:
           REQUESTED: ${{ inputs.filters }}

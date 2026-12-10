@@ -22,6 +22,7 @@
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -883,6 +884,22 @@
       (testing "For the Root Collection: if we remove A and C we should get B, D and F"
         (is (= #{"B" "D" "F"}
                (with-current-user-perms-for-collections! [b d e f g]
+                 (effective-children collection/root-collection))))))))
+
+(deftest effective-children-skip-descendants-of-visible-collection-below-hidden-one-test
+  (testing "Collection below hidden one is effective child only of its nearest visible ancestor (#50598)"
+    (with-collection-hierarchy! [{:keys [a b c d e f g]}]
+      (let [effective-children (fn [collection]
+                                 (->> (collection/effective-children collection)
+                                      (filter #(contains? (set (map :id [a b c d e f g])) (:id %)))
+                                      (map :name)
+                                      set))]
+        (with-current-user-perms-for-collections! [a c g]
+          (is (= #{"C"}
+                 (effective-children a)))
+          (is (= #{"G"}
+                 (effective-children c)))
+          (is (= #{"A"}
                  (effective-children collection/root-collection))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -1974,7 +1991,7 @@
                                                         :is_remote_synced true}]
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
-             #"A Collection placed in a remote-synced Collection must also be remote-synced"
+             #"A collection placed in a synced collection must also be synced"
              (collection/create-collections! [{:name "Remote Synced Collection"
                                                :is_remote_synced false
                                                :location (format "/%d/" parent-id)}])))
@@ -2006,7 +2023,7 @@
         (mt/with-temp [:model/Collection parent-collection {}]
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo
-               #"A remote-synced Collection can only be placed in another remote-synced Collection or the root Collection"
+               #"A synced collection can only be placed in another synced collection or the root collection"
                (collection/create-collections! [{:name "Child Remote Synced Collection"
                                                  :is_remote_synced true
                                                  :location (format "/%d/" (:id parent-collection))}]))))))))
@@ -2024,6 +2041,58 @@
                        :model/Collection regular-collection {}]
           (collection/update-collections! [{:id (:id regular-collection) :location (format "/%d/" (:id remote-synced-parent))}] nil)
           (is (true? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id regular-collection)))))))))
+
+(deftest synced-collections-lose-authority-level-test
+  (mt/with-model-cleanup [:model/Collection]
+    (mt/with-temp [:model/Collection synced-parent  {:name "Synced" :location "/" :is_remote_synced true}
+                   :model/Collection regular-parent {:name "Regular" :location "/"}
+                   :model/Collection official       {:name "Official" :location "/" :authority_level "official"}
+                   :model/Collection official-child {:name     "Official child"
+                                                     :location (format "/%d/" (:id official))
+                                                     :authority_level "official"}
+                   :model/Collection kept           {:name "Kept" :location "/" :authority_level "official"}]
+      (let [columns (fn [id] (t2/select-one [:model/Collection :is_remote_synced :authority_level] :id id))]
+        (testing "a collection created in a synced collection is not official"
+          (let [[created] (collection/create-collections! [{:name            "Created"
+                                                            :location        (format "/%d/" (:id synced-parent))
+                                                            :authority_level "official"}])]
+            (is (=? {:is_remote_synced true :authority_level nil} (columns (:id created))))))
+        (testing "a collection moved into a synced collection, and what is in it, are not official"
+          (collection/update-collections! [{:id (:id official) :location (format "/%d/" (:id synced-parent))}] nil)
+          (is (=? {:is_remote_synced true :authority_level nil} (columns (:id official))))
+          (is (=? {:is_remote_synced true :authority_level nil} (columns (:id official-child)))))
+        (testing "a collection moved into a collection that is not synced stays official"
+          (collection/update-collections! [{:id (:id kept) :location (format "/%d/" (:id regular-parent))}] nil)
+          (is (=? {:is_remote_synced false :authority_level :official} (columns (:id kept)))))))))
+
+(deftest synced-collection-refuses-authority-level-test
+  (mt/with-model-cleanup [:model/Collection]
+    (mt/with-temp [:model/Collection synced   {:name "Synced" :location "/" :is_remote_synced true}
+                   :model/Collection official {:name "Official" :location "/" :authority_level "official"}]
+      (testing "a synced collection can't be created with an authority level"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A synced collection can't have an authority level"
+                              (t2/insert! :model/Collection {:name             "Created"
+                                                             :location         "/"
+                                                             :is_remote_synced true
+                                                             :authority_level  "official"}))))
+      (testing "a synced collection can't get an authority level"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A synced collection can't have an authority level"
+                              (t2/update! :model/Collection :id (:id synced) {:authority_level "official"}))))
+      (testing "an official collection can't be synced without losing its authority level"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A synced collection can't have an authority level"
+                              (t2/update! :model/Collection :id (:id official) {:is_remote_synced true})))))))
+
+(deftest import-drops-authority-level-of-synced-collection-test
+  (mt/with-temp [:model/Collection synced   {:name "Synced" :location "/" :authority_level "official"}
+                 :model/Collection official {:name "Official" :location "/" :authority_level "official"}]
+    (let [[synced-entity official-entity] (into [] (serialization/export :model/Collection [synced official]))
+          columns                         (fn [id]
+                                            (t2/select-one [:model/Collection :is_remote_synced :authority_level] :id id))]
+      (serialization/load :model/Collection [(assoc synced-entity :is_remote_synced true) official-entity])
+      (testing "a synced collection is imported without its authority level"
+        (is (=? {:is_remote_synced true :authority_level nil} (columns (:id synced)))))
+      (testing "a collection that doesn't sync keeps its authority level"
+        (is (=? {:is_remote_synced false :authority_level :official} (columns (:id official))))))))
 
 (deftest non-internal-filter-clause-test
   (testing "The non-internal-filter-clause multimethod returns correct HoneySQL expressions"
@@ -2445,20 +2514,21 @@
                 (mt/with-test-user :crowberto
                   (is (false? (mi/can-read? (t2/hydrate (audit-collection) :can_read)))))
                 (mt/with-test-user :rasta
-                  (is (false? (mi/can-read? (t2/hydrate (audit-collection) :can_read)))))))))))))
-  (defn- collection-permissions-call-count!
-    "The number of statements hydrating the permissions of `n` fresh Collections issues for rasta while the audit app is
+                  (is (false? (mi/can-read? (t2/hydrate (audit-collection) :can_read))))))))))))))
+
+(defn- collection-permissions-call-count!
+  "The number of statements hydrating the permissions of `n` fresh Collections issues for rasta while the audit app is
   off."
-    [n]
-    (mt/with-model-cleanup [:model/Collection]
-      (let [ids         (t2/insert-returning-pks! :model/Collection (for [i (range n)]
-                                                                      {:name (str "Fresh " i) :location "/"}))
-            collections (t2/select :model/Collection :id [:in ids])]
-        (mt/with-premium-features #{}
-          (mt/with-test-user :rasta
-            (t2/with-call-count [call-count]
-              (is (= n (count (doall (t2/hydrate collections :can_read :can_write)))))
-              (call-count))))))))
+  [n]
+  (mt/with-model-cleanup [:model/Collection]
+    (let [ids         (t2/insert-returning-pks! :model/Collection (for [i (range n)]
+                                                                    {:name (str "Fresh " i) :location "/"}))
+          collections (t2/select :model/Collection :id [:in ids])]
+      (mt/with-premium-features #{}
+        (mt/with-test-user :rasta
+          (t2/with-call-count [call-count]
+            (is (= n (count (doall (t2/hydrate collections :can_read :can_write)))))
+            (call-count)))))))
 
 (deftest collection-permissions-call-count-test
   (testing "hydrating the permissions of more fresh Collections issues no more statements"

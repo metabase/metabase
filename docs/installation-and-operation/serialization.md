@@ -183,7 +183,7 @@ To get an item's Entity ID in Metabase:
 
 1. Visit the item in Metabase.
 2. Click on the info button.
-3. In the overview tab, copy the Entity ID.
+3. At the bottom of the info panel, click **Entity ID info**, then copy the Entity ID.
 
 You can also see the Entity IDs of items in the exported YAML files in the `entity_id` field. This ID also appears in the `serdes/meta → id` field (these IDs must match).
 

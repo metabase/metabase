@@ -254,7 +254,11 @@ export function provideCollectionListTags(
 export function provideCollectionTags(
   collection: Collection,
 ): TagDescription<TagType>[] {
-  return [idTag("collection", collection.id)];
+  const ancestorIds = (collection.location ?? "")
+    .split("/")
+    .filter(Boolean)
+    .map(Number);
+  return [collection.id, ...ancestorIds].map((id) => idTag("collection", id));
 }
 
 export function provideLoggerPresetListTags(

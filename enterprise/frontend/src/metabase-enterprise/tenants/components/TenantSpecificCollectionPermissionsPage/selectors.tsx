@@ -22,6 +22,7 @@ import {
 } from "metabase/permissions";
 import { PLUGIN_TENANTS } from "metabase/plugins";
 import type { ExpandedCollection, State } from "metabase/redux/store";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { isNotNull } from "metabase/utils/types";
 import type {
   CollectionId,
@@ -64,8 +65,12 @@ export const getCurrentTenantSpecificCollectionId = (
     : parseInt(String(props.params.collectionId));
 };
 
-const getTenantSpecificRootCollectionTreeItem = () => {
-  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION);
+const getTenantSpecificRootCollectionTreeItem = (
+  isRemoteSyncEnabled: boolean,
+) => {
+  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION, {
+    isRemoteSyncEnabled,
+  });
   return {
     ...ROOT_COLLECTION,
     name: t`Root tenant collection`,
@@ -81,10 +86,13 @@ const getTenantSpecificCollections = (state: State) => {
   return queryState?.data ?? [];
 };
 
-const getTenantSpecificCollectionsTree = () => {
-  // Only show the single "Root tenant collection" in the sidebar
-  return [getTenantSpecificRootCollectionTreeItem()];
-};
+const getTenantSpecificCollectionsTree = createSelector(
+  [getIsRemoteSyncEnabled],
+  (isRemoteSyncEnabled) => {
+    // Only show the single "Root tenant collection" in the sidebar
+    return [getTenantSpecificRootCollectionTreeItem(isRemoteSyncEnabled)];
+  },
+);
 
 export const getTenantSpecificCollectionsSidebar = createSelector(
   getTenantSpecificCollectionsTree,

@@ -1,10 +1,15 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
 import {
   findRequests,
+  setupDeleteGroupEndpoint,
+  setupFailingUpdateSettingsEndpoint,
+  setupGroupsEndpoint,
+  setupGroupsEndpointWithError,
+  setupHeldSettingsReadEndpoint,
   setupSettingsEndpoints,
   setupStatefulSettingsEndpoints,
+  setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
 import { createMockSettingsState, createMockState } from "__support__/state";
 import {
@@ -67,15 +72,7 @@ const getRowButton = (mappingName: string, buttonName: string) =>
 
 const holdSettingsReads = (settingsStore: Record<string, unknown>) => {
   const gate = defer<void>();
-  fetchMock.removeRoute("get-session-properties");
-  fetchMock.get(
-    "path:/api/session/properties",
-    async () => {
-      await gate.promise;
-      return { ...settingsStore };
-    },
-    { name: "get-session-properties" },
-  );
+  setupHeldSettingsReadEndpoint(settingsStore, gate.promise);
   return () => gate.resolve();
 };
 
@@ -119,11 +116,11 @@ const setup = async ({
     updateDelay,
     readDelay,
   });
-  fetchMock.get(
-    "path:/api/permissions/group",
-    groupsStatus == null ? GROUPS : { status: groupsStatus },
-    { delay: groupsDelay },
-  );
+  if (groupsStatus == null) {
+    setupGroupsEndpoint(GROUPS, { delay: groupsDelay });
+  } else {
+    setupGroupsEndpointWithError({ status: groupsStatus });
+  }
 
   const onToggle = jest.fn();
   const section = (
@@ -217,10 +214,7 @@ describe("SettingsGroupMappingSection", () => {
 
   it("puts the old value back when the write fails", async () => {
     const { onToggle } = await setup();
-    fetchMock.removeRoute("update-setting");
-    fetchMock.put(new RegExp("/api/setting/(.+)"), 500, {
-      name: "update-setting",
-    });
+    setupUpdateSettingEndpoint({ status: 500 });
 
     await userEvent.click(groupMappingSwitch());
 
@@ -499,21 +493,8 @@ describe("SettingsGroupMappingSection", () => {
         "ldap-group-mappings": { [OLD_DN]: [4], [DEVS_DN]: [4, 3] },
       },
     });
-    fetchMock.delete("express:/api/permissions/group/:id", 204);
-    let writeCount = 0;
-    fetchMock.removeRoute("update-settings");
-    fetchMock.put(
-      "path:/api/setting",
-      ({ options }) => {
-        writeCount += 1;
-        if (writeCount > 1) {
-          return { status: 500 };
-        }
-        Object.assign(settingsStore, JSON.parse(String(options.body)));
-        return { status: 204 };
-      },
-      { name: "update-settings" },
-    );
+    setupDeleteGroupEndpoint(4);
+    setupFailingUpdateSettingsEndpoint(settingsStore, { successfulWrites: 1 });
 
     await clickWhenEnabled(getRowButton(OLD_DN, "Delete mapping"));
     await userEvent.click(

@@ -623,7 +623,12 @@
       (is (= (str (apply str (repeat 500 "x")) "...") (default-attr (apply str (repeat 5000 "x"))))))
     (testing "a list of long values is cut as well as capped"
       (is (= (str (subs (str "[&quot;" (apply str (repeat 600 "y"))) 0 505) "... (+1 more)")
-             (default-attr (repeat 11 (apply str (repeat 600 "y")))))))))
+             (default-attr (repeat 11 (apply str (repeat 600 "y")))))))
+    (testing "a cut list doesn't end in half an escape"
+      (is (= (str "[&quot;" (apply str (repeat 497 "x")) "...")
+             (default-attr [(str (apply str (repeat 497 "x")) "\\y")])))
+      (is (= (str "[&quot;" (apply str (repeat 497 "x")) "...")
+             (default-attr [(str (apply str (repeat 497 "x")) "\u0001")]))))))
 
 (deftest ^:parallel user->xml-test
   (testing "formats user matching Python"
@@ -657,6 +662,16 @@
       (is (str/includes? xml "Total revenue calculation"))
       (is (str/includes? xml "Collection: Finance"))
       (is (str/ends-with? (str/trim xml) "</metric>")))))
+
+(deftest ^:parallel search-result->xml-library-membership-test
+  (let [result {:id 100, :type :metric, :name "Deliveries"}]
+    (testing "Library membership renders true and false"
+      (are [in-library expected]
+           (str/includes? (llm-shape/search-result->xml (assoc result :in_library in-library)) expected)
+        true  "is_in_library=\"true\""
+        false "is_in_library=\"false\""))
+    (testing "Unknown membership omits the attribute"
+      (is (not (str/includes? (llm-shape/search-result->xml result) "is_in_library="))))))
 
 (deftest ^:parallel metric->xml-source-test
   (testing "a metric's source renders as exactly one of base-table / source-card"

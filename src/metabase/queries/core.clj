@@ -44,7 +44,6 @@
   check-shared-dashboard-timeline-permissions-for-card-ids!
   check-new-card-goal-references
   check-new-dashboard-questions-goal-permissions
-  check-newly-exposed-dashcards-goal-permissions!
   card-reads-parameters?
   card-exposed-timeline-ids
   dashcard-hides-card-events?

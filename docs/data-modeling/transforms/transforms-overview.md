@@ -30,6 +30,7 @@ Currently, Metabase can create transforms on the following databases:
 - BigQuery
 - ClickHouse (ClickHouse Cloud and self-hosted single-node deployments)
 - MongoDB (only Python transforms)
+- MotherDuck
 - MySQL/MariaDB
 - PostgreSQL
 - Redshift
@@ -105,13 +106,13 @@ To create a transform:
 3. Click **Data transformation**.
 4. Click **+ New** and select a source for your transform.
 
-   ![New transform](../images/new_transform.png)
+   ![New transform](https://cdn.metabase.com/docs/19fdc40c18329d9e05b0056b559883d772ec0b95ab97d8971af994f0aa8ff622/new_transform.png)
 
    You can create your transform using Metabase's [graphical query builder](../../questions/query-builder/editor.md), SQL, or Python.
 
    For more information on transforms built with the query builder or SQL, see [query-based transforms](query.md). For more information on Python transforms, see [Python transforms](python.md).
 
-   ![Query transform](../images/sql-transform.png)
+   ![Query transform](https://cdn.metabase.com/docs/74f942c7b1cecb68a79ea7382d7ee1428005ad913fe6cea715cb6f65b5eb9d4d/sql-transform.png)
 
    If you select **Copy of a saved question** for the transform's source, you can copy the query of an existing Metabase question (either a SQL question or a query builder question) into your transform query. Metabase will only _copy_ the question's query. Later edits to that original question won't affect the transform's query.
 
@@ -139,7 +140,7 @@ You can edit the transform's name and description, query/script, target table, a
 
 If your Metabase [publishes from Git](../semantic-layer/git-integration.md), you can't edit transforms.
 
-![Edit transform settings](../images/transform-edit-settings.png)
+![Edit transform settings](https://cdn.metabase.com/docs/5536371b1255d54f813ff58af8a39760bb10226b4f69d3d9fca5c15aa65abce8/transform-edit-settings.png)
 
 ### Edit transform's query or script
 
@@ -187,7 +188,7 @@ _Data Studio > Data transformation > [transform name] > Indexes_
 
 Indexes can speed up queries on a transform's table. Metabase saves the indexes you add here and recreates indexes whenever the transform rebuilds its table. Indexes created directly in your database show as **Unmanaged**: you can't edit or delete them in Metabase, and they disappear the next time the transform rebuilds its table. To keep an index, add it here.
 
-![Transform indexes tab](../images/index-tab.png)
+![Transform indexes tab](https://cdn.metabase.com/docs/97115cb2d79ca61662e6208d37e6ecb2aa1c2502496bc90339ac257457286cb5/index-tab.png)
 
 To add an index:
 
@@ -195,7 +196,7 @@ To add an index:
 2. On the transform's **Indexes** tab, click **Create index**.
 3. Pick an index type and the columns to index. Types depend on your database: for example, B-Tree indexes on PostgreSQL, sort keys on Redshift, clustering keys on Snowflake, or clustering on BigQuery.
 
-   ![Create an index](../images/create-index.png)
+   ![Create an index](https://cdn.metabase.com/docs/82bf4e4fd8b8102fc90fc644a19b65f44ee1347065e00125d3316bc96059dade/create-index.png)
 
 4. Run the transform (or wait for its next scheduled run).
 
@@ -223,7 +224,7 @@ _Data Studio > Data transformation > [transform name] > Tests_
 
 _Data Studio > Data transformation > [transform name] > Dependencies_
 
-![Transforms dependencies](../images/transform-dependencies.png)
+![Transforms dependencies](https://cdn.metabase.com/docs/c2f79415d94378439253fa6bc9c6d3e9ee148a09faab6ee5a9d77658d9175793/transform-dependencies.png)
 
 Transform queries can use the data from other transforms, and query-based transforms can also reference Metabase questions and models. For example, you can have a transform that uses data from a `raw_events` table and writes to a `stg_events` table, and then create another transform that uses data from the `stg_events` table and writes to an `events` table.
 
@@ -273,7 +274,7 @@ To set a lookback window:
 2. In **Field to check for new values**, pick a date or datetime column, like `updated_at`. The **Lookback window** field only shows up for date or datetime checkpoint columns, not number columns like IDs.
 3. In **Lookback window**, enter a number and pick a unit, like 4 hours. Each run then also reprocesses rows from the four hours before the checkpoint. Date-only columns can't use units smaller than days.
 
-   ![Lookback window](../images/lookback-window.png)
+   ![Lookback window](https://cdn.metabase.com/docs/ec26e632bce21fb5718366210a776b4444a9dfa27357b9b07f02e0d529e27dd8/lookback-window.png)
 
 If you later switch the checkpoint to a column that doesn't support a lookback, Metabase clears the lookback window. If you switch to a date-only column, Metabase changes a minutes or hours unit to days, so a 4-hour window becomes 4 days.
 

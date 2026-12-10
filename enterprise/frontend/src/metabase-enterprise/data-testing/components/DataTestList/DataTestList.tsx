@@ -23,6 +23,7 @@ import {
 } from "metabase/ui";
 import type { DataTestRun, DataTestType } from "metabase-types/api";
 
+import { trackDataTestTriggerManualRun } from "../../analytics";
 import { MB_CLI_NAME } from "../../constants";
 import { getDataTestTypeDefinition } from "../../test-types";
 import type {
@@ -30,7 +31,7 @@ import type {
   DataTestSubjectId,
   DataTestTypeDefinition,
 } from "../../types";
-import { isFailedDataTestRunStatus } from "../../utils";
+import { getRunErrorMessage, isFailedDataTestRunStatus } from "../../utils";
 
 type DataTestListProps<K extends DataTestType> = {
   testType: K;
@@ -52,12 +53,15 @@ export function DataTestList<K extends DataTestType>({
     readOnly,
     isLoading: isLoadingReadOnly,
     error: readOnlyError,
-  } = definition.useReadOnly(subjectId);
+  } = definition.useReadOnly({ subjectId, tests: tests ?? [] });
 
-  if (tests == null || isLoadingTests || isLoadingReadOnly) {
+  const isLoading = isLoadingTests || isLoadingReadOnly;
+  const isReady = tests !== undefined && !isLoading && readOnlyError == null;
+
+  if (!isReady) {
     return (
       <LoadingAndErrorWrapper
-        loading={isLoadingTests || isLoadingReadOnly}
+        loading={isLoading}
         error={testsError ?? readOnlyError}
       />
     );
@@ -80,6 +84,7 @@ function DataTestTable<T extends DataTest>({
   readOnly,
 }: DataTestTableProps<T>) {
   const navigate = useNavigate();
+  const { getTestUrl } = definition.useTestUrls();
   const [searchQuery, setSearchQuery] = useState("");
   const columns = useMemo(
     () => getColumns(definition, readOnly),
@@ -88,9 +93,9 @@ function DataTestTable<T extends DataTest>({
 
   const handleRowActivate = useCallback(
     (row: Row<T>) => {
-      navigate(definition.getTestUrl(row.original));
+      navigate(getTestUrl(row.original));
     },
-    [definition, navigate],
+    [getTestUrl, navigate],
   );
 
   const treeTableInstance = useTreeTableInstance({
@@ -122,7 +127,7 @@ function DataTestTable<T extends DataTest>({
                 label={t`No tests yet`}
                 description={jt`Create tests with the ${(
                   <Code key="mb">{MB_CLI_NAME}</Code>
-                )} CLI or with remote sync.`}
+                )} CLI or with git integration.`}
               />
             )
           }
@@ -200,17 +205,27 @@ function DataTestMenu<T extends DataTest>({
   definition,
   test,
 }: DataTestMenuProps<T>) {
+  const { readOnly } = definition.useReadOnly({
+    subjectId: definition.getSubjectId(test),
+    tests: [test],
+  });
   const [runTest] = definition.useRunTestMutation();
+  const { getTestRunsUrl } = definition.useTestUrls();
   const { sendErrorToast, sendSuccessToast } = useMetadataToasts();
 
+  if (readOnly) {
+    return null;
+  }
+
   const handleRun = async () => {
-    definition.trackManualRun({
+    trackDataTestTriggerManualRun({
+      testType: definition.testType,
       testId: test.id,
       triggeredFrom: "test_list",
     });
     const { data, error } = await runTest(test.id);
     if (error || data == null) {
-      sendErrorToast(t`Failed to run the test`);
+      sendErrorToast(getRunErrorMessage(error));
     } else if (data.status === "passed") {
       sendSuccessToast(t`Test passed`);
     } else {
@@ -236,7 +251,7 @@ function DataTestMenu<T extends DataTest>({
         </Menu.Item>
         <Menu.Item
           component={ForwardRefLink}
-          to={definition.getTestRunsUrl(test)}
+          to={getTestRunsUrl(test)}
           leftSection={<Icon name="clock" />}
         >
           {t`View runs`}

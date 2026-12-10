@@ -8,6 +8,7 @@
    :model/Field
    :model/FieldUserSettings
    :model/Measure
+   :model/MeasureTest
    :model/Segment
    :model/SegmentTest
    :model/Table
@@ -24,6 +25,7 @@
    :model/Dimension
    :model/Segment
    :model/SegmentTest
+   :model/MeasureTest
    ;; a dynamic goal in viz settings can name a Measure
    :model/Measure])
 
@@ -47,7 +49,8 @@
   "The list of all models exported by serialization by default. Used for production code and by tests."
   (concat data-model
           content
-          [:model/CardTest
+          [:model/ActionTest
+           :model/CardTest
            :model/CustomVizPlugin
            :model/DataApp
            :model/EmbeddingTheme
@@ -56,6 +59,7 @@
            :model/OsiAiContext
            :model/PythonLibrary
            :model/Setting
+           :model/TestFixture
            :model/TestSuite
            :model/Transform
            :model/TransformJob
@@ -136,6 +140,7 @@
    :model/MetabotLlmCall
    :model/MetabotMessage
    :model/MetabotPermissions
+   :model/MetabotPromptSnapshot
    :model/MetabotSourceFeedback
    :model/MetabotToolCall
    :model/MetabotUsedTable
@@ -152,6 +157,7 @@
    :model/OAuthClient
    :model/OAuthClientEvent
    :model/OAuthRefreshToken
+   :model/PermissionPreviewSession
    :model/Permissions
    :model/PermissionsGroup
    :model/PermissionsGroupMembership
@@ -169,6 +175,7 @@
    :model/QueryField
    :model/QueryTable
    :model/RecentViews
+   :model/RemoteSyncObject
    :model/ReplacementRun
    :model/RemoteSyncTask
    :model/RemoteSyncWorktree

@@ -14,6 +14,7 @@
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.create-alert :as tools.create-alert]
    [metabase.metabot.tools.create-dashboard-subscription :as tools.create-dashboard-subscription]
+   [metabase.metabot.tools.dashboard-card :as tools.dashboard-card]
    [metabase.metabot.tools.document :as tools.document]
    [metabase.metabot.tools.entity-retrieval :as tools.entity-retrieval]
    [metabase.metabot.tools.explorations :as tools.explorations]
@@ -53,6 +54,8 @@
  [tools.run-query
   run-query-tool
   run-sql-query-tool]
+ [tools.dashboard-card
+  run-dashboard-card-tool]
  [tools.document
   document-schema-collect-tool
   document-construct-sql-chart-tool
@@ -202,10 +205,12 @@
 (defn run-retriever
   "Run the named retrieval tool once with `args`, as `metabot` and the current user, with no model.
   Returns the `metabase.metabot.tools.runtime/invoke` outcome, which carries `:error` when the call failed.
-  A call that succeeded with some of its queries failing also carries those queries as `:failed-queries`."
-  [retriever args metabot]
+  A call that succeeded with some of its queries failing also carries those queries as `:failed-queries`.
+  For the search tools, `:debug? true` adds diagnostics from this run to the outcome."
+  [retriever args metabot & {:keys [debug?]}]
   (let [{:keys [tool profile-id]} (get retrievers retriever)
-        entries                   (tools.core/entries (tools.legacy/adapt-all [tool]))
+        replay-tool               (cond-> tool debug? (assoc-in [:search-opts :debug?] true))
+        entries                   (tools.core/entries (tools.legacy/adapt-all [replay-tool]))
         [tool-name]               (keys entries)
         outcome                   (tools.runtime/invoke entries
                                                         {:profile-id  profile-id
@@ -215,6 +220,7 @@
                                                          :memory-atom (atom {})}
                                                         tool-name
                                                         args)
-        failed-queries            (-> outcome :structured-output :data meta :failed-queries not-empty)]
+        {:keys [failed-queries search-debug]} (-> outcome :structured-output :data meta)]
     (cond-> outcome
-      failed-queries (assoc :failed-queries failed-queries))))
+      (seq failed-queries) (assoc :failed-queries failed-queries)
+      search-debug         (assoc :debug search-debug))))

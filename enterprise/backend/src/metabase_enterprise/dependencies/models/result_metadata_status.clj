@@ -35,8 +35,9 @@
   `dependency-version` computed, outdated ones last, with the `stale` count the job clears afterwards."
   [batch-size         :- ms/PositiveInt
    current-version    :- ms/PositiveInt
-   dependency-version :- ms/PositiveInt]
-  (dependencies.db/take-pending-result-metadata-statuses! batch-size current-version dependency-version))
+   dependency-version :- ms/PositiveInt
+   opts               :- ::dependencies.schema/job-opts]
+  (dependencies.db/take-pending-result-metadata-statuses! batch-size current-version dependency-version opts))
 
 (mu/defn mark-result-metadata-statuses-stale!
   "Mark the ResultMetadataStatuses of the entities `type->ids` stale, so the result metadata job re-derives them."

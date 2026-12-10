@@ -1,8 +1,12 @@
 import type {
+  ActionTest,
+  CardTest,
   DataTestEmptyExpectation,
   DataTestEqualsExpectation,
+  DataTestFixtureData,
   DataTestRowsData,
   DataTestSqlData,
+  SegmentTest,
   TransformTest,
 } from "metabase-types/api";
 
@@ -23,6 +27,16 @@ export function createMockDataTestSqlData(
   return {
     format: "sql",
     sql: "SELECT 1 AS id",
+    ...opts,
+  };
+}
+
+export function createMockDataTestFixtureData(
+  opts?: Partial<DataTestFixtureData>,
+): DataTestFixtureData {
+  return {
+    format: "fixture",
+    fixture_id: "test-fixture-1",
     ...opts,
   };
 }
@@ -71,6 +85,77 @@ export function createMockTransformTest(
       },
     ],
     expectations: [createMockDataTestEqualsExpectation()],
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    last_run: null,
+    ...opts,
+  };
+}
+
+export function createMockCardTest(opts?: Partial<CardTest>): CardTest {
+  return {
+    id: 1,
+    entity_id: "card-test-1",
+    card_id: 1,
+    creator_id: 1,
+    name: "Test",
+    description: null,
+    inputs: [
+      {
+        table: { schema: "public", name: "orders" },
+        ...createMockDataTestRowsData(),
+      },
+    ],
+    expectations: [createMockDataTestEqualsExpectation()],
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    last_run: null,
+    can_run: true,
+    ...opts,
+  };
+}
+
+export function createMockSegmentTest(
+  opts?: Partial<SegmentTest>,
+): SegmentTest {
+  return {
+    id: 1,
+    entity_id: "segment-test-1",
+    segment_id: 1,
+    creator_id: 1,
+    name: "Test",
+    description: null,
+    inputs: [
+      {
+        table: { schema: "public", name: "orders" },
+        ...createMockDataTestRowsData(),
+      },
+    ],
+    expectations: [createMockDataTestEqualsExpectation()],
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    last_run: null,
+    can_run: true,
+    ...opts,
+  };
+}
+
+export function createMockActionTest(opts?: Partial<ActionTest>): ActionTest {
+  return {
+    id: 1,
+    entity_id: "action-test-1",
+    action_id: 1,
+    creator_id: 1,
+    name: "Test",
+    description: null,
+    parameters: { id: 1 },
+    inputs: [
+      {
+        table: { schema: "public", name: "orders" },
+        ...createMockDataTestRowsData(),
+      },
+    ],
+    expectations: [createMockDataTestEmptyExpectation()],
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     last_run: null,

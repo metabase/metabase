@@ -33,7 +33,7 @@ e2e/test/scenarios/embedding @metabase/embedding
 e2e/embedding-sdk-host-apps @metabase/embedding
 
 # @metabase/tech-writers
-docs @metabase/tech-writers
+/docs/ @metabase/tech-writers
 docs/developers-guide # exclude from tech-writer ownership
 docs/api.html # auto-generated
 docs/api.json # auto-generated
@@ -63,9 +63,6 @@ bin/ui-package @metabase/devex
 # .clj-kondo/ratchets.edn @metabase/devex
 # .clj-kondo/ratchets-test.edn @metabase/devex
 # .clj-kondo/config.edn @metabase/devex
-
-# @metabase/cloud-ops
-src/metabase/analytics/prometheus.clj @metabase/cloud-ops
 
 # @metabase/metabot
 # Backend modules are in the generated block below.
@@ -279,3 +276,6 @@ test/metabase/tenants @metabase/embedding
 test/metabase/tenants_test.* @metabase/embedding
 
 # ===== END generated module ownership =====
+
+# @metabase/cloud-ops
+src/metabase/analytics/prometheus/metrics.clj @metabase/cloud-ops

@@ -14,7 +14,7 @@ Segments are saved filters on tables. You can use segments to create official de
 
 People will see segments as options in the Filter block of the [query builder](../../questions/query-builder/editor.md).
 
-![Segment in the query builder](./images/segment.png)
+![Segment in the query builder](https://cdn.metabase.com/docs/c83b4d79118f5a8ed4a86c51298e2c20749858ceb642f96375d1552ef7140866/segment.png)
 
 You can define segments on any table. Segments on [published tables](published-tables.md) are part of your [semantic layer](library.md#semantic-layer).
 
@@ -34,7 +34,7 @@ Segments are created in [Data Studio](../data-studio.md).
 4. Click on **+ New Segment**. You'll see an abridged version of Metabase's query builder.
 5. Add the filters describing the segment (e.g. `Active = true`) and name the segment.
 
-   ![Segment definition](./images/segment-definition.png)
+   ![Segment definition](https://cdn.metabase.com/docs/4576b5c1c7166e2da81122ebde82f50e4c7af0df963913ced7c044f8728f448a/segment-definition.png)
 
 6. To preview the records in the segment, click on the **three dots** icon next to the segment's name and select **Preview**.
 7. Save.

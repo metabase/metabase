@@ -78,6 +78,7 @@ describe("QuestionSharingMenu > Enterprise", () => {
         isPublicSharingEnabled: true,
         canManageSubscriptions: false,
         hasPublicLink: false,
+        isEnterprise: true,
       });
       const sharingButton = screen.getByTestId("sharing-menu-button");
 

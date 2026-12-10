@@ -8,7 +8,7 @@ redirect_from:
 
 # Data actions
 
-![A table action that inserts a row into the Products table](./images/add-product-data-action.png)
+![A table action that inserts a row into the Products table](https://cdn.metabase.com/docs/a058c0160ef0c8afad33f15ed25f061ab655129aa2f3e5e889c4e9207e0ec720/add-product-data-action.png)
 
 _Data Studio > Data actions_
 
@@ -83,7 +83,7 @@ Pick a table and an operation, and Metabase builds the form from the table's col
 
 If the **Run** button is grayed out, [data actions are turned off](#turn-on-data-actions-for-a-database) for the action's database, or you don't have access to that database.
 
-![The form for the Add product action](./images/data-action-form.png)
+![The form for the Add product action](https://cdn.metabase.com/docs/0667e2ce61d33c3ed005612a014f653f6a01124c9738d18aeaf5ea171ecd1de8/data-action-form.png)
 
 ## Edit a data action
 
@@ -92,7 +92,7 @@ Go to **Data Studio** > **Data actions** and click the action.
 - **To change what the action does**, go to the **Definition** tab. For a SQL action, click **Edit definition**. For a table action, click **Change table** or pick another **Operation**.
 - **To change the action's form**, go to the **Fields** tab and click a field to change its type, input, default value, and more. A SQL action has one field for each `{% raw %}{{ variable }}{% endraw %}` in the SQL. A table action has one field for each column that it writes (for Delete, only the primary key), and you can only show or hide these fields. If you turn off **Show field**, the action uses the field's default value.
 
-![The Fields tab of the Add review action, with the details of the Rating field](./images/data-action-fields.png)
+![The Fields tab of the Add review action, with the details of the Rating field](https://cdn.metabase.com/docs/f764c875180d2ff38cb6c0ed65c0cbde6d2bb57799c82a310536617106e15b39/data-action-fields.png)
 
 ## Share a data action as a public form
 
@@ -120,7 +120,7 @@ Anyone who can view a folder can run the actions in it. So use folders to give e
 - **Change who can run a folder's actions**: Click the **three-dot** menu next to the folder, and select **Change permissions**. For actions that aren't in a folder, click the **three-dot** menu next to the **New** button, and select **Change permissions**.
 - **Move an action to another folder**: Open the action, click the **three-dot** menu next to its name, and select **Move**.
 
-![The permissions of the Reviews folder, where only the Data Analysts group can view the folder's actions](./images/data-action-folder-permissions.png)
+![The permissions of the Reviews folder, where only the Data Analysts group can view the folder's actions](https://cdn.metabase.com/docs/565c92fac5f2453c7da81c42ac8a87d7ff1d8320e1cbe2ee619053437f245849/data-action-folder-permissions.png)
 
 ## Archive and unarchive data actions
 

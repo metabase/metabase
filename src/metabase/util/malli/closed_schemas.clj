@@ -212,18 +212,18 @@
         typed?  (boolean (some :typed? decides))
         passes  (when-not typed? (mapcat :passes decides))
         nested  (mapcat :nested results)
-        keep    (if (some (fn [result] (and (not (:guard? result)) (empty? (failing (unstripped result))))) decides)
+        only    (if (some (fn [result] (and (not (:guard? result)) (empty? (failing (unstripped result))))) decides)
                   (partial filter #(= (:kind %) :open-map))
                   identity)]
-    {:passes (vec (keep passes))
+    {:passes (vec (only passes))
      :typed? typed?
      :guard? (every? :guard? results)
-     :nested (vec (keep nested))}))
+     :nested (vec (only nested))}))
 
-(defn- walk-leaf [schema trail {:keys [any-schema? guards?]}]
+(defn- walk-leaf [schema trail {:keys [guards?], any-schema-fn :any-schema?}]
   (let [guard? (and guards? (= (mc/type schema) :fn))]
     (cond
-      (any-schema? schema)                {:passes [(finding schema trail :any)], :guard? guard?}
+      (any-schema-fn schema)              {:passes [(finding schema trail :any)], :guard? guard?}
       guard?                              {:guard? true}
       :else                               {:typed? true})))
 

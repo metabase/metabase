@@ -643,8 +643,8 @@
                   calls (atom 0)]
               (try
                 (reset! gate (fn [docs]
-                               (let [visible? (orig docs)]
-                                 (fn [doc] (swap! calls inc) (visible? doc)))))
+                               (let [doc-visible? (orig docs)]
+                                 (fn [doc] (swap! calls inc) (doc-visible? doc)))))
                 (documents/with-content-gate-cache
                   (is (every? mi/can-read? (t2/hydrate cards :can_read))))
                 (is (= 1 @calls) "one verdict should serve every card")

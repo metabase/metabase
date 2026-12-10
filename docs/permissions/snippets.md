@@ -23,13 +23,13 @@ Folders work similarly to a file system. You can add snippets to folders, and pu
 
 You can create a Snippet folder from the **Snippets** menu in the [SQL editor](../questions/native-editor/writing-sql.md).
 
-![Create new snippet folder](./images/snippet-folder.png)
+![Create new snippet folder](https://cdn.metabase.com/docs/21e6e23ecf0d702431301fac0b747516650871e2923693dabf69009bab9b60ef/snippet-folder.png)
 
 1. In the SQL editor, click the **SQL Snippets** icon (three horizontal lines inside curly braces).
 2. Click on the **+** icon and select **New folder**.
 3. In the **New collection** modal, give your folder a **Name**, and optionally add a **Description** and/or place the folder in an existing folder (the **Collection it's saved in** option).
 
-![Create new folder modal](./images/create-new-folder-modal.png)
+![Create new folder modal](https://cdn.metabase.com/docs/473d862b7310047c8ff7c07054ac819edd09450b512f07daf2ff8884ddb6a349/create-new-folder-modal.png)
 
 You can also create snippets and folders in [Data Studio](../data-modeling/data-studio.md): go to **Data Studio** > **SQL snippets**, click **+ New**, and select **Snippet** or **Folder**.
 
@@ -37,7 +37,7 @@ You can also create snippets and folders in [Data Studio](../data-modeling/data-
 
 On [some plans](https://www.metabase.com/pricing), when creating a Snippet, you'll also see an additional option to add that snippet to an existing folder (the **Folder this should be in** option).
 
-![Add a snippet enterprise modal](./images/enterprise-add-snippet.png)
+![Add a snippet enterprise modal](https://cdn.metabase.com/docs/e9869eda5087ea2789aaf3894e4e6aa01b4541e3779b3d15b6890b2110ac8db6/enterprise-add-snippet.png)
 
 The default location is **SQL snippets**, which is the root folder for all snippets and folders. You can add a snippet to a folder at any time (or relocate a snippet to another folder, provided you have Curate access to both folders).
 
@@ -57,7 +57,7 @@ When changing permissions on a folder that has sub-folders, you have an option t
 
 ### Options for folder permissions
 
-![Change permissions](./images/change-permissions.png)
+![Change permissions](https://cdn.metabase.com/docs/bb5a8175cd519db0621a1ff3f234c32521cf4a9275dd9bb25fd538868efeeed2/change-permissions.png)
 
 There are three options for changing snippet folder permissions:
 

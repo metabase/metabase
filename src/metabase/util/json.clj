@@ -10,7 +10,7 @@
    [clojure.string :as str])
   (:import
    (com.fasterxml.jackson.core JsonGenerator)
-   (java.io InputStream Reader StringReader)))
+   (java.io InputStream Reader StringReader Writer)))
 
 (set! *warn-on-reflection* true)
 
@@ -73,6 +73,41 @@
   "Encode a value as JSON and write to the given Writer object."
   [obj writer opt-map]
   (cheshire/generate-stream obj writer opt-map))
+
+(defn- bounded-writer
+  ^Writer [^StringBuilder sb ^long limit]
+  (letfn [(write-slice [x off len]
+            (let [n (int (min len (- limit (.length sb))))]
+              (if (string? x)
+                (.append sb ^String x (int off) (int (+ off n)))
+                (.append sb ^chars x (int off) n))
+              (when (< n len)
+                (throw (ex-info "JSON limit reached" {::limit true})))))]
+    (proxy [Writer] []
+      (write
+        ([x]
+         (if (integer? x)
+           (write-slice (str (char x)) 0 1)
+           (write-slice x 0 (count x))))
+        ([x off len]
+         (write-slice x off len)))
+      (flush [])
+      (close []))))
+
+(defn encode-bounded
+  "Encode `obj` as JSON. If the output exceeds `limit` characters, stop and return nil, or call `on-limit` with
+  the first `limit` characters and return its result."
+  ([obj limit] (encode-bounded obj limit nil))
+  ([obj limit on-limit]
+   {:pre [(not (neg? limit))]}
+   (let [sb (StringBuilder.)]
+     (try
+       (encode-to obj (bounded-writer sb limit) {})
+       (str sb)
+       (catch Exception e
+         (if (some #(::limit (ex-data %)) (take-while some? (iterate ex-cause e)))
+           (when on-limit (on-limit (str sb)))
+           (throw e)))))))
 
 (defn decode
   "Decode a value from a JSON from a string, InputStream, or Reader.

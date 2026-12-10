@@ -12,7 +12,7 @@ _Data Studio > Dependency graph_
 
 {% include plans-blockquote.html feature="Dependency graph" %}
 
-![Dependency graph](../images/dependency-graph.png)
+![Dependency graph](https://cdn.metabase.com/docs/35650761fb060650d4a63ee856c98d503151e5fb50d43393c96b3fd45b37dc1b/dependency-graph.png)
 
 The dependency graph provides a visual representation of how your Metabase content is connected. You can use it to follow how data flows through your Metabase to better understand the impact of any changes you make.
 

@@ -541,8 +541,7 @@
               ["./bin/mage docs-generate backend" "Environment variables, config template, API, AI providers, MCP tools, CLI commands, and database feature support"]
               ["./bin/mage docs-generate usage-analytics" "Usage analytics reference"]
               ["./bin/mage docs-generate embedding-sdk" "Embedding SDK reference (builds the SDK package first)"]
-              ["./bin/mage docs-generate embedding-eajs" "Modular embedding (EAJS) reference"]
-              ["./bin/mage docs-generate docker-tags" "Pin the Docker tags in the install docs to the newest release"]]
+              ["./bin/mage docs-generate embedding-eajs" "Modular embedding (EAJS) reference"]]
    :options [["-d" "--dir DIR" "Absolute path of the Metabase checkout to generate the docs in. Defaults to this checkout."]]
    :arg-schema [:or
                 [:tuple]
@@ -550,15 +549,14 @@
                          "backend"
                          "usage-analytics"
                          "embedding-sdk"
-                         "embedding-eajs"
-                         "docker-tags"]]]
+                         "embedding-eajs"]]]
    :requires [[mage.docs-generate :as docs-generate]]
    :task (task! (docs-generate/run! (first (:arguments parsed)) (:options parsed)))}
 
   analytics:setup
   {:group "Analytics"
    :doc "Set up usage analytics development mode"
-   :examples [["./bin/mage analytics:setup" "Enable usage analytics dev mode and import content"]]
+   :examples [["./bin/mage analytics:setup" "Import usage analytics content into a backend started with MB_ANALYTICS_DEV_MODE=true"]]
    :requires [[mage.analytics :as analytics]]
    :task (task! (analytics/setup!))}
 

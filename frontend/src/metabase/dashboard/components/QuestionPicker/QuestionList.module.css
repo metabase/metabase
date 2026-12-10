@@ -18,10 +18,13 @@
   }
 
   .VisualizerButton {
-    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
   }
 
-  &:hover .VisualizerButton {
-    visibility: visible;
+  &:hover .VisualizerButton,
+  .VisualizerButton:focus-visible {
+    opacity: 1;
+    pointer-events: all;
   }
 }

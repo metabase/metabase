@@ -82,18 +82,18 @@ To find and replace all entities that depend on a data source:
 1. Go to **Data Studio** by clicking the **grid icon** in the top right and selecting **Data Studio**;
 2. In Data Studio, click **Dependency graph** in the sidebar and search for the table, model, or question you want to replace.
 3. Click the card for the data source and in the info panel on the right, click the **Find and replace** icon.
-   ![Find and replace](../images/find-and-replace.png)
+   ![Find and replace](https://cdn.metabase.com/docs/392e4e2cd8ce8973574766f35bac6d5a15e7fe907166d4ca6799f999f250fce2/find-and-replace.png)
 
    To replace a table, you can also go to **Data Studio > Connected data**, select the table, click the **three-dot** menu on the table's **Details** tab, and select **Find and replace**.
 
 4. In the left sidebar, select replacement data source.
 5. If Metabase can't go ahead with replacement, you'll see error messages next to data sources, and [compatibility requirements](#compatibility-requirements) errors in the "Column comparison table".
 
-   ![Compatibility requirements](../images/compatibility-requirements.png)
+   ![Compatibility requirements](https://cdn.metabase.com/docs/2a2b9ea10193804205440677d84ed425fa3e9768225a1d2f5419035c46fa3d23/compatibility-requirements.png)
 
 6. If the sources are compatible, you can check out the list of items that will be changed:
 
-   ![Preview changes](../images/check-repalce-changes.png)
+   ![Preview changes](https://cdn.metabase.com/docs/9ac429510bcaefb75f6af37deb3f98130149c589ac4c900da6f3323ff3d8fa0f/check-repalce-changes.png)
 
 7. Once you verified the changes, click "Replace data source" in the bottom of the left sidebar.
 

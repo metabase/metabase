@@ -145,7 +145,7 @@
     [:= (search.config/column-with-model-alias model :creator_id) (first creator-ids)]
     [:in (search.config/column-with-model-alias model :creator_id) creator-ids]))
 
-(doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure" "exploration"]]
+(doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure" "segment" "exploration"]]
   (defmethod build-optional-filter-query [:created-by model]
     [_filter model query creator-ids]
     (sql.helpers/where query (default-created-by-filter-clause model creator-ids))))
@@ -191,7 +191,7 @@
                            [:= :vmr.most_recent true]))
     (sql.helpers/where query false-clause)))
 
-;; Curated filters — the "verified or curated content" setting for Metabot.
+;; Curated filters — the browse and search curated filters and Metabot's "verified or curated content" setting.
 ;; The canonical rule is [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via
 ;; a precomputed `curated` index column.
 ;; The legacy in-place engine has no such column, so it approximates the rule in SQL over the signals that are
@@ -229,8 +229,8 @@
   [_filter model query curated?]
   (assert (true? curated?) "filter for non-curated content is not supported")
   ;; Approximate collections.curation/curated? for tables: published tables count only at the `final` layer.
-  ;; Unlike curated?, which is feature-ungated since the precomputed column is only written while a feature
-  ;; is active, this live in-place filter requires the current :library feature, as the card-like filters above do.
+  ;; Unlike the precomputed `curated` column, which keeps its signals after a feature is gone, this live in-place
+  ;; filter requires the current :library feature, as the card-like filters above do.
   (sql.helpers/where query (if (premium-features/has-feature? :library)
                              [:and
                               [:= :table_settings.is_published true]
