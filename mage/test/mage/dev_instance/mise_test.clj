@@ -193,7 +193,8 @@
                       nil
                       (catch clojure.lang.ExceptionInfo e
                         (ex-message e)))]
-        (is (re-find #"Could not start mise: .*mise\.local\.toml already sets MB_DB_CONNECTION_URI, MB_JETTY_PORT in \[env\]"
+        (is (re-find (re-pattern (str "Could not start mise: .*mise\\.local\\.toml already sets MB_DB_CONNECTION_URI,"
+                                      " MB_JETTY_PORT in \\[env\\]"))
                      (str message)))
         (testing "the message says why the task does not remove the lines itself"
           (is (str/includes? (str message) "outside the block that dev-instance writes")))
@@ -232,7 +233,8 @@
       (mage! root components "up" "--with" "mise")
       (testing "the file has the variables of the instance's environment, and no other"
         (is (= (set (keys instance-env)) (set (keys (bot.env/read-mise-local-toml (str root)))))))
-      (testing "a secret variable of the instance's environment, as a licence token is, is written, and is not printed or saved elsewhere"
+      (testing (str "a secret variable of the instance's environment, as a licence token is, is written, and is"
+                    " not printed or saved elsewhere")
         (reset! secret-env {"MB_STAND_IN_SECRET" "secret-token-value"})
         (let [output (str (mage! root components "up") (mage! root components "status"))]
           (is (str/includes? output "mise: restarted"))

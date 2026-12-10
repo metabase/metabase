@@ -9,10 +9,10 @@
 
 (deftest slot-test
   (testing "the slot is derived from the identity, is the same each time, and is within the range"
-    (doseq [identity ["metabase-0a1b2c3d" "metabase-ffffffff" "a-00000000"]]
-      (let [slot (ports/slot {:identity identity})]
+    (doseq [id ["metabase-0a1b2c3d" "metabase-ffffffff" "a-00000000"]]
+      (let [slot (ports/slot {:identity id})]
         (is (<= 0 slot 99))
-        (is (= slot (ports/slot {:identity identity}))))))
+        (is (= slot (ports/slot {:identity id}))))))
   (testing "two identities can have different slots"
     (is (< 1 (count (set (map #(ports/slot {:identity (str "metabase-" %)}) (range 20)))))))
   (testing "the --slot option replaces the derived slot"

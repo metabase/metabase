@@ -46,7 +46,8 @@
 (def ^:private hog
   (process/component
    {:name "hog"
-    :argv (constantly ["perl" "-e" "my $block = \"a\" x (200 * 1024 * 1024); $| = 1; print \"allocated\\n\"; sleep 300"])}))
+    :argv (constantly ["perl" "-e" (str "my $block = \"a\" x (200 * 1024 * 1024); $| = 1; print \"allocated\\n\";"
+                                        " sleep 300")])}))
 
 (defn- log [root component-name]
   (let [file (fs/path root "local" "dev-instance" (str component-name ".log"))]

@@ -222,7 +222,9 @@
   last start in `received`."
   [received]
   {:name    "backend"
-   :options [[nil "--flavor FLAVOR" "A flavor" :default "plain" :validate [#{"plain" "sweet" "sour"} "must be a flavor"]]]
+   :options [[nil "--flavor FLAVOR" "A flavor"
+              :default "plain"
+              :validate [#{"plain" "sweet" "sour"} "must be a flavor"]]]
    :start   (fn [{:keys [settings]}] (reset! received (:options settings)) nil)
    :stop    (constantly nil)
    :status  (constantly {:state :stopped})})
@@ -357,7 +359,8 @@
                    '{:name    "route"
                      :options [[nil "--route-host HOST" "The host of the route" :default "dev.example.com"]]
                      :start   (fn [{:keys [settings]}]
-                                (spit (str (fs/path (:root settings) "host.txt")) (get-in settings [:options :route-host]))
+                                (spit (str (fs/path (:root settings) "host.txt"))
+                                      (get-in settings [:options :route-host]))
                                 nil)
                      :stop    (constantly nil)
                      :status  (constantly {:state :stopped})})

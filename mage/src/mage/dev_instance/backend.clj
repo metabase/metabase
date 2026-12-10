@@ -61,9 +61,7 @@
   "Whether the backend answers its health check. Throws when the backend has no process left, because it cannot
   become ready then."
   [{:keys [settings]}]
-  (when (empty? (process/members settings component-name))
-    (throw (ex-info (str "its process has exited. The reason is in " (process/log-file settings component-name))
-                    {})))
+  (process/ensure-running settings component-name)
   (try
     (= 200 (:status (http/get (health-url settings) {:throw false :timeout 5000})))
     (catch Exception _
@@ -90,10 +88,7 @@
                                          :configure  configure
                                          :stop       stop!
                                          :ready?     ready?
-                                         :options    [[nil "--no-backend"
-                                                       "up: skip the backend for this run. The same as --without backend"
-                                                       :id :without
-                                                       :update-fn #(conj (or % []) component-name)]]}
+                                         :options    [(process/skip-option component-name)]}
                                         overrides))]
      (assoc base :status (fn [{:keys [settings] :as ctx}]
                            (let [{:keys [jetty nrepl]} (backend-ports settings)]

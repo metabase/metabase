@@ -108,7 +108,8 @@
   (fs/with-temp-dir [root {}]
     (let [received   (atom nil)
           components [(recording-backend received)]
-          message    #"--token all-features needs the licence token in the environment variable MBDEV_ALL_FEATURES_TOKEN"]
+          message    (re-pattern (str "--token all-features needs the licence token in the environment variable"
+                                      " MBDEV_ALL_FEATURES_TOKEN"))]
       (testing "EE with a token kind whose variable is unset fails, and names the variable"
         (is (re-find message (error-message! root components {} "up" "--edition" "ee" "--token" "all-features")))
         (is (re-find message (error-message! root components {"MBDEV_ALL_FEATURES_TOKEN" "  "}
@@ -241,7 +242,8 @@
         (reset! received nil)
         (is (re-find #"--config-file: no file at .*seed/missing\.yml"
                      (error-message! root components {} "up" "--config-file" "seed/missing.yml")))
-        (is (re-find #"--config-file: no file at .*seed" (error-message! root components {} "up" "--config-file" "seed")))
+        (is (re-find #"--config-file: no file at .*seed"
+                     (error-message! root components {} "up" "--config-file" "seed")))
         (is (nil? @received)))
       (testing "a saved path whose file has gone is refused on a rerun"
         (mage! root components {} "up" "--config-file" (str file))

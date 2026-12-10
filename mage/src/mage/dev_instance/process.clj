@@ -171,6 +171,22 @@
   ([settings component-name]
    (containment/stop! (:identity settings) (containment-opts settings component-name))))
 
+(defn ensure-running
+  "Throws when the component named `component-name` has no process left, because it cannot become ready then.
+  For the `:ready?` of a component that runs a command."
+  [settings component-name]
+  (when (empty? (members settings component-name))
+    (throw (ex-info (str "its process has exited. The reason is in " (log-file settings component-name)) {}))))
+
+(defn skip-option
+  "The `clojure.tools.cli` spec of the option `--no-NAME`, which is `--without NAME`, for the component named
+  `component-name`."
+  [component-name]
+  [nil (str "--no-" component-name)
+   (str "up: skip the " component-name " for this run. The same as --without " component-name)
+   :id :without
+   :update-fn #(conj (or % []) component-name)])
+
 (defn component
   "A component that runs one command in the background. `spec` is a component map, as `mage.dev-instance.core`
   describes it, with two more keys: `:argv`, a function of the settings that returns the command and its

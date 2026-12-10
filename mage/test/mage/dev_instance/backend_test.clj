@@ -212,7 +212,7 @@
      components
      (fn [root]
        (mage! root components "up" "--slot" (str (tu/free-slot)))
-       (let [identity    (:identity (status! root components))
+       (let [id    (:identity (status! root components))
              log         (fs/path (tu/instance-dir root) "backend.log")
              process-env (do (loop [tries 100]
                                (when (and (pos? tries) (not (str/includes? (slurp (str log)) "MB_JETTY_PORT=")))
@@ -221,7 +221,7 @@
                              (set (str/split-lines (slurp (str log)))))
              env-file    (slurp (str (fs/path (tu/instance-dir root) "env.sh")))]
          (testing "the process has the tag and the instance's environment"
-           (is (contains? process-env (str "MB_DEV_INSTANCE_CONTAINMENT=" identity)))
+           (is (contains? process-env (str "MB_DEV_INSTANCE_CONTAINMENT=" id)))
            (is (contains? process-env "MB_DEV_INSTANCE_CONTAINMENT_GROUP=backend"))
            (is (contains? process-env "MB_DB_TYPE=h2")))
          (testing "the environment file has the instance's environment and not the tag"

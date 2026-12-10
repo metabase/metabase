@@ -139,14 +139,14 @@
     (let [world     (new-world)
           slot      (first (free-slots))
           port      (+ 15432 slot)
-          identity  (:identity (status! root world))
-          container (str "mbdevinstance-" identity "-app-db")]
+          id  (:identity (status! root world))
+          container (str "mbdevinstance-" id "-app-db")]
       (swap! world assoc :refusals 2)
       (clear! world)
       (is (str/includes? (mage! root world "up" "--app-db" "postgres:17" "--slot" (str slot)) "app-db: started"))
       (testing "the container is created with the instance's name and labels, on a loopback port"
         (is (= [["run" "-d" "--name" container
-                 "--label" (str "metabase.dev-instance.identity=" identity)
+                 "--label" (str "metabase.dev-instance.identity=" id)
                  "--label" "metabase.dev-instance.component=app-db"
                  "--label" "metabase.dev-instance.engine=postgres"
                  "--label" "metabase.dev-instance.version=17"
@@ -318,9 +318,9 @@
   (fs/with-temp-dir [root {}]
     (let [world    (new-world)
           slot     (str (first (free-slots)))
-          identity (:identity (status! root world))
-          others   {(str "mbdevinstance-" identity "-2-app-db") {:running? true :image "postgres:17" :labels {}}
-                    (str "mb-" identity "-postgres-app")        {:running? true :image "postgres:17" :labels {}}}
+          id (:identity (status! root world))
+          others   {(str "mbdevinstance-" id "-2-app-db") {:running? true :image "postgres:17" :labels {}}
+                    (str "mb-" id "-postgres-app")        {:running? true :image "postgres:17" :labels {}}}
           own      (fn [] (apply dissoc (:containers @world) (keys others)))]
       (swap! world update :containers merge others)
       (mage! root world "up" "--app-db" "mariadb:11.8" "--with" "maildev" "--slot" slot)

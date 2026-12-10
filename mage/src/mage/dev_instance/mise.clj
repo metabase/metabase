@@ -11,12 +11,11 @@
    [clojure.string :as str]
    [mage.dev-instance.process :as process]))
 
-(set! *warn-on-reflection* true)
-
 (def ^:private component-name "mise")
 
 (def ^:private begin-marker
-  "# >>> dev-instance: `./bin/mage dev-instance` wrote the lines from here to the `<<< dev-instance` line, and removes them.")
+  (str "# >>> dev-instance: `./bin/mage dev-instance` wrote the lines from here to the `<<< dev-instance` line,"
+       " and removes them."))
 
 (def ^:private end-marker "# <<< dev-instance")
 
@@ -136,9 +135,14 @@
                              (throw e))))]
         (let [{:keys [block others]} (split-block file lines)]
           (cond
-            (nil? block)                                                 nil
-            (and (some #{created-marker} block) (every? str/blank? others)) (fs/delete file)
-            :else                                                        (write-lines! file others)))))))
+            (nil? block)
+            nil
+
+            (and (some #{created-marker} block) (every? str/blank? others))
+            (fs/delete file)
+
+            :else
+            (write-lines! file others)))))))
 
 (def component
   "The mise component. `up --with mise` turns it on. Its start step writes the instance's environment, the

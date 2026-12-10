@@ -51,15 +51,15 @@
 (defn- safe-name? [s]
   (and (string? s) (re-matches #"[A-Za-z0-9._-]+" s)))
 
-(defn- check-identity!
-  "Throws unless `identity`, and `group` when there is one, are safe to use in a unit name and as one word
+(defn- check-identity
+  "Throws unless `id`, and `group` when there is one, are safe to use in a unit name and as one word
   of `ps` output."
-  ([identity] (check-identity! identity nil))
-  ([identity group]
-   (when-not (safe-name? identity)
+  ([id] (check-identity id nil))
+  ([id group]
+   (when-not (safe-name? id)
      (throw (ex-info (str "A containment identity may hold only letters, digits, '.', '_' and '-': "
-                          (pr-str identity))
-                     {:identity identity})))
+                          (pr-str id))
+                     {:identity id})))
    (when-not (or (nil? group) (safe-name? group))
      (throw (ex-info (str "A containment group may hold only letters, digits, '.', '_' and '-': "
                           (pr-str group))
@@ -122,29 +122,29 @@
     :else               (throw (ex-info "Starting a contained process needs perl or setsid on the PATH." {}))))
 
 (defn- slice-name
-  "Returns the name of the systemd slice for `identity`, or for `group` of `identity`. A '-' in a slice
+  "Returns the name of the systemd slice for `id`, or for `group` of `id`. A '-' in a slice
   name separates a parent slice from its child, so each '-' of the identity and of the group is encoded,
   and the slice of a group is a child of the slice of its identity."
-  [identity group]
+  [id group]
   (let [encode (fn [s] (-> s (str/replace "_" "_5f") (str/replace "-" "_2d")))]
-    (str "mbdevinstance-" (encode identity) (when group (str "-" (encode group))) ".slice")))
+    (str "mbdevinstance-" (encode id) (when group (str "-" (encode group))) ".slice")))
 
 (defn- systemd-run-argv
-  "Returns the start of an argv that runs the rest of the argv in a new scope of the slice of `identity`
+  "Returns the start of an argv that runs the rest of the argv in a new scope of the slice of `id`
   and `group`."
-  [identity group]
+  [id group]
   ["systemd-run" "--user" "--scope" "--quiet" "--collect"
    ;; Without this option, systemd-run replaces `$NAME` and `${NAME}` in the arguments of the command.
    "--expand-environment=no"
-   (str "--slice=" (slice-name identity group))
+   (str "--slice=" (slice-name id group))
    "-p" (str "TimeoutStopSec=" (quot stop-grace-period-ms 1000))
    "--"])
 
 (defn start!
-  "Starts a command as a member of the containment of `identity`, and returns nil without waiting for the
+  "Starts a command as a member of the containment of `id`, and returns nil without waiting for the
   command. The command runs in a new session, so it outlives the calling process and its terminal.
 
-  `identity` is a string of letters, digits, '.', '_' and '-'. `opts` has these keys:
+  `id` is a string of letters, digits, '.', '_' and '-'. `opts` has these keys:
 
   - `:argv` (required): the command and its arguments, a sequence of strings.
   - `:dir` (required): the working directory of the command.
@@ -159,10 +159,10 @@
 
   Throws if the containment could not be set up. Does not throw if the command itself cannot be run or
   fails: the reason is then in the log file."
-  [identity {:keys [argv dir env unset-env group log-file] :as opts}]
-  (check-identity! identity group)
+  [id {:keys [argv dir env unset-env group log-file] :as opts}]
+  (check-identity id group)
   (let [systemd? (= :systemd (implementation opts))
-        command  (concat (when systemd? (systemd-run-argv identity group))
+        command  (concat (when systemd? (systemd-run-argv id group))
                          (detach-argv)
                          (map str argv))]
     (when-let [parent (fs/parent log-file)]
@@ -173,7 +173,7 @@
                               :env      (cond-> (merge (apply dissoc (into {} (System/getenv))
                                                               tag-variable group-tag-variable unset-env)
                                                        env
-                                                       {tag-variable identity})
+                                                       {tag-variable id})
                                           group (assoc group-tag-variable group))
                               :out      :append
                               :out-file (fs/file log-file)
@@ -181,15 +181,15 @@
       ;; The command must not wait for input from the mage process.
       (.close ^java.io.OutputStream (:in process))
       (when-not (zero? (:exit @process))
-        (throw (ex-info (str "Could not start a process in the containment of " identity
+        (throw (ex-info (str "Could not start a process in the containment of " id
                              ". The reason is at the end of " log-file)
-                        {:identity identity, :argv argv, :log-file (str log-file)})))
+                        {:identity id, :argv argv, :log-file (str log-file)})))
       nil)))
 
 ;;; Limiting memory
 
 (defn limit-memory!
-  "Sets the most memory that the processes in the containment of `identity` may use together, groups
+  "Sets the most memory that the processes in the containment of `id` may use together, groups
   included. `memory-limit` is a number of bytes, or a string of digits followed by K, M, G or T for
   powers of 1024, such as \"6G\". A nil `memory-limit` removes the limit.
 
@@ -203,12 +203,12 @@
   at that moment.
 
   `opts` may hold `:implementation`: see [[implementation]]. Throws if systemd refuses the limit."
-  ([identity memory-limit] (limit-memory! identity memory-limit nil))
-  ([identity memory-limit opts]
-   (check-identity! identity)
+  ([id memory-limit] (limit-memory! id memory-limit nil))
+  ([id memory-limit opts]
+   (check-identity id)
    (if-not (= :systemd (implementation opts))
      false
-     (let [slice              (slice-name identity nil)
+     (let [slice              (slice-name id nil)
            limited?           (fn []
                                 (not= "infinity"
                                       (str/trim (:out (p/sh "systemctl" "--user" "show" slice
@@ -230,8 +230,8 @@
                                 {:exit 0})]
        (when-not (zero? exit)
          (throw (ex-info (str "systemd did not " (if memory-limit "set" "remove") " the memory limit of "
-                              identity ": " (str/trim err))
-                         {:identity identity, :memory-limit memory-limit})))
+                              id ": " (str/trim err))
+                         {:identity id, :memory-limit memory-limit})))
        true))))
 
 ;;; Finding members
@@ -249,8 +249,8 @@
   []
   (into {} (parse-pid-lines (:out (p/sh "ps" "-A" "-ww" "-o" "pid=" "-o" "command=")))))
 
-(defn- systemd-pids [identity group]
-  (let [cgroup (str/trim (:out (p/sh "systemctl" "--user" "show" (slice-name identity group)
+(defn- systemd-pids [id group]
+  (let [cgroup (str/trim (:out (p/sh "systemctl" "--user" "show" (slice-name id group)
                                      "--property=ControlGroup" "--value")))]
     (when-not (str/blank? cgroup)
       (for [^java.io.File file (file-seq (fs/file (str "/sys/fs/cgroup" cgroup)))
@@ -286,29 +286,29 @@
           :when (tagged? text)]
       pid)))
 
-(defn- tagged-pids [identity group]
-  (let [tags (cond-> [(str tag-variable "=" identity)]
+(defn- tagged-pids [id group]
+  (let [tags (cond-> [(str tag-variable "=" id)]
                group (conj (str group-tag-variable "=" group)))]
     (if (proc-environ-readable?)
       (tagged-pids-from-proc tags)
       (tagged-pids-from-ps tags))))
 
-(defn- member-pids [identity group]
+(defn- member-pids [id group]
   (distinct (concat (when (systemd-available?)
-                      (systemd-pids identity group))
-                    (tagged-pids identity group))))
+                      (systemd-pids id group))
+                    (tagged-pids id group))))
 
 (defn members
-  "Returns the processes that are in the containment of `identity` now, as a sequence of maps with `:pid`
+  "Returns the processes that are in the containment of `id` now, as a sequence of maps with `:pid`
   (a number) and `:command` (the command line, a string), ordered by pid. Returns an empty sequence if
-  nothing was ever started under `identity`.
+  nothing was ever started under `id`.
 
-  Finds the processes from `identity` alone: no pid or file from [[start!]] is needed.
+  Finds the processes from `id` alone: no pid or file from [[start!]] is needed.
   `opts` may hold `:group`, to return the members of that group only."
-  ([identity] (members identity nil))
-  ([identity {:keys [group]}]
-   (check-identity! identity group)
-   (let [pids     (member-pids identity group)
+  ([id] (members id nil))
+  ([id {:keys [group]}]
+   (check-identity id group)
+   (let [pids     (member-pids id group)
          commands (when (seq pids) (commands-by-pid))]
      ;; A pid with no command exited between the two readings.
      (for [pid   (sort pids)
@@ -325,36 +325,36 @@
     ;; The exit status is ignored: a pid that has exited, or that leads no group, is not an error.
     (p/sh "sh" "-c" (str "kill -s " signal " -- " (str/join " " (mapcat (fn [pid] [(str "-" pid) pid]) pids))))))
 
-(defn- stop-members! [identity group]
-  (signal! "TERM" (member-pids identity group))
+(defn- stop-members! [id group]
+  (signal! "TERM" (member-pids id group))
   (let [deadline (+ (System/nanoTime) (* stop-grace-period-ms 1000000))]
-    (while (and (seq (member-pids identity group)) (< (System/nanoTime) deadline))
+    (while (and (seq (member-pids id group)) (< (System/nanoTime) deadline))
       (Thread/sleep (long poll-interval-ms))))
   (loop [rounds kill-rounds]
-    (when-let [pids (and (pos? rounds) (seq (member-pids identity group)))]
+    (when-let [pids (and (pos? rounds) (seq (member-pids id group)))]
       (signal! "KILL" pids)
       (Thread/sleep (long poll-interval-ms))
       (recur (dec rounds)))))
 
 (defn stop!
-  "Kills every process in the containment of `identity`, and returns nil once they have exited. Each
+  "Kills every process in the containment of `id`, and returns nil once they have exited. Each
   process is sent SIGTERM first, and SIGKILL if it has not exited 10 seconds later. Does nothing if the
   containment has no members.
 
-  Finds the processes from `identity` alone: no pid or file from [[start!]] is needed.
+  Finds the processes from `id` alone: no pid or file from [[start!]] is needed.
   `opts` may hold `:group`, to kill the members of that group only.
 
   Throws if a member is still running afterwards. The exception data holds the survivors under `:members`."
-  ([identity] (stop! identity nil))
-  ([identity {:keys [group] :as opts}]
-   (check-identity! identity group)
+  ([id] (stop! id nil))
+  ([id {:keys [group] :as opts}]
+   (check-identity id group)
    (when (systemd-available?)
      ;; The exit status is ignored: systemctl fails when the slice does not exist, which means no members.
-     (p/sh "systemctl" "--user" "stop" (slice-name identity group)))
+     (p/sh "systemctl" "--user" "stop" (slice-name id group)))
    ;; The slice does not hold what was started while the systemd user session could not be reached.
-   (stop-members! identity group)
-   (when-let [survivors (seq (members identity opts))]
-     (throw (ex-info (str "Processes of " identity " are still running after the stop: "
+   (stop-members! id group)
+   (when-let [survivors (seq (members id opts))]
+     (throw (ex-info (str "Processes of " id " are still running after the stop: "
                           (str/join ", " (map :pid survivors)))
-                     {:identity identity, :members (vec survivors)})))
+                     {:identity id, :members (vec survivors)})))
    nil))

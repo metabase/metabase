@@ -98,7 +98,8 @@
    [nil "--memory-limit SIZE" (str "up: the most memory the instance may use, as bytes or with K, M, G or T, such"
                                    " as 6G. 'none' removes a saved limit. Default: no limit. Saved")
     :parse-fn str/upper-case
-    :validate [#(re-matches #"[1-9][0-9]*[KMGT]?|NONE" %) "must be a number of bytes, a number with K, M, G or T, or none"]]
+    :validate [#(re-matches #"[1-9][0-9]*[KMGT]?|NONE" %)
+               "must be a number of bytes, a number with K, M, G or T, or none"]]
    [nil "--json" "status: print JSON"]
    [nil "--tail LINES" "logs: print this many of the last lines. Default: 200"
     :parse-fn parse-long
@@ -150,7 +151,8 @@
                                                   " skips a component, such as --no-frontend, is --without.")
 
                                              (:remove options)
-                                             "--remove changes the saved options of one instance, so it cannot be a default.")]
+                                             (str "--remove changes the saved options of one instance, so it"
+                                                  " cannot be a default."))]
     (when problem
       (fail (str "In the :options of " config-file ": " problem)))
     options))
@@ -525,10 +527,7 @@
   the selected components, and `:to-start` those of them that are not left running."
   [components selected old-settings old-state settings]
   (let [on?         (set (map :name selected))
-        was-running (into #{}
-                          (comp (filter #(running? % old-settings old-state))
-                                (map :name))
-                          components)
+        was-running (set (map :name (filter #(running? % old-settings old-state) components)))
         changed?    (fn [component]
                       (not= (get-in old-state [(:name component) :restart-on] ::none)
                             (restart-on component settings)))
@@ -584,8 +583,7 @@
     (let [state (start-planned! env selected planned settings old-state timeout)]
       (write-edn! (state-file dir) state)
       (when (:wait given)
-        (doseq [component selected]
-          (wait-until-ready! env component (context component settings state) timeout))
+        (run! #(wait-until-ready! env % (context % settings state) timeout) selected)
         (println "Every component is ready.")))))
 
 (defn- off-message
@@ -771,6 +769,19 @@
                  "No subcommand given.")
                " Use one of: up, stop, down, status, logs <component>, restart <component>."))))
 
+(defn- instance-env
+  "What every subcommand gets: `env`, which has `:root`, `:components`, `:caller-env` and `:poll-ms`, with the
+  instance's directory and identity, and the default options that `user-args` give when `user-dir` is not nil."
+  [{:keys [root components] :as env} user-dir user-args]
+  (assoc env
+         :root             (str root)
+         :dir              (str (fs/path root "local" "dev-instance"))
+         :identity         (instance-identity root)
+         :user-options     (when user-dir
+                             (parse-user-options components (user/config-file user-dir) user-args))
+         :user-config-file (some-> user-dir user/config-file)
+         :configured       (atom nil)))
+
 (defn- run-checked
   "Runs the subcommand in `parsed` with the engine's `env`. No error leaves here with a secret in its message."
   [{:keys [components configured] :as env} parsed]
@@ -914,17 +925,9 @@
                      (fail (or (first problems) (ex-message e)))))
         help?    (:help (:given parsed))
         go-on?   (and (seq problems) (not help?) (contains? #{"stop" "down"} (:subcommand parsed)))
-        instance (fn []
-                   {:root             (str root)
-                    :dir              (str (fs/path root "local" "dev-instance"))
-                    :identity         (instance-identity root)
-                    :components       components
-                    :user-options     (when (and user-dir (not go-on?))
-                                        (parse-user-options components (user/config-file user-dir) user-args))
-                    :user-config-file (some-> user-dir user/config-file)
-                    :caller-env       env
-                    :configured       (atom nil)
-                    :poll-ms          poll-ms})]
+        instance #(instance-env {:root root :components components :caller-env env :poll-ms poll-ms}
+                                (when-not go-on? user-dir)
+                                user-args)]
     (cond
       go-on?         (run-past-problems problems (instance) parsed)
       help?          (do (print-help task components user-dir)

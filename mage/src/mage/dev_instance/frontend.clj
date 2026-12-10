@@ -14,8 +14,6 @@
    [mage.dev-instance.ports :as ports]
    [mage.dev-instance.process :as process]))
 
-(set! *warn-on-reflection* true)
-
 (def ^:private component-name "frontend")
 
 (def ^:private modes #{:hot :disk})
@@ -59,9 +57,7 @@
   "Whether the first build since the start has written the page, and in hot mode whether the dev server also
   listens on its port. Throws when the frontend has no process left, because it cannot become ready then."
   [{:keys [settings]}]
-  (when (empty? (process/members settings component-name))
-    (throw (ex-info (str "its process has exited. The reason is in " (process/log-file settings component-name))
-                    {})))
+  (process/ensure-running settings component-name)
   (boolean (and (fs/exists? (index-file settings))
                 (if-let [port (dev-server-port settings)]
                   ;; The dev server listens on the address in MB_FRONTEND_DEV_HOST, so look for a listener
@@ -86,9 +82,7 @@
                                           " the built files; refresh the page after an edit). Saved")
                                      :default "hot"
                                      :validate [#{"hot" "disk"} "must be hot or disk"]]
-                                    [nil "--no-frontend" "up: skip the frontend for this run. The same as --without frontend"
-                                     :id :without
-                                     :update-fn #(conj (or % []) component-name)]]}
+                                    (process/skip-option component-name)]}
                       overrides))]
      (assoc base
             ;; The page of an earlier build is removed, so that the page exists only once this build has

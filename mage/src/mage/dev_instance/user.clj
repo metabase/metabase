@@ -15,8 +15,6 @@
    [clojure.edn :as edn]
    [clojure.string :as str]))
 
-(set! *warn-on-reflection* true)
-
 (defn directory
   "The user directory: `metabase-dev` under `$XDG_CONFIG_HOME`, or under `~/.config` when that variable is unset,
   empty or not an absolute path. `env` is the environment, a map of variable name to value, and `home` the

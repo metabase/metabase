@@ -158,17 +158,29 @@
                            ":<version>.")
                       {}))))
 
+(defn- with-image
+  "`version`, the `word` (\"oldest\" or \"latest\") supported version of `engine`, when its image exists. When
+  it does not, the newest supported version that has an image, for \"latest\", which this function prints for
+  the component named `component-name`. Throws when no version with an image is found."
+  [{:keys [docker supported-versions]} component-name engine word version]
+  (let [exists? #(image-exists? docker (image-of engine %))
+        older   (when (and (= "latest" word) (not (exists? version)))
+                  (m/find-first exists? (remove #{version} (supported-versions (keyword engine)))))]
+    (cond
+      (exists? version) version
+      older             (do (println (str component-name ": the image " (image-of engine version)
+                                          " does not exist, so latest is " older))
+                            older)
+      :else             (throw (ex-info (str "The " word " supported version of " engine " is " version
+                                             ", and the image " (image-of engine version) " does not exist."
+                                             " Give a version, as in " engine ":<version>.")
+                                        {})))))
+
 (defn- look-up-version
   "The image tag that `word`, \"oldest\" or \"latest\", stands for with `engine`: a supported version whose
-  image exists. The newest supported version can be one that has no image yet, and then \"latest\" is the
-  newest one that has, which this function prints for the component named `component-name`."
-  [{:keys [docker supported-version supported-versions]} component-name engine word]
-  (let [{:keys [default-version]} (engines engine)
-        exists?                   #(image-exists? docker (image-of engine %))
-        no-image                  #(throw (ex-info (str "The " word " supported version of " engine " is " %
-                                                        ", and the image " (image-of engine %) " does not exist."
-                                                        " Give a version, as in " engine ":<version>.")
-                                                   {}))]
+  image exists."
+  [{:keys [supported-version] :as opts} component-name engine word]
+  (let [{:keys [default-version]} (engines engine)]
     (cond
       (and default-version (= "latest" word))
       default-version
@@ -179,20 +191,8 @@
                       {}))
 
       :else
-      (let [version (supported engine word #(supported-version (keyword engine) (keyword word)))]
-        (cond
-          (exists? version)
-          version
-
-          (= "latest" word)
-          (let [older (or (m/find-first exists? (remove #{version} (supported-versions (keyword engine))))
-                          (no-image version))]
-            (println (str component-name ": the image " (image-of engine version) " does not exist, so latest is "
-                          older))
-            older)
-
-          :else
-          (no-image version))))))
+      (with-image opts component-name engine word
+        (supported engine word #(supported-version (keyword engine) (keyword word)))))))
 
 (defn- split-value
   "The engine and the version of an option value such as \"postgres:17\". The version is nil when none is given."
@@ -210,7 +210,8 @@
   {"postgres" (bytes-of 0 0 0 8 4 0xd2 0x16 0x2f)                 ; SSLRequest
    "mysql"    nil
    "mariadb"  nil
-   "mongo"    (apply bytes-of (concat [52 0 0 0, 1 0 0 0, 0 0 0 0, 0xdd 7 0 0, 0 0 0 0, 0] ; OP_MSG {hello 1, $db "admin"}
+   ;; OP_MSG {hello 1, $db "admin"}
+   "mongo"    (apply bytes-of (concat [52 0 0 0, 1 0 0 0, 0 0 0 0, 0xdd 7 0 0, 0 0 0 0, 0]
                                       [31 0 0 0, 0x10] (.getBytes "hello") [0, 1 0 0 0]
                                       [0x02] (.getBytes "$db") [0, 6 0 0 0] (.getBytes "admin") [0, 0]))
    "ldap"     (bytes-of 0x30 0x0c 2 1 1 0x60 7 2 1 3 4 0 0x80 0)}) ; anonymous bind
@@ -310,73 +311,86 @@
       (assoc-in [:containers component-name] (settle opts settings component-name engine requested host-ports))
       (ports/claim component-name host-ports)))
 
+(defn- start-container!
+  "Starts the container that the settings describe for the component named `component-name`: creates it, or
+  starts the one that exists."
+  [docker component-name {:keys [settings]}]
+  (let [{:keys [container image] :as wanted} (get-in settings [:containers component-name])
+        existing                             (inspect docker container)
+        create!                              (fn []
+                                               (when-not (zero? (:exit (docker ["image" "inspect" image] nil)))
+                                                 (println (str component-name ": pulling the image " image)))
+                                               (docker! docker (run-args settings component-name wanted)))]
+    (cond
+      (nil? existing)      (create!)
+      (:running? existing) nil
+      :else                (docker! docker ["start" container]))
+    {:container container}))
+
+(defn- stop-container!
+  "Stops the container of the component named `component-name`, and removes it with its volumes when `down?`."
+  [docker component-name {:keys [settings state down?]}]
+  (let [container (container-name settings component-name)
+        existing  (try
+                    (inspect docker container)
+                    (catch clojure.lang.ExceptionInfo e
+                      ;; Without Docker and without a record of a container there is nothing to stop, as for
+                      ;; an instance whose app database is H2.
+                      (when (or state (get-in settings [:containers component-name]))
+                        (throw (ex-info (str (ex-message e) ". The container " container " may still exist.")
+                                        {})))))]
+    (cond
+      (nil? existing)      nil
+      down?                (docker! docker ["rm" "-f" "-v" container])
+      (:running? existing) (docker! docker ["stop" container]))
+    nil))
+
+(defn- container-status [docker component-name {:keys [settings]}]
+  (let [container (container-name settings component-name)
+        existing  (inspect-if-available docker container)]
+    (if-not existing
+      {:state :stopped}
+      (merge {:state     (if (:running? existing) :running :stopped)
+              :container container
+              :engine    (:engine existing)
+              :version   (:version existing)}
+             (:ports existing)))))
+
+(defn- container-ready?
+  [{:keys [docker accepts-connections?]} component-name {:keys [settings]}]
+  (let [container (container-name settings component-name)
+        existing  (inspect docker container)]
+    (when-not (:running? existing)
+      (throw (ex-info (str "its container " container " is not running. `logs " component-name
+                           "` prints the container's output")
+                      {})))
+    (boolean (accepts-connections? (:engine existing) (:ports existing)))))
+
+(defn- print-container-logs!
+  [docker component-name {:keys [settings]} {:keys [line-count follow?]}]
+  (let [container (container-name settings component-name)]
+    (when-not (inspect docker container)
+      (throw (ex-info (str component-name " has no container. It is created when " component-name " starts.")
+                      {})))
+    (let [{:keys [out err]} (docker (cond-> ["logs" "--tail" (str line-count)]
+                                      follow? (conj "-f")
+                                      true    (conj container))
+                                    {:inherit? true})]
+      (run! print (remove str/blank? [out err]))
+      (flush))))
+
 (defn- container-component
   "The parts that every container component shares. `spec` adds `:name`, `:configure`, and the keys that decide
   when the component is on."
-  [{:keys [docker accepts-connections?]} {component-name :name :as spec}]
+  [{:keys [docker] :as opts} {component-name :name :as spec}]
   (merge
    {:restart-on (fn [settings]
                   (get-in settings [:containers component-name]))
-    :start      (fn [{:keys [settings]}]
-                  (let [{:keys [container image] :as wanted} (get-in settings [:containers component-name])
-                        existing                       (inspect docker container)
-                        create!                        (fn []
-                                                         (when-not (zero? (:exit (docker ["image" "inspect" image]
-                                                                                         nil)))
-                                                           (println (str component-name ": pulling the image "
-                                                                         image)))
-                                                         (docker! docker (run-args settings component-name wanted)))]
-                    (cond
-                      (nil? existing)       (create!)
-                      (:running? existing)  nil
-                      :else                 (docker! docker ["start" container]))
-                    {:container container}))
-    :stop       (fn [{:keys [settings state down?]}]
-                  (let [container (container-name settings component-name)
-                        existing  (try
-                                    (inspect docker container)
-                                    (catch clojure.lang.ExceptionInfo e
-                                      ;; Without Docker and without a record of a container there is nothing
-                                      ;; to stop, as for an instance whose app database is H2.
-                                      (when (or state (get-in settings [:containers component-name]))
-                                        (throw (ex-info (str (ex-message e) ". The container " container
-                                                             " may still exist.")
-                                                        {})))))]
-                    (cond
-                      (nil? existing)      nil
-                      down?                (docker! docker ["rm" "-f" "-v" container])
-                      (:running? existing) (docker! docker ["stop" container]))
-                    nil))
-    :status     (fn [{:keys [settings]}]
-                  (let [container (container-name settings component-name)
-                        existing  (inspect-if-available docker container)]
-                    (if-not existing
-                      {:state :stopped}
-                      (merge {:state     (if (:running? existing) :running :stopped)
-                              :container container
-                              :engine    (:engine existing)
-                              :version   (:version existing)}
-                             (:ports existing)))))
-    :ready?     (fn [{:keys [settings]}]
-                  (let [container (container-name settings component-name)
-                        existing  (inspect docker container)]
-                    (when-not (:running? existing)
-                      (throw (ex-info (str "its container " container " is not running. `logs " component-name
-                                           "` prints the container's output")
-                                      {})))
-                    (boolean (accepts-connections? (:engine existing) (:ports existing)))))
-    :logs       (fn [{:keys [settings]} {:keys [line-count follow?]}]
-                  (let [container (container-name settings component-name)]
-                    (when-not (inspect docker container)
-                      (throw (ex-info (str component-name " has no container. It is created when "
-                                           component-name " starts.")
-                                      {})))
-                    (let [{:keys [out err]} (docker (cond-> ["logs" "--tail" (str line-count)]
-                                                      follow? (conj "-f")
-                                                      true    (conj container))
-                                                    {:inherit? true})]
-                      (run! print (remove str/blank? [out err]))
-                      (flush))))}
+    :start      (partial start-container! docker component-name)
+    :stop       (partial stop-container! docker component-name)
+    :status     (partial container-status docker component-name)
+    :ready?     (partial container-ready? opts component-name)
+    :logs       (partial print-container-logs! docker component-name)}
    spec))
 
 (defn- host-ports

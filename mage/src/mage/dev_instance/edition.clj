@@ -9,8 +9,6 @@
    [babashka.fs :as fs]
    [clojure.string :as str]))
 
-(set! *warn-on-reflection* true)
-
 (def token-variables
   "For each token kind that `--token` accepts, other than `none`, the environment variable that holds its secret."
   (array-map "all-features"    "MBDEV_ALL_FEATURES_TOKEN"

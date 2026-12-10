@@ -20,9 +20,9 @@
   (str "mage-test-" (random-uuid)))
 
 (defn- sleepers
-  "Returns the members of `identity` that are `sleep` processes."
-  [identity opts]
-  (filter #(str/starts-with? (:command %) "sleep ") (containment/members identity opts)))
+  "Returns the members of `id` that are `sleep` processes."
+  [id opts]
+  (filter #(str/starts-with? (:command %) "sleep ") (containment/members id opts)))
 
 ;; A shell that starts one sleep in a new session, and then becomes a second sleep.
 (def ^:private escaping-argv
@@ -43,101 +43,101 @@
   (do-with-each-implementation
    (fn [opts]
      (fs/with-temp-dir [dir {}]
-       (let [identity (new-identity)
+       (let [id (new-identity)
              outside  (p/process {:dir (str dir) :out :discard :err :discard} "sleep" "300")
              outside-pid (.pid ^Process (:proc outside))]
          (try
-           (containment/start! identity (assoc opts
-                                               :argv     escaping-argv
-                                               :dir      (str dir)
-                                               :log-file (str (fs/path dir "out.log"))))
-           (let [members (tu/wait-for #(let [found (sleepers identity opts)]
+           (containment/start! id (assoc opts
+                                         :argv     escaping-argv
+                                         :dir      (str dir)
+                                         :log-file (str (fs/path dir "out.log"))))
+           (let [members (tu/wait-for #(let [found (sleepers id opts)]
                                          (when (= 2 (count found)) found)))]
              (is (= 2 (count members))
                  "both sleeps are members, including the one that started its own session")
-             (is (not (contains? (set (map :pid (containment/members identity opts))) outside-pid))
+             (is (not (contains? (set (map :pid (containment/members id opts))) outside-pid))
                  "a process started outside the containment in the same directory is not a member")
-             (containment/stop! identity opts)
-             (is (empty? (containment/members identity opts)))
+             (containment/stop! id opts)
+             (is (empty? (containment/members id opts)))
              (doseq [{:keys [pid]} members]
                (is (not (running? pid)) (str "member " pid " did not survive the stop")))
              (is (running? outside-pid) "the outside process was not killed"))
            (finally
-             (containment/stop! identity opts)
+             (containment/stop! id opts)
              (p/destroy-tree outside))))))))
 
 (deftest output-goes-to-the-log-file-test
   (do-with-each-implementation
    (fn [opts]
      (fs/with-temp-dir [dir {}]
-       (let [identity (new-identity)
+       (let [id (new-identity)
              log-file (fs/path dir "logs" "out.log")]
          (try
-           (containment/start! identity (assoc opts
-                                               :argv     ["sh" "-c" "echo to-stdout $GREETING; echo to-stderr >&2"]
-                                               :dir      (str dir)
-                                               :env      {"GREETING" "hello"}
-                                               :log-file (str log-file)))
+           (containment/start! id (assoc opts
+                                         :argv     ["sh" "-c" "echo to-stdout $GREETING; echo to-stderr >&2"]
+                                         :dir      (str dir)
+                                         :env      {"GREETING" "hello"}
+                                         :log-file (str log-file)))
            (is (= ["to-stdout hello" "to-stderr"]
                   (tu/wait-for #(when (fs/exists? log-file)
                                   (let [lines (fs/read-all-lines log-file)]
                                     (when (= 2 (count lines)) lines))))))
            (finally
-             (containment/stop! identity opts))))))))
+             (containment/stop! id opts))))))))
 
 (deftest groups-test
   (do-with-each-implementation
    (fn [opts]
      (fs/with-temp-dir [dir {}]
-       (let [identity (new-identity)
+       (let [id (new-identity)
              start!   (fn [group seconds]
-                        (containment/start! identity (assoc opts
-                                                            :group    group
-                                                            :argv     ["sleep" seconds]
-                                                            :dir      (str dir)
-                                                            :log-file (str (fs/path dir "out.log")))))
-             commands (fn [opts] (set (map :command (containment/members identity opts))))]
+                        (containment/start! id (assoc opts
+                                                      :group    group
+                                                      :argv     ["sleep" seconds]
+                                                      :dir      (str dir)
+                                                      :log-file (str (fs/path dir "out.log")))))
+             commands (fn [opts] (set (map :command (containment/members id opts))))]
          (try
            (start! "backend" "301")
            (start! "front-end" "302")
            (start! nil "303")
-           (tu/wait-for #(= 3 (count (sleepers identity opts))))
+           (tu/wait-for #(= 3 (count (sleepers id opts))))
            (testing "the members of a group are the processes started in it"
              (is (= #{"sleep 301"} (commands (assoc opts :group "backend"))))
              (is (= #{"sleep 302"} (commands (assoc opts :group "front-end")))))
            (testing "the members of the containment include the members of its groups"
              (is (= #{"sleep 301" "sleep 302" "sleep 303"} (commands opts))))
            (testing "stopping a group kills that group only"
-             (containment/stop! identity (assoc opts :group "backend"))
+             (containment/stop! id (assoc opts :group "backend"))
              (is (= #{"sleep 302" "sleep 303"} (commands opts))))
            (testing "stopping the containment kills its groups too"
-             (containment/stop! identity opts)
+             (containment/stop! id opts)
              (is (= #{} (commands opts))))
            (finally
-             (containment/stop! identity opts))))))))
+             (containment/stop! id opts))))))))
 
 (deftest unset-env-test
   (do-with-each-implementation
    (fn [opts]
      (fs/with-temp-dir [dir {}]
-       (let [identity (new-identity)
+       (let [id (new-identity)
              log-file (fs/path dir "out.log")]
          (try
            (testing "the calling process has the variables that the command must not inherit"
              (is (some? (System/getenv "HOME")))
              (is (not= "/usr/bin:/bin" (System/getenv "PATH"))))
-           (containment/start! identity (assoc opts
-                                               :argv      ["sh" "-c" "echo \"home=[$HOME] path=[$PATH]\""]
-                                               :dir       (str dir)
-                                               :unset-env ["HOME" "PATH"]
-                                               :env       {"PATH" "/usr/bin:/bin"}
-                                               :log-file  (str log-file)))
+           (containment/start! id (assoc opts
+                                         :argv      ["sh" "-c" "echo \"home=[$HOME] path=[$PATH]\""]
+                                         :dir       (str dir)
+                                         :unset-env ["HOME" "PATH"]
+                                         :env       {"PATH" "/usr/bin:/bin"}
+                                         :log-file  (str log-file)))
            (is (= ["home=[] path=[/usr/bin:/bin]"]
                   (tu/wait-for #(when (fs/exists? log-file)
                                   (seq (fs/read-all-lines log-file)))))
                "an unset variable is not inherited, and one that :env also names has the value from :env")
            (finally
-             (containment/stop! identity opts))))))))
+             (containment/stop! id opts))))))))
 
 (deftest arguments-reach-the-command-unchanged-test
   (do-with-each-implementation
@@ -208,9 +208,9 @@
 (deftest an-identity-with-no-processes-test
   (do-with-each-implementation
    (fn [opts]
-     (let [identity (new-identity)]
-       (is (empty? (containment/members identity opts)))
-       (is (nil? (containment/stop! identity opts)))))))
+     (let [id (new-identity)]
+       (is (empty? (containment/members id opts)))
+       (is (nil? (containment/stop! id opts)))))))
 
 (deftest implementation-test
   (testing "the implementation is chosen from what the machine has"
@@ -247,34 +247,34 @@
   (testing "where /proc cannot be read, as on macOS, the members are found through ps"
     (with-redefs [containment/proc-environ-readable? (constantly false)]
       (fs/with-temp-dir [dir {}]
-        (let [identity (new-identity)
+        (let [id (new-identity)
               opts     {:implementation :process-group}]
           (try
-            (containment/start! identity (assoc opts
-                                                :argv     escaping-argv
-                                                :dir      (str dir)
-                                                :log-file (str (fs/path dir "out.log"))))
-            (let [members (tu/wait-for #(let [found (sleepers identity opts)]
+            (containment/start! id (assoc opts
+                                          :argv     escaping-argv
+                                          :dir      (str dir)
+                                          :log-file (str (fs/path dir "out.log"))))
+            (let [members (tu/wait-for #(let [found (sleepers id opts)]
                                           (when (= 2 (count found)) found)))]
               (is (= 2 (count members)))
-              (containment/stop! identity opts)
+              (containment/stop! id opts)
               (doseq [{:keys [pid]} members]
                 (is (not (running? pid)))))
             (finally
-              (containment/stop! identity opts))))))))
+              (containment/stop! id opts))))))))
 
 ;; Allocates 200 MB, writes to all of it, and then says so.
 (def ^:private allocating-argv
   ["perl" "-e" "my $block = \"a\" x (200 * 1024 * 1024); print \"allocated\\n\""])
 
 (defn- allocate!
-  "Runs [[allocating-argv]] in the containment of `identity`, waits for it to end, and returns whether it got
+  "Runs [[allocating-argv]] in the containment of `id`, waits for it to end, and returns whether it got
   its memory."
-  [identity opts dir]
+  [id opts dir]
   (let [log-file (fs/path dir (str (random-uuid) ".log"))
         opts     (assoc opts :group "hog")]
-    (containment/start! identity (assoc opts :argv allocating-argv :dir (str dir) :log-file (str log-file)))
-    (is (tu/wait-for #(empty? (containment/members identity opts))) "the command ended")
+    (containment/start! id (assoc opts :argv allocating-argv :dir (str dir) :log-file (str log-file)))
+    (is (tu/wait-for #(empty? (containment/members id opts))) "the command ended")
     (= ["allocated"] (fs/read-all-lines log-file))))
 
 (deftest a-member-that-exceeds-the-memory-limit-is-killed-test
@@ -282,33 +282,33 @@
     (println "SKIPPED: no systemd user session here, so the memory limit of the systemd containment was not"
              "tested in" (str (ns-name *ns*)))
     (fs/with-temp-dir [dir {}]
-      (let [identity (new-identity)
+      (let [id (new-identity)
             opts     {:implementation :systemd}]
         (try
           (testing "with no limit, the command gets its memory"
-            (is (true? (allocate! identity opts dir))))
+            (is (true? (allocate! id opts dir))))
           (testing "under a limit smaller than what it allocates, the command is killed, swap space or not"
-            (is (true? (containment/limit-memory! identity "50M" opts)))
-            (is (false? (allocate! identity opts dir))))
+            (is (true? (containment/limit-memory! id "50M" opts)))
+            (is (false? (allocate! id opts dir))))
           (testing "the limit is still there after the containment was stopped"
-            (containment/stop! identity opts)
-            (is (false? (allocate! identity opts dir))))
+            (containment/stop! id opts)
+            (is (false? (allocate! id opts dir))))
           (testing "with the limit removed, the command gets its memory again"
-            (is (true? (containment/limit-memory! identity nil opts)))
-            (is (true? (allocate! identity opts dir))))
+            (is (true? (containment/limit-memory! id nil opts)))
+            (is (true? (allocate! id opts dir))))
           (finally
-            (containment/limit-memory! identity nil opts)
-            (containment/stop! identity opts)))))))
+            (containment/limit-memory! id nil opts)
+            (containment/stop! id opts)))))))
 
 (deftest the-process-group-containment-does-not-limit-memory-test
   (fs/with-temp-dir [dir {}]
-    (let [identity (new-identity)
+    (let [id (new-identity)
           opts     {:implementation :process-group}]
       (try
-        (is (false? (containment/limit-memory! identity "50M" opts)))
-        (is (true? (allocate! identity opts dir)))
+        (is (false? (containment/limit-memory! id "50M" opts)))
+        (is (true? (allocate! id opts dir)))
         (finally
-          (containment/stop! identity opts))))))
+          (containment/stop! id opts))))))
 
 (deftest members-and-stop-find-what-the-other-implementation-started-test
   (if-not (containment/systemd-available?)
