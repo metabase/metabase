@@ -98,6 +98,60 @@
            (finally
              (containment/stop! identity opts))))))))
 
+(deftest groups-test
+  (do-with-each-implementation
+   (fn [opts]
+     (fs/with-temp-dir [dir {}]
+       (let [identity (new-identity)
+             start!   (fn [group seconds]
+                        (containment/start! identity (assoc opts
+                                                            :group    group
+                                                            :argv     ["sleep" seconds]
+                                                            :dir      (str dir)
+                                                            :log-file (str (fs/path dir "out.log")))))
+             commands (fn [opts] (set (map :command (containment/members identity opts))))]
+         (try
+           (start! "backend" "301")
+           (start! "front-end" "302")
+           (start! nil "303")
+           (wait-for #(= 3 (count (sleepers identity opts))))
+           (testing "the members of a group are the processes started in it"
+             (is (= #{"sleep 301"} (commands (assoc opts :group "backend"))))
+             (is (= #{"sleep 302"} (commands (assoc opts :group "front-end")))))
+           (testing "the members of the containment include the members of its groups"
+             (is (= #{"sleep 301" "sleep 302" "sleep 303"} (commands opts))))
+           (testing "stopping a group kills that group only"
+             (containment/stop! identity (assoc opts :group "backend"))
+             (is (= #{"sleep 302" "sleep 303"} (commands opts))))
+           (testing "stopping the containment kills its groups too"
+             (containment/stop! identity opts)
+             (is (= #{} (commands opts))))
+           (finally
+             (containment/stop! identity opts))))))))
+
+(deftest unset-env-test
+  (do-with-each-implementation
+   (fn [opts]
+     (fs/with-temp-dir [dir {}]
+       (let [identity (new-identity)
+             log-file (fs/path dir "out.log")]
+         (try
+           (testing "the calling process has the variables that the command must not inherit"
+             (is (some? (System/getenv "HOME")))
+             (is (not= "/usr/bin:/bin" (System/getenv "PATH"))))
+           (containment/start! identity (assoc opts
+                                               :argv      ["sh" "-c" "echo \"home=[$HOME] path=[$PATH]\""]
+                                               :dir       (str dir)
+                                               :unset-env ["HOME" "PATH"]
+                                               :env       {"PATH" "/usr/bin:/bin"}
+                                               :log-file  (str log-file)))
+           (is (= ["home=[] path=[/usr/bin:/bin]"]
+                  (wait-for #(when (fs/exists? log-file)
+                               (seq (fs/read-all-lines log-file)))))
+               "an unset variable is not inherited, and one that :env also names has the value from :env")
+           (finally
+             (containment/stop! identity opts))))))))
+
 (deftest an-identity-with-no-processes-test
   (do-with-each-implementation
    (fn [opts]
