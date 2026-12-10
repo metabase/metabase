@@ -4,6 +4,7 @@ import { t } from "ttag";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { trackDependencyEntitySelected } from "metabase/common/data-studio/analytics";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import {
   FieldOrderPicker,
   NameDescriptionInput,
@@ -12,11 +13,7 @@ import { ResponsiveButton } from "metabase/metadata/components/ResponsiveButton"
 import { TableFieldList } from "metabase/metadata/components/TableFieldList";
 import { TableSortableFieldList } from "metabase/metadata/components/TableSortableFieldList";
 import { useTableUpdateHandlers } from "metabase/metadata/hooks";
-import {
-  PLUGIN_DEPENDENCIES,
-  PLUGIN_LIBRARY,
-  PLUGIN_REMOTE_SYNC,
-} from "metabase/plugins";
+import { PLUGIN_DEPENDENCIES, PLUGIN_LIBRARY } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
 import {
@@ -75,9 +72,7 @@ const TableSectionBase = ({
   const readOnly = !table.can_write;
   const isLibraryEnabled = PLUGIN_LIBRARY.isEnabled;
   const isDependencyGraphEnabled = PLUGIN_DEPENDENCIES.isEnabled;
-  const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const getFieldHref = (fieldId: FieldId) => {
     return Urls.dataStudioData({

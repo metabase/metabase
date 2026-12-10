@@ -1,6 +1,7 @@
 (ns metabase-enterprise.remote-sync.schema
   "Malli schemas for remote sync API request and response bodies."
   (:require
+   [metabase-enterprise.custom-viz-plugin.schema :as custom-viz-plugin.schema]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.transforms-python.schema :as transforms-python.schema]
    [metabase.actions.schema :as actions.schema]
@@ -55,9 +56,11 @@
 (def ^:private item-data
   "The schema of the `:data` of an item of each model: a row of the model, with what remote sync hydrates of it."
   {"action"             ::actions.schema/action
+   "actiontest"         ::data-testing.schema/action-test
    "card"               ::queries.schema/card
    "cardtest"           ::data-testing.schema/card-test
    "collection"         ::collections.schema/collection
+   "customvizplugin"    ::custom-viz-plugin.schema/custom-viz-plugin
    "dashboard"          ::dashboards.schema/dashboard
    "dataapp"            ::data-apps.schema/data-app
    "dimension"          ::warehouse-schema.schema/dimension
@@ -65,11 +68,13 @@
    "fieldusersettings"  ::warehouse-schema.schema/field-user-settings
    "glossary"           ::glossary.schema/glossary
    "measure"            ::measures.schema/measure
+   "measuretest"        ::data-testing.schema/measure-test
    "nativequerysnippet" ::native-query-snippets.schema/native-query-snippet
    "pythonlibrary"      ::transforms-python.schema/python-library
    "segment"            ::segments.schema/segment
    "segmenttest"        ::data-testing.schema/segment-test
    "tableusersettings"  ::warehouse-schema.schema/table-user-settings
+   "testfixture"        ::data-testing.schema/test-fixture.synced-item
    "testsuite"          ::data-testing.schema/test-suite.synced-item
    "timeline"           ::timeline.schema/timeline
    "transform"          ::transforms.schema/transform

@@ -5,12 +5,9 @@ import {
   isRootCollection,
   isTransformsCollection,
 } from "metabase/common/collections/utils";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { getUserIsAdmin } from "metabase/current-user";
-import {
-  PLUGIN_LIBRARY,
-  PLUGIN_REMOTE_SYNC,
-  PLUGIN_SNIPPET_FOLDERS,
-} from "metabase/plugins";
+import { PLUGIN_LIBRARY, PLUGIN_SNIPPET_FOLDERS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   ActionIcon,
@@ -40,9 +37,7 @@ export function CollectionRowMenu({
   onDelete,
 }: CollectionRowMenuProps) {
   const isAdmin = useSelector(getUserIsAdmin);
-  const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const hasPermissionsModal = match(collection.namespace)
     .with("data-actions", () => true)

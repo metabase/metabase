@@ -1,0 +1,34 @@
+## Usage analytics blanks the email of an API key's user in v_users. A group preview's stand-in is a user of type
+## permission-preview with a made-up email, so v_users v6 blanks its email the same way.
+
+databaseChangeLog:
+  - changeSet:
+      id: lgpyhk
+      author: WiNloSt
+      comment: Usage analytics; blank the email of a permission preview stand-in in v_users
+      changes:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/users/v6/postgres-users.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/users/v6/mysql-users.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/users/v6/h2-users.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/users/v5/postgres-users.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/users/v5/mysql-users.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/users/v5/h2-users.sql
+            relativeToChangelogFile: true

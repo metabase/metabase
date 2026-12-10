@@ -103,9 +103,17 @@
   [_driver _jdbc-spec]
   nil)
 
+(defn nested-field-source?
+  "Whether `field`, a Field's metadata from the warehouse, has a base type deriving from `:type/JSON`: the columns
+  that [[describe-nested-field-columns]] can unfold."
+  [field]
+  (isa? (:base-type field) :type/JSON))
+
 (defmulti describe-nested-field-columns
   "Return information about the nestable columns in a `table`. Required for drivers that support
-  `:nested-field-columns`. Results should be a set of `:metabase.sync.schema/table-metadata-field`, or nil."
+  `:nested-field-columns`. Results should be a set of `:metabase.sync.schema/table-metadata-field`, or nil.
+
+  Sync calls this only for a table whose field metadata has a column for which [[nested-field-source?]] is true."
   {:added "0.43.0", :arglists '([driver database table])}
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)

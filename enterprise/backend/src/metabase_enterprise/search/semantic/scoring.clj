@@ -111,13 +111,12 @@
                           (search.scoring/prefix (search.scoring/normalize-text-expr :postgres :name)
                                                  (search.scoring/normalize-text search-string))
                           [:inline 0])
-     :library           (search.scoring/library-score-expr)
+     :official-collection (search.scoring/official-collection-score-expr search-ctx
+                                                                         (search.scoring/official-collection-columns))
      :data-layer        (search.scoring/data-layer-score-expr search-ctx)}))
 
 (def ^:private enterprise-scorers
-  {:official-collection {:expr (search.scoring/truthy :postgres :official_collection)
-                         :pred #(premium-features/has-feature? :official-collections)}
-   :verified            {:expr (search.scoring/truthy :postgres :verified)
+  {:verified            {:expr #(search.scoring/truthy :postgres :verified)
                          :pred #(premium-features/has-feature? :content-verification)}})
 
 (defn- additional-scorers
@@ -126,7 +125,7 @@
   (into {}
         (keep (fn [[k {:keys [expr pred]}]]
                 (when (pred)
-                  [k expr])))
+                  [k (expr)])))
         enterprise-scorers))
 
 (defn semantic-scorers
@@ -136,10 +135,13 @@
          (additional-scorers)))
 
 (defn with-scores
-  "Add a bunch of SELECT columns for the individual and total scores, and a corresponding ORDER BY."
+  "Add a bunch of SELECT columns for the individual and total scores, and a corresponding ORDER BY.
+  Equal scores are ordered by `(model, model_id)`, which is unique in the index, so a limit cuts a tie the same
+  way every time. `qry` reads the index as `search_index`, and the columns are qualified with it because the
+  `:model` scorer is also an output column named `model`."
   [search-ctx scorers qry]
   (-> (search.scoring/with-scores search-ctx scorers qry)
-      (sql.helpers/order-by [:total_score :desc])))
+      (sql.helpers/order-by [:total_score :desc] [:search_index.model :asc] [:search_index.model_id :asc])))
 
 (defn all-scores
   "Score stats for each scorer"

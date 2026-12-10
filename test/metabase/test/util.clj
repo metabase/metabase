@@ -438,6 +438,14 @@
        :inputs       []
        :expectations []}))
 
+   :model/ActionTest
+   (fn [_]
+     (default-timestamped
+      {:creator_id   (rasta-id)
+       :name         (str "Test Action Test " (u/generate-nano-id))
+       :inputs       []
+       :expectations []}))
+
    :model/SegmentTest
    (fn [_]
      (default-timestamped
@@ -445,6 +453,22 @@
        :name         (str "Test Segment Test " (u/generate-nano-id))
        :inputs       []
        :expectations []}))
+
+   :model/MeasureTest
+   (fn [_]
+     (default-timestamped
+      {:creator_id   (rasta-id)
+       :name         (str "Test Measure Test " (u/generate-nano-id))
+       :inputs       []
+       :expectations []}))
+
+   :model/TestFixture
+   (fn [_]
+     (default-timestamped
+      {:creator_id   (rasta-id)
+       :name         (str "Test Fixture " (u/generate-nano-id))
+       :columns      [{:name "ID" :cast_type "INTEGER"}]
+       :fixture_rows [{"ID" 1}]}))
 
    :model/TestSuite
    (fn [_]
@@ -910,13 +934,12 @@
       (try
         (assert (not (qs/started? temp-scheduler))
                 "temp in-memory scheduler already started: did you use it elsewhere without shutting it down?")
-        (mc/binding (task.impl/scheduler-handle) temp-scheduler
-                    (fn []
-                      ;; keep the scheduler up during the thunk: some custom migrations shut the scheduler down when
-                      ;; they finish, but the test still needs it
-                      (dynamic-redefs/with-dynamic-fn-redefs [qs/initialize (constantly temp-scheduler)
-                                                              qs/shutdown   (constantly nil)]
-                        (thunk))))
+        (mc/with-bindings {(task.impl/scheduler-handle) temp-scheduler}
+          ;; keep the scheduler up during the thunk: some custom migrations shut the scheduler down when
+          ;; they finish, but the test still needs it
+          (dynamic-redefs/with-dynamic-fn-redefs [qs/initialize (constantly temp-scheduler)
+                                                  qs/shutdown   (constantly nil)]
+            (thunk)))
         (finally
           (qs/shutdown temp-scheduler))))))
 

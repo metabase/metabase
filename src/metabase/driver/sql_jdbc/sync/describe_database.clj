@@ -89,6 +89,20 @@
          (str (pr-str table-schema) \.))
        (pr-str table-name)))
 
+(defn- database-reachable?
+  "Whether a valid connection to the database opens now that `conn` is closed."
+  [driver conn]
+  (sql-jdbc.execute/is-conn-open? (sql-jdbc.execute/try-ensure-open-conn! driver conn) :check-valid? true))
+
+(defn- probe-completes?
+  "Whether the probe query `sql-args` completes on the connection that replaced the closed `conn`."
+  [driver conn sql-args]
+  (try
+    (execute-select-probe-query driver (sql-jdbc.execute/try-ensure-open-conn! driver conn) sql-args)
+    true
+    (catch Throwable _
+      false)))
+
 (defmethod sql-jdbc.sync.interface/have-select-privilege? :sql-jdbc
   [driver ^Connection outer-conn table-schema table-name & {:keys [retry?]}]
   ;; Query completes = we have SELECT privileges
@@ -122,9 +136,11 @@
           (try (when-not (.getAutoCommit conn)
                  (.rollback conn))
                (catch Throwable _))
-          (if (and (not allow?) (not retry?) (not is-open))
-            (sql-jdbc.sync.interface/have-select-privilege? driver conn table-schema table-name :retry? true)
-            allow?))))))
+          (cond
+            (or allow? is-open)               allow?
+            (not retry?)                      (sql-jdbc.sync.interface/have-select-privilege? driver conn table-schema table-name :retry? true)
+            (database-reachable? driver conn) (probe-completes? driver conn sql-args)
+            :else                             (throw e)))))))
 
 (defn- jdbc-get-tables
   [driver ^DatabaseMetaData metadata catalog schema-pattern tablename-pattern types]
@@ -238,12 +254,17 @@
       :else
       (let [can-check-writable?          (driver/database-supports? driver :metadata/table-writable-check {:connection conn})
             check-writable-privilege-map (when can-check-writable?
-                                           (build-privilege-map driver conn))]
+                                           (try
+                                             (build-privilege-map driver conn)
+                                             (catch Exception e
+                                               (log/warnf "Could not read table privileges for %s, leaving table writability unknown: %s"
+                                                          driver (ex-message e))
+                                               nil)))]
         (fn [{schema :schema table :name} privilege]
           (assert (#{:select :write} privilege))
           (case privilege
             :select (sql-jdbc.sync.interface/have-select-privilege? driver conn schema table)
-            :write  (when can-check-writable?
+            :write  (when check-writable-privilege-map
                       (contains? (get-in check-writable-privilege-map [schema table] #{}) privilege))))))))
 
 (defn fast-active-tables

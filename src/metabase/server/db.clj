@@ -2,7 +2,6 @@
   "Application database queries for the server module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module never talks to `toucan2.core` itself."
   (:require
-   [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.session.core :as session]
@@ -18,28 +17,15 @@
 (def ^:private mfa-supported-methods
   #{:provider/password :provider/ldap})
 
-(defn- select-group-manager
-  "`query`, whose user is aliased `user`, also selecting whether the user manages a group when
-  `enable-advanced-permissions?`."
-  [query enable-advanced-permissions?]
-  (cond-> query
-    enable-advanced-permissions?
-    (-> (sql.helpers/select [:pgm.is_group_manager :is-group-manager?])
-        (sql.helpers/left-join [(t2/table-name :model/PermissionsGroupMembership) :pgm]
-                               [:and [:= :pgm.user_id :user.id] [:is :pgm.is_group_manager true]]))))
-
 (defn- session-with-id-query
   "The query of the user of the live Session whose `key_hashed` is `session-key-hash`, with the `anti-csrf-token` of a
   full-app-embed session."
   [session-key-hash anti-csrf-token max-age-minutes enable-advanced-permissions? enable-tenants? session-timeout-seconds
    mfa-required?]
-  (select-group-manager
+  (session/select-group-manager
    (merge (session/session-from-and-joins)
-          {:select [[:session.user_id :metabase-user-id]
-                    [:user.is_superuser :is-superuser?]
-                    [:user.is_data_analyst :is-data-analyst?]
-                    [:user.locale :user-locale]
-                    [:auth_identity.provider :auth-provider]]
+          {:select (conj (session/user-info-columns :session.user_id :user)
+                         [:auth_identity.provider :auth-provider])
            :where  (into [:and
                           [:= :session.key_hashed session-key-hash]
                           [:= :session.anti_csrf_token anti-csrf-token]]
@@ -57,6 +43,7 @@
                                            [:not= :auth_identity.provider [:literal (name mfa-supporting-provider)]]))
                                     mfa-supported-methods)]])])
            :limit  [:inline 1]})
+   :user.id
    enable-advanced-permissions?))
 
 (def ^:private placeholder
@@ -109,7 +96,7 @@
 (def ^:private ^{:arglists '([enable-advanced-permissions?])} compiled-api-key-query
   (mdb/memoize-for-application-db
    (fn [enable-advanced-permissions?]
-     (t2.pipeline/compile* (select-group-manager
+     (t2.pipeline/compile* (session/select-group-manager
                             {:select    [[:api_key.id :api-key-id]
                                          [:api_key.creator_id :api-key-creator-id]
                                          [:api_key.user_id :metabase-user-id]
@@ -122,12 +109,13 @@
                              :left-join [[(t2/table-name :model/User) :user] [:= :api_key.user_id :user.id]]
                              :where     [:and [:= :user.is_active true] [:= :api_key.key_prefix placeholder]]
                              :limit     [:inline 1]}
+                            :user.id
                             enable-advanced-permissions?)))))
 
 (def ^:private ^{:arglists '([enable-advanced-permissions?])} compiled-oauth-query
   (mdb/memoize-for-application-db
    (fn [enable-advanced-permissions?]
-     (t2.pipeline/compile* (select-group-manager
+     (t2.pipeline/compile* (session/select-group-manager
                             {:select [[:user.id :metabase-user-id]
                                       [:user.is_superuser :is-superuser?]
                                       [:user.is_data_analyst :is-data-analyst?]
@@ -135,6 +123,7 @@
                              :from   [[(t2/table-name :model/User) :user]]
                              :where  [:and [:= :user.is_active true] [:= :user.id placeholder]]
                              :limit  [:inline 1]}
+                            :user.id
                             enable-advanced-permissions?)))))
 
 (mu/defn api-key-user-info

@@ -1,9 +1,13 @@
+import { useField } from "formik";
 import { t } from "ttag";
 
 import { FormRadioGroup } from "metabase/forms";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { Radio, Stack } from "metabase/ui";
+import type { RemoteSyncType } from "metabase-types/api";
+
+import { UnpushedChangesAlert } from "../UnpushedChangesAlert";
 
 type SyncTypeRadioGroupProps = {
   label?: string;
@@ -17,6 +21,7 @@ export function SyncTypeRadioGroup({
   hasUnpushedChanges,
 }: SyncTypeRadioGroupProps) {
   const applicationName = useSelector(getApplicationName);
+  const [{ value: type }] = useField<RemoteSyncType>("type");
 
   return (
     <FormRadioGroup name="type" label={label}>
@@ -27,15 +32,19 @@ export function SyncTypeRadioGroup({
           description={getReadOnlyDescription(
             applicationName,
             hasNonDefaultWorktrees,
-            hasUnpushedChanges,
           )}
-          disabled={hasNonDefaultWorktrees || hasUnpushedChanges}
+          disabled={hasNonDefaultWorktrees}
         />
         <Radio
           value="read-write"
           label={t`Use git-backed version control`}
           description={t`${applicationName} acts as a git client, allowing both pushing and pulling to the git repo.`}
         />
+        {type === "read-only" && hasUnpushedChanges && (
+          <UnpushedChangesAlert>
+            {t`Publishing from git discards them when you save. Push them first to keep them.`}
+          </UnpushedChangesAlert>
+        )}
       </Stack>
     </FormRadioGroup>
   );
@@ -44,13 +53,9 @@ export function SyncTypeRadioGroup({
 function getReadOnlyDescription(
   applicationName: string,
   hasNonDefaultWorktrees: boolean,
-  hasUnpushedChanges: boolean,
 ): string {
   if (hasNonDefaultWorktrees) {
     return t`Delete the worktrees first: only git-backed version control can work in worktrees.`;
-  }
-  if (hasUnpushedChanges) {
-    return t`Push your changes first: publishing from git discards changes that aren't pushed yet.`;
   }
   return t`Content from your synced git repo will appear in ${applicationName}'s navigation, and won't be editable.`;
 }

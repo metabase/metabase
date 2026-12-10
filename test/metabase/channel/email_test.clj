@@ -17,13 +17,15 @@
    [metabase.test.util :as tu]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u :refer [prog1]]
+   [metabase.util.encryption :as encryption]
    [metabase.util.retry :as retry]
    [postal.core :as postal]
    [postal.message :as message]
    [throttle.core :as throttle])
   (:import
    (java.io File)
-   (javax.activation MimeType)))
+   (javax.activation MimeType)
+   (javax.mail.internet MimeMessage)))
 
 (set! *warn-on-reflection* true)
 
@@ -39,13 +41,42 @@
   []
   (reset! inbox {}))
 
+(defn- attachment-file
+  "The file of `content` when it is a file that a send wrote to its attachment directory."
+  ^File [content]
+  (when (and (instance? java.net.URL content)
+             (= "file" (.getProtocol ^java.net.URL content)))
+    (let [file (io/file content)]
+      (when (some-> file .getParentFile .getName (str/starts-with? "metabase_attachments_"))
+        file))))
+
+(defn keep-attachment-files
+  "Return `email`, a channel message or a postal email, with each file in the attachment directory of a send replaced
+  by a copy that outlives the send."
+  [email]
+  (letfn [(keep-part [part]
+            (if-let [file (attachment-file (:content part))]
+              (let [copy (doto (File/createTempFile "kept_attachment_" (str "_" (.getName file)))
+                           .deleteOnExit)]
+                (io/copy file copy)
+                (assoc part :content (io/as-url copy)))
+              part))
+          (keep-parts [parts]
+            (if (sequential? parts)
+              (mapv #(cond-> % (map? %) keep-part) parts)
+              parts))]
+    (-> email
+        (m/update-existing :message keep-parts)
+        (m/update-existing :body keep-parts))))
+
 (defn fake-inbox-email-fn
   "A function that can be used in place of `send-email!`.
    Put all messages into `inbox` instead of actually sending them."
   [_ email]
-  (doseq [recipient (concat (:to email) (:bcc email))]
-    ;; Read inside the swap, so a retry after another thread's write adds to the fresh list.
-    (swap! inbox update recipient (fnil conj []) email)))
+  (let [email (keep-attachment-files email)]
+    (doseq [recipient (concat (:to email) (:bcc email))]
+      ;; Read inside the swap, so a retry after another thread's write adds to the fresh list.
+      (swap! inbox update recipient (fnil conj []) email))))
 
 (defn do-with-expected-messages
   "Invokes `thunk`, blocking until `n` messages are found in the inbox."
@@ -619,7 +650,7 @@
                                        :recipients   ["test@test.com"]
                                        :message-type :attachments
                                        :message      message})))
-    (doto (message/make-jmessage @sent)
+    (doto ^MimeMessage (message/make-jmessage @sent)
       (.saveChanges))))
 
 (defn- content-base-type
@@ -653,3 +684,52 @@
                              [[csv]            ["multipart/mixed" "text/csv"]]]]
       (testing (mapv :type body)
         (is (= expected (mime-tree (sent-jmessage! body))))))))
+
+(deftest smtp-settings-digest-password-test
+  (letfn [(digest [secret-key]
+            (with-redefs [encryption/default-secret-key secret-key]
+              (email/smtp-settings-digest)))]
+    (tu/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
+                                       email-smtp-port     587
+                                       email-smtp-username "mailer@example.com"
+                                       email-smtp-password nil]
+      (let [secret-key (encryption/secret-key->hash "Orw0AAyzkO/kPTLJRxiyKoBHXa/d6ZcO+p+gpZO/wSQ=")]
+        (testing "an env password is left out of the digest without an encryption key"
+          (is (= (tu/with-temp-env-var-value! [mb-email-smtp-password "Summer2026!"] (digest nil))
+                 (tu/with-temp-env-var-value! [mb-email-smtp-password "hunter2"] (digest nil)))))
+        (testing "an env password is in the digest with an encryption key"
+          (is (not= (tu/with-temp-env-var-value! [mb-email-smtp-password "Summer2026!"] (digest secret-key))
+                    (tu/with-temp-env-var-value! [mb-email-smtp-password "hunter2"] (digest secret-key)))))
+        (testing "a password saved in the app DB is in the digest without an encryption key"
+          (is (not= (tu/with-temporary-setting-values [email-smtp-password "Summer2026!"] (digest nil))
+                    (tu/with-temporary-setting-values [email-smtp-password "hunter2"] (digest nil)))))))))
+
+(deftest check-smtp-connection-test
+  (testing "throws without connecting when no SMTP host is set"
+    (let [connected? (atom false)]
+      (dynamic-redefs/with-dynamic-fn-redefs [email/smtp-connect (fn [& _] (reset! connected? true))]
+        (tu/with-temporary-setting-values [email-smtp-host nil]
+          (is (thrown-with-msg? Exception #"SMTP host is not set"
+                                (email/check-smtp-connection)))))
+      (is (false? @connected?))))
+  (testing "connects with the settings that sending uses, and sends nothing"
+    (let [connected (atom nil)
+          sent?     (atom false)]
+      (dynamic-redefs/with-dynamic-fn-redefs [email/smtp-connect (fn [settings & _] (reset! connected settings))
+                                              email/send-email!   (fn [& _] (reset! sent? true))]
+        (tu/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
+                                           email-smtp-port     587
+                                           email-smtp-username "user"
+                                           email-smtp-password "pass"
+                                           email-smtp-security :starttls]
+          (email/check-smtp-connection)))
+      (is (=? {:host "smtp.example.com", :port 587, :user "user", :pass "pass", :starttls.required true}
+              @connected))
+      (is (false? @sent?))))
+  (testing "throws when the server can't be reached"
+    (tu/with-temporary-setting-values [email-smtp-host     "localhost"
+                                       ;; nothing listens on port 1
+                                       email-smtp-port     1
+                                       email-smtp-security :none]
+      (is (thrown? javax.mail.MessagingException
+                   (email/check-smtp-connection))))))

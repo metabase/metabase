@@ -13,7 +13,7 @@ Jobs are scheduled runs of transforms based on the transform's tags.
 
 ## Transform tags
 
-![Transform tags](../images/tags.png)
+![Transform tags](https://cdn.metabase.com/docs/b04ecce354a83a3df8901279556a83472213bb9d32ee6c5fd23ce5338eb20498/tags.png)
 
 Add tags to transforms so that you can use jobs to run the transforms on a schedule. For example, you could add a "Nightly" tag to a transform, and have a job that runs all the transforms with the "Nightly" tag at midnight every day.
 
@@ -23,13 +23,15 @@ To add a tag to a transform:
 2. Visit the transform in **Data Studio > Data transformation**.
 3. On the **Settings** page for a transform, add transform tags.
 
-By default, Metabase comes with hourly, daily, weekly, and monthly tags and jobs that are run on the corresponding schedules, but you can remove or rename those tags, or create new tags. To create a new tag, just type the new tag's name in **Tags** field (either when viewing a transform or when viewing a job) and select **Create a tag**.
+By default, Metabase comes with hourly, daily, weekly, and monthly tags and jobs that run on the corresponding schedules, but you can remove or rename those tags, or create new tags. To create a new tag, just type the new tag's name in **Tags** field (either when viewing a transform or when viewing a job) and select **Create a tag**.
+
+On a new Metabase, the built-in jobs start disabled. If you upgraded from an older version, Metabase disabled the built-in jobs that no transform used at the time, and kept the others running. To run transforms on a built-in job's schedule, [re-enable the job](#re-enable-jobs). If a transform has tags but no enabled job runs them, the transform's **Run** tab says **No enabled job runs these tags**.
 
 Once you've tagged a transform, you can create a job that uses that tag to run the transform on the job's schedule.
 
 ## Jobs
 
-![Transform jobs](../images/jobs.png)
+![Transform jobs](https://cdn.metabase.com/docs/1cac215ce7a70a8848c2f1312e41b159861d65e102c8749d4b9e5a2bec473ab9/jobs.png)
 
 Jobs run one or more transforms on schedule based on transform tags.
 
@@ -50,7 +52,7 @@ To create a new job:
 2. Click the **+ New** button in the top right.
 3. Specify the schedule: select one of the built-in schedules or use cron syntax to specify a custom schedule,
 
-   ![Jobs schedule](../images/jobs-schedule.png)
+   ![Jobs schedule](https://cdn.metabase.com/docs/3684cd134209bf7bd19685bb4f82ed3758685e6500d069cd775b10d9925e4dbe/jobs-schedule.png)
 
    Job can use multiple tags, and will run all transforms that have _any_ of those tags. For example, you can have a job "Weekend job" that is scheduled run at noon on Saturdays and Sundays that picks up all transforms tagged either "Saturday", "Sunday", or "Weekend".
 
@@ -69,7 +71,7 @@ To disable all jobs:
 1. Go to **Data Studio > Data transformation > Jobs**.
 2. Click the **three dots** icon above the table with all the jobs, and select **Disable all**.
 
-   ![Disable all jobs](../images/disable-all-jobs.png)
+   ![Disable all jobs](https://cdn.metabase.com/docs/967ddebfe3be8de8a266a8b8d3ef11e0193967413969ab987748006589be6ce4/disable-all-jobs.png)
 
 Even if you disable all jobs, new jobs will still be created enabled by default.
 
@@ -110,7 +112,7 @@ Metabase runs up to three query-based transforms (SQL or query builder) from a j
 
 ## Runs
 
-![Transform runs](../images/runs.png)
+![Transform runs](https://cdn.metabase.com/docs/7941cc5d9b81fc086c55904e33fd8c06a8f52be6ebfbd8e6ca8e6824fa6b6cb7/runs.png)
 
 You can see all past and current transform runs (both manual and scheduled) in **Data Studio > Data transformation > Runs**. Run times are in your Metabase server's timezone (hover the info icon next to **Started at** to see which).
 

@@ -35,6 +35,7 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
    [metabase.query-processor :as qp]
+   [metabase.search.core :as search.core]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.session.models.session :as session.models]
@@ -238,6 +239,24 @@
                    :total_count 1}
                   (mt/user-http-request :rasta :post 200 "agent/v1/search"
                                         {:term_queries ["AgentSearchTestTable"]}))))))))
+
+(deftest search-keeps-vector-cutoff-test
+  (testing "the deprecated Agent API keeps the cutoff when Metabot uses floor"
+    (let [contexts (atom [])]
+      (mt/with-temporary-setting-values [metabot-search-vector-selection :floor]
+        (mt/with-dynamic-fn-redefs [search.core/ranked-results (fn [context]
+                                                                 (swap! contexts conj context)
+                                                                 [])]
+          (is (= {:data [], :total_count 0}
+                 (mt/user-http-request :rasta :post 200 "agent/v1/search"
+                                       {:semantic_queries ["quixotic"]})))
+          (is (= [nil] (mapv :vector-selection @contexts))))))))
+
+(deftest search-query-cap-test
+  (testing "a list of more queries than the cap is refused before any search runs"
+    (is (=? {:errors {:term_queries some?}}
+            (mt/user-http-request :rasta :post 400 "agent/v1/search"
+                                  {:term_queries (mapv #(str "query " %) (range 11))})))))
 
 (deftest search-content-types-test
   (testing "search surfaces saved questions, dashboards, and collections (not just tables/metrics/models)"
@@ -1806,7 +1825,7 @@
           (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))
 
 (deftest update-dashboard-dashcards-add-restricted-goal-card-test
-  (testing "Adding a card to a shared dashboard needs read access to the sources of its goals"
+  (testing "Adding a card to a dashboard needs read access to the sources of its goals"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (mt/with-temp [:model/Collection restricted {}
                      :model/Card {goal-id :id} {:collection_id (:id restricted)
@@ -1831,11 +1850,11 @@
                 (mt/user-http-request :crowberto :put 200 (str "agent/v1/dashboard/" dash-id)
                                       {:dashcards [{:action "add" :card_id card-id}]})
                 (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))
-          (testing "private: the same user can add it"
+          (testing "private: the same user can't add it either"
             (mt/with-temp [:model/Dashboard {dash-id :id} {}]
-              (mt/user-http-request :rasta :put 200 (str "agent/v1/dashboard/" dash-id)
+              (mt/user-http-request :rasta :put 403 (str "agent/v1/dashboard/" dash-id)
                                     {:dashcards [{:action "add" :card_id card-id}]})
-              (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))))
+              (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id))))))))))
 
 (deftest update-dashboard-dashcards-statements-do-not-grow-with-mutations-test
   (testing "adds to a shared dashboard and removals cost the same number of statements for any number of mutations"
@@ -2466,7 +2485,7 @@
                          :user_id   (mt/user->id :crowberto)
                          :client_id client-id
                          :scope     (vec (mcp/v2-scopes))
-                         :expiry    (+ (System/currentTimeMillis) 3600000)})
+                         :expiry    (u/wallclock-ms-in 3600000)})
             (is (= 403 (:status (client/client-full-response
                                  :post "agent/v1/read-resource"
                                  {:request-options {:headers {"authorization" (str "Bearer " token)}}}
@@ -2487,7 +2506,7 @@
                                       :user_id   (mt/user->id :crowberto)
                                       :client_id client-id
                                       :scope     (vec (mcp/v2-scopes))
-                                      :expiry    (+ (System/currentTimeMillis) 3600000)})
+                                      :expiry    (u/wallclock-ms-in 3600000)})
                 response (client/client-full-response
                           :get (str "user/" (mt/user->id :crowberto))
                           {:request-options {:headers {"authorization" (str "Bearer " token)}}})]

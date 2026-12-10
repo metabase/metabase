@@ -93,7 +93,6 @@
     :model/ContentTranslation
     :model/Session
     :model/User
-    :model/CustomVizPlugin
     :model/DataComplexityScore
     :model/Undo
     :model/DataPermissions
@@ -118,6 +117,7 @@
     :model/MetabotLlmCall
     :model/MetabotMessage
     :model/MetabotPermissions
+    :model/MetabotPromptSnapshot
     :model/MetabotSourceFeedback
     :model/MetabotToolCall
     :model/MetabotUsedTable
@@ -127,6 +127,7 @@
     :model/OAuthClientEvent
     :model/OAuthRefreshToken
     :model/OsiAiContext
+    :model/PermissionPreviewSession
     :model/PermissionsGroup
     :model/PermissionsGroupMembership
     :model/PermissionsRevision

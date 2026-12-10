@@ -1271,6 +1271,79 @@ describe("DashCard", () => {
     });
   });
 
+  describe("question dashcard download permissions", () => {
+    const ordersDashcard = createMockDashboardCard({
+      id: 31,
+      card: createMockCard({
+        id: 32,
+        name: "Orders",
+        display: "table",
+        can_write: true,
+        dataset_query: ORDERS_QUERY,
+      }),
+    });
+
+    function setupWithDownloadPermission(downloadPerms: DownloadPermission) {
+      mockSettings({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+      });
+      setupEnterpriseOnlyPlugin("feature_level_permissions");
+
+      setup({
+        dashboard: { ...testDashboard, dashcards: [ordersDashcard] },
+        dashcard: ordersDashcard,
+        dashcardData: {
+          [ordersDashcard.id]: {
+            [ordersDashcard.card.id]: createMockDataset({
+              data: createMockDatasetData({
+                rows: [["Davy Crocket"], ["Daniel Boone"]],
+                download_perms: downloadPerms,
+              }),
+              status: "completed",
+            }),
+          },
+        },
+        withMetadata: true,
+      });
+    }
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("should not offer downloading results when the user has no download permission", async () => {
+      const user = userEvent.setup({
+        advanceTimers: jest.advanceTimersByTime,
+      });
+      setupWithDownloadPermission(DataPermissionValue.NONE);
+
+      await user.click(getIcon("ellipsis"));
+
+      expect(await screen.findByText("Edit question")).toBeInTheDocument();
+      expect(screen.queryByText("Download results")).not.toBeInTheDocument();
+    });
+
+    it.each<DownloadPermission>([
+      DataPermissionValue.LIMITED,
+      DataPermissionValue.FULL,
+    ])(
+      "should offer downloading results when the download permission is %s",
+      async (downloadPerms) => {
+        const user = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        setupWithDownloadPermission(downloadPerms);
+
+        await user.click(getIcon("ellipsis"));
+
+        expect(await screen.findByText("Edit question")).toBeInTheDocument();
+        expect(screen.getByText("Download results")).toBeInTheDocument();
+      },
+    );
+  });
+
   describe("official collection badge", () => {
     const officialDashcard = createMockDashboardCard({
       id: 21,
@@ -1294,7 +1367,7 @@ describe("DashCard", () => {
           official_collections: hasFeature,
         }),
       });
-      setupEnterpriseOnlyPlugin("collections");
+      setupEnterpriseOnlyPlugin("official_collections");
 
       setup({
         dashboard: createMockDashboard({

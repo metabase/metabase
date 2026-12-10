@@ -143,6 +143,8 @@ Here's the kind of data that gets synced and why:
 | Primary keys     | Table display, detailed views, auto-joins    |
 | Foreign keys     | Auto-joins and relationship visualization    |
 
+Metabase sets the [semantic type](../data-modeling/metadata/semantic-types.md) of primary key columns to **Entity Key**. If a primary key column already has a semantic type, Metabase keeps it. To make that column an Entity Key, change its semantic type in [table metadata](../data-modeling/metadata/metadata-editing.md#semantic-type).
+
 ## How database scans work
 
 A Metabase **scan** is a query that caches the column _values_ for filter dropdowns by looking at the first 1,000 distinct records from each table, in ascending order:

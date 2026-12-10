@@ -316,6 +316,7 @@
                       "display_type"
                       "embedding"
                       "id"
+                      "is_remote_synced"
                       "last_editor_id"
                       "last_viewed_at"
                       "legacy_input"
@@ -597,6 +598,43 @@
               (testing "but rows that weren't authoritative are left as they were"
                 (is (=? {:data_authority "unconfigured", :legacy_input {:data_authority "unconfigured"}}
                         (get by-id (str pub-other))))))))))))
+
+(deftest migration-8-sets-is-remote-synced-test
+  (testing "migration 8 sets is_remote_synced and curated on the card and dashboard rows of remote-synced collections"
+    (mt/with-premium-features #{:semantic-search}
+      (semantic.tu/with-test-db! {:mode :mock-initialized}
+        (mt/with-temp [:model/Collection {synced :id} {:is_remote_synced true}
+                       :model/Collection {normal :id} {}]
+          (let [pgvector       (semantic.env/get-pgvector-datasource!)
+                index-metadata (semantic.env/get-index-metadata)
+                meta-tbl       (keyword (:metadata-table-name index-metadata))
+                kw-tbl         (keyword (active-index-table-name! pgvector index-metadata))
+                rows           [["card" "999991" synced]
+                                ["dataset" "999992" synced]
+                                ["dashboard" "999993" synced]
+                                ["card" "999994" normal]
+                                ["table" "999995" synced]]]
+            (doseq [[model model-id collection-id] rows]
+              (insert-index-row! pgvector kw-tbl {:model         [:inline model]
+                                                  :model_id      [:inline model-id]
+                                                  :collection_id [:inline collection-id]
+                                                  :curated       [:inline false]
+                                                  :legacy_input  [:cast [:inline (json/encode {:curated false})] :jsonb]}))
+            (jdbc/execute! pgvector (sql/format {:update meta-tbl :set {:index_version 7}}))
+            (semantic.core/init! (semantic.tu/mock-documents) nil)
+            (is (= {"999991" [true true true]
+                    "999992" [true true true]
+                    "999993" [true true true]
+                    "999994" [nil false false]
+                    "999995" [nil false false]}
+                   (into {}
+                         (map (juxt :model_id (juxt :is_remote_synced :curated (comp :curated json/decode+kw str :legacy_input))))
+                         (jdbc/execute! pgvector
+                                        (sql/format {:select [:model_id :is_remote_synced :curated :legacy_input]
+                                                     :from   [kw-tbl]
+                                                     :where  [:in :model_id (mapv second rows)]}
+                                                    :quoted true)
+                                        {:builder-fn jdbc.rs/as-unqualified-maps}))))))))))
 
 (deftest official-collection-dashboard-ids-test
   (testing "Migration 5 backfills official-only dashboards (official_collection is new on the spec, so
