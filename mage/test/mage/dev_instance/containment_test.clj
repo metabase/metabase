@@ -233,3 +233,36 @@
         (is (true? (allocate! identity opts dir)))
         (finally
           (containment/stop! identity opts))))))
+
+(deftest members-and-stop-find-what-the-other-implementation-started-test
+  (if-not (containment/systemd-available?)
+    (println "SKIPPED: no systemd user session here, so stopping across implementations was not tested in"
+             (str (ns-name *ns*)))
+    (doseq [[started-under stop-opts reachable?] [[:systemd {} false]
+                                                  [:systemd {:implementation :process-group} false]
+                                                  [:process-group {} true]
+                                                  [:process-group {:implementation :systemd} true]]]
+      (testing (str "started under " started-under ", then listed and stopped with " (pr-str stop-opts)
+                    " while the systemd user session is " (if reachable? "reachable" "unreachable"))
+        (fs/with-temp-dir [dir {}]
+          (let [id     (new-identity)
+                start! (fn [group]
+                         (containment/start! id {:implementation started-under
+                                                 :group          group
+                                                 :argv           escaping-argv
+                                                 :dir            (str dir)
+                                                 :log-file       (str (fs/path dir "out.log"))}))]
+            (try
+              (start! "backend")
+              (start! nil)
+              (wait-for #(= 4 (count (sleepers id {:implementation started-under}))))
+              (with-redefs [containment/systemd-available? (constantly reachable?)]
+                (let [members (sleepers id stop-opts)]
+                  (is (= 4 (count members)))
+                  (is (= 2 (count (sleepers id (assoc stop-opts :group "backend")))))
+                  (containment/stop! id stop-opts)
+                  (is (empty? (containment/members id stop-opts)))
+                  (doseq [{:keys [pid]} members]
+                    (is (not (running? pid)) (str "member " pid " survived the stop")))))
+              (finally
+                (containment/stop! id {:implementation started-under})))))))))

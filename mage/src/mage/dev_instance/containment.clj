@@ -7,18 +7,21 @@
 
   - `:systemd`, on Linux with a systemd user session. Each command runs in a scope inside a slice named
     from the identity. The kernel tracks membership, so no descendant can leave the containment.
-  - `:process-group`, everywhere else. Each command starts in its own session and process group, with an
-    environment variable that names the identity. A member is a process that has that variable in its
-    environment. A descendant that replaces its environment and leaves its process group is no longer a
-    member, so this implementation is best effort.
+  - `:process-group`, everywhere else. Each command starts in its own session and process group. A
+    descendant that replaces its environment and leaves its process group is no longer a member, so this
+    implementation is best effort.
+
+  Under both implementations a command starts with an environment variable that names the identity.
+  [[members]] and [[stop!]] find a process by that variable, and also in the slice when the systemd user
+  session can be reached. So they find what either implementation started, whichever one [[implementation]]
+  returns when they are called.
 
   A containment can be divided into groups. A command started with `:group` in `opts` belongs, with its
   descendants, to that group of the containment. [[members]] and [[stop!]] given the same `:group` act on
   that group alone, and without `:group` they act on the whole containment, groups included. A group name
   has the same form as an identity.
 
-  Every function that takes `opts` accepts `:implementation` there, to force one implementation. Use the
-  same implementation to start, list and stop a containment."
+  [[start!]] and [[limit-memory!]] accept `:implementation` in `opts`, to force one implementation."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as p]
@@ -34,7 +37,7 @@
 ;; After SIGKILL, [[stop!]] looks this many times for members that were forked while it was killing.
 (def ^:private kill-rounds 20)
 
-;; The environment variables that mark a member of a `:process-group` containment, and its group.
+;; The environment variables that mark a member of a containment, and its group.
 (def ^:private tag-variable "MB_DEV_INSTANCE_CONTAINMENT")
 (def ^:private group-tag-variable "MB_DEV_INSTANCE_CONTAINMENT_GROUP")
 
@@ -149,9 +152,9 @@
                               ;; The tags go in last, so that no option can remove or replace them.
                               :env      (cond-> (merge (apply dissoc (into {} (System/getenv))
                                                               tag-variable group-tag-variable unset-env)
-                                                       env)
-                                          (not systemd?)             (assoc tag-variable identity)
-                                          (and group (not systemd?)) (assoc group-tag-variable group))
+                                                       env
+                                                       {tag-variable identity})
+                                          group (assoc group-tag-variable group))
                               :out      :append
                               :out-file (fs/file log-file)
                               :err      :out})]
@@ -270,23 +273,25 @@
       (tagged-pids-from-proc tags)
       (tagged-pids-from-ps tags))))
 
+(defn- member-pids [identity group]
+  (distinct (concat (when (systemd-available?)
+                      (systemd-pids identity group))
+                    (tagged-pids identity group))))
+
 (defn members
   "Returns the processes that are in the containment of `identity` now, as a sequence of maps with `:pid`
   (a number) and `:command` (the command line, a string), ordered by pid. Returns an empty sequence if
   nothing was ever started under `identity`.
 
   Finds the processes from `identity` alone: no pid or file from [[start!]] is needed.
-  `opts` may hold `:group`, to return the members of that group only, and `:implementation`: see
-  [[implementation]]."
+  `opts` may hold `:group`, to return the members of that group only."
   ([identity] (members identity nil))
-  ([identity {:keys [group] :as opts}]
+  ([identity {:keys [group]}]
    (check-identity! identity group)
-   (let [pids     (case (implementation opts)
-                    :systemd       (systemd-pids identity group)
-                    :process-group (tagged-pids identity group))
+   (let [pids     (member-pids identity group)
          commands (when (seq pids) (commands-by-pid))]
      ;; A pid with no command exited between the two readings.
-     (for [pid   (sort (distinct pids))
+     (for [pid   (sort pids)
            :let  [command (get commands pid)]
            :when command]
        {:pid pid, :command command}))))
@@ -300,13 +305,13 @@
     ;; The exit status is ignored: a pid that has exited, or that leads no group, is not an error.
     (p/sh "sh" "-c" (str "kill -s " signal " -- " (str/join " " (mapcat (fn [pid] [(str "-" pid) pid]) pids))))))
 
-(defn- stop-process-group! [identity group]
-  (signal! "TERM" (tagged-pids identity group))
+(defn- stop-members! [identity group]
+  (signal! "TERM" (member-pids identity group))
   (let [deadline (+ (System/nanoTime) (* stop-grace-period-ms 1000000))]
-    (while (and (seq (tagged-pids identity group)) (< (System/nanoTime) deadline))
+    (while (and (seq (member-pids identity group)) (< (System/nanoTime) deadline))
       (Thread/sleep (long poll-interval-ms))))
   (loop [rounds kill-rounds]
-    (when-let [pids (and (pos? rounds) (seq (tagged-pids identity group)))]
+    (when-let [pids (and (pos? rounds) (seq (member-pids identity group)))]
       (signal! "KILL" pids)
       (Thread/sleep (long poll-interval-ms))
       (recur (dec rounds)))))
@@ -317,17 +322,17 @@
   containment has no members.
 
   Finds the processes from `identity` alone: no pid or file from [[start!]] is needed.
-  `opts` may hold `:group`, to kill the members of that group only, and `:implementation`: see
-  [[implementation]].
+  `opts` may hold `:group`, to kill the members of that group only.
 
   Throws if a member is still running afterwards. The exception data holds the survivors under `:members`."
   ([identity] (stop! identity nil))
   ([identity {:keys [group] :as opts}]
    (check-identity! identity group)
-   (case (implementation opts)
+   (when (systemd-available?)
      ;; The exit status is ignored: systemctl fails when the slice does not exist, which means no members.
-     :systemd       (p/sh "systemctl" "--user" "stop" (slice-name identity group))
-     :process-group (stop-process-group! identity group))
+     (p/sh "systemctl" "--user" "stop" (slice-name identity group)))
+   ;; The slice does not hold what was started while the systemd user session could not be reached.
+   (stop-members! identity group)
    (when-let [survivors (seq (members identity opts))]
      (throw (ex-info (str "Processes of " identity " are still running after the stop: "
                           (str/join ", " (map :pid survivors)))
