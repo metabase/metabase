@@ -546,6 +546,11 @@
                :id           (str (random-uuid))
                :card-id      card-id})))
 
+(defn- can-run?
+  [user test-id]
+  (mt/with-test-user user
+    (:can_run (t2/hydrate (t2/select-one :model/ActionTest :id test-id) :can_run))))
+
 (deftest runs-of-an-action-including-an-unreadable-card-are-refused-test
   (mt/with-temp [:model/Collection {hidden-coll-id :id} {}]
     (do-with-saved-test-and-no-permissions!
@@ -569,15 +574,17 @@
              (testing "premise: the user can read the action, and cannot read the card its SQL includes"
                (is (= action-id (:id (mt/user-http-request :rasta :get 200 (str "action/" action-id)))))
                (mt/user-http-request :rasta :get 403 (str "card/" hidden-id)))
-             (testing "a run by that user is refused"
-               (is (= "You don't have permissions to do that." (mt/user-http-request :rasta :post run-path))))
+             (testing "a run by that user is refused, and `:can_run` of the test is false for them"
+               (is (= "You don't have permissions to do that." (mt/user-http-request :rasta :post run-path)))
+               (is (false? (can-run? :rasta test-id))))
              (testing "a test whose parameter values do not fit the action is refused as for any user"
                (t2/update! :model/ActionTest :id test-id {:parameters {"colour" "red"}})
                (is (= "action-test.invalid-parameters"
                       (:error-code (mt/user-http-request :rasta :post 400 run-path))))
                (t2/update! :model/ActionTest :id test-id {:parameters parameters}))
              (perms/grant-collection-read-permissions! (perms-group/all-users) hidden-coll-id)
-             (testing "once the included card is readable, the run passes"
+             (testing "once the included card is readable, `:can_run` is true and the run passes"
+               (is (true? (can-run? :rasta test-id)))
                (is (= "passed" (:status (mt/user-http-request :rasta :post 200 run-path))))))
            (finally
              (t2/delete! :model/Card :id hidden-id))))))))

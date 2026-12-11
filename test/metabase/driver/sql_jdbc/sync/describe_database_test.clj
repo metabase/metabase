@@ -48,14 +48,20 @@
       #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
       :postgres)))
 
+(defn- uses-default-have-select-privilege?
+  "Whether `driver` checks SELECT privileges the default way, which is by running the probe query."
+  [driver]
+  (identical? (get-method sql-jdbc.sync.interface/have-select-privilege? :sql-jdbc)
+              (get-method sql-jdbc.sync.interface/have-select-privilege? driver)))
+
 (deftest ^:parallel simple-select-probe-query-test-3
-  (testing "simple-select-probe-query shouldn't actually return any rows"
-    (let [{:keys [name schema]} (t2/select-one :model/Table :id (mt/id :venues))]
-      (is (= []
-             (mt/rows
-              (qp/process-query
-               (let [[sql] (sql-jdbc.describe-database/simple-select-probe-query (or driver/*driver* :h2) schema name)]
-                 (mt/native-query {:query sql})))))))))
+  (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc
+                                             :+fns    [uses-default-have-select-privilege?]})
+    (testing "simple-select-probe-query shouldn't actually return any rows"
+      (let [{:keys [name schema]} (t2/select-one :model/Table :id (mt/id :venues))
+            [sql]                 (sql-jdbc.describe-database/simple-select-probe-query driver/*driver* schema name)]
+        (is (= []
+               (mt/rows (qp/process-query (mt/native-query {:query sql})))))))))
 
 (defn- sql-jdbc-drivers-with-default-describe-database-impl
   "All SQL JDBC drivers that use the default SQL JDBC implementation of `describe-database`. (As far as I know, this is
@@ -68,21 +74,29 @@
         ;; redshift wraps the default implementation, but additionally filters tables according to the database name
         :redshift))
 
+(defn- uses-fast-active-tables?
+  "Whether sync lists `driver`'s tables with `fast-active-tables`."
+  [driver]
+  (and (identical? (get-method driver/describe-database* :sql-jdbc)
+                   (get-method driver/describe-database* driver))
+       (identical? (get-method sql-jdbc.sync.interface/active-tables :sql-jdbc)
+                   (get-method sql-jdbc.sync.interface/active-tables driver))))
+
 (deftest fast-active-tables-test
-  (is (set/subset? #{"CATEGORIES" "CHECKINS" "ORDERS" "PEOPLE" "PRODUCTS"
-                     "REVIEWS" "USERS" "VENUES"}
-                   (sql-jdbc.execute/do-with-connection-with-options
-                    (or driver/*driver* :h2)
-                    (mt/id)
-                    nil
-                    (fn [^Connection conn]
-                      ;; We have to mock this to make it work with all DBs
-                      (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/all-schemas
-                                                  (constantly #{"PUBLIC"})]
-                        (->> (into [] (sql-jdbc.describe-database/fast-active-tables
-                                       (or driver/*driver* :h2) conn nil nil))
-                             (map :name)
-                             set)))))))
+  ;; H2 has schemas, so `fast-active-tables` works on it, though its own sync lists tables another way
+  (mt/test-drivers (conj (mt/normal-driver-select {:+parent :sql-jdbc
+                                                   :+fns    [uses-fast-active-tables?]})
+                         :h2)
+    (let [test-data-tables [:categories :checkins :orders :people :products :reviews :users :venues]]
+      (is (set/subset? (t2/select-fn-set :name :model/Table :id [:in (map mt/id test-data-tables)])
+                       (sql-jdbc.execute/do-with-connection-with-options
+                        driver/*driver*
+                        (mt/id)
+                        nil
+                        (fn [^Connection conn]
+                          (into #{}
+                                (map :name)
+                                (sql-jdbc.describe-database/fast-active-tables driver/*driver* conn nil nil)))))))))
 
 (deftest post-filtered-active-tables-test
   (is (set/subset? #{"CATEGORIES" "CHECKINS" "ORDERS" "PEOPLE" "PRODUCTS"

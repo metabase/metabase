@@ -110,6 +110,8 @@
     :model/Field
     :model/FieldValues
     :model/Table
+    :model/MetadataSyncHashCache
+    :model/MetadataSyncMergedHash
     :model/MetabotConversation
     :model/MetabotFeedback
     :model/MetabotGroupLimit

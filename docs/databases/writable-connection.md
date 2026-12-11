@@ -7,7 +7,7 @@ redirect_from:
 
 # Writable connection
 
-> Writable connection requires the [Advanced transforms add-on](../data-modeling/transforms/addons.md)
+> Writable connection is also available on all Pro and Enterprise plans, or on the Starter plan with the [Advanced transforms add-on](../data-modeling/transforms/addons.md).
 
 _Admin > Databases > Writable connection_
 

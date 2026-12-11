@@ -238,8 +238,8 @@
 (mu/defn fields-for-field-values
   "The columns needed to scan FieldValues of the Fields with `field-ids`."
   [field-ids :- [:sequential ::lib.schema.id/field]]
-  (app-db/select-batched #(t2/select [:model/Field :name :id :base_type :effective_type :coercion_strategy :semantic_type
-                                      :visibility_type :table_id :has_field_values]
+  (app-db/select-batched #(t2/select [:model/Field :name :id :database_type :base_type :effective_type
+                                      :coercion_strategy :semantic_type :visibility_type :table_id :has_field_values]
                                      :id [:in %])
                          field-ids))
 
@@ -613,22 +613,39 @@
    [:name                :string]
    [:estimated_row_count [:maybe :int]]])
 
+(defn- described-tables-query
+  "A query of `columns` of the active Tables of the Database with `database-id`, hidden ones included, except the
+  defective duplicates: legacy rows with the key of another Table, which the unique index on Tables leaves out."
+  [database-id columns]
+  {:select columns
+   :from   [(t2/table-name :model/Table)]
+   :where  [:and
+            [:= :db_id database-id]
+            [:= :active true]
+            [:= :is_defective_duplicate false]]})
+
 (mu/defn described-tables :- [:sequential ::described-table]
   "The `id`, `schema`, `name` and `estimated_row_count` of the active Tables of the Database with `database-id`, hidden
   ones included, except the defective duplicates: legacy rows with the key of another Table, which the unique index
   on Tables leaves out."
   [database-id :- ::lib.schema.id/database]
-  (t2/query {:select [:id :schema :name :estimated_row_count]
-             :from   [(t2/table-name :model/Table)]
-             :where  [:and
-                      [:= :db_id database-id]
-                      [:= :active true]
-                      [:= :is_defective_duplicate false]]}))
+  (t2/query (described-tables-query database-id [:id :schema :name :estimated_row_count])))
+
+(mu/defn table-writability :- [:sequential [:map {:closed true}
+                                            [:id             ::lib.schema.id/table]
+                                            [:schema         [:maybe :string]]
+                                            [:name           :string]
+                                            [:is_writable    [:maybe :boolean]]
+                                            [:data_authority [:maybe :string]]]]
+  "The `id`, `schema`, `name`, `is_writable` and `data_authority` of the Tables that [[described-tables]] gives.
+  `data_authority` is the string that the app DB holds."
+  [database-id :- ::lib.schema.id/database]
+  (t2/query (described-tables-query database-id [:id :schema :name :is_writable :data_authority])))
 
 (mu/defn tables-with-ids :- [:sequential ::warehouse-schema.schema/table]
   "The Tables with `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (t2/select :model/Table :id [:in table-ids]))
+  (app-db/select-batched #(t2/select :model/Table :id [:in %]) table-ids))
 
 (mu/defn- described-field-clause
   "Honey SQL clause matching the Fields aliased `field-alias` that metadata sync sends: active and not retired, and
@@ -672,12 +689,14 @@
 (mu/defn described-fields :- [:sequential ::warehouse-schema.schema/field]
   "The Fields of the Tables with `table-ids` that metadata sync sends: active and not retired, nested ones too."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (t2/select :model/Field {:select   [:f.*]
-                           :from     [[(t2/table-name :model/Field) :f]]
-                           :where    [:and
-                                      [:in :f.table_id table-ids]
-                                      (described-field-clause :f)]
-                           :order-by [:f.table_id :f.database_position :f.name]}))
+  (app-db/select-batched
+   #(t2/select :model/Field {:select   [:f.*]
+                             :from     [[(t2/table-name :model/Field) :f]]
+                             :where    [:and
+                                        [:in :f.table_id %]
+                                        (described-field-clause :f)]
+                             :order-by [:f.table_id :f.database_position :f.name]})
+   table-ids))
 
 (mu/defn described-field-counts :- [:sequential [:map {:closed true}
                                                  [:table_id    ::lib.schema.id/table]
@@ -702,51 +721,20 @@
   "The FK targets of the described top-level Fields (active, not retired) of the Tables with `table-ids` whose target
   is a described Field too: each with its Field's name, the target's Table id and name, and whether a user set it."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (t2/query {:select    [:f.table_id
-                         [:f.name :field_name]
-                         [:tf.table_id :target_table_id]
-                         [:tf.name :target_field_name]
-                         [:s.fk_target_field_id_set :user_set]]
-             :from      [[(t2/table-name :model/Field) :f]]
-             :join      [[(t2/table-name :model/Field) :tf] [:= :tf.id :f.fk_target_field_id]]
-             :left-join [[(t2/table-name :model/FieldUserSettings) :s] [:= :s.field_id :f.id]]
-             :where  [:and
-                      [:in :f.table_id table-ids]
-                      (top-level-field-clause :f)
-                      (top-level-field-clause :tf)]}))
-
-(mu/defn described-fk-counts :- [:sequential [:map {:closed true}
-                                              [:table_id ::lib.schema.id/table]
-                                              [:fk_count :int]]]
-  "The count of the FK targets of the described top-level Fields (active, not retired) of each Table of the Database
-  with `database-id` whose target is a described Field too, for the Tables that have any."
-  [database-id :- ::lib.schema.id/database]
-  (t2/query {:select   [:f.table_id [[:count :*] :fk_count]]
-             :from     [[(t2/table-name :model/Field) :f]]
-             :join     [[(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]
-                        [(t2/table-name :model/Field) :tf] [:= :tf.id :f.fk_target_field_id]]
-             :where    [:and
-                        [:= :t.db_id database-id]
+  (app-db/select-batched
+   #(t2/query {:select    [:f.table_id
+                           [:f.name :field_name]
+                           [:tf.table_id :target_table_id]
+                           [:tf.name :target_field_name]
+                           [:s.fk_target_field_id_set :user_set]]
+               :from      [[(t2/table-name :model/Field) :f]]
+               :join      [[(t2/table-name :model/Field) :tf] [:= :tf.id :f.fk_target_field_id]]
+               :left-join [[(t2/table-name :model/FieldUserSettings) :s] [:= :s.field_id :f.id]]
+               :where  [:and
+                        [:in :f.table_id %]
                         (top-level-field-clause :f)
-                        (top-level-field-clause :tf)]
-             :group-by [:f.table_id]}))
-
-(mu/defn described-full-field-values-counts :- [:sequential [:map {:closed true}
-                                                             [:table_id           ::lib.schema.id/table]
-                                                             [:field_values_count :int]]]
-  "The count of the FieldValues rows of type `:full` of the Fields whose values are sent (see
-  [[field-values-field-clause]]) of each Table of the Database with `database-id`, for the Tables that have any. It
-  reads no values."
-  [database-id :- ::lib.schema.id/database]
-  (t2/query {:select   [:f.table_id [[:count :*] :field_values_count]]
-             :from     [[(t2/table-name :model/FieldValues) :v]]
-             :join     [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]
-                        [(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
-             :where    [:and
-                        [:= :t.db_id database-id]
-                        (field-values-field-clause :f :t)
-                        [:= :v.type "full"]]
-             :group-by [:f.table_id]}))
+                        (top-level-field-clause :tf)]})
+   table-ids))
 
 (mu/defn full-field-values-of-tables :- [:sequential [:map {:closed true}
                                                       [:id                    pos-int?]
@@ -759,28 +747,148 @@
   "The FieldValues of type `:full` of the Fields whose values are sent (see [[field-values-field-clause]]) of the
   Tables with `table-ids`: each with its Table id and its Field's name. Per-user kinds are left out."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (map #(into {} %)
-       (t2/select [:model/FieldValues :id [:f.table_id :table_id] [:f.name :field_name] :values :has_more_values
-                   (u/qualified-key (t2/table-name :model/FieldValues) :updated_at)]
-                  {:join  [[(t2/table-name :model/Field) :f] [:= :f.id (u/qualified-key (t2/table-name :model/FieldValues) :field_id)]
-                           [(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
-                   :where [:and
-                           [:in :f.table_id table-ids]
-                           (field-values-field-clause :f :t)
-                           [:= (u/qualified-key (t2/table-name :model/FieldValues) :type) "full"]]})))
+  (app-db/select-batched
+   (fn [batch]
+     (map #(into {} %)
+          (t2/select [:model/FieldValues :id [:f.table_id :table_id] [:f.name :field_name] :values :has_more_values
+                      (u/qualified-key (t2/table-name :model/FieldValues) :updated_at)]
+                     {:join  [[(t2/table-name :model/Field) :f]
+                              [:= :f.id (u/qualified-key (t2/table-name :model/FieldValues) :field_id)]
+                              [(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
+                      :where [:and
+                              [:in :f.table_id batch]
+                              (field-values-field-clause :f :t)
+                              [:= (u/qualified-key (t2/table-name :model/FieldValues) :type) "full"]]})))
+   table-ids))
 
-(mu/defn table-user-settings-of-tables :- [:sequential ::warehouse-schema.schema/table-user-settings]
-  "The TableUserSettings of the Tables with `table-ids` that have one."
+;;; ------------------------------------- Metadata sync: the sender's hashes -------------------------------------
+
+(mr/def ::hash-cache-row
+  [:map {:closed true}
+   [:table_id     ::lib.schema.id/table]
+   [:tables_hash  :string]
+   [:field_count  :int]
+   [:tables_token :string]
+   [:computed_at  (ms/InstanceOfClass java.time.OffsetDateTime)]
+   [:stats_hash   {:optional true} [:maybe :string]]
+   [:stats_token  {:optional true} [:maybe :string]]
+   [:stats_size   {:optional true} [:maybe :int]]])
+
+(mu/defn table-token-times :- [:sequential [:map {:closed true}
+                                            [:table_id                  ::lib.schema.id/table]
+                                            [:table_updated_at          :any]
+                                            [:table_settings_updated_at :any]]]
+  "For each Table with `table-ids`, its `updated_at` and the `updated_at` of its settings row."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (t2/select :model/TableUserSettings :table_id [:in table-ids]))
+  (app-db/select-batched
+   #(t2/query {:select    [[:t.id :table_id]
+                           [:t.updated_at :table_updated_at]
+                           [:ts.updated_at :table_settings_updated_at]]
+               :from      [[(t2/table-name :model/Table) :t]]
+               :left-join [[(t2/table-name :model/TableUserSettings) :ts] [:= :ts.table_id :t.id]]
+               :where     [:in :t.id %]})
+   table-ids))
+
+(defn- updated-at-sum
+  "A HoneySQL form for the sum of the times in `column`, each as the time since the epoch, to the microsecond. Unlike
+  the newest time, the sum moves when any one time moves, also when a transaction that commits late stamps its row
+  older than the newest."
+  [column]
+  [:sum (case (app-db/db-type)
+          ;; MySQL has no `extract(epoch ...)`; it sums a BIGINT as a DECIMAL, which does not overflow
+          :mysql [:timestampdiff :microsecond "1970-01-01 00:00:00" column]
+          [:extract :epoch column])])
+
+(mu/defn field-token-groups :- [:sequential [:map {:closed true}
+                                             [:table_id          ::lib.schema.id/table]
+                                             [:fields_updated_sum :any]
+                                             [:field_count       :int]]]
+  "For each Table with `table-ids` that has Fields, the [[updated-at-sum]] and the count of its Fields, any Field."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched
+   #(t2/query {:select   [:table_id
+                          [(updated-at-sum :updated_at) :fields_updated_sum]
+                          [[:count :*] :field_count]]
+               :from     [(t2/table-name :model/Field)]
+               :where    [:in :table_id %]
+               :group-by [:table_id]})
+   table-ids))
+
+(mu/defn field-settings-token-groups :- [:sequential [:map {:closed true}
+                                                      [:table_id                  ::lib.schema.id/table]
+                                                      [:field_settings_updated_sum :any]
+                                                      [:field_settings_count      :int]]]
+  "For each Table with `table-ids` whose Fields have settings rows, the [[updated-at-sum]] and the count of those
+  rows."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched
+   #(t2/query {:select   [:f.table_id
+                          [(updated-at-sum :u.updated_at) :field_settings_updated_sum]
+                          [[:count :*] :field_settings_count]]
+               :from     [[(t2/table-name :model/FieldUserSettings) :u]]
+               :join     [[(t2/table-name :model/Field) :f] [:= :f.id :u.field_id]]
+               :where    [:in :f.table_id %]
+               :group-by [:f.table_id]})
+   table-ids))
+
+(mu/defn table-row-counts :- [:sequential [:map {:closed true}
+                                           [:table_id  ::lib.schema.id/table]
+                                           [:row_count [:maybe :int]]]]
+  "For each Table with `table-ids`, its estimated row count."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched
+   #(t2/query {:select [[:id :table_id] [:estimated_row_count :row_count]]
+               :from   [(t2/table-name :model/Table)]
+               :where  [:in :id %]})
+   table-ids))
+
+(mu/defn full-field-values-token-groups :- [:sequential [:map {:closed true}
+                                                         [:table_id                ::lib.schema.id/table]
+                                                         [:field_values_updated_sum :any]
+                                                         [:field_values_count      :int]]]
+  "For each Table with `table-ids`, the [[updated-at-sum]] and the count of the FieldValues rows of type `:full` of
+  the Fields whose values are sent (see [[field-values-field-clause]]), for the Tables that have any. It reads no
+  values."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched
+   #(t2/query {:select   [:f.table_id
+                          [(updated-at-sum :v.updated_at) :field_values_updated_sum]
+                          [[:count :*] :field_values_count]]
+               :from     [[(t2/table-name :model/FieldValues) :v]]
+               :join     [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]
+                          [(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
+               :where    [:and
+                          [:in :f.table_id %]
+                          (field-values-field-clause :f :t)
+                          [:= :v.type "full"]]
+               :group-by [:f.table_id]})
+   table-ids))
+
+(mu/defn hash-cache-rows :- [:sequential ::hash-cache-row]
+  "The stored hash cache rows of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched #(map (partial into {}) (t2/select :model/MetadataSyncHashCache :table_id [:in %])) table-ids))
+
+(mu/defn delete-hash-cache-rows!
+  "Delete the stored hash cache rows of the Tables with `table-ids`."
+  [table-ids :- [:sequential {:min 1} ::lib.schema.id/table]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/MetadataSyncHashCache :table_id [:in %]) table-ids))
+
+(mu/defn insert-hash-cache-rows!
+  "Insert the hash cache `rows`."
+  [rows :- [:sequential ::hash-cache-row]]
+  (app-db/sum-batched app-db/create-partition-size #(t2/insert! :model/MetadataSyncHashCache %) rows))
 
 (mu/defn tables-named :- [:sequential ::warehouse-schema.schema/table]
-  "The Tables of the Database with `database-id` named one of `table-names`, active or not, in any schema."
+  "The Tables of the Database with `database-id` named one of `table-names`, active or not, in any schema, except the
+  defective duplicates."
   [database-id :- ::lib.schema.id/database
    table-names :- [:sequential :string]]
-  (t2/select :model/Table {:where [:and
-                                   [:= :db_id database-id]
-                                   [:in :name table-names]]}))
+  (app-db/select-batched #(t2/select :model/Table {:where [:and
+                                                           [:= :db_id database-id]
+                                                           [:in :name %]
+                                                           [:= :is_defective_duplicate false]]})
+                         table-names))
 
 (mu/defn top-level-fields-of-tables :- [:sequential [:map {:closed true}
                                                      [:id                 ::lib.schema.id/field]
@@ -795,24 +903,66 @@
   active, top-level and not retired. Each has its `id`, `table_id`, `name` and `fk_target_field_id`, and the columns
   that say whether it can have field values, as the app DB holds them: strings, not keywords."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (t2/query {:select [:f.id :f.table_id :f.name :f.fk_target_field_id :f.base_type :f.visibility_type
-                      :f.has_field_values :f.preview_display]
-             :from   [[(t2/table-name :model/Field) :f]]
-             :where  [:and
-                      [:in :f.table_id table-ids]
-                      (top-level-field-clause :f)]}))
+  (app-db/select-batched
+   #(t2/query {:select [:f.id :f.table_id :f.name :f.fk_target_field_id :f.base_type :f.visibility_type
+                        :f.has_field_values :f.preview_display]
+               :from   [[(t2/table-name :model/Field) :f]]
+               :where  [:and
+                        [:in :f.table_id %]
+                        (top-level-field-clause :f)]})
+   table-ids))
 
-(mu/defn field-user-settings-of-fields :- [:sequential ::warehouse-schema.schema/field-user-settings]
-  "The FieldUserSettings of the Fields with `field-ids` that have one."
-  [field-ids :- [:sequential ::lib.schema.id/field]]
-  (t2/select :model/FieldUserSettings :field_id [:in field-ids]))
+(mr/def ::merged-hash-row
+  [:map {:closed true}
+   [:table_id     ::lib.schema.id/table]
+   [:tables_hash  [:maybe :string]]
+   [:links_hash   [:maybe :string]]
+   [:stats_hash   [:maybe :string]]
+   [:field_count  [:maybe :int]]
+   [:tables_token [:maybe :string]]
+   [:stats_token  [:maybe :string]]])
 
-(mu/defn field-ids-with-field-values :- [:set ::lib.schema.id/field]
-  "The ids of the Fields of the Tables with `table-ids` that have FieldValues of any type."
+(mu/defn merged-hash-rows :- [:sequential ::merged-hash-row]
+  "The stored merged hash rows of the Tables with `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (into #{}
-        (map :field_id)
-        (t2/query {:select-distinct [:v.field_id]
-                   :from            [[(t2/table-name :model/FieldValues) :v]]
-                   :join            [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]]
-                   :where           [:in :f.table_id table-ids]})))
+  (app-db/select-batched #(map (partial into {}) (t2/select :model/MetadataSyncMergedHash :table_id [:in %])) table-ids))
+
+(mu/defn delete-merged-hash-rows!
+  "Delete the stored merged hash rows of the Tables with `table-ids`."
+  [table-ids :- [:sequential {:min 1} ::lib.schema.id/table]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/MetadataSyncMergedHash :table_id [:in %]) table-ids))
+
+(mu/defn insert-merged-hash-rows!
+  "Insert the merged hash `rows`."
+  [rows :- [:sequential ::merged-hash-row]]
+  (app-db/sum-batched app-db/create-partition-size #(t2/insert! :model/MetadataSyncMergedHash %) rows))
+
+(mu/defn active-merged-tables :- [:sequential [:map {:closed true}
+                                               [:id          ::lib.schema.id/table]
+                                               [:schema      [:maybe :string]]
+                                               [:name        :string]
+                                               [:estimated_row_count [:maybe :int]]
+                                               [:tables_hash [:maybe :string]]
+                                               [:links_hash  [:maybe :string]]
+                                               [:stats_hash  [:maybe :string]]
+                                               [:field_count [:maybe :int]]
+                                               [:tables_token [:maybe :string]]
+                                               [:stats_token  [:maybe :string]]]]
+  "The `id`, `schema`, `name` and `estimated_row_count` of the active Tables of the Database with `database-id`,
+  except the defective duplicates, each with its stored merged hashes, field count and tokens, which are nil when it
+  has none."
+  [database-id :- ::lib.schema.id/database]
+  (t2/query {:select    [:t.id :t.schema :t.name :t.estimated_row_count
+                         :h.tables_hash :h.links_hash :h.stats_hash :h.field_count :h.tables_token
+                         :h.stats_token]
+             :from      [[(t2/table-name :model/Table) :t]]
+             :left-join [[(t2/table-name :model/MetadataSyncMergedHash) :h] [:= :h.table_id :t.id]]
+             :where     [:and
+                         [:= :t.db_id database-id]
+                         [:= :t.active true]
+                         [:= :t.is_defective_duplicate false]]}))
+
+(mu/defn fields-of-tables :- [:sequential ::warehouse-schema.schema/field]
+  "Every Field of the Tables with `table-ids`, active or not, nested ones too, except the defective duplicates."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched #(t2/select :model/Field :table_id [:in %] :is_defective_duplicate false) table-ids))

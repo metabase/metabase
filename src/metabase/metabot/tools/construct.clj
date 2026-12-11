@@ -136,9 +136,12 @@
   `lib.normalize/normalize ::lib.schema/query`); the args schema here only asserts `:query`
   is map-shaped so the LLM-input forgiveness layer in repair has a chance to fix common
   shortcuts (missing `{}` options, etc.). Per `repr-plan.md` step 13, this schema deliberately
-  omits `:source_entity` and `:referenced_entities` — the query body is self-describing."
+  omits `:source_entity` and `:referenced_entities` — the query body is self-describing.
+
+  `:reasoning` is not published, and no code reads it. The schema still accepts it, so stored and new calls that send
+  it pass the closed-map check."
   [:map {:closed true}
-   [:reasoning {:optional true} :string]
+   [:reasoning {:optional true :metabot/unpublished true} :string]
    [:query LLMQueryArgument]
    shared/visualization-arg
    shared/show-chart-arg
@@ -1278,8 +1281,7 @@
 
   Pipeline:
     1. Convert to the string-keyed portable form the repair pipeline operates on.
-    2. Reject unknown stage keys, such as `aggreagation` for `aggregation`
-       ([[repr/assert-known-stage-keys!]]).
+    2. Normalize known stage keys and reject unknown or conflicting keys ([[repr/normalize-stage-keys]]).
     3. Resolve the database id from the first stage's `source-table:` / `source-card:`
        ([[resolve-database-id-from-first-stage]]) and build an application-DB-backed
        `MetadataProvider`.
@@ -1316,16 +1318,7 @@
   pass stamps `database:` into the portable form before lib.schema / resolve need it."
   [external-query]
   (let [parsed      (try
-                      ;; Step 1 — convert to the string-keyed portable form the repair pipeline
-                      ;; operates on.
-                      ;; Step 2 — boundary check that every stage's top-level keys are known.
-                      ;; Catches LLM-authored typos (e.g. `aggreagation` for `aggregation`)
-                      ;; that `lib.schema` does not enforce — `::lib.schema.mbql-stage/mbql` is
-                      ;; not a closed map, so unknown stage keys would otherwise be silently
-                      ;; dropped at resolve / lib.normalize time.
-                      (let [portable (repr/external-query->portable external-query)]
-                        (repr/assert-known-stage-keys! portable)
-                        portable)
+                      (repr/normalize-stage-keys (repr/external-query->portable external-query))
                       (catch clojure.lang.ExceptionInfo e
                         (throw (as-agent-input-error e))))
         database-id (resolve-database-id-from-first-stage parsed)
@@ -1514,13 +1507,11 @@
 (def ^:private tool-description
   "What the model is told `construct_notebook_query` is."
   (str
-   "Construct and visualize a notebook query from a metric, model, or table.\n"
+   "Construct and visualize a notebook query from a metric, model, or table. "
+   "Prefer it whenever a notebook query can answer the question; it takes an MBQL 5 query as a JSON object.\n"
    "\n"
-   "Accepts an MBQL 5 query as a JSON object matching `::lib.schema/external-query`, plus a\n"
-   "short, human-friendly `title` shown above the resulting chart. Also provide a concise\n"
-   "one- or two-sentence `description` of what the chart shows (the metric, the grouping, and\n"
-   "any notable filter); if the chart is saved, it becomes the description of the saved question. See\n"
-   "`resources/metabot/prompts/tools/construct_notebook_query.md` for the prompt contract."))
+   "`title` is shown above the chart. `description` says in one or two sentences what the chart shows "
+   "(metric, grouping, notable filter); if the chart is saved, the saved question keeps it."))
 
 (defn- chart-instructions
   "What to tell the model to do with the chart it just got."

@@ -220,7 +220,7 @@ The earlier `MB_REMOTE_SYNC_*` variable names still work.
 
 Git integration versions your [transforms](../transforms/transforms-overview.md), including their tags, tests, folders, and Python libraries. Some things to keep in mind:
 
-- **Jobs don't sync.** Each Metabase keeps its own jobs. Tag your transforms with the built-in hourly, daily, weekly, or monthly tags so the matching built-in jobs run them on every Metabase, or create the jobs you need on each Metabase.
+- **Jobs don't sync.** Each Metabase keeps its own jobs. Tag your transforms with the built-in hourly, daily, weekly, or monthly tags so the matching built-in jobs can run them on every Metabase, or create the jobs you need on each Metabase. On a new Metabase, the built-in jobs start disabled, and pulling transforms doesn't enable them. [Re-enable](../transforms/jobs-and-runs.md#re-enable-jobs) the jobs you need on each Metabase.
 - **Built-in tags and the default `common.py` don't sync.** Only custom tags and Python libraries you've changed are tracked.
 - **Transform syncing is all or nothing.** Metabase syncs your entire transforms namespace. You can't selectively sync specific transform folders.
 - **You can't edit transforms on a Metabase that only pulls changes.** Keeping transforms read-only prevents unintended overwrites on subsequent pulls.
@@ -343,6 +343,8 @@ Git integration uses the same serialization format as the [Metabase CLI serializ
 - Transforms, including tags, tests, folders, and Python libraries
 
 If you [sync other collections](#syncing-other-collections), Metabase also syncs the questions, models, dashboards, documents, timelines, and events in those collections.
+
+If a synced question, model, or metric has tests, Metabase syncs its tests with it.
 
 **What doesn't sync:**
 

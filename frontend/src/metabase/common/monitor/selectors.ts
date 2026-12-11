@@ -37,6 +37,11 @@ export function canAccessMonitoringTools(state: State) {
   return getUserIsAdmin(state) || getUserHasMonitoringPermission(state);
 }
 
+// Admins keep access inside an iframe; Monitoring users don't (see canAccessMonitoringTools).
+export function canAccessSecurityCenter(state: State) {
+  return getUserIsAdmin(state) || canAccessMonitoringTools(state);
+}
+
 export function canAccessAlertsManagement(state: State) {
   if (isWithinIframe()) {
     return false;
