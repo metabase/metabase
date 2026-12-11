@@ -18,6 +18,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.fn :as mu.fn]
+   [metabase.util.performance :as perf]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.workspaces.table-remapping :as ws.table-remapping]))
 
@@ -138,34 +139,58 @@
                                (:fields (driver/describe-table driver database effective-table))))))))))
 
 (def ^:private describe-table-batch-size
-  "How many Tables [[describe-fields-using-describe-table]] reads from the app DB at a time."
+  "How many Tables [[fields-metadata-of-tables]] reads from the app DB at a time."
   1000)
+
+(defn- fields-metadata-of-tables
+  "A reducible of the Fields of the Tables with `table-ids`, as [[fields-metadata]] gives them, read one Table at a time
+  from the warehouse location that `remap-table` gives. A Table that fails to read is logged and has no Fields."
+  [database table-ids remap-table]
+  (eduction
+   (comp
+    (partition-all describe-table-batch-size)
+    (mapcat #(sync.db/tables-by-schema-and-name (vec %)))
+    (mapcat (fn [table]
+              (try
+                (let [table-fields (table-fields-metadata database table remap-table)]
+                  ;; Realize the fields from this table (from `table-fields-metadata`) immediately to ensure the
+                  ;; connection is closed before moving to the next table.
+                  (mapv #(assoc % :table-schema (:schema table) :table-name (:name table))
+                        table-fields))
+                (catch Throwable e
+                  ;; an unreachable warehouse fails every table the same way; abort so sync can retry later
+                  (when (sync-util/transient-exception? e)
+                    (throw e))
+                  (log/warn (str "Could not fetch fields from table " (:id table) ": " (ex-message e)))
+                  nil)))))
+   table-ids))
 
 (defn- describe-fields-using-describe-table
   "Replaces [[metabase.driver/describe-fields]] for drivers that haven't implemented it. Uses [[driver/describe-table]]
   instead. Also includes nested field column metadata."
   [_driver database & {:keys [schema-names table-names]}]
   ;; Realize everything in a vector to close the connection. But only keep the ids because the maps can hog memory.
-  (let [table-ids   (mapv :id (sync-util/reducible-sync-tables database :schema-names schema-names :table-names table-names))
-        remap-table (table-remapper database)]
-    (eduction
-     (comp
-      (partition-all describe-table-batch-size)
-      (mapcat #(sync.db/tables-by-schema-and-name (vec %)))
-      (mapcat (fn [table]
-                (try
-                  (let [table-fields (table-fields-metadata database table remap-table)]
-                    ;; Realize the fields from this table (from `table-fields-metadata`) immediately to ensure the
-                    ;; connection is closed before moving to the next table.
-                    (mapv #(assoc % :table-schema (:schema table) :table-name (:name table))
-                          table-fields))
-                  (catch Throwable e
-                    ;; an unreachable warehouse fails every table the same way; abort so sync can retry later
-                    (when (sync-util/transient-exception? e)
-                      (throw e))
-                    (log/warn (str "Could not fetch fields from table " (:id table) ": " (ex-message e)))
-                    nil)))))
-     table-ids)))
+  (let [table-ids (mapv :id (sync-util/reducible-sync-tables database :schema-names schema-names :table-names table-names))]
+    (fields-metadata-of-tables database table-ids (table-remapper database))))
+
+(defn fields-metadata-with-copies
+  "A map of how to read the Fields of the Tables of `database` that `remap-table`, its [[table-remapper]], gives another
+  warehouse location, which [[fields-metadata]] does not do for a driver with [[driver/describe-fields]]:
+
+  - `:original?`, whether an entry of [[fields-metadata]] is a column of the original of such a Table
+  - `:copy-fields`, a reducible of the entries of their copies, under the schema and name of the Table"
+  [database remap-table]
+  (let [driver (driver.u/database->driver database)
+        tables (when (and (driver.u/supports? driver :describe-fields database)
+                          (ws.table-remapping/table-remappings-exist? (:id database)))
+                 (into []
+                       (comp (filter #(remap-table (perf/select-keys % [:schema :name])))
+                             (map #(perf/select-keys % [:id :schema :name])))
+                       (sync-util/reducible-sync-tables database)))
+        names  (into #{} (map (juxt :schema :name)) tables)]
+    {:original?   (fn [{:keys [table-schema table-name]}]
+                    (contains? names [table-schema table-name]))
+     :copy-fields (fields-metadata-of-tables database (mapv :id tables) remap-table)}))
 
 (mu/defn fields-metadata
   "Effectively a wrapper for [[metabase.driver/describe-fields]] that also validates the output against the schema.

@@ -262,12 +262,16 @@
   [[chunk-key-fn]]), so memory stays bounded by the chunk rather than the whole schema. A schema with a huge or
   churning set of tables (e.g. BigQuery with thousands of ephemeral tables) would otherwise materialize every column at
   once and OOM. The Tables of a chunk are read and written together (see [[sync-chunk!]]), while the failure of one is
-  still logged on its own and leaves the others synced."
+  still logged on its own and leaves the others synced.
+
+  The columns of a Table with a workspace copy come from the copy, not from the original (see
+  [[fetch-metadata/fields-metadata-with-copies]])."
   [database :- ::lib.schema.metadata/database]
   (sync-util/with-error-handling (format "Error syncing Fields for Database ''%s''" (sync-util/name-for-logging database))
     (let [driver      (driver.u/database->driver database)
           schemas?    (driver.u/supports? driver :schemas database)
-          remap-table (fetch-metadata/table-remapper database)]
+          remap-table (fetch-metadata/table-remapper database)
+          {:keys [original? copy-fields]} (fetch-metadata/fields-metadata-with-copies database remap-table)]
       (letfn [(sync! [fields-metadata]
                 (transduce (comp
                             (partition-by (juxt :table-name :table-schema))
@@ -276,18 +280,23 @@
                            (partial merge-with +)
                            {:total-fields   0
                             :updated-fields 0}
-                           fields-metadata))]
-        (if schemas?
-          (transduce (comp
-                      (map (fn [schema]
-                             (log/infof "Fetching field metadata for %s.%s" (:name database) schema)
-                             (fetch-metadata/fields-metadata database :schema-names [schema])))
-                      (map sync!))
-                     (completing (partial merge-with +))
-                     {:total-fields   0
-                      :updated-fields 0}
-                     (sync-util/sync-schemas database))
-          (sync! (fetch-metadata/fields-metadata database)))))))
+                           fields-metadata))
+              (sync-originals! [fields-metadata]
+                (sync! (eduction (remove original?) fields-metadata)))]
+        (merge-with
+         +
+         (if schemas?
+           (transduce (comp
+                       (map (fn [schema]
+                              (log/infof "Fetching field metadata for %s.%s" (:name database) schema)
+                              (fetch-metadata/fields-metadata database :schema-names [schema])))
+                       (map sync-originals!))
+                      (completing (partial merge-with +))
+                      {:total-fields   0
+                       :updated-fields 0}
+                      (sync-util/sync-schemas database))
+           (sync-originals! (fetch-metadata/fields-metadata database)))
+         (sync! copy-fields))))))
 
 (mu/defn sync-fields-for-table!
   "Sync the Fields of `table` into the application database, reading them from the warehouse location that
