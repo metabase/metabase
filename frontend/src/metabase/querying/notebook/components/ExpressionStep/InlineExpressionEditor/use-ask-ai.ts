@@ -20,6 +20,7 @@ type UseAskAiOptions = {
   /** Returns the message that says why the generated formula didn't run, or null. */
   onGenerated: (expression: string, name?: string) => Promise<string | null>;
   onEnterCode: () => void;
+  onClearCode: () => void;
 };
 
 /**
@@ -35,6 +36,7 @@ export function useAskAi({
   onSourceChange,
   onGenerated,
   onEnterCode,
+  onClearCode,
 }: UseAskAiOptions) {
   const generation = useAiFormulaGeneration({
     query,
@@ -83,9 +85,9 @@ export function useAskAi({
   );
 
   const removeAttachment = useCallback(() => {
-    onSourceChange("");
+    onClearCode();
     setLastRunPrompt(null);
-  }, [onSourceChange]);
+  }, [onClearCode]);
 
   const submit = async () => {
     const isEmptyPrompt = prompt.trim() === "";

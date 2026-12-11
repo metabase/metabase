@@ -4,6 +4,8 @@ import type { DatasetColumn, RowValues } from "metabase-types/api";
 
 import { PREVIEW_ROWS_LIMIT } from "../constants";
 
+import { sampleRowIndexes } from "./sample-rows";
+
 export const PREVIEW_CANDIDATE_ROW_LIMIT = 200;
 
 export type CustomColumnPreviewSpec = {
@@ -72,8 +74,9 @@ export function getCustomColumnPreview(
 }
 
 /**
- * The result columns in preview order (inputs, then calculated columns), and the first
- * rows to show. Result columns that the preview doesn't list are dropped.
+ * The result columns in preview order (inputs, then calculated columns), and a sample of
+ * rows with different calculated values. Result columns that the preview doesn't list are
+ * dropped.
  *
  * Null when a calculated column is missing from the result, because the rows can't
  * explain the custom columns then.
@@ -102,11 +105,16 @@ export function getCustomColumnPreviewData(
     return null;
   }
 
+  const previewRows = rows.map((row) => colIndexes.map((index) => row[index]));
+  const shownIndexes = sampleRowIndexes(
+    previewRows,
+    calculatedStart,
+    PREVIEW_ROWS_LIMIT,
+  );
+
   return {
     cols: colIndexes.map((index) => cols[index]),
-    rows: rows
-      .slice(0, PREVIEW_ROWS_LIMIT)
-      .map((row) => colIndexes.map((index) => row[index])),
+    rows: shownIndexes.map((index) => previewRows[index]),
     calculatedStart,
   };
 }

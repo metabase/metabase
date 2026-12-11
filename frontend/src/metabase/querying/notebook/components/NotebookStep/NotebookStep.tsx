@@ -160,8 +160,9 @@ export function NotebookStep({
 
         {canPreview && preview.isOpen && (
           <NotebookStepPreview
-            key={preview.key}
             step={previewStep}
+            runId={preview.runId}
+            onRefreshDraft={preview.draftRefresh ?? undefined}
             onClose={preview.close}
           />
         )}

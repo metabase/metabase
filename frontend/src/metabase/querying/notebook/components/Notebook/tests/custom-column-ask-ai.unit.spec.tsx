@@ -22,10 +22,14 @@ import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
-import { SAMPLE_METADATA } from "metabase-lib/test-helpers";
+import { SAMPLE_METADATA, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
+import type { Dataset } from "metabase-types/api";
 import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
-import { createSampleDatabase } from "metabase-types/api/mocks/presets";
+import {
+  PRODUCTS_ID,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 
 import {
   type AiFormulaResult,
@@ -36,7 +40,17 @@ import { Notebook } from "../Notebook";
 
 registerVisualizations();
 
-async function setup() {
+type SetupOpts = {
+  query?: Lib.Query;
+  getDataset?: () => Dataset | Promise<Dataset>;
+  isNewColumn?: boolean;
+};
+
+async function setup({
+  query = createProductsQuery(),
+  getDataset = () => createMockDataset(),
+  isNewColumn = true,
+}: SetupOpts = {}) {
   const respond: ((result: AiFormulaResult) => void)[] = [];
   const generator: AiFormulaGenerator = {
     access: "available",
@@ -48,11 +62,11 @@ async function setup() {
   };
   const updateQuestion = jest.fn(async (_question: Question) => undefined);
   setupDatabasesEndpoints([createSampleDatabase()]);
-  setupAdhocQueryEndpoint(() => createMockDataset());
+  setupAdhocQueryEndpoint(() => getDataset());
   mockGetBoundingClientRect();
 
   const question = new Question(createMockCard(), SAMPLE_METADATA).setQuery(
-    createProductsQuery(),
+    query,
   );
   renderWithProviders(
     <AiFormulaGeneratorProvider generator={generator}>
@@ -68,7 +82,11 @@ async function setup() {
       />
     </AiFormulaGeneratorProvider>,
   );
-  await userEvent.click(screen.getByRole("button", { name: "Custom column" }));
+  if (isNewColumn) {
+    await userEvent.click(
+      screen.getByRole("button", { name: "Custom column" }),
+    );
+  }
 
   async function answer(result: AiFormulaResult) {
     await act(async () => checkNotNull(respond.at(-1))(result));
@@ -195,6 +213,69 @@ describe("Notebook > custom column editor > Ask AI names", () => {
       "The generated expression doesn't work here",
     );
     expect(screen.getByRole("group", { name: "Untitled" })).toBeInTheDocument();
+    expect(updateQuestion).not.toHaveBeenCalled();
+  });
+});
+
+function createProductsQueryWithDiscount() {
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: PRODUCTS_ID },
+        expressions: [
+          {
+            name: "Discounted price",
+            value: {
+              type: "operator",
+              operator: "*",
+              args: [
+                { type: "column", name: "PRICE" },
+                { type: "literal", value: 0.9 },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  });
+}
+
+describe("Notebook > custom column editor > Ask AI context", () => {
+  it("clears the attached formula and closes the preview without changing the question, and a pending preview doesn't open it again", async () => {
+    const pendingPreview = defer<Dataset>();
+    const { updateQuestion } = await setup({
+      query: createProductsQueryWithDiscount(),
+      getDataset: () => pendingPreview.promise,
+      isNewColumn: false,
+    });
+    await userEvent.click(screen.getByText("Discounted price"));
+    await waitFor(() => expect(getEditorValue()).toBe("[Price] * 0.9"));
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Prompt for AI" }),
+      "round it",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove the expression" }),
+    );
+
+    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("ai-prompt-attachment"),
+    ).not.toBeInTheDocument();
+    expect(getEditorValue()).toBe("");
+    expect(screen.getByRole("textbox", { name: "Prompt for AI" })).toHaveValue(
+      "round it",
+    );
+
+    await act(async () => pendingPreview.resolve(createMockDataset()));
+    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Discounted price" }),
+    ).toBeInTheDocument();
     expect(updateQuestion).not.toHaveBeenCalled();
   });
 });

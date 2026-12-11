@@ -13,9 +13,10 @@ type DraftQuery = {
 
 type StepPreviewState = {
   isOpen: boolean;
-  /** A new key remounts the preview, which then loads its query again. */
-  key: number;
+  /** A new run id makes the open preview load its query again. */
+  runId: number;
   draft: DraftQuery | null;
+  draftRefresh: (() => void) | null;
 };
 
 type StepPreviewAction =
@@ -23,9 +24,15 @@ type StepPreviewAction =
   | { type: "close" }
   | { type: "show"; query: Lib.Query; baseQuery: Lib.Query }
   | { type: "discard" }
-  | { type: "commit" };
+  | { type: "commit" }
+  | { type: "set-draft-refresh"; refresh: (() => void) | null };
 
-const INITIAL_STATE: StepPreviewState = { isOpen: false, key: 0, draft: null };
+const INITIAL_STATE: StepPreviewState = {
+  isOpen: false,
+  runId: 0,
+  draft: null,
+  draftRefresh: null,
+};
 
 function reducer(
   state: StepPreviewState,
@@ -38,36 +45,46 @@ function reducer(
       return { ...state, isOpen: false, draft: null };
     case "show": {
       const { draft } = state;
-      if (draft?.query === action.query) {
-        return { ...state, isOpen: true };
+      const isShownDraft =
+        draft !== null &&
+        isSameQuery(draft.baseQuery, action.baseQuery) &&
+        isSameQuery(draft.query, action.query);
+      if (isShownDraft) {
+        return { ...state, isOpen: true, draftRefresh: null };
       }
       return {
         isOpen: true,
-        key: state.key + 1,
+        runId: state.runId + 1,
         draft: {
           query: action.query,
           baseQuery: action.baseQuery,
           wasOpen: draft ? draft.wasOpen : state.isOpen,
         },
+        draftRefresh: null,
       };
     }
     case "discard": {
       const { draft } = state;
-      if (draft == null) {
-        return state;
+      if (draft === null) {
+        return { ...state, draftRefresh: null };
       }
       if (!draft.wasOpen) {
-        return { ...state, isOpen: false, draft: null };
+        return { ...state, isOpen: false, draft: null, draftRefresh: null };
       }
       // the open preview shows the draft's rows, so it loads the step's own query again
       return {
         isOpen: true,
-        key: state.isOpen ? state.key + 1 : state.key,
+        runId: state.isOpen ? state.runId + 1 : state.runId,
         draft: null,
+        draftRefresh: null,
       };
     }
     case "commit":
-      return { ...state, draft: null };
+      return { ...state, draft: null, draftRefresh: null };
+    case "set-draft-refresh":
+      return state.draftRefresh === action.refresh
+        ? state
+        : { ...state, draftRefresh: action.refresh };
   }
 }
 
@@ -89,6 +106,9 @@ export function useStepPreview(step: NotebookStep) {
         dispatch({ type: "show", query, baseQuery: stepQueryRef.current }),
       discard: () => dispatch({ type: "discard" }),
       commit: () => dispatch({ type: "commit" }),
+      close: () => dispatch({ type: "close" }),
+      setDraftRefresh: (refresh) =>
+        dispatch({ type: "set-draft-refresh", refresh }),
     }),
     [],
   );
@@ -101,8 +121,9 @@ export function useStepPreview(step: NotebookStep) {
 
   return {
     isOpen: state.isOpen,
-    key: state.key,
+    runId: state.runId,
     previewQuery: previewQuery ?? null,
+    draftRefresh: state.draftRefresh,
     draftPreview,
     open: () => dispatch({ type: "open" }),
     close: () => dispatch({ type: "close" }),

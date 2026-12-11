@@ -1,80 +1,70 @@
 import cx from "classnames";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { t } from "ttag";
 
-import { Flex, Loader, Text } from "metabase/ui";
-import type { RawSeries } from "metabase-types/api";
+import { useGetAdhocQueryQuery } from "metabase/api";
+import { Flex } from "metabase/ui";
+import * as Lib from "metabase-lib";
+import type Question from "metabase-lib/v1/Question";
+import type { Dataset } from "metabase-types/api";
 
-import type { QuestionResultLoaderChildrenProps } from "../QuestionResultLoader";
 import { PREVIEW_BOX_CLASS_NAME, getPreviewErrorMessage } from "../utils";
 
 import S from "./CustomColumnPreview.module.css";
-import { PreviewTable } from "./PreviewTable";
+import {
+  type LoadedContent,
+  type PreviewContent,
+  PreviewContentView,
+  type PreviewResult,
+} from "./PreviewContentView";
 import {
   type CustomColumnPreviewSpec,
   getCustomColumnPreviewData,
 } from "./custom-column-preview";
 
-type CustomColumnPreviewProps = Pick<
-  QuestionResultLoaderChildrenProps,
-  "rawSeries" | "result" | "error"
-> & {
+type CustomColumnPreviewProps = {
   preview: CustomColumnPreviewSpec;
+  question: Question;
+  isStale: boolean;
+  onRefresh: () => void;
 };
 
-type PreviewContent =
-  | { type: "loading" }
-  | { type: "error"; message: string }
-  | { type: "empty" }
-  | { type: "table"; series: RawSeries; calculatedStart: number };
-
+/**
+ * The last result stays, dimmed, while the preview is stale or loading. A stale preview
+ * keeps its request, so the same query can use it again, but its response doesn't show.
+ */
 export function CustomColumnPreview({
   preview,
-  rawSeries,
-  result,
-  error,
+  question,
+  isStale,
+  onRefresh,
 }: CustomColumnPreviewProps) {
-  const content = useMemo<PreviewContent>(() => {
-    const errorMessage = getPreviewErrorMessage(error, result);
-    if (errorMessage !== null) {
-      return { type: "error", message: errorMessage };
-    }
-    if (rawSeries === null || result === null) {
-      return { type: "loading" };
-    }
-    const data = getCustomColumnPreviewData(
-      preview,
-      result.data.cols,
-      result.data.rows,
-    );
-    if (data === null) {
-      return { type: "error", message: t`Could not fetch preview` };
-    }
-    if (data.rows.length === 0) {
-      return { type: "empty" };
-    }
-    const [{ card, data: resultData }] = rawSeries;
-    const { cols, rows } = data;
-    return {
-      type: "table",
-      series: [
-        {
-          card,
-          data: {
-            ...resultData,
-            cols,
-            rows,
-            results_metadata: { columns: cols },
-          },
-        },
-      ],
-      calculatedStart: data.calculatedStart,
-    };
-  }, [preview, rawSeries, result, error]);
+  const jsQuery = useMemo(() => Lib.toJsQuery(preview.query), [preview.query]);
+  const { currentData, error, isFetching, refetch } =
+    useGetAdhocQueryQuery(jsQuery);
+  const loadedContent = useMemo(
+    () => getLoadedContent(preview, question, currentData ?? null, error),
+    [preview, question, currentData, error],
+  );
 
+  const [lastResult, setLastResult] = useState<PreviewResult | null>(null);
+  const isNewResult =
+    !isStale &&
+    loadedContent !== null &&
+    loadedContent.type !== "error" &&
+    loadedContent !== lastResult;
+  if (isNewResult) {
+    setLastResult(loadedContent);
+  }
+
+  const content = getContent(isStale, isFetching, loadedContent, lastResult);
   return (
     <PreviewBox>
-      <PreviewContentView content={content} />
+      <PreviewContentView
+        content={content}
+        onRefresh={onRefresh}
+        onRetry={refetch}
+      />
     </PreviewBox>
   );
 }
@@ -101,32 +91,60 @@ function PreviewBox({ children }: { children: ReactNode }) {
   );
 }
 
-function PreviewContentView({ content }: { content: PreviewContent }) {
-  switch (content.type) {
-    case "loading":
-      return (
-        <Flex align="center" justify="center" p="xl">
-          <Loader size="xl" />
-        </Flex>
-      );
-    case "error":
-      return (
-        <Text c="feedback-negative" fz="sm" px="md" py="sm">
-          {content.message}
-        </Text>
-      );
-    case "empty":
-      return (
-        <Text c="text-secondary" fz="sm" px="md" py="sm">
-          {t`No results`}
-        </Text>
-      );
-    case "table":
-      return (
-        <PreviewTable
-          series={content.series}
-          calculatedStart={content.calculatedStart}
-        />
-      );
+function getContent(
+  isStale: boolean,
+  isFetching: boolean,
+  loadedContent: LoadedContent | null,
+  lastResult: PreviewResult | null,
+): PreviewContent {
+  if (isStale) {
+    return { type: "stale", lastResult };
   }
+  if (isFetching || loadedContent === null) {
+    return { type: "loading", lastResult };
+  }
+  return loadedContent;
+}
+
+/** Null until the query has a result. */
+function getLoadedContent(
+  preview: CustomColumnPreviewSpec,
+  question: Question,
+  result: Dataset | null,
+  error: unknown,
+): LoadedContent | null {
+  const errorMessage = getPreviewErrorMessage(error, result);
+  if (errorMessage !== null) {
+    return { type: "error", message: errorMessage };
+  }
+  if (result === null) {
+    return null;
+  }
+  const data = getCustomColumnPreviewData(
+    preview,
+    result.data.cols,
+    result.data.rows,
+  );
+  if (data === null) {
+    return { type: "error", message: t`Could not fetch preview` };
+  }
+  if (data.rows.length === 0) {
+    return { type: "empty" };
+  }
+  const { cols, rows, calculatedStart } = data;
+  return {
+    type: "table",
+    series: [
+      {
+        card: question.card(),
+        data: {
+          ...result.data,
+          cols,
+          rows,
+          results_metadata: { columns: cols },
+        },
+      },
+    ],
+    calculatedStart,
+  };
 }

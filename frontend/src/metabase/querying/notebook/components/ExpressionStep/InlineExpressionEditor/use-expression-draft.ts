@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useMount } from "react-use";
+import { useLatest, useMount } from "react-use";
 import { t } from "ttag";
 
 import {
@@ -278,6 +278,28 @@ export function useExpressionDraft({
   ]);
 
   /**
+   * Empties the formula and closes the preview, so that an answer or a preview that is
+   * still pending can't show it again.
+   */
+  const clear = useCallback(() => {
+    submissionRef.current += 1;
+    setSource("");
+    setError(null);
+    setLastRun(null);
+    draftPreview?.close();
+  }, [draftPreview]);
+
+  const shownSource = lastRun?.source ?? initialDraft?.source;
+  const isPreviewOutdated =
+    initialDraft !== null && source.trim() !== "" && source !== shownSource;
+  // the preview keeps one refresh while the formula changes, and it runs the latest one
+  const runLatest = useLatest(() => run(source));
+  const refreshPreview = useCallback(() => runLatest.current(), [runLatest]);
+  useEffect(() => {
+    draftPreview?.setDraftRefresh(isPreviewOutdated ? refreshPreview : null);
+  }, [draftPreview, isPreviewOutdated, refreshPreview]);
+
+  /**
    * Mod+Enter: Run a changed formula. Shows the last Run again while the query is the
    * one that it was compiled against, and runs the formula again after a query change.
    */
@@ -309,6 +331,7 @@ export function useExpressionDraft({
     onSourceChange: handleSourceChange,
     run: () => run(source),
     runGenerated,
+    clear,
     apply,
     submit,
   };
