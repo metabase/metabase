@@ -13,7 +13,6 @@ import type { ColorName } from "metabase/ui/colors/types";
 
 import { ExpressionNameInput } from "../ExpressionStep/ExpressionNameInput";
 import type { ExpressionPillRename } from "../ExpressionStep/ExpressionPill";
-import { getPillDescription } from "../ExpressionStep/ExpressionPill/utils";
 import { NotebookCellItem } from "../NotebookCell";
 
 import { ClauseStepDndItem } from "./ClauseStepDnd";
@@ -63,7 +62,7 @@ export function InlineClauseItem({
   const delayedOpen = useClickOrDoubleClick(isRenaming ? undefined : onOpen);
   const handleClick = rename !== undefined ? delayedOpen : onOpen;
   const isFocusable = onOpen !== undefined || rename !== undefined;
-  const description = getPillDescription({
+  const description = getItemDescription({
     canOpen: onOpen !== undefined,
     canRename: rename !== undefined,
   });
@@ -171,4 +170,23 @@ export function InlineClauseItem({
       {item}
     </ClauseStepDndItem>
   );
+}
+
+function getItemDescription({
+  canOpen,
+  canRename,
+}: {
+  canOpen: boolean;
+  canRename: boolean;
+}): string | undefined {
+  if (canOpen && canRename) {
+    return t`Press Enter or Space to edit the formula, or F2 to rename it`;
+  }
+  if (canOpen) {
+    return t`Press Enter or Space to edit the formula`;
+  }
+  if (canRename) {
+    return t`Press F2 to rename it`;
+  }
+  return undefined;
 }
