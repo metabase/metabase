@@ -1,10 +1,11 @@
 import {
   createMockChannel,
   createMockChannelDetails,
+  createMockChannelUsageInfo,
 } from "metabase-types/api/mocks/channel";
 
 import type { WebhookFormProps } from "./WebhookForm";
-import { buildAuthInfo, channelToForm } from "./utils";
+import { buildAuthInfo, channelToForm, getDeleteWebhookMessage } from "./utils";
 
 const MockWebhookForm = (
   opts: Partial<WebhookFormProps> & Pick<WebhookFormProps, "fe-form-type">,
@@ -94,6 +95,65 @@ describe("Notification Utils", () => {
         "NobodyWillGuessThis",
       );
       expect(formProps).toHaveProperty("auth-info-key", "x-auth-token");
+    });
+  });
+
+  describe("getDeleteWebhookMessage", () => {
+    it("should say that nothing sends to the webhook", () => {
+      expect(getDeleteWebhookMessage(createMockChannelUsageInfo({}))).toBe(
+        "No alerts or dashboard subscriptions send to this webhook. You can't undo this.",
+      );
+    });
+
+    it("should name the alerts that lose the webhook when none of them stops", () => {
+      expect(
+        getDeleteWebhookMessage(
+          createMockChannelUsageInfo({ notifications: 1 }),
+        ),
+      ).toBe("This webhook will be removed from 1 alert. You can't undo this.");
+    });
+
+    it("should name the alerts that stop", () => {
+      expect(
+        getDeleteWebhookMessage(
+          createMockChannelUsageInfo({
+            notifications: 3,
+            notifications_with_no_other_destination: 2,
+          }),
+        ),
+      ).toBe(
+        "This webhook will be removed from 3 alerts. 2 alerts have no other destination and will stop. You can't undo this.",
+      );
+      expect(
+        getDeleteWebhookMessage(
+          createMockChannelUsageInfo({
+            notifications: 1,
+            notifications_with_no_other_destination: 1,
+          }),
+        ),
+      ).toBe(
+        "This webhook will be removed from 1 alert. 1 alert has no other destination and will stop. You can't undo this.",
+      );
+    });
+
+    it("should name the dashboard subscriptions that send to the webhook", () => {
+      expect(
+        getDeleteWebhookMessage(
+          createMockChannelUsageInfo({ dashboard_subscriptions: 1 }),
+        ),
+      ).toBe(
+        "1 dashboard subscription sends to this webhook. It will stop if it has no other destination. You can't undo this.",
+      );
+      expect(
+        getDeleteWebhookMessage(
+          createMockChannelUsageInfo({
+            notifications: 2,
+            dashboard_subscriptions: 3,
+          }),
+        ),
+      ).toBe(
+        "This webhook will be removed from 2 alerts. 3 dashboard subscriptions send to this webhook. Those with no other destination will stop. You can't undo this.",
+      );
     });
   });
 });

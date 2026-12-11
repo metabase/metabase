@@ -77,3 +77,11 @@ export function getFilteredClauses({
 function byName(a: HelpText, b: HelpText) {
   return a.displayName.localeCompare(b.displayName);
 }
+
+/**
+ * The first paragraph of a clause description. The paragraphs after it hold
+ * examples, which are too long for the list of functions.
+ */
+export function getSummary(description: string) {
+  return description.split("\n\n")[0];
+}

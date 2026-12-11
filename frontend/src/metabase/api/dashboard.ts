@@ -39,6 +39,7 @@ import {
   provideValidDashboardFilterFieldTags,
   tag,
 } from "./tags";
+import { handleLoadedByEntityId } from "./utils/lifecycle";
 
 export const dashboardApi = Api.injectEndpoints({
   endpoints: (builder) => {
@@ -83,6 +84,18 @@ export const dashboardApi = Api.injectEndpoints({
         }),
         providesTags: (dashboard) =>
           dashboard ? provideDashboardTags(dashboard) : [],
+        onQueryStarted: ({ id, ...params }, { dispatch, queryFulfilled }) =>
+          handleLoadedByEntityId(id, queryFulfilled, (dashboard) =>
+            dispatch(
+              dashboardApi.util.upsertQueryEntries([
+                {
+                  endpointName: "getDashboard",
+                  arg: { ...params, id: dashboard.id },
+                  value: dashboard,
+                },
+              ]),
+            ),
+          ),
       }),
       getDashboardQueryMetadata: builder.query<
         DashboardQueryMetadata,

@@ -187,7 +187,8 @@
     (when-let [set-timezone-format-string #_{:clj-kondo/ignore [:deprecated-var]} (sql-jdbc.execute/set-timezone-sql driver)]
       (let [set-timezone-sql (format set-timezone-format-string "'UTC'")]
         (log/debugf "Setting timezone to UTC before inserting data with SQL \"%s\"" set-timezone-sql)
-        (jdbc/execute! {:connection conn} [set-timezone-sql])))
+        ;; a transaction here would commit whatever the caller has open on `conn`
+        (jdbc/execute! {:connection conn} [set-timezone-sql] {:transaction? transaction?})))
     (mt/with-database-timezone-id nil
       (doseq [sql-args statements
               :let     [sql-args (if (string? sql-args)
@@ -262,6 +263,14 @@
                                                                                 (concat (take 10 rows) ['...])))}
                             e))))))))
 
+(defn create-tables-and-load-data!
+  "Create the tables of `dbdef` and load their rows on `conn`. Autocommit and transactions are the caller's: a driver
+  that loads a dataset in one transaction turns autocommit off, has [[do-insert!]] pass `:transaction? false`
+  to [[do-insert*!]], and commits after this returns."
+  [driver ^java.sql.Connection conn dbdef & options]
+  (create-db-execute-db-ddl-statements! driver conn dbdef options)
+  (create-db-load-data! driver conn dbdef))
+
 (defn create-db!
   "Default implementation of [[tx/create-db!]] for SQL drivers. Loads test data into a data
   warehouse (creates tables/columns and inserts rows)."
@@ -277,8 +286,7 @@
      (try (.setAutoCommit conn true)
           (catch Throwable _
             (log/debugf "`.setAutoCommit` failed with engine `%s`" (name driver))))
-     (create-db-execute-db-ddl-statements! driver conn dbdef options)
-     (create-db-load-data! driver conn dbdef))))
+     (apply create-tables-and-load-data! driver conn dbdef options))))
 
 (defn destroy-db!
   "Default impl of [[metabase.test.data.interface/destroy-db!]] for SQL drivers."

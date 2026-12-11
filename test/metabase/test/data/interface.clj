@@ -655,15 +655,15 @@
   false)
 
 (defmulti fake-sync-schema
-  "Return the schema name to use for fake sync Table rows. Returns nil by default.
-   Drivers opting into fake sync (via `:test/use-fake-sync` feature) should implement this to return
-   their session schema name."
-  {:arglists '([driver]), :added "0.56.0"}
+  "Return the schema name to use for the fake sync Table rows of the dataset named `database-name`. Returns nil by
+   default. Drivers opting into fake sync (via `:test/use-fake-sync` feature) should implement this to return the
+   schema that holds the dataset's tables."
+  {:arglists '([driver database-name]), :added "0.56.0"}
   dispatch-on-driver-with-test-extensions
   :hierarchy #'driver/hierarchy)
 
 (defmethod fake-sync-schema ::test-extensions
-  [_driver]
+  [_driver _database-name]
   nil)
 
 (defmulti fake-sync-table-name

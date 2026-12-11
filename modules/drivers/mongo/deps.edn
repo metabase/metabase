@@ -2,4 +2,4 @@
  ["src" "resources"]
 
  :deps
- {org.mongodb/mongodb-driver-sync {:mvn/version "5.14.0"}}}
+ {org.mongodb/mongodb-driver-sync {:mvn/version "5.16.0"}}}
