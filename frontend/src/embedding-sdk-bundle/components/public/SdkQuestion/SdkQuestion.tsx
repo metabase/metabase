@@ -164,6 +164,7 @@ export const _SdkQuestion = ({
   navigateToNewCard,
   onDrillThrough,
   navigatedEntity,
+  canShowProductAnalysis,
 
   height,
   width,
@@ -228,6 +229,7 @@ export const _SdkQuestion = ({
         navigateToNewCard={navigateToNewCard}
         onDrillThrough={onDrillThrough}
         navigatedEntity={navigatedEntity}
+        canShowProductAnalysis={canShowProductAnalysis}
         onVisualizationChange={onVisualizationChange}
       >
         {children ?? (

@@ -92,6 +92,7 @@ const setup = async ({
   canManageSubscriptions = true,
   isSuperuser = true,
   isModel = false,
+  isProductAnalysis = false,
   notifications = [],
   collectionType,
   tokenFeatures,
@@ -136,10 +137,11 @@ const setup = async ({
   });
 
   const cardType = isModel ? "model" : "question";
+  const type = isProductAnalysis ? "product-analysis" : cardType;
   const card = createMockCard({
     id: TEST_CARD_ID,
     name: "My Question",
-    type: cardType,
+    type,
     collection_id: COLLECTION_ID,
     collection: TEST_COLLECTION,
     dataset_query: Lib.createTestJsQuery(TEST_PROVIDER, {
@@ -212,6 +214,27 @@ describe("InteractiveQuestion", () => {
 
   beforeAll(() => {
     mockGetBoundingClientRect();
+  });
+
+  it("should not open a product analysis, and tell the developer what to use instead", async () => {
+    const consoleWarnSpy = jest
+      .spyOn(console, "warn")
+      .mockImplementation(() => {});
+
+    await setup({ isProductAnalysis: true });
+
+    expect(
+      screen.getByText("This product analysis can't be explored here."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("query-visualization-root"),
+    ).not.toBeInTheDocument();
+    expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
+    expect(consoleWarnSpy).toHaveBeenCalledWith(
+      `InteractiveQuestion can't explore a product analysis (question ID ${TEST_CARD_ID}). Use StaticQuestion, or drills="false" in embedded analytics JS.`,
+    );
+
+    consoleWarnSpy.mockRestore();
   });
 
   it("should render an interactive question with the mocked data", async () => {
