@@ -164,27 +164,30 @@
 (defn- idle-limit-ms [claim]
   (min 60000 (max 1 (lease-duration-millis claim))))
 
+(defn- limit-idle-time!
+  "On PostgreSQL, let the transaction on `conn` sit idle no longer than `claim`'s `:lease-duration`, capped at a minute.
+  A shorter server limit is kept."
+  [conn claim]
+  ;; A node that froze before committing would otherwise hold the lease row until its connection dies.
+  (when (= :postgres (mdb/db-type))
+    (let [{:keys [idle-ms]} (search.db/postgres-fence-timeouts-ms conn)]
+      (search.db/set-local-postgres-fence-timeouts!
+       conn {:idle-ms (tighter-timeout-ms idle-ms (idle-limit-ms claim))}))))
+
 (defn- with-lease-transaction-limits
-  "Call `thunk` with `conn`'s lock waits limited to `lock-ms`.
-  On PostgreSQL `thunk` runs in a transaction that may also sit idle no longer than `claim`'s `:lease-duration`."
+  "Call `thunk` with `conn`'s lock waits limited to `lock-ms`, and its idle time limited by [[limit-idle-time!]]."
   [conn lock-ms claim thunk]
-  (mdb/do-with-lock-timeout
-   conn lock-ms
-   (fn []
-     ;; A node that froze before committing would otherwise hold the lease row until its connection dies.
-     (when (= :postgres (mdb/db-type))
-       (let [{:keys [idle-ms]} (search.db/postgres-fence-timeouts-ms conn)]
-         (search.db/set-local-postgres-fence-timeouts!
-          conn {:idle-ms (tighter-timeout-ms idle-ms (idle-limit-ms claim))})))
-     (thunk))))
+  (mdb/do-with-lock-timeout conn lock-ms (fn []
+                                           (limit-idle-time! conn claim)
+                                           (thunk))))
 
 (defn- with-remaining-lock-wait
-  "Call `thunk` under [[with-lease-transaction-limits]], with lock waits limited to the time left before `deadline`.
+  "Call `thunk` with `conn`'s lock waits limited to the time left before `deadline`.
   Returns nil without calling it once that time is up."
-  [conn deadline claim thunk]
+  [conn deadline thunk]
   (let [remaining (u/deadline-remaining-ms deadline)]
     (when (pos? remaining)
-      (with-lease-transaction-limits conn remaining claim thunk))))
+      (mdb/do-with-lock-timeout conn remaining thunk))))
 
 (defn- write-claim! [conn coordinate owner lease-duration deadline written?]
   (let [attempt-start-ns (System/nanoTime)
@@ -203,7 +206,7 @@
     ;; The reads above spend part of the budget, so bound the write's lock wait by what is left now.
     ;; Record the write inside the bound: restoring the limit can throw after the write.
     (when (with-remaining-lock-wait
-            conn deadline claim
+            conn deadline
             #(when (case status
                      "expired" (pos? (search.db/take-over-expired-lease! conn where now row))
                      nil       (try-insert-claim! conn claim)
@@ -226,8 +229,10 @@
    (fn [conn]
      ;; Confirm after the write commits. On PostgreSQL each bounded call is its own transaction.
      (when-let [claim (with-remaining-lock-wait
-                        conn deadline {:lease-duration lease-duration}
-                        #(write-claim! conn coordinate owner lease-duration deadline written?))]
+                        conn deadline
+                        (fn []
+                          (limit-idle-time! conn {:lease-duration lease-duration})
+                          (write-claim! conn coordinate owner lease-duration deadline written?)))]
        ;; Past the deadline, confirm-owner! only removes the claim, so it still runs, with the shortest wait.
        (with-lease-transaction-limits conn (max 1 (u/deadline-remaining-ms deadline)) claim
          #(confirm-owner! conn claim deadline))))
