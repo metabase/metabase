@@ -111,15 +111,22 @@ Reference items using: [name](metabase://type/id)")
        "`show_chart: false`) and run that query with `run_query`."))
 
 (defn query-hidden-instructions-for
-  "Instructions for a query, SQL or notebook, that the model asked not to show the user. When `create-chart?`, the
-   create_chart tool is offered, and the model is told it can show the query with it rather than build it again."
-  [query-id create-chart?]
+  "Instructions for a query the user has not seen. When `create-chart?`, it can be shown with create_chart.
+   `read-results?` controls whether to mention run_query. `after-rewrite?` puts notebook rewrite checks first."
+  [query-id create-chart? & [{:keys [read-results? after-rewrite?] :or {read-results? true}}]]
   (str "The user has not been shown this query.\n"
-       "- To read its values, call `run_query` with `query_id` `" query-id "`, then give the user the values in "
-       "your answer.\n"
+       (when after-rewrite?
+         "- Follow the safe rewrite notes below before using this query's ID.\n")
+       (when read-results?
+         (str "- To read its values, call `run_query` with `query_id` `" query-id "`, then give the user the values in "
+              "your answer.\n"))
        (when create-chart?
-         (str "- If the user asked to see this data or a chart, show it to them: call `create_chart` with `query_id` `"
-              query-id "` in `data_source`. Don't build the query again.\n"))
+         (str (if after-rewrite?
+                "- If you keep this query and the user asked to see the data or a chart, call `create_chart` with "
+                "- If the user asked to see this data or a chart, show it to them: call `create_chart` with ")
+              "`query_id` `" query-id "` in `data_source`."
+              (when-not after-rewrite? " Don't build the query again.")
+              "\n"))
        "- If the user wants to open the query, link it using `[Link text](metabase://query/" query-id ")`.\n"
        not-saved-instruction))
 

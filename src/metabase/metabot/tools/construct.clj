@@ -1557,20 +1557,16 @@
        (str "- To state any of its values, call `run_query` with `query_id` `" query-id
             "` first. Call it without telling the user you are doing so.")))))
 
-(def ^:private held-for-notebook-warnings
-  (str "The user has not been shown this query, because the notebook cannot edit parts of it. Rewrite it as the notes "
-       "below say. If you keep this query and the user asked to see it, show it with `create_chart`."))
-
 (defn- hidden-chart-instructions
-  "What to tell the model about a query the user is not shown: one it asked not to show, or one held back for its
-  notebook warnings so that a rewrite does not leave the user with two charts. Its chart is still made, so the model
-  can add it to a dashboard without another tool call."
-  [chart-id query-id held?]
+  "What to tell the model about a hidden query. Its chart ID is still available for adding to a dashboard."
+  [chart-id query-id held? read-results?]
   (te/lines
    "Your query has been created."
    ""
-   (when held? held-for-notebook-warnings)
-   (instructions/query-hidden-instructions-for query-id (shared/tool-offered? "create_chart"))
+   (instructions/query-hidden-instructions-for query-id
+                                               (shared/tool-offered? "create_chart")
+                                               {:read-results?  read-results?
+                                                :after-rewrite? held?})
    (when (shared/tool-offered? "write_dashboard")
      (instructions/add-to-dashboard-instruction chart-id))))
 
@@ -1591,11 +1587,8 @@
           ;; the user sees anything and is always shown. Readability reads the app DB, so it is checked only when
           ;; it can change the delivery.
           show-chart? (not (and (false? show_chart) (tools.run-query/results-readable?)))
-          ;; A query with notebook warnings is held back while create_chart can show it later: the model is told to
-          ;; rewrite it, and a shown chart followed by a rewrite would leave the user with both.
-          held?       (and show-chart?
-                           (seq (:notebook-warnings structured))
-                           (shared/tool-offered? "create_chart"))
+          ;; Hold the chart only when there's a safe rewrite and create_chart can still show the original if needed.
+          held?       (and show-chart? (:notebook-rewrite? structured) (shared/tool-offered? "create_chart"))
           ;; A hidden query gets a chart too, which the user isn't shown, so its `chart_id` can go on a dashboard.
           chart       (create-chart-tools/create-chart
                        {:query-id      (:query-id structured)
@@ -1604,7 +1597,8 @@
       (if (or held? (not show-chart?))
         {:output            (notebook-query-output
                              (llm-shape/query->xml (structured->query-data structured))
-                             (hidden-chart-instructions (:chart-id chart) (:query-id structured) held?)
+                             (hidden-chart-instructions (:chart-id chart) (:query-id structured) held?
+                                                        (or (not show-chart?) (tools.run-query/results-readable?)))
                              (:notebook-warnings structured))
          :structured-output (assoc structured
                                    :result-type :query
