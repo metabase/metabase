@@ -127,7 +127,7 @@ function setupAggregateStep({
         color="core-summarize"
         stageIndex={step.stageIndex}
         query={step.query}
-        updateQuery={jest.fn()}
+        updateQuery={jest.fn<Promise<void>, [Lib.Query]>()}
         isLastOpened={false}
         reportTimezone="UTC"
       />

@@ -80,7 +80,7 @@ function getFilterNames(query: Lib.Query, stageIndex: number) {
 function setup() {
   const query = createQuery();
   const onChange = jest.fn<void, [Lib.Query]>();
-  const onOutsideAction = jest.fn();
+  const onOutsideAction = jest.fn<void, []>();
   let setQuery: (query: Lib.Query) => void = () => undefined;
   setupDatabaseEndpoints(createSampleDatabase());
 
