@@ -35,21 +35,21 @@
 (defn- unpack!
   "Download `package` into `tmp` and unpack it there. Returns the exit code."
   [sh package tmp]
-  (let [exit (run-each! sh [["npm" "pack" package "--pack-destination" tmp]])
+  (let [exit (:exit (sh "npm" "pack" package "--pack-destination" tmp))
         tarball (first (fs/glob tmp "*.tgz"))]
     (cond
       (pos? exit) exit
       (nil? tarball) (do (println "npm pack wrote no tarball for" package) 1)
-      :else (run-each! sh [["tar" "-xzf" (str tarball) "-C" tmp]]))))
+      :else (:exit (sh "tar" "-xzf" (str tarball) "-C" tmp)))))
 
 (defn copy!
   "Replace the docs in [[target-dir]] with the reference in the CLI's npm package, and return the exit code.
   `sh`, a [[mage.shell/sh*]]-compatible function, runs each command in the checkout to change.
   A package with no reference leaves the docs as they are."
   [sh]
-  (fs/with-temp-dir [tmp {}]
+  (fs/with-temp-dir [tmp-path {}]
     (let [package (u/env package-env-var (constantly default-package))
-          tmp     (str tmp)
+          tmp     (str tmp-path)
           docs    (str (fs/path tmp package-docs-dir))
           exit    (unpack! sh package tmp)]
       (cond
@@ -57,7 +57,7 @@
         exit
 
         (not (fs/exists? (fs/path docs landing-page)))
-        (do (println package "has no" (str "dist/docs/" landing-page) "-- leaving" target-dir "as it is")
+        (do (println package "has no" landing-page "in its docs -- leaving" target-dir "as it is")
             0)
 
         :else

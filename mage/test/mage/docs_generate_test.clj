@@ -16,15 +16,6 @@
 (defn- stub-cli [sh]
   (:exit (apply sh cli-command)))
 
-(def ^:private commands
-  (assoc @#'docs-generate/suite->command "cli" stub-cli))
-
-(defn- recorded-command
-  "The command `fake-sh` records for `suite`."
-  [suite]
-  (let [command (commands suite)]
-    (if (vector? command) command cli-command)))
-
 (defn- fake-sh
   "A [[mage.shell/sh*]] stand-in.
   Records each command in `calls` and exits with the code `exits` maps that command to, or 0.
@@ -43,14 +34,17 @@
   [exits suite-names]
   (let [calls  (atom [])
         out    (java.io.StringWriter.)
-        failed (binding [*out* out]
-                 (docs-generate/run-suites! (fake-sh calls exits) commands suite-names))]
+        failed (with-redefs [docs-cli/copy! stub-cli]
+                 (binding [*out* out]
+                   (docs-generate/run-suites! (fake-sh calls exits) suite-names)))]
     {:failed failed, :calls @calls, :out (str out)}))
 
 (deftest every-suite-runs-test
   (let [{:keys [failed calls out]} (run-suites! {} docs-generate/suite-names)]
     (testing "every suite runs once, in order"
-      (is (= (map recorded-command docs-generate/suite-names) calls)))
+      (is (= (replace {#'docs-cli/copy! cli-command}
+                      (map @#'docs-generate/suite->command docs-generate/suite-names))
+             calls)))
     (testing "each suite reports that it finished"
       (doseq [suite docs-generate/suite-names]
         (is (str/includes? out (str "Generated " suite " docs")))))

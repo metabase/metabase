@@ -35,11 +35,11 @@
   (mapv first suites))
 
 (defn- run-suite!
-  "Run one suite with its command from `commands` and return its exit code.
+  "Run one suite and return its exit code.
   A command that cannot be started, or that `sh` times out, counts as a failure rather than aborting the run."
-  [sh commands suite]
+  [sh suite]
   (println "Generating" suite "docs")
-  (let [command (commands suite)
+  (let [command (suite->command suite)
         exit    (try
                   (if (vector? command)
                     (:exit (apply sh command))
@@ -53,15 +53,12 @@
 
 (defn run-suites!
   "Run every suite in `names`, in order, with `sh`, a [[mage.shell/sh*]]-compatible function, and return the names of
-  the suites that failed. A failing suite does not stop the others.
-  `commands` maps each suite to its command, and defaults to the commands in [[suites]]."
-  ([sh names]
-   (run-suites! sh suite->command names))
-  ([sh commands names]
-   (let [failed (into [] (remove #(zero? (run-suite! sh commands %))) names)]
-     (when (seq failed)
-       (println "Failed:" (str/join ", " failed)))
-     failed)))
+  the suites that failed. A failing suite does not stop the others."
+  [sh names]
+  (let [failed (into [] (remove #(zero? (run-suite! sh %))) names)]
+    (when (seq failed)
+      (println "Failed:" (str/join ", " failed)))
+    failed))
 
 (defn run!
   "Generate the docs for `suite`, or for every suite when `suite` is nil.
