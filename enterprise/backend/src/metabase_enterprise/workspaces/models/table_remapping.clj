@@ -18,11 +18,13 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
    [metabase.cache.models.cache-config :as cache-config]
+   [metabase.config.core :as config]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline]))
 
 (set! *warn-on-reflection* true)
 
@@ -76,7 +78,10 @@
   Inside a transaction it queries and leaves the cache alone: that transaction may have written rows it later rolls
   back, and a rollback runs no hook to drop what it cached.
 
-  A write on another node does not drop it, so it can miss that node's rows for up to a minute."
+  A write on another node does not drop it, so it can miss that node's rows for up to a minute.
+
+  In dev and test the query that refills the cache is left out of `t2/with-call-count`, as the settings cache's
+  update check is: it runs on a clock, not because of the code being counted."
   []
   (let [{:keys [generation database-ids read-at]} @database-ids-cache]
     (cond
@@ -88,7 +93,10 @@
 
       :else
       (let [now (System/nanoTime)
-            ids (ws.db/table-remapping-database-ids)]
+            ids (if config/is-prod?
+                  (ws.db/table-remapping-database-ids)
+                  (binding [t2.pipeline/*call-count-thunk* nil]
+                    (ws.db/table-remapping-database-ids)))]
         (swap! database-ids-cache #(cond-> %
                                      (= generation (:generation %)) (assoc :database-ids ids, :read-at now)))
         ids))))
