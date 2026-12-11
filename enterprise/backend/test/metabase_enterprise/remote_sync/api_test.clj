@@ -671,6 +671,56 @@
                                       {:git-sync-url url :git-sync-type "read-write"})
                 (is (not (dirty-card?)))))))))))
 
+(deftest read-only-setup-after-turn-off-merges-unpushed-changes-test
+  (doseq [{:keys [description local remote status names]}
+          [{:description "with no changes on either side, the pull succeeds"
+            :local       {}
+            :remote      {}
+            :status      "successful"
+            :names       {:first "First metric" :second "Second metric"}}
+           {:description "a local change to a row the branch did not change survives the pull of the branch's change"
+            :local       {:first "Renamed locally"}
+            :remote      {:second "Renamed remotely"}
+            :status      "successful"
+            :names       {:first "Renamed locally" :second "Renamed remotely"}}
+           {:description "a row changed both locally and on the branch stops the pull, which keeps the local row"
+            :local       {:first "Renamed locally"}
+            :remote      {:first "Renamed remotely"}
+            :status      "conflict"
+            :names       {:first "Renamed locally" :second "Second metric"}}]]
+    (testing (str "a read-only setup after a read-write one was turned off: " description)
+      (remote-sync.tu/with-repository [url]
+        (mt/with-model-cleanup [:model/Card :model/Collection :model/RemoteSyncTask]
+          (mt/with-additional-premium-features #{:library}
+            (remote-sync.tu/with-remote-sync [url :read-write]
+              (mt/with-temporary-setting-values [git-sync-token            nil
+                                                 git-sync-branch-read-only false
+                                                 git-sync-auto-import      false]
+                (collection/create-library-collection!)
+                (let [metrics (t2/select-one :model/Collection :type collection/library-metrics-collection-type)
+                      mp      (mt/metadata-provider)
+                      query   (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))]
+                  (mt/with-temp [:model/Card first-card  {:name          "First metric"
+                                                          :type          :metric
+                                                          :collection_id (:id metrics)
+                                                          :dataset_query query}
+                                 :model/Card second-card {:name          "Second metric"
+                                                          :type          :metric
+                                                          :collection_id (:id metrics)
+                                                          :dataset_query query}]
+                    (let [cards {:first first-card :second second-card}]
+                      (is (=? {:status "successful"} (push!)))
+                      (card/update-cards! (mapv (fn [[k card-name]] {:id (:id (cards k)) :name card-name}) local))
+                      (doseq [[k card-name] remote]
+                        (rename-remotely! url (cards k) card-name))
+                      (is (= {:is_dirty (boolean (seq local))}
+                             (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty")))
+                      (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-url nil})
+                      (let [{:keys [task_id]} (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                                                    {:git-sync-url url :git-sync-type "read-only"})]
+                        (is (=? {:status status} (remote-sync.tu/wait-for-task! task_id))))
+                      (is (= names (update-vals cards #(t2/select-one-fn :name :model/Card :id (:id %))))))))))))))))
+
 (deftest settings-refuse-unsynced-dependencies-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]

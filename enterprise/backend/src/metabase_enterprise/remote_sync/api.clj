@@ -352,9 +352,10 @@
       (let [branch (remote-sync.settings/git-sync-branch)
             task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
                                  (fn [report]
-                                   (with-open [repo (remote-sync.settings/repository)]
-                                     (sync/pull! repo branch (tasks/base-version)
-                                                 {:force? true :report report}))))]
+                                   (let [base-version (tasks/base-version)]
+                                     (with-open [repo (remote-sync.settings/repository)]
+                                       (sync/pull! repo branch base-version
+                                                   {:force? (nil? base-version) :report report})))))]
         (cond-> {:success true} task (assoc :task_id (:id task))))
       {:success true})))
 

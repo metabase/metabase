@@ -30,7 +30,6 @@ import { Button, Divider, Group, Stack, Text } from "metabase/ui";
 import {
   useCreateLibraryMutation,
   useGetLibraryCollectionQuery,
-  useGetRemoteSyncIsDirtyQuery,
   useListWorktreesQuery,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
@@ -118,25 +117,18 @@ export function SettingsForm(props: SettingsFormProps) {
     error: worktreesError,
     isLoading: isLoadingWorktrees,
   } = useListWorktreesQuery();
-  const {
-    data: dirtyState,
-    error: dirtyStateError,
-    isLoading: isLoadingDirtyState,
-  } = useGetRemoteSyncIsDirtyQuery();
   const isLoading =
     isLoadingSettingsDetails ||
     isLoadingLibrary ||
     isLoadingRootItems ||
     isLoadingTenantItems ||
-    isLoadingWorktrees ||
-    isLoadingDirtyState;
+    isLoadingWorktrees;
   const error =
     (settingsDetails === undefined ? settingsDetailsError : undefined) ??
     (library === undefined ? libraryError : undefined) ??
     (rootItems === undefined ? rootItemsError : undefined) ??
     (tenantItems === undefined ? tenantItemsError : undefined) ??
-    (worktrees === undefined ? worktreesError : undefined) ??
-    (dirtyState === undefined ? dirtyStateError : undefined);
+    (worktrees === undefined ? worktreesError : undefined);
 
   if (isLoading || error !== undefined) {
     return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;
@@ -153,7 +145,6 @@ export function SettingsForm(props: SettingsFormProps) {
         isEnabled === true &&
         (worktrees ?? []).some((worktree) => !worktree.is_default)
       }
-      hasUnpushedChanges={dirtyState?.is_dirty === true}
     />
   );
 }
@@ -165,7 +156,6 @@ type LoadedSettingsFormProps = {
   rootCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasNonDefaultWorktrees: boolean;
-  hasUnpushedChanges: boolean;
   onSaved?: () => void;
   onCancel?: () => void;
 };
@@ -177,7 +167,6 @@ function LoadedSettingsForm({
   rootCollections,
   tenantCollections,
   hasNonDefaultWorktrees,
-  hasUnpushedChanges,
   onSaved,
   onCancel,
 }: LoadedSettingsFormProps) {
@@ -253,7 +242,6 @@ function LoadedSettingsForm({
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-                hasUnpushedChanges={hasUnpushedChanges}
               />
             ))
             .with("data-studio", () => (
@@ -262,7 +250,6 @@ function LoadedSettingsForm({
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-                hasUnpushedChanges={hasUnpushedChanges}
                 onCancel={onCancel}
               />
             ))
@@ -291,7 +278,6 @@ type PageFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasNonDefaultWorktrees: boolean;
-  hasUnpushedChanges: boolean;
 };
 
 function PageFormBody({
@@ -299,7 +285,6 @@ function PageFormBody({
   regularCollections,
   tenantCollections,
   hasNonDefaultWorktrees,
-  hasUnpushedChanges,
 }: PageFormBodyProps) {
   const { values } = useFormikContext<SettingsFormValues>();
   const autoImportRate = useSetting("git-sync-auto-import-rate");
@@ -315,7 +300,6 @@ function PageFormBody({
           >
             <SyncTypeRadioGroup
               hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-              hasUnpushedChanges={hasUnpushedChanges}
             />
           </SettingsSection>
         )}
@@ -335,7 +319,6 @@ function PageFormBody({
               mode={mode}
               regularCollections={regularCollections}
               tenantCollections={tenantCollections}
-              hasUnpushedChanges={hasUnpushedChanges}
             />
             <ActionsSection
               mode={mode}
@@ -354,7 +337,6 @@ type ModalFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasNonDefaultWorktrees: boolean;
-  hasUnpushedChanges: boolean;
   onCancel?: () => void;
 };
 
@@ -363,7 +345,6 @@ function ModalFormBody({
   regularCollections,
   tenantCollections,
   hasNonDefaultWorktrees,
-  hasUnpushedChanges,
   onCancel,
 }: ModalFormBodyProps) {
   return (
@@ -373,7 +354,6 @@ function ModalFormBody({
           <SyncTypeRadioGroup
             label={t`How do you want to sync with git?`}
             hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-            hasUnpushedChanges={hasUnpushedChanges}
           />
         )}
         <ConnectionSection mode={mode} />
@@ -381,7 +361,6 @@ function ModalFormBody({
           mode={mode}
           regularCollections={regularCollections}
           tenantCollections={tenantCollections}
-          hasUnpushedChanges={hasUnpushedChanges}
         />
         <FormFooter onCancel={onCancel} />
       </Stack>
@@ -414,14 +393,12 @@ type SyncSectionProps = {
   mode: GitSyncMode;
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
-  hasUnpushedChanges: boolean;
 };
 
 function SyncSection({
   mode,
   regularCollections,
   tenantCollections,
-  hasUnpushedChanges,
 }: SyncSectionProps) {
   const { values } = useFormikContext<SettingsFormValues>();
 
@@ -431,7 +408,7 @@ function SyncSection({
       {match(values.type)
         .with("read-write", () => (
           <>
-            <ProtectMainBranchSwitch hasUnpushedChanges={hasUnpushedChanges} />
+            <ProtectMainBranchSwitch />
             {!values.protectMainBranch && (
               <CollectionsSection
                 regularCollections={regularCollections}

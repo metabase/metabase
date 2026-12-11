@@ -6,8 +6,6 @@ import {
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
   setupRemoteSyncCurrentTaskEndpoint,
-  setupRemoteSyncDirtyEndpoint,
-  setupRemoteSyncIsDirtyEndpoint,
   setupRemoteSyncSettingsEndpoint,
   setupRemoteSyncSettingsEndpointError,
   setupRemoteSyncTestConnectionEndpoint,
@@ -23,7 +21,6 @@ import { useGetSettingsQuery } from "metabase/settings";
 import type {
   CollectionItem,
   GitSyncMode,
-  RemoteSyncDirtyItem,
   RemoteSyncTaskId,
   RemoteSyncType,
   RemoteSyncWorktree,
@@ -33,8 +30,6 @@ import {
   createMockCollectionItem,
   createMockRemoteSyncCardData,
   createMockRemoteSyncDashboardData,
-  createMockRemoteSyncDirtyItem,
-  createMockRemoteSyncIsDirtyResponse,
   createMockRemoteSyncItem,
   createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockRemoteSyncWorktree,
@@ -109,10 +104,9 @@ type SetupOpts = {
   mode?: GitSyncMode;
   url?: string;
   branch?: string | null;
-  syncType?: RemoteSyncType;
+  syncType?: RemoteSyncType | null;
   library?: CollectionItem;
   collections?: CollectionItem[];
-  dirty?: RemoteSyncDirtyItem[];
   hasWorktreesError?: boolean;
   autoImportRate?: number | null;
   tenantCollections?: CollectionItem[];
@@ -139,7 +133,6 @@ function setup({
   syncType = "read-write",
   library = LIBRARY,
   collections = [MARKETING],
-  dirty = [],
   hasWorktreesError = false,
   autoImportRate = 5,
   tenantCollections,
@@ -188,10 +181,6 @@ function setup({
   }
   setupLibraryEndpoints({ hasLibrary: true, library });
   setupRemoteSyncCurrentTaskEndpoint();
-  setupRemoteSyncDirtyEndpoint(dirty);
-  setupRemoteSyncIsDirtyEndpoint(
-    createMockRemoteSyncIsDirtyResponse({ is_dirty: dirty.length > 0 }),
-  );
   if (hasWorktreesError) {
     setupRemoteSyncWorktreesEndpointError();
   } else {
@@ -342,78 +331,21 @@ describe("SettingsForm", () => {
     ).toBeChecked();
   });
 
-  it("warns about unpushed changes without blocking protecting main branch", async () => {
-    setup({
-      isEnabled: true,
-      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
-    });
+  it.each([
+    {
+      syncType: "read-write" as const,
+      radio: /Use git-backed version control/,
+    },
+    { syncType: "read-only" as const, radio: /Publish from Git/ },
+    { syncType: null, radio: /Publish from Git/ },
+  ])(
+    "preselects saved sync type, or read-only when none is saved, while git integration is off: $syncType",
+    async ({ syncType, radio }) => {
+      setup({ syncType });
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Advanced" }),
-    );
-    expect(
-      screen.queryByText("You have changes that aren't pushed yet"),
-    ).not.toBeInTheDocument();
-    await userEvent.click(
-      await screen.findByRole("switch", { name: /Protect the main branch/ }),
-    );
-
-    expect(
-      screen.getByText("You have changes that aren't pushed yet"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Once the main branch is protected, they can't be pushed/,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
-  });
-
-  it("warns about unpushed changes without blocking publishing from git", async () => {
-    setup({
-      isEnabled: true,
-      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
-    });
-
-    await userEvent.click(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
-    );
-
-    expect(
-      screen.getByText("You have changes that aren't pushed yet"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Publishing from git discards them when you save/),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
-  });
-
-  it("does not warn about unpushed changes when every change is pushed", async () => {
-    setup({ isEnabled: true });
-
-    await userEvent.click(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
-    );
-    await userEvent.click(
-      screen.getByRole("radio", { name: /Use git-backed version control/ }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-    await userEvent.click(
-      await screen.findByRole("switch", { name: /Protect the main branch/ }),
-    );
-
-    expect(
-      screen.queryByText("You have changes that aren't pushed yet"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("preselects read-only sync while git integration is off, even when read-write is saved", async () => {
-    setup({ syncType: "read-write" });
-
-    expect(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
-    ).toBeChecked();
-  });
+      expect(await screen.findByRole("radio", { name: radio })).toBeChecked();
+    },
+  );
 
   it("saves existing read-only setups as read-only", async () => {
     const { onSaved } = setup({ isEnabled: true, syncType: "read-only" });
@@ -513,6 +445,9 @@ describe("SettingsForm", () => {
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
       REPOSITORY_URL,
+    );
+    await userEvent.click(
+      screen.getByRole("radio", { name: /Publish from Git/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
 
