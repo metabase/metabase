@@ -31,6 +31,8 @@ type RenderPopoverOpts<T> = {
 };
 
 type InlineItem = {
+  name: string;
+  isActive: boolean;
   onOpen: () => void;
   rename?: ExpressionPillRename;
 };
@@ -122,8 +124,9 @@ export const ClauseStep = <T,>({
                 key={index}
                 index={index}
                 color={color}
-                name={renderName(item, index)}
+                name={inlineItem.name}
                 readOnly={readOnly}
+                isActive={inlineItem.isActive}
                 hasRemoveButton={hasRemoveButton}
                 rename={inlineItem.rename}
                 onOpen={inlineItem.onOpen}

@@ -83,7 +83,11 @@ export function FilterStep({
 
   const getInlineItem = (filter: Lib.FilterClause) =>
     isCustomExpressionFilter(query, stageIndex, filter)
-      ? { onOpen: () => stepEditor.openClause(filter) }
+      ? {
+          name: renderFilterName(filter),
+          isActive: stepEditor.isEdited(filter),
+          onOpen: () => stepEditor.openClause(filter),
+        }
       : undefined;
 
   return (
@@ -122,6 +126,7 @@ export function FilterStep({
               color={color}
               name={t`New filter`}
               readOnly={false}
+              isActive
               hasRemoveButton
               onRemove={stepEditor.closeDraft}
             />

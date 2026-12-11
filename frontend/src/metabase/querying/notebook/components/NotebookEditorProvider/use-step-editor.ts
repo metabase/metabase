@@ -51,6 +51,7 @@ export function useStepEditor(stepId: NotebookStep["id"]) {
   return {
     editor,
     isDraftOpen: editor?.target.type === "new",
+    isEdited,
     openClause: (clause: Lib.Expressionable) =>
       openEditor(stepId, { type: "edit", clause }),
     openDraft: (initialClauseName?: Lib.DefinedClauseName) =>

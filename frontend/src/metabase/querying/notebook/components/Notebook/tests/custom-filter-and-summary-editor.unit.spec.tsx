@@ -470,8 +470,8 @@ describe("Notebook > rename a summary", () => {
   it("should rename a named standard summary on F2", async () => {
     const { query, getUpdatedQuery } = setup();
 
-    const pill = within(getSummarizeStep()).getByRole("button", {
-      name: /Total sum/,
+    const pill = within(getSummarizeStep()).getByRole("group", {
+      name: "Total sum",
     });
     act(() => pill.focus());
     await userEvent.keyboard("{F2}");
@@ -484,5 +484,48 @@ describe("Notebook > rename a summary", () => {
       ...originalNames,
       aggregations: [...originalNames.aggregations.slice(0, 3), "Revenue"],
     });
+  });
+});
+
+describe("Notebook > custom filter and summary pills from the keyboard", () => {
+  it("should open a custom filter on Enter and a custom summary on Space, and mark the open pill", async () => {
+    setup();
+
+    const filterPill = within(getFilterStep()).getByRole("group", {
+      name: "Subtotal + Tax is greater than 100",
+    });
+    act(() => filterPill.focus());
+    await userEvent.keyboard("{Enter}");
+    expect(
+      await screen.findByTestId("custom-expression-query-editor"),
+    ).toHaveValue("[Subtotal] + [Tax] > 100");
+    expect(filterPill).toHaveAttribute("aria-current", "true");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+
+    const summaryPill = within(getSummarizeStep()).getByRole("group", {
+      name: "Average order",
+    });
+    act(() => summaryPill.focus());
+    await userEvent.keyboard(" ");
+    expect(
+      await screen.findByTestId("custom-expression-query-editor"),
+    ).toHaveValue("Sum([Total]) / Count()");
+    expect(summaryPill).toHaveAttribute("aria-current", "true");
+  });
+
+  it("should remove a custom filter with its own button", async () => {
+    const { getUpdatedQuery } = setup();
+
+    const removeButton = within(getFilterStep()).getByRole("button", {
+      name: "Remove Subtotal + Tax is greater than 100",
+    });
+    act(() => removeButton.focus());
+    await userEvent.keyboard("{Enter}");
+
+    expect(getClauseNames(getUpdatedQuery()).filters).toEqual([
+      "Quantity is greater than 2",
+    ]);
+    expect(queryEditor()).not.toBeInTheDocument();
   });
 });
