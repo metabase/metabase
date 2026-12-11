@@ -180,7 +180,7 @@
     (is (= (merge
             (dissoc (table-defaults :h2) :segments :field_values :metrics :measures)
             (t2/hydrate (t2/select-one [:model/Table :id :created_at :updated_at :initial_sync_status
-                                        :view_count]
+                                        :view_count :table_type]
                                        :id (mt/id :venues))
                         :pk_field :collection)
             {:schema       "PUBLIC"
@@ -201,7 +201,7 @@
         (is (= (merge
                 (dissoc (table-defaults) :segments :field_values :metrics :measures :db)
                 (t2/hydrate (t2/select-one [:model/Table :id :created_at :updated_at :initial_sync_status
-                                            :view_count]
+                                            :view_count :table_type]
                                            :id table-id)
                             :pk_field :collection)
                 {:schema       ""
@@ -261,7 +261,7 @@
       (testing "Sensitive fields are included"
         (is (= (merge
                 (update (table-defaults) :db merge {:details nil, :write_data_details nil, :admin_details nil, :initial_sync_error nil})
-                (t2/hydrate (t2/select-one [:model/Table :created_at :updated_at :initial_sync_status :view_count]
+                (t2/hydrate (t2/select-one [:model/Table :created_at :updated_at :initial_sync_status :view_count :table_type]
                                            :id (mt/id :users))
                             :collection)
                 {:schema       "PUBLIC"
@@ -355,7 +355,7 @@
       (testing "Sensitive fields should not be included"
         (is (= (merge
                 (table-defaults)
-                (t2/hydrate (t2/select-one [:model/Table :created_at :updated_at :initial_sync_status :view_count]
+                (t2/hydrate (t2/select-one [:model/Table :created_at :updated_at :initial_sync_status :view_count :table_type]
                                            :id (mt/id :users))
                             :collection)
                 {:schema       "PUBLIC"
@@ -482,7 +482,7 @@
               (-> (table-defaults)
                   (dissoc :segments :field_values :metrics :measures :updated_at)
                   (update :db merge (select-keys (mt/db) [:details :write_data_details :admin_details :initial_sync_error])))
-              (t2/hydrate (t2/select-one [:model/Table :id :schema :name :created_at :initial_sync_status] :id (u/the-id table))
+              (t2/hydrate (t2/select-one [:model/Table :id :schema :name :created_at :initial_sync_status :table_type] :id (u/the-id table))
                           :pk_field :collection)
               {:description     "What a nice table!"
                :entity_type     nil
@@ -663,7 +663,7 @@
                                                             (dissoc (table-defaults) :segments :field_values :metrics :measures)
                                                             (t2/select-one [:model/Table
                                                                             :id :created_at :updated_at
-                                                                            :initial_sync_status :view_count]
+                                                                            :initial_sync_status :view_count :table_type]
                                                                            :id (mt/id :checkins))
                                                             {:schema       "PUBLIC"
                                                              :name         "CHECKINS"
@@ -684,7 +684,7 @@
                                                                (dissoc (table-defaults :h2) :db :segments :field_values :metrics :measures)
                                                                (t2/select-one [:model/Table
                                                                                :id :created_at :updated_at
-                                                                               :initial_sync_status :view_count]
+                                                                               :initial_sync_status :view_count :table_type]
                                                                               :id (mt/id :users))
                                                                {:schema       "PUBLIC"
                                                                 :name         "USERS"
@@ -697,7 +697,7 @@
     (testing "GET /api/table/:id/query_metadata"
       (is (= (merge
               (table-defaults)
-              (t2/hydrate (t2/select-one [:model/Table :created_at :updated_at :initial_sync_status] :id (mt/id :categories))
+              (t2/hydrate (t2/select-one [:model/Table :created_at :updated_at :initial_sync_status :table_type] :id (mt/id :categories))
                           :collection)
               {:schema       "PUBLIC"
                :can_write    false

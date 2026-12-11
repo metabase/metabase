@@ -20,7 +20,13 @@
    [:database_require_filter {:optional true} [:maybe :boolean]]
    ;; `:description` in this case should be a column/remark on the Table, if there is one.
    [:description             {:optional true} [:maybe :string]]
-   [:visibility_type         {:optional true} [:maybe :string]]])
+   [:visibility_type         {:optional true} [:maybe :string]]
+   [:table_type              {:optional true} [:maybe [:enum "table" "view" "materialized_view" "dynamic_table" "external_table" "foreign_table" "other"]]]
+   [:view_definition         {:optional true} [:maybe :string]]
+   [:estimated_bytes         {:optional true} [:maybe :int]]
+   [:table_last_altered_at   {:optional true} [:maybe ms/TemporalInstant]]
+   [:partition_by            {:optional true} [:maybe :string]]
+   [:clustering_columns      {:optional true} [:maybe [:sequential :string]]]])
 
 (def DatabaseMetadataTable
   "Schema for the expected output of `describe-database` for a Table."

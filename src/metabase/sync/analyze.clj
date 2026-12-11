@@ -11,6 +11,7 @@
    [metabase.sync.analyze.data-sensitivity :as sync.data-sensitivity]
    [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.analyze.interestingness :as sync.interestingness]
+   [metabase.sync.analyze.internals :as sync.internals]
    [metabase.sync.db :as sync.db]
    [metabase.sync.interface :as i]
    [metabase.sync.updates :as sync.updates]
@@ -107,8 +108,18 @@
   (format "Data sensitivity scanned %d fields, labeled %d, %d failed"
           fields-scanned fields-labeled fields-failed))
 
+(defn- internals-summary [{:keys [internals-capabilities internals-tables internals-fields]}]
+  (format "Stage 1B engine internals recorded %d capabilities, %d tables, %d fields"
+          (or internals-capabilities 0) (or internals-tables 0) (or internals-fields 0)))
+
+(defn- make-internals-step []
+  (sync-util/create-sync-step "collect-engine-internals"
+                              sync.internals/collect-internals-for-db!
+                              internals-summary))
+
 (defn- make-analyze-steps [log-fn]
-  [(sync-util/create-sync-step "fingerprint-fields"
+  [(make-internals-step)
+   (sync-util/create-sync-step "fingerprint-fields"
                                #(sync.fingerprint/fingerprint-fields-for-db! % log-fn)
                                fingerprint-fields-summary)
    (sync-util/create-sync-step "classify-fields"
@@ -149,6 +160,22 @@
   (let [database (driver.u/lib-database database-id)]
     (sync-util/explicit-sync-operation :analyze database (format "Analyze data for %s" (sync-util/name-for-logging database))
                                        (analyze-db!* database))))
+
+(mu/defn analyze-internals-db!
+  "Run only the Stage 1B zero-data-scan engine internals collection step for `database-id`, without firing any
+  row-sampling fingerprint queries."
+  [database-id :- ::lib.schema.id/database]
+  (let [database (driver.u/lib-database database-id)]
+    (sync-util/sync-operation :analyze database (format "Collect Stage 1B internals for %s" (sync-util/name-for-logging database))
+      (sync-util/run-sync-operation "analyze-internals" database [(make-internals-step)]))))
+
+(mu/defn analyze-internals-db-explicit!
+  "Explicit user-requested Stage 1B zero-data-scan engine internals collection for `database-id`, running even when
+  `disable-auto-sync` is enabled and executing zero row-sampling queries."
+  [database-id :- ::lib.schema.id/database]
+  (let [database (driver.u/lib-database database-id)]
+    (sync-util/explicit-sync-operation :analyze database (format "Collect Stage 1B internals for %s" (sync-util/name-for-logging database))
+                                       (sync-util/run-sync-operation "analyze-internals" database [(make-internals-step)]))))
 
 (mu/defn refingerprint-db!
   "Refingerprint a subset of tables in a given `database`. This will re-fingerprint tables up to a threshold amount of

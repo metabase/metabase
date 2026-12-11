@@ -594,3 +594,286 @@
   ;; java.lang.String, so we can't call .getArray on it and instead
   ;; should return it as is.
   (fn [] (.getObject rs i)))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                     Stage 1B Zero-Data-Scan Engine Internals                                   |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn- format-databricks-schema
+  [multi-level? table-catalog table-schema]
+  (if (and multi-level? (not (str/blank? table-catalog)) (not (str/blank? table-schema)))
+    (str table-catalog "." table-schema)
+    (not-empty table-schema)))
+
+(defn databricks-stats-rows->entries
+  "Pure helper converting Databricks `system.information_schema.columns` and `tables` rows into Stage 1B `:tables` and
+  `:columns` entries."
+  [multi-level? table-rows column-rows]
+  {:tables  (->> table-rows
+                 (keep (fn [{:keys [table_catalog table_schema table_name table_type data_source_format]}]
+                         (when (and (not (str/blank? table_name))
+                                    (or (not (str/blank? table_type))
+                                        (not (str/blank? data_source_format))))
+                           {:table-schema (format-databricks-schema multi-level? table_catalog table_schema)
+                            :table-name   table_name
+                            :table-stats  (cond-> {}
+                                            (not (str/blank? table_type))         (assoc :unity_table_type table_type)
+                                            (not (str/blank? data_source_format)) (assoc :data_source_format data_source_format))})))
+                 vec)
+   :columns (->> column-rows
+                 (keep (fn [{:keys [table_catalog table_schema table_name column_name column_default]}]
+                         (when (and (not (str/blank? table_name))
+                                    (not (str/blank? column_name))
+                                    (not (str/blank? column_default)))
+                           {:table-schema       (format-databricks-schema multi-level? table_catalog table_schema)
+                            :table-name         table_name
+                            :column-name        column_name
+                            :default-expression (str/trim column_default)})))
+                 vec)})
+
+(defmethod driver/describe-column-stats :databricks
+  [driver database & {:keys [schema-names table-names]}]
+  (let [{:keys [catalog multi-level-schema]} (driver.conn/effective-details database)
+        multi-level? (boolean multi-level-schema)
+        schema-allow (when (seq (remove nil? schema-names)) (set (remove nil? schema-names)))
+        table-allow  (when (seq (remove nil? table-names)) (set (remove nil? table-names)))
+        allow-entry? (fn [{:keys [table-schema table-name]}]
+                       (and (or (nil? schema-allow) (contains? schema-allow table-schema))
+                            (or (nil? table-allow) (contains? table-allow table-name))))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [cat-filter (if multi-level?
+                          " AND NOT STARTSWITH(table_catalog, '__databricks')"
+                          " AND table_catalog = ?")
+             params     (if multi-level? [] [catalog])
+             tbl-res    (driver.s/collect-capability
+                         "system.information_schema.tables"
+                         #(jdbc/query
+                           {:connection conn}
+                           (into [(str "SELECT table_catalog, table_schema, table_name, table_type, data_source_format"
+                                       " FROM `system`.`information_schema`.`tables`"
+                                       " WHERE table_schema <> 'information_schema'"
+                                       cat-filter)]
+                                 params)))
+             col-res    (driver.s/collect-capability
+                         "system.information_schema.columns"
+                         #(jdbc/query
+                           {:connection conn}
+                           (into [(str "SELECT table_catalog, table_schema, table_name, column_name, column_default"
+                                       " FROM `system`.`information_schema`.`columns`"
+                                       " WHERE table_schema <> 'information_schema' AND column_default IS NOT NULL"
+                                       cat-filter)]
+                                 params)))
+             {:keys [tables columns]} (databricks-stats-rows->entries multi-level? (:rows tbl-res) (:rows col-res))]
+         {:capabilities {"unity_tables"    (:capability tbl-res)
+                         "column_defaults" (:capability col-res)}
+          :tables       (filterv allow-entry? tables)
+          :columns      (filterv allow-entry? columns)})))))
+
+(defn- parse-databricks-full-table-name
+  [target-catalog multi-level? raw-full-name]
+  (when (and (string? raw-full-name) (not (str/blank? raw-full-name)))
+    (let [parts (->> (str/split raw-full-name #"\.")
+                     (map #(str/replace (str/trim %) #"^`+|`+$" ""))
+                     vec)]
+      (when (= 3 (count parts))
+        (let [[cat sch tbl] parts]
+          (when (or multi-level?
+                    (str/blank? target-catalog)
+                    (= (u/lower-case-en target-catalog) (u/lower-case-en cat)))
+            [(format-databricks-schema multi-level? cat sch) tbl]))))))
+
+(defn databricks-lineage-and-history-rows->entries
+  "Pure helper converting Databricks `system.access.table_lineage` and `system.query.history` 30-day rows into Stage 1B
+  `:tables` usage and lineage entries."
+  [target-catalog multi-level? lineage-rows history-rows]
+  (let [global-users (some-> (first history-rows) :distinct_users)
+        state        (reduce
+                      (fn [acc {:keys [source_table_full_name target_table_full_name created_by event_time]}]
+                        (let [src (parse-databricks-full-table-name target-catalog multi-level? source_table_full_name)
+                              tgt (parse-databricks-full-table-name target-catalog multi-level? target_table_full_name)
+                              ts  (driver.s/->offset-datetime event_time)
+                              m1  (if src
+                                    (-> acc
+                                        (update-in [src :reads] (fnil inc 0))
+                                        (cond-> (not (str/blank? created_by))
+                                          (update-in [src :users] (fnil conj #{}) created_by))
+                                        (cond-> ts
+                                          (update-in [src :last_ts]
+                                                     (fn [^OffsetDateTime prev]
+                                                       (if (or (nil? prev) (.isAfter ts prev)) ts prev))))
+                                        (cond-> (and (not (str/blank? target_table_full_name)) (not= src tgt))
+                                          (update-in [src :downstream] (fnil conj #{}) target_table_full_name)))
+                                    acc)]
+                          (if (and tgt (not (str/blank? source_table_full_name)) (not= src tgt))
+                            (update-in m1 [tgt :upstream] (fnil conj #{}) source_table_full_name)
+                            m1)))
+                      {}
+                      lineage-rows)]
+    (->> (sort-by first state)
+         (mapv (fn [[[schema table-name] {:keys [reads users last_ts upstream downstream]}]]
+                 (let [user-cnt (cond
+                                  (seq users)          (count users)
+                                  (some? global-users) (long global-users)
+                                  :else                nil)]
+                   (cond-> {:table-schema schema
+                            :table-name   table-name}
+                     (or reads user-cnt last_ts)
+                     (assoc :usage (cond-> {:external_read_count_30d (long (or reads 0))}
+                                     (some? user-cnt) (assoc :distinct_query_users_30d (long user-cnt))
+                                     last_ts          (assoc :last_queried_at last_ts)))
+
+                     (or (seq upstream) (seq downstream))
+                     (assoc :lineage {:upstream_tables   (vec (sort upstream))
+                                      :downstream_tables (vec (sort downstream))}))))))))
+
+(defmethod driver/describe-usage-and-lineage :databricks
+  [driver database & {:keys [schema-names table-names]}]
+  (let [{:keys [catalog multi-level-schema]} (driver.conn/effective-details database)
+        multi-level? (boolean multi-level-schema)
+        schema-allow (when (seq (remove nil? schema-names)) (set (remove nil? schema-names)))
+        table-allow  (when (seq (remove nil? table-names)) (set (remove nil? table-names)))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [lin-res  (driver.s/collect-capability
+                       "system.access.table_lineage"
+                       #(jdbc/query
+                         {:connection conn}
+                         [(str "SELECT source_table_full_name, target_table_full_name, created_by, event_time"
+                               " FROM `system`.`access`.`table_lineage`"
+                               " WHERE event_date >= date_sub(current_date(), 30)"
+                               " ORDER BY event_time DESC"
+                               " LIMIT 5000")]))
+             hist-res (driver.s/collect-capability
+                       "system.query.history"
+                       #(jdbc/query
+                         {:connection conn}
+                         [(str "SELECT COUNT(DISTINCT executed_by) AS distinct_users"
+                               " FROM `system`.`query`.`history`"
+                               " WHERE start_time >= current_timestamp() - INTERVAL 30 DAYS"
+                               "   AND execution_status = 'FINISHED'")]))
+             entries  (->> (databricks-lineage-and-history-rows->entries
+                            catalog multi-level? (:rows lin-res) (:rows hist-res))
+                           (filter (fn [{:keys [table-schema table-name]}]
+                                     (and (or (nil? schema-allow) (contains? schema-allow table-schema))
+                                          (or (nil? table-allow) (contains? table-allow table-name)))))
+                           vec)]
+         {:capabilities {"table_lineage" (:capability lin-res)
+                         "query_history" (:capability hist-res)}
+          :tables       entries})))))
+
+(defn databricks-governance-rows->entries
+  "Pure helper converting Databricks Unity Catalog `table_tags`, `column_tags`, `column_masks`, and `row_filters` rows
+  into Stage 1B governance `:tables` and `:columns` entries."
+  [multi-level? table-tag-rows column-tag-rows mask-rows row-filter-rows]
+  (let [tbl-acc (as-> {} acc
+                  (reduce (fn [m {:keys [catalog_name schema_name table_name tag_name tag_value]}]
+                            (if (or (str/blank? table_name) (str/blank? tag_name))
+                              m
+                              (let [sch (format-databricks-schema multi-level? catalog_name schema_name)]
+                                (update-in m [[sch table_name] :tags] (fnil conj [])
+                                           {:key tag_name, :value tag_value}))))
+                          acc
+                          table-tag-rows)
+                  (reduce (fn [m {:keys [table_catalog table_schema table_name filter_name]}]
+                            (if (or (str/blank? table_name) (str/blank? filter_name))
+                              m
+                              (let [sch (format-databricks-schema multi-level? table_catalog table_schema)]
+                                (-> m
+                                    (assoc-in [[sch table_name] :has_row_access_policy] true)
+                                    (update-in [[sch table_name] :policy_names] (fnil conj []) filter_name)))))
+                          acc
+                          row-filter-rows))
+        col-acc (as-> {} acc
+                  (reduce (fn [m {:keys [catalog_name schema_name table_name column_name tag_name tag_value]}]
+                            (if (or (str/blank? table_name) (str/blank? column_name) (str/blank? tag_name))
+                              m
+                              (let [sch (format-databricks-schema multi-level? catalog_name schema_name)]
+                                (update-in m [[sch table_name column_name] :tags] (fnil conj [])
+                                           {:key tag_name, :value tag_value}))))
+                          acc
+                          column-tag-rows)
+                  (reduce (fn [m {:keys [table_catalog table_schema table_name column_name mask_name]}]
+                            (if (or (str/blank? table_name) (str/blank? column_name) (str/blank? mask_name))
+                              m
+                              (let [sch (format-databricks-schema multi-level? table_catalog table_schema)]
+                                (-> m
+                                    (assoc-in [[sch table_name column_name] :is_masked] true)
+                                    (assoc-in [[sch table_name column_name] :policy_name] mask_name)))))
+                          acc
+                          mask-rows))]
+    {:tables  (->> (sort-by first tbl-acc)
+                   (mapv (fn [[[schema table-name] gov]]
+                           {:table-schema schema
+                            :table-name   table-name
+                            :governance   (cond-> gov
+                                            (:policy_names gov)
+                                            (update :policy_names #(vec (sort (distinct %)))))})))
+     :columns (->> (sort-by first col-acc)
+                   (mapv (fn [[[schema table-name col-name] gov]]
+                           {:table-schema schema
+                            :table-name   table-name
+                            :column-name  col-name
+                            :governance   gov})))}))
+
+(defmethod driver/describe-governance :databricks
+  [driver database & {:keys [schema-names table-names]}]
+  (let [{:keys [catalog multi-level-schema]} (driver.conn/effective-details database)
+        multi-level? (boolean multi-level-schema)
+        schema-allow (when (seq (remove nil? schema-names)) (set (remove nil? schema-names)))
+        table-allow  (when (seq (remove nil? table-names)) (set (remove nil? table-names)))
+        allow?       (fn [{:keys [table-schema table-name]}]
+                       (and (or (nil? schema-allow) (contains? schema-allow table-schema))
+                            (or (nil? table-allow) (contains? table-allow table-name))))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [tag-cat-filter (if multi-level?
+                              " WHERE NOT STARTSWITH(catalog_name, '__databricks')"
+                              " WHERE catalog_name = ?")
+             pol-cat-filter (if multi-level?
+                              " WHERE NOT STARTSWITH(table_catalog, '__databricks')"
+                              " WHERE table_catalog = ?")
+             params         (if multi-level? [] [catalog])
+             ttags-res      (driver.s/collect-capability
+                             "system.information_schema.table_tags"
+                             #(jdbc/query {:connection conn}
+                                          (into [(str "SELECT catalog_name, schema_name, table_name, tag_name, tag_value"
+                                                      " FROM `system`.`information_schema`.`table_tags`"
+                                                      tag-cat-filter)]
+                                                params)))
+             ctags-res      (driver.s/collect-capability
+                             "system.information_schema.column_tags"
+                             #(jdbc/query {:connection conn}
+                                          (into [(str "SELECT catalog_name, schema_name, table_name, column_name, tag_name, tag_value"
+                                                      " FROM `system`.`information_schema`.`column_tags`"
+                                                      tag-cat-filter)]
+                                                params)))
+             masks-res      (driver.s/collect-capability
+                             "system.information_schema.column_masks"
+                             #(jdbc/query {:connection conn}
+                                          (into [(str "SELECT table_catalog, table_schema, table_name, column_name, mask_name"
+                                                      " FROM `system`.`information_schema`.`column_masks`"
+                                                      pol-cat-filter)]
+                                                params)))
+             rfilt-res      (driver.s/collect-capability
+                             "system.information_schema.row_filters"
+                             #(jdbc/query {:connection conn}
+                                          (into [(str "SELECT table_catalog, table_schema, table_name, filter_name"
+                                                      " FROM `system`.`information_schema`.`row_filters`"
+                                                      pol-cat-filter)]
+                                                params)))
+             {:keys [tables columns]} (databricks-governance-rows->entries
+                                       multi-level?
+                                       (:rows ttags-res)
+                                       (:rows ctags-res)
+                                       (:rows masks-res)
+                                       (:rows rfilt-res))]
+         {:capabilities {"table_tags"   (:capability ttags-res)
+                         "column_tags"  (:capability ctags-res)
+                         "column_masks" (:capability masks-res)
+                         "row_filters"  (:capability rfilt-res)}
+          :tables       (filterv allow? tables)
+          :columns      (filterv allow? columns)})))))

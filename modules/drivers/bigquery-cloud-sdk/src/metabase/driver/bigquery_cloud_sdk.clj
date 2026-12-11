@@ -350,6 +350,71 @@
      params
      nil)))
 
+(defn merge-bigquery-catalog-info
+  "Pure helper merging BigQuery `INFORMATION_SCHEMA` `VIEWS`, `MATERIALIZED_VIEWS`, partitioning/clustering `COLUMNS`,
+  and `TABLE_STORAGE` rows onto `base-tables` for `dataset-id`."
+  [dataset-id base-tables {:keys [view-rows matview-rows layout-column-rows storage-rows]}]
+  (let [views-by-name    (into {}
+                               (keep (fn [{:keys [table_name view_definition]}]
+                                       (when-not (str/blank? view_definition)
+                                         [table_name (str/trim view_definition)])))
+                               view-rows)
+        matviews-by-name (into {}
+                               (keep (fn [{:keys [table_name ddl view_definition]}]
+                                       (let [sql-def (or (not-empty (some-> view_definition str/trim))
+                                                         (not-empty (some-> ddl str/trim)))]
+                                         (when sql-def
+                                           [table_name sql-def]))))
+                               matview-rows)
+        cols-by-table    (group-by :table_name layout-column-rows)
+        storage-by-name  (into {}
+                               (map (fn [{:keys [table_name total_rows total_logical_bytes storage_last_modified_time]}]
+                                      [table_name
+                                       (cond-> {}
+                                         (some? total_rows)
+                                         (assoc :estimated_row_count (long total_rows))
+
+                                         (some? total_logical_bytes)
+                                         (assoc :estimated_bytes (long total_logical_bytes))
+
+                                         (driver.s/->offset-datetime storage_last_modified_time)
+                                         (assoc :table_last_altered_at (driver.s/->offset-datetime storage_last_modified_time)))]))
+                               storage-rows)]
+    (mapv (fn [{table-name :name :as table}]
+            (let [col-rows    (get cols-by-table table-name)
+                  part-cols   (->> col-rows
+                                   (filter #(= "YES" (some-> (:is_partitioning_column %) str str/upper-case)))
+                                   (keep :column_name)
+                                   distinct
+                                   vec)
+                  clust-cols  (->> col-rows
+                                   (filter #(some? (:clustering_ordinal_position %)))
+                                   (sort-by #(long (:clustering_ordinal_position %)))
+                                   (keep :column_name)
+                                   distinct
+                                   vec)
+                  view-def    (or (get views-by-name table-name)
+                                  (get matviews-by-name table-name))
+                  storage     (get storage-by-name table-name)]
+              (cond-> (assoc table :schema dataset-id)
+                view-def                               (assoc :view_definition view-def)
+                (seq part-cols)                        (assoc :partition_by (str/join ", " part-cols))
+                (seq clust-cols)                       (assoc :clustering_columns clust-cols)
+                (some? (:estimated_bytes storage))     (assoc :estimated_bytes (:estimated_bytes storage))
+                (and (nil? (:estimated_row_count table))
+                     (some? (:estimated_row_count storage)))
+                (assoc :estimated_row_count (:estimated_row_count storage))
+                (:table_last_altered_at storage)       (assoc :table_last_altered_at (:table_last_altered_at storage)))))
+          base-tables)))
+
+(defn- safe-query-dataset-honeysql
+  [driver database label honeysql-form]
+  (try
+    (vec (query-honeysql driver database honeysql-form))
+    (catch Throwable e
+      (log/debugf e "Could not query BigQuery %s; continuing without optional catalog metadata" label)
+      [])))
+
 (defn- describe-database-tables
   [driver database]
   (let [details       (driver.conn/effective-details database)
@@ -380,20 +445,141 @@
                                     table-type :table_type
                                     require-partition-filter :require_partition_filter
                                     description :description}]
-                     (cond-> {:schema dataset-id
-                              :name table-name
-                              :database_require_filter
-                              (boolean (and
-                                        ;; Materialized views can be partitioned, and whether the view require a filter or not is based
-                                        ;; on the base table it selects from, without parsing the view query we can't find out the base table,
-                                        ;; thus we can't know whether the view require a filter or not.
-                                        ;; Maybe this is something we can do once we can parse sql
-                                        (= "BASE TABLE" table-type)
-                                        require-partition-filter))}
-                       (not (str/blank? description))
-                       (assoc :description description)))]
+                     (let [normalized-type (driver.s/normalize-table-type table-type)]
+                       (cond-> {:schema dataset-id
+                                :name table-name
+                                :database_require_filter
+                                (boolean (and
+                                          ;; Materialized views can be partitioned, and whether the view require a filter or not is based
+                                          ;; on the base table it selects from, without parsing the view query we can't find out the base table,
+                                          ;; thus we can't know whether the view require a filter or not.
+                                          ;; Maybe this is something we can do once we can parse sql
+                                          (= "BASE TABLE" table-type)
+                                          require-partition-filter))}
+                         normalized-type              (assoc :table_type normalized-type)
+                         (not (str/blank? description)) (assoc :description description))))
+        describe-one-dataset
+        (fn [dataset-id]
+          (let [base-tables (mapv #(table-info dataset-id %) (query-dataset dataset-id))]
+            (if (empty? base-tables)
+              []
+              (merge-bigquery-catalog-info
+               dataset-id
+               base-tables
+               {:view-rows
+                (safe-query-dataset-honeysql
+                 driver database (str dataset-id ".INFORMATION_SCHEMA.VIEWS")
+                 {:select [:table_name :view_definition]
+                  :from   [[(information-schema-table project-id dataset-id "VIEWS") :v]]})
+                :matview-rows
+                (safe-query-dataset-honeysql
+                 driver database (str dataset-id ".INFORMATION_SCHEMA.MATERIALIZED_VIEWS")
+                 {:select [:table_name :ddl]
+                  :from   [[(information-schema-table project-id dataset-id "MATERIALIZED_VIEWS") :mv]]})
+                :layout-column-rows
+                (safe-query-dataset-honeysql
+                 driver database (str dataset-id ".INFORMATION_SCHEMA.COLUMNS")
+                 {:select [:table_name :column_name :is_partitioning_column :clustering_ordinal_position]
+                  :from   [[(information-schema-table project-id dataset-id "COLUMNS") :c]]
+                  :where  [:or
+                           [:= :c.is_partitioning_column "YES"]
+                           [:not= :c.clustering_ordinal_position nil]]})
+                :storage-rows
+                (safe-query-dataset-honeysql
+                 driver database (str dataset-id ".INFORMATION_SCHEMA.TABLE_STORAGE")
+                 {:select [:table_name :total_rows :total_logical_bytes :storage_last_modified_time]
+                  :from   [[(information-schema-table project-id dataset-id "TABLE_STORAGE") :ts]]})}))))]
     (->> (list-datasets details :logging-schema-exclusions? true)
-         (eduction (mapcat (fn [dataset-id] (eduction (map #(table-info dataset-id %)) (query-dataset dataset-id))))))))
+         (eduction (mapcat describe-one-dataset)))))
+
+(defn bigquery-constraint-rows->entries
+  "Pure helper converting BigQuery `TABLE_CONSTRAINTS` + `KEY_COLUMN_USAGE` rows and `CONSTRAINT_COLUMN_USAGE` rows
+  into `::sync.schema/table-constraint-entry` maps."
+  [tc-kcu-rows ccu-rows]
+  (let [ccu-by-constraint (group-by :constraint_name ccu-rows)
+        normalize-ctype   (fn [raw]
+                            (case (some-> raw str str/trim str/upper-case)
+                              "PRIMARY KEY" "primary_key"
+                              "UNIQUE"      "unique"
+                              "FOREIGN KEY" "foreign_key"
+                              nil))
+        parse-enforced    (fn [v]
+                            (cond
+                              (boolean? v) v
+                              (string? v)  (= "YES" (str/upper-case (str/trim v)))
+                              :else        false))]
+    (->> tc-kcu-rows
+         (keep (fn [row]
+                 (when-let [ctype (normalize-ctype (:constraint_type row))]
+                   (assoc row :normalized-ctype ctype))))
+         (filter #(and (not (str/blank? (:table_name %)))
+                       (not (str/blank? (:column_name %)))))
+         (group-by (juxt :table_schema :table_name :constraint_name :normalized-ctype))
+         (keep (fn [[[schema table cname ctype] grp]]
+                 (let [ordered   (sort-by #(long (or (:ordinal_position %) 0)) grp)
+                       first-row (first ordered)
+                       cols      (into [] (map :column_name) ordered)
+                       enforced? (parse-enforced (:enforced first-row))]
+                   (if (= ctype "foreign_key")
+                     (let [targets     (get ccu-by-constraint cname)
+                           first-tgt   (first targets)
+                           target-cols (into [] (comp (keep :target_column) (distinct)) targets)]
+                       (when (and (:target_table first-tgt) (seq target-cols))
+                         (cond-> {:table-schema    (not-empty schema)
+                                  :table-name      table
+                                  :constraint-type "foreign_key"
+                                  :columns         cols
+                                  :target-schema   (not-empty (:target_schema first-tgt))
+                                  :target-table    (:target_table first-tgt)
+                                  :target-columns  target-cols
+                                  :is-enforced     enforced?}
+                           (not (str/blank? cname)) (assoc :name cname))))
+                     (cond-> {:table-schema    (not-empty schema)
+                              :table-name      table
+                              :constraint-type ctype
+                              :columns         cols
+                              :is-enforced     enforced?}
+                       (not (str/blank? cname)) (assoc :name cname))))))
+         vec)))
+
+(defmethod driver/describe-table-constraints :bigquery-cloud-sdk
+  [driver database & {:keys [schema-names table-names]}]
+  (let [details      (driver.conn/effective-details database)
+        project-id   (bigquery.common/get-project-id details)
+        dataset-ids  (or (seq schema-names) (list-datasets details))
+        table-allow  (when (some? table-names) (set table-names))]
+    (->> dataset-ids
+         (mapcat
+          (fn [dataset-id]
+            (let [tc-kcu-rows (safe-query-dataset-honeysql
+                               driver database (str dataset-id ".INFORMATION_SCHEMA.TABLE_CONSTRAINTS")
+                               {:select   [:tc.table_schema
+                                           :tc.table_name
+                                           :tc.constraint_name
+                                           :tc.constraint_type
+                                           :tc.enforced
+                                           :kcu.column_name
+                                           :kcu.ordinal_position]
+                                :from     [[(information-schema-table project-id dataset-id "TABLE_CONSTRAINTS") :tc]]
+                                :join     [[(information-schema-table project-id dataset-id "KEY_COLUMN_USAGE") :kcu]
+                                           [:and
+                                            [:= :tc.constraint_name :kcu.constraint_name]
+                                            [:= :tc.table_name :kcu.table_name]]]
+                                :where    (if table-allow
+                                            [:in :tc.table_name (vec table-allow)]
+                                            true)})
+                  has-fks?    (perf/some #(= "FOREIGN KEY" (some-> (:constraint_type %) str str/upper-case)) tc-kcu-rows)
+                  ccu-rows    (if has-fks?
+                                (safe-query-dataset-honeysql
+                                 driver database (str dataset-id ".INFORMATION_SCHEMA.CONSTRAINT_COLUMN_USAGE")
+                                 {:select [:constraint_name
+                                           [:table_schema :target_schema]
+                                           [:table_name :target_table]
+                                           [:column_name :target_column]]
+                                  :from   [[(information-schema-table project-id dataset-id "CONSTRAINT_COLUMN_USAGE") :ccu]]})
+                                [])]
+              (bigquery-constraint-rows->entries tc-kcu-rows ccu-rows))))
+         vec)))
 
 (defmethod driver/describe-database* :bigquery-cloud-sdk
   [driver database]
@@ -1618,3 +1804,313 @@
 
 (defmethod driver/llm-sql-dialect-resource :bigquery-cloud-sdk [_]
   "metabot/prompts/dialects/bigquery.md")
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                     Stage 1B Zero-Data-Scan Engine Internals                                   |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn- query-raw-bigquery-sql
+  [database sql params]
+  (into []
+        (*process-native*
+         (fn [cols results]
+           (let [col-names (map (comp keyword :name) (:cols cols))]
+             (eduction (map #(zipmap col-names %)) results)))
+         database
+         sql
+         params
+         nil)))
+
+(defn bigquery-column-stats-rows->entries
+  "Pure helper converting BigQuery `INFORMATION_SCHEMA.COLUMNS` and `INFORMATION_SCHEMA.PARTITIONS` summary rows for
+  `dataset-id` into Stage 1B `:columns` and `:tables` entries."
+  [dataset-id column-rows partition-rows]
+  {:columns (->> column-rows
+                 (keep (fn [{:keys [table_name column_name column_default]}]
+                         (when (and (not (str/blank? table_name))
+                                    (not (str/blank? column_name))
+                                    (not (str/blank? column_default))
+                                    (not= "NULL" (u/upper-case-en (str/trim column_default))))
+                           {:table-schema       (not-empty dataset-id)
+                            :table-name         table_name
+                            :column-name        column_name
+                            :default-expression (str/trim column_default)})))
+                 vec)
+   :tables  (->> partition-rows
+                 (keep (fn [{:keys [table_name partition_count total_rows last_modified_time]}]
+                         (when-not (str/blank? table_name)
+                           (let [mod-ts (some-> (driver.s/->offset-datetime last_modified_time) str)]
+                             {:table-schema (not-empty dataset-id)
+                              :table-name   table_name
+                              :table-stats  (cond-> {}
+                                              (some? partition_count) (assoc :partition_count (long partition_count))
+                                              (some? total_rows)      (assoc :partition_rows (long total_rows))
+                                              mod-ts                  (assoc :last_modified_at mod-ts))}))))
+                 vec)})
+
+(defmethod driver/describe-column-stats :bigquery-cloud-sdk
+  [driver database & {:keys [schema-names table-names]}]
+  (let [details     (driver.conn/effective-details database)
+        project-id  (bigquery.common/get-project-id details)
+        dataset-ids (vec (or (seq (remove nil? schema-names)) (list-datasets details)))
+        table-allow (when (seq (remove nil? table-names)) (set (remove nil? table-names)))]
+    (reduce
+     (fn [acc dataset-id]
+       (let [col-res  (driver.s/collect-capability
+                       (str dataset-id ".INFORMATION_SCHEMA.COLUMNS")
+                       #(vec (query-honeysql
+                              driver database
+                              {:select [:table_name :column_name :column_default]
+                               :from   [[(information-schema-table project-id dataset-id "COLUMNS") :c]]
+                               :where  [:and
+                                        [:not= :c.column_default nil]
+                                        [:not= :c.column_default "NULL"]
+                                        (if table-allow
+                                          [:in :c.table_name (vec table-allow)]
+                                          true)]})))
+             part-res (driver.s/collect-capability
+                       (str dataset-id ".INFORMATION_SCHEMA.PARTITIONS")
+                       #(query-raw-bigquery-sql
+                         database
+                         (format (str "SELECT table_name, COUNT(*) AS partition_count,"
+                                      " SUM(total_rows) AS total_rows,"
+                                      " MAX(last_modified_time) AS last_modified_time"
+                                      " FROM `%s`.`%s`.INFORMATION_SCHEMA.PARTITIONS"
+                                      " GROUP BY table_name")
+                                 project-id dataset-id)
+                         []))
+             {:keys [columns tables]} (bigquery-column-stats-rows->entries
+                                       dataset-id
+                                       (:rows col-res)
+                                       (if table-allow
+                                         (filter #(contains? table-allow (:table_name %)) (:rows part-res))
+                                         (:rows part-res)))]
+         (-> acc
+             (update :capabilities (fn [caps]
+                                     (-> (or caps {})
+                                         (assoc "column_defaults" (:capability col-res))
+                                         (assoc "partitions_summary" (:capability part-res)))))
+             (update :columns into columns)
+             (update :tables into tables))))
+     {:capabilities {}, :columns [], :tables []}
+     dataset-ids)))
+
+(defn- decode-bq-json
+  [v]
+  (cond
+    (or (map? v) (sequential? v)) v
+    (and (string? v) (not (str/blank? v)))
+    (try (json/decode+kw v) (catch Throwable _ nil))
+    :else nil))
+
+(defn bigquery-jobs-rows->entries
+  "Pure helper converting BigQuery `region-<r>.INFORMATION_SCHEMA.JOBS` rows into Stage 1B usage and lineage entries
+  for `project-id`."
+  [project-id job-rows]
+  (let [parse-ref (fn [ref-map]
+                    (when (map? ref-map)
+                      (let [p  (or (:project_id ref-map) (:projectId ref-map))
+                            ds (or (:dataset_id ref-map) (:datasetId ref-map))
+                            tb (or (:table_id ref-map) (:tableId ref-map))]
+                        (when (and (not (str/blank? ds))
+                                   (not (str/blank? tb))
+                                   (not (str/starts-with? ds "_"))
+                                   (not (str/starts-with? tb "anon"))
+                                   (or (str/blank? project-id)
+                                       (str/blank? p)
+                                       (= (u/lower-case-en project-id) (u/lower-case-en p))))
+                          [ds tb]))))
+        state     (reduce
+                   (fn [acc {:keys [user_email creation_time referenced_tables referenced_tables_json
+                                    destination_table destination_table_json]}]
+                     (let [refs      (->> (decode-bq-json (or referenced_tables_json referenced_tables))
+                                          (keep parse-ref)
+                                          distinct
+                                          vec)
+                           dest      (parse-ref (decode-bq-json (or destination_table_json destination_table)))
+                           ts        (driver.s/->offset-datetime creation_time)
+                           acc-reads (reduce (fn [m rkey]
+                                               (-> m
+                                                   (update-in [rkey :reads] (fnil inc 0))
+                                                   (cond-> (not (str/blank? user_email))
+                                                     (update-in [rkey :users] (fnil conj #{}) user_email))
+                                                   (cond-> ts
+                                                     (update-in [rkey :last_ts]
+                                                                (fn [^java.time.OffsetDateTime prev]
+                                                                  (if (or (nil? prev) (.isAfter ts prev)) ts prev))))))
+                                             acc
+                                             refs)]
+                       (if (and dest (seq refs))
+                         (reduce (fn [m rkey]
+                                   (if (= rkey dest)
+                                     m
+                                     (-> m
+                                         (update-in [dest :upstream] (fnil conj #{}) (str (first rkey) "." (second rkey)))
+                                         (update-in [rkey :downstream] (fnil conj #{}) (str (first dest) "." (second dest))))))
+                                 acc-reads
+                                 refs)
+                         acc-reads)))
+                   {}
+                   job-rows)]
+    (->> (sort-by first state)
+         (mapv (fn [[[dataset-id table-name] {:keys [reads users last_ts upstream downstream]}]]
+                 (cond-> {:table-schema (not-empty dataset-id)
+                          :table-name   table-name}
+                   (or reads (seq users) last_ts)
+                   (assoc :usage (cond-> {:external_read_count_30d (long (or reads 0))}
+                                   (seq users) (assoc :distinct_query_users_30d (count users))
+                                   last_ts     (assoc :last_queried_at last_ts)))
+
+                   (or (seq upstream) (seq downstream))
+                   (assoc :lineage {:upstream_tables   (vec (sort upstream))
+                                    :downstream_tables (vec (sort downstream))})))))))
+
+(defn- detect-bigquery-regions
+  [details project-id dataset-ids]
+  (let [locations (try
+                    (let [client (database-details->client details)]
+                      (->> dataset-ids
+                           (keep (fn [ds-id]
+                                   (some-> (.getDataset client (DatasetId/of project-id ds-id)
+                                                        (u/varargs BigQuery$DatasetOption))
+                                           .getLocation
+                                           u/lower-case-en
+                                           not-empty)))
+                           distinct
+                           vec))
+                    (catch Throwable _ []))]
+    (if (seq locations) locations ["us"])))
+
+(defmethod driver/describe-usage-and-lineage :bigquery-cloud-sdk
+  [_driver database & {:keys [schema-names table-names]}]
+  (let [details      (driver.conn/effective-details database)
+        project-id   (bigquery.common/get-project-id details)
+        dataset-ids  (vec (or (seq (remove nil? schema-names)) (list-datasets details)))
+        schema-allow (set dataset-ids)
+        table-allow  (when (seq (remove nil? table-names)) (set (remove nil? table-names)))
+        regions      (detect-bigquery-regions details project-id dataset-ids)
+        region       (first regions)
+        view-name    (format "region-%s.INFORMATION_SCHEMA.JOBS" region)
+        jobs-res     (driver.s/collect-capability
+                      view-name
+                      #(query-raw-bigquery-sql
+                        database
+                        (format (str "SELECT user_email, creation_time,"
+                                     " TO_JSON_STRING(referenced_tables) AS referenced_tables_json,"
+                                     " TO_JSON_STRING(destination_table) AS destination_table_json"
+                                     " FROM `%s`.`region-%s`.INFORMATION_SCHEMA.JOBS"
+                                     " WHERE creation_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)"
+                                     "   AND statement_type IS NOT NULL"
+                                     " ORDER BY creation_time DESC"
+                                     " LIMIT 5000")
+                                project-id region)
+                        []))
+        entries      (->> (bigquery-jobs-rows->entries project-id (:rows jobs-res))
+                          (filter (fn [{:keys [table-schema table-name]}]
+                                    (and (or (empty? schema-allow) (contains? schema-allow table-schema))
+                                         (or (nil? table-allow) (contains? table-allow table-name)))))
+                          vec)]
+    {:capabilities {"jobs_history" (:capability jobs-res)}
+     :tables       entries}))
+
+(defn parse-bigquery-labels-option
+  "Parse a BigQuery `TABLE_OPTIONS` `labels` `option_value` string (such as `[STRUCT(\"env\", \"prod\")]`) or JSON list
+  into `[{:key ..., :value ...}]` maps."
+  [raw]
+  (cond
+    (sequential? raw)
+    (->> raw
+         (keep (fn [item]
+                 (when (map? item)
+                   (let [k (or (:key item) (:f0_ item))
+                         v (or (:value item) (:f1_ item))]
+                     (when-not (str/blank? (str k))
+                       {:key (str k), :value (when (some? v) (str v))})))))
+         vec)
+
+    (string? raw)
+    (->> (re-seq #"(?i)STRUCT\(\s*\"((?:\\\"|[^\"])*)\"\s*,\s*\"((?:\\\"|[^\"])*)\"\s*\)" raw)
+         (mapv (fn [[_ k v]]
+                 {:key   (str/replace k "\\\"" "\"")
+                  :value (str/replace v "\\\"" "\"")})))
+
+    :else []))
+
+(defn bigquery-governance-rows->entries
+  "Pure helper converting BigQuery `INFORMATION_SCHEMA.TABLE_OPTIONS` (`labels`) and `COLUMN_FIELD_PATHS`
+  (`policy_tags`) rows for `dataset-id` into Stage 1B governance `:tables` and `:columns` entries."
+  [dataset-id label-rows policy-tag-rows]
+  {:tables  (->> label-rows
+                 (keep (fn [{:keys [table_name option_value]}]
+                         (let [tags (parse-bigquery-labels-option option_value)]
+                           (when (and (not (str/blank? table_name)) (seq tags))
+                             {:table-schema (not-empty dataset-id)
+                              :table-name   table_name
+                              :governance   {:tags tags}}))))
+                 vec)
+   :columns (->> policy-tag-rows
+                 (keep (fn [{:keys [table_name column_name policy_tags policy_tags_json]}]
+                         (let [decoded (decode-bq-json (or policy_tags_json policy_tags))
+                               names   (cond
+                                         (and (map? decoded) (sequential? (:names decoded)))
+                                         (vec (remove str/blank? (map str (:names decoded))))
+
+                                         (sequential? decoded)
+                                         (vec (remove str/blank? (map str decoded)))
+
+                                         :else [])]
+                           (when (and (not (str/blank? table_name))
+                                      (not (str/blank? column_name))
+                                      (seq names))
+                             {:table-schema (not-empty dataset-id)
+                              :table-name   table_name
+                              :column-name  column_name
+                              :governance   {:is_masked   true
+                                             :policy_name (first names)
+                                             :policy_tags names}}))))
+                 vec)})
+
+(defmethod driver/describe-governance :bigquery-cloud-sdk
+  [driver database & {:keys [schema-names table-names]}]
+  (let [details     (driver.conn/effective-details database)
+        project-id  (bigquery.common/get-project-id details)
+        dataset-ids (vec (or (seq (remove nil? schema-names)) (list-datasets details)))
+        table-allow (when (seq (remove nil? table-names)) (set (remove nil? table-names)))]
+    (reduce
+     (fn [acc dataset-id]
+       (let [lbl-res (driver.s/collect-capability
+                      (str dataset-id ".INFORMATION_SCHEMA.TABLE_OPTIONS")
+                      #(vec (query-honeysql
+                             driver database
+                             {:select [:table_name :option_value]
+                              :from   [[(information-schema-table project-id dataset-id "TABLE_OPTIONS") :o]]
+                              :where  [:and
+                                       [:= :o.option_name "labels"]
+                                       (if table-allow
+                                         [:in :o.table_name (vec table-allow)]
+                                         true)]})))
+             ptg-res (driver.s/collect-capability
+                      (str dataset-id ".INFORMATION_SCHEMA.COLUMN_FIELD_PATHS")
+                      #(query-raw-bigquery-sql
+                        database
+                        (format (str "SELECT table_name, column_name, field_path,"
+                                     " TO_JSON_STRING(policy_tags) AS policy_tags_json"
+                                     " FROM `%s`.`%s`.INFORMATION_SCHEMA.COLUMN_FIELD_PATHS"
+                                     " WHERE policy_tags IS NOT NULL")
+                                project-id dataset-id)
+                        []))
+             {:keys [tables columns]} (bigquery-governance-rows->entries
+                                       dataset-id
+                                       (:rows lbl-res)
+                                       (if table-allow
+                                         (filter #(contains? table-allow (:table_name %)) (:rows ptg-res))
+                                         (:rows ptg-res)))]
+         (-> acc
+             (update :capabilities (fn [caps]
+                                     (-> (or caps {})
+                                         (assoc "table_labels" (:capability lbl-res))
+                                         (assoc "column_policy_tags" (:capability ptg-res)))))
+             (update :tables into tables)
+             (update :columns into columns))))
+     {:capabilities {}, :tables [], :columns []}
+     dataset-ids)))

@@ -579,12 +579,14 @@
 
 (defn- structure-column
   "One column of a family. `:pk` is true for a primary key declared in the database or marked `type/PK` in
-  Metabase. `:database_is_pk` is true only for a primary key declared in the database."
-  [{:keys [base_type semantic_type database_is_pk fk_target], column-name :name}]
+  Metabase. `:database_is_pk` is true only for a primary key declared in the database. `:pk_enforced` is included
+  when the primary key's enforcement state in the warehouse is known."
+  [{:keys [base_type semantic_type database_is_pk pk_enforced fk_target], column-name :name}]
   (m/assoc-some {:name column-name, :base_type (type-name base_type)}
                 :semantic_type  (some-> semantic_type type-name)
                 :pk             (when (or database_is_pk (= "PK" (some-> semantic_type type-name))) true)
                 :database_is_pk (when database_is_pk true)
+                :pk_enforced    (when (and database_is_pk (boolean? pk_enforced)) pk_enforced)
                 :fk_target      fk_target))
 
 (defn- structure-family
@@ -592,7 +594,8 @@
   [{:keys [text n names]} first-schema sample-schemas table-of]
   (let [members        (keep #(table-of first-schema %) (first-middle-last names))
         representative (first members)
-        estimates      (keep #(:estimated_row_count (table-of first-schema %)) names)]
+        estimates      (keep #(:estimated_row_count (table-of first-schema %)) names)
+        byte-estimates (keep #(:estimated_bytes (table-of first-schema %)) names)]
     (m/assoc-some {:template text
                    :tables   n
                    :members  (mapv #(select-keys % [:id :schema :name]) members)
@@ -602,12 +605,15 @@
                                         :when  table]
                                     (select-keys table [:id :schema :name])))
                    :columns  (mapv structure-column (:fields representative))}
-                  :estimated_rows   (when (seq estimates) (reduce + estimates))
-                  :entity_type      (text-of (:entity_type representative))
-                  :data_layer       (text-of (:data_layer representative))
-                  :data_authority   (text-of (:data_authority representative))
-                  :data_source      (text-of (:data_source representative))
-                  :transform_target (when (:transform_target representative) true))))
+                  :estimated_rows          (when (seq estimates) (reduce + estimates))
+                  :estimated_bytes         (when (seq byte-estimates) (reduce + byte-estimates))
+                  :table_type              (:table_type representative)
+                  :database_require_filter (when (:database_require_filter representative) true)
+                  :entity_type             (text-of (:entity_type representative))
+                  :data_layer              (text-of (:data_layer representative))
+                  :data_authority          (text-of (:data_authority representative))
+                  :data_source             (text-of (:data_source representative))
+                  :transform_target        (when (:transform_target representative) true))))
 
 (defn- structure
   "The schema groups and table families behind the text, as data. One schema group holds the schemas that have exactly

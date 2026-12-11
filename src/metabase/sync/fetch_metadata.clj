@@ -10,6 +10,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.sync.db :as sync.db]
    [metabase.sync.interface :as i]
+   [metabase.sync.schema :as sync.schema]
    [metabase.sync.util :as sync-util]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -204,3 +205,38 @@
      (fn [{effective-schema :schema effective-name :name}]
        (let [effective-table (assoc table :schema effective-schema :name effective-name)]
          (driver/describe-table-indexes (driver.u/database->driver database) database effective-table))))))
+
+(mu/defn table-constraints-metadata
+  "Wrapper for [[metabase.driver/describe-table-constraints]] returning constraint entries or `nil` when unsupported."
+  [database     :- i/DatabaseInstance
+   & {:as args} :- [:maybe ::driver/describe-fks.options]]
+  (log-if-error "table-constraints-metadata"
+    (let [driver (driver.u/database->driver database)]
+      (when-let [entries (driver/describe-table-constraints driver database args)]
+        (cond->> entries
+          (mu.fn/instrument-ns? *ns*)
+          (eduction (map (fn [entry] (mu.fn/validate-output {} ::sync.schema/table-constraint-entry entry)))))))))
+
+(mu/defn column-stats-metadata :- ::sync.schema/describe-column-stats-result
+  "Wrapper for [[metabase.driver/describe-column-stats]] returning Stage 1B precomputed column and table stats, or
+  `nil` when unsupported."
+  [database     :- i/DatabaseInstance
+   & {:as args} :- [:maybe ::driver/describe-fks.options]]
+  (let [driver (driver.u/database->driver database)]
+    (driver/describe-column-stats driver database args)))
+
+(mu/defn usage-and-lineage-metadata :- ::sync.schema/describe-usage-and-lineage-result
+  "Wrapper for [[metabase.driver/describe-usage-and-lineage]] returning Stage 1B 30-day usage, query digest, and native
+  lineage metadata, or `nil` when unsupported."
+  [database     :- i/DatabaseInstance
+   & {:as args} :- [:maybe ::driver/describe-fks.options]]
+  (let [driver (driver.u/database->driver database)]
+    (driver/describe-usage-and-lineage driver database args)))
+
+(mu/defn governance-metadata :- ::sync.schema/describe-governance-result
+  "Wrapper for [[metabase.driver/describe-governance]] returning Stage 1B governance tags, dynamic masking policies,
+  and row-level security policies, or `nil` when unsupported."
+  [database     :- i/DatabaseInstance
+   & {:as args} :- [:maybe ::driver/describe-fks.options]]
+  (let [driver (driver.u/database->driver database)]
+    (driver/describe-governance driver database args)))

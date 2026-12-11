@@ -24,7 +24,10 @@
 
 (p/import-vars
  [metabase.sync.analyze
-  analyze-db!]
+  analyze-db!
+  analyze-db-explicit!
+  analyze-internals-db!
+  analyze-internals-db-explicit!]
  [metabase.sync.analyze.data-sensitivity
   reset-data-sensitivity!
   scan-data-sensitivity!]
@@ -44,4 +47,5 @@
  [metabase.sync.sync-metadata.tables
   create-table!]
  [metabase.sync.task.sync-database
+  schedule-database-analyze!
   schedule-database-sync!])
