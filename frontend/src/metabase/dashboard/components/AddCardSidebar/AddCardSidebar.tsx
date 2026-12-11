@@ -49,6 +49,7 @@ export function AddCardSidebar() {
           {canCreateQueries &&
             (version === "a" ? (
               <Button
+                size="sm"
                 rightSection={<Icon name="add" />}
                 // a new card whose query is written here, in the notebook
                 onClick={() => dispatch(addEmptyCard({ isNewQuery: true }))}
@@ -57,7 +58,9 @@ export function AddCardSidebar() {
               // Version B and later: a new card from the notebook, or from SQL
               <Menu position="bottom-end">
                 <Menu.Target>
-                  <Button rightSection={<Icon name="add" />}>{t`New`}</Button>
+                  <Button size="sm" rightSection={<Icon name="add" />}>
+                    {t`New`}
+                  </Button>
                 </Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Item

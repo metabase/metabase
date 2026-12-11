@@ -1,16 +1,22 @@
 import { useDraggable } from "@dnd-kit/core";
 import cx from "classnames";
-import { type ReactNode, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { t } from "ttag";
 
-import { useListMeasuresQuery, useSearchQuery } from "metabase/api";
+import {
+  useListCollectionsQuery,
+  useListMeasuresQuery,
+  useListTablesQuery,
+  useSearchQuery,
+} from "metabase/api";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
+import { getUserId } from "metabase/current-user";
 import {
   PrototypeIcon,
   type PrototypeIconName,
   getPrototypeIconName,
 } from "metabase/prototype";
-import { useDispatch } from "metabase/redux";
+import { useDispatch, useSelector } from "metabase/redux";
 import {
   Box,
   Card,
@@ -28,8 +34,10 @@ import { getIconForVisualizationType } from "metabase/viz-core";
 import type {
   CardDisplayType,
   CardId,
+  CollectionId,
   DashboardId,
   IconName,
+  Measure,
   MeasureId,
   SearchResult,
   TableId,
@@ -41,6 +49,13 @@ import type { QuestionPart } from "../CardQuerySidebar/question-parts";
 import { useQuestionParts } from "../CardQuerySidebar/use-question-parts";
 
 import S from "./QuestionDrag.module.css";
+import {
+  type CollectionTree,
+  type Folder,
+  type FolderKey,
+  ROOT_FOLDER,
+  buildCollectionTree,
+} from "./collection-tree";
 import type {
   DraggedMeasure,
   DraggedQuestion,
@@ -57,17 +72,20 @@ type QuestionItem = {
   isMetric: boolean;
   /** A saved question can be opened, to add one of its columns or aggregations */
   isExpandable: boolean;
-};
-
-type QuestionSection = {
-  key: string;
-  name: string;
-  items: QuestionItem[];
+  collectionId: CollectionId | null;
 };
 
 const METRICS_SECTION_KEY = "metrics";
 const MEASURES_SECTION_KEY = "measures";
-const MODELS_SECTION_KEY = "models";
+const QUESTIONS_SECTION_KEY = "questions";
+
+/** What the panel shows in place of its sections: a collection of one of them, or a table's measures */
+type Place =
+  | {
+      section: typeof METRICS_SECTION_KEY | typeof QUESTIONS_SECTION_KEY;
+      folderId: number;
+    }
+  | { section: typeof MEASURES_SECTION_KEY; tableId: TableId };
 
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name);
@@ -79,6 +97,7 @@ const toItem = (result: SearchResult): QuestionItem => ({
   icon: getItemIcon(result),
   isMetric: result.model === "metric",
   isExpandable: result.model === "card",
+  collectionId: result.collection?.id ?? null,
 });
 
 function getItemIcon(result: SearchResult): IconName {
@@ -91,28 +110,6 @@ function getItemIcon(result: SearchResult): IconName {
   return result.display
     ? getIconForVisualizationType(result.display).name
     : "table2";
-}
-
-// The questions grouped by where they are: their dashboard for a dashboard
-// question, otherwise their collection.
-function getSections(results: SearchResult[]): QuestionSection[] {
-  const sections = new Map<string, QuestionSection>();
-  for (const result of results) {
-    const key = result.dashboard
-      ? `dashboard:${result.dashboard.id}`
-      : `collection:${result.collection?.id ?? "root"}`;
-    const name =
-      result.dashboard?.name ?? result.collection?.name ?? t`Our analytics`;
-    const section = sections.get(key) ?? { key, name, items: [] };
-    section.items.push(toItem(result));
-    sections.set(key, section);
-  }
-  return [...sections.values()]
-    .map((section) => ({
-      ...section,
-      items: section.items.sort(byName),
-    }))
-    .sort(byName);
 }
 
 /**
@@ -128,11 +125,16 @@ function ItemIcon({ name }: { name: IconName }) {
   );
 }
 
+type MeasureTable = { tableId: TableId; name: string; measures: Measure[] };
+
 /**
- * PROTOTYPE: the questions in the "Add" side panel, in the style of the field
- * list of the Summarize sidebar. Drag a question or a measure onto the
- * dashboard to add a card, or onto a card to add it as a series. A click adds
- * a card.
+ * PROTOTYPE: the "Add" side panel's list. It has three sections: the metrics, the measures and
+ * the questions. The metrics and the questions are in the collections they are saved in, and the
+ * measures in their tables: a click on a collection or a table shows what is in it, with
+ * breadcrumbs to go back. A search lists what matches, without the collections. Drag a question
+ * or a measure onto the dashboard to add a card, or onto a card to add it as a series. A click
+ * adds a card.
+ * Figma: "Replace the visualizer", nodes 202:23953, 202:24948, 202:24635 and 202:24388.
  */
 export function DraggableQuestionList({
   dashboardId,
@@ -148,7 +150,9 @@ export function DraggableQuestionList({
   const [collapsedKeys, setCollapsedKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [place, setPlace] = useState<Place | null>(null);
   const isSearching = searchText.trim().length > 0;
+  const userId = useSelector(getUserId);
 
   const { data, isFetching } = useSearchQuery({
     q: debouncedSearch.trim() || undefined,
@@ -157,55 +161,76 @@ export function DraggableQuestionList({
     include_dashboard_questions: true,
     context: "data-picker",
   });
-
-  const results = useMemo(
-    () =>
-      (data?.data ?? []).filter(
-        // the questions of other dashboards can't be added to this one
-        (result) => !result.dashboard || result.dashboard.id === dashboardId,
-      ),
-    [data, dashboardId],
-  );
-
-  // What to build from comes first: the metrics, then the measures, then the
-  // models. The saved questions come last, by where they are.
-  const sections = useMemo(() => {
-    const ofModel = (model: string) =>
-      results
-        .filter((result) => result.model === model)
-        .map(toItem)
-        .sort(byName);
-    const metrics = ofModel("metric");
-    const models = ofModel("dataset");
-    const questions = getSections(
-      results.filter(
-        (result) => result.model !== "metric" && result.model !== "dataset",
-      ),
-    );
-    return [
-      ...(metrics.length > 0
-        ? [{ key: METRICS_SECTION_KEY, name: t`Metrics`, items: metrics }]
-        : []),
-      ...(models.length > 0
-        ? [{ key: MODELS_SECTION_KEY, name: t`Models`, items: models }]
-        : []),
-      ...questions,
-    ];
-  }, [results]);
-
+  const { data: allCollections } = useListCollectionsQuery();
   const { data: allMeasures } = useListMeasuresQuery();
+  const { data: allTables } = useListTablesQuery();
+
+  const { metrics, questions } = useMemo(() => {
+    const items = (data?.data ?? [])
+      // the questions of other dashboards can't be added to this one
+      .filter(
+        (result) => !result.dashboard || result.dashboard.id === dashboardId,
+      )
+      .map(toItem);
+    return {
+      metrics: items.filter((item) => item.isMetric),
+      // the models are with the questions, in the collections they are saved in
+      questions: items.filter((item) => !item.isMetric),
+    };
+  }, [data, dashboardId]);
+
+  const { metricTree, questionTree } = useMemo(() => {
+    const collections = (allCollections ?? []).map((collection) =>
+      userId != null && collection.personal_owner_id === userId
+        ? { ...collection, name: t`My personal collection` }
+        : collection,
+    );
+    const getCollectionId = (item: QuestionItem) => item.collectionId;
+    return {
+      metricTree: buildCollectionTree({
+        items: metrics,
+        collections,
+        getCollectionId,
+        // the library's "Metrics" collection is this section
+        liftedType: "library-metrics",
+      }),
+      questionTree: buildCollectionTree({
+        items: questions,
+        collections,
+        getCollectionId,
+      }),
+    };
+  }, [metrics, questions, allCollections, userId]);
+
   const measures = useMemo(() => {
     const needle = searchText.trim().toLowerCase();
     return (allMeasures ?? [])
-      .filter((measure) => measure.name.toLowerCase().includes(needle))
+      .filter(
+        (measure) =>
+          !measure.archived && measure.name.toLowerCase().includes(needle),
+      )
       .sort(byName);
   }, [allMeasures, searchText]);
-  const [firstSection, ...otherSections] = sections;
-  const hasMetrics = firstSection?.key === METRICS_SECTION_KEY;
-  const sectionsBeforeMeasures =
-    hasMetrics && firstSection ? [firstSection] : [];
-  const sectionsAfterMeasures = hasMetrics ? otherSections : sections;
-  const isEmpty = sections.length === 0 && measures.length === 0;
+
+  const measureTables = useMemo(() => {
+    const tables = new Map<TableId, MeasureTable>();
+    measures.forEach((measure) => {
+      const tableId = measure.table_id;
+      const table = tables.get(tableId) ?? {
+        tableId,
+        name:
+          allTables?.find((table) => table.id === tableId)?.display_name ??
+          t`Unknown table`,
+        measures: [],
+      };
+      table.measures.push(measure);
+      tables.set(tableId, table);
+    });
+    return [...tables.values()].sort(byName);
+  }, [measures, allTables]);
+
+  const isEmpty =
+    metrics.length === 0 && questions.length === 0 && measures.length === 0;
 
   const toggleSection = (key: string) => {
     setCollapsedKeys((currentKeys) => {
@@ -219,23 +244,195 @@ export function DraggableQuestionList({
     });
   };
 
-  const renderSection = (section: QuestionSection) => (
-    <CollapsibleSection
-      key={section.key}
-      name={section.name}
-      isExpanded={isSearching || !collapsedKeys.has(section.key)}
-      onToggle={isSearching ? undefined : () => toggleSection(section.key)}
-    >
-      {section.items.map((item) => (
-        <QuestionListItem
-          key={item.cardId}
-          item={item}
-          searchText={searchText}
-          onClick={onAdd}
-        />
-      ))}
-    </CollapsibleSection>
-  );
+  const getSectionProps = (key: string) => ({
+    isExpanded: isSearching || !collapsedKeys.has(key),
+    onToggle: isSearching ? undefined : () => toggleSection(key),
+  });
+
+  const renderQuestions = (items: QuestionItem[]) =>
+    items.length > 0 && (
+      <Box component="ul" className={S.items}>
+        {items.map((item) => (
+          <QuestionListItem
+            key={item.cardId}
+            item={item}
+            searchText={searchText}
+            onClick={onAdd}
+          />
+        ))}
+      </Box>
+    );
+
+  const renderMeasures = (items: Measure[]) =>
+    items.length > 0 && (
+      <Box component="ul" className={S.items}>
+        {items.map((measure) => (
+          <MeasureListItem
+            key={measure.id}
+            measureId={measure.id}
+            tableId={measure.table_id}
+            name={measure.name}
+            searchText={searchText}
+            onClick={() =>
+              onAddMeasure({
+                measureId: measure.id,
+                tableId: measure.table_id,
+              })
+            }
+          />
+        ))}
+      </Box>
+    );
+
+  // The collections under `key`, then what is in `key` itself. A search lists everything.
+  const renderTree = (
+    section: typeof METRICS_SECTION_KEY | typeof QUESTIONS_SECTION_KEY,
+    tree: CollectionTree<QuestionItem>,
+    key: FolderKey,
+  ) => {
+    const folders = tree.getFolders(key);
+    return (
+      <>
+        {folders.length > 0 && (
+          <Box component="ul" className={S.items}>
+            {folders.map((folder) => (
+              <FolderListItem
+                key={folder.id}
+                icon="folder"
+                name={folder.name}
+                onClick={() => setPlace({ section, folderId: folder.id })}
+              />
+            ))}
+          </Box>
+        )}
+        {renderQuestions(tree.getItems(key))}
+      </>
+    );
+  };
+
+  // a place whose content is gone falls back to the sections
+  const getOpenFolder = () => {
+    if (place == null || place.section === MEASURES_SECTION_KEY) {
+      return null;
+    }
+    const { section, folderId } = place;
+    const tree = section === METRICS_SECTION_KEY ? metricTree : questionTree;
+    return tree.hasFolder(folderId)
+      ? { section, folderId, tree, path: tree.getPath(folderId) }
+      : null;
+  };
+  const openFolder = getOpenFolder();
+  const openTable =
+    place?.section === MEASURES_SECTION_KEY
+      ? measureTables.find((table) => table.tableId === place.tableId)
+      : null;
+
+  const renderContent = () => {
+    if (isSearching) {
+      return (
+        <>
+          {metrics.length > 0 && (
+            <CollapsibleSection name={t`Metrics`} isExpanded>
+              {renderQuestions([...metrics].sort(byName))}
+            </CollapsibleSection>
+          )}
+          {measures.length > 0 && (
+            <CollapsibleSection name={t`Measures`} isExpanded>
+              {renderMeasures(measures)}
+            </CollapsibleSection>
+          )}
+          {questions.length > 0 && (
+            <CollapsibleSection name={t`Questions`} isExpanded>
+              {renderQuestions([...questions].sort(byName))}
+            </CollapsibleSection>
+          )}
+        </>
+      );
+    }
+    if (openFolder != null) {
+      const { section, tree, folderId, path } = openFolder;
+      return (
+        <Box
+          component="section"
+          className={S.placeSection}
+          aria-label={path.at(-1)?.name}
+        >
+          {renderTree(section, tree, folderId)}
+        </Box>
+      );
+    }
+    if (openTable != null) {
+      return (
+        <Box
+          component="section"
+          className={S.placeSection}
+          aria-label={openTable.name}
+        >
+          {renderMeasures(openTable.measures)}
+        </Box>
+      );
+    }
+    return (
+      <>
+        {metrics.length > 0 && (
+          <CollapsibleSection
+            name={t`Metrics`}
+            {...getSectionProps(METRICS_SECTION_KEY)}
+          >
+            {renderTree(METRICS_SECTION_KEY, metricTree, ROOT_FOLDER)}
+          </CollapsibleSection>
+        )}
+        {measureTables.length > 0 && (
+          <CollapsibleSection
+            name={t`Measures`}
+            {...getSectionProps(MEASURES_SECTION_KEY)}
+          >
+            <Box component="ul" className={S.items}>
+              {measureTables.map((table) => (
+                <FolderListItem
+                  key={table.tableId}
+                  icon="table"
+                  name={table.name}
+                  onClick={() =>
+                    setPlace({
+                      section: MEASURES_SECTION_KEY,
+                      tableId: table.tableId,
+                    })
+                  }
+                />
+              ))}
+            </Box>
+          </CollapsibleSection>
+        )}
+        {questions.length > 0 && (
+          <CollapsibleSection
+            name={t`Questions`}
+            {...getSectionProps(QUESTIONS_SECTION_KEY)}
+          >
+            {renderTree(QUESTIONS_SECTION_KEY, questionTree, ROOT_FOLDER)}
+          </CollapsibleSection>
+        )}
+      </>
+    );
+  };
+
+  const getCrumbs = (): Crumb[] => {
+    if (isSearching) {
+      return [];
+    }
+    if (openFolder != null) {
+      const { section, path } = openFolder;
+      return path.map((folder: Folder) => ({
+        key: String(folder.id),
+        name: folder.name,
+        onClick: () => setPlace({ section, folderId: folder.id }),
+      }));
+    }
+    return openTable == null
+      ? []
+      : [{ key: "table", name: openTable.name, onClick: () => {} }];
+  };
+  const crumbs = getCrumbs();
 
   return (
     <Card
@@ -268,6 +465,9 @@ export function DraggableQuestionList({
           }
         }}
       />
+      {crumbs.length > 0 && (
+        <PlaceBreadcrumbs crumbs={crumbs} onGoToTop={() => setPlace(null)} />
+      )}
       <ScrollArea className={S.listScroll}>
         {isFetching && !data ? (
           <Center className={S.listLoader}>
@@ -280,42 +480,85 @@ export function DraggableQuestionList({
               : t`No questions yet.`}
           </Text>
         ) : (
-          <>
-            {sectionsBeforeMeasures.map(renderSection)}
-            {measures.length > 0 && (
-              <CollapsibleSection
-                name={t`Measures`}
-                isExpanded={
-                  isSearching || !collapsedKeys.has(MEASURES_SECTION_KEY)
-                }
-                onToggle={
-                  isSearching
-                    ? undefined
-                    : () => toggleSection(MEASURES_SECTION_KEY)
-                }
-              >
-                {measures.map((measure) => (
-                  <MeasureListItem
-                    key={measure.id}
-                    measureId={measure.id}
-                    tableId={measure.table_id}
-                    name={measure.name}
-                    searchText={searchText}
-                    onClick={() =>
-                      onAddMeasure({
-                        measureId: measure.id,
-                        tableId: measure.table_id,
-                      })
-                    }
-                  />
-                ))}
-              </CollapsibleSection>
-            )}
-            {sectionsAfterMeasures.map(renderSection)}
-          </>
+          renderContent()
         )}
       </ScrollArea>
     </Card>
+  );
+}
+
+type Crumb = { key: string; name: string; onClick: () => void };
+
+/**
+ * PROTOTYPE: where the list is: "All", then the collections down to the one that is shown, or
+ * the table whose measures are shown. A click on one of them goes back to it.
+ * Figma: "Replace the visualizer", node 202:24461.
+ */
+function PlaceBreadcrumbs({
+  crumbs,
+  onGoToTop,
+}: {
+  crumbs: Crumb[];
+  onGoToTop: () => void;
+}) {
+  return (
+    <Box
+      component="nav"
+      className={S.breadcrumbs}
+      aria-label={t`Breadcrumbs`}
+      data-testid="add-panel-breadcrumbs"
+    >
+      <UnstyledButton className={S.crumb} onClick={onGoToTop}>
+        {t`All`}
+      </UnstyledButton>
+      {crumbs.map((crumb, index) => (
+        <Fragment key={crumb.key}>
+          <PrototypeIcon
+            className={S.crumbSeparator}
+            name="chevronright_small"
+            size={12}
+          />
+          {index === crumbs.length - 1 ? (
+            <span className={S.crumbCurrent} aria-current="page">
+              {crumb.name}
+            </span>
+          ) : (
+            <UnstyledButton className={S.crumb} onClick={crumb.onClick}>
+              {crumb.name}
+            </UnstyledButton>
+          )}
+        </Fragment>
+      ))}
+    </Box>
+  );
+}
+
+/** A collection, or a table with measures: a click shows what is in it */
+function FolderListItem({
+  icon,
+  name,
+  onClick,
+}: {
+  icon: PrototypeIconName;
+  name: string;
+  onClick: () => void;
+}) {
+  return (
+    <li>
+      <UnstyledButton
+        className={cx(S.item, S.isFolder)}
+        aria-label={name}
+        onClick={onClick}
+      >
+        <PrototypeIcon className={S.itemIcon} name={icon} />
+        <Ellipsified>{name}</Ellipsified>
+        <PrototypeIcon
+          className={S.folderChevron}
+          name="chevronright_small"
+          size={12}
+        />
+      </UnstyledButton>
+    </li>
   );
 }
 
@@ -346,11 +589,7 @@ function CollapsibleSection({
         />
         <span className={S.sectionName}>{name}</span>
       </UnstyledButton>
-      {isExpanded && (
-        <Box component="ul" className={S.items}>
-          {children}
-        </Box>
-      )}
+      {isExpanded && children}
     </Box>
   );
 }

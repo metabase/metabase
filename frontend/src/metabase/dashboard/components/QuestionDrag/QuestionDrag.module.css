@@ -336,6 +336,77 @@
   gap: 1px;
 }
 
+/* The collections of a section come first, with room between them and what is next to them */
+.isFlat .items + .items {
+  margin-top: var(--mantine-spacing-lg);
+}
+
+/*
+ * PROTOTYPE: collections, tables and breadcrumbs in the "Add" side panel. Figma: "Replace the
+ * visualizer", nodes 202:23953, 202:24948, 202:24635 and 202:24388.
+ */
+
+/* A collection or a table: it is opened, not dragged */
+.item.isFolder {
+  cursor: pointer;
+  touch-action: auto;
+}
+
+/* The arrow at the right end of a collection or a table */
+.folderChevron {
+  flex: none;
+  margin-left: auto;
+}
+
+/* What is in an opened collection or table: a line closes it, as it does a section */
+.isFlat .listScroll section.placeSection {
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+}
+
+/* Where the list is, under the search field; `gap` is the space around the arrows */
+.breadcrumbs {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-xl)
+    var(--mantine-spacing-lg);
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
+}
+
+/* A place to go back to; a long name is cut with "…" */
+.crumb,
+.crumbCurrent {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: inherit;
+  line-height: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumb {
+  color: var(--mb-color-text-secondary);
+
+  &:hover,
+  &:focus-visible {
+    color: var(--mb-color-text-primary);
+  }
+}
+
+/* The place that is shown */
+.crumbCurrent {
+  font-weight: bold;
+  color: var(--mb-color-text-primary);
+}
+
+.crumbSeparator {
+  flex: none;
+}
+
 .isFlat .item,
 .dragPreviewItem {
   gap: var(--mantine-spacing-sm);

@@ -14,6 +14,7 @@ import copyIcon from "metabase/prototype_img/icons/Icon=copy.svg?source";
 import detailIcon from "metabase/prototype_img/icons/Icon=detail.svg?source";
 import expandSmallIcon from "metabase/prototype_img/icons/Icon=expand-small.svg?source";
 import filterIcon from "metabase/prototype_img/icons/Icon=filter.svg?source";
+import folderIcon from "metabase/prototype_img/icons/Icon=folder.svg?source";
 import funnelOutlineIcon from "metabase/prototype_img/icons/Icon=funnel_outline.svg?source";
 import gaugeIcon from "metabase/prototype_img/icons/Icon=gauge.svg?source";
 import horizontalBarIcon from "metabase/prototype_img/icons/Icon=horizontal_bar.svg?source";
@@ -78,6 +79,7 @@ const ICONS = {
   copy: copyIcon,
   detail: detailIcon,
   filter: filterIcon,
+  folder: folderIcon,
   funnel_outline: funnelOutlineIcon,
   gauge: gaugeIcon,
   horizontal_bar: horizontalBarIcon,
