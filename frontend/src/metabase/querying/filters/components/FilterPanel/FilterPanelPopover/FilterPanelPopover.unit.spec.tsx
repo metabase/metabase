@@ -80,6 +80,7 @@ function getFilterNames(query: Lib.Query, stageIndex: number) {
 function setup() {
   const query = createQuery();
   const onChange = jest.fn<void, [Lib.Query]>();
+  const onOutsideAction = jest.fn();
   let setQuery: (query: Lib.Query) => void = () => undefined;
   setupDatabaseEndpoints(createSampleDatabase());
 
@@ -87,13 +88,16 @@ function setup() {
     const [currentQuery, setCurrentQuery] = useState(query);
     setQuery = setCurrentQuery;
     return (
-      <FilterPanel
-        query={currentQuery}
-        onChange={(nextQuery) => {
-          onChange(nextQuery);
-          setCurrentQuery(nextQuery);
-        }}
-      />
+      <>
+        <FilterPanel
+          query={currentQuery}
+          onChange={(nextQuery) => {
+            onChange(nextQuery);
+            setCurrentQuery(nextQuery);
+          }}
+        />
+        <button onClick={onOutsideAction}>Outside action</button>
+      </>
     );
   }
 
@@ -109,7 +113,7 @@ function setup() {
     act(() => setQuery(nextQuery));
   }
 
-  return { query, onChange, getUpdatedQuery, setHostQuery };
+  return { query, onChange, onOutsideAction, getUpdatedQuery, setHostQuery };
 }
 
 async function openFilter(name: string) {
@@ -270,6 +274,23 @@ describe("FilterPanelPopover > custom filter formula", () => {
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("should ask before an outside action drops a changed formula", async () => {
+    const { onChange, onOutsideAction } = setup();
+    const input = await openFilter("Subtotal + Tax is greater than 100");
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+
+    act(() => screen.getByRole("button", { name: "Outside action" }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    expect(
+      await screen.findByText("Keep editing your custom expression?"),
+    ).toBeInTheDocument();
+    expect(onOutsideAction).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(input).toHaveValue("[Subtotal] + [Tax] > 200");
     expect(onChange).not.toHaveBeenCalled();
   });
 });
