@@ -161,7 +161,7 @@
 (mu/defn- join->fk-field-info :- [:maybe ::fk-field-info]
   "The [[::fk-field-info]] that identifies `join` when `join` is an implicit join. Only implicit joins have
   `:fk-field-id`."
-  [{:keys [fk-field-id fk-field-name fk-join-alias], :as _join} :- :map]
+  [{:keys [fk-field-id fk-field-name fk-join-alias], :as _join} :- ::lib.schema.join/join]
   (when fk-field-id
     (m/assoc-some {:fk-field-id fk-field-id}
                   :fk-field-name fk-field-name
