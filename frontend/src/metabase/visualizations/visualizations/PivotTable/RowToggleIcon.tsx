@@ -18,7 +18,7 @@ interface RowToggleIconProps {
   settings: VisualizationSettings;
   updateSettings: (settings: VisualizationSettings) => void;
   hideUnlessCollapsed?: boolean;
-  rowIndex?: RowValue[][];
+  getRowPathsForDepth?: (depth: number) => RowValue[][];
   "data-testid"?: string;
 }
 
@@ -27,7 +27,7 @@ export function RowToggleIcon({
   settings,
   updateSettings,
   hideUnlessCollapsed,
-  rowIndex = [],
+  getRowPathsForDepth = () => [],
   "data-testid": testId,
 }: RowToggleIconProps) {
   const theme = useMantineTheme();
@@ -66,22 +66,15 @@ export function RowToggleIcon({
             }) // remove any already collapsed items in this column
             .concat(ref) // add column to list
       : !isColumn && isColumnCollapsed // single row in collapsed column
-        ? (settingValue: PivotTableCollapsedRowsSetting["value"]) =>
-            settingValue
-              .filter((v) => v !== columnRef) // remove column from list
-              .concat(
-                // add other rows in this columns so they stay closed
-                rowIndex
-                  .filter(
-                    (item) =>
-                      // equal length means they're in the same column
-                      item.length === value.length &&
-                      // but not exactly this item
-                      !_.isEqual(item, value),
-                  )
-                  // serialize those paths
-                  .map((item) => JSON.stringify(item)),
-              )
+        ? (settingValue: PivotTableCollapsedRowsSetting["value"]) => {
+            const remaining = settingValue.filter((v) => v !== columnRef);
+            const existing = new Set(remaining);
+            const otherPaths = getRowPathsForDepth(value.length)
+              .filter((item) => !_.isEqual(item, value))
+              .map((item) => JSON.stringify(item))
+              .filter((serialized) => !existing.has(serialized));
+            return remaining.concat(otherPaths);
+          }
         : isCollapsed // closed row or column
           ? (settingValue: PivotTableCollapsedRowsSetting["value"]) =>
               settingValue.filter((v) => v !== ref)
