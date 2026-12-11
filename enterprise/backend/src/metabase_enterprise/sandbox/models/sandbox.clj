@@ -24,6 +24,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.queries.models.card :as queries.card]
    [metabase.queries.schema :as queries.schema]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.preprocess :as qp.preprocess]
@@ -32,6 +33,7 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
+   [metabase.warehouses.models.database :as database]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
    [toucan2.tools.before-update :as t2.before-update]))
@@ -388,10 +390,39 @@
                                                                 (events/update-event id->stored updates {:objects id->updated})))}))
 
 (mu/defn delete-sandboxes! :- :nil
-  "Delete the Sandboxes with `sandbox-ids` in one transaction, publishing their delete event."
+  "Delete the Sandboxes with `sandbox-ids` and then their sandbox questions in one transaction, publishing the delete
+  event of the Sandboxes."
   [sandbox-ids :- [:sequential ::lib.schema.id/sandbox]]
-  (mdb/delete-batched! :model/Sandbox sandbox-ids
-                       {:before-delete #(events/publish-event! :event/sandbox-delete (events/delete-event %))}))
+  (t2/with-transaction [_conn]
+    (let [question-ids (sandbox.db/sandbox-question-ids sandbox-ids)]
+      (mdb/delete-batched! :model/Sandbox sandbox-ids
+                           {:before-delete #(events/publish-event! :event/sandbox-delete (events/delete-event %))})
+      (when (seq question-ids)
+        (queries.card/delete-cards! question-ids {:writer :cascade}))
+      nil)))
+
+(defenterprise check-cards-not-sandbox-cards
+  "Throws a 400 when one of the Cards with `card-ids` is the card of a Sandbox, which goes only with the Sandbox.
+  `:feature :none`, so that a Sandbox stays even while the `:sandboxes` feature is unavailable."
+  :feature :none
+  [card-ids]
+  (when-let [card-id (first (filter (sandbox.db/sandboxes-using-cards card-ids) card-ids))]
+    (throw (ex-info (tru "Card {0} is the question of a sandbox; delete the sandbox instead." card-id)
+                    {:status-code 400 :card-id card-id}))))
+
+(methodical/defmethod events/publish-event! ::delete-sandboxes-of-groups
+  "Deletes the Sandboxes of deleted groups through [[delete-sandboxes!]], before the groups' rows, so that their
+  sandbox questions go with them."
+  [_topic {:keys [changes]}]
+  (when-let [sandbox-ids (not-empty (sandbox.db/sandbox-ids-of-groups (mapv (comp :id :previous-object) changes)))]
+    (delete-sandboxes! sandbox-ids)))
+
+(events/derive! :event/group-delete ::delete-sandboxes-of-groups)
+
+(defmethod database/delete-for-databases! :model/Sandbox
+  [_model databases]
+  (when-let [sandbox-ids (not-empty (sandbox.db/sandbox-ids-of-databases (mapv :id databases)))]
+    (delete-sandboxes! sandbox-ids)))
 
 (defn- graph-sandbox-change
   "The update row of `sandbox`, a sandbox of a permissions graph with an `:id`, when it holds a `:card_id` or

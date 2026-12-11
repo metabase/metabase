@@ -281,13 +281,12 @@
           (is (= "You don't have permissions to do that."
                  (mt/user-http-request :rasta :delete 403 (str "card/" (:id card)))))
           (is (t2/exists? :model/Card :id (:id card))))))
-    (testing "an admin may delete it"
+    (testing "not even an admin may delete it: a sandbox's card goes only with the sandbox"
       (with-card-policy
         (fn [{:keys [card]}]
-          (mt/with-test-user :crowberto
-            (is (true? (boolean (queries/can-delete? card)))))
-          (mt/user-http-request :crowberto :delete 204 (str "card/" (:id card)))
-          (is (not (t2/exists? :model/Card :id (:id card)))))))
+          (mt/user-http-request :crowberto :delete 400 (str "card/" (:id card)))
+          (is (t2/exists? :model/Card :id (:id card)))
+          (is (t2/exists? :model/Sandbox :card_id (:id card))))))
     (testing "a non-admin may delete an unrelated card"
       (with-card-policy
         (fn [{:keys [other]}]
@@ -800,7 +799,7 @@
                   (testing "and deleted"
                     (collection/delete-collections! [(:id coll)])
                     (is (not (t2/exists? :model/Collection :id (:id coll)))))))))))
-      (testing "an admin may archive and then delete all of them"
+      (testing "an admin may archive all of them, and delete all but the one holding the sandboxes' cards"
         (with-mixed-policies!
           (fn [colls]
             (mt/with-test-user :crowberto
@@ -808,7 +807,11 @@
                 (testing (:name coll)
                   (archive-collection! coll)
                   (is (true? (archived? coll)))))
-              (doseq [coll (vals colls)]
+              (testing "a sandbox's card goes only with the sandbox"
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"delete the sandbox instead"
+                                      (collection/delete-collections! [(:id (:policy colls))])))
+                (is (t2/exists? :model/Collection :id (:id (:policy colls)))))
+              (doseq [coll (vals (dissoc colls :policy))]
                 (testing (:name coll)
                   (collection/delete-collections! [(:id coll)])
                   (is (not (t2/exists? :model/Collection :id (:id coll)))))))))))))
