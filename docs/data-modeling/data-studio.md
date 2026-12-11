@@ -41,9 +41,9 @@ The first time you open Data Studio, you'll land on the **Guide**: a quick tour 
 - **[Schema viewer](./tools/schema-viewer.md)**\*: Visualize relationships between tables as an entity-relationship diagram (ERD).
 - **[Dependency graph](./tools/graph.md)**\*: A visual map of how your content connects, so you can understand the impact of changes before you make them. To find content with broken dependencies, see [Dependency diagnostics](../monitor/dependency-diagnostics.md).
 
-### Remote sync and settings
+### Git integration and settings
 
-- **[Remote sync](./semantic-layer/remote-sync.md)**\*: Click **Set up remote sync** to connect a Git repository and sync your Library, transforms, and other collections you select for syncing.
+- **[Git integration](./semantic-layer/git-integration.md)**\*: Click **Set up git integration** to connect a Git repository and sync your Library, transforms, and other collections you select for syncing.
 - **Settings**: Turn [transforms](./transforms/transforms-overview.md) on or off for your Metabase. Settings only appear once you've [enabled transforms](./transforms/transforms-overview.md#enable-transforms).
 
 \* Available on [Pro and Enterprise plans](https://www.metabase.com/pricing).

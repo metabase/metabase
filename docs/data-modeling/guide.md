@@ -17,7 +17,7 @@ Here's how we'd build a semantic layer in Metabase:
 2. [Describe your tables](#step-2-describe-your-tables) with metadata.
 3. [Define your business logic](#step-3-define-your-business-logic) with segments, measures, metrics, and glossary terms.
 4. [Curate trusted content](#step-4-curate-trusted-content) by publishing tables and metrics.
-5. [Govern access and changes](#step-5-govern-access-and-changes) with permissions, dependency checks, and git integration.
+5. [Govern access and changes](#step-5-govern-access-and-changes) with permissions, dependency checks, and Git integration.
 
 Each step builds on the ones before it (a metric is only as good as the table metadata behind it), but you can skip any step you don't need.
 
@@ -39,12 +39,12 @@ Available on Pro and Enterprise plans:
 - [Published tables](semantic-layer/published-tables.md) and [published metrics](semantic-layer/library.md#metrics).
 - [Official collections](../exploration-and-organization/collections.md#official-collections)
 - The [dependency graph](tools/graph.md)
-- [Git integration](semantic-layer/remote-sync.md)
+- [Git integration](semantic-layer/git-integration.md)
 - Metabot's [Verified or curated content](../ai/settings.md#verified-or-curated-content) setting
 - The [Data Analysts](../people-and-groups/managing.md#data-analysts) group
 - [Advanced permission controls](../permissions/data.md)
 
-For git integration, you'll also need to have a git repository where your synced Metabase content will live.
+For Git integration, you'll also need to have a git repository where your synced Metabase content will live.
 
 You don't have to build everything at once. Start with one metric, like revenue, and set up the tables it uses. Your next metrics will use many of the same tables.
 
@@ -213,7 +213,11 @@ Only admins and data analysts can publish tables and create segments and measure
 
 ### Limit Metabot to curated content
 
-To keep Metabot to your curated content, turn on its [Verified or curated content](../ai/settings.md#verified-or-curated-content) setting. Metabot will then only use content that's verified, in an official collection, or published. Published tables only count if their visibility layer is **Final**. The setting doesn't apply when Metabot writes or edits SQL. See also [Configure Metabot's context](../ai/configure-metabot-context.md).
+To keep Metabot to your curated content, turn on its [Verified or curated content](../ai/settings.md#verified-or-curated-content) setting. Metabot will then only use content that's verified, in an official collection, or published. Published tables only count if their visibility layer is **Final**. The setting doesn't apply when Metabot writes or edits SQL. 
+
+If you use Git integration with [Mark synced content as official](semantic-layer/git-integration.md#marking-synced-content-as-official) turned on, Metabot uses synced content and published content instead.
+
+See also [Configure Metabot's context](../ai/configure-metabot-context.md).
 
 ### Check dependencies before changing a definition
 
@@ -229,9 +233,9 @@ Running the transform won't rerun the transforms that read its output. To update
 
 {% include plans-blockquote.html feature="Git integration" %}
 
-[Git integration](semantic-layer/remote-sync.md) syncs published tables and metrics, transforms, the glossary, SQL snippets, and any collections you pick to a Git repository. That way, you can make changes in a development Metabase (set to **Use git-backed version control**), review them in pull requests, and have your production Metabase (set to **Publish from Git**) pull in the approved changes.
+[Git integration](semantic-layer/git-integration.md) syncs published tables and metrics, transforms, the glossary, SQL snippets, and any collections you pick to a Git repository. That way, you can make changes in a development Metabase (set to **Pull and push changes**), review them in pull requests, and have your production Metabase (set to **Pull changes only**) pull in the approved changes.
 
-Git integration includes metadata for published tables, like descriptions and visibility layers, but not permissions. See [What Metabase syncs](semantic-layer/remote-sync.md#what-metabase-syncs).
+Git integration includes metadata for published tables, like descriptions and visibility layers, but not permissions. See [What Metabase syncs](semantic-layer/git-integration.md#what-metabase-syncs).
 
 ## Further reading
 
@@ -244,5 +248,5 @@ Git integration includes metadata for published tables, like descriptions and vi
 - [Glossary](semantic-layer/glossary.md)
 - [Library](semantic-layer/library.md)
 - [Dependency graph](tools/graph.md)
-- [Git integration](semantic-layer/remote-sync.md)
+- [Git integration](semantic-layer/git-integration.md)
 - [Configure Metabot's context](../ai/configure-metabot-context.md)

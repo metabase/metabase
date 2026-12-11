@@ -78,7 +78,7 @@ To add a snippet, see [SQL snippets](#sql-snippets). To manage the glossary, see
 
 ## Library organization
 
-![The semantic layer in a development Metabase in Read-write mode, with subcollections in Data and Metrics](https://cdn.metabase.com/docs/963b6fb177366d2e6e77c07178b30c24edea5be1ca31ec5767ad33d5b91cfb0b/library-org.png)
+![The semantic layer in a development Metabase, with subcollections in Data and Metrics](https://cdn.metabase.com/docs/963b6fb177366d2e6e77c07178b30c24edea5be1ca31ec5767ad33d5b91cfb0b/library-org.png)
 
 The semantic layer lives in a special collection called Library, which has two root sections:
 
@@ -100,9 +100,9 @@ To create a subcollection in one of the Library's sections:
 3. Under **Collection it's saved in**, select the parent collection.
 4. Add the name and description for the collection and click **Create**.
 
-If you use [Remote sync](./remote-sync.md), your production Metabase has the same organization as your development Metabase. But in Read-only mode, the semantic layer has no **+ New** button or branch menu, because you make your changes in your development Metabase.
+If you use [Git integration](./git-integration.md), your production Metabase has the same organization as your development Metabase. But on a Metabase that only pulls changes, the semantic layer has no **+ New** button or branch menu, because you make your changes in your development Metabase.
 
-![The semantic layer in a production Metabase in Read-only mode, with no New button or branch menu](https://cdn.metabase.com/docs/4c2f19ac83ef5844db774dac3eeca183423b1d38755815b5a4044e8188cd8318/library-org-read-only.png)
+![The semantic layer in a production Metabase, with no New button or branch menu](https://cdn.metabase.com/docs/4c2f19ac83ef5844db774dac3eeca183423b1d38755815b5a4044e8188cd8318/library-org-read-only.png)
 
 ## Publishing tables
 
@@ -132,7 +132,7 @@ To create a snippet or a snippet folder, go to **Data Studio > SQL snippets** an
 
 ## Versioning the Library
 
-You can [sync Library content to version control](./remote-sync.md), giving you change history and the ability to publish content across environments. When you sync the Library, Metabase also syncs your SQL snippets, [data actions](../data-actions.md), and [glossary](glossary.md) terms.
+You can [sync Library content to version control](./git-integration.md), giving you change history and the ability to publish content across environments. When you sync the Library, Metabase also syncs your SQL snippets, [data actions](../data-actions.md), and [glossary](glossary.md) terms.
 
 ## Library permissions
 
@@ -215,6 +215,6 @@ People who have View or Curate collection permissions to the **Library** subcoll
 - [Published tables](./published-tables.md)
 - [Glossary](./glossary.md)
 - [Dependency graph](../tools/graph.md)
-- [Remote sync](./remote-sync.md)
+- [Git integration](./git-integration.md)
 - [Metrics](./metrics.md)
 - [Snippets](../../questions/native-editor/snippets.md).

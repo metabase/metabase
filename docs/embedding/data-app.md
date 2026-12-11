@@ -23,7 +23,7 @@ To embed a data app, you need:
 
 - **A product to embed the data app in:** Your own web app, where people sign in.
 - **A data app:** Build one with an AI coding agent, such as Claude Code or Codex. See [Getting started with data apps](../data-apps/getting-started.md).
-- **Remote sync:** Metabase loads data apps from a Git repository through [Remote sync](../data-modeling/semantic-layer/remote-sync.md).
+- **Git integration:** Metabase loads data apps from a Git repository through [Git integration](../data-modeling/semantic-layer/git-integration.md).
 - **A development Metabase and a production Metabase:** [Build and review the data app](../data-apps/build.md) on your development Metabase. Your production Metabase then pulls it from the repository.
 - **SSO:** Embedded data apps require [JWT or SAML authentication](./authentication.md). Data apps don't support guest embeds.
 - **Modular embedding:** Turn it on in **Embedding hub** > **Security**.
@@ -111,7 +111,7 @@ To set the height of your data app, set the `height` prop:
 
 To give people access, add their groups to the data app. See [Choose who can open an app](../data-apps/manage.md#choose-who-can-open-an-app).
 
-Remote sync doesn't copy group access between Metabases. After your production Metabase pulls the data app from the repository, add the groups there as well.
+Git integration doesn't copy group access between Metabases. After your production Metabase pulls the data app from the repository, add the groups there as well.
 
 When people sign in with SSO, Metabase assigns them to groups based on their SSO token. To give people access, include a group that you added to the data app in each person's token. See [Authentication](./authentication.md).
 

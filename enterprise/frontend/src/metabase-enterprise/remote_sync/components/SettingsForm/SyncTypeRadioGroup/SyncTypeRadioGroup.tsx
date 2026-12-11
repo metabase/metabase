@@ -21,7 +21,7 @@ export function SyncTypeRadioGroup({
       <Stack gap="md">
         <Radio
           value="read-only"
-          label={t`Publish from Git`}
+          label={t`Pull changes only`}
           description={getReadOnlyDescription(
             applicationName,
             hasNonDefaultWorktrees,
@@ -30,8 +30,8 @@ export function SyncTypeRadioGroup({
         />
         <Radio
           value="read-write"
-          label={t`Use git-backed version control`}
-          description={t`${applicationName} acts as a git client: it can push changes to the git repo and pull changes from the repo.`}
+          label={t`Pull and push changes`}
+          description={t`Edit synced content in ${applicationName} and push your changes to the repository. Best for development.`}
         />
       </Stack>
     </FormRadioGroup>
@@ -43,7 +43,7 @@ function getReadOnlyDescription(
   hasNonDefaultWorktrees: boolean,
 ): string {
   if (hasNonDefaultWorktrees) {
-    return t`Delete the worktrees first: only git-backed version control can work in worktrees.`;
+    return t`Delete the worktrees first. Worktrees need to push changes.`;
   }
-  return t`Content from your synced git repo will appear in ${applicationName}'s navigation, and won't be editable.`;
+  return t`${applicationName} pulls content from the repository. Synced content can't be edited here. Best for production.`;
 }

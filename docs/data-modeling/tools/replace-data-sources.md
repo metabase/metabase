@@ -139,9 +139,9 @@ For example, the Customer group might have view data access to `old_table`, but 
 
 Review both data and collection permissions for old and new sources before starting replacement.
 
-## Avoid using data source replacement with remote sync enabled
+## Avoid using data source replacement with Git integration enabled
 
-Because old data sources can be used both in synced and unsynced collections, we do not recommend swapping data sources in bulk when remote sync is enabled.
+Because old data sources can be used both in synced and unsynced collections, we do not recommend swapping data sources in bulk when Git integration is enabled.
 
 ## Limitations
 

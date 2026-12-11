@@ -99,6 +99,8 @@ To pin an item, click the item's three-dot menu (**...**) and select **Pin this*
 
 Note that collections themselves can't be pinned. If you're running on a [Pro or Enterprise plan](https://www.metabase.com/pricing), admins can designate [Official Collections][official-collections].
 
+If you use [Git integration](../data-modeling/semantic-layer/git-integration.md) with **Mark synced content as official** turned on, Official collections look like regular collections, and synced collections are your official collections. See [Marking synced content as official](../data-modeling/semantic-layer/git-integration.md#marking-synced-content-as-official).
+
 ## Special collections
 
 ### Our analytics
@@ -129,7 +131,7 @@ The Data Analysts group always has Curate access to Library collections, and you
 
 Each [data app](../data-apps/start.md) has its own collection. You don't set permissions on a data app's collection directly. Groups get View access to it when you [add them to the app](../data-apps/manage.md#choose-who-can-open-an-app), and no group can get Curate access to it.
 
-When [remote sync](../data-modeling/semantic-layer/remote-sync.md#remote-sync-has-two-modes-for-different-roles) is in Read-only mode, no one, not even an admin, can edit a data app's collection or its items in Metabase. Changes come from the app's Git repository.
+When your Metabase [only pulls changes](../data-modeling/semantic-layer/git-integration.md#git-integration-has-two-modes-for-different-roles), no one, not even an admin, can edit a data app's collection or its items in Metabase. Changes come from the app's Git repository.
 
 ### Data actions folders
 
