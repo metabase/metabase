@@ -157,13 +157,34 @@
         false
         (throw e)))))
 
+(defn- tighter-timeout-ms [configured limit]
+  (when (or (zero? configured) (< limit configured))
+    limit))
+
+(defn- idle-limit-ms [claim]
+  (min 60000 (max 1 (lease-duration-millis claim))))
+
+(defn- with-lease-transaction-limits
+  "Call `thunk` with `conn`'s lock waits limited to `lock-ms`.
+  On PostgreSQL `thunk` runs in a transaction that may also sit idle no longer than `claim`'s lease."
+  [conn lock-ms claim thunk]
+  (mdb/do-with-lock-timeout
+   conn lock-ms
+   (fn []
+     ;; A node that froze before committing would otherwise hold the lease row until its connection dies.
+     (when (= :postgres (mdb/db-type))
+       (let [{:keys [idle-ms]} (search.db/postgres-fence-timeouts-ms conn)]
+         (search.db/set-local-postgres-fence-timeouts!
+          conn {:idle-ms (tighter-timeout-ms idle-ms (idle-limit-ms claim))})))
+     (thunk))))
+
 (defn- with-remaining-lock-wait
-  "Call `thunk` with `conn`'s lock waits limited to the time left before `deadline`.
+  "Call `thunk` under [[with-lease-transaction-limits]], with lock waits limited to the time left before `deadline`.
   Returns nil without calling it once that time is up."
-  [conn deadline thunk]
+  [conn deadline claim thunk]
   (let [remaining (u/deadline-remaining-ms deadline)]
     (when (pos? remaining)
-      (mdb/do-with-lock-timeout conn remaining thunk))))
+      (with-lease-transaction-limits conn remaining claim thunk))))
 
 (defn- write-claim! [conn coordinate owner lease-duration deadline written?]
   (let [attempt-start-ns (System/nanoTime)
@@ -182,7 +203,7 @@
     ;; The reads above spend part of the budget, so bound the write's lock wait by what is left now.
     ;; Record the write inside the bound: restoring the limit can throw after the write.
     (when (with-remaining-lock-wait
-            conn deadline
+            conn deadline claim
             #(when (case status
                      "expired" (pos? (search.db/take-over-expired-lease! conn where now row))
                      nil       (try-insert-claim! conn claim)
@@ -205,27 +226,22 @@
    (fn [conn]
      ;; Confirm after the write commits. On PostgreSQL each bounded call is its own transaction.
      (when-let [claim (with-remaining-lock-wait
-                        conn deadline
+                        conn deadline {:lease-duration lease-duration}
                         #(write-claim! conn coordinate owner lease-duration deadline written?))]
        ;; Past the deadline, confirm-owner! only removes the claim, so it still runs, with the shortest wait.
-       (mdb/do-with-lock-timeout conn (max 1 (u/deadline-remaining-ms deadline))
-                                 #(confirm-owner! conn claim deadline))))
+       (with-lease-transaction-limits conn (max 1 (u/deadline-remaining-ms deadline)) claim
+         #(confirm-owner! conn claim deadline))))
    deadline
    ::acquisition-timeout))
-
-(defn- tighter-timeout-ms [configured limit]
-  (when (or (zero? configured) (< limit configured))
-    limit))
 
 (defn- limit-postgres-lease-transaction!
   [conn claim]
   (let [{:keys [idle-ms lock-ms]} (search.db/postgres-fence-timeouts-ms conn)
         duration-ms              (lease-duration-millis claim)
-        idle-limit-ms            (min 60000 (max 1 duration-ms))
         ;; Leave time to renew again after a lock timeout rolls back the transaction.
         lock-limit-ms            (min 60000 (max 1 (quot duration-ms 4)))]
     (search.db/set-local-postgres-fence-timeouts!
-     conn {:idle-ms (tighter-timeout-ms idle-ms idle-limit-ms)
+     conn {:idle-ms (tighter-timeout-ms idle-ms (idle-limit-ms claim))
            :lock-ms (tighter-timeout-ms lock-ms lock-limit-ms)})))
 
 (defn- renew-under-lock! [conn {:keys [owner] :as claim}]
@@ -267,9 +283,9 @@
                                 remaining (u/deadline-remaining-ms deadline)]
                             (when-not (pos? remaining)
                               (throw (ex-info "Search lease release timed out" {:type ::release-timeout})))
-                            (mdb/do-with-lock-timeout
-                             conn remaining
-                             #(pos? (search.db/delete-lease! conn engine version lang_code owner)))))
+                            (with-lease-transaction-limits
+                              conn remaining claim
+                              #(pos? (search.db/delete-lease! conn engine version lang_code owner)))))
                         deadline)
                        (catch InterruptedException _
                          (vreset! interrupted? true)
@@ -301,7 +317,7 @@
                             (transient-error/transient-error? (mdb/db-type) e)))
            ;; The write can commit the new owner before verification or JDBC cleanup throws.
            (try
-             (release! (assoc coordinate :owner owner))
+             (release! (assoc coordinate :owner owner :lease-duration lease-duration))
              (catch Throwable cleanup-error
                (.addSuppressed e cleanup-error)))
            (throw e)))))))

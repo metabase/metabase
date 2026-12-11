@@ -809,6 +809,25 @@
       (finally
         (delete-coordinate! coordinate)))))
 
+(deftest postgres-lease-lifecycle-transactions-limit-idle-time-test
+  ;; A node that froze before committing would otherwise hold the lease row until its connection dies.
+  (when (= :postgres (mdb/db-type))
+    (let [coordinate (coordinate)
+          seen       (atom {})
+          record     (fn [step var]
+                       (let [f (mt/original-fn var)]
+                         (fn [conn & args]
+                           (swap! seen assoc step (:idle-ms (search.db/postgres-fence-timeouts-ms conn)))
+                           (apply f conn args))))]
+      (try
+        (mt/with-dynamic-fn-redefs [search.db/insert-lease! (record :write #'search.db/insert-lease!)
+                                    search.db/live-lease?   (record :confirm #'search.db/live-lease?)
+                                    search.db/delete-lease! (record :release #'search.db/delete-lease!)]
+          (is (true? (lease/release! (lease/try-acquire! coordinate {:lease-duration (t/seconds 5)})))))
+        (is (= {:write 5000, :confirm 5000, :release 5000} @seen))
+        (finally
+          (delete-coordinate! coordinate))))))
+
 (deftest postgres-lock-limit-ends-with-its-transaction-test
   ;; A transaction-pooling proxy such as PgBouncer can run each autocommit statement on a different server connection.
   (when (= :postgres (mdb/db-type))
