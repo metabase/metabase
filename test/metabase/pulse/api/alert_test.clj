@@ -6,12 +6,9 @@
    [metabase.events.test-util :as events.tu]
    [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.pulse.models.pulse :as models.pulse]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
-   [metabase.util.cron :as u.cron]
-   [metabase.util.match :as match]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :notifications))
@@ -34,25 +31,8 @@
                               :aggregation  [["count"]]
                               :breakout     [[:field (mt/id :checkins :date) {:temporal-unit :hour}]]}}})
 
-(defn recipient [pulse-channel-or-id username-keyword]
-  (let [user (mt/fetch-user username-keyword)]
-    {:user_id          (u/the-id user)
-     :pulse_channel_id (u/the-id pulse-channel-or-id)}))
-
 (defn- alert-url [alert-or-id]
   (format "alert/%d" (u/the-id alert-or-id)))
-
-(defn- sanitize-alert
-  [data]
-  (-> data
-      (match/replace-all
-        #'map? (-> &match
-                   (dissoc :id :created_at :updated_at :entity_id :pulse_id)
-                   (cond-> (nil? (:parameters &match)) (assoc :parameters []))
-                   (update-vals (fn [v] (if (keyword? v)
-                                          (u/qualified-name v)
-                                          v)))))
-      (update :channels #(sort-by :channel_type %))))
 
 (deftest wrapper-get-alert-test
   (mt/with-temp [:model/Channel {chn-id :id} notification.tu/default-can-connect-channel]
@@ -74,40 +54,26 @@
                                                          :details {:value "#general"}}]}
                                         {:channel_type :channel/http
                                          :channel_id   chn-id}]}]
-      (let [schedule (dissoc (u.cron/cron-string->schedule-map "0 0 14 ? * 4 *") :schedule_minute)]
-        (mt/with-temp [:model/Card card (basic-alert-query)
-                       :model/Pulse alert {:name             nil
-                                           :alert_condition  "goal"
-                                           :alert_above_goal true
-                                           :alert_first_only true
-                                           :skip_if_empty    true
-                                           :creator_id       (mt/user->id :crowberto)}
-                       :model/PulseCard _  {:card_id     (:id card)
-                                            :pulse_id    (:id alert)
-                                            :include_csv true}
-                       :model/PulseChannel email-channel (merge
-                                                          schedule
-                                                          {:pulse_id (:id alert)
-                                                           :channel_type :email
-                                                           :details {:emails ["ngoc@metabase.com"]}
-                                                           :enabled true})
-                       :model/PulseChannelRecipient _ (recipient email-channel :rasta)
-
-                       :model/PulseChannel _ (merge schedule
-                                                    {:pulse_id (:id alert)
-                                                     :channel_type :slack
-                                                     :details {:channel "#general"}
-                                                     :enabled true})
-                       :model/PulseChannel _ (merge schedule
-                                                    {:pulse_id (:id alert)
-                                                     :channel_type "http"
-                                                     :channel_id chn-id
-                                                     :enabled true})]
-          (is (= (sanitize-alert
-                  (mt/user-http-request :crowberto :get 200 (alert-url (:id notification))))
-                 (sanitize-alert
-                  (mt/with-current-user (mt/user->id :crowberto)
-                    (models.pulse/retrieve-alert alert))))))))))
+      (let [response (mt/user-http-request :crowberto :get 200 (alert-url (:id notification)))]
+        (is (=? {:id                (:id notification)
+                 :name              nil
+                 :alert_condition   "goal"
+                 :alert_above_goal  true
+                 :alert_first_only  true
+                 :archived          false
+                 :skip_if_empty     true
+                 :dashboard_id      nil
+                 :collection_id     nil
+                 :card              {:name "Foo" :include_csv true :include_xls false}}
+                response))
+        (is (= ["email" "http" "slack"]
+               (sort (map :channel_type (:channels response)))))
+        (is (= #{"ngoc@metabase.com" (:email (mt/fetch-user :rasta))}
+               (->> (:channels response)
+                    (m/find-first #(= "email" (:channel_type %)))
+                    :recipients
+                    (map :email)
+                    set)))))))
 
 (deftest get-alerts-archived-test
   (notification.tu/with-card-notification
