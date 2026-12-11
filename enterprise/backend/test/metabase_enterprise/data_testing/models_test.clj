@@ -166,7 +166,8 @@
 (defn- valid-row [transform-id expectations]
   {:transform_id transform-id
    :creator_id   (mt/user->id :rasta)
-   :name         "a test"
+   ;; Random: the tests of one transform need distinct names.
+   :name         (mt/random-name)
    :inputs       []
    :expectations expectations})
 
@@ -387,7 +388,7 @@
           create! (fn [n]
                     (events.tu/statement-count! (fn [] (swap! created into
                                                               (map :id (data-testing.models/create-transform-tests!
-                                                                        (vec (repeat n (valid-row transform-id [])))))))))]
+                                                                        (vec (repeatedly n #(valid-row transform-id [])))))))))]
       (try
         (testing "creating transform tests"
           (create! 1)
@@ -401,7 +402,7 @@
             (is (= (update! (take 2 ids)) (update! (take 6 (drop 2 ids)))))))
         (testing "deleting a transform deletes its tests in a fixed number of statements"
           (let [delete! (fn [n]
-                          (data-testing.models/create-transform-tests! (vec (repeat n (valid-row transform-id []))))
+                          (data-testing.models/create-transform-tests! (vec (repeatedly n #(valid-row transform-id []))))
                           (events.tu/statement-count! (fn [] (data-testing.models/delete-transform-tests-for-transforms! [transform-id]))))]
             (delete! 1)
             (is (= (delete! 2) (delete! 6)))))
@@ -458,7 +459,8 @@
                  :model/Measure {m5 :id} {}
                  :model/Measure {m6 :id} {}]
     (let [row-of  (fn [subject-key id i]
-                    (cond-> {subject-key id :creator_id (mt/user->id :rasta) :name "a test" :inputs [] :expectations []}
+                    (cond-> {subject-key id :creator_id (mt/user->id :rasta) :name (mt/random-name)
+                             :inputs [] :expectations []}
                       (even? i) (assoc :description "same")))
           measure (fn [subject-key subjects create! update! delete! delete-subjects!]
                     (fn [n]
@@ -501,7 +503,7 @@
       (let [actions [a1 a2 a3 a4 a5 a6]
             rows    (fn [n]
                       (vec (map-indexed (fn [i id]
-                                          (cond-> {:action_id id :creator_id (mt/user->id :rasta) :name "a test"
+                                          (cond-> {:action_id id :creator_id (mt/user->id :rasta) :name (mt/random-name)
                                                    :inputs [] :expectations []}
                                             (even? i) (assoc :description "same")))
                                         (take n actions))))

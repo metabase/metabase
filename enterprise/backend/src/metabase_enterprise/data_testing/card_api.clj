@@ -84,7 +84,9 @@
 
   A test of a card with no query returns 403 for every user, admins included: native query access is checked on the
   database of the card's query, and there is none. A test of a card whose query is on the audit database returns 403 for
-  every user, admins included: no one has native query access to the audit database."
+  every user, admins included: no one has native query access to the audit database.
+
+  Refused with a 400 when another test of the card has the same name as the new test."
   [_route-params
    _query-params
    {:keys [card_id] :as body} :- ::create-request]
@@ -97,7 +99,10 @@
 
   A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.
   A run is refused when the card's result has two columns of one name, since the run stores the result in a table.
-  On a database that ignores case in column names, two names that differ only in case are one name."
+  On a database that ignores case in column names, two names that differ only in case are one name.
+
+  Refused with a 400 when the update changes the test's name or its card, and another test of the
+  resulting card has the same name."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
