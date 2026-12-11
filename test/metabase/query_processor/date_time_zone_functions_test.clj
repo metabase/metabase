@@ -468,12 +468,17 @@
       (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics)
         (check-arithmetic [:dt :as_dt] [:year :quarter :month :day :hour :minute :second] fixture-datetimes)))))
 
+(defn check-date-arithmetic
+  "Check date arithmetic projections and breakouts for the given date columns in times-mixed."
+  [columns]
+  (check-arithmetic columns [:year :quarter :month :day]
+                    (mapv #(t/local-date-time (t/local-date %) (t/local-time 0 0)) fixture-datetimes)))
+
 (deftest ^:mb/report-timezone-parallel datetime-math-string-to-date-test
   (mt/with-report-timezone-id! "UTC"
     (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics ::cast-string-to-date)
       (mt/dataset times-mixed
-        (check-arithmetic [:d :as_d] [:year :quarter :month :day]
-                          (mapv #(t/local-date-time (t/local-date %) (t/local-time 0 0)) fixture-datetimes))))))
+        (check-date-arithmetic [:d :as_d])))))
 
 (deftest ^:parallel datetime-arithmetic-expression-temporal-bucket-in-breakout-test
   (testing "Breaking out by a datetime-arithmetic expression with a `:temporal-unit` truncates the value (#27808)"
