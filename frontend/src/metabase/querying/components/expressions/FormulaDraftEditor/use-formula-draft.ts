@@ -69,7 +69,6 @@ type UseFormulaDraftOptions = {
   preview?: {
     draftPreview: FormulaDraftPreview;
     clauseType: Lib.ClauseType;
-    clauseIndex: number | null;
   };
   onApply: (
     draft: FormulaDraft,
@@ -201,12 +200,7 @@ export function useFormulaDraft({
 
       const previewQuery =
         preview != null
-          ? Lib.previewQuery(
-              draft.query,
-              stageIndex,
-              preview.clauseType,
-              preview.clauseIndex,
-            )
+          ? Lib.previewQuery(draft.query, stageIndex, preview.clauseType, null)
           : null;
       const run: DraftRun = {
         baseQuery: query,
