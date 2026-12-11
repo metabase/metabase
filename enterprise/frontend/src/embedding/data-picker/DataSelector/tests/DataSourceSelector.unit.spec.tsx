@@ -15,6 +15,7 @@ import { createMockSettingsState, createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { getNextId } from "__support__/utils";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import { getShallowQuestions } from "metabase/metadata-store";
 import { reinitialize } from "metabase/plugins";
 import type { EmbeddingEntityType } from "metabase/redux/store/embedding-data-picker";
 import { defer } from "metabase/utils/promise";
@@ -22,6 +23,7 @@ import type {
   Card,
   CardId,
   Collection,
+  CollectionItem,
   Database,
   SearchModel,
   Table,
@@ -145,6 +147,17 @@ const LIBRARY_COLLECTION_WITH_ONLY_TABLES = createMockCollection({
       type: "library-metrics",
     }),
   ],
+});
+
+// What `GET /api/ee/library` answers for `LIBRARY_COLLECTION_WITH_ONLY_TABLES`
+const LIBRARY_ITEM_WITH_ONLY_TABLES = createMockCollectionItem({
+  id: LIBRARY_COLLECTION_ID,
+  name: "Library",
+  type: "library",
+  model: "collection",
+  location: "/",
+  here: ["collection"],
+  below: ["table"],
 });
 
 // The user can't read the Library's Data folder, so the collection tree lifts
@@ -653,6 +666,29 @@ describe("DataSourceSelector", () => {
       expect(await screen.findByText("Raw Data")).toBeInTheDocument();
       expect(screen.getByText("Models")).toBeInTheDocument();
       expect(screen.queryByText("Saved Questions")).not.toBeInTheDocument();
+    });
+
+    it('should open the picked database, not stay on the databases, when reopened on a model and `entityTypes` = ["table", "question"]', async () => {
+      const model = createMockCard({
+        id: 140,
+        name: "Orders model",
+        type: "model",
+      });
+      setupCardEndpoints(model);
+
+      setup({
+        availableModels: ["table", "dataset", "card"],
+        entityTypes: ["table", "question"],
+        databases: [createSampleDatabase(), WAREHOUSE_DATABASE],
+        selectedDatabaseId: SAMPLE_DB_ID,
+        selectedCardId: model.id,
+      });
+
+      await userEvent.click(await screen.findByText("Raw Data"));
+      await userEvent.click(await screen.findByText("Warehouse"));
+
+      expect(await screen.findByText("Accounting")).toBeInTheDocument();
+      expect(screen.getByText("Finance")).toBeInTheDocument();
     });
 
     it("should only show data from the selected database when joining data", async () => {
@@ -1312,6 +1348,75 @@ describe("DataSourceSelector", () => {
       ).not.toBeInTheDocument();
     });
 
+    it('should open the data types, not the raw tables first, when reopened on a model while the Library loads and `entityTypes` = ["table", "semantic-layer"]', async () => {
+      const model = createMockCard({
+        id: 140,
+        name: "Orders model",
+        type: "model",
+      });
+      setupCardEndpoints(model);
+      const libraryResponse = defer<CollectionItem>();
+      fetchMock.get("path:/api/ee/library", () => libraryResponse.promise);
+      const stopRecording = recordWhetherEverShown(hasText("Sample Database"));
+
+      const { store } = setup({
+        availableModels: ["table", "dataset"],
+        entityTypes: ["table", "semantic-layer"],
+        libraryCollection: LIBRARY_COLLECTION_WITH_ONLY_TABLES,
+        selectedDatabaseId: SAMPLE_DB_ID,
+        selectedCardId: model.id,
+      });
+      // The Library answers last, after the card's type is known
+      await waitFor(() =>
+        expect(getShallowQuestions(store.getState())[model.id]).toBeDefined(),
+      );
+      libraryResponse.resolve(LIBRARY_ITEM_WITH_ONLY_TABLES);
+
+      expect(await screen.findByText("Library")).toBeInTheDocument();
+      expect(screen.getByText("Raw Data")).toBeInTheDocument();
+      expect(stopRecording()).toBe(false);
+    });
+
+    it('should open the data types, not the raw tables, when joining data on a model while the Library loads and `entityTypes` = ["table", "semantic-layer"]', async () => {
+      const libraryResponse = defer<CollectionItem>();
+      fetchMock.get("path:/api/ee/library", () => libraryResponse.promise);
+      // The data step's picker has already loaded the models search and the
+      // databases when the join's picker opens
+      const { rerender } = setup({
+        availableModels: ["table", "dataset"],
+        entityTypes: ["model", "table"],
+        libraryCollection: LIBRARY_COLLECTION_WITH_ONLY_TABLES,
+      });
+      expect(await screen.findByText("Raw Data")).toBeInTheDocument();
+      const stopRecording = recordWhetherEverShown(hasText("Orders"));
+
+      rerender(
+        <DataSourceSelector
+          key="join"
+          isInitiallyOpen
+          sourceCardType="model"
+          canChangeDatabase={false}
+          selectedDatabaseId={SAMPLE_DB_ID}
+          canSelectModel={false}
+          canSelectTable
+          canSelectQuestion={false}
+          canSelectMetric={false}
+          canSelectSemanticLayer
+          triggerElement={<div>Click me to open or close data picker</div>}
+          setSourceFn={jest.fn()}
+        />,
+      );
+      await waitFor(() =>
+        expect(fetchMock.callHistory.called("path:/api/ee/library")).toBe(true),
+      );
+      libraryResponse.resolve(LIBRARY_ITEM_WITH_ONLY_TABLES);
+
+      expect(await screen.findByText("Library")).toBeInTheDocument();
+      expect(screen.getByText("Raw Data")).toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+      expect(stopRecording()).toBe(false);
+    });
+
     it("should not offer the Library's metrics when nested queries are disabled", async () => {
       // A metric is queried as a saved card, which needs nested queries, so
       // Data is the only folder left
@@ -1435,6 +1540,36 @@ describe("DataSourceSelector", () => {
     });
   });
 });
+
+/**
+ * Records whether a node matching `isMatch` is ever added to the page, also
+ * one removed again before the test could look for it
+ */
+function recordWhetherEverShown(isMatch: (node: Node) => boolean) {
+  let isShown = false;
+  const checkRecords = (records: MutationRecord[]) => {
+    isShown ||= records.some(
+      (record) =>
+        Array.from(record.addedNodes).some(isMatch) ||
+        (record.type === "characterData" && isMatch(record.target)),
+    );
+  };
+  const observer = new MutationObserver(checkRecords);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+  return function stop() {
+    checkRecords(observer.takeRecords());
+    observer.disconnect();
+    return isShown;
+  };
+}
+
+function hasText(text: string) {
+  return (node: Node) => node.textContent?.includes(text) ?? false;
+}
 
 function createNNumberOfTables(numberOfTables: number, dbId: number): Table[] {
   // To avoid having the same ID as the sample database tables
