@@ -494,6 +494,9 @@ describe("Notebook > custom filter and summary pills from the keyboard", () => {
     const filterPill = within(getFilterStep()).getByRole("group", {
       name: "Subtotal + Tax is greater than 100",
     });
+    expect(filterPill).toHaveAccessibleDescription(
+      "Press Enter or Space to edit the formula",
+    );
     act(() => filterPill.focus());
     await userEvent.keyboard("{Enter}");
     expect(
@@ -506,6 +509,9 @@ describe("Notebook > custom filter and summary pills from the keyboard", () => {
     const summaryPill = within(getSummarizeStep()).getByRole("group", {
       name: "Average order",
     });
+    expect(summaryPill).toHaveAccessibleDescription(
+      "Press Enter or Space to edit the formula, or F2 to rename it",
+    );
     act(() => summaryPill.focus());
     await userEvent.keyboard(" ");
     expect(
