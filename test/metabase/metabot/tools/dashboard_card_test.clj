@@ -342,6 +342,13 @@
                                                                                 :target       target}]}]
     (f {:dashboard-id dashboard-id, :dashcard-id dashcard-id})))
 
+(defn- run-at-price-1!
+  "Call `run_dashboard_card` with `args` on dashcard `dashcard-id`, viewing the dashboard with `dashboard-id` with the
+   Price filter at 1."
+  [dashboard-id dashcard-id args]
+  (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
+             (assoc args :dashcard_id dashcard-id)))
+
 (deftest stages-run-on-top-of-the-filtered-card-test
   (doseq [[card-kind dataset-query target] [["a notebook card" (venues-rows) (mt/$ids venues [:dimension $price])]
                                             ["a SQL card" (native-venues-rows) [:dimension [:template-tag "price"]]]]]
@@ -349,9 +356,7 @@
       (do-with-rows-dashboard
        dataset-query target
        (fn [{:keys [dashboard-id dashcard-id]}]
-         (let [run (fn [args]
-                     (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
-                                (assoc args :dashcard_id dashcard-id)))]
+         (let [run #(run-at-price-1! dashboard-id dashcard-id %)]
            (testing "a count of the card's 22 rows at price 1, which a read of its first rows can't give"
              (let [{:keys [output structured-output]} (run {:stages [{"aggregation" [["count" {}]]}]})]
                (is (= 22 (count-shown output)))
@@ -365,7 +370,7 @@
                                                 "limit"    1
                                                 "fields"   [["field" {} "count"]]}]}))))))
            (testing "a column the card doesn't have is refused"
-             (is (=? {:error some?}
+             (is (=? {:error {:code :metabase.metabot.tools.recoverable.pipeline/unresolved-cross-stage-field}}
                      (run {:stages [{"aggregation" [["sum" {} ["field" {} "NO_SUCH_COLUMN"]]]}]}))))))))))
 
 (deftest truncated-read-suggests-stages-test
@@ -373,8 +378,7 @@
     (do-with-rows-dashboard
      (venues-rows) (mt/$ids venues [:dimension $price])
      (fn [{:keys [dashboard-id dashcard-id]}]
-       (let [run #(:output (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
-                                      {:dashcard_id dashcard-id, :row_limit %}))]
+       (let [run #(:output (run-at-price-1! dashboard-id dashcard-id {:row_limit %}))]
          (is (str/includes? (run 5) "run it again with `stages`"))
          (is (not (str/includes? (run 50) "run it again with `stages`"))))))))
 
@@ -393,12 +397,11 @@
                                                                                                  [:field (mt/id :venues :price) nil]
                                                                                                  {:stage-number -1}]}]}]
       (let [{:keys [output structured-output]}
-            (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
-                       ;; Two stages, so that the last one has no price column a misplaced filter could still read
-                       {:dashcard_id dashcard-id
-                        :stages      [{"aggregation" [["count" {}]]
-                                       "breakout"    [["field" {} "CATEGORY_ID"]]}
-                                      {"aggregation" [["sum" {} ["field" {} "count"]]]}]})]
+            (run-at-price-1! dashboard-id dashcard-id
+                             ;; Two stages, so that the last one has no price column a misplaced filter could still read
+                             {:stages [{"aggregation" [["count" {}]]
+                                        "breakout"    [["field" {} "CATEGORY_ID"]]}
+                                       {"aggregation" [["sum" {} ["field" {} "count"]]]}]})]
         (is (= 22 (count-shown output)))
         (is (=? {:returned 1, :truncated? false} structured-output))))))
 
@@ -420,8 +423,7 @@
          (let [table (fn [t] [(:name (mt/db)) "PUBLIC" t])
                col   (fn [t c] [(:name (mt/db)) "PUBLIC" t c])
                run   (fn [stages]
-                       (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
-                                  {:dashcard_id dashcard-id, :stages stages}))]
+                       (run-at-price-1! dashboard-id dashcard-id {:stages stages}))]
            (doseq [[what stages] [["a join"
                                    [{"joins"       [{"lib/type"   "mbql/join"
                                                      "alias"      "Categories"
@@ -456,10 +458,9 @@
      (doseq [column-name ["metric" "segment" "joins" "source-table" "source-card" "source-field" "join-alias"]]
        (testing (str "a custom column named `" column-name "` reads nothing outside the card")
          (is (=? {:structured-output {:returned 1}}
-                 (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
-                            {:dashcard_id dashcard-id
-                             :stages      [{"expressions" {column-name ["*" {} ["field" {} "PRICE"] 2]}}
-                                           {"aggregation" [["sum" {} ["field" {} column-name]]]}]}))))))))
+                 (run-at-price-1! dashboard-id dashcard-id
+                                  {:stages [{"expressions" {column-name ["*" {} ["field" {} "PRICE"] 2]}}
+                                            {"aggregation" [["sum" {} ["field" {} column-name]]]}]}))))))))
 
 (deftest stages-with-keys-the-agent-loop-made-keywords-test
   (testing "stages whose keys the agent loop made keywords keep `lib/type` and a column named `Price/2`"
@@ -467,13 +468,12 @@
      (venues-rows) (mt/$ids venues [:dimension $price])
      (fn [{:keys [dashboard-id dashcard-id]}]
        (is (=? {:structured-output {:returned 1}}
-               (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
-                          (perf/keywordize-keys
-                           {:dashcard_id dashcard-id
-                            :stages      [{"lib/type"    "mbql.stage/mbql"
-                                           "expressions" {"Price/2" ["/" {} ["field" {} "PRICE"] 2]}}
-                                          {"lib/type"    "mbql.stage/mbql"
-                                           "aggregation" [["sum" {} ["field" {} "Price/2"]]]}]}))))))))
+               (run-at-price-1! dashboard-id dashcard-id
+                                (perf/keywordize-keys
+                                 {:stages [{"lib/type"    "mbql.stage/mbql"
+                                            "expressions" {"Price/2" ["/" {} ["field" {} "PRICE"] 2]}}
+                                           {"lib/type"    "mbql.stage/mbql"
+                                            "aggregation" [["sum" {} ["field" {} "Price/2"]]]}]}))))))))
 
 (deftest stages-on-a-sql-card-never-run-test
   (testing "a SQL card with no saved result metadata still runs stages that name no column"
@@ -481,9 +481,7 @@
      (native-venues-rows) [:dimension [:template-tag "price"]]
      (fn [{:keys [dashboard-id dashcard-id]}]
        (is (= 22 (count-shown
-                  (:output (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
-                                      {:dashcard_id dashcard-id
-                                       :stages      [{"aggregation" [["count" {}]]}]}))))))
+                  (:output (run-at-price-1! dashboard-id dashcard-id {:stages [{"aggregation" [["count" {}]]}]}))))))
      :run? false)))
 
 (deftest stages-with-an-unordered-limit-before-the-last-test
@@ -492,9 +490,7 @@
      (venues-rows) (mt/$ids venues [:dimension $price])
      (fn [{:keys [dashboard-id dashcard-id]}]
        (let [run (fn [first-stage]
-                   (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
-                              {:dashcard_id dashcard-id
-                               :stages      [first-stage {"aggregation" [["count" {}]]}]}))]
+                   (run-at-price-1! dashboard-id dashcard-id {:stages [first-stage {"aggregation" [["count" {}]]}]}))]
          (testing "unsorted, it is refused"
            (doseq [first-stage [{"limit" 5} {"limit" 5, "order-by" []} {"limit" 5, "order-by" false}]]
              (is (=? {:error {:code ::dashboard-card/unordered-limit-stages}}
@@ -514,11 +510,10 @@
        query (mt/$ids venues [:dimension $price])
        (fn [{:keys [dashboard-id dashcard-id]}]
          (is (=? {:structured-output {:returned 12, :truncated? false}}
-                 (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
-                            {:dashcard_id dashcard-id
-                             :row_limit   50
-                             :stages      [{"aggregation" [["count" {}]]
-                                            "breakout"    [["field" {} "Categories__NAME"]]}]}))))))))
+                 (run-at-price-1! dashboard-id dashcard-id
+                                  {:row_limit 50
+                                   :stages    [{"aggregation" [["count" {}]]
+                                                "breakout"    [["field" {} "Categories__NAME"]]}]}))))))))
 
 (deftest stages-on-a-metric-card-test
   (testing "a metric card is refused `stages`, and still runs without them"
@@ -537,11 +532,10 @@
      (venues-rows) (mt/$ids venues [:dimension $price])
      (fn [{:keys [dashboard-id dashcard-id]}]
        (let [{:keys [output structured-output]}
-             (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
-                        {:dashcard_id dashcard-id
-                         :row_limit   2
-                         :stages      [{"aggregation" [["count" {}]]
-                                        "breakout"    [["field" {} "CATEGORY_ID"]]}]})]
+             (run-at-price-1! dashboard-id dashcard-id
+                              {:row_limit 2
+                               :stages    [{"aggregation" [["count" {}]]
+                                            "breakout"    [["field" {} "CATEGORY_ID"]]}]})]
          (is (=? {:truncated? true} structured-output))
          (is (not (str/includes? output "run it again with `stages`"))))))))
 
