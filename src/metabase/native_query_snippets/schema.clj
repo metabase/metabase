@@ -19,7 +19,7 @@
     [:template_tags {:optional true} [:maybe ::lib.schema.template-tag/template-tag-map]]
     [:creator       {:optional true} [:maybe :metabase.users.schema/user]]
     [:can_write     {:optional true} [:maybe :boolean]]
-    [:collection    {:optional true} [:maybe :metabase.collections.schema/collection]]]])
+    [:collection    {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]]])
 
 (mr/def ::template-tags.given
   "The `:template_tags` a caller gives with a snippet, which its write completes with those of its content: those of a

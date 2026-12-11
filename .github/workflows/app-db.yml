@@ -136,17 +136,17 @@ jobs:
                 'snapshot-drift': snapshotDrift ? 'true' : 'false',
                 'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
               },
-              {
-                name: 'EE App DB Tests (Part 2)',
-                'build-static-viz': true,
-                'test-args': `:only '"test"' :partition/total 2 :partition/index 0 :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
-              },
-              {
-                name: 'EE App DB Tests (Part 3)',
-                'build-static-viz': true,
-                'test-args': `:only '"test"' :partition/total 2 :partition/index 1 :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
-              },
             ];
+            // Everything else in `test`, in parts of equal test count: Part 2, Part 3 and Part 4. With two parts,
+            // each ran about 10,400 tests and the slowest took the whole 40 minutes of its job.
+            const partitions = 3;
+            for (let index = 0; index < partitions; index++) {
+              shards.push({
+                name: `EE App DB Tests (Part ${index + 2})`,
+                'build-static-viz': true,
+                'test-args': `:only '"test"' :partition/total ${partitions} :partition/index ${index} :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
+              });
+            }
             core.setOutput('shards', JSON.stringify(shards));
 
             // MariaDB 10.6 is the only server that loads the mariadb_legacy_timestamp snapshot, so a PR that runs the

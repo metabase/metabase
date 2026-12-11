@@ -48,8 +48,8 @@
           (if-not (runnable? runnable)
             (assoc outcome :status :forbidden)
             (if-let [subject (subject saved-test)]
-              (let [result (data-testing.runner/run-test! test_type subject saved-test {:on-start      #(vreset! run-id %)
-                                                                                        :suite-member? true})]
+              (let [result (data-testing.runner/run-test! test_type subject saved-test
+                                                          {:on-start #(vreset! run-id %) :suite-member? true})]
                 (with-run (assoc outcome :status (:status result) :result result)))
               (assoc outcome :status :missing)))
           (catch Exception e
@@ -79,7 +79,7 @@
   read or run is `forbidden`, and one whose test this instance lacks is `missing`; neither runs. Unless the cluster
   reaper timed the run out while it ran, the suite passes iff every member passes; a timed-out run stays `timeout`,
   keeps the member outcomes, and the result reports `timeout`. Sends the `data_test_suite_run_completed` Snowplow
-  event with the suite's status, `error` when the run threw."
+  event with the status the run was recorded with."
   [suite :- ::data-testing.schema/test-suite]
   (let [members      (data-testing.db/suite-members [(:id suite)])
         tests        (data-testing.suite/saved-tests-by :entity_id (mapv data-testing.suite/member-ref members))
@@ -103,10 +103,15 @@
          :status   status
          :members  outcomes})
       (finally
-        (when-not @final-status
-          (data-testing.run-tracking/finish-suite-run! run-id :error nil))
-        (analytics/track-event! :snowplow/simple_event
-                                {:event       "data_test_suite_run_completed"
-                                 :target_id   (:id suite)
-                                 :result      (name (or @final-status :error))
-                                 :duration_ms (long (u/since-ms timer))})))))
+        (let [status (or @final-status
+                         ;; 0 rows finished: the reaper had already timed the run out
+                         (if (pos? (data-testing.run-tracking/finish-suite-run! run-id :error nil)) :error :timeout))]
+          ;; telemetry must not change the run's outcome: `track-event!` can throw before its own `try`
+          (try
+            (analytics/track-event! :snowplow/simple_event
+                                    {:event       "data_test_suite_run_completed"
+                                     :target_id   (:id suite)
+                                     :result      (name status)
+                                     :duration_ms (long (u/since-ms timer))})
+            (catch Exception e
+              (log/warn e "Failed to send the data_test_suite_run_completed Snowplow event"))))))))

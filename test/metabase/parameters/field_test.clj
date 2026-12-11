@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.parameters.field-test
+(ns metabase.parameters.field-test
   (:require
    [clojure.test :refer :all]
    [metabase.parameters.field :as parameters.field]
@@ -7,7 +7,7 @@
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
-(deftest ^:parallel search-values-test
+(deftest ^:parallel ^:mb/driver-tests search-values-test
   (testing "make sure `search-values` works on with our various drivers"
     (mt/test-drivers (mt/normal-drivers)
       (is (= [[1 "Red Medicine"]
@@ -19,7 +19,7 @@
                                               "Red"
                                               nil)))))))
 
-(deftest ^:parallel search-values-test-2
+(deftest ^:parallel ^:mb/driver-tests search-values-test-2
   (testing "make sure `search-values` works on with our various drivers"
     (tqpt/test-timeseries-drivers
       (is (= (sort-by first [["139" "Red Medicine"]
@@ -40,7 +40,7 @@
                   (mapv #(update % 0 str))
                   (sort-by first)))))))
 
-(deftest ^:parallel search-values-test-3
+(deftest ^:parallel ^:mb/driver-tests search-values-test-3
   (testing "make sure limit works"
     (mt/test-drivers (mt/normal-drivers)
       (is (= [[1 "Red Medicine"]]
@@ -51,7 +51,7 @@
                                               "Red"
                                               1)))))))
 
-(deftest ^:parallel search-values-with-field-same-as-search-field-test
+(deftest ^:parallel ^:mb/driver-tests search-values-with-field-same-as-search-field-test
   (testing "make sure it also works if you use the same Field twice"
     (mt/test-drivers (mt/normal-drivers)
       (is (= [["Fred 62"] ["Red Medicine"]]
@@ -60,7 +60,7 @@
                                              "Red"
                                              nil))))))
 
-(deftest ^:parallel search-values-with-field-same-as-search-field-test-2
+(deftest ^:parallel ^:mb/driver-tests search-values-with-field-same-as-search-field-test-2
   (testing "make sure it also works if you use the same Field twice"
     (tqpt/test-timeseries-drivers
       (is (= [["Fred 62"] ["Red Medicine"]]
@@ -107,7 +107,7 @@
       (is (= [:error]
              (search (ex-info "Error executing query: Code: 47. DB::Exception: Identifier cannot be resolved" {})))))))
 
-(deftest search-values-from-field-id-reports-more-values-at-cap-test
+(deftest ^:mb/driver-tests search-values-from-field-id-reports-more-values-at-cap-test
   (mt/test-driver :h2
     (testing "fetch without query that fills field-search cap reports more values (#76143)"
       (mt/with-test-user :rasta
