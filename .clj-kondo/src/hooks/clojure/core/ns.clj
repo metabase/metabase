@@ -139,12 +139,12 @@
 (defn- lint-import-shapes
   "Report `:import` entries that aren't lists."
   [ns-form-node]
-  (when-let [import-node (ns-form-node->import-node ns-form-node)]
-    (doseq [node (rest (:children import-node))
-            :when (not (hooks/list-node? node))]
-      (hooks/reg-finding! (assoc (meta node)
-                                 :message "Write :import entries as lists, e.g. (java.util UUID) [:metabase/import-shape-checker]"
-                                 :type    :metabase/import-shape-checker)))))
+  (doseq [import-node (ns-form-node->import-nodes ns-form-node)
+          node (rest (:children import-node))
+          :when (not (hooks/list-node? node))]
+    (hooks/reg-finding! (assoc (meta node)
+                               :message "Write :import entries as lists, e.g. (java.util UUID) [:metabase/import-shape-checker]"
+                               :type    :metabase/import-shape-checker))))
 
 (defn- jsqlparser-import?
   "Check if a symbol or string represents a jsqlparser import."

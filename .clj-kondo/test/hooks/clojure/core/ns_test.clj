@@ -136,6 +136,17 @@
          (lint-ns '(ns example (:import (java.util UUID) (java.io File)))
                   {:linters {:metabase/import-shape-checker {:level :warning}}}))))
 
+(deftest ^:parallel import-shape-checker-multiple-clauses-test
+  (is (=? [{:type :metabase/single-import-clause}
+           {:type :metabase/import-shape-checker}
+           {:type :metabase/import-shape-checker}
+           {:type :metabase/import-shape-checker}]
+          (lint-ns '(ns example
+                      (:import [java.util UUID])
+                      (:import [java.io File] java.net.URI))
+                   {:linters {:metabase/single-import-clause {:level :warning}
+                              :metabase/import-shape-checker {:level :warning}}}))))
+
 (deftest ^:parallel single-import-clause-test
   (is (=? [{:type    :metabase/single-import-clause
             :message "Merge this into the ns form's first :import clause [:metabase/single-import-clause]"}]
