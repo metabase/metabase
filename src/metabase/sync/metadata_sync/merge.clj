@@ -6,7 +6,8 @@
   the receiver has is inserted as a new Table. An active Table inside a range that the batch covers and that the batch
   has no entry for is retired, as sync retires a table that is gone, and so is a Field that its Table's entry does not
   have. After a Table is written, the receiver stores the entry's hash for it: an entry whose hash is the stored one,
-  for an active Table, is not written again, so a second merge of the same batch writes nothing.
+  for an active Table, is not written again, so a second merge of the same batch writes nothing, if nothing else wrote
+  to the Database in between.
 
   Every write goes through the models' write functions, in one transaction."
   (:require

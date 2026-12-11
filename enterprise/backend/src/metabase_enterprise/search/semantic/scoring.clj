@@ -3,7 +3,6 @@
    [clojure.core.memoize :as memoize]
    [clojure.set :as set]
    [honey.sql :as sql]
-   [honey.sql.helpers :as sql.helpers]
    [medley.core :as m]
    [metabase-enterprise.search.semantic.db :as semantic-search.db]
    [metabase-enterprise.search.semantic.db.datasource :as semantic.db.datasource]
@@ -136,12 +135,11 @@
 
 (defn with-scores
   "Add a bunch of SELECT columns for the individual and total scores, and a corresponding ORDER BY.
-  Equal scores are ordered by `(model, model_id)`, which is unique in the index, so a limit cuts a tie the same
-  way every time. `qry` reads the index as `search_index`, and the columns are qualified with it because the
-  `:model` scorer is also an output column named `model`."
+  Equal scores are ordered by `(model, model_id)`, so a limit cuts a tie the same way every time. `qry` reads the
+  index as `search_index`."
   [search-ctx scorers qry]
   (-> (search.scoring/with-scores search-ctx scorers qry)
-      (sql.helpers/order-by [:total_score :desc] [:search_index.model :asc] [:search_index.model_id :asc])))
+      search.scoring/order-by-score))
 
 (defn all-scores
   "Score stats for each scorer"

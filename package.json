@@ -256,7 +256,7 @@
     "cross-fetch": "^3.1.5",
     "crypto-browserify": "^3.12.0",
     "css-loader": "^6.10.0",
-    "cypress": "^15.14.1",
+    "cypress": "^15.21.2",
     "cypress-iframe": "^1.0.1",
     "cypress-multi-reporters": "^2.0.5",
     "cypress-on-fix": "^1.1.0",
@@ -415,7 +415,7 @@
   "scripts": {
     "mage": "./bin/mage",
     "build": "bun run build:cljs && bun run build:js",
-    "build-embedding-sdk-package": "bun run embedding-sdk:clean:dist && bun install && bun run build-release:cljs && bun run embedding-sdk:generate-package && bun run embedding-sdk:generate-package-support-files && bun run build-release:embedding-sdk-package && bun run build-embedding-sdk-node && bun run embedding-sdk:dts:generate",
+    "build-embedding-sdk-package": "bun run embedding-sdk:clean:dist && bun install && bun run embedding-sdk:generate-package && bun run embedding-sdk:generate-package-support-files && bun run build-release:embedding-sdk-package && bun run build-embedding-sdk-node && bun run embedding-sdk:dts:generate",
     "build-embedding-sdk-node": "rspack --config rspack.embedding-sdk-node.config.js",
     "build-embedding-sdk-node:watch": "bun run build-embedding-sdk-node --watch",
     "build-hot": "rm -f target/cljs_dev/cljs.core.js && bun run build:cljs && bun run concurrently -n 'js' -c 'green,cyan' 'bun run build-hot:js'",

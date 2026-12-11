@@ -20,6 +20,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.performance :as perf]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [toucan2.core :as t2]))
@@ -33,16 +34,30 @@
   #{:base_type :effective_type :coercion_strategy :semantic_type :visibility_type :has_field_values
     :data_sensitivity :entity_type :data_layer :data_source :data_authority :field_order})
 
-(defn- with-numbers
-  "The fingerprint `fingerprint` with its number statistics read back as numbers. JSON carries NaN and Infinity as
-  strings, and the Field model reads them back the same way when it reads a fingerprint."
+(defn- number->double [x]
+  (if (number? x) (double x) x))
+
+(defn- string->double
+  "`x` as a double when it is a string that holds one, such as \"NaN\" or \"Infinity\", or else `x`."
+  [x]
+  (or (when (string? x) (parse-double x)) x))
+
+(defn- update-map-vals
+  "`m` with `f` applied to each of its values, or `m` as it is when it is not a map."
+  [m f]
+  (if (map? m) (update-vals m f) m))
+
+(defn- with-doubles
+  "The fingerprint `fingerprint` with its statistics as the doubles that sync stores, and its distinct count as it is.
+  Stats that are not a map stay as they are, or make this throw, as [[row-value]] says."
   [fingerprint]
   (if (map? fingerprint)
-    (m/update-existing-in fingerprint [:type :type/Number]
-                          (fn [stats]
-                            (if (map? stats)
-                              (update-vals stats #(or (when (string? %) (parse-double %)) %))
-                              stats)))
+    (-> fingerprint
+        ;; a JavaScript client writes 0.0 as 0
+        (m/update-existing-in [:global :nil%] number->double)
+        ;; JSON carries NaN and Infinity as strings. Only the number stats: a date stat such as "2026" stays a string.
+        (m/update-existing-in [:type :type/Number] update-map-vals string->double)
+        (m/update-existing :type #(perf/postwalk number->double %)))
     fingerprint))
 
 (defn row-value
@@ -54,7 +69,7 @@
       (nil? value)                                   nil
       (and (keyword-columns column) (string? value)) (keyword value)
       (= column :last_analyzed)                      (u.date/parse value)
-      (= column :fingerprint)                        (with-numbers value)
+      (= column :fingerprint)                        (with-doubles value)
       :else                                          value)))
 
 (defn- values-of

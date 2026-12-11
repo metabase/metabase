@@ -8,6 +8,7 @@
    [malli.util :as mut]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
@@ -278,26 +279,29 @@
   (perms/grant-collection-readwrite-permissions! (perms/data-analyst-group) collection))
 
 (defn create-library-collection!
-  "Creates the remote-synced Library Collection with its Data and Metrics Collections and returns it, throwing when
-  a Library already exists."
+  "Creates the remote-synced Library Collection, with its Data and Metrics Collections, in the remote sync worktree
+  that this thread works in, and returns it. Throws a 400 when that worktree already has a Library: of concurrent
+  calls in one worktree, one creates the Library and the others throw."
   []
-  (let [[library]       (create-collections! [{:name             "Library"
-                                               :type             library-collection-type
-                                               :location         "/"
-                                               :entity_id        library-entity-id
-                                               :is_remote_synced true}])
-        base-location   (str "/" (:id library) "/")
-        _               (create-collections! [{:name             "Data"
-                                               :type             library-data-collection-type
-                                               :location         base-location
-                                               :entity_id        library-data-entity-id
-                                               :is_remote_synced true}
-                                              {:name             "Metrics"
-                                               :type             library-metrics-collection-type
-                                               :location         base-location
-                                               :entity_id        library-metrics-entity-id
-                                               :is_remote_synced true}])]
-    library))
+  (cluster-lock/with-cluster-lock ::create-library
+    (t2/with-transaction [_conn]
+      (let [[library]       (create-collections! [{:name             "Library"
+                                                   :type             library-collection-type
+                                                   :location         "/"
+                                                   :entity_id        library-entity-id
+                                                   :is_remote_synced true}])
+            base-location   (str "/" (:id library) "/")
+            _               (create-collections! [{:name             "Data"
+                                                   :type             library-data-collection-type
+                                                   :location         base-location
+                                                   :entity_id        library-data-entity-id
+                                                   :is_remote_synced true}
+                                                  {:name             "Metrics"
+                                                   :type             library-metrics-collection-type
+                                                   :location         base-location
+                                                   :entity_id        library-metrics-entity-id
+                                                   :is_remote_synced true}])]
+        library))))
 
 (methodical/defmethod t2/table-name :model/Collection [_model] :collection)
 
@@ -378,18 +382,19 @@
   #{data-apps-ns transforms-ns snippets-ns data-actions-ns})
 
 (defn- remote-sync-writable?
-  "Whether remote sync leaves `collection` writable: any Collection unless synced content is read-only here, and then
-  one that isn't synced, which one of an always-synced namespace and one flagged `is_remote_synced`, as every
-  Collection under a synced top-level one is, are."
+  "Whether remote sync leaves `collection` writable: true unless synced content is read-only here and `collection` is
+  synced. A Collection is synced when remote sync always syncs its namespace, a root Collection included, or when it
+  is flagged `is_remote_synced`, as every Collection under a synced top-level one is."
   [{collection-namespace :namespace, :keys [is_remote_synced]}]
   (not (and (remote-sync/current-worktree-read-only?)
             (or (contains? remote-synced-namespaces (some-> collection-namespace keyword))
                 (boolean is_remote_synced)))))
 
 (defn remote-sync-writable-collection-ids
-  "The ids among `collection-ids` of the Collections whose content remote sync leaves writable, a nil id, the root,
-  included: all of them unless synced content is read-only here, and then, from one query, those of Collections that
-  aren't synced."
+  "The ids among `collection-ids` of the Collections whose content remote sync leaves writable: all of them unless
+  synced content is read-only here, and then, from one query, those of Collections that aren't synced. A nil id is
+  always kept, since this function does not know its namespace; the root of an always-synced namespace is not
+  writable where synced content is read-only, which the caller checks."
   [collection-ids]
   (let [ids (into #{} (remove nil?) collection-ids)]
     (cond-> (if (and (remote-sync/current-worktree-read-only?) (seq ids))
@@ -517,9 +522,10 @@
                                  (perms/collection-permission-at-least? (get permissions id) :read))))))))))
 
 (defn- hydrate-can-write
-  "Sets `:can_write` on each of `collections` to whether the current user writes it: not the
-  audit Collection, the trash or anything in it, with write permission or open to everyone, and not kept read-only by
-  remote sync. A root Collection among them answers for itself."
+  "Sets `:can_write` on each of `collections` to whether the current user writes it: not the audit Collection, the
+  trash or anything in it, with write permission or open to everyone, and not kept read-only by remote sync. A root
+  Collection among them answers for itself, and is read-only where synced content is read-only and remote sync always
+  syncs its namespace."
   [collections]
   (let [rows        (into [] (remove #(or (nil? %) (collection.root/is-root-collection? %))) collections)
         _           (run! check-can-write-keys rows)
@@ -532,7 +538,8 @@
         nil
 
         (collection.root/is-root-collection? collection)
-        (assoc collection :can_write (get roots (:namespace collection)))
+        (assoc collection :can_write (and (get roots (:namespace collection))
+                                          (remote-sync-writable? collection)))
 
         :else
         (assoc collection :can_write
@@ -579,11 +586,13 @@
   "The ids among `collection-ids`, a nil id for the root Collection of the `:root-namespace` option included, of the
   Collections whose content the current user writes, from one permission read and, where synced content is read-only,
   one more: those they write, that remote sync leaves writable and, with the `:audit-rules?` option, as for Cards and
-  Dashboards, that aren't the audit Collection."
+  Dashboards, that aren't the audit Collection. The nil id counts as left writable by remote sync for every
+  `:root-namespace`, an always-synced one included."
   [collection-ids {:keys [audit-rules?] :as options}]
   (let [permissions   (perms/collection-permissions-for-user (api/current-user-info) (vec collection-ids)
                                                              (select-keys options [:root-namespace]))
-        sync-writable (remote-sync-writable-collection-ids (keys permissions))
+        sync-writable (cond-> (remote-sync-writable-collection-ids (keys permissions))
+                        (not (remote-sync-writable? {:namespace (:root-namespace options)})) (disj nil))
         audit-id      (when audit-rules? (:audit-collection-id (audit/audit-collection-ids)))]
     (into #{}
           (filter (fn [id]
@@ -773,6 +782,13 @@
   [{:keys [namespace]} :- [:or RootCollection CollectionInstance]]
   (= (some-> namespace name)
      (name shared-tenant-ns)))
+
+(defn first-location-segment-expr
+  "SQL expression for a collection's top-level ancestor path, e.g. `/3/` for `/3/14/` and `/` for the root.
+  SUBSTRING and POSITION work on all supported app databases without casting the ID."
+  [location-col]
+  [:substring location-col [:inline 1]
+   [:+ [:position [:literal "/"] [:substring location-col [:inline 2]]] [:inline 1]]])
 
 (mu/defn location-path :- LocationPath
   "Build a 'location path' from a sequence of `collections-or-ids`.
@@ -1236,9 +1252,11 @@
   and collection search results."
   [:id :name :authority_level :type])
 
-(defn- effective-parent-root []
+(defn- effective-parent-root
+  "The fields of `effective-parent-fields` of the root of `collection-namespace`."
+  [collection-namespace]
   (select-keys
-   (collection.root/root-collection-with-ui-details nil)
+   (collection.root/root-collection-with-ui-details collection-namespace)
    effective-parent-fields))
 
 (mi/define-batched-hydration-method effective-parent
@@ -1251,13 +1269,14 @@
         parent-ids      (->> collections
                              (map :effective_location)
                              (keep location-path->parent-id))
-        id->parent-coll (merge {nil (effective-parent-root)}
-                               (when (seq parent-ids)
-                                 (collections.db/collection-columns-by-ids effective-parent-fields parent-ids)))]
+        id->parent-coll (when (seq parent-ids)
+                          (collections.db/collection-columns-by-ids effective-parent-fields parent-ids))]
     (map
      (fn [collection]
        (let [parent-id (-> collection :effective_location location-path->parent-id)]
-         (assoc collection :effective_parent (id->parent-coll parent-id))))
+         (assoc collection :effective_parent (if parent-id
+                                               (get id->parent-coll parent-id)
+                                               (effective-parent-root (:namespace collection))))))
      collections)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
