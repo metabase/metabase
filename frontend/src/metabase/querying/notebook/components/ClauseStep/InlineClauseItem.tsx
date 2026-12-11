@@ -1,9 +1,17 @@
-import { type KeyboardEvent, type MouseEvent, useId, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { t } from "ttag";
 
 import { useClickOrDoubleClick } from "metabase/querying/common/hooks/use-click-or-double-click";
 import { Box, Icon, UnstyledButton } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
+import * as Lib from "metabase-lib";
 
 import { ExpressionNameInput } from "../ExpressionStep/ExpressionNameInput";
 import type { ExpressionPillRename } from "../ExpressionStep/ExpressionPill";
@@ -22,6 +30,8 @@ const ACTIVE_COLORS: Partial<Record<ColorName, ColorName>> = {
 type InlineClauseItemProps = {
   /** The position of a sortable clause. A draft has none. */
   index?: number;
+  /** The clause at this position, so that a rename can't go to another clause. */
+  clause?: Lib.Clause;
   color: ColorName;
   name: string;
   readOnly: boolean;
@@ -38,9 +48,13 @@ type InlineClauseItemProps = {
  * A clause that the step's inline editor opens, with Enter, Space or a click. With
  * `rename`, a double-click or F2 renames it, and a single click waits until it can't
  * become a double-click.
+ *
+ * Pills are keyed by position, so a rename ends without a change when another clause
+ * takes this position, or when the pill goes away.
  */
 export function InlineClauseItem({
   index,
+  clause,
   color,
   name,
   readOnly,
@@ -54,6 +68,8 @@ export function InlineClauseItem({
   const pillRef = useFocusAfterClose<HTMLDivElement>(isActive);
   const descriptionId = useId();
   const [isRenaming, setIsRenaming] = useState(false);
+  const renamedClauseRef = useRef<Lib.Clause | undefined>(undefined);
+  const isRenameDroppedRef = useRef(false);
   const delayedOpen = useClickOrDoubleClick(isRenaming ? undefined : onOpen);
   const handleClick = rename !== undefined ? delayedOpen : onOpen;
   const isFocusable = onOpen !== undefined || rename !== undefined;
@@ -62,9 +78,35 @@ export function InlineClauseItem({
     canRename: rename !== undefined,
   });
 
+  useLayoutEffect(() => {
+    const renamedClause = renamedClauseRef.current;
+    const isClauseReplaced =
+      renamedClause !== undefined &&
+      (clause === undefined || !Lib.isSameClause(renamedClause, clause));
+    if (isRenaming && isClauseReplaced) {
+      isRenameDroppedRef.current = true;
+      setIsRenaming(false);
+    }
+  }, [clause, isRenaming]);
+
+  useLayoutEffect(
+    () => () => {
+      isRenameDroppedRef.current = true;
+    },
+    [],
+  );
+
   const startRename = () => {
     if (rename?.onStart()) {
+      renamedClauseRef.current = clause;
+      isRenameDroppedRef.current = false;
       setIsRenaming(true);
+    }
+  };
+
+  const handleRename = (nextName: string) => {
+    if (!isRenameDroppedRef.current) {
+      rename?.onRename(nextName);
     }
   };
 
@@ -126,7 +168,7 @@ export function InlineClauseItem({
           <ExpressionNameInput
             name={rename.name}
             initialValue={isPlaceholder ? "" : rename.name}
-            onRename={rename.onRename}
+            onRename={handleRename}
             onClose={handleRenameClose}
           />
         </Box>

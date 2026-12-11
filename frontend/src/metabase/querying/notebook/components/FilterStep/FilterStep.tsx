@@ -84,6 +84,7 @@ export function FilterStep({
   const getInlineItem = (filter: Lib.FilterClause) =>
     isCustomExpressionFilter(query, stageIndex, filter)
       ? {
+          clause: filter,
           name: renderFilterName(filter),
           isActive: stepEditor.isEdited(filter),
           onOpen: () => stepEditor.openClause(filter),

@@ -132,6 +132,9 @@ function getClauseNames(query: Lib.Query) {
 function setup() {
   const query = createQuery();
   const onUpdateQuestion = jest.fn<void, [Question]>();
+  let setHostQuestion: (
+    update: (question: Question) => Question,
+  ) => void = () => undefined;
   setupDatabasesEndpoints([createSampleDatabase()]);
   setupAdhocQueryEndpoint(() => createMockDataset());
   mockGetBoundingClientRect();
@@ -140,6 +143,7 @@ function setup() {
     const [question, setQuestion] = useState(() =>
       new Question(createMockCard(), SAMPLE_METADATA).setQuery(query),
     );
+    setHostQuestion = setQuestion;
     return (
       <Notebook
         question={question}
@@ -164,7 +168,16 @@ function setup() {
     return question.query();
   }
 
-  return { query, onUpdateQuestion, getUpdatedQuery };
+  /** Changes the query from outside the notebook, as another view of the question can. */
+  function changeHostQuery(change: (query: Lib.Query) => Lib.Query) {
+    act(() =>
+      setHostQuestion((question) =>
+        question.setQuery(change(question.query())),
+      ),
+    );
+  }
+
+  return { query, onUpdateQuestion, getUpdatedQuery, changeHostQuery };
 }
 
 function getFilterStep() {
@@ -438,6 +451,67 @@ describe("Notebook > new custom filter and summary", () => {
 });
 
 describe("Notebook > rename a summary", () => {
+  async function startRename(name: string, nextName: string) {
+    act(() => within(getSummarizeStep()).getByRole("group", { name }).focus());
+    await userEvent.keyboard("{F2}");
+    const nameInput = await screen.findByLabelText(`Rename ${name}`);
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, nextName);
+    return nameInput;
+  }
+
+  it.each([
+    {
+      change: "moves",
+      changeQuery: (query: Lib.Query) => {
+        const [, averageOrder, maxTotal] = Lib.aggregations(query, 0);
+        return Lib.swapClauses(query, 0, averageOrder, maxTotal);
+      },
+    },
+    {
+      change: "is removed",
+      changeQuery: (query: Lib.Query) => {
+        const [, averageOrder] = Lib.aggregations(query, 0);
+        return Lib.removeClause(query, 0, averageOrder);
+      },
+    },
+  ])(
+    "should end a rename without a change when the summary $change",
+    async ({ changeQuery }) => {
+      const { onUpdateQuestion, changeHostQuery } = setup();
+      await startRename("Average order", "Renamed");
+
+      changeHostQuery(changeQuery);
+      await userEvent.keyboard("{Enter}");
+
+      expect(
+        screen.queryByLabelText("Rename Average order"),
+      ).not.toBeInTheDocument();
+      expect(onUpdateQuestion).not.toHaveBeenCalled();
+    },
+  );
+
+  it("should keep the typed name when another clause changes", async () => {
+    const { getUpdatedQuery, changeHostQuery } = setup();
+    const nameInput = await startRename("Average order", "Renamed");
+
+    changeHostQuery((query) => {
+      const [quantityFilter] = Lib.filters(query, 0);
+      return Lib.removeClause(query, 0, quantityFilter);
+    });
+    expect(nameInput).toHaveValue("Renamed");
+    await userEvent.type(nameInput, "{Enter}");
+
+    const { filters, aggregations } = getClauseNames(getUpdatedQuery());
+    expect(filters).toEqual(["Subtotal + Tax is greater than 100"]);
+    expect(aggregations).toEqual([
+      "Count",
+      "Renamed",
+      "Max of Total × 2",
+      "Total sum",
+    ]);
+  });
+
   it("should rename a custom summary on double-click, and keep the name after a formula edit", async () => {
     const { query, getUpdatedQuery } = setup();
 

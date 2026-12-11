@@ -93,6 +93,7 @@ export function AggregateStep({
   const getInlineItem = (aggregation: Lib.AggregationClause) =>
     isInlineAggregation(query, stageIndex, aggregation)
       ? {
+          clause: aggregation,
           name: renderAggregationName(aggregation),
           isActive: stepEditor.isEdited(aggregation),
           onOpen: () => stepEditor.openClause(aggregation),
