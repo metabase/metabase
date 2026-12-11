@@ -6,6 +6,7 @@ import {
   setupCardByEntityIdEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
+  setupCardQueryErrorEndpoint,
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupDatabaseEndpoints,
@@ -127,6 +128,7 @@ function makeMockNavigation(
 
 const setup = async ({
   isValidCard = true,
+  cardQueryError,
   title,
   withCustomLayout = false,
   withChartTypeSelector = false,
@@ -139,6 +141,7 @@ const setup = async ({
   Pick<BaseSdkQuestionProps, "initialSqlParameters"> &
     Pick<SdkQuestionDefaultViewProps, "withChartTypeSelector" | "title"> & {
       isValidCard?: boolean;
+      cardQueryError?: string;
       withCustomLayout?: boolean;
       cardId: BaseEntityId | CardId | null;
       deserializedCard?: UnsavedCard;
@@ -166,7 +169,14 @@ const setup = async ({
 
   setupTableEndpoints(TEST_TABLE);
 
-  setupCardQueryEndpoints(TEST_CARD, TEST_DATASET);
+  if (cardQueryError) {
+    setupCardQueryErrorEndpoint(TEST_CARD, {
+      status: 500,
+      error: cardQueryError,
+    });
+  } else {
+    setupCardQueryEndpoints(TEST_CARD, TEST_DATASET);
+  }
   setupCardDataset({ dataset: TEST_DATASET });
   setupAdhocQueryMetadataEndpoint(
     createMockCardQueryMetadata({ databases: [TEST_DB], tables: [TEST_TABLE] }),
@@ -287,6 +297,19 @@ describe("InteractiveQuestion", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       `Question ${TEST_CARD.id} not found. Make sure you pass the correct ID.`,
     );
+  });
+
+  it("should render the query error when the question exists but its query fails on the server (EMB-2655)", async () => {
+    const queryError = "Column with source :source/joins is missing join alias";
+    await setup({ cardQueryError: queryError });
+
+    expect(
+      await screen.findByText("There was a problem with your question"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/not found/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Show error details"));
+    expect(screen.getByText(queryError)).toBeVisible();
   });
 
   it.each([

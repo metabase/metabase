@@ -614,6 +614,26 @@ describe("scenarios > embedding-sdk > interactive-question", () => {
     });
   });
 
+  it("should show the query error, not a not found message, when the question's query fails on the server (EMB-2655)", () => {
+    const queryError = "Column with source :source/joins is missing join alias";
+    cy.intercept("POST", "/api/card/*/query", {
+      statusCode: 500,
+      body: { status: "failed", error: queryError },
+    });
+
+    mountInteractiveQuestion();
+
+    getSdkRoot().within(() => {
+      cy.findByText("There was a problem with your question").should(
+        "be.visible",
+      );
+      cy.findByText(/not found/).should("not.exist");
+
+      cy.findByText("Show error details").click();
+      cy.findByText(queryError).should("be.visible");
+    });
+  });
+
   it("should select sensible display for new questions (EMB-308)", () => {
     mountSdkContent(<InteractiveQuestion questionId="new" />);
     cy.log("Select data");

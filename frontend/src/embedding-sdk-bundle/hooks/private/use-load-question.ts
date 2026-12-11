@@ -133,6 +133,7 @@ export function useLoadQuestion({
     }
 
     setIsLoadInFlight(true);
+    let isQuestionLoaded = false;
 
     try {
       const questionState = await dispatch(
@@ -147,6 +148,7 @@ export function useLoadQuestion({
       );
 
       mergeQuestionState(questionState);
+      isQuestionLoaded = true;
       componentPerformance?.recordMark("metadata_end");
 
       const results = await runQuestionQuerySdk({
@@ -177,7 +179,20 @@ export function useLoadQuestion({
         return {};
       }
 
-      if (isStaticEmbeddingEntityLoadingError(err, { isGuestEmbed })) {
+      const isGuestEmbedLoadingError = isStaticEmbeddingEntityLoadingError(
+        err,
+        { isGuestEmbed },
+      );
+
+      // The question exists but its query failed on the server (a 5xx): show
+      // the query error, as the query builder does, not "Question not found".
+      if (isQuestionLoaded && !isGuestEmbedLoadingError) {
+        mergeQuestionState({ queryResults: [{ error: err }] });
+        setIsLoadInFlight(false);
+        return {};
+      }
+
+      if (isGuestEmbedLoadingError) {
         dispatch(
           setError({
             status: err.status,
