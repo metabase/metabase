@@ -392,15 +392,11 @@
                                          [:disable_links       {:default false} [:maybe :boolean]]
                                          [:collection_id       {:optional true} [:maybe ms/PositiveInt]]
                                          [:collection_position {:optional true} [:maybe ms/PositiveInt]]
-                                         [:dashboard_id        {:optional true} [:maybe ms/PositiveInt]]
-                                         [:parameters          {:optional true} [:maybe [:sequential ::parameters.schema/parameter-with-value]]]
-                                         [:alert_condition     {:optional true} [:maybe models.pulse/AlertConditions]]
-                                         [:alert_first_only    {:optional true} [:maybe :boolean]]
-                                         [:alert_above_goal    {:optional true} [:maybe :boolean]]]
+                                         [:dashboard_id        ms/PositiveInt]
+                                         [:parameters          {:optional true} [:maybe [:sequential ::parameters.schema/parameter-with-value]]]]
    request]
   (perms/check-has-application-permission :subscription false)
-  (when-let [dashboard-id (:dashboard_id body)]
-    (api/read-check (pulse.db/dashboard dashboard-id)))
+  (api/read-check (pulse.db/dashboard (:dashboard_id body)))
   ;; Check permissions on cards that exist. Placeholders and iframes don't matter.
   (check-card-read-permissions
    (remove (fn [{:keys [id display]}]

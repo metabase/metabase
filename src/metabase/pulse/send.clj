@@ -1,5 +1,5 @@
 (ns metabase.pulse.send
-  "Code related to sending Pulses (Alerts or Dashboard Subscriptions)."
+  "Code related to sending Pulses (Dashboard Subscriptions)."
   (:require
    [clojure.string :as str]
    [medley.core :as m]
@@ -9,7 +9,6 @@
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.task-history.core :as task-history]
    [metabase.util :as u]
-   [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]))
 
@@ -18,11 +17,6 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                         Creating Notifications To Send                                         |
 ;;; +----------------------------------------------------------------------------------------------------------------+
-
-(defn- alert-or-pulse [pulse]
-  (if (:dashboard_id pulse)
-    :pulse
-    :alert))
 
 (defn- channel-recipients
   [pulse-channel]
@@ -64,44 +58,24 @@
      :attachment_only (boolean (get-in pulse-channel [:details :attachment_only]))
      :include_pdf     (boolean (get-in pulse-channel [:details :include_pdf]))}))
 
-(defn- maybe-name [x] (some-> x name))
-
 (defn- notification-info
   [pulse dashboard pulse-channel]
-  (if (= :pulse (alert-or-pulse pulse))
-    {:id                     (:id pulse)
-     :payload_type           :notification/dashboard
-     :creator_id             (:creator_id pulse)
-     :payload                {:id                               (:id pulse)
-                              :dashboard_id                     (:id dashboard)
-                              :parameters                       (:parameters pulse)
-                              :skip_if_empty                    (:skip_if_empty pulse)
-                              :disable_links                    (:disable_links pulse)
-                              :dashboard_subscription_dashcards (map
-                                                                 #(merge {:card_id (:id %)
-                                                                          :dashboard_card_id (:dashboard_card_id %)}
-                                                                         (select-keys % [:include_xls :include_csv :pivot_results :format_rows]))
-                                                                 (:cards pulse))}
-     ;; only a dashboard subscription email has a subject; an alert handler must not carry the key
-     :handlers               [(m/assoc-some (get-notification-handler pulse-channel)
-                                            :subject (get-in pulse-channel [:details :subject]))]}
-    {:id            (:id pulse)
-     :payload_type  :notification/card
-     :creator_id    (:creator_id pulse)
-     :payload       {:id             (:id pulse)
-                     :card_id        (:id (-> pulse :cards first))
-                     :send_once      (true? (:alert_first_only pulse))
-                     :send_condition (cond
-                                       (= "rows" (:alert_condition pulse)) :has_result
-                                       (:alert_above_goal pulse)           :goal_above
-                                       :else                               :goal_below)}
-
-     :subscriptions [{:type :notification-subscription/cron
-                      :cron_schedule (u.cron/schedule-map->cron-string (-> (select-keys pulse-channel u.cron/schedule-keys)
-                                                                           (update :schedule_type maybe-name)
-                                                                           (update :schedule_day maybe-name)
-                                                                           (update :schedule_frame maybe-name)))}]
-     :handlers      [(get-notification-handler pulse-channel)]}))
+  {:id           (:id pulse)
+   :payload_type :notification/dashboard
+   :creator_id   (:creator_id pulse)
+   :payload      {:id                               (:id pulse)
+                  :dashboard_id                     (:id dashboard)
+                  :parameters                       (:parameters pulse)
+                  :skip_if_empty                    (:skip_if_empty pulse)
+                  :disable_links                    (:disable_links pulse)
+                  :dashboard_subscription_dashcards (map
+                                                     #(merge {:card_id (:id %)
+                                                              :dashboard_card_id (:dashboard_card_id %)}
+                                                             (select-keys % [:include_xls :include_csv :pivot_results :format_rows]))
+                                                     (:cards pulse))}
+   ;; only a dashboard subscription email has a subject
+   :handlers     [(m/assoc-some (get-notification-handler pulse-channel)
+                                :subject (get-in pulse-channel [:details :subject]))]})
 
 (defn- delivery-failure?
   "Whether `e`, thrown by [[notification/send-notification!]], is a delivery failure."
@@ -185,14 +159,16 @@
   [{:keys [dashboard_id], :as pulse} & {:keys [channel-ids async?]
                                         :or   {async? false}}]
   {:pre [(map? pulse) (integer? (:creator_id pulse))]}
-  ;; with-task-run is a no-op if already nested (e.g., from scheduler)
-  (task-history/with-task-run (some-> (pulse->task-run-info pulse)
-                                      (assoc :auto-complete (not async?)))
-    (let [dashboard (pulse.db/dashboard dashboard_id)
-          pulse     (-> (mi/instance :model/Pulse pulse)
-                        ;; This is usually already done by this step, in the `send-pulses` task which uses `retrieve-pulse`
-                        ;; to fetch the Pulse.
-                        models.pulse/hydrate-notification
-                        (merge (when channel-ids {:channel-ids channel-ids})))]
-      (when (not (:archived dashboard))
-        (send-pulse!* pulse dashboard async?)))))
+  (if-not dashboard_id
+    (log/warnf "Pulse %s has no dashboard and is not a dashboard subscription, skipping." (:id pulse))
+    ;; with-task-run is a no-op if already nested (e.g., from scheduler)
+    (task-history/with-task-run (some-> (pulse->task-run-info pulse)
+                                        (assoc :auto-complete (not async?)))
+      (let [dashboard (pulse.db/dashboard dashboard_id)
+            pulse     (-> (mi/instance :model/Pulse pulse)
+                          ;; This is usually already done by this step, in the `send-pulses` task which uses `retrieve-pulse`
+                          ;; to fetch the Pulse.
+                          models.pulse/hydrate-notification
+                          (merge (when channel-ids {:channel-ids channel-ids})))]
+        (when (not (:archived dashboard))
+          (send-pulse!* pulse dashboard async?))))))
