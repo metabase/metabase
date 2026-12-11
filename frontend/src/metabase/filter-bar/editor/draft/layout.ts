@@ -14,7 +14,7 @@ import {
   valueContent,
 } from "../nodes/nodes";
 
-import { findDraftAt, getInputs, readDraft } from "./read";
+import { findDraftAt, getDefaultStep, getInputs, readDraft } from "./read";
 import {
   type ColumnPart,
   type DraftLayout,
@@ -45,7 +45,10 @@ const getCaretOffset = (nodes: readonly PmNode[], caretIndex: number) => {
   return before + 1 + (nodes[caretIndex]?.content.size ?? 0);
 };
 
-const layoutDraft = (parts: DraftParts, step: DraftStep): DraftLayout => {
+const layoutDraft = (
+  parts: DraftParts,
+  step: DraftStep | null,
+): DraftLayout => {
   const valuesPart = parts.valuesPart ?? buildValuesPart(parts);
   const texts = parts.values.map(String);
 
@@ -53,7 +56,7 @@ const layoutDraft = (parts: DraftParts, step: DraftStep): DraftLayout => {
   const operator = parts.operator ? [operatorContent(parts.operator)] : [];
   const listContent = valuesPart ? [valueContent(valuesPart)] : [];
   const fixed = [...column, ...operator];
-  return match(step)
+  return match(step ?? getDefaultStep(parts))
     .with("column", () => ({
       content: [inputContent(parts.column), ...operator, ...listContent],
       caretIndex: 0,
@@ -132,7 +135,7 @@ export const placeDraftInput = (
   editor: Editor,
   draft: DraftPos,
   parts: DraftParts,
-  step: DraftStep,
+  step: DraftStep | null,
 ) => {
   const { state } = editor;
   const { content, caretIndex } = layoutDraft(parts, step);
@@ -155,7 +158,7 @@ export const insertPillDraft = <F>(
   range: Range,
   pill: PillToken<F>,
   parts: DraftParts,
-  step: DraftStep,
+  step: DraftStep | null,
 ) => {
   const { state } = editor;
   const { content, caretIndex } = layoutDraft(parts, step);

@@ -20,7 +20,13 @@ import {
   getDraftRange,
   readDraft,
 } from "./read";
-import type { ColumnPart, DraftPos, DraftState, DraftStep } from "./types";
+import type {
+  ColumnPart,
+  DraftParts,
+  DraftPos,
+  DraftState,
+  DraftStep,
+} from "./types";
 
 const splitList = (text: string) =>
   text
@@ -45,9 +51,17 @@ export const commitFilter = <F>(
   placePill(editor, range, token, targetTree);
 };
 
-export const getValueStep = (draft: DraftState) => {
-  const { column, operator: operatorPart, step, text, values } = draft;
-  if (!column || !operatorPart || step !== "value") {
+const getCompleteParts = (draft: DraftState) => {
+  const {
+    column,
+    operator: operatorPart,
+    step,
+    allowedSteps,
+    text,
+    values,
+  } = draft;
+  const isAtLastStep = step === allowedSteps.at(-1);
+  if (!column || !operatorPart || !isAtLastStep) {
     return null;
   }
   const { operator } = operatorPart;
@@ -60,17 +74,20 @@ export const getValueStep = (draft: DraftState) => {
   };
 };
 
+export const getValueStep = (draft: DraftState) =>
+  draft.step === "value" ? getCompleteParts(draft) : null;
+
 export const commitDraft = <F>(
   context: ExtensionContext<F>,
   editor: Editor,
   draft: DraftPos,
 ) => {
   const { getAdapter } = context;
-  const step = getValueStep(readDraft(draft));
-  if (!step) {
+  const parts = getCompleteParts(readDraft(draft));
+  if (!parts) {
     return false;
   }
-  const { column, targetTree, operator, values } = step;
+  const { column, targetTree, operator, values } = parts;
   const hasValues = match(operator.valueKind)
     .with("none", () => true)
     .with(
@@ -87,14 +104,31 @@ export const commitDraft = <F>(
   return true;
 };
 
+/** Places the draft at its default step, and commits it if it takes no values */
+const placeDraftParts = <F>(
+  context: ExtensionContext<F>,
+  editor: Editor,
+  draft: DraftPos,
+  parts: DraftParts,
+) => {
+  placeDraftInput(editor, draft, parts, null);
+  const placedDraft = findDraftAt(editor.state.selection.$from);
+  const takesNoValues =
+    placedDraft !== undefined &&
+    !readDraft(placedDraft).allowedSteps.includes("value");
+  if (placedDraft && takesNoValues) {
+    commitDraft(context, editor, placedDraft);
+  }
+};
+
 export const pickColumn = <F>(
-  { getAdapter }: ExtensionContext<F>,
+  context: ExtensionContext<F>,
   editor: Editor,
   range: Range,
   column: FilterColumn,
   targetTree: number,
 ) => {
-  const operators = getAdapter().tree(targetTree).operators(column);
+  const operators = context.getAdapter().tree(targetTree).operators(column);
   const columnPart: ColumnPart = { type: "column", column, targetTree };
   const draft = findDraftStartingAt(editor.state.doc, range.from);
   const parts = draft ? readDraft(draft) : null;
@@ -106,16 +140,11 @@ export const pickColumn = <F>(
   const keepsOperator = operators
     .flat()
     .some(({ operator }) => operator === previous?.operator);
-  placeDraftInput(
-    editor,
-    draft,
-    {
-      column: columnPart,
-      operator: keepsOperator ? parts.operator : null,
-      values: keepsOperator ? parts.values : [],
-    },
-    keepsOperator ? "value" : "operator",
-  );
+  placeDraftParts(context, editor, draft, {
+    column: columnPart,
+    operator: keepsOperator ? parts.operator : null,
+    values: keepsOperator ? parts.values : [],
+  });
 };
 
 export const pickExternalEditor = <F>(
@@ -151,25 +180,18 @@ export const pickOperator = <F>(
   const previous = operatorPart?.operator;
   const keepsValues = previous?.valueKind === operator.valueKind;
   const values = keepsValues ? previousValues : [];
-  placeDraftInput(
-    editor,
-    draft,
-    { column, operator: { type: "operator", operator }, values },
-    "value",
-  );
-  if (operator.valueKind === "none") {
-    const placedDraft = findDraftAt(editor.state.selection.$from);
-    if (placedDraft) {
-      commitDraft(context, editor, placedDraft);
-    }
-  }
+  placeDraftParts(context, editor, draft, {
+    column,
+    operator: { type: "operator", operator },
+    values,
+  });
 };
 
 export const editPill = <F>(
   { openExternalEditor }: ExtensionContext<F>,
   editor: Editor,
   pos: number,
-  step: DraftStep = "value",
+  step: DraftStep | null = null,
 ) => {
   const node = editor.state.doc.nodeAt(pos);
   const token = isPillNode(node) ? getPillToken<F>(node) : null;

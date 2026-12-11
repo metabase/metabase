@@ -16,24 +16,26 @@ import type { DraftPos, DraftState, DraftStep } from "../types";
 
 import { abandonDraft } from "./lifecycle";
 
-export const finishPartEdit = (editor: Editor, draft: DraftPos) =>
-  readDraft(draft).edited !== null &&
-  placeDraftInput(editor, draft, readDraft(draft), "value");
+/** Puts the edited part back and focuses the last part instead */
+export const finishPartEdit = (editor: Editor, draft: DraftPos) => {
+  const parts = readDraft(draft);
+  const isAtDefaultStep = parts.step === parts.allowedSteps.at(-1);
+  return (
+    parts.edited !== null &&
+    !isAtDefaultStep &&
+    placeDraftInput(editor, draft, parts, null)
+  );
+};
 
 const getNextStep = (
-  { step, column, operator }: DraftState,
+  { step, allowedSteps }: DraftState,
   isBackward: boolean,
 ): DraftStep | null => {
-  if (isBackward) {
-    if (step === "value" && operator) {
-      return "operator";
-    }
-    return step === "operator" && column ? "column" : null;
+  const index = allowedSteps.indexOf(step);
+  if (index < 0) {
+    return null;
   }
-  if (step === "column" && column) {
-    return "operator";
-  }
-  return step === "operator" && operator ? "value" : null;
+  return allowedSteps[index + (isBackward ? -1 : 1)] ?? null;
 };
 
 const tabToPart = (editor: Editor, isBackward: boolean) => {

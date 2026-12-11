@@ -57,7 +57,7 @@ export const createDraftClick = <F>(context: ExtensionContext<F>) =>
                 return false;
               }
               const field = getClickedField(event);
-              editPill(context, editor, nodePos, part ?? "value");
+              editPill(context, editor, nodePos, part);
               if (field !== null) {
                 placeCaretInField(editor, field);
               }
