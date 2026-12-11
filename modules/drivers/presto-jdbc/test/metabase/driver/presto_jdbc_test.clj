@@ -27,7 +27,7 @@
    (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
    (java.io File)
    (java.net InetSocketAddress)
-   (java.sql DriverManager SQLException)
+   (java.sql DriverManager SQLException SQLTimeoutException)
    (java.util Properties)))
 
 (set! *warn-on-reflection* true)
@@ -47,10 +47,13 @@
                                                           "test_data_users"}
                                                         :name)) %)))))))
 
-(deftest ^:parallel exceeded-time-limit-is-query-canceled-test
-  (testing "Presto's time-limit error counts as a canceled query, so a slow SELECT probe keeps its table; an access error does not"
-    (is (true? (driver/query-canceled? :presto-jdbc (SQLException. "Query exceeded maximum time limit of 15.00s" "" 131075))))
-    (is (false? (driver/query-canceled? :presto-jdbc (SQLException. "Access Denied: Cannot select from table" "" 4))))))
+(deftest ^:parallel query-canceled-test
+  (testing "Presto time-limit errors count as cancellations"
+    (is (true? (driver/query-canceled? :presto-jdbc (SQLException. "Time limit exceeded" nil 131075)))))
+  (testing "JDBC timeout exceptions count as cancellations"
+    (is (true? (driver/query-canceled? :presto-jdbc (SQLTimeoutException.)))))
+  (testing "Access errors do not count as cancellations"
+    (is (false? (driver/query-canceled? :presto-jdbc (SQLException. "Access denied" nil 4))))))
 
 (deftest ^:parallel describe-table-test
   (mt/test-driver :presto-jdbc
@@ -240,7 +243,7 @@
 (deftest describe-database-skips-unreadable-tables-test
   (mt/test-driver :presto-jdbc
     (testing "describe-database skips a view whose source table was dropped"
-      (let [schema "unreadable_schema"
+      (let [schema   "unreadable_schema"
             drop-all [(format "DROP VIEW IF EXISTS %s.broken_view" schema)
                       (format "DROP TABLE IF EXISTS %s.dropped_table" schema)
                       (format "DROP TABLE IF EXISTS %s.readable_table" schema)
@@ -256,9 +259,8 @@
           (mt/with-temp [:model/Database db {:engine  :presto-jdbc
                                              :name    "Temp Presto JDBC unreadable tables DB"
                                              :details (assoc (clone-db-details) :schema schema)}]
-            (mt/with-db db
-              (is (= #{{:name "readable_table" :schema schema}}
-                     (:tables (driver/describe-database :presto-jdbc (lib.metadata/database (mt/metadata-provider))))))))
+            (is (= #{{:name "readable_table", :schema schema}}
+                   (:tables (driver/describe-database :presto-jdbc (driver.u/ensure-lib-database db))))))
           (finally
             (execute-ddl! drop-all)))))))
 
