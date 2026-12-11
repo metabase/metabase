@@ -106,21 +106,38 @@
              [:in :subject.database_id database-ids]]
             synced-only?))
 
-(mu/defn untested-segments :- [:sequential ::untested-subject]
-  "The segments of the active Tables of the Databases with `database-ids` that have no SegmentTest, leaving out archived
-  ones; with `synced-only?`, only the ones remote sync syncs."
-  [{:keys [database-ids synced-only?]} :- ::untested-opts]
-  (untested :model/Segment "segment" false :model/SegmentTest :segment_id
+(mu/defn- untested-table-subjects :- [:sequential ::untested-subject]
+  "The rows of `subject-model` that no row of `test-model` names in `subject-key`, each with `kind` under `:kind`, on
+  the active Tables of the Databases with `database-ids`, leaving out archived ones and those whose definition is
+  empty; with `synced-only?`, only the ones remote sync syncs."
+  [subject-model                       :- :keyword
+   kind                                :- :string
+   test-model                          :- :keyword
+   subject-key                         :- :keyword
+   {:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested subject-model kind false test-model subject-key
             [:and
              [:= :subject.archived false]
              [:not= :subject.definition "{}"]
              [:exists ^:allow-subquery {:select [1]
-                                        :from   [[(t2/table-name :model/Table) :segment_table]]
+                                        :from   [[(t2/table-name :model/Table) :subject_table]]
                                         :where  [:and
-                                                 [:= :segment_table.id :subject.table_id]
-                                                 [:= :segment_table.active true]
-                                                 [:in :segment_table.db_id database-ids]]}]]
+                                                 [:= :subject_table.id :subject.table_id]
+                                                 [:= :subject_table.active true]
+                                                 [:in :subject_table.db_id database-ids]]}]]
             synced-only?))
+
+(mu/defn untested-segments :- [:sequential ::untested-subject]
+  "The segments that have no SegmentTest, of the active Tables of the Databases with `database-ids`, leaving out
+  archived ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
+  [opts :- ::untested-opts]
+  (untested-table-subjects :model/Segment "segment" :model/SegmentTest :segment_id opts))
+
+(mu/defn untested-measures :- [:sequential ::untested-subject]
+  "The measures that have no MeasureTest, of the active Tables of the Databases with `database-ids`, leaving out
+  archived ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
+  [opts :- ::untested-opts]
+  (untested-table-subjects :model/Measure "measure" :model/MeasureTest :measure_id opts))
 
 (mu/defn databases :- [:sequential [:map
                                     [:id       ::lib.schema.id/database]
@@ -130,6 +147,12 @@
   adds them to a row read with its id and engine."
   []
   (t2/select [:model/Database :id :engine]))
+
+(mu/defn synced-measure-tests-clause :- [:fn vector?]
+  "The clause over the MeasureTest table aliased `alias` selecting the tests of the measures remote sync syncs."
+  [alias :- :keyword
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  (remote-sync/synced-fk-clause alias :measure_id :model/Measure opts))
 
 (mu/defn transform-tests :- [:sequential ::data-testing.schema/transform-test]
   "The TransformTests in name order, only those of the Transform with `:transform-id` when it is given."
@@ -318,7 +341,17 @@
 
 (def ^:private saved-test-model
   "The models of the saved tests."
-  [:enum :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest])
+  [:enum :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest])
+
+(mu/defn saved-test-count :- :int
+  "The number of saved tests of `model`."
+  [model :- saved-test-model]
+  (t2/count model))
+
+(mu/defn test-run-count-since :- :int
+  "The number of DataTestRuns started at or after `since`."
+  [since :- ms/TemporalInstant]
+  (t2/count :model/DataTestRun :start_time [:>= since]))
 
 (mu/defn saved-test-ids-of-subjects :- [:sequential ms/PositiveInt]
   "The ids of the tests of `model` whose `subject-column` holds one of `subject-ids`."
@@ -662,6 +695,29 @@
                                               [:include-archived? {:optional true} [:maybe :boolean]]]]
   (tests-of-subjects :model/SegmentTest :segment_id :model/Segment segment-id include-archived?))
 
+(mu/defn measure
+  "The Measure with `measure-id`, or nil."
+  [measure-id :- ::lib.schema.id/measure]
+  (t2/select-one :model/Measure :id measure-id))
+
+(mu/defn measures-by-ids
+  "The Measures with `measure-ids`."
+  [measure-ids :- [:sequential ::lib.schema.id/measure]]
+  (app-db/select-batched #(t2/select :model/Measure :id [:in %]) measure-ids))
+
+(mu/defn measure-test :- [:maybe ::data-testing.schema/measure-test]
+  "The MeasureTest with `id`, or nil."
+  [id :- ms/PositiveInt]
+  (t2/select-one :model/MeasureTest :id id))
+
+(mu/defn measure-tests :- [:sequential ::data-testing.schema/measure-test]
+  "The MeasureTests in name order: only those of the Measure with `:measure-id` when it is given, and those of archived
+  Measures only when `:include-archived?`."
+  [{:keys [measure-id include-archived?]} :- [:map {:closed true}
+                                              [:measure-id        {:optional true} [:maybe ::lib.schema.id/measure]]
+                                              [:include-archived? {:optional true} [:maybe :boolean]]]]
+  (tests-of-subjects :model/MeasureTest :measure_id :model/Measure measure-id include-archived?))
+
 (mu/defn transform
   "The Transform with `transform-id`, or nil."
   [transform-id :- ::lib.schema.id/transform]
@@ -708,18 +764,33 @@
         (t2/hydrate [:card [:collection :effective_ancestors]])
         (->> (mapv (fn [row] (update row :card #(some-> % (update :collection (fn [collection] (or collection root)))))))))))
 
+(mu/defn- synced-table-subject-test-items :- [:sequential ::data-testing.schema/saved-test]
+  "The saved tests of `model` with `ids`, each with, under `hydration-key`, the row that its `subject-key` column
+  names, with that row's Table and the Table's Collection and ancestors, as remote sync lists them."
+  [model         :- :keyword
+   subject-key   :- :keyword
+   hydration-key :- :keyword
+   ids           :- [:sequential pos-int?]]
+  (let [root (collection.root/hydrated-root-collection)]
+    (-> (app-db/select-batched #(t2/select [model :id :name subject-key] :id [:in %]) ids)
+        (t2/hydrate [hydration-key [:table [:collection :effective_ancestors]]])
+        (->> (mapv (fn [row]
+                     (update row hydration-key
+                             (fn [subject]
+                               (some-> subject
+                                       (update :table #(some-> % (update :collection (fn [collection] (or collection root))))))))))))))
+
 (mu/defn synced-segment-test-items :- [:sequential ::data-testing.schema/segment-test]
   "The SegmentTests with `ids`, with their Segment, its Table, and the Table's Collection and ancestors, as remote sync
   lists them."
   [ids :- [:sequential pos-int?]]
-  (let [root (collection.root/hydrated-root-collection)]
-    (-> (app-db/select-batched #(t2/select [:model/SegmentTest :id :name :segment_id] :id [:in %]) ids)
-        (t2/hydrate [:segment [:table [:collection :effective_ancestors]]])
-        (->> (mapv (fn [row]
-                     (update row :segment
-                             (fn [segment]
-                               (some-> segment
-                                       (update :table #(some-> % (update :collection (fn [collection] (or collection root))))))))))))))
+  (synced-table-subject-test-items :model/SegmentTest :segment_id :segment ids))
+
+(mu/defn synced-measure-test-items :- [:sequential ::data-testing.schema/measure-test]
+  "The MeasureTests with `ids`, with their Measure, its Table, and the Table's Collection and ancestors, as remote sync
+  lists them."
+  [ids :- [:sequential pos-int?]]
+  (synced-table-subject-test-items :model/MeasureTest :measure_id :measure ids))
 
 (def ^:private run-model
   "A model of the runs of this module whose rows the run tracking heartbeats and reaps."

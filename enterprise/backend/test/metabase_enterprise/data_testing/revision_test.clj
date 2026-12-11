@@ -6,11 +6,13 @@
    [metabase-enterprise.data-testing.models.action-test :as data-testing.models.action-test]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.models.data-test-run]
+   [metabase-enterprise.data-testing.models.measure-test :as data-testing.models.measure-test]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.measures.models.measure :as measure]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -695,11 +697,14 @@
                        :model/Card      {card-1 :id}      {:name "Revenue"}
                        :model/Card      {card-2 :id}      {:name "Refunds"}
                        :model/Segment   {segment-1 :id}   (data-testing.test-util/segment-on (mt/id :people) "From Google")
-                       :model/Segment   {segment-2 :id}   (data-testing.test-util/segment-on (mt/id :people) "From Twitter")]
+                       :model/Segment   {segment-2 :id}   (data-testing.test-util/segment-on (mt/id :people) "From Twitter")
+                       :model/Measure   {measure-1 :id}   (data-testing.test-util/measure-on (mt/id :people) "Google people")
+                       :model/Measure   {measure-2 :id}   (data-testing.test-util/measure-on (mt/id :people) "Twitter people")]
           (doseq [[model subject-key [from from-name] [to to-name]]
                   [["TransformTest" :transform_id [transform-1 "Orders summary"] [transform-2 "People summary"]]
                    ["CardTest"      :card_id      [card-1 "Revenue"]               [card-2 "Refunds"]]
-                   ["SegmentTest"   :segment_id   [segment-1 "From Google"]        [segment-2 "From Twitter"]]]
+                   ["SegmentTest"   :segment_id   [segment-1 "From Google"]        [segment-2 "From Twitter"]]
+                   ["MeasureTest"   :measure_id   [measure-1 "Google people"]      [measure-2 "Twitter people"]]]
                   :let [before  {subject-key from :name "t" :description nil :inputs [] :expectations []}
                         strings #(let [after (merge before %)]
                                    (mapv str (revision.diff/diff-strings* model before after
@@ -865,6 +870,214 @@
               (is (= 1 (count history)))
               (is (not (re-find #"On the old segment" (pr-str history)))))))))))
 
+(deftest a-moved-measure-test-names-only-the-measures-the-reader-may-read-test
+  (let [moved (fn [from to]
+                (let [before {:measure_id from :name "t"}
+                      after  {:measure_id to :name "t"}]
+                  (mapv str (revision.diff/diff-strings* "MeasureTest" before after
+                                                         (revision/readable-names [before after])))))]
+    (testing "a reader sees the id of a measure they may not read, and the name of one they may"
+      (perms.tu/with-no-data-perms-for-all-users!
+        (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                      :perms/create-queries :query-builder}
+          (mt/with-perm-for-group-and-table! (perms-group/all-users) (mt/id :venues) :perms/view-data :blocked
+            (mt/with-temp [:model/Measure {hidden :id}  (data-testing.test-util/measure-on (mt/id :venues) "Cheap venues")
+                           :model/Measure {visible :id} (data-testing.test-util/measure-on (mt/id :people) "From Google")]
+              (mt/with-current-user (mt/user->id :rasta)
+                (testing "premise: rasta may read only the measure on the people table"
+                  (is (false? (boolean (mi/can-read? (t2/hydrate (t2/select-one :model/Measure :id hidden) :can_read)))))
+                  (is (true? (boolean (mi/can-read? (t2/hydrate (t2/select-one :model/Measure :id visible) :can_read))))))
+                (is (= [(str "moved this Measure test from #" hidden " to From Google")]
+                       (moved hidden visible))))
+              (testing "control: an admin sees both names"
+                (mt/with-current-user (mt/user->id :crowberto)
+                  (is (= ["moved this Measure test from Cheap venues to From Google"]
+                         (moved hidden visible))))))))))
+    (testing "a deleted measure is shown by its id, also to an admin"
+      (mt/with-temp [:model/Measure {deleted :id} (data-testing.test-util/measure-on (mt/id :people) "A measure")
+                     :model/Measure {visible :id} (data-testing.test-util/measure-on (mt/id :people) "From Google")]
+        (measure/delete-measures! [deleted])
+        (mt/with-current-user (mt/user->id :crowberto)
+          (is (= [(str "moved this Measure test from #" deleted " to From Google")]
+                 (moved deleted visible))))))))
+
+;;; ------------------------------------------------ Measure tests ------------------------------------------------
+
+(deftest measure-test-revision-serialization-test
+  (is (= {:measure_id 2 :name "No nulls" :description "Checks the output" :inputs [] :expectations []}
+         (revisions/snapshot :model/MeasureTest (t2/instance :model/MeasureTest
+                                                             {:id           1
+                                                              :entity_id    "test-entity-id"
+                                                              :measure_id   2
+                                                              :creator_id   3
+                                                              :name         "No nulls"
+                                                              :description  "Checks the output"
+                                                              :inputs       []
+                                                              :expectations []
+                                                              :created_at   :not-revisioned
+                                                              :updated_at   :not-revisioned})))))
+
+(deftest measure-test-create-update-and-revert-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/measure-on (mt/id :people) "A measure")]
+        (mt/with-model-cleanup [:model/MeasureTest]
+          (let [{measure-test-id :id} (first (data-testing.models.measure-test/create-measure-tests!
+                                              [(merge saved-test-defaults revertible {:measure_id measure-id
+                                                                                      :creator_id (mt/user->id :crowberto)
+                                                                                      :name       "Original"})]))]
+            (testing "creation records the initial revision"
+              (is (=? [{:is_creation true :user_id (mt/user->id :crowberto) :object {:measure_id measure-id :name "Original"}}]
+                      (revisions/revisions :model/MeasureTest measure-test-id))))
+            (data-testing.models.measure-test/update-measure-tests! [{:id measure-test-id :name "Renamed"}])
+            (testing "an update records the changed fields, and both history endpoints describe it"
+              (is (=? [{:is_creation false :object {:name "Renamed"}} {:is_creation true}]
+                      (revisions/revisions :model/MeasureTest measure-test-id)))
+              (let [expected [{:is_creation false :description "renamed this Measure test from \"Original\" to \"Renamed\"."}
+                              {:is_creation true :description "created this."}]]
+                (is (=? expected (mt/user-http-request :crowberto :get 200 "revision"
+                                                       :entity "measure-test" :id measure-test-id)))
+                (is (=? expected (mt/user-http-request :crowberto :get 200 (str "revision/measure-test/" measure-test-id))))))
+            (testing "a revert restores the saved test"
+              (let [creation (last (revisions/revisions :model/MeasureTest measure-test-id))]
+                (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                      {:entity "measure-test" :id measure-test-id :revision_id (:id creation)})
+                (is (= "Original" (t2/select-one-fn :name :model/MeasureTest :id measure-test-id)))))))))))
+
+(deftest measure-test-revert-requires-feature-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/measure-on (mt/id :people) "A measure")]
+      (mt/with-model-cleanup [:model/MeasureTest]
+        (let [{measure-test-id :id} (first (data-testing.models.measure-test/create-measure-tests!
+                                            [(merge saved-test-defaults revertible {:measure_id measure-id
+                                                                                    :creator_id (mt/user->id :rasta)
+                                                                                    :name       "Original"})]))]
+          (data-testing.models.measure-test/update-measure-tests! [{:id measure-test-id :name "Renamed"}])
+          (check-revert-requires-the-feature :model/MeasureTest "measure-test" measure-test-id #{} #{:transforms-testing}))))))
+
+(deftest measure-test-revert-checks-the-reverted-state-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
+      (testing "Reverting a measure test to a revision about a measure the user may not edit is refused"
+        (perms.tu/with-no-data-perms-for-all-users!
+          (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                        :perms/create-queries :query-builder-and-native}
+            (mt/with-perm-for-group-and-table! (perms-group/all-users) (mt/id :venues) :perms/view-data :blocked
+              (mt/with-temp [:model/Measure {hidden :id}  (data-testing.test-util/measure-on (mt/id :venues) "Venues")
+                             :model/Measure {visible :id} (data-testing.test-util/measure-on (mt/id :people) "People")]
+                (mt/with-model-cleanup [:model/MeasureTest]
+                  (let [{measure-test-id :id}
+                        (mt/with-current-user (mt/user->id :crowberto)
+                          (first (data-testing.models.measure-test/create-measure-tests!
+                                  [{:measure_id   hidden
+                                    :name         "Test"
+                                    :inputs       [{:table   {:schema "public" :name "venues"}
+                                                    :format  :rows
+                                                    :columns [{:name "id" :cast_type "INTEGER"}]
+                                                    :rows    [{"id" 1}]}]
+                                    :expectations [{:type :empty :name "none" :sql "SELECT * FROM {{output}} WHERE result < 0"}]
+                                    :creator_id   (mt/user->id :crowberto)}])))
+                        _        (mt/with-current-user (mt/user->id :crowberto)
+                                   (data-testing.models.measure-test/update-measure-tests!
+                                    [{:id measure-test-id :measure_id visible}]))
+                        creation (last (revisions/revisions :model/MeasureTest measure-test-id))
+                        revert   {:entity "measure-test" :id measure-test-id :revision_id (:id creation)}]
+                    (mt/with-data-analyst-role! (mt/user->id :lucky)
+                      (testing "premise: lucky may edit the test as it is now, and not the measure of the revision"
+                        (mt/with-current-user (mt/user->id :lucky)
+                          (is (true? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/MeasureTest :id measure-test-id)
+                                                                         :can_write)))))
+                          (is (false? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/Measure :id hidden)
+                                                                          :can_write)))))))
+                      (is (= "You don't have permissions to do that."
+                             (mt/user-http-request :lucky :post 403 "revision/revert" revert)))
+                      (testing "the test still covers the measure lucky may edit"
+                        (is (= visible (t2/select-one-fn :measure_id :model/MeasureTest :id measure-test-id)))))
+                    (testing "control: an admin reverts the test onto the first measure"
+                      (mt/user-http-request :crowberto :post 200 "revision/revert" revert)
+                      (is (= hidden (t2/select-one-fn :measure_id :model/MeasureTest :id measure-test-id))))))))))))))
+
+(deftest measure-test-revert-to-sql-inputs-needs-native-access-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
+      (testing "A user without native query access may not revert a measure test to a revision with an SQL input"
+        (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/from-google-measure)]
+          (mt/with-model-cleanup [:model/MeasureTest]
+            (let [sql-inputs    [{:table  {:schema "public" :name "people"}
+                                  :format "sql"
+                                  :sql    "SELECT 1 AS id, 'Google' AS source"}]
+                  {test-id :id} (mt/user-http-request :crowberto :post 200 "ee/measure-test"
+                                                      {:measure_id   measure-id
+                                                       :name         "Test"
+                                                       :inputs       sql-inputs
+                                                       :expectations data-testing.test-util/google-measure-expectations})
+                  test-path     (str "ee/measure-test/" test-id)
+                  _             (mt/user-http-request :crowberto :put 200 test-path
+                                                      {:inputs data-testing.test-util/google-measure-inputs})
+                  input-format  #(t2/select-one-fn (comp :format first :inputs) :model/MeasureTest :id test-id)
+                  creation      (last (revisions/revisions :model/MeasureTest test-id))
+                  revert        {:entity "measure-test" :id test-id :revision_id (:id creation)}]
+              (testing "premise: the creation revision has the SQL input, and the test now has rows"
+                (is (=? {:is_creation true :object {:inputs [{:format :sql}]}} creation))
+                (is (= :rows (input-format))))
+              (perms.tu/with-no-data-perms-for-all-users!
+                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                              :perms/create-queries :query-builder}
+                  (mt/with-data-analyst-role! (mt/user->id :lucky)
+                    (testing "control: lucky may edit the test, and lucky's edit to the SQL input is refused"
+                      (is (=? {:name "Renamed"} (mt/user-http-request :lucky :put 200 test-path {:name "Renamed"})))
+                      (mt/user-http-request :lucky :put 403 test-path {:inputs sql-inputs})
+                      (is (= :rows (input-format))))
+                    (testing "a revert to the SQL input is refused, and leaves the inputs"
+                      (mt/user-http-request :lucky :post 403 "revision/revert" revert)
+                      (is (= :rows (input-format)))))))
+              (testing "control: an admin reverts the test to the SQL input"
+                (mt/user-http-request :crowberto :post 200 "revision/revert" revert)
+                (is (= :sql (input-format)))))))))))
+
+(deftest measure-test-revision-history-after-the-old-measure-is-deleted-test
+  (mt/with-premium-features #{:transforms-testing}
+    (testing "After a measure test moves to another measure and the old one is deleted, the history loads and hides the revision about the deleted measure from a non-admin"
+      (mt/with-temp [:model/Measure {old-measure :id} (data-testing.test-util/measure-on (mt/id :people) "A measure")
+                     :model/Measure {new-measure :id} (data-testing.test-util/measure-on (mt/id :people) "A measure")]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (mt/with-temp [:model/MeasureTest {measure-test-id :id} {:measure_id old-measure :name "On the old measure"}]
+            (data-testing.models.measure-test/update-measure-tests! [{:id measure-test-id :measure_id new-measure :name "On the new measure"}])
+            (measure/delete-measures! [old-measure])
+            (testing "premise: the old measure is gone and the test remains"
+              (is (not (t2/exists? :model/Measure :id old-measure)))
+              (is (t2/exists? :model/MeasureTest :id measure-test-id)))
+            (let [history (mt/user-http-request :rasta :get 200 (str "revision/measure-test/" measure-test-id))]
+              (is (=? [{:is_creation false}] history))
+              (is (= 1 (count history)))
+              (is (not (re-find #"On the old measure" (pr-str history)))))))))))
+
+(deftest measure-test-revision-revert-restores-now-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/from-google-measure)]
+          (mt/with-model-cleanup [:model/MeasureTest]
+            (let [{measure-test-id :id} (first (data-testing.models.measure-test/create-measure-tests!
+                                                [{:measure_id   measure-id
+                                                  :name         "Test"
+                                                  :inputs       (mapv #(update % :format keyword)
+                                                                      data-testing.test-util/google-measure-inputs)
+                                                  :expectations (mapv #(update % :type keyword)
+                                                                      data-testing.test-util/google-measure-expectations)
+                                                  :creator_id   (mt/user->id :crowberto)
+                                                  :now          (t/offset-date-time "2026-10-13T00:00:00Z")}]))
+                  revisions             #(revisions/revisions :model/MeasureTest measure-test-id)]
+              (data-testing.models.measure-test/update-measure-tests! [{:id measure-test-id :now nil}])
+              (testing "an update of `now` is recorded"
+                (is (= 2 (count (revisions))))
+                (is (=? {:object {:now nil}} (first (revisions)))))
+              (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                    {:entity "measure-test" :id measure-test-id :revision_id (:id (last (revisions)))})
+              (testing "a revert restores the moment"
+                (is (= (t/instant "2026-10-13T00:00:00Z")
+                       (some-> (t2/select-one-fn :now :model/MeasureTest :id measure-test-id) t/instant)))))))))))
+
 (deftest revert-to-a-revision-without-now-clears-now-test
   (mt/test-driver :postgres
     (testing "a revision written before tests had `now` has no `:now`; reverting to it returns the test to the real clock"
@@ -881,13 +1094,19 @@
                            :model/Segment       {segment-id :id}        (data-testing.test-util/segment-on (mt/id :people)
                                                                                                            "A segment")
                            :model/SegmentTest   {segment-test-id :id}   (merge revertible
-                                                                               {:segment_id segment-id :name "Before"})]
+                                                                               {:segment_id segment-id :name "Before"})
+                           :model/Measure       {measure-id :id}        (data-testing.test-util/measure-on (mt/id :people)
+                                                                                                           "A measure")
+                           :model/MeasureTest   {measure-test-id :id}   (merge revertible
+                                                                               {:measure_id measure-id :name "Before"})]
               (doseq [[model model-name entity id subject] [[:model/CardTest "CardTest" "card-test" card-test-id
                                                              {:card_id card-id}]
                                                             [:model/TransformTest "TransformTest" "transform-test"
                                                              transform-test-id {:transform_id transform-id}]
                                                             [:model/SegmentTest "SegmentTest" "segment-test"
-                                                             segment-test-id {:segment_id segment-id}]]]
+                                                             segment-test-id {:segment_id segment-id}]
+                                                            [:model/MeasureTest "MeasureTest" "measure-test"
+                                                             measure-test-id {:measure_id measure-id}]]]
                 (testing model
                   (let [;; A revision as a release before `now` wrote it.
                         revision-id (t2/insert-returning-pk! :model/Revision
@@ -1023,3 +1242,31 @@
             (let [revision-id (insert-revision! "SegmentTest" segment-test-id {:name 42})]
               (is (= 400 (revert-status! :model/SegmentTest segment-test-id revision-id)))
               (is (= "Current" (t2/select-one-fn :name :model/SegmentTest :id segment-test-id))))))))))
+
+(deftest measure-test-revert-to-older-snapshot-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-model-cleanup [:model/Revision]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (mt/with-temp [:model/Measure     {measure-id :id}      (data-testing.test-util/measure-on (mt/id :people) "A measure")
+                         :model/MeasureTest {measure-test-id :id} (merge revertible {:measure_id measure-id
+                                                                                     :now        (t/offset-date-time "2026-10-13T00:00:00Z")})]
+            (let [revision-id (insert-revision! "MeasureTest" measure-test-id (merge revertible {:measure_id measure-id
+                                                                                                 :name       "Older"
+                                                                                                 :creator_id (mt/user->id :rasta)}))]
+              (is (= 200 (revert-status! :model/MeasureTest measure-test-id revision-id)))
+              (testing "a snapshot recorded before tests had `now` reads the real clock"
+                (is (=? {:name "Older" :now nil}
+                        (t2/select-one :model/MeasureTest :id measure-test-id)))))))))))
+
+(deftest measure-test-revert-to-garbage-snapshot-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-model-cleanup [:model/Revision]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (mt/with-temp [:model/Measure     {measure-id :id}      (data-testing.test-util/measure-on (mt/id :people) "A measure")
+                         :model/MeasureTest {measure-test-id :id} (merge revertible {:measure_id measure-id
+                                                                                     :name       "Current"})]
+            (let [revision-id (insert-revision! "MeasureTest" measure-test-id {:name 42})]
+              (is (= 400 (revert-status! :model/MeasureTest measure-test-id revision-id)))
+              (is (= "Current" (t2/select-one-fn :name :model/MeasureTest :id measure-test-id))))))))))

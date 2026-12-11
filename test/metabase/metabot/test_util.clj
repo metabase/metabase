@@ -2,8 +2,10 @@
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
+   [clojure.test :refer [is]]
    [metabase.api.common :as api]
    [metabase.llm.test-util :as llm.tu]
+   [metabase.metabot.conversation-title :as conversation-title]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self.core :as self.core]
    [metabase.metabot.self.openrouter :as openrouter]
@@ -220,6 +222,34 @@
   {:style/indent 1}
   [[sent answer] & body]
   `(do-with-fake-llm! ~answer (fn [~sent] ~@body)))
+
+(def default-streaming-parts
+  "The parts of a mock reply of the streaming provider: a short text and its usage."
+  [{:type :start :id "msg-1"}
+   {:type :text :text "hi"}
+   {:type  :usage :usage {:promptTokens 1 :completionTokens 1}
+    :model "test-model" :id "msg-1"}])
+
+(defn do-with-mock-streaming-provider!
+  "Call `(thunk sent)` with the streaming LLM provider mocked, for tests of the agent-streaming API. Each provider call
+  gets the next parts vector of `responses`, and [[default-streaming-parts]] when none is left. `sent` is an atom of
+  the requests that the provider got. The current user holds every Metabot permission, the title job does nothing,
+  and the conversation rows that the test makes are deleted. A response that no call used fails the test."
+  [responses thunk]
+  (let [queue (atom (vec responses))
+        sent  (atom [])]
+    (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                       llm-metabot-provider fake-llm-model]
+      (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+        (mt/with-dynamic-fn-redefs [openrouter/openrouter
+                                    (fn [opts]
+                                      (swap! sent conj opts)
+                                      (let [[[parts]] (swap-vals! queue (comp vec rest))]
+                                        (mock-llm-response (or parts default-streaming-parts))))
+                                    conversation-title/submit! (constantly nil)]
+          (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+            (thunk sent)
+            (is (empty? @queue) "unconsumed mock LLM responses")))))))
 
 ;;; ──────────────────────────────────────────────────────────────────
 ;;; Test tools

@@ -139,7 +139,7 @@
           report (#'lint.api/report [failed] [untested-transform])]
       (is (= {:status :failed :summary {:errors 1 :warnings 1 :entities 1}}
              (select-keys report [:status :summary])))
-      (is (= [:syntax-error :no-tests] (map :ruleId (:results report)))))))
+      (is (= [:syntax-error :no-tests] (map :rule_id (:results report)))))))
 
 (deftest requires-superuser-test
   (mt/with-premium-features #{:dependencies}
@@ -158,7 +158,7 @@
                  :type "card"
                  :data {:name "Lint dependent" :collection_id nil}}
                 (get-in report [:entities (keyword (:entity_id dependent-card))])))
-         (is (= [{:ruleId    "missing-column"
+         (is (= [{:rule_id   "missing-column"
                   :entity_id (:entity_id dependent-card)
                   :detail    "TOTAL"
                   :message   "Column TOTAL is not on card \"Lint model\""
@@ -175,7 +175,7 @@
     (do-with-broken-native-card!
      (fn [native-card]
        ;; The detail is the identifier as the test database's parser resolves it: H2 upper-cases it.
-       (is (= [{:ruleId    "missing-table-alias"
+       (is (= [{:rule_id   "missing-table-alias"
                 :entity_id (:entity_id native-card)
                 :detail    "ORDERZ"
                 :message   "Native SQL reads ORDERZ, which no known table matches"
@@ -276,20 +276,20 @@
                  stale    (fn [status-model]
                             (t2/select-one-fn :stale status-model :entity_type "card" :entity_id (:id unsynced-card)))
                  report   (lint-report {:synced_only true})]
-             (is (= ["missing-column"] (map :ruleId (card-results report synced-card))))
+             (is (= ["missing-column"] (map :rule_id (card-results report synced-card))))
              (is (= [] (card-results report unsynced-card)))
              (testing "and leaves unsynced entities to the scheduled jobs"
                (is (not (t2/exists? :model/AnalysisFinding :entity_type "card" :entity_id (:id unsynced-card))))
                (is (not= 0 (stale :model/DependencyStatus))))
              (testing "and reports the unsynced entity without synced_only"
-               (is (= ["missing-column"] (map :ruleId (card-results (lint-report) unsynced-card))))
+               (is (= ["missing-column"] (map :rule_id (card-results (lint-report) unsynced-card))))
                (is (= [0 0 0]
                       (map stale [:model/DependencyStatus :model/ResultMetadataStatus :model/AnalysisFindingStatus]))))
              (testing "and with synced_only leaves out an unsynced entity's stored finding and its pending work"
                (dependencies.db/mark-result-metadata-statuses-stale! unsynced)
                (dependencies.db/mark-analysis-finding-statuses-stale! unsynced)
                (let [report (lint-report {:synced_only true})]
-                 (is (= ["missing-column"] (map :ruleId (card-results report synced-card))))
+                 (is (= ["missing-column"] (map :rule_id (card-results report synced-card))))
                  (is (= [] (card-results report unsynced-card)))
                  (is (not (contains? (:entities report) (keyword (:entity_id unsynced-card)))))
                  (is (= [1 1] (map stale [:model/ResultMetadataStatus :model/AnalysisFindingStatus]))))))))))))
@@ -310,7 +310,7 @@
        (let [intermediate-card (create-card! user "Lint intermediate" :model (deps.test/card-query (:id model-card)))]
          [intermediate-card (create-card-filtering-total! user intermediate-card "Lint dependent")]))
      (fn [_model-card [intermediate-card dependent-card]]
-       (is (= ["missing-column"] (map :ruleId (card-results (lint-report) dependent-card))))
+       (is (= ["missing-column"] (map :rule_id (card-results (lint-report) dependent-card))))
        (testing "without re-deriving the result metadata of the dependent, which nothing depends on"
          (is (= {"Lint intermediate" 0 "Lint dependent" nil}
                 (into {}
@@ -326,7 +326,7 @@
          [intermediate-card (create-card-filtering-total! user intermediate-card "Lint dependent")]))
      (fn [_model-card [intermediate-card dependent-card]]
        (card/update-cards! [{:id (:id intermediate-card) :archived true}])
-       (is (= ["missing-column"] (map :ruleId (card-results (lint-report) dependent-card))))))))
+       (is (= ["missing-column"] (map :rule_id (card-results (lint-report) dependent-card))))))))
 
 (deftest ^:synchronized source-read-before-drain-test
   (testing "POST /api/ee/lint reports an entity broken through a card the request read before re-deriving it"
@@ -341,7 +341,7 @@
                                        (lib.metadata/card (lib-be/application-database-metadata-provider (mt/id))
                                                           (:id intermediate-card))
                                        (drain-pending! opts))]
-           (is (= ["missing-column"] (map :ruleId (card-results (lint-report) dependent-card))))))))))
+           (is (= ["missing-column"] (map :rule_id (card-results (lint-report) dependent-card))))))))))
 
 (deftest ^:synchronized fails-when-analysis-cannot-run-test
   (do-with-broken-native-card!
@@ -382,7 +382,7 @@
         (fn []
           (let [report (lint-report)]
             (is (= "failed" (:status report)))
-            (is (= [{:ruleId    "validation-exception-error"
+            (is (= [{:rule_id   "validation-exception-error"
                      :entity_id (:entity_id card)
                      :detail    "Dependencies broke"
                      :message   "Metabase could not check this entity: Dependencies broke"
@@ -398,7 +398,7 @@
          (mark-stale!)
          (do-with-uncomputable-dependencies!
           card
-          #(is (= ["validation-exception-error"] (map :ruleId (card-results (lint-report) card)))))
+          #(is (= ["validation-exception-error"] (map :rule_id (card-results (lint-report) card)))))
          (mark-stale!)
          (is (= [] (card-results (lint-report) card))))))))
 
@@ -413,7 +413,7 @@
   (is (:terminal (t2/select-one :model/DependencyStatus :entity_type :card :entity_id (:id card)))))
 
 (def ^:private given-up-results
-  [{:ruleId  "validation-exception-error"
+  [{:rule_id "validation-exception-error"
     :detail  "Could not compute the dependencies of this entity."
     :message "Metabase could not check this entity: Could not compute the dependencies of this entity."
     :cause   nil}])
@@ -447,7 +447,7 @@
      (fn [card]
        (is (= [] (card-results (lint-report) card)))
        (t2/update! :model/AnalysisFinding :entity_type :card :entity_id (:id card) {:result false})
-       (is (= [{:ruleId    "validation-exception-error"
+       (is (= [{:rule_id   "validation-exception-error"
                 :entity_id (:entity_id card)
                 :detail    "No error was recorded for this entity."
                 :message   "Metabase could not check this entity: No error was recorded for this entity."
@@ -470,13 +470,13 @@
                                                                    :error_type           "validate-missing-column"
                                                                    :error_detail         "TOTAL"})
           (let [report (lint-report)]
-            (is (= [{:ruleId    "validation-exception-error"
+            (is (= [{:rule_id   "validation-exception-error"
                      :entity_id (:entity_id card)
                      :detail    "Unknown error type validate-missing-column: TOTAL"
                      :message   "Metabase could not check this entity: Unknown error type validate-missing-column: TOTAL"
                      :cause     nil}]
                    (card-results report card)))
-            (is (= ["missing-table-alias"] (map :ruleId (card-results report broken-card)))))))))))
+            (is (= ["missing-table-alias"] (map :rule_id (card-results report broken-card)))))))))))
 
 (deftest ^:synchronized unreadable-entity-fails-test
   (testing "POST /api/ee/lint reports an entity whose stored row cannot be read, without failing the request"
@@ -486,7 +486,7 @@
        (try
          (let [report (lint-report)]
            (is (= "failed" (:status report)))
-           (is (= ["validation-exception-error"] (map :ruleId (card-results report card)))))
+           (is (= ["validation-exception-error"] (map :rule_id (card-results report card)))))
          (finally
            (t2/update! (t2/table-name :model/Card) :id (:id card) {:parameters "[]"})))))))
 
@@ -494,7 +494,7 @@
 
 (defn- warned-entity-ids
   [report]
-  (into #{} (comp (filter #(= "no-tests" (:ruleId %))) (map :entity_id)) (:results report)))
+  (into #{} (comp (filter #(= "no-tests" (:rule_id %))) (map :entity_id)) (:results report)))
 
 (defn- metric-query []
   (lib/aggregate (deps.test/table-query :orders) (lib/count)))
@@ -525,21 +525,25 @@
                                                  :type          :model
                                                  :dataset_query (deps.test/table-query :orders)}
                      :model/Card      metric    {:name "Lint metric" :type :metric :dataset_query (metric-query)}
-                     :model/Segment   segment   (data-testing.tu/segment-on (mt/id :people) "Lint segment")]
+                     :model/Segment   segment   (data-testing.tu/segment-on (mt/id :people) "Lint segment")
+                     :model/Measure   measure   (data-testing.tu/measure-on (mt/id :people) "Lint measure")]
         (let [report (lint-report)]
-          (is (set/subset? (set (map :entity_id [transform model metric segment])) (warned-entity-ids report)))
-          (is (= [{:ruleId    "no-tests"
+          (is (set/subset? (set (map :entity_id [transform model metric segment measure])) (warned-entity-ids report)))
+          (is (= [{:rule_id   "no-tests"
                    :entity_id (:entity_id model)
                    :message   "The model has no tests"
                    :detail    nil
                    :cause     nil}]
                  (card-results report model)))
           (testing "naming each entity by its kind"
-            (is (= ["The transform has no tests" "The metric has no tests" "The segment has no tests"]
-                   (map #(:message (first (card-results report %))) [transform metric segment]))))
+            (is (= ["The transform has no tests" "The metric has no tests" "The segment has no tests"
+                    "The measure has no tests"]
+                   (map #(:message (first (card-results report %))) [transform metric segment measure]))))
           (is (= {:id (:id segment) :type "segment" :data {:name "Lint segment" :collection_id nil}}
                  (get-in report [:entities (keyword (:entity_id segment))])))
-          (is (= {:severity "warning" :description "A transform, model, metric or segment has no tests."}
+          (is (= {:id (:id measure) :type "measure" :data {:name "Lint measure" :collection_id nil}}
+                 (get-in report [:entities (keyword (:entity_id measure))])))
+          (is (= {:severity "warning" :description "A transform, model, metric, segment or measure has no tests."}
                  (get-in report [:rules :no-tests]))))))))
 
 (deftest ^:synchronized tested-and-untestable-content-not-warned-test
@@ -553,6 +557,8 @@
                      :model/CardTest    _                {:card_id (:id tested-model)}
                      :model/Segment     tested-segment   (data-testing.tu/segment-on (mt/id :people) "Lint tested")
                      :model/SegmentTest _                {:segment_id (:id tested-segment)}
+                     :model/Measure     tested-measure   (data-testing.tu/measure-on (mt/id :people) "Lint tested measure")
+                     :model/MeasureTest _                {:measure_id (:id tested-measure)}
                      :model/Transform   python-transform {:name   "Lint python"
                                                           :source {:type            :python
                                                                    :source-database (mt/id)
@@ -574,6 +580,9 @@
                      :model/Segment     archived-segment (assoc (data-testing.tu/segment-on (mt/id :people)
                                                                                             "Lint archived")
                                                                 :archived true)
+                     :model/Measure     archived-measure (assoc (data-testing.tu/measure-on (mt/id :people)
+                                                                                            "Lint archived measure")
+                                                                :archived true)
                      :model/Table       inactive-table   {:db_id (mt/id) :name "LINT_INACTIVE" :active false}
                      :model/Segment     inactive-segment (data-testing.tu/segment-on (mt/id :people) "Lint inactive")
                      :model/Card        empty-model      {:type :model :dataset_query (deps.test/table-query :orders)}
@@ -584,10 +593,11 @@
         (t2/query-one {:update (t2/table-name :model/Card)
                        :set    {:dataset_query "{}"}
                        :where  [:= :id (:id empty-model)]})
-        (data-testing.tu/empty-segment-definition! (:id empty-segment))
+        (data-testing.tu/empty-definition! :model/Segment (:id empty-segment))
         (let [warned (warned-entity-ids (lint-report))]
-          (doseq [entity [tested-transform tested-model tested-segment python-transform question archived-model
-                          internal-model archived-segment inactive-segment empty-model empty-segment]]
+          (doseq [entity [tested-transform tested-model tested-segment tested-measure python-transform question
+                          archived-model internal-model archived-segment archived-measure inactive-segment empty-model
+                          empty-segment]]
             (testing (:name entity)
               (is (not (contains? warned (:entity_id entity)))))))))))
 

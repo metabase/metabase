@@ -15,10 +15,12 @@
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
    [metabase.permissions.core :as perms]
    [metabase.queries.models.query :as query]
+   [metabase.query-processor.middleware.add-remaps :as qp.add-remaps]
    [metabase.query-processor.middleware.cache :as cache]
    [metabase.query-processor.middleware.cache-backend.db :as backend.db]
    [metabase.query-processor.middleware.cache-backend.interface :as i]
@@ -456,6 +458,17 @@
              (cacheable? {:cache-strategy nil})))
       (is (= :not-cached
              (run-query {:cache-strategy nil}))))))
+
+(deftest cache-skip-warn-log-test
+  (testing "when results are too large to cache, a WARN-level log is emitted (not just INFO)"
+    (with-mock-cache! [save-chan]
+      (mt/with-log-messages-for-level [messages [metabase.query-processor.middleware.cache.impl :warn]]
+        (mt/with-temporary-setting-values [query-caching-max-kb 0]
+          (run-query)
+          (mt/wait-for-result save-chan))
+        (is (some #(re-find #"(?i)too large" (str (:message %)))
+                  (messages))
+            "Expected a WARN-level log message when results exceed cache size limit")))))
 
 (deftest max-kb-test
   (testing "check that `query-caching-max-kb` is respected and queries aren't cached if they're past the threshold"
@@ -1033,6 +1046,35 @@
                            :data          {:rows [[1000]]}}
                           result))
                   (is (nil? (get-in result [:data :native_form]))))))))))))
+
+(deftest cached-results-strip-remap-dictionaries-test
+  (testing "Cached results don't carry the remap dictionaries, even from an entry cached before they were stripped"
+    (let [mp    (-> (mt/metadata-provider)
+                    (lib.tu/remap-metadata-provider (mt/id :venues :category_id) {4 "Foo", 11 "Bar"})
+                    (lib.tu/remap-metadata-provider (mt/id :venues :price) (mt/id :categories :name)))
+          field #(lib.metadata/field mp (mt/id :venues %))
+          query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                    (lib/with-fields [(field :id) (field :category_id) (field :price)])
+                    (lib/order-by (field :id))
+                    (lib/limit 2)
+                    (assoc :cache-strategy (ttl-strategy)))]
+      (with-mock-cache! [save-chan]
+        (letfn [(remap-keys [result]
+                  (->> (tree-seq coll? seq result)
+                       (filter map?)
+                       (mapcat keys)
+                       (filter #{:lib/internal-remap :lib/external-remap})))]
+          (testing "Populate the cache with results that still carry the dictionaries"
+            (mt/with-dynamic-fn-redefs [qp.add-remaps/strip-remap-dictionaries (fn [_query rff] rff)]
+              (is (= #{:lib/internal-remap :lib/external-remap}
+                     (set (remap-keys (qp/process-query query))))))
+            (mt/wait-for-result save-chan))
+          (let [result (qp/process-query query)]
+            (is (=? {:cache/details {:cached true}
+                     :data          {:rows [[1 4 3 "Foo"]
+                                            [2 11 2 "Bar"]]}}
+                    result))
+            (is (empty? (remap-keys result)))))))))
 
 (deftest ^:parallel cached-results-rff-preserves-fresh-accumulator-test
   (testing "On cache hit, the rff chain's accumulator (with any modifications from middlewares

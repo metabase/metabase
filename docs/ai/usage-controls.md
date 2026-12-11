@@ -22,7 +22,7 @@ _Admin > AI > Usage controls > AI feature access_
 The AI feature access table lets you toggle Metabot on or off per group, and pick what Metabot can do for each group. Rows are your [internal groups](../people-and-groups/managing.md) and [tenant groups](../embedding/tenants.md); columns are Metabot capabilities.
 
 - **AI features** — the master toggle for the group. When off, people in that group won't see the Metabot icon, keyboard shortcuts, or any inline AI affordances.
-- **Chat and NLQ** — access to the Metabot [chat sidebar](./metabot.md#the-metabot-chat-sidebar) and [natural language querying](./metabot.md#how-metabot-uses-the-query-builder).
+- **Chat and NLQ** — access to the Metabot [chat sidebar](./metabot.md#the-metabot-chat-sidebar), [natural language querying](./metabot.md#how-metabot-uses-the-query-builder), and [formula generation in the summarize sidebar](./metabot.md#generate-formulas-in-the-summarize-sidebar).
 - **SQL generation** — permission to have Metabot write or edit SQL ([from the sidebar](./metabot.md#metabot-in-the-native-editor) or [inline](./metabot.md#inline-sql-editing)).
 - **Other tools** — other AI tools like error-fixing and chart analysis.
 
@@ -34,7 +34,7 @@ These controls are granular. If you uncheck SQL generation but leave Chat and NL
 
 _Admin > AI > Usage controls > MCP tools access_
 
-![MCP tools access](./images/mcp-tools-access.png)
+![MCP tools access](https://cdn.metabase.com/docs/972bfc70137586983349d86e1a9284bc70e48d82110aab0ea9210709fad6ef3d/mcp-tools-access.png)
 
 MCP tools access lets you choose which [MCP server](./mcp.md) tools each group's AI clients can use. For example, you can let your analysts run raw SQL from Claude or Cursor, and give everyone else only the tools that read content.
 
@@ -85,7 +85,7 @@ To switch back, click the gear icon, then **Remove group-level access**, then **
 
 _Admin > AI > Usage controls > AI usage limits_
 
-![AI usage limits](./images/ai-usage-limits.png)
+![AI usage limits](https://cdn.metabase.com/docs/984a139faf43c89d58edbb2c0251a27fbcbc2596833c0348ada01fb3676bdccf/ai-usage-limits.png)
 
 By default, AI usage is unlimited.
 
@@ -113,7 +113,7 @@ If you limit AI usage by message count, only prompts from these features count t
 - The [Metabot chat](./metabot.md#the-metabot-chat-sidebar)
 - [Metabot in Slack](./metabot.md#metabot-in-slack)
 - Metabot in [documents](../documents/introduction.md)
-- Generating a formula with AI in the query builder's **Summarize** step
+- [Generating a formula with AI](./metabot.md#generate-formulas-in-the-summarize-sidebar) in the query builder's **Summarize** step
 
 Other AI features don't add to the message count. Once usage reaches a limit, they stop working until the limit resets.
 

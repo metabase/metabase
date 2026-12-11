@@ -48,12 +48,12 @@
                                 :description "Metabase could not check the entity."}
    ;; a native query whose required parameter has no default can't be tested, but is still reported
    :no-tests                   {:severity    :warning
-                                :description "A transform, model, metric or segment has no tests."}})
+                                :description "A transform, model, metric, segment or measure has no tests."}})
 
 (mr/def ::result
   "One error or warning; `entity_id` keys into `entities`."
   [:map {:closed true}
-   [:ruleId    ::rule-id]
+   [:rule_id   ::rule-id]
    [:entity_id :string]
    [:message   :string]
    [:detail    [:maybe :string]]
@@ -124,7 +124,7 @@
 (mu/defn- result :- ::result
   [entity :- ::deps.findings/failed-entity
    error  :- ::deps.findings/error]
-  {:ruleId    (:type error)
+  {:rule_id   (:type error)
    :entity_id (:entity_id entity)
    :message   (message error)
    :detail    (:detail error)
@@ -132,7 +132,7 @@
 
 (mu/defn- untested-result :- ::result
   [{:keys [kind], entity-id :entity_id} :- ::data-testing/untested-subject]
-  {:ruleId    :no-tests
+  {:rule_id   :no-tests
    :entity_id entity-id
    :message   (str "The " kind " has no tests")
    :detail    nil
@@ -152,18 +152,18 @@
   (let [results  (into (vec (for [entity failed, error (:errors entity)] (result entity error)))
                        (map untested-result)
                        untested)
-        counts   (frequencies (map #(get-in rules [(:ruleId %) :severity]) results))
+        counts   (frequencies (map #(get-in rules [(:rule_id %) :severity]) results))
         entities (into {} (map entity-entry) (concat failed untested))]
     {:status   (if (:error counts) :failed :passed)
      :summary  {:errors   (:error counts 0)
                 :warnings (:warning counts 0)
                 :entities (count entities)}
      :entities entities
-     :rules    (select-keys rules (map :ruleId results))
+     :rules    (select-keys rules (map :rule_id results))
      :results  results}))
 
 (api.macros/defendpoint :post "/" :- ::report
-  "Lint report of the instance's cards, transforms and segments, for superusers, leaving out archived and
+  "Lint report of the instance's cards, transforms, segments and measures, for superusers, leaving out archived and
   Metabase-managed content. Each entry of `results` is one error the query analysis found, with its rule and, when
   traced, the entity that caused it, or, with the transforms testing feature, a warning for a testable entity with no
   saved test. Pending analysis runs first. With `synced_only`, the report covers only the content remote sync syncs;
@@ -175,7 +175,7 @@
                                            [:synced_only {:optional true} :boolean]]]]
   (api/check-superuser)
   (when synced-only?
-    (api/check-400 (setting/get :remote-sync-enabled) (tru "synced_only requires remote sync to be enabled.")))
+    (api/check-400 (setting/get :git-sync-enabled) (tru "synced_only requires remote sync to be enabled.")))
   (let [opts {:synced-only? (boolean synced-only?)}]
     (deps.findings/drain-pending! opts)
     (report (deps.findings/failed-entities opts) (data-testing/untested-subjects opts))))

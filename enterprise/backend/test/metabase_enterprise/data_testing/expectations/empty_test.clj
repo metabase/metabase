@@ -3,6 +3,7 @@
   and no warehouse connection."
   (:require
    [clojure.test :refer [deftest is testing]]
+   [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.expectations.empty]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
    [metabase-enterprise.data-testing.expectations.report :as expectations.report]
@@ -67,15 +68,35 @@
     (is (= 0 (:truncated result)))))
 
 (deftest interpret-truncation-test
-  (let [rows   (mapv (fn [i] [i nil nil]) (range (+ expectations.report/row-cap 4)))
+  (let [rows   (mapv (fn [i] [i nil nil]) (range (inc expectations.report/row-cap)))
         result (interpret-violations rows)]
     (is (= :failed (:status result)))
     (is (= expectations.report/row-cap (count (:sample result))))
-    (is (= 4 (:truncated result)))
+    (is (= 1 (:truncated result)))
     (testing "the sample is the first rows, not an arbitrary selection"
       (is (= (mapv (fn [[i]] {"ID" i "NAME" nil "AMOUNT" nil})
                    (take expectations.report/row-cap rows))
              (:sample result))))))
+
+(deftest ^:parallel interpret-two-columns-of-one-name-test
+  (let [interpret (fn [rows]
+                    (expectations.protocol/interpret @an-expectation
+                                                     {}
+                                                     {:violations {:rows    rows
+                                                                   :columns [{:name "ID" :database_type "INTEGER"}
+                                                                             {:name "ID" :database_type "INTEGER"}
+                                                                             {:name "NAME" :database_type "TEXT"}]}}))]
+    (testing "rows whose columns share a name are refused, as a row keeps one value per name"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"more than one column with the same name: ID\."
+                            (interpret [[1 2 "a"]])))
+      (is (= ::data-testing.errors/expectation-failed
+             (try
+               (interpret [[1 2 "a"]])
+               (catch clojure.lang.ExceptionInfo e
+                 (:error-type (ex-data e)))))))
+    (testing "a result with no rows passes, whatever the columns are named"
+      (is (= :passed (:status (interpret [])))))))
 
 ;;; ----------------------------------------------- probes -----------------------------------------------
 
@@ -96,8 +117,17 @@
       (is (= [:violations] (keys ps))))
     (let [{:keys [params max-rows]} (:violations ps)]
       (is (= [] params))
-      (testing "the cap is the report's, so a runaway failure cannot be read into memory whole"
-        (is (= expectations.report/row-cap max-rows))))))
+      (testing (str "the probe reads one row past the report's cap: a runaway failure cannot be read into memory "
+                    "whole, and a result that the cap cut records that it was cut")
+        (is (= (inc expectations.report/row-cap) max-rows))))))
+
+(deftest ^:parallel interpret-the-rows-the-probe-reads-test
+  (testing "of the rows that the probe reads past a full sample, one is counted as truncated"
+    (let [probe-limit (:max-rows (:violations (probes)))
+          rows        (mapv (fn [i] [i nil nil]) (range probe-limit))
+          result      (interpret-violations rows)]
+      (is (= expectations.report/row-cap (count (:sample result))))
+      (is (= 1 (:truncated result))))))
 
 (deftest probes-run-the-checked-query-test
   (testing "the probe runs the SQL the run's context carries for the expectation, not the author's SQL"

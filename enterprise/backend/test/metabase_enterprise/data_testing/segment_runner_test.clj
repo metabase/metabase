@@ -45,11 +45,6 @@
                                           (t2/select-one :model/Segment :id segment-id)
                                           (t2/select-one :model/SegmentTest :id test-id))))
 
-(defn- outcomes
-  "Each expectation of the run `result` by name: its status."
-  [result]
-  (into {} (map (juxt :name :status)) (:expectations result)))
-
 (deftest segment-expectations-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
     (let [[int-type text-type] (data-testing.test-util/cast-types)
@@ -72,7 +67,7 @@
                 "equals fails"           :failed
                 "no one from elsewhere"  :passed
                 "empty fails"            :failed}
-               (outcomes result)))
+               (data-testing.test-util/outcomes result)))
         (is (= :failed (:status result)))))))
 
 (deftest segment-output-columns-test
