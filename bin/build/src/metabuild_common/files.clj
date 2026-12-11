@@ -69,11 +69,8 @@
         (shell/sh "cp" source dest))))
   (assert-file-exists dest))
 
-(defn- ->URI ^java.net.URI [filename]
-  (java.net.URI. (str "file://" filename)))
-
-(defn- ->Path ^Path [filename]
-  (Paths/get (->URI filename)))
+(defn- ->Path ^Path [^String filename]
+  (.toPath (File. filename)))
 
 (defn find-files
   "Pure Java version of `find`. Recursively find files in `dir-path` that satisfy `pred`, which has the signature

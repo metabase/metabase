@@ -160,6 +160,10 @@ export const TOOL_MESSAGES = {
     active: () => t`Reading the question status`,
     done: () => t`Read the question status`,
   },
+  read_doc: {
+    active: () => t`Reading the docs`,
+    done: () => t`Read the docs`,
+  },
   read_resource: {
     active: (count) =>
       count == null
@@ -188,6 +192,10 @@ export const TOOL_MESSAGES = {
   search_data_sources: {
     active: () => t`Checking available data sources`,
     done: () => t`Checked available data sources`,
+  },
+  search_docs: {
+    active: () => t`Searching the docs`,
+    done: () => t`Searched the docs`,
   },
   search_metabase_documentation: {
     active: () => t`Consulting the docs`,
