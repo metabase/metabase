@@ -794,3 +794,21 @@
      (testing "after sync records the default schema, the test has the edge"
        (is (= #{[:card card-id] [:table table-id]}
               (edges-from :card-test test-id)))))))
+
+(deftest missing-subject-summary-test
+  (testing "a saved test whose subject is gone, as a concurrent delete leaves it, shows its subject as nil"
+    (mt/with-temp [:model/Card        {card-id :id}    {:name          "Orders card"
+                                                        :dataset_query (data-testing.test-util/table-query :orders)}
+                   :model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+                   :model/CardTest    card-test        {:card_id card-id :inputs [] :expectations []}
+                   :model/SegmentTest segment-test     {:segment_id segment-id :inputs [] :expectations []}]
+      (doseq [[entity-type subject-key saved-test subject-id] [[:card-test :card card-test card-id]
+                                                               [:segment-test :segment segment-test segment-id]]]
+        (testing (str "for a " (name entity-type) ", whose subject is hydrated "
+                      (if (= :card subject-key) "with its collection" "without a collection"))
+          (let [summary (fn [saved-test]
+                          (subject-key (first (#'deps.api/hydrate-with-subjects entity-type subject-key [saved-test]))))
+                id-key  (keyword (str (name subject-key) "_id"))]
+            (testing "premise: a test whose subject exists shows the subject"
+              (is (=? {:id subject-id} (summary saved-test))))
+            (is (nil? (summary (assoc saved-test id-key Integer/MAX_VALUE))))))))))

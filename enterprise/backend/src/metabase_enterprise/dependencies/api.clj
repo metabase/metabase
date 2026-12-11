@@ -453,10 +453,12 @@
 
 (defn- subject-summary
   "What a saved-test node shows of its subject `subject`: its id, its name, and the id, name and personal flag of its
-  collection when hydrated."
+  collection when hydrated. Nil for a missing subject."
   [subject]
-  (cond-> (select-keys subject [:id :name])
-    (:collection subject) (assoc :collection (select-keys (:collection subject) [:id :name :is_personal]))))
+  ;; Nested hydration leaves a missing subject as `{:collection nil}`, not nil.
+  (when (:id subject)
+    (cond-> (select-keys subject [:id :name])
+      (:collection subject) (assoc :collection (select-keys (:collection subject) [:id :name :is_personal])))))
 
 (defn- subject-hydration-key
   "The key that hydrates the subject of an entity of `entity-type`, or nil for a type whose entities have no subject."
