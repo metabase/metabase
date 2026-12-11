@@ -8,7 +8,7 @@ import { AggregationPicker } from "metabase/querying/common/components/Aggregati
 import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
 import * as Lib from "metabase-lib";
 
-import type { NotebookStepProps } from "../../types";
+import type { NotebookQueryUpdate, NotebookStepProps } from "../../types";
 import { ClauseStep } from "../ClauseStep";
 
 export function AggregateStep({
@@ -92,7 +92,7 @@ interface AggregationPopoverProps {
   stageIndex: number;
   clause?: Lib.AggregationClause;
   clauseIndex?: number;
-  onQueryChange: (query: Lib.Query) => void;
+  onQueryChange: NotebookQueryUpdate;
   isCurrentQuery: () => boolean;
   onClose: () => void;
   readOnly?: boolean;
@@ -122,14 +122,14 @@ function AggregationPopover({
       clauseIndex != null
         ? Lib.aggregations(nextQuery, stageIndex).at(clauseIndex)
         : undefined;
-    if (
-      clause == null ||
-      clauseIndex == null ||
-      nextClause == null ||
-      Lib.displayInfo(nextQuery, stageIndex, nextClause).displayName ===
-        Lib.displayInfo(query, stageIndex, clause).displayName
-    ) {
-      onQueryChange(nextQuery);
+    const isInPlaceColumnChange =
+      clause != null && clauseIndex != null && nextClause != null;
+    const isRenamed =
+      isInPlaceColumnChange &&
+      Lib.displayInfo(nextQuery, stageIndex, nextClause).displayName !==
+        Lib.displayInfo(query, stageIndex, clause).displayName;
+    if (!isRenamed) {
+      onQueryChange(nextQuery, { isInPlaceColumnChange });
       return;
     }
     // the formulas of later stages that refer to the renamed aggregation can have names made from their text
@@ -142,7 +142,7 @@ function AggregationPopover({
     if (!isCurrentQuery()) {
       return;
     }
-    onQueryChange(result.query);
+    onQueryChange(result.query, { isInPlaceColumnChange: true });
   };
 
   return (

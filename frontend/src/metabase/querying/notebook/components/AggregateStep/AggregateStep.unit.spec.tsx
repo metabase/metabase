@@ -36,7 +36,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import { DEFAULT_QUESTION, createMockNotebookStep } from "../../test-utils";
-import type { NotebookStep } from "../../types";
+import type { NotebookQueryUpdateOptions, NotebookStep } from "../../types";
 
 import { AggregateStep } from "./AggregateStep";
 
@@ -193,7 +193,10 @@ interface SetupWithQueryUpdatesOpts {
 }
 
 function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
-  const onQueryChange = jest.fn<void, [Lib.Query]>();
+  const onQueryChange = jest.fn<
+    void,
+    [Lib.Query, NotebookQueryUpdateOptions | undefined]
+  >();
 
   setupDatabaseEndpoints(createSampleDatabase());
 
@@ -201,9 +204,12 @@ function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
     const [currentQuery, setCurrentQuery] = useState(query);
     const step = createMockNotebookStep({ query: currentQuery });
 
-    const handleUpdateQuery = async (nextQuery: Lib.Query) => {
+    const handleUpdateQuery = async (
+      nextQuery: Lib.Query,
+      options?: NotebookQueryUpdateOptions,
+    ) => {
       setCurrentQuery(nextQuery);
-      onQueryChange(nextQuery);
+      onQueryChange(nextQuery, options);
     };
 
     return (
@@ -524,6 +530,8 @@ describe("AggregateStep", () => {
         ),
       ).toEqual(["Revenue * 2"]);
     });
+    const [, options] = checkNotNull(onQueryChange.mock.lastCall);
+    expect(options).toEqual({ isInPlaceColumnChange: true });
   });
 
   it("should escape brackets of a custom column name when converting an aggregation to a custom expression (metabase#15316)", async () => {

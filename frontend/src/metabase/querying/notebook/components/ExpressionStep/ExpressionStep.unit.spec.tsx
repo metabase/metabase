@@ -38,6 +38,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import { createMockNotebookStep } from "../../test-utils";
+import type { NotebookQueryUpdateOptions } from "../../types";
 
 import { ExpressionStep } from "./ExpressionStep";
 
@@ -56,7 +57,10 @@ function setup({
   query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
   database = createSampleDatabase(),
 }: SetupOpts = {}) {
-  const updateQuery = jest.fn();
+  const updateQuery = jest.fn<
+    void,
+    [Lib.Query, NotebookQueryUpdateOptions | undefined]
+  >();
 
   const initialStep = createMockNotebookStep({
     type: "expression",
@@ -64,9 +68,13 @@ function setup({
   });
 
   function getRecentQuery(): Lib.Query {
-    expect(updateQuery).toHaveBeenCalledWith(expect.anything());
-    const [recentQuery] = updateQuery.mock.lastCall;
+    const [recentQuery] = checkNotNull(updateQuery.mock.lastCall);
     return recentQuery;
+  }
+
+  function getRecentUpdateOptions() {
+    const [, options] = checkNotNull(updateQuery.mock.lastCall);
+    return options;
   }
 
   setupDatabaseEndpoints(database);
@@ -75,8 +83,11 @@ function setup({
   // committed expression is part of the query the next popover sees.
   function ExpressionStepWithState() {
     const [step, setStep] = useState(initialStep);
-    const handleUpdateQuery = async (query: Lib.Query) => {
-      updateQuery(query);
+    const handleUpdateQuery = async (
+      query: Lib.Query,
+      options?: NotebookQueryUpdateOptions,
+    ) => {
+      updateQuery(query, options);
       setStep({ ...step, query });
     };
 
@@ -96,7 +107,7 @@ function setup({
 
   renderWithProviders(<ExpressionStepWithState />);
 
-  return { getRecentQuery };
+  return { getRecentQuery, getRecentUpdateOptions };
 }
 
 interface SetupWithQueryUpdatesOpts {
@@ -327,7 +338,7 @@ describe("Notebook Editor > Expression Step", () => {
         },
       ],
     });
-    const { getRecentQuery } = setup({ query });
+    const { getRecentQuery, getRecentUpdateOptions } = setup({ query });
 
     await userEvent.click(screen.getByText("Total + 1"));
     const nameField = await screen.findByTestId("expression-name");
@@ -343,6 +354,7 @@ describe("Notebook Editor > Expression Step", () => {
         ),
       ).toEqual(["Base", "Base * 2", "Doubled"]);
     });
+    expect(getRecentUpdateOptions()).toEqual({ isInPlaceColumnChange: true });
   });
 
   it("should handle removing existing expression", async () => {

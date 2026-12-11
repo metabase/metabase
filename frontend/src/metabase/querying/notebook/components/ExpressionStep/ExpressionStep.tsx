@@ -9,7 +9,7 @@ import {
   ExpressionWidget,
   useExpressionWidgetChunk,
 } from "../../../components/expressions/ExpressionWidget";
-import type { NotebookStepProps } from "../../types";
+import type { NotebookQueryUpdate, NotebookStepProps } from "../../types";
 import { ClauseStep } from "../ClauseStep";
 
 export const ExpressionStep = ({
@@ -90,7 +90,7 @@ type ExpressionPopoverProps = {
   expression: Lib.ExpressionClause | undefined;
   expressionIndex: number | undefined;
   reportTimezone: string;
-  updateQuery: (query: Lib.Query) => Promise<void>;
+  updateQuery: NotebookQueryUpdate;
   isCurrentQuery: () => boolean;
   onClose: () => void;
   readOnly?: boolean;
@@ -134,7 +134,7 @@ function ExpressionPopover({
         namedClause,
       );
       if (uniqueName === expressionInfo?.displayName) {
-        updateQuery(nextQuery);
+        updateQuery(nextQuery, { isInPlaceColumnChange: true });
         return;
       }
 
@@ -151,7 +151,7 @@ function ExpressionPopover({
       if (!isCurrentQuery()) {
         return;
       }
-      updateQuery(result.query);
+      updateQuery(result.query, { isInPlaceColumnChange: true });
     } else {
       const nextQuery = Lib.expression(
         query,
