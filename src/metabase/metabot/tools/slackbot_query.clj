@@ -29,7 +29,8 @@
               :description "Visualization type for displaying the query results in Slack. Required in practice whenever the user asks for a chart or graph, and it must match any requested chart type. Valid values: 'table', 'bar', 'line', 'pie', 'area', 'row', 'scatter', 'funnel'. Use requested chart types like 'line', 'bar', 'area', 'pie', 'scatter', 'funnel', 'row', or 'table' when they fit the query. Omitting this field falls back to Metabase's default table display, so do not omit it for chart or graph requests. Only omit it when you intentionally want a plain table and the user did not request a chart type."}
     [:maybe [:enum "table" "bar" "line" "pie" "area" "row" "scatter" "funnel"]]]
    [:replaces {:optional true
-               :description "The query_id of an earlier query this one rewrites in the same reply. Slack then posts only this query's visualization, not both."}
+               :description (str "The query_id of an earlier query this one rewrites in the same reply. "
+                                 "Slack replaces its visualization once this one succeeds.")}
     [:maybe :string]]])
 
 (def ^:private tool-description
@@ -72,8 +73,9 @@
                            (str "Query created with query_id `" query-id "`. The visualization will be posted as a "
                                 "separate follow-up message in the thread with the query results.")
                            (cond-> instruction-text
-                             (seq warnings) (str "\nIf you rewrite this query as the notes below say, pass `replaces` `"
-                                                 query-id "` in that call, so Slack posts only the rewrite."))
+                             (:notebook-rewrite? structured)
+                             (str "\nWhen applying a safe rewrite below, pass `replaces` `" query-id
+                                  "` in that call so Slack can replace the earlier visualization."))
                            warnings)
        :structured-output structured
        :data-parts        [(streaming/adhoc-viz-part viz)]})))
