@@ -103,6 +103,7 @@
 ;; POST /api/ee/sso/oidc
 (api.macros/defendpoint :post "/" :- oidc-provider-response-schema
   "Create a new OIDC provider."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    body :- oidc-provider-create-schema]
@@ -121,6 +122,7 @@
 ;; PUT /api/ee/sso/oidc/:key
 (api.macros/defendpoint :put "/:key" :- oidc-provider-response-schema
   "Update an existing OIDC provider."
+  {:default-worktree-only true}
   [{provider-key :key} :- [:map {:closed true} [:key :string]]
    _query-params
    body :- oidc-provider-update-schema]
@@ -183,6 +185,7 @@
 ;; DELETE /api/ee/sso/oidc/:key
 (api.macros/defendpoint :delete "/:key"  :- :nil
   "Delete an OIDC provider."
+  {:default-worktree-only true}
   [{provider-key :key} :- [:map {:closed true} [:key :string]]]
   (premium-features/assert-has-feature :sso-oidc (tru "OIDC authentication"))
   (let [providers (sso-settings/oidc-providers)

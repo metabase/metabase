@@ -781,8 +781,7 @@
     {:multipart {:max-file-size N, ...}}      — same, passing options to wrap-multipart-params
     {:scope \"agent:query\"}                    — wraps with scope enforcement middleware
     {:scope :unchecked}                       — skips both enforce-scope and ensure-scopes-checked
-    {:worktrees :default-only}                — refuses a request in a remote sync worktree other than the default one
-    {:worktrees :any}                         — wraps with nothing: says that every worktree can make the request
+    {:default-worktree-only true}             — refuses a request in a remote sync worktree other than the default one
 
    Endpoints without `:scope` get [[metabase.api.macros.scope/ensure-scopes-checked]] to prevent scoped
    tokens from reaching endpoints that haven't opted in."
@@ -798,7 +797,7 @@
                                    (ring.middleware.multipart-params/wrap-multipart-params
                                     (wrap-multipart-tempfile-cleanup handler#)
                                     ~(if (map? multipart) multipart {})))])
-        worktree-middleware  (when (= :default-only (:worktrees metadata))
+        worktree-middleware  (when (:default-worktree-only metadata)
                                ['metabase.api.macros.worktrees/enforce-default-only])]
     ;; [[apply-middleware]] wraps left-to-right, so the last entry is outermost and sees the request first.
     ;; Scope goes last: a scope rejection must respond 403 before multipart parses the body to tempfiles.
@@ -858,7 +857,7 @@
   "Metadata declared on a route via defendpoint, e.g. `{:scope \"agent:query\"}`."
   [:map {:closed true}
    [:scope       {:optional true} ::metadata-value-or-form]
-   [:worktrees   {:optional true} [:enum :default-only :any]]
+   [:default-worktree-only {:optional true} [:= true]]
    [:multipart   {:optional true} [:or :boolean [:map {:closed true}
                                                  [:max-file-size  {:optional true} [:or :int symbol? seq?]]
                                                  [:max-file-count {:optional true} [:or :int symbol? seq?]]]]]

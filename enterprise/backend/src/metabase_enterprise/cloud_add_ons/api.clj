@@ -162,6 +162,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/:product-type"
   "Purchase an add-on."
+  {:default-worktree-only true}
   [{:keys [product-type]} :- [:map {:closed true}
                               [:product-type cloud-add-on-product-types]]
    _query-params
@@ -221,6 +222,7 @@
                                                      [:status :int]
                                                      [:body :any]]
   "Remove an add-on."
+  {:default-worktree-only true}
   [{:keys [product-type]} :- [:map {:closed true}
                               [:product-type cloud-add-on-product-types]]]
   (api/check-superuser)

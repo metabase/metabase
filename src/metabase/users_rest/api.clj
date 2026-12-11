@@ -593,6 +593,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id/reactivate"
   "Reactivate user at `:id`"
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)
@@ -669,6 +670,7 @@
 (api.macros/defendpoint :post "/:id/password-reset-url" :- [:map [:password_reset_url :string]]
   "Generate a password reset URL for a user. Admins can share this URL directly with the user.
   The link expires in 48 hours."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)
@@ -780,6 +782,7 @@
 
   `all` needs email to be set up: it locks out every admin but you, so without email nobody could get a link to set a
   new password, and an admin who included themselves could only get back in from the command line."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [user_ids all include_self send_email]} :- [:map {:closed true}
@@ -811,6 +814,7 @@
 
 (api.macros/defendpoint :delete "/:id" :- [:map {:closed true} [:success [:= true]]]
   "Disable a `User`.  This does not remove the `User` from the DB, but instead disables their account."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)

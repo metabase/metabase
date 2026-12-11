@@ -62,6 +62,7 @@
   `MB_WORKSPACES_ENABLED=false`, or when the request would change or clear a database's
   schema while `MB_WORKSPACES_ENABLED` is set. A request that names the schema each
   database already has is not a change."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    body :- WorkspaceInstance]
@@ -75,6 +76,7 @@
   "Turn `workspaces-enabled` off and delete every `TableRemapping` row: reads of a remapped
   table follow its row whether or not the instance is a workspace. After this returns,
   `GET /current` returns `{:data nil}`. Returns 400 while `MB_WORKSPACES_ENABLED=true`."
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (ws/clear-instance-workspace!)

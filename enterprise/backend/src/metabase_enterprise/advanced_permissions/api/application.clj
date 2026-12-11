@@ -61,6 +61,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/graph"
   "Do a batch update of Application Permissions by passing a modified graph."
+  {:default-worktree-only true}
   [_route-params
    {skip-graph? :skip-graph
     force? :force} :- [:map {:closed true}

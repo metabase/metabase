@@ -280,6 +280,7 @@
 
   Returns how many sessions were `revoked`, how many live sessions still match the criteria afterwards (`remaining`,
   non-zero only when a login raced the revoke), and the `user_ids` whose sessions were revoked. Superuser only."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    body :- [:maybe ::RevokeByCriteriaParams]

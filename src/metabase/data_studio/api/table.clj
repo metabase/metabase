@@ -151,7 +151,6 @@
 
 (api.macros/defendpoint :post "/edit" :- [:map {:closed true}]
   "Bulk updating tables."
-  {:worktrees :any}
   [_route-params
    _query-params
    body
@@ -183,7 +182,6 @@
 
 (api.macros/defendpoint :post "/selection" :- ::bulk-table-selection-info
   "Gets information about selected tables"
-  {:worktrees :any}
   [_route-params
    _query-params
    body :- ::table-selectors]
@@ -206,7 +204,7 @@
   "Batch version of /table/:id/sync_schema. Takes an abstract table selection as /table/edit does.
   - Currently checks policy before returning (so you might receive a 4xx on e.g. AuthZ policy failure)
   - The sync itself is however, asynchronous. This call may return before all tables synced."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [_
    _
    body :- ::table-selectors]
@@ -228,7 +226,7 @@
 
 (api.macros/defendpoint :post "/rescan-values" :- :nil
   "Batch version of /table/:id/rescan_values. Takes an abstract table selection as /table/edit does."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [_
    _
    body :- ::table-selectors]
@@ -242,7 +240,7 @@
 
 (api.macros/defendpoint :post "/discard-values" :- :nil
   "Batch version of /table/:id/discard_values. Takes an abstract table selection as /table/edit does."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [_
    _
    body :- ::table-selectors]

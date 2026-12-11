@@ -49,6 +49,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/"
   "Create a new GTAP."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    body :- [:map {:closed true}
@@ -66,6 +67,7 @@
   "Update a GTAP entry. The only things you're allowed to update for a GTAP are the Card being used (`card_id`) or the
   parameter mappings; changing `table_id` or `group_id` would effectively be deleting this entry and creating a new
   one. If that's what you want to do, do so explicitly with appropriate calls to the `DELETE` and `POST` endpoints."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -103,6 +105,7 @@
 
 (api.macros/defendpoint :delete "/:id" :- ::api/generic-204-no-content
   "Delete a GTAP entry."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-404 (sandbox.db/sandbox id))

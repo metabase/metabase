@@ -123,6 +123,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/re-init"
   "This will blow away any search indexes, re-create, and re-populate them."
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (if (search/supports-index?)
@@ -131,6 +132,7 @@
 
 (api.macros/defendpoint :post "/force-reindex" :- [:map {:closed true} [:message :string]]
   "This will trigger an immediate reindexing, if we are using search index."
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (if (search/supports-index?)
@@ -185,6 +187,7 @@
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/weights"
   "Update the current weights being used to rank the search results"
+  {:default-worktree-only true}
   [_route-params
    overrides :- ::search.schema/weights.overrides]
   ;; remove cookie

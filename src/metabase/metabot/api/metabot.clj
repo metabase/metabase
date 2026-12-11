@@ -46,6 +46,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
   "Update a metabot instance"
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true} [:id pos-int?]]
    _query-params
    metabot-updates :- [:map {:closed true}
@@ -79,6 +80,7 @@
    `:no-library-content` when the Metabot has no models or metrics to summarize, or
    `:ai-produced-no-prompts` when generation produced nothing.
    Returns a 402 if the instance has reached its managed-AI usage limit."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true} [:id pos-int?]]]
   (api/check-superuser)
   (t2/with-transaction [_conn]
@@ -113,6 +115,7 @@
 
 (api.macros/defendpoint :delete "/:id/prompt-suggestions" :- ::api/generic-204-no-content
   "Delete all prompt suggestions for the metabot instance with `id`."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true} [:id pos-int?]]]
   (api/check-superuser)
   (metabot.suggested-prompts/delete-all-metabot-prompts id)
@@ -120,6 +123,7 @@
 
 (api.macros/defendpoint :delete "/:id/prompt-suggestions/:prompt-id" :- ::api/generic-204-no-content
   "Delete the prompt suggestion with ID `prompt-id` for the metabot instance with `id`."
+  {:default-worktree-only true}
   [{:keys [id prompt-id]} :- [:map {:closed true}
                               [:id pos-int?]
                               [:prompt-id pos-int?]]]

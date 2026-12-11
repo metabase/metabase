@@ -110,6 +110,7 @@
 
 (api.macros/defendpoint :post "/" :- TransformJobResponse
   "Create a new transform job."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [name description schedule ui_display_type tag_ids]} :- [:map {:closed true}
@@ -142,6 +143,7 @@
 
   Reports per-job outcome counts: `:updated` (successfully flipped) and `:failed` (raised an
   error during the flip — the row update or Quartz write failed and was logged)."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [active]} :- [:map {:closed true} [:active :boolean]]]
@@ -163,6 +165,7 @@
 
 (api.macros/defendpoint :put "/:job-id" :- TransformJobResponse
   "Update a transform job."
+  {:default-worktree-only true}
   [{:keys [job-id]} :- [:map {:closed true}
                         [:job-id ms/PositiveInt]]
    _query-params
@@ -200,6 +203,7 @@
 
 (api.macros/defendpoint :delete "/:job-id" :- nil
   "Delete a transform job."
+  {:default-worktree-only true}
   [{:keys [job-id]} :- [:map {:closed true} [:job-id ms/PositiveInt]]]
   (log/info "Deleting transform job" job-id)
   (api/write-check (t2/hydrate (transforms-rest.db/job job-id) :tag_ids))

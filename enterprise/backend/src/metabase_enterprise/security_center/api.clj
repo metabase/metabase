@@ -99,6 +99,7 @@
 
 (api.macros/defendpoint :post "/advisories/:advisory-id/acknowledge" :- AcknowledgeResponse
   "Acknowledge a security advisory. Stops repeat notifications."
+  {:default-worktree-only true}
   [{:keys [advisory-id]} :- [:map {:closed true} [:advisory-id ms/NonBlankString]]]
   (api/check-superuser)
   (let [advisory (security-center.db/advisory-by-advisory-id advisory-id)]
@@ -107,6 +108,7 @@
 
 (api.macros/defendpoint :post "/advisories/acknowledge" :- [:sequential AcknowledgeResponse]
   "Acknowledge multiple security advisories. Skips already-acknowledged advisories."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [advisory_ids]} :- [:map {:closed true} [:advisory_ids [:sequential ms/NonBlankString]]]]

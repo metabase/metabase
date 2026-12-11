@@ -727,7 +727,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/"
   "Add a new `Database`."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [name engine details is_full_sync is_on_demand schedules auto_run_queries cache_ttl connection_source]
@@ -837,7 +837,6 @@
   Pass the `id` of an existing Database to test edited details against it: sensitive values the client left redacted
   are resolved from the stored Database, and its own engine may be tested even when creating new Databases of that
   engine is disallowed."
-  {:worktrees :any}
   ;; TODO - why do we pass the DB in under the key `details`?
   [_route-params
    _query-params
@@ -865,7 +864,7 @@
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/sample_database"
   "Add the sample database as a new `Database`."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (sample-data/extract-and-sync-sample-database!)
@@ -1075,7 +1074,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
   "Update a `Database`."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -1089,7 +1088,7 @@
 (api.macros/defendpoint :put "/by-name"
   "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 refuses a
   name that several Databases the user can read share."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [_route-params
    {:keys [db]} :- ByNameQuery
    body :- UpdateDatabaseBody]
@@ -1102,7 +1101,7 @@
   content built on them. Its connection details and their secrets are deleted, and it is no longer synced. Giving it
   connection details again with `PUT /api/database/:id` makes it a Database to sync. A Database that is already a stub
   stays one. Returns the Database as `GET /api/database/:id` does."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)
@@ -1114,7 +1113,7 @@
 
 (api.macros/defendpoint :delete "/:id" :- ::api/generic-204-no-content
   "Delete a `Database`."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)
@@ -1136,7 +1135,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/sync_schema" :- [:map {:closed true} [:status [:= :ok]]]
   "Trigger a manual update of the schema metadata for this `Database`."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [db (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))]
@@ -1162,7 +1161,7 @@
 (api.macros/defendpoint :post "/:id/dismiss_spinner" :- [:map {:closed true} [:status [:= :ok]]]
   "Manually set the initial sync status of the `Database` and corresponding
   tables to be `complete` (see #20863)"
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   ;; manual full sync needs to be async, but this is a simple update of `Database`
@@ -1191,7 +1190,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/rescan_values" :- [:map {:closed true} [:status [:= :ok]]]
   "Trigger a manual scan of the field values for this `Database`."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   ;; just wrap this is a future so it happens async
@@ -1220,7 +1219,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/discard_values" :- [:map {:closed true} [:status [:= :ok]]]
   "Discards all saved field values for this `Database`."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [db (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))]

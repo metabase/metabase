@@ -94,7 +94,6 @@
 (api.macros/defendpoint :post "/table-ids" :- [:map
                                                [:table_ids [:sequential ms/PositiveInt]]]
   "Get unique Table IDs for a list of Field IDs."
-  {:worktrees :any}
   [_route-params
    _query-params
    {:keys [field_ids]} :- [:map {:closed true}
@@ -191,7 +190,6 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
   "Update `Field` with ID."
-  {:worktrees :any}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -205,7 +203,6 @@
 (api.macros/defendpoint :put "/by-name"
   "Update the Field named by `db`, `schema`, `table` and `field`, as `PUT /api/field/:id` does. See
   `GET /api/field/by-name`. A 409 refuses a name that several Fields the user can read share."
-  {:worktrees :any}
   [_route-params
    query-params :- natural-keys/FieldQuery
    body :- UpdateFieldBody]
@@ -234,7 +231,6 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/:id/dimension"
   "Sets the dimension for the given field at ID"
-  {:worktrees :any}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -260,7 +256,6 @@
 
 (api.macros/defendpoint :delete "/:id/dimension" :- ::api/generic-204-no-content
   "Remove the dimension associated to field at ID"
-  {:worktrees :any}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/write-check :model/Field id)
@@ -285,7 +280,7 @@
 (api.macros/defendpoint :post "/:id/values" :- [:map {:closed true} [:status [:= :success]]]
   "Update the fields values and human-readable values for a `Field` whose semantic type is
   `category`/`city`/`state`/`country` or whose base type is `type/Boolean`. The human-readable values are optional."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -308,7 +303,7 @@
 (api.macros/defendpoint :post "/:id/rescan_values" :- [:map {:closed true} [:status [:= :success]]]
   "Manually trigger an update for the FieldValues for this Field. Only applies to Fields that are eligible for
    FieldValues."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (analytics/track-event! :snowplow/simple_event {:event "field_manual_scan" :target_id id})
@@ -330,7 +325,7 @@
 (api.macros/defendpoint :post "/:id/discard_values" :- [:map {:closed true} [:status [:= :success]]]
   "Discard the FieldValues belonging to this Field. Only applies to fields that have FieldValues. If this Field's
    Database is set up to automatically sync FieldValues, they will be recreated during the next cycle."
-  {:worktrees :default-only}
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (field-values/delete-field-values! (field-values/ids-of-fields [(u/the-id (api/write-check (warehouse-schema-rest.db/field id)))]))

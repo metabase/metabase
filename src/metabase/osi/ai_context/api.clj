@@ -89,6 +89,7 @@
   "Create or replace (upsert) the ai_context for an entity, addressed by its logical key. One row per
   entity: an existing row is updated in place rather than duplicated, and the compound primary key plus the
   upsert keep two concurrent writers from racing in a duplicate row."
+  {:default-worktree-only true}
   [{:keys [entity-type entity-local-id]} :- logical-key-route-schema
    _query-params
    {:keys [ai_context]} :- [:map {:closed true} [:ai_context AiContextInput]]]
@@ -128,6 +129,7 @@
 
 (api.macros/defendpoint :delete "/:entity-type/:entity-local-id" :- ::api/generic-204-no-content
   "Delete the ai_context entry for an entity by its logical key."
+  {:default-worktree-only true}
   [{:keys [entity-type entity-local-id]} :- logical-key-route-schema
    _query-params]
   (api/check-superuser)

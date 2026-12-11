@@ -1,7 +1,6 @@
 (ns metabase.api.macros.worktrees
-  "The `:worktrees` of `defendpoint` metadata: which remote sync worktrees can make a request. `:default-only` lets only
-  the default worktree make it, for an endpoint that changes what every worktree shares. `:any` lets every worktree make
-  it."
+  "The `:default-worktree-only` of `defendpoint` metadata, for an endpoint that changes what every remote sync worktree
+  shares: only the default worktree can then make the request."
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.util.i18n :refer [tru]]))
