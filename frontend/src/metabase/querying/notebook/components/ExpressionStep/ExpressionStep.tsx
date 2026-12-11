@@ -1,7 +1,6 @@
 import { type JSX, useMemo } from "react";
 
 import { useTranslateContent } from "metabase/content-translation/hooks";
-import { renameDependentFormulas } from "metabase/querying/components/FormulaEditor";
 import * as Lib from "metabase-lib";
 import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expression";
 
@@ -134,6 +133,8 @@ function ExpressionPopover({
         return;
       }
 
+      const { renameDependentFormulas } =
+        await import("metabase/querying/components/FormulaEditor");
       const result = await renameDependentFormulas(
         query,
         nextQuery,

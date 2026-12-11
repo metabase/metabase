@@ -5,7 +5,6 @@ import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
 import { AggregationPicker } from "metabase/querying/common/components/AggregationPicker";
-import { renameDependentFormulas } from "metabase/querying/components/FormulaEditor";
 import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
@@ -129,6 +128,8 @@ function AggregationPopover({
       return;
     }
     // the formulas of later stages that refer to the renamed aggregation can have names made from their text
+    const { renameDependentFormulas } =
+      await import("metabase/querying/components/FormulaEditor");
     const result = await renameDependentFormulas(query, nextQuery, stageIndex, {
       type: "aggregation",
       index: clauseIndex,
