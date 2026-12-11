@@ -108,17 +108,15 @@
 
 (defn- check-temporal-projections-and-breakouts
   [cases format-cell]
-  ;; Keep a single-expression projection for each input column as well as the multi-expression query.
-  (doseq [batch [(take 1 cases) (rest cases)]]
-    (let [aliases (mapv :alias batch)
-          result  (mt/run-mbql-query times
-                    {:expressions (zipmap aliases (map :expression batch))
-                     :fields      (mapv (fn [alias] [:expression alias]) aliases)})
-          rows    (mt/formatted-rows (repeat format-cell) result)]
-      (is (= aliases (mapv :name (mt/cols result))))
-      (doseq [[i {:keys [alias expected]}] (map-indexed vector batch)]
-        (testing alias
-          (is (= (frequencies expected) (frequencies (map #(nth % i) rows))))))))
+  (let [aliases (mapv :alias cases)
+        result  (mt/run-mbql-query times
+                  {:expressions (zipmap aliases (map :expression cases))
+                   :fields      (mapv (fn [alias] [:expression alias]) aliases)})
+        rows    (mt/formatted-rows (repeat format-cell) result)]
+    (is (= aliases (mapv :name (mt/cols result))))
+    (doseq [[i {:keys [alias expected]}] (map-indexed vector cases)]
+      (testing alias
+        (is (= (frequencies expected) (frequencies (map #(nth % i) rows)))))))
   ;; Each breakout must retain its own grouping key and counts.
   (doseq [{:keys [alias expression expected]} cases]
     (testing alias
@@ -132,22 +130,21 @@
 (def ^:private fixture-datetimes
   [#t "2004-03-19 09:19:09" #t "2008-06-20 10:20:10" #t "2012-11-21 11:21:11" #t "2012-11-21 11:21:11"])
 
-(defn- check-extraction [column ops]
-  (testing (name column)
-    (let [field [:field (mt/id :times column) nil]]
-      (check-temporal-projections-and-breakouts
-       (for [op ops]
-         {:alias      (str/replace (name op) "-" "_")
-          :expression [op field]
-          :expected   (mapv #(extract % op) fixture-datetimes)})
-       int))))
+(defn- check-extraction [columns ops]
+  (check-temporal-projections-and-breakouts
+   (for [column columns
+         :let [field [:field (mt/id :times column) nil]]
+         op ops]
+     {:alias      (str (name column) "_" (str/replace (name op) "-" "_"))
+      :expression [op field]
+      :expected   (mapv #(extract % op) fixture-datetimes)})
+   int))
 
 (deftest ^:parallel extraction-function-datetime-test
   (mt/dataset times-mixed
     (mt/test-drivers (mt/normal-drivers-with-feature :temporal-extract)
-      (doseq [column [:dt :as_dt]]
-        (check-extraction column [:get-year :get-quarter :get-month :get-day :get-day-of-week
-                                  :get-hour :get-minute :get-second])))))
+      (check-extraction [:dt :as_dt] [:get-year :get-quarter :get-month :get-day :get-day-of-week
+                                      :get-hour :get-minute :get-second]))))
 
 (defmethod driver/database-supports? [::driver/driver ::cast-string-to-date]
   [_driver _feature _database]
@@ -161,8 +158,7 @@
 (deftest ^:parallel extraction-function-date-test
   (mt/dataset times-mixed
     (mt/test-drivers (mt/normal-drivers-with-feature :temporal-extract ::cast-string-to-date)
-      (doseq [column [:d :as_d]]
-        (check-extraction column [:get-year :get-quarter :get-month :get-day :get-day-of-week])))))
+      (check-extraction [:d :as_d] [:get-year :get-quarter :get-month :get-day :get-day-of-week]))))
 
 (deftest ^:mb/report-timezone-parallel extraction-function-literal-value-test
   (mt/with-report-timezone-id! "UTC"
@@ -455,31 +451,29 @@
           [normalize-timestamp-str])
          (map first))))
 
-(defn- check-arithmetic [column units inputs]
-  (testing (name column)
-    (let [field [:field (mt/id :times column) nil]]
-      (check-temporal-projections-and-breakouts
-       (for [op   [:datetime-add :datetime-subtract]
-             unit units]
-         {:alias      (str (str/replace (name op) "-" "_") "_" (name unit))
-          :expression [op field 2 unit]
-          :expected   (mapv #(datetime-math op % 2 unit) inputs)})
-       normalize-timestamp-str))))
+(defn- check-arithmetic [columns units inputs]
+  (check-temporal-projections-and-breakouts
+   (for [column columns
+         :let [field [:field (mt/id :times column) nil]]
+         op [:datetime-add :datetime-subtract]
+         unit units]
+     {:alias      (str (name column) "_" (str/replace (name op) "-" "_") "_" (name unit))
+      :expression [op field 2 unit]
+      :expected   (mapv #(datetime-math op % 2 unit) inputs)})
+   normalize-timestamp-str))
 
 (deftest ^:mb/report-timezone-parallel datetime-math-tests
   (mt/with-report-timezone-id! "UTC"
     (mt/dataset times-mixed
       (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics)
-        (doseq [column [:dt :as_dt]]
-          (check-arithmetic column [:year :quarter :month :day :hour :minute :second] fixture-datetimes))))))
+        (check-arithmetic [:dt :as_dt] [:year :quarter :month :day :hour :minute :second] fixture-datetimes)))))
 
 (deftest ^:mb/report-timezone-parallel datetime-math-string-to-date-test
   (mt/with-report-timezone-id! "UTC"
     (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics ::cast-string-to-date)
       (mt/dataset times-mixed
-        (doseq [column [:d :as_d]]
-          (check-arithmetic column [:year :quarter :month :day]
-                            (mapv #(t/local-date-time (t/local-date %) (t/local-time 0 0)) fixture-datetimes)))))))
+        (check-arithmetic [:d :as_d] [:year :quarter :month :day]
+                          (mapv #(t/local-date-time (t/local-date %) (t/local-time 0 0)) fixture-datetimes))))))
 
 (deftest ^:parallel datetime-arithmetic-expression-temporal-bucket-in-breakout-test
   (testing "Breaking out by a datetime-arithmetic expression with a `:temporal-unit` truncates the value (#27808)"
@@ -969,71 +963,75 @@
 ;;; |                                            Datetime diff tests                                                 |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(def ^:private datetime-diff-cases
+  [[:year [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0 "same time"]
+           ["2021-10-03T09:18:09" "2022-10-02T09:18:09" 0 "day under a year"]
+           ["2021-10-03T09:19:09" "2022-10-03T09:18:09" 1 "ignores time"]
+           ["2016-02-03T09:19:09" "2017-02-02T09:19:09" 0 "starts in leap year before leap day"]
+           ["2016-10-03T09:19:09" "2017-10-03T09:19:09" 1 "starts in leap year after leap day"]
+           ["2017-06-10T08:30:00" "2019-07-10T08:30:00" 2 "multiple years"]
+           ["2017-06-10" "2019-07-10" 2 "dates"]]]
+   [:quarter [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0 "same time"]
+              ["2021-10-03T09:18:09" "2022-01-02T09:18:09" 0 "day under a quarter"]
+              ["2021-10-03T09:19:09" "2022-01-03T09:18:09" 1 "ignores time"]
+              ["2017-06-10T08:30:00" "2019-07-10T08:30:00" 8 "multiple years"]
+              ["2017-06-10" "2019-07-10" 8 "dates"]]]
+   [:month [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0  "same time"]
+            ["2022-10-03T09:18:09" "2022-11-02T09:18:09" 0  "day under a month"]
+            ["2022-10-02T09:19:09" "2022-11-02T09:18:09" 1  "minute under a month"]
+            ["2022-10-02T09:18:09" "2023-10-03T09:18:09" 12 "over a year"]
+            ["2022-10-02" "2023-10-03" 12 "dates"]]]
+   [:week [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0  "same time"]
+           ["2022-10-01T09:18:09" "2022-10-04T09:18:09" 0  "under 7 days across week boundary"]
+           ["2022-10-02T09:19:09" "2022-10-09T09:18:09" 1  "ignores time"]
+           ["2022-10-02T09:18:09" "2023-10-03T09:18:09" 52 "over a year"]
+           ["2022-10-02" "2023-10-03" 52 "dates"]]]
+   [:day [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0   "same time"]
+          ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 0   "<24h same day"]
+          ["2022-10-02T09:19:09" "2022-10-03T09:18:09" 1   "<24h consecutive days"]
+          ["2021-10-02T08:30:00" "2022-10-05T10:30:00" 368 "over a year"]
+          ["2021-10-02" "2022-10-05" 368 "dates"]]]
+   [:hour [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0     "same time"]
+           ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 0     "minutes"]
+           ["2022-10-02T08:30:00" "2022-10-02T09:29:59.999" 0 "millisecond under an hour"]
+           ["2022-10-02T08:30:00" "2022-10-05T08:34:00" 72    "hours"]
+           ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 8760  "over a year"]
+           ["2021-10-02" "2022-10-02" 8760  "dates"]]]
+   [:minute [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0      "same time"]
+             ["2022-10-02T08:30:00" "2022-10-02T08:30:59.999" 0  "millisecond under a minute"]
+             ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 4      "minutes"]
+             ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 120    "hours"]
+             ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 525604 "over a year"]
+             ["2021-10-02" "2022-10-02" 525600  "dates"]]]
+   [:second [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0        "same time"]
+             ["2022-10-02T08:30:00" "2022-10-02T08:30:00.999" 0    "millisecond under a second"]
+             ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 240      "minutes"]
+             ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 7200     "hours"]
+             ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 31536240 "over a year"]
+             ["2021-10-02" "2022-10-02" 31536000 "dates"]
+             ["2021-10-02" "2022-10-02T08:34:00" 31566840 "dates and datetimes"]]]])
+
 (deftest ^:parallel datetime-diff-base-test
   (mt/test-drivers (mt/normal-drivers-with-feature :datetime-diff)
     (mt/dataset test-data
-      (doseq [[unit cases] [[:year [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0 "same time"]
-                                    ["2021-10-03T09:18:09" "2022-10-02T09:18:09" 0 "day under a year"]
-                                    ["2021-10-03T09:19:09" "2022-10-03T09:18:09" 1 "ignores time"]
-                                    ["2016-02-03T09:19:09" "2017-02-02T09:19:09" 0 "starts in leap year before leap day"]
-                                    ["2016-10-03T09:19:09" "2017-10-03T09:19:09" 1 "starts in leap year after leap day"]
-                                    ["2017-06-10T08:30:00" "2019-07-10T08:30:00" 2 "multiple years"]
-                                    ["2017-06-10" "2019-07-10" 2 "dates"]]]
-                            [:quarter [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0 "same time"]
-                                       ["2021-10-03T09:18:09" "2022-01-02T09:18:09" 0 "day under a quarter"]
-                                       ["2021-10-03T09:19:09" "2022-01-03T09:18:09" 1 "ignores time"]
-                                       ["2017-06-10T08:30:00" "2019-07-10T08:30:00" 8 "multiple years"]
-                                       ["2017-06-10" "2019-07-10" 8 "dates"]]]
-                            [:month [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0  "same time"]
-                                     ["2022-10-03T09:18:09" "2022-11-02T09:18:09" 0  "day under a month"]
-                                     ["2022-10-02T09:19:09" "2022-11-02T09:18:09" 1  "minute under a month"]
-                                     ["2022-10-02T09:18:09" "2023-10-03T09:18:09" 12 "over a year"]
-                                     ["2022-10-02" "2023-10-03" 12 "dates"]]]
-                            [:week [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0  "same time"]
-                                    ["2022-10-01T09:18:09" "2022-10-04T09:18:09" 0  "under 7 days across week boundary"]
-                                    ["2022-10-02T09:19:09" "2022-10-09T09:18:09" 1  "ignores time"]
-                                    ["2022-10-02T09:18:09" "2023-10-03T09:18:09" 52 "over a year"]
-                                    ["2022-10-02" "2023-10-03" 52 "dates"]]]
-                            [:day [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0   "same time"]
-                                   ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 0   "<24h same day"]
-                                   ["2022-10-02T09:19:09" "2022-10-03T09:18:09" 1   "<24h consecutive days"]
-                                   ["2021-10-02T08:30:00" "2022-10-05T10:30:00" 368 "over a year"]
-                                   ["2021-10-02" "2022-10-05" 368 "dates"]]]
-                            [:hour [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0     "same time"]
-                                    ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 0     "minutes"]
-                                    ["2022-10-02T08:30:00" "2022-10-02T09:29:59.999" 0 "millisecond under an hour"]
-                                    ["2022-10-02T08:30:00" "2022-10-05T08:34:00" 72    "hours"]
-                                    ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 8760  "over a year"]
-                                    ["2021-10-02" "2022-10-02" 8760  "dates"]]]
-                            [:minute [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0      "same time"]
-                                      ["2022-10-02T08:30:00" "2022-10-02T08:30:59.999" 0  "millisecond under a minute"]
-                                      ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 4      "minutes"]
-                                      ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 120    "hours"]
-                                      ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 525604 "over a year"]
-                                      ["2021-10-02" "2022-10-02" 525600  "dates"]]]
-                            [:second [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0        "same time"]
-                                      ["2022-10-02T08:30:00" "2022-10-02T08:30:00.999" 0    "millisecond under a second"]
-                                      ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 240      "minutes"]
-                                      ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 7200     "hours"]
-                                      ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 31536240 "over a year"]
-                                      ["2021-10-02" "2022-10-02" 31536000 "dates"]
-                                      ["2021-10-02" "2022-10-02T08:34:00" 31566840 "dates and datetimes"]]]]
-              batch [(take 1 cases) (rest cases)]]
-        (let [projections (for [[i [x y]] (map-indexed vector batch)
-                                [suffix a b] [["" x y] ["-rev" y x]]]
-                            [(str "diff" i suffix) [:datetime-diff a b unit]])
-              aliases     (mapv first projections)
-              query       (mt/mbql-query orders
-                            {:limit       1
-                             :expressions (into {} projections)
-                             :fields      (mapv (fn [alias] [:expression alias]) aliases)})]
-          (mt/with-native-query-testing-context query
-            (let [result (qp/process-query query)
-                  row    (first (mt/formatted-rows (repeat int) result))]
-              (is (= aliases (mapv :name (mt/cols result))))
-              (doseq [[i [_ _ expected description]] (map-indexed vector batch)]
-                (testing (str (name unit) ": " description)
-                  (is (= [expected (- expected)] (subvec row (* 2 i) (+ 2 (* 2 i))))))))))))))
+      (let [cases       (for [[unit unit-cases] datetime-diff-cases
+                              [x y expected description] unit-cases]
+                          [unit x y expected description])
+            projections (for [[i [unit x y]] (map-indexed vector cases)
+                              [suffix a b] [["" x y] ["-rev" y x]]]
+                          [(str "diff" i suffix) [:datetime-diff a b unit]])
+            aliases     (mapv first projections)
+            query       (mt/mbql-query orders
+                          {:limit       1
+                           :expressions (into {} projections)
+                           :fields      (mapv (fn [alias] [:expression alias]) aliases)})]
+        (mt/with-native-query-testing-context query
+          (let [result (qp/process-query query)
+                row    (first (mt/formatted-rows (repeat int) result))]
+            (is (= aliases (mapv :name (mt/cols result))))
+            (doseq [[i [unit _ _ expected description]] (map-indexed vector cases)]
+              (testing (str (name unit) ": " description)
+                (is (= [expected (- expected)] (subvec row (* 2 i) (+ 2 (* 2 i)))))))))))))
 
 (defmethod driver/database-supports? [::driver/driver ::datetime-diff-mixed-types-test]
   [_driver _feature _database]
