@@ -1743,6 +1743,7 @@
               card-attrs  {:creator_id (mt/user->id :crowberto)
                            :database_id (mt/id)
                            :display :table
+                           :visualization_settings {}
                            :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
                            :name search-term}
               [{official-id :id} {verified-id :id}]
