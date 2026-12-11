@@ -52,6 +52,24 @@
        (or (not (str/starts-with? scope "agent:"))
            (contains? (set (mcp/v2-scopes)) scope))))
 
+(defn retired-scope?
+  "True when `scope` is registered via [[metabase.api-scope.core/defscope]] but not [[grantable-scope?]]: a scope of the
+  Agent API removed in 0.67. Clients registered before then can still hold or request one."
+  [scope]
+  (and (api-scope/registered-scope? scope)
+       (not (grantable-scope? scope))))
+
+(defn without-retired-scopes
+  "The space-delimited `scope` string without its [[retired-scope?]] scopes, keeping the order of the rest. Returns
+  `scope` unchanged when it names only retired scopes, or none, so a request for those alone is still refused as
+  before."
+  [scope]
+  (let [tokens (some-> scope str str/trim not-empty (str/split #"\s+"))
+        kept   (remove retired-scope? tokens)]
+    (if (and (seq kept) (< (count kept) (count tokens)))
+      (str/join " " kept)
+      scope)))
+
 (defn grantable-scopes-only
   "The space-delimited `scope` string with every scope that is not [[grantable-scope?]] removed, keeping the requested
   order, or nil when none remain."

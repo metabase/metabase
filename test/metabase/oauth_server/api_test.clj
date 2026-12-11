@@ -127,6 +127,22 @@
   [body & {:keys [expected-status] :or {expected-status 201}}]
   (client/client :post expected-status "oauth/register" body))
 
+(deftest registration-drops-removed-agent-api-scopes-test
+  (testing "Registration keeps only the scopes OAuth can grant. A scope of the Agent API removed in 0.67 is dropped
+            from a mixed request, and a request for such scopes only is refused, because the client could never be
+            granted them."
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [base {:redirect_uris ["https://example.com/callback"] :client_name "Old client"}]
+          (testing "mixed"
+            (is (= "agent:content:read mb:full"
+                   (:scope (register-client! (assoc base :scope "agent:content:read agent:question:create mb:full"))))))
+          (testing "removed scopes only"
+            (is (= "invalid_client_metadata"
+                   (:error (register-client! (assoc base :scope "agent:question:create agent:search")
+                                             :expected-status 400))))))))))
+
 (defn- read-client-config
   "Helper to read client config via GET /oauth/register/:client-id with bearer token."
   [client-id token & {:keys [expected-status] :or {expected-status 200}}]
@@ -2036,6 +2052,36 @@
           (is (not (str/includes? body "agent:question:create")))
           (is (not (str/includes? body "Create saved questions"))))))))
 
+(deftest authorize-drops-removed-agent-api-scopes-before-the-ceiling-check-test
+  (testing "A dynamic client that registered with only `agent:content:read` while registration was enabled had the Agent
+            API scopes in its ceiling before 0.67. A request that still names one of them beside an MCP scope reaches
+            consent for the MCP scope: the removed scope is dropped before oidc-provider checks the ceiling."
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [client-id (:client_id (create-test-client! {:scopes            ["agent:content:read"]
+                                                          :registration_type "dynamic"}))]
+          (doseq [resource [(mcp-resource-uri) nil]]
+            (testing (str "resource " (pr-str resource))
+              (let [body (:body (apply authorize-request! 200
+                                       :client_id     client-id
+                                       :redirect_uri  "https://example.com/callback"
+                                       :response_type "code"
+                                       :scope         "agent:content:read agent:question:create"
+                                       :state         "test-state"
+                                       (when resource [:resource resource])))]
+                (is (= "agent:content:read" (extract-hidden-field "scope" body)))
+                (is (= (mcp-resource-uri) (extract-hidden-field "resource" body))))))
+          (testing "a request for removed scopes only is still refused"
+            (is (= "invalid_scope"
+                   (get-in (authorize-request! 400
+                                               :client_id     client-id
+                                               :redirect_uri  "https://example.com/callback"
+                                               :response_type "code"
+                                               :scope         "agent:question:create"
+                                               :state         "test-state")
+                           [:body :error])))))))))
+
 (deftest authorize-dropping-unregistered-scopes-never-widens-test
   (testing "GHY-4542: dropping an unregistered scope must narrow the grant, never widen it. `*` is honored as a
             wildcard on the granted side by `scope-matches?`, so a token that still carried it would pass every
@@ -3055,6 +3101,34 @@
                     resource (assoc :resource resource))
                   :expected-status expected-status
                   :authorization (basic-auth-header (:client_id client) (:client_secret client))))
+
+(deftest scope-less-refresh-drops-removed-agent-api-scopes-test
+  (testing "A refresh with no `scope` keeps the grant, minus the scopes of the Agent API removed in 0.67. A refresh
+            token that holds only such scopes is refused with `invalid_grant`, so the client authorizes again instead
+            of getting a token it cannot use."
+    (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [{:keys [client_id client_secret]} (create-test-client! {:scopes ["agent:content:read"
+                                                                               "agent:question:create"]})
+              save!    (fn [scopes resource]
+                         (let [token (str (random-uuid))]
+                           (oidc.store/save-refresh-token (:token-store (oauth-server/get-provider))
+                                                          token (str (mt/user->id :rasta)) client_id scopes
+                                                          (+ (inst-ms (java.util.Date.)) 3600000) resource)
+                           token))
+              refresh! (fn [token expected-status]
+                         (token-request! {:grant_type "refresh_token" :refresh_token token}
+                                         :expected-status expected-status
+                                         :authorization (basic-auth-header client_id client_secret)))]
+          (testing "a grant with a usable scope keeps it, twice in a row"
+            (let [first-refresh  (refresh! (save! ["agent:content:read" "agent:question:create"] [(mcp-resource-uri)])
+                                           200)
+                  second-refresh (refresh! (:refresh_token first-refresh) 200)]
+              (is (= "agent:content:read" (:scope first-refresh)))
+              (is (= "agent:content:read" (:scope second-refresh)))
+              (is (= #{"agent:content:read"} (access-token-scopes second-refresh)))))
+          (testing "a grant of removed scopes only is refused"
+            (is (= "invalid_grant" (:error (refresh! (save! ["agent:question:create"] nil) 400))))))))))
 
 (deftest refresh-drops-unregistered-scopes-and-narrows-to-resource-test
   (testing (str "A refresh that names a `scope` gets the same treatment as an authorization request: unregistered "
