@@ -17,7 +17,9 @@ import {
 } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
 import { act, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import _ from "underscore";
 
 import { setupDatabaseEndpoints } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
@@ -40,8 +42,29 @@ const COMPLETION_INTERACTION_DELAY_MS = 75;
 // Long enough for CodeMirror to query and render completions after a change.
 const COMPLETION_SETTLE_MS = 150;
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export let user = userEvent.setup({
+  advanceTimers: jest.advanceTimersByTime,
+});
+
+let debounceSpy: jest.SpyInstance | undefined;
+let usingFakeTimers = false;
+
+afterEach(() => {
+  if (usingFakeTimers) {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    usingFakeTimers = false;
+  }
+  debounceSpy?.mockRestore();
+  debounceSpy = undefined;
+});
+
+async function sleep(ms: number) {
+  if (usingFakeTimers) {
+    await jest.advanceTimersByTimeAsync(ms);
+  } else {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  }
 }
 
 /**
@@ -49,10 +72,8 @@ function sleep(ms: number) {
  * schedules on timers land inside the same `act`.
  */
 async function interact(fn: () => void) {
-  await act(async () => {
-    fn();
-    await sleep(COMPLETION_SETTLE_MS);
-  });
+  act(fn);
+  await act(() => sleep(COMPLETION_SETTLE_MS));
   await waitFor(() =>
     expect(completionStatus(getEditorView().state)).not.toBe("pending"),
   );
@@ -90,6 +111,61 @@ export async function setup({
   withName = true,
   database = createSampleDatabase(),
 }: SetupOpts = {}) {
+  jest.useFakeTimers({
+    doNotFake: ["queueMicrotask", "nextTick", "setImmediate"],
+  });
+  usingFakeTimers = true;
+  // underscore's debounce captures native Date.now at module load, so it ignores
+  // Jest fake timers unless replaced with a timer-based implementation while faked.
+  debounceSpy = jest.spyOn(_, "debounce").mockImplementation(((
+    func: (this: unknown, ...args: unknown[]) => unknown,
+    wait = 0,
+    immediate = false,
+  ) => {
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    let lastArgs: unknown[] | null = null;
+    let lastContext: unknown;
+    let result: unknown;
+
+    const debounced = function (this: unknown, ...args: unknown[]) {
+      lastContext = this;
+      lastArgs = args;
+      const callNow = immediate && timeout === null;
+      if (timeout !== null) {
+        clearTimeout(timeout);
+      }
+      timeout = setTimeout(() => {
+        timeout = null;
+        if (!immediate && lastArgs !== null) {
+          const invokeArgs = lastArgs;
+          const invokeContext = lastContext;
+          lastArgs = null;
+          lastContext = undefined;
+          result = func.apply(invokeContext, invokeArgs);
+        }
+      }, wait);
+      if (callNow) {
+        result = func.apply(lastContext, lastArgs);
+        lastArgs = null;
+        lastContext = undefined;
+      }
+      return result;
+    };
+    debounced.cancel = () => {
+      if (timeout !== null) {
+        clearTimeout(timeout);
+        timeout = null;
+      }
+      lastArgs = null;
+      lastContext = undefined;
+    };
+    return debounced;
+    // Preserves underscore's debounce(func, wait, immediate) and .cancel() contract for fake-timer tests
+  }) as typeof _.debounce);
+  user = userEvent.setup({
+    advanceTimers: jest.advanceTimersByTime,
+  });
+
   const availableColumns =
     expressionMode === "aggregation"
       ? Lib.aggregableColumns(query, stageIndex, expressionIndex)
@@ -287,6 +363,7 @@ export function getSelectedCompletionLabel(): string | undefined {
 
 /** Waits for the help text example, which is highlighted asynchronously. */
 export async function waitForHelpTextExample() {
+  await act(() => sleep(0));
   await waitFor(() =>
     expect(screen.getByTestId("helptext-example")).not.toBeEmptyDOMElement(),
   );

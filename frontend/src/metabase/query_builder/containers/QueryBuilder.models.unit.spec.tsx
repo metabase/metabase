@@ -27,6 +27,7 @@ import {
 import { mockGetBoundingClientRect as mockGetBoundingClientRectInEachTest } from "__support__/utils";
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import * as Urls from "metabase/urls";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
@@ -74,6 +75,13 @@ import { getIsRunning } from "../store/selectors";
 import { TEST_COLLECTION, TEST_DB, setup } from "./test-utils";
 
 registerVisualizations();
+
+const user = userEvent.setup();
+
+async function pasteIntoInput(input: HTMLElement, value: string) {
+  await user.click(input);
+  await user.paste(value);
+}
 
 const ORDERS_TOTAL_DATASET = createMockDataset({
   data: {
@@ -185,10 +193,10 @@ describe("QueryBuilder - models", () => {
     );
     expect(modelCrumbs).toHaveTextContent(model.name);
 
-    await userEvent.click(screen.getByTestId("viz-type-button"));
+    await user.click(screen.getByTestId("viz-type-button"));
     const sidebar = await screen.findByTestId("sidebar-left");
-    await userEvent.click(within(sidebar).getByTestId("more-charts-toggle"));
-    await userEvent.click(within(sidebar).getByTestId("Table-button"));
+    await user.click(within(sidebar).getByTestId("more-charts-toggle"));
+    await user.click(within(sidebar).getByTestId("Table-button"));
 
     await waitFor(() => expect(router.location.pathname).toBe("/question"));
     const questionCrumbs = await screen.findByTestId("head-crumbs-container");
@@ -271,27 +279,24 @@ describe("QueryBuilder - models", () => {
     await openQuestionActionsItem("Edit metadata");
     const table = await screen.findByTestId("table-root");
 
-    await userEvent.click(within(table).getByText("User ID"));
+    await user.click(within(table).getByText("User ID"));
     await setLinkDisplayType();
-    await userEvent.type(getLinkTextInput(), "User {{{{USER_ID}}");
-    await userEvent.type(
+    await pasteIntoInput(getLinkTextInput(), "User {{USER_ID}}");
+    await pasteIntoInput(getLinkUrlInput(), "https://example.com/{{USER_ID}}");
+
+    await user.click(within(table).getByText("Product ID"));
+    await setLinkDisplayType();
+    await pasteIntoInput(getLinkTextInput(), "Product {{PRODUCT_ID}}");
+    await pasteIntoInput(
       getLinkUrlInput(),
-      "https://example.com/{{{{USER_ID}}",
+      "https://example.com/{{PRODUCT_ID}}",
     );
 
-    await userEvent.click(within(table).getByText("Product ID"));
-    await setLinkDisplayType();
-    await userEvent.type(getLinkTextInput(), "Product {{{{PRODUCT_ID}}");
-    await userEvent.type(
-      getLinkUrlInput(),
-      "https://example.com/{{{{PRODUCT_ID}}",
-    );
-
-    await userEvent.click(within(table).getByText("User ID"));
+    await user.click(within(table).getByText("User ID"));
     expect(getLinkTextInput()).toHaveValue("User {{USER_ID}}");
     expect(getLinkUrlInput()).toHaveValue("https://example.com/{{USER_ID}}");
 
-    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     const saveCall = await waitFor(() =>
       checkNotNull(
         fetchMock.callHistory.lastCall(`path:/api/card/${model.id}`, {
@@ -356,13 +361,11 @@ describe("QueryBuilder - models", () => {
       syncWindowLocation: true,
     });
 
-    await userEvent.click(screen.getByTestId("notebook-button"));
+    await user.click(screen.getByTestId("notebook-button"));
     await waitFor(() =>
       expect(router.location.pathname).toMatch(/\/notebook$/),
     );
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Visualize" }),
-    );
+    await user.click(await screen.findByRole("button", { name: "Visualize" }));
     await waitFor(() =>
       expect(router.location.pathname).not.toMatch(/\/notebook$/),
     );
@@ -375,10 +378,10 @@ describe("QueryBuilder - models", () => {
     expect(within(dataStep).queryByText(model.name)).not.toBeInTheDocument();
 
     const editBar = screen.getByTestId("dataset-edit-bar");
-    await userEvent.click(within(editBar).getByText("Columns"));
+    await user.click(within(editBar).getByText("Columns"));
     await assertIsShowingMetadataEditorTab();
 
-    await userEvent.click(within(editBar).getByText("Query"));
+    await user.click(within(editBar).getByText("Query"));
     await assertIsShowingQueryEditorTab();
 
     act(() => router.back());
@@ -467,10 +470,10 @@ describe("QueryBuilder - models", () => {
     });
     await waitFor(() => expect(getIsRunning(store.getState())).toBe(false));
 
-    await userEvent.click(
+    await user.click(
       within(await screen.findByTestId("action-buttons")).getByText("Sort"),
     );
-    await userEvent.click(
+    await user.click(
       within(await screen.findByRole("dialog")).getByText("Total"),
     );
     const sortStep = await screen.findByTestId("step-sort-0-0");
@@ -479,7 +482,7 @@ describe("QueryBuilder - models", () => {
     const getRunCalls = () =>
       fetchMock.callHistory.calls("path:/api/dataset", { method: "POST" });
     const runCallCountBeforeClick = getRunCalls().length;
-    await userEvent.click(screen.getByTestId("run-button"));
+    await user.click(screen.getByTestId("run-button"));
 
     const runCall = await waitFor(() =>
       checkNotNull(getRunCalls()[runCallCountBeforeClick]),
@@ -507,12 +510,12 @@ describe("QueryBuilder - models", () => {
       hasAcknowledgedModelModal: true,
     });
 
-    await userEvent.click(screen.getByLabelText("Move, trash, and more…"));
+    await user.click(screen.getByLabelText("Move, trash, and more…"));
     await waitFor(() =>
       expect(fetchMock.callHistory.done("get-key-value")).toBe(true),
     );
     await act(() => fetchMock.callHistory.flush(true));
-    await userEvent.click(await screen.findByText("Turn into a model"));
+    await user.click(await screen.findByText("Turn into a model"));
 
     const modal = await screen.findByRole("dialog");
     expect(
@@ -522,7 +525,7 @@ describe("QueryBuilder - models", () => {
 });
 
 async function setLinkDisplayType() {
-  await userEvent.click(
+  await user.click(
     within(
       await screen.findByTestId("chart-settings-widget-view_as"),
     ).getByText("Link"),
@@ -584,8 +587,8 @@ async function assertIsShowingQueryEditorTab() {
 }
 
 async function openQuestionActionsItem(itemName: string) {
-  await userEvent.click(screen.getByLabelText("Move, trash, and more…"));
-  await userEvent.click(await screen.findByText(itemName));
+  await user.click(screen.getByLabelText("Move, trash, and more…"));
+  await user.click(await screen.findByText(itemName));
 }
 
 const BREAKOUT_DATASET = createMockDataset({
@@ -651,7 +654,7 @@ const expectSelectedDisplay = async ({
   selected: string;
   other?: string;
 }) => {
-  await userEvent.click(await screen.findByTestId("viz-type-button"));
+  await user.click(await screen.findByTestId("viz-type-button"));
   const selectedOption = await screen.findByTestId(`${selected}-container`);
   expect(selectedOption).toHaveAttribute("aria-selected", "true");
   if (other) {
@@ -660,7 +663,7 @@ const expectSelectedDisplay = async ({
       "false",
     );
   }
-  await userEvent.click(screen.getByTestId("viz-type-button"));
+  await user.click(screen.getByTestId("viz-type-button"));
 };
 
 describe("QueryBuilder > structured models", () => {
@@ -739,14 +742,16 @@ describe("QueryBuilder > structured models", () => {
         dataset: DATASET,
         initialRoute: `/model/${MODEL.id}/columns`,
       });
-      // The picker stays disabled until the ID fields arrive. `setup` registers
-      // this endpoint without a delay, so the delayed one comes after it.
-      setupDatabaseIdFieldsEndpoints({ database: SAMPLE_DB, delay: 1500 });
+      const idFields = defer();
+      setupDatabaseIdFieldsEndpoints({
+        database: SAMPLE_DB,
+        responseGate: idFields.promise,
+      });
 
       const productIdHeader = (
         await screen.findAllByTestId("header-cell")
       ).find((header) => header.textContent === "Product ID");
-      await userEvent.click(
+      await user.click(
         within(checkNotNull(productIdHeader)).getByText("Product ID"),
       );
       expect(await screen.findByLabelText("Display name")).toHaveValue(
@@ -755,8 +760,10 @@ describe("QueryBuilder > structured models", () => {
       const targetInput = await screen.findByRole("textbox", {
         name: "Foreign key target",
       });
+      expect(targetInput).toBeDisabled();
+      idFields.resolve();
       await waitFor(() => expect(targetInput).toBeEnabled());
-      await userEvent.click(targetInput);
+      await user.click(targetInput);
 
       const listbox = await screen.findByRole("listbox");
       ["Orders → ID", "People → ID", "Products → ID", "Reviews → ID"].forEach(
@@ -779,7 +786,7 @@ describe("QueryBuilder > structured models", () => {
       expect(cardFetches.length).toBeGreaterThanOrEqual(1);
       expect(cardFetches.length).toBeLessThanOrEqual(2);
 
-      await userEvent.click(
+      await user.click(
         within(screen.getByTestId("qb-header")).getByRole("button", {
           name: /Summarize/,
         }),
@@ -789,26 +796,26 @@ describe("QueryBuilder > structured models", () => {
       const [createdAt] = within(fieldList).getAllByRole("button", {
         name: "Created At",
       });
-      await userEvent.click(createdAt);
+      await user.click(createdAt);
       await waitForBreakoutRunAfter(0);
       await expectSelectedDisplay({ selected: "Line", other: "Table" });
 
-      await userEvent.click(
+      await user.click(
         within(screen.getByTestId("qb-header")).getByText("Orders Model"),
       );
       await expectSelectedDisplay({ selected: "Table" });
 
       const breakoutRunCount = getBreakoutRunCount();
-      await userEvent.click(screen.getByTestId("notebook-button"));
-      await userEvent.click(
+      await user.click(screen.getByTestId("notebook-button"));
+      await user.click(
         await screen.findByRole("button", { name: "Summarize" }),
       );
-      await userEvent.click(await screen.findByText("Count of rows"));
-      await userEvent.click(screen.getByText("Pick a column to group by"));
-      await userEvent.click(
+      await user.click(await screen.findByText("Count of rows"));
+      await user.click(screen.getByText("Pick a column to group by"));
+      await user.click(
         within(await screen.findByRole("dialog")).getByText("Created At"),
       );
-      await userEvent.click(screen.getByRole("button", { name: "Visualize" }));
+      await user.click(screen.getByRole("button", { name: "Visualize" }));
       await waitForBreakoutRunAfter(breakoutRunCount);
       await expectSelectedDisplay({ selected: "Line", other: "Table" });
     });
@@ -955,7 +962,7 @@ function getCardUpdates(cardId: number): unknown[] {
 }
 
 async function openActionsMenu() {
-  await userEvent.click(screen.getByLabelText("Move, trash, and more…"));
+  await user.click(screen.getByLabelText("Move, trash, and more…"));
   return screen.findByRole("menu");
 }
 
@@ -1028,11 +1035,11 @@ describe("QueryBuilder > models", () => {
       }
 
       const menu = await openActionsMenu();
-      await userEvent.click(
+      await user.click(
         within(menu).getByRole("menuitem", { name: /Turn into a model/ }),
       );
       const modal = await screen.findByRole("dialog", { name: "Models" });
-      await userEvent.click(
+      await user.click(
         within(modal).getByRole("button", { name: "Turn this into a model" }),
       );
 
@@ -1049,7 +1056,7 @@ describe("QueryBuilder > models", () => {
 
       const toast = await screen.findByTestId("toast-undo");
       expect(within(toast).getByText("This is a model now.")).toBeVisible();
-      await userEvent.click(within(toast).getByText("Undo"));
+      await user.click(within(toast).getByText("Undo"));
 
       await waitFor(() => expect(getCardUpdates(card.id)).toHaveLength(2));
       expect(getCardUpdates(card.id)[1]).toMatchObject({
@@ -1060,7 +1067,7 @@ describe("QueryBuilder > models", () => {
       await expectToBeQuestion();
 
       const menu2 = await openActionsMenu();
-      await userEvent.click(
+      await user.click(
         within(menu2).getByRole("menuitem", { name: /Turn into a model/ }),
       );
       await waitFor(() => expect(getCardUpdates(card.id)).toHaveLength(3));
@@ -1096,7 +1103,7 @@ describe("QueryBuilder > models", () => {
       await expectToBeModel();
 
       const menu = await openActionsMenu();
-      await userEvent.click(
+      await user.click(
         within(menu).getByRole("menuitem", {
           name: /Turn back to saved question/,
         }),
@@ -1108,7 +1115,7 @@ describe("QueryBuilder > models", () => {
       expect(within(toast).getByText("This is a question now.")).toBeVisible();
       await expectToBeQuestion();
 
-      await userEvent.click(within(toast).getByText("Undo"));
+      await user.click(within(toast).getByText("Undo"));
       await waitFor(() => expect(getCardUpdates(card.id)).toHaveLength(2));
       expect(getCardUpdates(card.id)[1]).toMatchObject({ type: "model" });
       await waitFor(() =>
@@ -1176,7 +1183,7 @@ describe("QueryBuilder > models", () => {
       await setup({ card, dataset: NATIVE_DATASET });
 
       const menu = await openActionsMenu();
-      await userEvent.click(
+      await user.click(
         within(menu).getByRole("menuitem", { name: /Turn into a model/ }),
       );
       const modal = await screen.findByRole("dialog", {
@@ -1185,7 +1192,7 @@ describe("QueryBuilder > models", () => {
       expect(
         within(modal).queryByRole("button", { name: "Turn this into a model" }),
       ).not.toBeInTheDocument();
-      await userEvent.click(within(modal).getByLabelText("Close"));
+      await user.click(within(modal).getByLabelText("Close"));
       await waitFor(() => expect(modal).not.toBeInTheDocument());
 
       await expectToBeQuestion();
@@ -1220,11 +1227,11 @@ describe("QueryBuilder > models", () => {
       ).toBeVisible();
 
       const menu = await openActionsMenu();
-      await userEvent.click(
+      await user.click(
         within(menu).getByRole("menuitem", { name: /Turn into a model/ }),
       );
       const modal = await screen.findByRole("dialog", { name: "Models" });
-      await userEvent.click(
+      await user.click(
         within(modal).getByRole("button", { name: "Turn this into a model" }),
       );
 
@@ -1309,11 +1316,9 @@ describe("QueryBuilder > creating a native model", () => {
     const editBar = await screen.findByTestId("dataset-edit-bar");
     expect(screen.getByTestId("editor-tabs-columns")).toBeDisabled();
 
-    await userEvent.click(
-      within(editBar).getByRole("button", { name: "Cancel" }),
-    );
+    await user.click(within(editBar).getByRole("button", { name: "Cancel" }));
     const modal = await screen.findByTestId("leave-confirmation");
-    await userEvent.click(
+    await user.click(
       within(modal).getByRole("button", { name: "Discard changes" }),
     );
     await waitFor(() => expect(router.location.pathname).toBe("/"));
@@ -1441,15 +1446,15 @@ describe("QueryBuilder > questions based on a model", () => {
   }
 
   async function saveAsNewQuestion(name: string) {
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     const modal = await screen.findByTestId("save-question-modal");
     expect(
       within(modal).queryByText(/Replace original question/),
     ).not.toBeInTheDocument();
     const nameInput = within(modal).getByLabelText("Name");
-    await userEvent.clear(nameInput);
-    await userEvent.type(nameInput, name);
-    await userEvent.click(within(modal).getByRole("button", { name: "Save" }));
+    await user.clear(nameInput);
+    await pasteIntoInput(nameInput, name);
+    await user.click(within(modal).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(modal).not.toBeInTheDocument());
   }
 
@@ -1457,11 +1462,11 @@ describe("QueryBuilder > questions based on a model", () => {
     const { router } = await setupModel();
     const initialRuns = getDatasetQueries().length;
 
-    await userEvent.click(screen.getByRole("button", { name: /Filter/ }));
+    await user.click(screen.getByRole("button", { name: /Filter/ }));
     const popover = await screen.findByRole("dialog");
-    await userEvent.click(within(popover).getByText("Discount"));
-    await userEvent.type(within(popover).getByPlaceholderText("Min"), "1");
-    await userEvent.click(
+    await user.click(within(popover).getByText("Discount"));
+    await user.type(within(popover).getByPlaceholderText("Min"), "1");
+    await user.click(
       within(popover).getByRole("button", { name: "Apply filter" }),
     );
     await waitFor(() =>
@@ -1471,12 +1476,12 @@ describe("QueryBuilder > questions based on a model", () => {
     await waitFor(() => expectHeaderToShowModelSource());
 
     const filteredRuns = getDatasetQueries().length;
-    await userEvent.click(screen.getByRole("button", { name: /Summarize/ }));
+    await user.click(screen.getByRole("button", { name: /Summarize/ }));
     const fieldList = await screen.findByTestId("summary-field-list");
     const [createdAt] = within(fieldList).getAllByRole("button", {
       name: "Created At",
     });
-    await userEvent.click(createdAt);
+    await user.click(createdAt);
 
     expect(
       await within(screen.getByTestId("qb-header")).findByText(
@@ -1511,9 +1516,9 @@ describe("QueryBuilder > questions based on a model", () => {
     await setupModel();
 
     const title = screen.getByTestId("saved-question-header-title");
-    await userEvent.clear(title);
-    await userEvent.type(title, "M1");
-    await userEvent.tab();
+    await user.clear(title);
+    await user.type(title, "M1");
+    await user.tab();
     await waitFor(() =>
       expect(getCardUpdates(ORDERS_MODEL.id)).toHaveLength(1),
     );
@@ -1521,10 +1526,10 @@ describe("QueryBuilder > questions based on a model", () => {
     await settleRequests();
     expect(screen.getByDisplayValue("M1")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByTestId("qb-header-info-button"));
+    await user.click(screen.getByTestId("qb-header-info-button"));
     const description = await screen.findByPlaceholderText("Add description");
-    await userEvent.type(description, "foo");
-    await userEvent.tab();
+    await user.type(description, "foo");
+    await user.tab();
     await waitFor(() =>
       expect(getCardUpdates(ORDERS_MODEL.id)).toHaveLength(2),
     );
@@ -1625,14 +1630,14 @@ describe("QueryBuilder > questions based on a model", () => {
     });
 
     await waitFor(() => expectHeaderToShowModelSource());
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     const modal = await screen.findByTestId("save-question-modal");
     await waitFor(() =>
       expect(
         within(modal).getByLabelText("Where do you want to save this?"),
       ).toHaveTextContent(dashboard.name),
     );
-    await userEvent.click(within(modal).getByRole("button", { name: "Save" }));
+    await user.click(within(modal).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(getCreatedCards()).toHaveLength(1));
     const [createdCard] = getCreatedCards();
@@ -1694,11 +1699,11 @@ describe("QueryBuilder > questions based on a model", () => {
     });
     const initialRuns = getDatasetQueries().length;
 
-    await userEvent.click(screen.getByRole("button", { name: /Filter/ }));
+    await user.click(screen.getByRole("button", { name: /Filter/ }));
     const popover = await screen.findByRole("dialog");
-    await userEvent.click(within(popover).getByText("PRICE"));
-    await userEvent.type(within(popover).getByPlaceholderText("Min"), "1");
-    await userEvent.click(
+    await user.click(within(popover).getByText("PRICE"));
+    await user.type(within(popover).getByPlaceholderText("Min"), "1");
+    await user.click(
       within(popover).getByRole("button", { name: "Apply filter" }),
     );
     await waitFor(() =>
@@ -1733,10 +1738,10 @@ describe("QueryBuilder > questions based on a model", () => {
     mockGetBoundingClientRect();
     const { router } = await setupModel();
 
-    await userEvent.click(
+    await user.click(
       within(await screen.findByTestId("table-header")).getByText("Subtotal"),
     );
-    await userEvent.click(await screen.findByText("Sum over time"));
+    await user.click(await screen.findByText("Sum over time"));
 
     expect(
       await within(screen.getByTestId("qb-header")).findByText(
@@ -1766,7 +1771,7 @@ describe("QueryBuilder > questions based on a model", () => {
 async function typeInNativeEditor(text: string) {
   const editor = await screen.findByTestId("mock-native-query-editor");
   const textbox = within(editor).getByRole("textbox");
-  await userEvent.click(textbox);
+  await user.click(textbox);
   await userEvent.paste(text);
-  await userEvent.tab();
+  await user.tab();
 }
