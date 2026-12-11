@@ -57,11 +57,12 @@
   For JDBC drivers, this is called in [[metabase.driver.sql-jdbc.connection/db->pooled-connection-spec]].
   For other drivers (e.g., MongoDB), this should be called in their connection creation logic."
   [database-id details]
-  (if-let [swap-map (get *swapped-connection-details* database-id)]
+  (if-let [swap-map (some-> (get *swapped-connection-details* database-id)
+                            (with-dbname-swap details))]
     (do
       (log/debugf "Applying swapped connection details for database %d, swap keys: %s"
                   database-id (keys swap-map))
-      (apply-detail-swaps details (with-dbname-swap swap-map details)))
+      (apply-detail-swaps details swap-map))
     details))
 
 (defn do-with-swapped-connection-details
@@ -79,7 +80,8 @@
   "Temporarily swap the connection details for a specific database within the dynamic scope of `body`.
 
   The `swap-map` is a map of detail keys to swap values. These will be merged into the database's
-  connection `:details` map. Nested maps are deep-merged.
+  connection `:details` map. Nested maps are deep-merged. A swap of `:db` also replaces `:dbname` when the details
+  have it, unless `swap-map` has its own `:dbname`.
 
   Any code that creates a connection for `database-id` within this scope will use the modified details.
 

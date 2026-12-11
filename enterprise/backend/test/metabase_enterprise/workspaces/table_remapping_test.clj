@@ -293,31 +293,27 @@
         (sync-metadata/sync-table-metadata! table)
         (t2/select-fn-set :name :model/Field :table_id (:id table) :active true)
         (finally
+          (sql-jdbc.conn/invalidate-pool-for-db! (:id database))
           (ws.table-remapping/clear-mappings-for-db! (:id database)))))))
 
-(deftest sync-mysql-copy-with-json-column-test
+(deftest ^:synchronized sync-mysql-copy-with-json-column-test
   (mt/test-driver :mysql
     ;; MySQL syncs only the keys of a JSON column from the connected database, and MariaDB has no JSON type.
     (when-not (mysql/mariadb? (mt/db))
       (let [source-db "mb_ws_sync_source"
             copy-db   "mb_ws_sync_copy"]
-        (try
-          (doseq [[db-name table-name json] [[source-db "orders" "{\"source_key\": 1}"]
-                                             [copy-db "__orders" "{\"copy_key\": 1}"]]
-                  :let [spec (sql-jdbc.conn/connection-details->spec
-                              :mysql (tx/dbdef->connection-details :mysql :db {:database-name db-name}))]]
-            (tx/drop-if-exists-and-create-db! :mysql db-name)
-            (jdbc/execute! spec [(format "CREATE TABLE `%s` (id INT PRIMARY KEY, payload JSON)" table-name)])
-            (jdbc/execute! spec [(format "INSERT INTO `%s` VALUES (1, '%s')" table-name json)]))
-          (doseq [db-key [:db :dbname]]
-            (testing (format "Sync reads the workspace copy when %s names the database in the details" db-key)
-              (is (= #{"id" "payload" "payload → copy_key"}
-                     (sync-mysql-copy-field-names! db-key source-db copy-db)))))
-          (finally
-            (let [spec (sql-jdbc.conn/connection-details->spec
-                        :mysql (tx/dbdef->connection-details :mysql :server nil))]
-              (doseq [db-name [source-db copy-db]]
-                (jdbc/execute! spec [(format "DROP DATABASE IF EXISTS `%s`" db-name)])))))))))
+        (tx/with-temp-database! :mysql source-db
+          (tx/with-temp-database! :mysql copy-db
+            (doseq [[db-name table-name json] [[source-db "orders" "{\"source_key\": 1}"]
+                                               [copy-db "__orders" "{\"copy_key\": 1}"]]
+                    :let [spec (sql-jdbc.conn/connection-details->spec
+                                :mysql (tx/dbdef->connection-details :mysql :db {:database-name db-name}))]]
+              (jdbc/execute! spec [(format "CREATE TABLE `%s` (id INT PRIMARY KEY, payload JSON)" table-name)])
+              (jdbc/execute! spec [(format "INSERT INTO `%s` VALUES (1, '%s')" table-name json)]))
+            (doseq [db-key [:db :dbname]]
+              (testing (format "Sync reads the workspace copy when %s names the database in the details" db-key)
+                (is (= #{"id" "payload" "payload → copy_key"}
+                       (sync-mysql-copy-field-names! db-key source-db copy-db)))))))))))
 
 (deftest workspace-remap-schema+name-mysql-fills-db-slot-test
   (testing "MySQL: hook receives `{:schema nil :name X}` from sync but must still match a remap row

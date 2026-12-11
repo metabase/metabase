@@ -47,7 +47,9 @@
                                  (driver.w/maybe-swap-details 1 details)))
       {:user "u" :db "source"}                  {:user "u" :db "copy"}
       {:user "u" :dbname "source"}              {:user "u" :db "copy" :dbname "copy"}
-      {:user "u" :db "source" :dbname "source"} {:user "u" :db "copy" :dbname "copy"}))
+      {:user "u" :db "source" :dbname "source"} {:user "u" :db "copy" :dbname "copy"}
+      ;; the MySQL driver connects to `:dbname` when the key is there, even when its value is nil
+      {:user "u" :db "source" :dbname nil}      {:user "u" :db "copy" :dbname "copy"}))
   (testing "swap that names :dbname itself is applied as it is"
     (is (= {:db "a" :dbname "b"}
            (driver.w/with-swapped-connection-details 1 {:db "a" :dbname "b"}
