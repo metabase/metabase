@@ -133,7 +133,7 @@ export function useLoadQuestion({
     }
 
     setIsLoadInFlight(true);
-    let isQuestionLoaded = false;
+    let isRunningQuery = false;
 
     try {
       const questionState = await dispatch(
@@ -148,7 +148,7 @@ export function useLoadQuestion({
       );
 
       mergeQuestionState(questionState);
-      isQuestionLoaded = true;
+      isRunningQuery = true;
       componentPerformance?.recordMark("metadata_end");
 
       const results = await runQuestionQuerySdk({
@@ -180,15 +180,14 @@ export function useLoadQuestion({
         return {};
       }
 
-      const isGuestEmbedLoadingError = isStaticEmbeddingEntityLoadingError(
-        err,
-        { isGuestEmbed },
-      );
+      const isGuestEmbedError = isStaticEmbeddingEntityLoadingError(err, {
+        isGuestEmbed,
+      });
+      // A failed query keeps the question and shows the error as its result, as
+      // the query builder does. A guest embed error still clears the question.
+      const isQueryError = isRunningQuery && !isGuestEmbedError;
 
-      // The question loaded, so running its query failed (for example a 5xx,
-      // which `run-query.ts` re-throws): store the error as the query result,
-      // as the query builder does, rather than clear the question.
-      if (isQuestionLoaded && !isGuestEmbedLoadingError) {
+      if (isQueryError) {
         componentPerformance?.recordMark("query_end");
         componentPerformance?.finish({ result: "failure", error: "query" });
         mergeQuestionState({ queryResults: [{ error: err }] });
@@ -196,7 +195,7 @@ export function useLoadQuestion({
         return {};
       }
 
-      if (isGuestEmbedLoadingError) {
+      if (isGuestEmbedError) {
         dispatch(
           setError({
             status: err.status,
@@ -253,7 +252,7 @@ export function useLoadQuestion({
           return;
         }
 
-        // As on the first load: show the error as the query result, keeping the question
+        // A failed query keeps the question and shows the error as its result.
         mergeQuestionState({ queryResults: [{ error }] });
 
         return question;
