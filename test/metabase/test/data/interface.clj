@@ -724,6 +724,30 @@
   ;; Default: return :type/* for unknown native types
   :type/*)
 
+(defmulti fake-sync-table-rows
+  "The rows that fake sync inserts for one table of `database-definition`, as
+   `{:table-name ..., :table-row ..., :field-rows [...]}`, with anything changed that the other `fake-sync-` methods
+   cannot express. For example, BigQuery's sync says of every Field whether its column partitions the table, and no
+   dataset definition says that. Returns `rows` unchanged by default."
+  {:arglists '([driver database-definition rows]), :added "0.67.0"}
+  dispatch-on-driver-with-test-extensions
+  :hierarchy #'driver/hierarchy)
+
+(defmethod fake-sync-table-rows ::test-extensions
+  [_driver _database-definition rows]
+  rows)
+
+(defmulti fake-sync-dataset?
+  "Whether fake sync can write what a real sync of `database-definition` would. When it cannot, the dataset gets a real
+   sync, even for a driver with `:test/use-fake-sync`. True by default."
+  {:arglists '([driver database-definition]), :added "0.67.0"}
+  dispatch-on-driver-with-test-extensions
+  :hierarchy #'driver/hierarchy)
+
+(defmethod fake-sync-dataset? ::test-extensions
+  [_driver _database-definition]
+  true)
+
 (defn on-master-or-release-branch?
   "Returns true if running on master or a release-* branch.
    Detection methods (in priority order):
