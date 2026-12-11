@@ -84,7 +84,7 @@
                    :parameters   {:id 1}
                    :inputs       [{:format "rows"}]
                    :expectations [{:type "empty"}]
-                   :serdes/meta  [{:model "ActionTest" :schema_version 1}]}
+                   :serdes/meta  [{:model "ActionTest"}]}
                   (yaml/parse-string
                    (slurp (io/file dump-dir "collections" "main" "orders" "refund" "refunds_one_order.yaml"))))))
         (ts/with-db dest-db

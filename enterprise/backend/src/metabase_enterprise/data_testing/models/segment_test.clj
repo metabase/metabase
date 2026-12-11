@@ -125,7 +125,6 @@
 
 (defmethod serialization/spec :model/SegmentTest [_]
   {:schema              ::data-testing.schema/external-segment-test
-   :schema-version      1
    :insert!             create-segment-tests!
    :update!             #(do (update-segment-tests! % {:writer :import}) %)
    :delete!             delete-segment-tests!

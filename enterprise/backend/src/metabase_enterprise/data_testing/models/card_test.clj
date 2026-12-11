@@ -122,7 +122,6 @@
 
 (defmethod serialization/spec :model/CardTest [_]
   {:schema              ::data-testing.schema/external-card-test
-   :schema-version      1
    :insert!             create-card-tests!
    :update!             #(do (update-card-tests! % {:writer :import}) %)
    :delete!             delete-card-tests!

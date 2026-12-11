@@ -24,21 +24,32 @@
 (defn- tip-state
   "The map [[state]] returns for a branch of `repo` whose tip is the fetched version `tip`."
   [repo tip base-version]
-  (let [known? (and base-version (protocol/has-version? repo base-version))
-        ours   (content/local-documents)
-        base   (content/tree-documents repo (when known? base-version) ours)
-        theirs (if (= tip base-version) base (content/tree-documents repo tip (merge ours base)))]
+  (let [known?      (and base-version (protocol/has-version? repo base-version))
+        ours        (content/local-documents)
+        base-tree   (content/tree-documents repo (when known? base-version) ours)
+        theirs-tree (if (= tip base-version)
+                      base-tree
+                      (content/tree-documents repo tip (merge ours (:documents base-tree))))
+        skipped     (content/skipped-keys base-tree theirs-tree)
+        visible     #(apply dissoc % skipped)
+        base        (visible (:documents base-tree))
+        theirs      (visible (:documents theirs-tree))]
     {:tip                tip
      :base               base
-     :ours               ours
+     :ours               (visible ours)
      :theirs             theirs
+     :skipped-keys       skipped
+     :skipped            (:skipped theirs-tree)
      :remote-changed?    (not (content/same-documents? base theirs))
      :history-rewritten? (and (some? base-version) (not known?))}))
 
 (defn state
   "What a push or pull of `branch` of `repo` compares, with `base-version` the version of the tree the app DB last
   synced with: the `:tip` version, the `:base`, `:ours` and `:theirs` documents, and whether the remote changed or its
-  history was rewritten."
+  history was rewritten. The documents leave out every entity whose file in the base tree or at the tip is
+  [[serialization/too-new?]] for this instance, which a pull leaves as they are, and a push too, unless what they
+  depend on is gone: `:skipped-keys` holds their keys, and `:skipped` the `{:path :key :entity}` of each file at the tip
+  that this instance skips."
   [repo branch base-version]
   (tip-state repo (fetch-tip! repo branch) base-version))
 
@@ -55,13 +66,15 @@
 
 (defn- commit!
   "Commits the files of the loaded `merged` documents whose blob ids differ from those of the `theirs` documents of the
-  tip of `branch`, and deletes the files only `theirs` has, returning the new version, or nil when no file changes."
-  [repo branch tip theirs merged message]
+  tip of `branch`, and deletes the files only `theirs` has and the files at the paths `stranded`, returning the new
+  version, or nil when no file changes."
+  [repo branch tip theirs merged stranded message]
   (let [current (file-ids theirs)
         desired (file-ids merged)
         changed (filter #(some (fn [[path id]] (not= id (get current path))) (content/file-ids %)) (vals merged))
         changes (merge (into {} (mapcat content/files) changed)
-                       (into {} (comp (remove desired) (map #(vector % nil))) (keys current)))]
+                       (into {} (comp (remove desired) (map #(vector % nil))) (keys current))
+                       (zipmap stranded (repeat nil)))]
     (when (seq changes)
       (protocol/commit! repo branch tip changes message))))
 
@@ -123,13 +136,17 @@
 (defn- push-once!
   "Pushes as [[push!]] does, once."
   [repo branch base-version {:keys [force? merge? message report] :or {report no-report}}]
-  (let [{:keys [tip base ours theirs remote-changed?]} (state repo branch base-version)
-        ours                       (content/assoc-paths (content/load-documents repo ours (keys ours)))
+  (let [{:keys [tip base ours theirs remote-changed?
+                skipped-keys skipped]}  (state repo branch base-version)
+        ours                       (content/assoc-paths (content/load-documents repo ours (keys ours))
+                                                        (mapv :path skipped))
         {:keys [merged conflicts]} (if (and merge? (not force?))
                                      (remote-sync.merge/merge-documents base ours theirs)
                                      {:merged ours})
         merged                     (content/load-documents repo merged (keys merged))
-        missing                    (remote-sync.dependencies/missing-dependencies merged)]
+        missing                    (remote-sync.dependencies/missing-dependencies merged
+                                                                                  (constantly true)
+                                                                                  (complement skipped-keys))]
     (cond
       (and remote-changed? (not force?) (not merge?))
       {:status    :conflict
@@ -148,7 +165,9 @@
             version (serialization/with-import-transaction
                       (when merge?
                         (apply! repo ours merged))
-                      (commit! repo branch tip theirs merged message))]
+                      (commit! repo branch tip theirs merged
+                               (remote-sync.dependencies/stranded-paths merged skipped)
+                               message))]
         {:status  :success
          :version (or version tip)
          :outcome (if version

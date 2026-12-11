@@ -264,15 +264,14 @@
    :parent         {:model :model/TestSuite :key :suite_id}})
 
 (defmethod serialization/spec :model/TestSuite [_]
-  {:schema         ::data-testing.schema/external-test-suite
-   :schema-version 1
-   :copy           [:entity_id :name :description]
-   :transform      {:creator_id serialization/user-transform}
-   :children       {:members :model/TestSuiteMember}
-   :insert!        #(create-test-suites! % {:writer :import})
-   :update!        #(do (update-test-suites! % {:writer :import}) %)
-   :delete!        delete-test-suites!
-   :storage-paths  data-testing.serialization/test-suite-storage-paths})
+  {:schema        ::data-testing.schema/external-test-suite
+   :copy          [:entity_id :name :description]
+   :transform     {:creator_id serialization/user-transform}
+   :children      {:members :model/TestSuiteMember}
+   :insert!       #(create-test-suites! % {:writer :import})
+   :update!       #(do (update-test-suites! % {:writer :import}) %)
+   :delete!       delete-test-suites!
+   :storage-paths data-testing.serialization/test-suite-storage-paths})
 
 (defmethod serialization/spec :model/TestSuiteMember [_]
   ;; A member is found by its test, not its position, so that an import that reorders members never puts two rows of

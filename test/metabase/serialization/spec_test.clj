@@ -72,6 +72,20 @@
   (testing "spec with fn key holding non-fn fails"
     (is (some? (mr/explain ::serialization.spec/spec {:schema :string :before-load :items})))))
 
+(deftest spec-schema-version-is-a-positive-integer-test
+  (let [spec {:schema :string :insert! identity :update! identity :delete! identity}]
+    (testing "a spec with a positive integer schema version passes"
+      (is (nil? (mr/explain ::serialization.spec/spec (assoc spec :schema-version 1)))))
+    (testing "a spec with a schema version of zero, or a string, fails"
+      (is (some? (mr/explain ::serialization.spec/spec (assoc spec :schema-version 0))))
+      (is (some? (mr/explain ::serialization.spec/spec (assoc spec :schema-version "1")))))
+    (testing "a child stored in its parent's file may not declare a schema version; one in a file of its own may"
+      (let [child (assoc spec :parent {:model :model/Parent :key :parent_id})]
+        (is (nil? (mr/explain ::serialization.spec/spec child)))
+        (is (some? (mr/explain ::serialization.spec/spec (assoc child :schema-version 1))))
+        (is (nil? (mr/explain ::serialization.spec/spec
+                              (-> child (assoc :schema-version 1) (assoc-in [:parent :import-only?] true)))))))))
+
 (deftest specs-name-write-functions-test
   (testing "each spec names the write functions of its model"
     (doseq [[model-name _model spec] (model-specs)]

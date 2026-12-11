@@ -1,7 +1,8 @@
 (ns metabase.serialization.entity
   "Rows of a model as entities and back, by its spec, and the model and ref of an entity.
 
-  An entity's `:serdes/meta` names only its model, `[{:model \"Card\"}]`. Its ref, which other entities refer to it
+  An entity's `:serdes/meta` names its model and, when the model's spec declares one, its schema version:
+  `[{:model \"Card\"}]`, or `[{:model \"Card\" :schema_version 2}]`. Its ref, which other entities refer to it
   by, comes from its own keys: the exported values of its spec's identity columns, like the entity id of a Card, the
   name of a Database, or the `[db-name schema table-name]` of a Table."
   (:require
@@ -12,6 +13,7 @@
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.humanize :as mu.humanize]))
 
 (set! *warn-on-reflection* true)
@@ -33,12 +35,30 @@
   [entity]
   (some->> entity :serdes/meta last :model (keyword "model")))
 
-(defn too-new?
-  "Whether `entity` has a schema version greater than its model's, which a newer Metabase wrote and this one does not
-  read. A versioned entity of a model this instance does not know is too new; an unversioned one is not."
+(defn- schema-version-of
+  "The `schema_version` in the `:serdes/meta` of `entity`, 0 when it has none. Throws when it is not a positive
+  integer."
   [entity]
-  (> (or (-> entity :serdes/meta last :schema_version) 0)
-     (schema-version (model-of entity))))
+  (let [version (-> entity :serdes/meta last :schema_version)]
+    (cond
+      (nil? version)     0
+      (pos-int? version) version
+      :else              (throw (ex-info (format "The schema_version of %s is %s, not a positive integer"
+                                                 (-> entity :serdes/meta last :model) (pr-str version))
+                                         {:schema_version version})))))
+
+(mu/defn too-new? :- :boolean
+  "Whether the `schema_version` of `entity` is greater than the schema version of its model on this instance, which is
+  0 when the model's spec declares none or this instance does not know the model: a versioned entity of an unknown
+  model is too new, an unversioned one is not. Throws when `schema_version` is not a positive integer."
+  [entity :- :map]
+  (> (schema-version-of entity) (schema-version (model-of entity))))
+
+(defn too-new-message
+  "The warning that an import or a sync skips the [[too-new?]] `entity` of the file at `path`."
+  [path entity]
+  (format "Skipping %s: it is %s schema version %d, and this Metabase reads up to %d"
+          path (-> entity :serdes/meta last :model) (schema-version-of entity) (schema-version (model-of entity))))
 
 (declare entity-ref)
 

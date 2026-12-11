@@ -149,4 +149,4 @@
   (with-repository-settings [url]
     (with-open [repo (repository!)]
       (let [ours (content/local-documents)]
-        (sync/local-changes repo (content/tree-documents repo version ours) ours)))))
+        (sync/local-changes repo (:documents (content/tree-documents repo version ours)) ours)))))

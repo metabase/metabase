@@ -80,7 +80,7 @@
                     :columns     [{:name "ID" :cast_type "INTEGER"} {:name "TOTAL" :cast_type "DECIMAL(10,2)"}]
                     :rows        [{:ID 1 :TOTAL 9.99} {:ID 2 :TOTAL nil}]
                     :creator_id  "creator@example.com"
-                    :serdes/meta [{:model "TestFixture" :schema_version 1}]}
+                    :serdes/meta [{:model "TestFixture"}]}
                    (yaml/parse-string (slurp (io/file dump-dir "data_test_fixtures" "orders_two_rows.yaml"))))))
           (testing "the test's file names the fixture by its entity id"
             (is (str/includes? (slurp (io/file dump-dir "collections" "main" "finance" "revenue" "revenue_from_fixture.yaml"))
