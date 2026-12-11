@@ -13,6 +13,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.permissions.core :as perms]
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
@@ -111,6 +112,39 @@
           (is (= {:success true}
                  (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
                                        {:git-sync-auto-import true}))))))))
+
+(deftest mark-official-settings-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temporary-setting-values [git-sync-mark-official nil]
+        (let [mark-official #(:git-sync-mark-official (mt/user-http-request :rasta :get 200 "session/properties"))]
+          (testing "git-sync-mark-official is on by default"
+            (is (true? (mark-official))))
+          (testing "saving the git integration settings can turn git-sync-mark-official off"
+            (is (= {:success true}
+                   (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                         {:git-sync-mark-official false})))
+            (is (false? (mark-official))))
+          (testing "turning git sync off turns git-sync-mark-official back on"
+            (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-url ""})
+            (is (true? (mark-official)))))))))
+
+(deftest mark-official-setting-requires-admin-test
+  (mt/with-additional-premium-features #{:advanced-permissions}
+    (mt/with-user-in-groups [group   {:name "Settings managers"}
+                             manager [group]]
+      (perms/grant-application-permissions! group :setting)
+      (testing "a settings manager can change site-name"
+        (mt/with-temporary-setting-values [site-name "Metabase"]
+          (mt/user-http-request manager :put 204 "setting/site-name" {:value "Test Site"})))
+      (testing "a settings manager who isn't an admin can't change whether synced content is marked as official"
+        (mt/with-temporary-setting-values [git-sync-mark-official true]
+          (mt/user-http-request manager :put 403 "setting/git-sync-mark-official" {:value false})
+          (is (true? (remote-sync.settings/git-sync-mark-official)))))
+      (testing "an admin can change whether synced content is marked as official"
+        (mt/with-temporary-setting-values [git-sync-mark-official true]
+          (mt/user-http-request :crowberto :put 204 "setting/git-sync-mark-official" {:value false})
+          (is (false? (remote-sync.settings/git-sync-mark-official))))))))
 
 (deftest settings-failed-repository-check-leaves-nothing-configured-test
   (mt/with-temporary-setting-values [git-sync-url    nil
@@ -283,6 +317,20 @@
             (is (=? [{:id (:id folder) :model "collection" :name "Deleted folder" :sync_status "removed"
                       :data {:id (:id folder) :name "Deleted folder"}}]
                     (filter #(= "collection" (:model %)) dirty)))))))))
+
+(deftest dirty-lists-snippet-in-snippets-root-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (let [dirty (fn [model id]
+                    (filterv (comp #{[model id]} (juxt :model :id))
+                             (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))))]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (testing "the local changes list a new card in a synced collection"
+            (is (=? [{:name "Synced card" :sync_status "create"}] (dirty "card" (:id card)))))
+          (mt/with-temp [:model/NativeQuerySnippet snippet {:name "Root snippet"}]
+            (testing "the local changes list a new snippet in the root of the snippets namespace"
+              (is (=? [{:name "Root snippet" :sync_status "create"}] (dirty "nativequerysnippet" (:id snippet)))))))))))
 
 (deftest trash-question-used-by-synced-dashboard-test
   (remote-sync.tu/with-repository [url]
