@@ -10,9 +10,7 @@
    [metabase.driver.mysql :as mysql]
    [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
-   [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
@@ -20,6 +18,7 @@
    [metabase.lib.test-util.notebook-helpers :as notebook-helpers]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.preprocess :as qp.preprocess]
+   ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.test-util :as qp.test-util]
@@ -878,6 +877,7 @@
                   ;; the display names can differ a little between drivers, we don't actually care about any
                   ;; differences, this is just a sanity check for a few known drivers. So it's okay to hardcode driver
                   ;; names here.
+                  ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
                   #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
                   (when (#{:postgres :h2} driver/*driver*)
                     (is (= ["Category" "Count" "Q2 → Category" "Q2 → Sum of Price" "Q3 → Category" "Q3 → Average of Rating"]
@@ -911,6 +911,7 @@
               ;; the display names can differ a little between drivers, we don't actually care about
               ;; any differences, this is just a sanity check for a few known drivers. So it's okay to hardcode
               ;; driver names here.
+              ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
               #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
               (when (#{:h2 :postgres} driver/*driver*)
                 (is (= ["ID"
@@ -948,7 +949,7 @@
                            (mt/run-mbql-query venues
                              {:joins [{:source-table $$categories
                                        :alias        "Cat"
-                                       :condition    [:= $id $id]
+                                       :condition    [:= $category_id &Cat.categories.id]
                                        :fields       [&Cat.categories.id]}]
                               :order-by [[:asc $id] [:asc &Cat.categories.id]]
                               :limit 1}))]
@@ -967,7 +968,7 @@
                                venues
                                {:joins [{:source-table $$categories
                                          :alias        evil-join-alias
-                                         :condition    [:= $id $id]
+                                         :condition    [:= $category_id [:field %categories.id {:join-alias evil-join-alias}]]
                                          :fields       [[:field %categories.id {:join-alias evil-join-alias}]]}]
                                 :order-by [[:asc $id] [:asc [:field %categories.id {:join-alias evil-join-alias}]]]
                                 :limit 1})]
@@ -1152,10 +1153,9 @@
                              (mt/metadata-provider)
                              mt/id)]
       (qp.store/with-metadata-provider metadata-provider
-        (let [legacy-query (lib.convert/->legacy-MBQL
-                            (lib.tu.mocks-31769/query metadata-provider))]
-          (mt/with-native-query-testing-context legacy-query
-            (let [results (qp/process-query legacy-query)]
+        (let [query (lib.tu.mocks-31769/query metadata-provider)]
+          (mt/with-native-query-testing-context query
+            (let [results (qp/process-query query)]
               (is (= [["Products → Category"                     "Products__CATEGORY"]
                       ["Count"                                   "count"]
                       ["Card 2 - Products → Category → Category" "Card 2 - Products → Category__CATEGORY"]]
@@ -1215,6 +1215,15 @@
    [3 "The Apple Pan" nil]
    [4 "Wurstküche" nil]])
 
+(defmethod driver/database-supports? [::driver/driver ::arbitrary-join-conditions]
+  [_driver _feature _database]
+  true)
+
+;;; Clickhouse doesn't support certain join conditions so we exclude it when necessary
+(defmethod driver/database-supports? [:clickhouse ::arbitrary-join-conditions]
+  [_driver _feature _database]
+  false)
+
 (defn- check-venues+categories-on-condition
   [condition expected-rows]
   (let [query (mt/mbql-query venues
@@ -1246,7 +1255,7 @@
     (check-venues+categories-on-condition
      [:=
       [:* 1 (mt/$ids venues $category_id)]
-      [:+ 0 (mt/$ids categories &c.categories.id)]]
+      [:- (mt/$ids categories &c.categories.id) 0]]
      venues+categories-expected-rows-for-fk=pk-join-condition)))
 
 (deftest ^:parallel join-expressions-lhs-col-rhs-expr-test
@@ -1317,7 +1326,7 @@
       [2 "Stout Burgers & Beers" "Dim Sum"]])))
 
 (deftest ^:parallel join-expressions-lhs-col-rhs-literal-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions)
+  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions ::arbitrary-join-conditions)
     (check-venues+categories-on-condition
      [:=
       (mt/$ids venues $name)
@@ -1354,7 +1363,7 @@
       [2 "Stout Burgers & Beers" "Café Sweets"]])))
 
 (deftest ^:parallel join-expressions-lhs-expr-rhs-col-with-operator-<-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions)
+  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions ::arbitrary-join-conditions)
     (check-venues+categories-on-condition
      [:<
       [:+ 1 (mt/$ids venues $price)]
@@ -1363,7 +1372,7 @@
       [1 "Red Medicine" "Bakery"]])))
 
 (deftest ^:parallel join-expressions-lhs-col-rhs-col-with-operator-!=-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions)
+  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions ::arbitrary-join-conditions)
     (check-venues+categories-on-condition
      [:!=
       (mt/$ids venues $category_id)
@@ -1376,9 +1385,7 @@
 (defn- check-venues+categories-with-value-wrapped-args
   [[op & args] expected-rows]
   (check-venues+categories-on-condition
-   (into [op] (map (comp lib.convert/->legacy-MBQL
-                         lib.expression/value))
-         args)
+   (into [op] (map (fn [arg] [:value arg {:base_type :type/Integer}])) args)
    expected-rows))
 
 (deftest ^:parallel join-expressions-operator-<-always-true-condition-test
@@ -1463,7 +1470,7 @@
              {:description "products + orders with lhs and rhs expressions"
               :condition   [:=
                             [:+ 0 (mt/$ids products $id)]
-                            [:* 1 (mt/$ids orders &o.orders.product_id)]]}]]
+                            [:/ (mt/$ids orders &o.orders.product_id) 1]]}]]
       (testing (str "\n" description "\n" condition)
         (is (= [["Doohickey" 297271.47 14388.0]
                 ["Gadget" 406619.75 18865.0]
@@ -1720,7 +1727,7 @@
 
 (deftest ^:parallel dangling-join-condition-lhs-errors-if-fuzzy-matched-to-rhs-test
   (testing (str "When upstream changes leave a dangling ref in a join condition LHS, QP throws if it is fuzzy-matched"
-                "to a column from the RHS of the same join (#67667)")
+                " to a column from the RHS of the same join (#67667)")
     (let [mp  meta/metadata-provider
           ;; Q1(a) is a plain query of Products
           q1a (lib/query mp (lib.metadata/table mp (meta/id :products)))
@@ -2012,7 +2019,8 @@
                              (lib.tu/merged-mock-metadata-provider
                               {:cards [{:id 1, :name (apply str (repeat 65 \a))}]}))
               card       (lib.metadata/card mp 1)
-              base       (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+              base       (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                             (lib/filter (lib/< (lib.metadata/field mp (mt/id :orders :id)) 101)))
               orders-pid (lib.metadata/field mp (mt/id :orders :product_id))
               ;; derive the joined card's columns instead of hardcoding "PRODUCT_ID"/"CATEGORY" (CI: case-folding drivers)
               card-pid   (m/find-first #(= (mt/id :orders :product_id) (:id %))

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { version } from "../package.json";
 
 import {
+  generateIconSvg,
   generateIndexTsx,
   generateManifest,
   generatePackageJson,
@@ -16,19 +17,22 @@ describe("text templates", () => {
   });
 
   it("generateIndexTsx contains SDK import", () => {
-    expect(generateIndexTsx("my-viz", "My Viz")).toContain(
-      'from "@metabase/custom-viz"',
-    );
+    expect(generateIndexTsx("My Viz")).toContain('from "@metabase/custom-viz"');
   });
 
-  it("generateIndexTsx substitutes id and display name separately", () => {
-    const source = generateIndexTsx("my-viz", "My Viz");
-    expect(source).toContain('id: "my-viz"');
+  it("generateIndexTsx substitutes display name", () => {
+    const source = generateIndexTsx("My Viz");
     expect(source).toContain('getName: () => "My Viz"');
   });
 
   it("generateManifest substitutes name", () => {
     const manifest = JSON.parse(generateManifest("my-viz"));
     expect(manifest.name).toBe("my-viz");
+  });
+
+  it("generateIconSvg strokes with current color", () => {
+    const svg = generateIconSvg();
+    expect(svg).toContain('stroke="currentColor"');
+    expect(svg).not.toContain('stroke="black"');
   });
 });

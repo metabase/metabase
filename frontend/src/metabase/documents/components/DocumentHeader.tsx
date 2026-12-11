@@ -2,17 +2,18 @@ import { useCallback, useState } from "react";
 import { c, t } from "ttag";
 
 import { useListCommentsQuery } from "metabase/api";
+import { getListCommentsQuery } from "metabase/comments/utils";
 import {
   DateTime,
   getFormattedTime,
 } from "metabase/common/components/DateTime";
-import { useSetting } from "metabase/common/hooks";
-import { waitUntilNextFramePainted } from "metabase/common/utils/wait-until-next-frame-paints";
+import { Link } from "metabase/common/components/Link";
 import CS from "metabase/css/core/index.css";
+import { getUserIsAdmin } from "metabase/current-user";
 import { usePrintContext } from "metabase/documents/contexts/PrintContext";
+import { PublicLinkMenuItem } from "metabase/embedding/components/SharingMenu/MenuItems/PublicLinkMenuItem";
 import { useSelector } from "metabase/redux";
-import { Link } from "metabase/router";
-import { getUserIsAdmin } from "metabase/selectors/user";
+import { useSetting } from "metabase/settings";
 import {
   ActionIcon,
   Box,
@@ -27,15 +28,15 @@ import {
   Transition,
   type TransitionProps,
 } from "metabase/ui";
+import { waitUntilNextFramePainted } from "metabase/utils/dom";
 import { isWithinIframe } from "metabase/utils/iframe";
 import type { Document } from "metabase-types/api";
 
 import { trackDocumentPrint } from "../analytics";
 import { DOCUMENT_TITLE_MAX_LENGTH } from "../constants";
-import { getListCommentsQuery } from "../utils/api";
 
-import { DocumentPublicLinkPopover } from "./DocumentHeader/DocumentPublicLinkPopover/DocumentPublicLinkPopover";
 import S from "./DocumentHeader.module.css";
+import { DocumentPublicLinkPopover } from "./DocumentHeader/DocumentPublicLinkPopover/DocumentPublicLinkPopover";
 
 const saveButtonTransition: TransitionProps["transition"] = {
   in: { opacity: 1, visibility: "visible", width: "auto" },
@@ -76,11 +77,16 @@ export const DocumentHeader = ({
   onArchive,
   onShowHistory,
 }: DocumentHeaderProps) => {
-  const { hasComments } = useListCommentsQuery(getListCommentsQuery(document), {
-    selectFromResult: ({ data }) => ({
-      hasComments: !isNewDocument && !!data?.comments?.length,
-    }),
-  });
+  const { hasComments } = useListCommentsQuery(
+    getListCommentsQuery(
+      document ? { target_id: document.id, target_type: "document" } : null,
+    ),
+    {
+      selectFromResult: ({ data }) => ({
+        hasComments: !isNewDocument && !!data?.comments?.length,
+      }),
+    },
+  );
 
   const isPublicSharingEnabled = useSetting("enable-public-sharing");
   const isAdmin = useSelector(getUserIsAdmin);
@@ -145,7 +151,7 @@ export const DocumentHeader = ({
           }}
         />
         {document && (
-          <Flex gap="md">
+          <Flex gap="lg">
             <Flex align="center" gap="0.25rem" c="text-secondary">
               <Icon name="person" />
               <Text>{document.creator.common_name}</Text>
@@ -163,7 +169,7 @@ export const DocumentHeader = ({
           </Flex>
         )}
       </Flex>
-      <Flex gap="md" align="center" className={S.actionsContainer}>
+      <Flex gap="lg" align="center" className={S.actionsContainer}>
         <Transition
           mounted={showSaveButton}
           transition={saveButtonTransition}
@@ -187,7 +193,7 @@ export const DocumentHeader = ({
             <Box>
               {document && (
                 <ActionIcon
-                  className={S.commentsIcon}
+                  variant="subtle"
                   component={Link}
                   to={`/document/${document.id}/comments/all`}
                   size="md"
@@ -233,43 +239,38 @@ export const DocumentHeader = ({
               </Menu.Item>
               {!isNewDocument && (
                 <>
-                  {isAdmin && (
-                    <Menu.Item
-                      leftSection={<Icon name="link" />}
-                      onClick={() => setIsPublicLinkPopoverOpen(true)}
-                      {...(!isPublicSharingEnabled && {
-                        onClick: undefined,
-                        component: "div",
-                        disabled: true,
-                      })}
-                    >
-                      {isPublicSharingEnabled ? (
-                        hasPublicLink ? (
-                          t`Public link`
-                        ) : (
-                          t`Create a public link`
-                        )
-                      ) : (
-                        <>
-                          {t`Public link`}
-                          <Button
-                            component={Link}
-                            to="/admin/settings/public-sharing"
-                            target="_blank"
-                            variant="subtle"
-                            h="auto"
-                            lh="inherit"
-                            ml="sm"
-                            p={0}
-                            bd={0}
-                            className={CS.floatRight}
-                          >
-                            {t`Enable`}
-                          </Button>
-                        </>
-                      )}
-                    </Menu.Item>
-                  )}
+                  {isAdmin &&
+                    (isPublicSharingEnabled ? (
+                      document && (
+                        <PublicLinkMenuItem
+                          hasPublicLink={hasPublicLink}
+                          entity={{ model: "document", id: document.id }}
+                          onClick={() => setIsPublicLinkPopoverOpen(true)}
+                        />
+                      )
+                    ) : (
+                      <Menu.Item
+                        leftSection={<Icon name="globe" aria-hidden />}
+                        component="div"
+                        disabled
+                      >
+                        {t`Public link`}
+                        <Button
+                          component={Link}
+                          to="/admin/settings/public-sharing"
+                          target="_blank"
+                          variant="transparent"
+                          size="compact-md"
+                          h="auto"
+                          lh="inherit"
+                          ml="sm"
+                          bd={0}
+                          className={CS.floatRight}
+                        >
+                          {t`Enable`}
+                        </Button>
+                      </Menu.Item>
+                    ))}
                   {canWrite && (
                     <Menu.Item
                       leftSection={<Icon name="move" />}

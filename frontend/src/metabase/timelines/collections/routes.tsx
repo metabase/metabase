@@ -1,66 +1,150 @@
-import { Fragment } from "react";
+import { lazyModalRouteComponent } from "metabase/common/components/ModalRoute";
+import type { RouteObject } from "metabase/router";
 
-import { modalRoute } from "metabase/common/components/ModalRoute";
-import { NO_ANIMATION_MODAL_PROPS } from "metabase/ui";
+/**
+ * The timeline modals, in one chunk. They open over a collection, and every one
+ * of them is reached from this list alone, so one name keeps the whole set to a
+ * single request.
+ *
+ * The timeline and event modals open without transitions, so moving between
+ * them swaps one for the next rather than animating.
+ */
+const timelineIndexModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/TimelineIndexModal"
+  ).then(({ default: TimelineIndexModal }) => TimelineIndexModal);
 
-import DeleteEventModal from "./containers/DeleteEventModal";
-import DeleteTimelineModal from "./containers/DeleteTimelineModal";
-import EditEventModal from "./containers/EditEventModal";
-import EditTimelineModal from "./containers/EditTimelineModal";
-import MoveEventModal from "./containers/MoveEventModal";
-import MoveTimelineModal from "./containers/MoveTimelineModal";
-import NewEventModal from "./containers/NewEventModal";
-import NewEventWithTimelineModal from "./containers/NewEventWithTimelineModal";
-import NewTimelineModal from "./containers/NewTimelineModal";
-import TimelineArchiveModal from "./containers/TimelineArchiveModal";
-import TimelineDetailsModal from "./containers/TimelineDetailsModal";
-import TimelineIndexModal from "./containers/TimelineIndexModal";
-import TimelineListArchiveModal from "./containers/TimelineListArchiveModal";
+const newTimelineModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/NewTimelineModal"
+  ).then(({ default: NewTimelineModal }) => NewTimelineModal);
 
-const options = { modalProps: NO_ANIMATION_MODAL_PROPS };
+const timelineListArchiveModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/TimelineListArchiveModal"
+  ).then(({ default: TimelineListArchiveModal }) => TimelineListArchiveModal);
 
-const getRoutes = () => {
-  return (
-    <Fragment>
-      {modalRoute("timelines", TimelineIndexModal, options)}
-      {modalRoute("timelines/new", NewTimelineModal, options)}
-      {modalRoute("timelines/archive", TimelineListArchiveModal, options)}
-      {modalRoute("timelines/:timelineId", TimelineDetailsModal, options)}
-      {modalRoute("timelines/:timelineId/edit", EditTimelineModal, options)}
-      {modalRoute("timelines/:timelineId/move", MoveTimelineModal, {
-        ...options,
-        noWrap: true,
-      })}
-      {modalRoute(
-        "timelines/:timelineId/archive",
-        TimelineArchiveModal,
-        options,
-      )}
-      {modalRoute("timelines/:timelineId/delete", DeleteTimelineModal, options)}
-      {modalRoute(
-        "timelines/new/events/new",
-        NewEventWithTimelineModal,
-        options,
-      )}
-      {modalRoute("timelines/:timelineId/events/new", NewEventModal, options)}
-      {modalRoute(
-        "timelines/:timelineId/events/:timelineEventId/edit",
-        EditEventModal,
-        options,
-      )}
-      {modalRoute(
-        "timelines/:timelineId/events/:timelineEventId/move",
-        MoveEventModal,
-        options,
-      )}
-      {modalRoute(
-        "timelines/:timelineId/events/:timelineEventId/delete",
-        DeleteEventModal,
-        options,
-      )}
-    </Fragment>
+const timelineDetailsModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/TimelineDetailsModal"
+  ).then(({ default: TimelineDetailsModal }) => TimelineDetailsModal);
+
+const editTimelineModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/EditTimelineModal"
+  ).then(({ default: EditTimelineModal }) => EditTimelineModal);
+
+const moveTimelineModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/MoveTimelineModal"
+  ).then(({ default: MoveTimelineModal }) => MoveTimelineModal);
+
+const timelineArchiveModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/TimelineArchiveModal"
+  ).then(({ default: TimelineArchiveModal }) => TimelineArchiveModal);
+
+const deleteTimelineModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/DeleteTimelineModal"
+  ).then(({ default: DeleteTimelineModal }) => DeleteTimelineModal);
+
+const newEventWithTimelineModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/NewEventWithTimelineModal"
+  ).then(({ default: NewEventWithTimelineModal }) => NewEventWithTimelineModal);
+
+const newEventModal = () =>
+  import(/* webpackChunkName: "timelines" */ "./containers/NewEventModal").then(
+    ({ default: NewEventModal }) => NewEventModal,
   );
-};
 
-// eslint-disable-next-line import/no-default-export -- deprecated usage
-export default getRoutes;
+const editEventModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/EditEventModal"
+  ).then(({ default: EditEventModal }) => EditEventModal);
+
+const moveEventModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/MoveEventModal"
+  ).then(({ default: MoveEventModal }) => MoveEventModal);
+
+const deleteEventModal = () =>
+  import(
+    /* webpackChunkName: "timelines" */ "./containers/DeleteEventModal"
+  ).then(({ default: DeleteEventModal }) => DeleteEventModal);
+
+export function getCollectionTimelineRoutes(): RouteObject[] {
+  return [
+    {
+      path: "timelines",
+      children: [
+        {
+          index: true,
+          lazy: lazyModalRouteComponent(timelineIndexModal),
+        },
+        {
+          path: "new",
+          lazy: lazyModalRouteComponent(newTimelineModal),
+        },
+        {
+          path: "new/events/new",
+          lazy: lazyModalRouteComponent(newEventWithTimelineModal),
+        },
+        {
+          path: "archive",
+          lazy: lazyModalRouteComponent(timelineListArchiveModal),
+        },
+        {
+          path: ":timelineId",
+          children: [
+            {
+              index: true,
+              lazy: lazyModalRouteComponent(timelineDetailsModal, {
+                closeTo: "../..",
+              }),
+            },
+            {
+              path: "edit",
+              lazy: lazyModalRouteComponent(editTimelineModal),
+            },
+            {
+              path: "move",
+              lazy: lazyModalRouteComponent(moveTimelineModal),
+            },
+            {
+              path: "archive",
+              lazy: lazyModalRouteComponent(timelineArchiveModal),
+            },
+            {
+              path: "delete",
+              // Opened from `timelines/archive`
+              lazy: lazyModalRouteComponent(deleteTimelineModal, {
+                closeTo: "../../archive",
+              }),
+            },
+            {
+              path: "events/new",
+              lazy: lazyModalRouteComponent(newEventModal),
+            },
+            {
+              path: "events/:timelineEventId/edit",
+              lazy: lazyModalRouteComponent(editEventModal),
+            },
+            {
+              path: "events/:timelineEventId/move",
+              lazy: lazyModalRouteComponent(moveEventModal),
+            },
+            {
+              path: "events/:timelineEventId/delete",
+              // Opened from `:timelineId/archive`
+              lazy: lazyModalRouteComponent(deleteEventModal, {
+                closeTo: "../archive",
+              }),
+            },
+          ],
+        },
+      ],
+    },
+  ];
+}

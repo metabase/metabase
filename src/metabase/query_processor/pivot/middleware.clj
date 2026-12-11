@@ -4,7 +4,9 @@
   (:refer-clojure :exclude [empty? mapv])
   (:require
    [medley.core :as m]
+   [metabase.lib.core :as lib]
    [metabase.lib.pivot :as lib.pivot]
+   [metabase.lib.schema :as lib.schema]
    [metabase.query-processor.pivot.common :as pivot.common]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -14,7 +16,7 @@
   "Result-metadata-shape column entry spliced into `:cols` of pivot query results. Extends
   [[lib.pivot/pivot-grouping-column-metadata]] with the snake_case mirrors and explicit `:lib/desired-column-alias`
   the result-metadata layer expects."
-  (merge lib.pivot/pivot-grouping-column-metadata
+  (merge (dissoc lib.pivot/pivot-grouping-column-metadata :lib/type :base-type)
          {:display_name             lib.pivot/pivot-grouping-column-name
           :lib/desired-column-alias lib.pivot/pivot-grouping-column-name
           :base_type                :type/Integer
@@ -35,13 +37,18 @@
   discarded.
 
   * Splice the [[metabase.query-processor.pivot.common/group-bitmask]] into each row in the same position as the pivot
-    column grouping metadata."
+    column grouping metadata.
+
+  Queries whose last stage has neither breakouts nor aggregations, such as a filter over an aggregated stage, are left
+  alone."
   [{unremapped-breakout-combination :qp.pivot/unremapped-breakout-combination
     num-remapped-breakouts          :qp.pivot/num-remapped-breakouts
     num-unremapped-breakouts        :qp.pivot/num-unremapped-breakouts
-    :as                             _subquery}
+    :as                             subquery}
    rff]
-  (if-not unremapped-breakout-combination
+  (if-not (and unremapped-breakout-combination
+               (or (pos? num-unremapped-breakouts)
+                   (seq (lib/aggregations subquery))))
     rff
     (fn rff' [metadata]
       (let [metadata'     (m/update-existing metadata :cols add-column-grouping-metadata num-remapped-breakouts)
@@ -69,9 +76,7 @@
 (mu/defn- column-mapping-for-subquery :- ::pivot-column-mapping
   [{num-remapped-cols      :qp.pivot/num-remapped-cols
     num-remapped-breakouts :qp.pivot/num-remapped-breakouts
-    :as                    _subquery} :- [:map
-                                          [:qp.pivot/num-remapped-cols      nat-int?]
-                                          [:qp.pivot/num-remapped-breakouts ::pivot.common/num-breakouts]]
+    :as                    _subquery} :- ::lib.schema/query
    subquery-breakout-combination :- ::pivot.common/breakout-combination]
   ;; all pivot queries consist of *breakout columns* + *other columns*. Breakout columns are always first, and the only
   ;; thing that can change between subqueries. The other columns will always be the same, and in the same order.
@@ -118,9 +123,7 @@
   index is selected, we have to shift the indexes before which a mapped index is inserted."
   [{breakout-combination :qp.pivot/remapped-breakout-combination
     remap                :qp.pivot/remapped-indexes
-    :as                  _subquery} :- [:map
-                                        [:qp.pivot/remapped-breakout-combination ::pivot.common/breakout-combination]
-                                        [:qp.pivot/remapped-indexes              ::pivot.common/remapped-indexes]]]
+    :as                  _subquery} :- ::lib.schema/query]
   (if (or (empty? remap)
           (empty? breakout-combination))
     breakout-combination
@@ -142,7 +145,7 @@
                      selected?    (conj spliced-index)
                      mapped-index (into (take-while some? (iterate remap mapped-index)))))))))))
 
-(mu/defn- column-mapping [subquery :- :map]
+(mu/defn- column-mapping [subquery :- ::lib.schema/query]
   (let [full-breakout-combination (full-breakout-combination subquery)]
     (column-mapping-for-subquery subquery full-breakout-combination)))
 
@@ -158,7 +161,7 @@
   e.g.
 
     (f [1 2 3]) => [2 nil 3 nil 1]"
-  [subquery]
+  [subquery :- ::lib.schema/query]
   (perf/juxt* (for [mapping (column-mapping subquery)]
                 (if (nat-int? mapping)
                   #(nth % mapping)

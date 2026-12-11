@@ -3,12 +3,18 @@
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
+   [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
+   [metabase.permissions.models.data-permissions :as data-perms]
    [metabase.plugins.core :as plugins]
+   [metabase.sample-data.db :as sample-data.db]
    [metabase.sync.core :as sync]
+   [metabase.util :as u]
    [metabase.util.files :as u.files]
    [metabase.util.i18n :refer [trs]]
    [metabase.util.log :as log]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [ring.util.codec :as codec]
    [toucan2.core :as t2])
   (:import
@@ -58,8 +64,12 @@
   [engine dest-path]
   (case engine
     ;; SQLite `:details` only need a filesystem path. URL-decode in case it got URL-encoded from a JAR `URL`.
-    ;; The bundled file is read-only.
-    :sqlite {:db (codec/url-decode dest-path), :read-only? true}
+    ;; The bundled file is read-only. Register the path so the driver's checks (the hosted-instance guard and the
+    ;; readable/writable path allowlists) will permit opening this one file -- see
+    ;; [[metabase.driver.settings/register-sqlite-sample-database-path!]].
+    :sqlite (let [db (codec/url-decode dest-path)]
+              (driver.settings/register-sqlite-sample-database-path! db)
+              {:db db, :read-only? true})
     ;; H2 connects to the file by path (sans the `.mv.db` suffix).
     :h2     {:db (-> (str "file:" dest-path)
                      (str/replace #"\.mv\.db$" "")
@@ -97,18 +107,23 @@
     (log/info "Loading sample database")
     (let [engine (sample-database-engine)
           details (try-to-extract-sample-database! engine)
-          db (if (t2/exists? :model/Database :is_sample true)
-               (t2/select-one :model/Database (first (t2/update-returning-pks! :model/Database :is_sample true {:details details})))
-               (first (t2/insert-returning-instances! :model/Database
-                                                      :name      sample-database-name
-                                                      :details   details
-                                                      :engine    engine
-                                                      :is_sample true)))]
+          db (if-let [db-id (sample-data.db/sample-database-id)]
+               (do (database/update-databases! [{:id db-id :details details}])
+                   (sample-data.db/database db-id))
+               (first (database/create-databases! [{:name      sample-database-name
+                                                    :details   details
+                                                    :engine    engine
+                                                    :is_sample true}])))]
       (log/debug "Syncing Sample Database...")
-      (sync/sync-database! db))
+      (sync/sync-database! (u/the-id db)))
     (log/debug "Finished adding Sample Database.")
     (catch Throwable e
-      (log/error e "Failed to load sample database"))))
+      (log/errorf "Failed to load sample database: %s" (ex-message e)))))
+
+(defn sample-database-id
+  "ID of the Sample Database if it exists, otherwise nil."
+  []
+  (sample-data.db/sample-database-id))
 
 (defn- table-schema-for-engine
   "The schema value the sync process assigns to the sample database's tables for a given engine: H2 puts
@@ -147,20 +162,14 @@
   (let [details  (try-to-extract-sample-database! engine)
         settings (settings-sans-unsupported-features engine old-sample-db)]
     (t2/with-transaction [_conn]
-      (t2/update! :model/Database (:id old-sample-db)
-                  (cond-> {:engine engine, :details details}
-                    settings (assoc :settings settings)))
-      (t2/update! :model/Table :db_id (:id old-sample-db) {:schema (table-schema-for-engine engine)})
+      (database/update-databases! [(assoc (cond-> {:engine engine, :details details}
+                                            settings (assoc :settings settings)) :id (:id old-sample-db))])
+      (table/update-tables! (for [id (vec (table/ids-of-database (:id old-sample-db)))] {:id id :schema (table-schema-for-engine engine)}))
       ;; Table-level permission rows denormalize the table's schema; keep them matching or schema-scoped
-      ;; permission checks (e.g. schema visibility in the data picker) stop counting them. Raw table update:
-      ;; the model's before-update rejects all updates, and delete+reinsert would churn ids for a rename that
-      ;; doesn't change any permission value.
-      (t2/query {:update (t2/table-name :model/DataPermissions)
-                 :set    {:schema_name (table-schema-for-engine engine)}
-                 :where  [:and
-                          [:= :db_id (:id old-sample-db)]
-                          [:not= :table_id nil]]}))
-    (sync/sync-database! (t2/select-one :model/Database :id (:id old-sample-db)))))
+      ;; permission checks (e.g. schema visibility in the data picker) stop counting them. Delete+reinsert would churn
+      ;; ids for a rename that doesn't change any permission value.
+      (data-perms/update-data-permissions-for-database! (:id old-sample-db) (table-schema-for-engine engine)))
+    (sync/sync-database! (:id old-sample-db))))
 
 (defn update-sample-database-if-needed!
   "Reconcile the existing sample database with the bundled one. When the bundled engine changed
@@ -168,7 +177,7 @@
   [[migrate-sample-database-engine-in-place!]]); otherwise we just refresh its connection details in case
   the JAR has moved."
   ([]
-   (update-sample-database-if-needed! (t2/select-one :model/Database :is_sample true)))
+   (update-sample-database-if-needed! (sample-data.db/sample-database)))
 
   ([sample-db]
    (when sample-db
@@ -177,4 +186,4 @@
          (migrate-sample-database-engine-in-place! engine sample-db)
          (let [intended (try-to-extract-sample-database! engine)]
            (when (not= (:details sample-db) intended)
-             (t2/update! :model/Database (:id sample-db) {:details intended}))))))))
+             (database/update-databases! [{:id (:id sample-db) :details intended}]))))))))

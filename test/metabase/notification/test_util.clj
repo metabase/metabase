@@ -5,16 +5,18 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.app-db.core :as mdb]
    [metabase.channel.core :as channel]
    [metabase.channel.email :as email]
    [metabase.channel.render.js.svg :as js.svg]
    [metabase.channel.slack :as slack]
+   [metabase.events.core :as events]
    [metabase.notification.core :as notification]
    [metabase.notification.events.notification :as events.notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.send :as notification.send]
-   [metabase.notification.task.send :as task.notification]
+   [metabase.notification.task.send-trigger :as notification.task.send-trigger]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -30,7 +32,7 @@
   [_channel-type {:keys [return-type return-value] :as _details}]
   (case return-type
     "throw"
-    (throw (ex-info "Test error" return-value))
+    (throw (ex-info "Test error" (assoc return-value :response/keys (set (keys return-value)))))
 
     "return-value"
     return-value))
@@ -53,6 +55,13 @@
   `(binding [notification.send/*default-options* {:notification/sync? true}]
      ~@body))
 
+(defn do-with-after-commit-now
+  "Calls `thunk` with the work that waits for a commit run at once, for notifications sent after a commit that a
+  test's transaction never makes."
+  [thunk]
+  (mt/with-dynamic-fn-redefs [mdb/do-after-commit (fn [after-commit] (after-commit))]
+    (thunk)))
+
 (defmacro with-javascript-visualization-stub
   "Rebind `metabase.channel.render.js.svg/*javascript-visualization*` to a stub function. Used to speed up tests that don't require the correct visualization for cards."
   [& body]
@@ -62,7 +71,6 @@
                 :content "<svg width=\"300\" height=\"130\" xmlns=\"http://www.w3.org/2000/svg\">\n  <rect width=\"200\" height=\"100\" x=\"10\" y=\"10\" rx=\"20\" ry=\"20\" fill=\"blue\" />\n</svg>"})]
      ~@body))
 
-#_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
 (defn do-with-captured-channel-send!
   [thunk]
   (with-javascript-visualization-stub
@@ -94,12 +102,12 @@
   `(let [topics# ~topics]
      (try
        (doseq [topic# topics#]
-         (derive topic# :metabase/event))
+         (events/derive! topic# :metabase/event))
        (with-redefs [events.notification/supported-topics (set/union @#'events.notification/supported-topics topics#)]
          ~@body)
        (finally
          (doseq [topic# topics#]
-           (underive topic# :metabase/event))))))
+           (events/underive! topic# :metabase/event))))))
 
 (defmacro with-notification-cleanup!
   "Macro that clean ups notification related models"
@@ -120,18 +128,16 @@
 
 (def default-card-name "Card notification test card")
 
+;; the `!` calls only create and delete this helper's own temp notification, so parallel use is safe
 #_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
 (defn do-with-temp-notification
   "Create a temporary notification for testing."
   [{:keys [notification handlers subscriptions]} thunk]
-  (let [notification (models.notification/create-notification!
-                      notification
-                      subscriptions
-                      handlers)]
+  (let [[notification] (models.notification/create-notifications! [(assoc notification :subscriptions subscriptions :handlers handlers)])]
     (try
       (thunk (models.notification/hydrate-notification notification))
       (finally
-        (t2/delete! :model/Notification (:id notification))))))
+        (models.notification/delete-notifications! [(:id notification)])))))
 
 (defmacro with-temp-notification
   "Macro that sets up a temporary notification for testing.
@@ -260,8 +266,8 @@
   [subscription-id]
   (map
    #(select-keys % [:key :schedule :data :timezone])
-   (task/existing-triggers @#'task.notification/send-notification-job-key
-                           (#'task.notification/send-notification-trigger-key subscription-id))))
+   (task/existing-triggers notification.task.send-trigger/send-notification-job-key
+                           (#'notification.task.send-trigger/send-notification-trigger-key subscription-id))))
 
 (defn notification-triggers
   "Return the quartz triggers for a notification."
@@ -274,7 +280,7 @@
   ([subscription-id cron-schedule]
    (subscription->trigger-info subscription-id cron-schedule "UTC"))
   ([subscription-id cron-schedule timezone]
-   {:key      (.getName ^org.quartz.TriggerKey (#'task.notification/send-notification-trigger-key subscription-id))
+   {:key      (.getName ^org.quartz.TriggerKey (#'notification.task.send-trigger/send-notification-trigger-key subscription-id))
     :schedule cron-schedule
     :data     {"subscription-id" subscription-id}
     :timezone timezone}))

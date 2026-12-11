@@ -7,6 +7,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [honey.sql :as sql]
+   [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.setup :as mdb.setup]
    [metabase.classloader.core :as classloader]
@@ -54,21 +55,23 @@
    we load instances of entities before others that might depend on them, e.g. `Databases` before `Tables` before
    `Fields`."
   (concat
-   [:model/Channel
+   [:remote_sync_worktree
+    :model/Channel
     :model/ChannelTemplate
     :model/Database
     :model/User
+    :remote_sync_worktree_user
     :model/Setting
     :model/EmbeddingTheme
     :model/Table
     :model/Field
     :model/FieldValues
     :model/FieldUserSettings
+    :model/TableUserSettings
     :model/Segment
     :model/ModerationReview
     :model/Revision
     :model/ViewLog
-    :model/Session
     :model/Collection
     :model/CollectionPermissionGraphRevision
     :model/Dashboard
@@ -99,7 +102,6 @@
     :model/ParameterCard
     :model/Action
     :model/ImplicitAction
-    :model/HTTPAction
     :model/QueryAction
     :model/DashboardTab
     :model/ModelIndex
@@ -138,18 +140,50 @@
     :model/MetabotFeedback
     :model/MetabotSourceFeedback
     :model/MetabotUsedTable
+    :model/MetabotLlmCall
+    :model/MetabotToolCall
     :model/MetabotPrompt
+    :model/MetabotPromptSnapshot
     :model/OsiAiContext
+    ;; 61+, by table name: migrations create and seed it on every edition, but its model is EE-only
+    :metabot_permissions
+    ;; 62+
+    :model/Exploration
+    :model/ExplorationThread
+    :model/ExplorationBlock
+    :model/ExplorationPage
+    :model/ExplorationThreadTimeline
+    :model/ExplorationQuery
+    :model/ExplorationBookmark
     ;; 63+
-    :model/McpFeedback]
+    :model/McpFeedback
+    :model/Transform
+    :model/TransformTag
+    :model/TransformTransformTag
+    :model/TransformJob
+    :model/TransformJobTransformTag
+    :model/TransformJobRun
+    :model/TransformRun
+    :model/TransformRunCancelation
+    :model/TransformDagRun
+    :model/McpGroupPermission]
    (when config/ee-available?
-     [:model/MetabotPermissions
-      :model/MetabotGroupLimit
+     [:model/MetabotGroupLimit
       :model/MetabotInstanceLimit
       :model/Sandbox
       :model/Tenant
       :model/ConnectionImpersonation
       :model/CustomVizPlugin
+      :model/ContentDiagnosticsFinding
+      :model/TransformTest
+      :model/CardTest
+      :model/ActionTest
+      :model/SegmentTest
+      :model/DataTestRun
+      :model/TestFixture
+      :model/TestSuite
+      :model/TestSuiteMember
+      :model/TestSuiteRun
       :model/Workspace
       :model/WorkspaceDatabase
       :model/TableRemapping])))
@@ -182,54 +216,49 @@
       (log/error (with-out-str (jdbc/print-sql-exception-chain e)))
       (throw e))))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *copy-h2-database-details*
   "Whether [[copy-data!]] (and thus [[metabase.cmd.load-from-h2/load-from-h2!]]) should copy connection details for H2
   Databases from the source application database. Normally disabled for security reasons. This is only here so we can
   disable this check for tests."
   false)
 
-(defn- model-select-fragment
-  [model]
-  (case model
-    :model/Field {:order-by [[:id :asc]]}
-    nil))
+(defn- metabot-permissions-select
+  "The HoneySQL fragment reading the `metabot_permissions` rows of existing groups only, since a dump made by an OSS
+  build before the table was copied still holds the rows its own migrations seeded, which can point at group ids the
+  source never had."
+  []
+  {:where [:in :group_id {:select [:id] :from [(t2/table-name :model/PermissionsGroup)]}]})
+
+(def ^:private table-specs
+  "The copy specs of the [[entities]] named by table, which have no model on some edition."
+  {:metabot_permissions       {:skip?  false
+                               :select metabot-permissions-select}
+   :remote_sync_worktree      {:skip? false}
+   :remote_sync_worktree_user {:skip? false}})
+
+(defn- entity-spec
+  "The copy spec of an entry of [[entities]]."
+  [entity]
+  (if (= "model" (namespace entity))
+    (app-db-copy/spec entity)
+    (or (table-specs entity)
+        (throw (ex-info (format "%s has no app-db copy spec" entity) {:entity entity})))))
 
 (defn- sql-for-selecting-instances-from-source-db [model]
-  (first
-   (sql/format
-    (merge {:select [[:*]]
-            :from   [[(t2/table-name model)]]}
-           (model-select-fragment model))
-    {:quoted false})))
+  (let [{select-fragment :select} (entity-spec model)]
+    (first
+     (sql/format
+      (merge {:select [[:*]]
+              :from   [[(t2/table-name model)]]}
+             (when select-fragment
+               (select-fragment)))
+      {:quoted false}))))
 
 (defn- model-results-xform [model]
-  (case model
-    :model/Database
-    ;; For security purposes, do NOT copy connection details for H2 Databases by default; replace them with an empty map.
-    ;; Why? Because this is a potential pathway to injecting sneaky H2 connection parameters that cause RCEs. For the
-    ;; Sample Database, the correct details are reset automatically on every
-    ;; launch (see [[metabase.sample-data.impl/update-sample-database-if-needed!]]), and we don't support connecting other H2
-    ;; Databases in prod anyway, so this ultimately shouldn't cause anyone any problems.
-    (map (fn [database]
-           (cond-> database
-             (or (:is_attached_dwh database)
-                 (and (not *copy-h2-database-details*)
-                      (= (:engine database) "h2"))) (assoc :details "{}"))))
-
-    :model/Setting
-    ;; Never create dumps with read-only-mode turned on.
-    ;; It will be confusing to restore from and prevent key rotation.
-    (remove (fn [{k :key}] (= k "read-only-mode")))
-
-    :model/Table
-    ;; unique_table_helper is a computed/generated column
-    (map #(dissoc % :unique_table_helper))
-
-    :model/Field
-    ;; unique_field_helper is a computed/generated column
-    (map #(dissoc % :unique_field_helper))
-
-    ;; else
+  (if-let [transform (:transform (entity-spec model))]
+    (let [opts {:copy-h2-database-details? *copy-h2-database-details*}]
+      (keep #(transform % opts)))
     identity))
 
 (defn- copy-data! [^javax.sql.DataSource source-data-source target-db-type target-db-conn-spec]
@@ -266,8 +295,11 @@
    sure we're not accidentally copying data into an existing application DB."
   [data-source]
   ;; check that there are no Users yet
-  (let [[{:keys [cnt]}] (jdbc/query {:datasource data-source} ["SELECT count(*) AS cnt FROM core_user where not id = ?;"
-                                                               config/internal-mb-user-id])]
+  (let [[{:keys [cnt]}] (jdbc/query {:datasource data-source}
+                                    (sql/format {:select [[[:count :*] :cnt]]
+                                                 :from   [(t2/table-name :model/User)]
+                                                 :where  [:not= :id config/internal-mb-user-id]}
+                                                {:quoted false}))]
     (assert (integer? cnt))
     (when (pos? cnt)
       (throw (ex-info (trs "Target DB is already populated!")
@@ -293,14 +325,22 @@
 
 (defmethod disable-db-constraints! :postgres
   [_ conn]
-  ;; make all of our FK constraints deferrable. This only works on Postgres 9.4+ (December 2014)! (There's no pressing
+  ;; make all of our FK constraints deferrable, on the partitioned tables rather than their partitions, which inherit
+  ;; theirs. This only works on Postgres 9.4+ (December 2014)! (There's no pressing
   ;; reason to turn these back on at the conclusion of this script. It makes things more complicated since it doesn't
   ;; work if done inside the same transaction.)
   (doseq [{constraint :constraint_name, table :table_name} (jdbc/query
                                                             conn
-                                                            [(str "SELECT * "
-                                                                  "FROM information_schema.table_constraints "
-                                                                  "WHERE constraint_type = 'FOREIGN KEY'")])]
+                                                            (sql/format {:select [:tc.constraint_name :tc.table_name]
+                                                                         :from   [[:information_schema.table_constraints :tc]]
+                                                                         :where  [:and
+                                                                                  [:= :tc.constraint_type "FOREIGN KEY"]
+                                                                                  [:not [:exists {:select [1]
+                                                                                                  :from   [[:pg_class :c]]
+                                                                                                  :where  [:and
+                                                                                                           [:= :c.relname :tc.table_name]
+                                                                                                           :c.relispartition]}]]]}
+                                                                        {:quoted false}))]
     (jdbc/execute! conn [(format "ALTER TABLE \"%s\" ALTER CONSTRAINT \"%s\" DEFERRABLE" table constraint)]))
   ;; now enable constraint deferring for the duration of the transaction
   (jdbc/execute! conn ["SET CONSTRAINTS ALL DEFERRED"]))
@@ -357,7 +397,6 @@
         (let [save-point (.setSavepoint conn)]
           (try
             (letfn [(add-batch! [^String sql]
-                      (log/debug (u/colorize :yellow sql))
                       (.addBatch stmt sql))]
               ;; do these in reverse order so child rows get deleted before parents
               (doseq [table-name (map t2/table-name (reverse entities))]
@@ -376,30 +415,18 @@
         (finally
           (.setAutoCommit conn true))))))
 
-(def ^:private entities-without-autoinc-ids
-  "Entities that do NOT use an auto incrementing ID column."
-  #{:model/Setting
-    :model/Session
-    :model/ImplicitAction
-    :model/HTTPAction
-    :model/FieldUserSettings
-    :model/QueryAction
-    :model/MetabotConversation
-    :model/ModelIndexValue
-    :model/OsiAiContext})
+(defn- autoinc-id?
+  "Whether the table of an entry of [[entities]] has an auto-incrementing `id`."
+  [entity]
+  (not (false? (:sequence (entity-spec entity)))))
 
-(defmulti ^:private postgres-id-sequence-name
-  {:arglists '([model])}
-  keyword)
-
-(defmethod postgres-id-sequence-name :default
-  [model]
-  (str (name (t2/table-name model)) "_id_seq"))
-
-;;; we changed the table name to `sandboxes` but never updated the underlying ID sequences or constraint names.
-(defmethod postgres-id-sequence-name :model/Sandbox
-  [_model]
-  "group_table_access_policy_id_seq")
+(defn- postgres-id-sequence-name
+  "The name of the Postgres sequence of the `id` of the table of an entry of [[entities]]."
+  [entity]
+  (let [{:keys [sequence]} (entity-spec entity)]
+    (if (string? sequence)
+      sequence
+      (str (name (t2/table-name entity)) "_id_seq"))))
 
 (defmulti ^:private update-sequence-values!
   {:arglists '([db-type data-source])}
@@ -411,17 +438,18 @@
 ;; Update the sequence nextvals.
 (defmethod update-sequence-values! :postgres
   [_db-type data-source]
-  #_{:clj-kondo/ignore [:discouraged-var]}
   (jdbc/with-db-transaction [target-db-conn {:datasource data-source}]
     (step (trs "Setting Postgres sequence ids to proper values...")
       (doseq [model entities
-              :when (not (contains? entities-without-autoinc-ids model))
-              :let  [table-name (name (t2/table-name model))
-                     seq-name   (postgres-id-sequence-name model)
-                     sql        (format "SELECT setval('%s', COALESCE((SELECT MAX(id) FROM %s), 1), true) as val"
-                                        seq-name (name table-name))]]
+              :when (autoinc-id? model)
+              :let  [sql-args (sql/format {:select [[[:setval
+                                                      [:inline (postgres-id-sequence-name model)]
+                                                      [:coalesce {:select [[[:max :id]]] :from [(t2/table-name model)]} 1]
+                                                      true]
+                                                     :val]]}
+                                          {:quoted false})]]
         (try
-          (jdbc/db-query-with-resultset target-db-conn [sql] :val)
+          (jdbc/db-query-with-resultset target-db-conn sql-args :val)
           (catch Throwable e
             (throw (ex-info (format "Error updating sequence values for %s: %s" model (ex-message e))
                             {:model model}
@@ -429,18 +457,36 @@
 
 (defmethod update-sequence-values! :h2
   [_db-type data-source]
-  #_{:clj-kondo/ignore [:discouraged-var]}
   (jdbc/with-db-transaction [target-db-conn {:datasource data-source}]
     (step (trs "Setting H2 sequence ids to proper values...")
       (doseq [e     entities
-              :when (not (contains? entities-without-autoinc-ids e))
+              :when (autoinc-id? e)
               :let  [table-name (name (t2/table-name e))
                      sql        (format "ALTER TABLE %s ALTER COLUMN ID RESTART WITH COALESCE((SELECT MAX(ID) + 1 FROM %s), 1)"
                                         table-name table-name)]]
         (jdbc/execute! target-db-conn sql)))))
 
-(mu/defn copy!
-  "Copy data from a source application database into an empty destination application database."
+(defn- metabot-permissions-seed-queries
+  "The statements of the seed of changeset v61.98kjjhf, one for each metabot permission type, which dumps made by an OSS
+  build before this table was copied lack for the source's magic groups."
+  []
+  (for [perm-type ["permission/metabot"
+                   "permission/metabot-sql-generation"
+                   "permission/metabot-nlq"
+                   "permission/metabot-other-tools"]]
+    (sql/format
+     {:insert-into [[:metabot_permissions [:group_id :perm_type :perm_value]]
+                    {:select [:pg.id [perm-type] ["yes"]]
+                     :from   [[(t2/table-name :model/PermissionsGroup) :pg]]
+                     :where  [:and
+                              [:in :pg.magic_group_type ["admin" "all-internal-users" "data-analyst" "all-external-users"]]
+                              [:not-exists {:select [1]
+                                            :from   [[:metabot_permissions :mp]]
+                                            :where  [:and [:= :mp.group_id :pg.id] [:= :mp.perm_type perm-type]]}]]}]}
+     {:quoted false})))
+
+(mu/defn- copy-application-db!
+  "Impl for [[copy!]]."
   [source-db-type     :- [:enum :h2 :postgres :mysql]
    source-data-source :- (ms/InstanceOfClass javax.sql.DataSource)
    target-db-type     :- [:enum :h2 :postgres :mysql]
@@ -449,15 +495,21 @@
   (doseq [ns-symb (cond->> (vals models.resolution/model->namespace)
                     (not config/ee-available?)
                     (remove #(str/starts-with? (str %) "metabase-enterprise")))]
+    ;; Copying the application database requires every registered model namespace.
+    #_{:clj-kondo/ignore [:metabase/modules]}
     (classloader/require ns-symb))
-  ;; make sure the source database is up-do-date
+  ;; make sure the source database is up-do-date. Skip the encryption check: the source may legitimately be unencrypted
+  ;; while MB_ENCRYPTION_SECRET_KEY is set for the target (enabling encryption while migrating off H2); rows are copied
+  ;; as-is and [[metabase.cmd.load-from-h2/load-from-h2!]] encrypts the target afterwards.
   (step (trs "Set up {0} source database and run migrations..." (name source-db-type))
-    (mdb.setup/setup-db! source-db-type source-data-source true false))
+    (mdb.setup/setup-db! source-db-type source-data-source {:manage-encryption-state? false}))
   ;; make sure the dest DB is up-to-date
   ;;
-  ;; don't need or want to run data migrations in the target DB, since the data is already migrated appropriately
+  ;; don't need or want to run data migrations in the target DB, since the data is already migrated appropriately.
+  ;; Skip the encryption check too: whatever it would write is truncated below along with the other migration-created
+  ;; rows, and the caller decides the target's encryption state from the copied sentinel afterwards.
   (step (trs "Set up {0} target database and run migrations..." (name target-db-type))
-    (mdb.setup/setup-db! target-db-type target-data-source true false))
+    (mdb.setup/setup-db! target-db-type target-data-source {:manage-encryption-state? false}))
   ;; make sure target DB is empty
   (step (trs "Testing if target {0} database is already populated..." (name target-db-type))
     (assert-has-no-users target-data-source))
@@ -465,7 +517,6 @@
   (step (trs "Clearing default entries created by Liquibase migrations...")
     (clear-existing-rows! target-db-type target-data-source))
   ;; create a transaction and load the data.
-  #_{:clj-kondo/ignore [:discouraged-var]}
   (jdbc/with-db-transaction [target-conn-spec {:datasource target-data-source}]
     ;; transaction should be set as rollback-only until it completes. Only then should we disable rollback-only so the
     ;; transaction will commit (i.e., only commit if the whole thing succeeds)
@@ -474,4 +525,17 @@
       (with-disabled-db-constraints target-db-type target-conn-spec
         (copy-data! source-data-source target-db-type target-conn-spec))))
   ;; finally, update sequence values (if needed)
-  (update-sequence-values! target-db-type target-data-source))
+  (update-sequence-values! target-db-type target-data-source)
+  (step (trs "Seeding metabot permissions for magic groups without any...")
+    (doseq [statement (metabot-permissions-seed-queries)]
+      (jdbc/execute! {:datasource target-data-source} statement))))
+
+(mu/defn copy!
+  "Copy data from a source application database into an empty destination application database, the rows of every
+  remote sync worktree included."
+  [source-db-type     :- [:enum :h2 :postgres :mysql]
+   source-data-source :- (ms/InstanceOfClass javax.sql.DataSource)
+   target-db-type     :- [:enum :h2 :postgres :mysql]
+   target-data-source :- (ms/InstanceOfClass javax.sql.DataSource)]
+  (mdb/with-all-worktrees-scope
+    (copy-application-db! source-db-type source-data-source target-db-type target-data-source)))

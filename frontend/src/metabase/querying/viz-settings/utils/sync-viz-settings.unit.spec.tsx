@@ -1,6 +1,6 @@
 import * as Lib from "metabase-lib";
 import { SAMPLE_METADATA, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { Series } from "metabase-types/api";
+import type { Series, TestBreakoutSpec } from "metabase-types/api";
 import {
   createMockCard,
   createMockColumn,
@@ -8,7 +8,11 @@ import {
   createMockTableColumnOrderSetting,
   createMockVisualizationSettings,
 } from "metabase-types/api/mocks";
-import { ORDERS_ID, SAMPLE_DB_ID } from "metabase-types/api/mocks/presets";
+import {
+  ORDERS,
+  ORDERS_ID,
+  SAMPLE_DB_ID,
+} from "metabase-types/api/mocks/presets";
 
 import {
   type ColumnInfo,
@@ -72,6 +76,126 @@ describe("syncVizSettings", () => {
           { name: "ID", enabled: true },
           { name: "ID_3", enabled: false },
           { name: "ID_2", enabled: true },
+        ],
+      });
+    });
+
+    it("should place a new column after its preceding column instead of appending it (metabase#82476)", () => {
+      const oldColumns: ColumnInfo[] = ["a", "b", "c", "d", "e"].map(
+        (name) => ({ name, key: name }),
+      );
+      const newColumns: ColumnInfo[] = ["a", "b", "z", "c", "d", "e"].map(
+        (name) => ({ name, key: name }),
+      );
+      const oldSettings = createMockVisualizationSettings({
+        "table.columns": [
+          createMockTableColumnOrderSetting({ name: "a", enabled: true }),
+          createMockTableColumnOrderSetting({ name: "b", enabled: true }),
+          createMockTableColumnOrderSetting({ name: "c", enabled: false }),
+          createMockTableColumnOrderSetting({ name: "d", enabled: true }),
+          createMockTableColumnOrderSetting({ name: "e", enabled: true }),
+        ],
+      });
+
+      const newSettings = syncVizSettings(oldSettings, newColumns, oldColumns, {
+        placeNewColumnsInQueryOrder: true,
+      });
+      expect(newSettings).toEqual({
+        "table.columns": [
+          { name: "a", enabled: true },
+          { name: "b", enabled: true },
+          { name: "z", enabled: true },
+          { name: "c", enabled: false },
+          { name: "d", enabled: true },
+          { name: "e", enabled: true },
+        ],
+      });
+    });
+
+    it("should keep the user's column order when placing a new column", () => {
+      const oldColumns: ColumnInfo[] = ["a", "b", "c", "d"].map((name) => ({
+        name,
+        key: name,
+      }));
+      const newColumns: ColumnInfo[] = ["a", "b", "z", "c", "d"].map(
+        (name) => ({ name, key: name }),
+      );
+      const oldSettings = createMockVisualizationSettings({
+        "table.columns": [
+          createMockTableColumnOrderSetting({ name: "d", enabled: true }),
+          createMockTableColumnOrderSetting({ name: "a", enabled: true }),
+          createMockTableColumnOrderSetting({ name: "b", enabled: true }),
+          createMockTableColumnOrderSetting({ name: "c", enabled: true }),
+        ],
+      });
+
+      const newSettings = syncVizSettings(oldSettings, newColumns, oldColumns, {
+        placeNewColumnsInQueryOrder: true,
+      });
+      expect(newSettings).toEqual({
+        "table.columns": [
+          { name: "d", enabled: true },
+          { name: "a", enabled: true },
+          { name: "b", enabled: true },
+          { name: "z", enabled: true },
+          { name: "c", enabled: true },
+        ],
+      });
+    });
+
+    it("should place a new column first when no column precedes it", () => {
+      const oldColumns: ColumnInfo[] = ["a", "b"].map((name) => ({
+        name,
+        key: name,
+      }));
+      const newColumns: ColumnInfo[] = ["z", "a", "b"].map((name) => ({
+        name,
+        key: name,
+      }));
+      const oldSettings = createMockVisualizationSettings({
+        "table.columns": [
+          createMockTableColumnOrderSetting({ name: "b", enabled: true }),
+          createMockTableColumnOrderSetting({ name: "a", enabled: true }),
+        ],
+      });
+
+      const newSettings = syncVizSettings(oldSettings, newColumns, oldColumns, {
+        placeNewColumnsInQueryOrder: true,
+      });
+      expect(newSettings).toEqual({
+        "table.columns": [
+          { name: "z", enabled: true },
+          { name: "b", enabled: true },
+          { name: "a", enabled: true },
+        ],
+      });
+    });
+
+    it("should keep the query order of adjacent new columns", () => {
+      const oldColumns: ColumnInfo[] = ["a", "b"].map((name) => ({
+        name,
+        key: name,
+      }));
+      const newColumns: ColumnInfo[] = ["a", "y", "z", "b"].map((name) => ({
+        name,
+        key: name,
+      }));
+      const oldSettings = createMockVisualizationSettings({
+        "table.columns": [
+          createMockTableColumnOrderSetting({ name: "a", enabled: true }),
+          createMockTableColumnOrderSetting({ name: "b", enabled: false }),
+        ],
+      });
+
+      const newSettings = syncVizSettings(oldSettings, newColumns, oldColumns, {
+        placeNewColumnsInQueryOrder: true,
+      });
+      expect(newSettings).toEqual({
+        "table.columns": [
+          { name: "a", enabled: true },
+          { name: "y", enabled: true },
+          { name: "z", enabled: true },
+          { name: "b", enabled: false },
         ],
       });
     });
@@ -427,15 +551,149 @@ describe("syncVizSettings", () => {
 });
 
 describe("syncVizSettingsWithQuery", () => {
+  describe("formula column changes", () => {
+    function createQuery(factors: number[]) {
+      return Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            aggregations: factors.map((factor) => ({
+              name: `Sum(Total * ${factor})`,
+              value: {
+                type: "operator",
+                operator: "sum",
+                args: [
+                  {
+                    type: "operator",
+                    operator: "*",
+                    args: [
+                      { type: "column", name: "TOTAL" },
+                      { type: "literal", value: factor },
+                    ],
+                  },
+                ],
+              },
+            })),
+          },
+        ],
+      });
+    }
+
+    it.each([
+      { stage: "the summary stage", appendStage: false },
+      { stage: "a later stage", appendStage: true },
+    ])(
+      "keeps each column's settings and order in $stage when an edited formula takes its sibling's name",
+      ({ appendStage }) => {
+        const summaryQuery = createQuery([5, 6]);
+        const oldQuery = appendStage
+          ? Lib.appendStage(summaryQuery)
+          : summaryQuery;
+        const [original] = Lib.aggregations(oldQuery, 0);
+        const [replacement] = Lib.aggregations(createQuery([6]), -1);
+        const newQuery = Lib.replaceClause(oldQuery, 0, original, replacement);
+        const settings = createMockVisualizationSettings({
+          "table.columns": [
+            { name: "Sum(Total * 6)", enabled: false },
+            { name: "Sum(Total * 5)", enabled: true },
+          ],
+          "graph.metrics": ["Sum(Total * 6)", "Sum(Total * 5)"],
+          "table.column_formatting": [
+            {
+              columns: ["Sum(Total * 5)"],
+              type: "single",
+              operator: ">",
+              value: 1000000,
+              color: "#509EE3",
+              highlight_row: false,
+            },
+          ],
+          column_settings: {
+            '["name","Sum(Total * 5)"]': { number_style: "currency" },
+            '["name","Sum(Total * 6)"]': { decimals: 3 },
+          },
+        });
+
+        const newSettings = syncVizSettingsWithQuery(
+          settings,
+          newQuery,
+          oldQuery,
+          { isInPlaceColumnChange: true },
+        );
+
+        expect(newSettings["table.columns"]).toEqual([
+          { name: "Sum(Total * 6)_2", enabled: false },
+          { name: "Sum(Total * 6)", enabled: true },
+        ]);
+        expect(newSettings["graph.metrics"]).toEqual([
+          "Sum(Total * 6)_2",
+          "Sum(Total * 6)",
+        ]);
+        expect(newSettings.column_settings).toEqual({
+          '["name","Sum(Total * 6)"]': { number_style: "currency" },
+          '["name","Sum(Total * 6)_2"]': { decimals: 3 },
+        });
+        expect(newSettings["table.column_formatting"]).toMatchObject([
+          { columns: ["Sum(Total * 6)"] },
+        ]);
+      },
+    );
+  });
+
   describe("table.columns", () => {
+    it("should not duplicate a hidden breakout column when it is removed and added again (metabase#22382)", () => {
+      const createQuery = (breakouts: TestBreakoutSpec[]) =>
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              aggregations: [{ type: "operator", operator: "count", args: [] }],
+              breakouts,
+            },
+          ],
+        });
+      const queryWithBreakout = createQuery([
+        { type: "column", name: "CREATED_AT", unit: "month" },
+      ]);
+      const queryWithoutBreakout = createQuery([]);
+      const settingsWithHiddenBreakout = createMockVisualizationSettings({
+        "table.columns": [
+          createMockTableColumnOrderSetting({
+            name: "CREATED_AT",
+            enabled: false,
+          }),
+          createMockTableColumnOrderSetting({ name: "count", enabled: true }),
+        ],
+      });
+
+      const settingsWithoutBreakout = syncVizSettingsWithQuery(
+        settingsWithHiddenBreakout,
+        queryWithoutBreakout,
+        queryWithBreakout,
+      );
+      expect(settingsWithoutBreakout["table.columns"]).toEqual([
+        { name: "count", enabled: true },
+      ]);
+
+      const settingsWithBreakout = syncVizSettingsWithQuery(
+        settingsWithoutBreakout,
+        queryWithBreakout,
+        queryWithoutBreakout,
+      );
+      expect(settingsWithBreakout["table.columns"]).toEqual([
+        { name: "count", enabled: true },
+        { name: "CREATED_AT", enabled: true },
+      ]);
+    });
+
     it("should handle adding new columns with column.name changes", () => {
       const oldQuery = Lib.createTestQuery(SAMPLE_PROVIDER, {
         stages: [
           {
             source: { type: "table", id: ORDERS_ID },
             fields: [
-              { type: "column", name: "ID", sourceName: "ORDERS" },
-              { type: "column", name: "ID", sourceName: "PEOPLE" },
+              { type: "column", name: "ID" },
+              { type: "column", name: "ID", sourceFieldId: ORDERS.USER_ID },
             ],
           },
         ],
@@ -446,9 +704,9 @@ describe("syncVizSettingsWithQuery", () => {
           {
             source: { type: "table", id: ORDERS_ID },
             fields: [
-              { type: "column", name: "ID", sourceName: "ORDERS" },
-              { type: "column", name: "ID", sourceName: "PRODUCTS" },
-              { type: "column", name: "ID", sourceName: "PEOPLE" },
+              { type: "column", name: "ID" },
+              { type: "column", name: "ID", sourceFieldId: ORDERS.PRODUCT_ID },
+              { type: "column", name: "ID", sourceFieldId: ORDERS.USER_ID },
             ],
           },
         ],
@@ -492,12 +750,10 @@ describe("syncVizSettingsWithQuery", () => {
               {
                 type: "operator",
                 operator: "sum",
-                args: [{ type: "column", name: "TOTAL", sourceName: "ORDERS" }],
+                args: [{ type: "column", name: "TOTAL" }],
               },
             ],
-            breakouts: [
-              { type: "column", name: "CREATED_AT", sourceName: "ORDERS" },
-            ],
+            breakouts: [{ type: "column", name: "CREATED_AT" }],
           },
         ],
       });
@@ -509,19 +765,15 @@ describe("syncVizSettingsWithQuery", () => {
               {
                 type: "operator",
                 operator: "sum",
-                args: [{ type: "column", name: "TOTAL", sourceName: "ORDERS" }],
+                args: [{ type: "column", name: "TOTAL" }],
               },
               {
                 type: "operator",
                 operator: "sum",
-                args: [
-                  { type: "column", name: "SUBTOTAL", sourceName: "ORDERS" },
-                ],
+                args: [{ type: "column", name: "SUBTOTAL" }],
               },
             ],
-            breakouts: [
-              { type: "column", name: "CREATED_AT", sourceName: "ORDERS" },
-            ],
+            breakouts: [{ type: "column", name: "CREATED_AT" }],
           },
         ],
       });
@@ -597,6 +849,35 @@ describe("syncVizSettingsWithSeries", () => {
           { name: "ID", enabled: true },
           { name: "ID_2", enabled: false },
           { name: "ID_3", enabled: true },
+        ],
+      });
+    });
+
+    it("should place a new column at its query position (metabase#82476)", () => {
+      const seriesWithNewMiddleColumn: Series = [
+        {
+          card: createMockCard(),
+          data: createMockDatasetData({
+            cols: [
+              createMockColumn({ name: "ID", source: "native" }),
+              createMockColumn({ name: "NEW", source: "native" }),
+              createMockColumn({ name: "ID_2", source: "native" }),
+            ],
+          }),
+        },
+      ];
+
+      const newSettings = syncVizSettingsWithSeries(
+        oldSettings,
+        query,
+        seriesWithNewMiddleColumn,
+        oldSeries,
+      );
+      expect(newSettings).toEqual({
+        "table.columns": [
+          { name: "ID", enabled: true },
+          { name: "NEW", enabled: true },
+          { name: "ID_2", enabled: false },
         ],
       });
     });

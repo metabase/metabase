@@ -5,6 +5,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [hiccup.core :refer [html]]
+   [hiccup.util :as hiccup.util]
    [medley.core :as m]
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
@@ -13,10 +14,10 @@
    [metabase.channel.email.logo :as email.logo]
    [metabase.channel.email.messages :as messages]
    [metabase.channel.email.result-attachment :as email.result-attachment]
-   [metabase.channel.impl.util :as impl.util]
    [metabase.channel.models.channel :as models.channel]
    [metabase.channel.params :as channel.params]
    [metabase.channel.render.core :as channel.render]
+   [metabase.channel.render.markdown :as markdown]
    [metabase.channel.render.style :as style]
    [metabase.channel.render.util :as render.util]
    [metabase.channel.settings :as channel.settings]
@@ -24,13 +25,13 @@
    [metabase.channel.template.handlebars :as handlebars]
    [metabase.channel.urls :as urls]
    [metabase.notification.models :as models.notification]
+   [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.i18n :refer [trs]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.markdown :as markdown]
-   [metabase.util.ui-logic :as ui-logic]
+   [metabase.visualization-settings.ui-logic :as ui-logic]
    [ring.util.codec :as codec])
   (:import
    (java.io File)))
@@ -110,7 +111,7 @@
     :text
     (let [inline-params   (:inline_parameters part)
           rendered-params (when (seq inline-params) (render.util/render-parameters inline-params))]
-      {:content (str (markdown/process-markdown (:text part) :html)
+      {:content (str (markdown/process-markdown (:text part) :html (system/site-url))
                      rendered-params)})
 
     :heading
@@ -118,10 +119,11 @@
           rendered-params (when (seq inline-params) (render.util/render-parameters inline-params))
           heading-text    (:text part)
           style           (style/style (if (seq inline-params) {:margin-bottom "4px"} {}))]
-      {:content (str (html [:h2 {:style style} heading-text])
+      ;; hiccup 1 doesn't escape strings and :content reaches `{{{computed.dashboard_content}}}` as-is
+      {:content (str (html [:h2 {:style style} (hiccup.util/escape-html heading-text)])
                      rendered-params)})
     :tab-title
-    {:content (markdown/process-markdown (format "# %s\n---" (:text part)) :html)}))
+    {:content (markdown/process-markdown (format "# %s\n---" (:text part)) :html (system/site-url))}))
 
 (defn- render-body
   [{:keys [details] :as _template} payload]
@@ -135,7 +137,7 @@
 
       :email/handlebars-text
       (do
-        (log/debugf "Rendering user-provided template body=%s" (pr-str (:body details)))
+        (log/debug "Rendering user-provided template body")
         (handlebars/render-string (:body details) payload))
 
       (do
@@ -151,25 +153,6 @@
    :content-id   content-id
    :content-type "image/png"
    :content      url})
-
-(defn- assoc-attachment-booleans [part-configs parts]
-  (for [{{result-card-id :id} :card :as result} parts
-        :let [result-dashboard-card-id (:id (:dashcard result))
-              is-visualizer-part (render.util/is-visualizer-dashcard? (:dashcard result))
-              ;; For visualizer dashcards we match on both card_id and dashboard_card_id
-              ;; To disambiguate between regular cards and regular cards that were turned into visualizer dashcards
-              noti-dashcard (or (and is-visualizer-part
-                                     (m/find-first (fn [config]
-                                                     (and (= (:card_id config) result-card-id)
-                                                          (= (:dashboard_card_id config) result-dashboard-card-id)))
-                                                   part-configs))
-                                ;; Fall back to just matching on card_id
-                                (m/find-first (fn [config]
-                                                (= (:card_id config) result-card-id))
-                                              part-configs))]]
-    (if result-card-id
-      (update result :card merge (select-keys noti-dashcard [:include_csv :include_xls :format_rows :pivot_results]))
-      result)))
 
 (defn- icon-bundle
   "Bundle an icon.
@@ -219,7 +202,7 @@
 (def ^:private payload-type->default-template
   {:notification/dashboard {:channel_type :channel/email
                             :details      {:type    :email/handlebars-resource
-                                           :subject "{{payload.dashboard.name}}"
+                                           :subject "{{computed.subject}}"
                                            :path    "dashboard_subscription"}}
    :notification/card      {:channel_type :channel/email
                             :details      {:type    :email/handlebars-resource
@@ -237,19 +220,24 @@
                 subscriptions
                 card]}     payload
         template           (or template (payload-type->default-template payload_type))
-        timezone           (channel.render/defaulted-timezone card)
+        timezone           (or (:timezone payload) (channel.render/defaulted-timezone card))
         rendered-card      (render-part timezone card_part {:channel.render/include-title? true
                                                             :channel.render/disable-links? (boolean (:disable_links notification_card))})
         icon-attachment    (apply make-message-attachment (icon-bundle :bell))
         card-attachments   (map make-message-attachment (:attachments rendered-card))
-        result-attachments (email.result-attachment/result-attachment
-                            (first (assoc-attachment-booleans
-                                    [(assoc notification_card :include_csv true :format_rows true)]
-                                    [card_part]))
-                            creator_id)
+        result-part        (email.result-attachment/card-attachment-part notification_card card_part)
+        download-level     (if (contains? payload :download_levels)
+                             (first (:download_levels payload))
+                             (first (email.result-attachment/download-levels [result-part] creator_id)))
+        providers          (if (contains? payload :metadata_providers)
+                             (:metadata_providers payload)
+                             (email.result-attachment/metadata-providers [result-part]))
+        result-attachments (email.result-attachment/result-attachment result-part download-level providers)
         attachments        (concat [icon-attachment] card-attachments result-attachments)
         html-content       (html (:content rendered-card))
-        goal               (ui-logic/find-goal-value payload)
+        ;; card_part, not payload: find-goal-value reads the part's :result and :goal-values, which only card_part has
+        goal               (when (#{:goal_above :goal_below} (keyword (:send_condition notification_card)))
+                             (ui-logic/find-goal-value card_part))
         message-context-fn (fn [non-user-email]
                              (assoc notification-payload
                                     :computed {:subject         (case (keyword (:send_condition notification_card))
@@ -261,14 +249,16 @@
                                                ;; UI only allow one subscription per card notification
                                                :alert_schedule  (some-> subscriptions first :cron_schedule channel.shared/friendly-cron-description)
                                                :goal_value      goal
-                                               :management_text (if (nil? non-user-email)
-                                                                  "Manage your subscriptions"
-                                                                  "Unsubscribe")
-                                               :management_url  (if (nil? non-user-email)
-                                                                  (urls/notification-management-url)
-                                                                  (let [email-handler-id (:notification_handler_id
-                                                                                          (m/find-first #(= non-user-email (-> % :details :value)) recipients))]
-                                                                    (notification-unsubscribe-url-for-non-user email-handler-id non-user-email)))}))]
+                                               :management_text (when (:id notification_card)
+                                                                  (if (nil? non-user-email)
+                                                                    "Manage your subscriptions"
+                                                                    "Unsubscribe"))
+                                               :management_url  (when (:id notification_card)
+                                                                  (if (nil? non-user-email)
+                                                                    (urls/notification-management-url)
+                                                                    (let [email-handler-id (:notification_handler_id
+                                                                                            (m/find-first #(= non-user-email (-> % :details :value)) recipients))]
+                                                                      (notification-unsubscribe-url-for-non-user email-handler-id non-user-email))))}))]
     (construct-emails template message-context-fn attachments recipients)))
 
 ;; ------------------------------------------------------------------------------------------------;;
@@ -296,45 +286,53 @@
        :content      (.. temp-file toURI toURL)
        :description  (format "PDF of dashboard '%s'" (or dashboard-name "dashboard"))})
     (catch Throwable e
-      (log/error e "Error rendering dashboard subscription PDF; skipping PDF attachment")
+      (log/errorf "Error rendering dashboard subscription PDF; skipping PDF attachment: %s" (ex-message e))
       nil)))
 
 (mu/defmethod channel/render-notification [:channel/email :notification/dashboard] :- [:sequential EmailMessage]
-  [_channel-type {:keys [payload payload_type creator_id] :as notification-payload} {:keys [template recipients attachment_only include_pdf]}]
+  [_channel-type {:keys [payload payload_type creator_id] :as notification-payload} {:keys [template recipients attachment_only include_pdf subject]}]
   (let [{:keys [dashboard_parts
                 dashboard_subscription
                 parameters
+                top_level_parameters
                 dashboard]} payload
         template            (or template (payload-type->default-template payload_type))
-        timezone            (some->> dashboard_parts (some :card) channel.render/defaulted-timezone)
+        timezone            (or (:timezone payload)
+                                (some->> dashboard_parts (some :card) channel.render/defaulted-timezone))
         ;; We want to walk dashboard_parts once and not retain Hiccup structures in memory to reduce memory water mark
         ;; and avoid OOMs. Hence, we:
         ;; 1. Accumulate the attachments in an imperative way.
         ;; 2. Convert Hiccup structure into HTML immediately.
         ;; 3. Later, we combine all HTMLs using ordinary string mashing.
+        parts               (email.result-attachment/assoc-attachment-booleans (:dashboard_subscription_dashcards dashboard_subscription) dashboard_parts)
+        providers           (if (contains? payload :metadata_providers)
+                              (:metadata_providers payload)
+                              (email.result-attachment/metadata-providers parts))
         [merged-attachments
          result-attachments
          html-contents]     (reduce
-                             (fn [[merged-attachments result-attachments html-contents] part]
+                             (fn [[merged-attachments result-attachments html-contents] [part download-level]]
                                ;; Isolate each part: realizing one part's Hiccup (here, via `html`) must not
                                ;; abort the whole subscription. On failure, substitute the error placeholder so
                                ;; the remaining cards still deliver (#74007).
                                (try
                                  (let [{:keys [attachments content]} (render-part timezone part {:channel.render/include-title? true
                                                                                                  :channel.render/disable-links? (boolean (:disable_links dashboard_subscription))})
-                                       result-attachment             (email.result-attachment/result-attachment part creator_id)]
+                                       result-attachment             (email.result-attachment/result-attachment part download-level providers)]
                                    [(merge merged-attachments attachments)
                                     (into result-attachments result-attachment)
                                     (when-not attachment_only
                                       (conj html-contents (html content)))])
                                  (catch Throwable e
-                                   (log/error e "Error rendering dashboard subscription part; substituting error placeholder")
+                                   (log/errorf "Error rendering dashboard subscription part; substituting error placeholder: %s" (ex-message e))
                                    [merged-attachments
                                     result-attachments
                                     (when-not attachment_only
                                       (conj html-contents (html (:content (channel.render/error-rendered-part)))))])))
                              [{} [] []]
-                             (assoc-attachment-booleans (:dashboard_subscription_dashcards dashboard_subscription) dashboard_parts))
+                             (map vector parts (if (contains? payload :download_levels)
+                                                 (:download_levels payload)
+                                                 (email.result-attachment/download-levels parts creator_id))))
         icon-attachment     (make-message-attachment (first (icon-bundle :dashboard)))
         card-attachments    (map make-message-attachment merged-attachments)
         pdf-attachment      (when include_pdf
@@ -347,7 +345,8 @@
                               "<p>Dashboard content available in attached files</p>")
         message-context-fn  (fn [non-user-email]
                               (-> notification-payload
-                                  (assoc :computed {:dashboard_content  dashboard-content
+                                  (assoc :computed {:subject            (or subject (:name dashboard))
+                                                    :dashboard_content  dashboard-content
                                                     :icon_cid           (:content-id icon-attachment)
                                                     :dashboard_has_tabs (some-> dashboard :tabs seq)
                                                     :management_text    (if (nil? non-user-email)
@@ -357,10 +356,9 @@
                                                                           (urls/notification-management-url)
                                                                           (pulse-unsubscribe-url-for-non-user (:id dashboard_subscription) non-user-email))
                                                     :filters            (when-not attachment_only
-                                                                          (some-> (seq parameters)
-                                                                                  (impl.util/remove-inline-parameters dashboard_parts)
+                                                                          (some-> (seq top_level_parameters)
                                                                                   (render.util/render-parameters)))})
-                                  (m/update-existing-in [:payload :dashboard :description] #(markdown/process-markdown % :html))))]
+                                  (m/update-existing-in [:payload :dashboard :description] #(markdown/process-markdown % :html (system/site-url)))))]
     (construct-emails template message-context-fn attachments recipients)))
 
 ;; ------------------------------------------------------------------------------------------------;;

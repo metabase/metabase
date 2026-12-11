@@ -1,3 +1,4 @@
+;; grandfathered two-segment ns; renaming metabase.util would touch nearly every namespace
 #_{:clj-kondo/ignore [:metabase/namespace-name]}
 (ns metabase.util
   "Common utility functions useful throughout the codebase."
@@ -8,9 +9,7 @@
              [me.flowthing.pp :as pp]
              [metabase.config.core :as config]
              [clojure.pprint :as pprint]
-             ^{:clj-kondo/ignore [:discouraged-namespace]}
              [metabase.util.jvm :as u.jvm]
-             [metabase.util.http :as u.http]
              [metabase.util.string :as u.str]
              [potemkin :as p]
              [puget.printer]
@@ -20,13 +19,13 @@
    [clojure.data :refer [diff]]
    [clojure.set :as set]
    [clojure.string :as str]
-   [clojure.walk :as walk]
    [flatland.ordered.map :refer [ordered-map]]
    [medley.core :as m]
    [metabase.util.format :as u.format]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
    [metabase.util.namespaces :as u.ns]
    [metabase.util.number :as u.number]
@@ -83,9 +82,7 @@
                         with-timeout
                         with-us-locale]
                        [u.str
-                        build-sentence]
-                       [u.http
-                        valid-host?]))
+                        build-sentence]))
 
 (defmacro or-with
   "Like or, but determines truthiness with `pred`."
@@ -107,6 +104,19 @@
                          :cljs 'js/Error
                          :clj  'Throwable)
                       ~'_)))
+
+(defn run-each!
+  "Call each thunk in `steps`, a sequence of `[label thunk]` pairs, in order, whether or not an earlier one throws.
+  Returns the `[label exception]` pairs of the thunks that threw, in order, or an empty vector."
+  [steps]
+  (into []
+        (keep (fn [[label thunk]]
+                (try
+                  (thunk)
+                  nil
+                  (catch #?(:clj Throwable :cljs :default) e
+                    [label e]))))
+        steps))
 
 (defn strip-error
   "Transforms the error in a list of strings to log"
@@ -182,24 +192,14 @@
 (defn recursive-map-keys
   "Recursively replace the keys in a map with the value of `(f key)`."
   [f m]
-  (walk/postwalk
-   #(if (map? %)
-      (m/map-keys f %)
-      %)
-   m))
+  (match/replace-all m
+    #'map? (m/map-keys f &match)))
 
-(defn add-period
-  "Fixes strings that don't terminate in a period; also accounts for strings
-  that end in `:` and triple backticks (e.g., if a string ends in codeblock).
-   Used for formatting docs."
-  [s]
-  (let [text (str s)]
-    (cond
-      (str/blank? text) text
-      (#{\. \? \!} (last text)) text
-      (str/ends-with? text "```") text
-      (str/ends-with? text ":") (str (subs text 0 (dec (count text))) ".")
-      :else (str text "."))))
+(defn trimmed-string
+  "`value` trimmed of surrounding whitespace, or nil when it is not a string or has nothing left once trimmed."
+  ^String [value]
+  (when (string? value)
+    (not-empty (str/trim value))))
 
 (defn lower-case-en
   "Locale-agnostic version of [[clojure.string/lower-case]]. [[clojure.string/lower-case]] uses the default locale in
@@ -246,40 +246,41 @@
   (subs s 0 (min (count s) n)))
 
 #?(:clj
-   (defn https?
-     "True if the original request made by the frontend client (i.e., browser) was made over HTTPS.
+   (defn https-state
+     "Whether the request the frontend client (i.e., browser) made reached us over HTTPS:
 
-     In many production instances, a reverse proxy such as an ELB or nginx will handle SSL termination, and the actual
-     request handled by Jetty will be over HTTP."
+       `:https`   - it did: a TLS-terminating proxy said so, or the connection to us is itself TLS
+       `:http`    - it did not
+       `:unknown` - nothing states the transport. Only the client's `Origin` suggests HTTPS, and the client chooses
+                    that freely; it names the page that issued the request rather than the transport the request
+                    arrived on. It is still worth something -- a proxy that terminates TLS but strips the forwarded
+                    headers leaves exactly this trace -- so callers decide what to make of it rather than being
+                    handed a `true` or a `false` that hides the ambiguity. Treat `:unknown` as HTTPS when deciding
+                    whether to *add* protection (marking a cookie `Secure`, say) -- doing that on a request that
+                    turns out to be plaintext costs nothing. Require `:https` when deciding whether to *skip* a
+                    protection, so the client cannot opt out by asserting an `Origin`.
+
+     In many production instances, a reverse proxy such as an ELB or nginx handles SSL termination, so the request
+     Jetty sees is plain HTTP and only the forwarded headers carry the original scheme."
      [{{:strs [x-forwarded-proto x-forwarded-protocol x-url-scheme x-forwarded-ssl front-end-https origin]} :headers
        :keys                                                                                                [scheme]}]
-     (let [;; Take the first hop of a comma-separated chain (`https, http`), trim, and drop blanks, mirroring
-           ;; `misc/forwarded-scheme`. Branching on the normalized value (not raw presence) lets a blank proto header
-           ;; (e.g. `X-Forwarded-Proto: ""`) fall through to the boolean-style HTTPS indicators below.
+     (let [;; Take the first hop of a comma-separated chain (`https, http`), trim, and drop blanks. Branching on the
+           ;; normalized value (not raw presence) lets a blank proto header (e.g. `X-Forwarded-Proto: ""`) fall
+           ;; through to the boolean-style HTTPS indicators below.
            proto (some-> (or x-forwarded-proto x-forwarded-protocol x-url-scheme)
                          (str/split #",") first str/trim not-empty lower-case-en)
            ssl   (or x-forwarded-ssl front-end-https)]
        (cond
-         ;; If `X-Forwarded-Proto` is present use that. There are several alternate headers that mean the same thing. See
+         ;; A proxy told us the scheme directly. Several alternate headers mean the same thing, see
          ;; https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Forwarded-Proto
-         proto
-         (= "https" proto)
-
-         ;; If none of those headers are present, look for presence of `X-Forwarded-Ssl` or `Front-End-Https`, which
-         ;; will be set to `on` if the original request was over HTTPS.
-         ssl
-         (= "on" (lower-case-en ssl))
-
-         ;; If none of the above are present, we are most likely not being accessed over a reverse proxy. Still, there's a
-         ;; good chance `Origin` will be present because it should be sent with `POST` requests, and most auth requests are
-         ;; `POST`. See https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Origin
-         origin
-         (str/starts-with? (lower-case-en origin) "https")
-
-         ;; Last but not least, if none of the above are set (meaning there are no proxy servers such as ELBs or nginx in
-         ;; front of us), we can look directly at the scheme of the request sent to Jetty.
-         scheme
-         (= scheme :https)))))
+         proto             (if (= "https" proto) :https :http)
+         ;; `X-Forwarded-Ssl`/`Front-End-Https` are `on` when the original request was HTTPS.
+         ssl               (if (= "on" (lower-case-en ssl)) :https :http)
+         ;; No proxy in front of us: the connection we answered is the one the client made.
+         (= scheme :https) :https
+         ;; Plain HTTP to us, but the client says its page was HTTPS. See `:unknown` above.
+         (and origin (str/starts-with? (lower-case-en origin) "https")) :unknown
+         :else             :http))))
 
 (defn regex->str
   "Returns the contents of a regex as a string.
@@ -494,7 +495,7 @@
     (round-to-decimals 2 35.5058998M) -> 35.51"
   ^Double [^Integer decimal-place, ^Number number]
   {:pre [(integer? decimal-place) (number? number)]}
-  #?(:clj  (double (.setScale (bigdec number) decimal-place BigDecimal/ROUND_HALF_UP))
+  #?(:clj  (double (.setScale (bigdec number) decimal-place java.math.RoundingMode/HALF_UP))
      :cljs (parse-double (.toFixed number decimal-place))))
 
 (defn real-number?
@@ -555,7 +556,7 @@
   replaced with underscores in order to support languages that don't use the Latin alphabet; see metabase#3818).
 
   Optionally specify `:max-length` which will truncate the slug after that many characters."
-  (^String [^String s]
+  (^String [^String s :- [:maybe :string]]
    (slugify s {}))
   (^String [s :- [:maybe :string]
             {:keys [max-length unicode?]} :- [:maybe
@@ -607,8 +608,18 @@
       (throw (error (tru "Not something with an ID: {0}" (pr-str object-or-id))))))
 
 (def ^java.util.regex.Pattern uuid-regex
-  "A regular expression for matching canonical string representations of UUIDs."
+  "A regular expression for matching canonical lowercase string representations of UUIDs."
   #"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
+
+(defn uuid-string?
+  "True if `s` is a string in the canonical 8-4-4-4-12 hex form of a UUID, in either case."
+  [s]
+  ;; On the JVM, `parse-uuid` and `UUID/fromString` accept any five dash-separated groups of hex digits.
+  ;; Case is ignored because some callers check values that users type, such as ClickHouse filter values.
+  ;; Checking the length first avoids lower-casing long input.
+  (boolean (and (string? s)
+                (= 36 (count s))
+                (re-matches uuid-regex (lower-case-en s)))))
 
 (defn one-or-many
   "Wraps a single element in a sequence; returns sequences as-is. In lots of situations we'd like to accept either a
@@ -672,9 +683,13 @@
      (select-non-nil-keys {:a 100, :b nil} #{:a :b :c})
      ;; -> {:a 100}"
   [m ks]
-  (into {} (for [k     ks
-                 :when (some? (get m k))]
-             {k (get m k)})))
+  (persistent!
+   (reduce (fn [acc k]
+             (let [v (get m k)]
+               (cond-> acc
+                 (some? v) (assoc! k v))))
+           (transient {})
+           ks)))
 
 (defn select-keys-when
   "Returns a map that only contains keys that are either `:present` or `:non-nil`. Combines behavior of `select-keys`
@@ -788,6 +803,7 @@
   (^String [x]
    #?(:clj
       (with-out-str
+        ;; pprint-to-str exists to render a string; output is captured by with-out-str, never printed
         #_{:clj-kondo/ignore [:discouraged-var]}
         (pp/pprint x {:max-width 120}))
       :cljs-dev
@@ -795,6 +811,7 @@
       ;; default value wastes too much space, 120 is a little easier to read actually.
       (binding [pprint/*print-right-margin* 120]
         (with-out-str
+          ;; pprint-to-str exists to render a string; output is captured by with-out-str, never printed
           #_{:clj-kondo/ignore [:discouraged-var]}
           (pprint/pprint x)))
       :default
@@ -811,12 +828,12 @@
             pprint-to-str)
      :cljs pprint-to-str))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *profile-level*
   "Impl for `profile` macro -- don't use this directly. Nesting-level for the `profile` macro e.g. 0 for a top-level
   `profile` form or 1 for a form inside that."
   0)
 
-#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
 (defn -profile-print-time
   "Impl for [[profile]] macro -- don't use this directly. Prints the `___ took ___` message at the conclusion of a
   [[profile]]d form."
@@ -920,19 +937,6 @@
 #?(:clj (defn- regexp? [x]
           (instance? java.util.regex.Pattern x)))
 
-(derive :dispatch-type/nil        :dispatch-type/*)
-(derive :dispatch-type/boolean    :dispatch-type/*)
-(derive :dispatch-type/string     :dispatch-type/*)
-(derive :dispatch-type/keyword    :dispatch-type/*)
-(derive :dispatch-type/number     :dispatch-type/*)
-(derive :dispatch-type/integer    :dispatch-type/number)
-(derive :dispatch-type/map        :dispatch-type/*)
-(derive :dispatch-type/sequential :dispatch-type/*)
-(derive :dispatch-type/set        :dispatch-type/*)
-(derive :dispatch-type/symbol     :dispatch-type/*)
-(derive :dispatch-type/fn         :dispatch-type/*)
-(derive :dispatch-type/regex      :dispatch-type/*)
-
 (defn dispatch-type-keyword
   "In Cljs `(type 1) is `js/Number`, but `(isa? 1 js/Number)` isn't truthy, so dispatching off of [[clojure.core/type]]
   doesn't really work the way we'd want. Also, type names are different between Clojure and ClojureScript.
@@ -940,12 +944,9 @@
   This function exists as a workaround: use it as a multimethod dispatch function for Cljc multimethods that would
   have dispatched on `type` if they were written in pure Clojure.
 
-  Returns `:dispatch-type/*` if there is no mapping for the current type, but you can add more as needed if
-  appropriate. All type keywords returned by this method also derive from `:dispatch-type/*`, meaning you can write an
-  implementation for `:dispatch-type/*` and use it as a fallback method.
+  Returns `:dispatch-type/unknown` for a type it does not classify.
 
-  Think of `:dispatch-type/*` as similar to how you would use `Object` if you were dispatching
-  off of `type` in pure Clojure."
+  There is no hierarchy relating these keywords, so a catch-all method has to be `:default`."
   [x]
   (cond
     (nil? x)              :dispatch-type/nil
@@ -961,7 +962,7 @@
     (fn? x)               :dispatch-type/fn
     (regexp? x)           :dispatch-type/regex
     ;; we should add more mappings here as needed
-    :else                 :dispatch-type/*))
+    :else                 :dispatch-type/unknown))
 
 (defn assoc-dissoc
   "Called like `(assoc m k v)`, this does [[assoc]] if `(some? v)`, and [[dissoc]] if not.
@@ -1202,11 +1203,13 @@
            result (.encodeInto (js/TextEncoder.) s buf)] ;; JS obj {read: chars_converted, write: bytes_written}
        (subs s 0 (.-read result)))))
 
-;; The next two helpers exist to squelch the anti-pattern of using `System/currentTimeMillis` for computing durations.
+;; The helpers below replace `System/currentTimeMillis`.
+;; Timers measure how long something took; deadlines decide whether a timeout or cooldown is over.
 ;; Unlike its better known sibling, `System/nanoTime` avoids a costly system call to fetch the wall clock time,
 ;; instead using a relative counter which is unaffected by system clock corrections, and guaranteed to be increasing.
 ;;
-;; Our linter won't force you to use these helpers, but they're convenient if you're thinking in milliseconds.
+;; Kondo flags every `System/currentTimeMillis` call; timestamps that are stored or sent elsewhere go through
+;; [[now-epoch-ms]].
 
 #?(:clj
    (defn start-timer
@@ -1218,15 +1221,79 @@
    (defn since-ms
      "Return how many milliseconds have elapsed since the given timer was started."
      [timer]
-     (/ (- (System/nanoTime) timer) 1e6)))
+     ;; unchecked, like the deadline helpers: a `System/nanoTime` difference is right even across its overflow
+     (/ (unchecked-subtract (System/nanoTime) (long timer)) 1e6)))
+
+#?(:clj
+   (defn deadline-in
+     "Return a deadline `ms` milliseconds from now, for [[deadline-passed?]].
+     Treat the deadline as an opaque object, the implementation may change.
+     Throws if `ms` is nil or NaN.
+     A zero or negative `ms` has already passed.
+     A span beyond about 292 years, including positive infinity, is capped there and never passes in practice."
+     [ms]
+     (when (nil? ms)
+       (throw (ex-info "deadline-in needs a number of milliseconds, not nil" {:ms ms})))
+     (when (NaN? ms)
+       (throw (ex-info "deadline-in needs a number of milliseconds, not NaN" {:ms ms})))
+     ;; A `System/nanoTime` reading can overflow, so the deadline and the check below use unchecked arithmetic and
+     ;; compare differences, as the `System/nanoTime` docs prescribe; that is exact for any span below 2^63 nanoseconds.
+     (let [nanos (cond
+                   (<= ms 0)                      0
+                   (>= ms (/ Long/MAX_VALUE 1e6)) Long/MAX_VALUE
+                   :else                          (long (* 1e6 ms)))]
+       (unchecked-add (System/nanoTime) nanos))))
+
+#?(:clj
+   (defn deadline-passed?
+     "Whether deadline `d`, from [[deadline-in]], has passed.
+     True from the deadline on.
+     A nil `d` counts as passed: a deadline that was never set is due.
+     That is the opposite of a nil timeout, which elsewhere means no limit."
+     [d]
+     (or (nil? d)
+         (>= (unchecked-subtract (System/nanoTime) (long d)) 0))))
+
+;; The wall-clock helpers below have no `^long` return hint: a primitive fn's compiled callers throw when a test
+;; redefines it.
+#?(:clj
+   (defn now-epoch-ms
+     "Return the current wall-clock time in epoch milliseconds.
+     Use it for timestamps that are stored, sent elsewhere, or compared with a wall-clock time from outside the
+     process, such as a stored expiry; [[now-epoch-seconds]] gives whole seconds, as JWT claims use.
+     For an in-process duration or timeout use [[start-timer]] or [[deadline-in]]: the wall clock can jump.
+     For a duration since a wall-clock time from outside the process use [[since-ms-wall-clock]]."
+     []
+     ;; the one sanctioned read of the wall clock in epoch millis; only mage, which runs on babashka without
+     ;; `metabase.util`, reads it directly
+     #_{:clj-kondo/ignore [:discouraged-java-method]}
+     (System/currentTimeMillis)))
+
+#?(:clj
+   (defn now-epoch-seconds
+     "Return the current wall-clock time in whole epoch seconds, as JWT claims, TOTP and request signatures use.
+     The same rules as [[now-epoch-ms]] apply."
+     []
+     (quot (now-epoch-ms) 1000)))
 
 #?(:clj
    (defn since-ms-wall-clock
      "Return how many milliseconds have elapsed since the given system millisecond time.
      For cases where you can't use u/start-timer, e.g., external time sources or process boundaries."
      [start-ms]
-     #_{:clj-kondo/ignore [:metabase/discourage-millis-duration]}
-     (- (System/currentTimeMillis) start-ms)))
+     ;; one of the two helpers that do arithmetic on a wall-clock reading, so callers don't
+     #_{:clj-kondo/ignore [:metabase/discourage-wall-clock-arithmetic]}
+     (- (now-epoch-ms) start-ms)))
+
+#?(:clj
+   (defn wallclock-ms-in
+     "Return the wall-clock time `ms` milliseconds from now, in epoch milliseconds.
+     Use it for a time that leaves the process, such as a token expiry that is stored or sent, or a Quartz fire time.
+     For a timeout or cooldown that only this process checks use [[deadline-in]]: the wall clock can jump."
+     [ms]
+     ;; one of the two helpers that do arithmetic on a wall-clock reading, so callers don't
+     #_{:clj-kondo/ignore [:metabase/discourage-wall-clock-arithmetic]}
+     (+ (now-epoch-ms) (long ms))))
 
 (defn group-by
   "(group-by first                  [[1 3]   [1 4]   [2 5]])   => {1 [[1 3] [1 4]], 2 [[2 5]]}
@@ -1295,6 +1362,7 @@
   #?(:clj
      (reify CollReduce
        (coll-reduce [_ f]
+         ;; this IS the no-init reduce arity; it must delegate without an init
          #_{:clj-kondo/ignore [:reduce-without-init]}
          (let [acc1 (reduce f r1)
                acc2 (reduce f acc1 r2)]
@@ -1323,8 +1391,17 @@
    Returns the number of items processed."
   [proc reducible]
   (let [cnt (volatile! 0)]
-    (reduce (fn [_ item] (vswap! cnt inc) (proc item)) nil reducible)
+    (run! (fn [item] (vswap! cnt inc) (proc item)) reducible)
     @cnt))
+
+(defn reduce!
+  "Reduce `reducible` with `f` from `init` for the side effects of `f`, each step getting the value of the last.
+  Returns nil, as `run!` does, and stops at a `reduced` value, as `reduce` does.
+  Use it over `run!` when a step needs earlier state, and over `reduce` when the final value is unwanted."
+  [f init reducible]
+  ;; bound rather than dropped: Eastwood's `unused-ret-vals` flags a `reduce` whose value is discarded
+  (let [_ (reduce f init reducible)]
+    nil))
 
 (defn generate-nano-id
   "Generates a random NanoID string. Usually these are used for the entity_id field of various models.
@@ -1398,3 +1475,15 @@
   "Transducer that collects items into an atom while passing them through unchanged."
   [atom]
   (map (fn [x] (swap! atom conj x) x)))
+
+(defn map-by-key-set
+  "Call `f` with each group of the map `rows` that have the same keys, and return what the calls return, one result per
+  row, in the order of `rows`. An insert of rows with different keys puts NULL in the columns that a row leaves out,
+  which a NOT NULL column with a default refuses."
+  [f rows]
+  (->> (map-indexed vector rows)
+       (group-by (comp set keys second))
+       vals
+       (mapcat (fn [group] (map vector (map first group) (f (mapv second group)))))
+       (sort-by first)
+       (mapv second)))

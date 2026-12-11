@@ -7,8 +7,6 @@ summary: Text, number, and date variables let you plug basic values into your SQ
 
 > If you want to filter on a database field in your query, you should prefer using [field filter variables](./sql-parameters.md), which require a different syntax.
 
-Text, number, and date variables let you plug basic values into your SQL code.
-
 To add a basic variable to a SQL query, enclose the variable in double braces: `{% raw %}{{variable_name}}{% endraw %}`.
 
 This example defines a **Text** variable called `category_filter` (but you can call the variable whatever you want):
@@ -67,7 +65,7 @@ If you're writing a native MongoDB query, your query would look more like this, 
 
 ![Basic variable with multiple values](../images/multiple-values.png)
 
-To let people plug multiple values into your variable, you'll need to write the code in such a way that multiple values will make sense when interpolated into your code. The most common way to do this would be to use an `WHERE` clause with `IN`:
+To let people plug multiple values into your variable, you'll need to write the code in such a way that multiple values will make sense when interpolated into your code. The most common way to do this would be to use a `WHERE` clause with `IN`:
 
 ```sql
 {% raw %}

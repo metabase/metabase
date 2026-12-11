@@ -10,15 +10,18 @@ import type { ModalComponentProps } from "metabase/common/components/ModalRoute"
 import { useSetCollection } from "metabase/common/hooks";
 import { getDefaultTimelineName } from "metabase/common/utils/timelines";
 import { useDispatch } from "metabase/redux";
-import { push } from "metabase/router";
+import { useNavigate } from "metabase/router";
 import MoveTimelineModal from "metabase/timelines/common/components/MoveTimelineModal";
+import {
+  TimelineModal,
+  TimelineModalLoadingState,
+} from "metabase/timelines/common/components/TimelineModal";
 import * as Urls from "metabase/urls";
 import type { CollectionId, Timeline } from "metabase-types/api";
 
-import LoadingAndErrorWrapper from "../../components/LoadingAndErrorWrapper";
-
-function MoveTimelineModalContainer({ params, ...props }: ModalComponentProps) {
+function MoveTimelineModalContainer({ params, onClose }: ModalComponentProps) {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const setCollection = useSetCollection();
   const id = Urls.extractEntityId(params.timelineId);
   const {
@@ -49,29 +52,33 @@ function MoveTimelineModalContainer({ params, ...props }: ModalComponentProps) {
         const { data: collection } = await dispatch(
           collectionApi.endpoints.getCollection.initiate({ id: collectionId }),
         );
-        dispatch(
-          push(
-            Urls.timelineInCollection({
-              ...timeline,
-              collection_id:
-                typeof collectionId === "number" ? collectionId : null,
-              collection,
-            }),
-          ),
+        navigate(
+          Urls.timelineInCollection({
+            ...timeline,
+            collection_id:
+              typeof collectionId === "number" ? collectionId : null,
+            collection,
+          }),
         );
       })();
     },
-    [dispatch, setCollection, sourceCollection],
+    [dispatch, setCollection, sourceCollection, navigate],
   );
 
   if (isLoading || error || !timeline) {
     return (
-      <LoadingAndErrorWrapper loading={isLoading} error={error} noWrapper />
+      <TimelineModal tall onClose={onClose} animated={false}>
+        <TimelineModalLoadingState loading={isLoading} error={error} />
+      </TimelineModal>
     );
   }
 
   return (
-    <MoveTimelineModal {...props} timeline={timeline} onSubmit={handleSubmit} />
+    <MoveTimelineModal
+      timeline={timeline}
+      onSubmit={handleSubmit}
+      onClose={onClose}
+    />
   );
 }
 

@@ -47,6 +47,7 @@
                                          saml-keystore-path                 nil
                                          saml-keystore-password             nil
                                          saml-keystore-alias                nil
+                                         embedding-app-origins-sdk          "https://app.example.com"
                                          site-url                           "http://localhost:3000"]
         (mt/with-premium-features current-features
           (f))))))
@@ -91,7 +92,7 @@
    Includes premium features, model cleanup, other SSO types disabled, login attributes cleanup, and default JWT config."
   [& body]
   `(mt/test-helpers-set-global-values!
-     (mt/with-model-cleanup [:model/User :model/Collection :model/Tenant]
+     (mt/with-model-cleanup [:model/User :model/Tenant :model/Collection]
        (mt/with-premium-features #{:audit-app}
          (do-with-other-sso-types-disabled!
           (fn []

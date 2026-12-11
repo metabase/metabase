@@ -2,14 +2,16 @@ import { useEffect } from "react";
 
 import { useSdkSelector } from "embedding-sdk-bundle/store";
 import { getSdkPackageVersion } from "embedding-sdk-shared/lib/get-build-info";
-import { useSetting } from "metabase/common/hooks";
 import { isEmbeddingEajs, isEmbeddingSdk } from "metabase/embedding-sdk/config";
+import { useSetting } from "metabase/settings";
 
 import {
+  getHostReactVersion,
   getSdkAuthMethod,
+  getSdkClient,
   getSdkLocaleUsed,
   trackSdkSimpleEvent,
-} from "./snowplow";
+} from "./event";
 
 export function useIsTrackingEnabled(): boolean {
   // Default false so we don't fire events during the settings-load window for users who opted out.
@@ -27,7 +29,8 @@ export type SdkComponentName =
   | "InteractiveQuestion"
   | "CollectionBrowser"
   | "MetabotQuestion"
-  | "CreateDashboardModal";
+  | "CreateDashboardModal"
+  | "DataApp";
 
 // StaticDashboard omits enableEntityNavigation from its public props —
 // entity navigation requires drill-through, which static mode doesn't support.
@@ -48,7 +51,7 @@ type QuestionBaseProperties = {
   with_alerts: boolean;
 };
 
-// CollectionBrowser and CreateDashboardModal have no configurable dimensions —
+// CollectionBrowser, CreateDashboardModal and DataApp have no configurable dimensions —
 // the event itself signals presence. Sending { used: true } was always trivially
 // true and added no analytical signal, so we send empty properties instead.
 type EmptyProperties = Record<never, never>;
@@ -69,6 +72,7 @@ export type SdkComponentProperties = {
   CollectionBrowser: EmptyProperties;
   MetabotQuestion: { layout: "auto" | "sidebar" | "stacked" };
   CreateDashboardModal: EmptyProperties;
+  DataApp: EmptyProperties;
 };
 
 // Centralized defaults. Components pass raw prop values (undefined when the
@@ -112,6 +116,7 @@ const SDK_COMPONENT_DEFAULT_PROPERTIES: {
   CollectionBrowser: {},
   MetabotQuestion: { layout: "auto" },
   CreateDashboardModal: {},
+  DataApp: {},
 };
 
 // In-memory dedup registry. Module-scoped so it survives re-renders and
@@ -188,6 +193,8 @@ export function useTrackSdkComponentMount<C extends SdkComponentName>(
           auth_method: getSdkAuthMethod(),
           sdk_version: sdkVersion,
           locale_used: getSdkLocaleUsed(),
+          react_version: getHostReactVersion(),
+          client: getSdkClient(),
         },
       }),
     });

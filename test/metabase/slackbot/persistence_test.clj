@@ -1,6 +1,8 @@
 (ns metabase.slackbot.persistence-test
   (:require
    [clojure.test :refer :all]
+   [metabase.config.core :as config]
+   [metabase.metabot.persistence :as metabot.persistence]
    [metabase.slackbot.persistence :as slackbot.persistence]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -15,15 +17,16 @@
     (let [conv-id (str (random-uuid))]
       (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
         (t2/insert! :model/MetabotConversation {:id conv-id :user_id (mt/user->id :rasta)})
-        (t2/insert! :model/MetabotMessage
-                    {:conversation_id conv-id
-                     :slack_msg_id    "1709567890.000099"
-                     :role            "assistant"
-                     :profile_id      "test"
-                     :total_tokens    0
-                     ;; invalid v2: a tool part with no :state to dispatch on
-                     :data            [{:type "tool-search" :toolCallId "z"}]
-                     :data_version    2})
+        (with-redefs [config/is-test? false]
+          (t2/insert! :model/MetabotMessage
+                      {:conversation_id conv-id
+                       :slack_msg_id    "1709567890.000099"
+                       :role            "assistant"
+                       :profile_id      "test"
+                       :total_tokens    0
+                       ;; invalid v2: a tool part with no :state to dispatch on
+                       :data            [{:type "tool-search" :toolCallId "z"}]
+                       :data_version    2}))
         (is (thrown-with-msg? clojure.lang.ExceptionInfo
                               #"Invalid slack history replay metabot_message.data"
                               (slackbot.persistence/message-history conv-id #{"1709567890.000099"})))))))
@@ -79,6 +82,49 @@
           (is (= #{deleted-ts}
                  (slackbot.persistence/deleted-message-ids conv-id #{deleted-ts}))))))))
 
+(deftest message-history-excludes-non-replayable-rows-test
+  (testing "only rows a later turn may replay contribute tool history"
+    (let [conv-id   (str (random-uuid))
+          insert!   (fn [slack-ts call-id & {:keys [error] :as opts}]
+                      (t2/insert! :model/MetabotMessage
+                                  (cond-> {:conversation_id conv-id
+                                           :slack_msg_id    slack-ts
+                                           :role            "assistant"
+                                           :profile_id      "slackbot"
+                                           :total_tokens    0
+                                           :data            [{:type       "tool-search"
+                                                              :toolCallId call-id
+                                                              :state      "output-available"
+                                                              :input      {}
+                                                              :output     {:output "result"}}]
+                                           :data_version    2}
+                                    (contains? opts :finished) (assoc :finished (:finished opts))
+                                    error                      (assoc :error error))))
+          clean     "1712100000.000001"
+          errored   "1712100000.000002"
+          in-flight "1712100000.000003"
+          legacy    "1712100000.000004"]
+      (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+        (t2/insert! :model/MetabotConversation {:id conv-id :user_id (mt/user->id :rasta)})
+        (insert! clean     "call-clean"     :finished true)
+        (insert! errored   "call-errored"   :finished true :error "boom")
+        (insert! in-flight "call-in-flight" :finished nil)
+        ;; No :finished at all -- exercises the column default that keeps pre-migration threads readable.
+        (insert! legacy    "call-legacy")
+        (let [history (slackbot.persistence/message-history
+                       conv-id #{clean errored in-flight legacy})]
+          (testing "a clean finished row still contributes -- guards against over-filtering"
+            (is (contains? history clean)))
+          (testing "an errored row contributes nothing"
+            (is (not (contains? history errored))))
+          ;; Unreachable in production: insert-assistant-placeholder! writes neither `finished` nor
+          ;; `slack_msg_id`, so an in-flight row can never match this query. Covered only because the
+          ;; shared predicate checks `finished`.
+          (testing "an in-flight row contributes nothing"
+            (is (not (contains? history in-flight))))
+          (testing "a row written before the `finished` column still contributes"
+            (is (contains? history legacy))))))))
+
 (deftest message-history-v2-parts-test
   (testing "stored v2 tool parts are translated to AI-SDK message pairs"
     (let [conv-id    (str (random-uuid))
@@ -115,7 +161,9 @@
                                         :toolCallId   failed-id
                                         :state        "output-error"
                                         :input        {:query "boom"}
-                                        :errorText    "it broke"}]
+                                        :errorText    "it broke"
+                                        :errorClass   "recoverable"
+                                        :errorCode    "metabase.metabot.tools.recoverable.common/not-found"}]
                      :data_version    2})
         (let [result (slackbot.persistence/message-history conv-id #{slack-ts})
               msgs   (get result slack-ts)]
@@ -132,10 +180,13 @@
                     :tool_call_id search-id
                     :content      "<result>orders</result>"}
                    (second msgs))))
-          (testing "errored tool part replays its error text"
+          (testing "errored tool part replays its error text, marked as a failure, with its class and code"
             (is (= {:role         :tool
                     :tool_call_id failed-id
-                    :content      "it broke"}
+                    :content      "it broke"
+                    :is_error     true
+                    :error        {:class :recoverable
+                                   :code  :metabase.metabot.tools.recoverable.common/not-found}}
                    (last msgs))))
           (testing "order is preserved — call/result pairs stay adjacent"
             (is (= [search-id search-id query-id query-id failed-id failed-id]
@@ -296,3 +347,78 @@
                          :data_version    2})
             (is (= requester-id  (slackbot.persistence/response-owner-user-id channel-id slack-ts)))
             (is (= later-user-id (slackbot.persistence/response-owner-user-id channel-id second-slack-ts)))))))))
+
+(deftest state-messages-test
+  (let [conv-id  (str (random-uuid))
+        state-of #(metabot.persistence/conversation-state
+                   (slackbot.persistence/state-messages conv-id))
+        insert!  (fn [role state & {:keys [finished error deleted?]
+                                    :or   {finished true}}]
+                   (t2/insert! :model/MetabotMessage
+                               (cond-> {:conversation_id conv-id
+                                        :role            role
+                                        :profile_id      "slackbot"
+                                        :total_tokens    0
+                                        :data            []
+                                        :data_version    2
+                                        :finished        finished
+                                        :state           state}
+                                 error    (assoc :error error)
+                                 deleted? (assoc :deleted_at         (java.time.OffsetDateTime/now)
+                                                 :deleted_by_user_id (mt/user->id :rasta)))))]
+    (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+      (t2/insert! :model/MetabotConversation {:id conv-id :user_id (mt/user->id :rasta)})
+      (testing "a thread with no turns reconstructs to {}"
+        (is (= {} (state-of))))
+      (testing "a finished assistant turn's state becomes the baseline"
+        (insert! "assistant" {:queries {"q1" {:database 1}} :todos [{:id "a"}]})
+        (is (= {:queries {"q1" {:database 1}} :todos [{:id "a"}]}
+               (state-of))))
+      (testing "user rows are ignored even when they carry state"
+        (insert! "user" {:queries {"nope" {:database 99}}} :finished nil)
+        (is (= {:queries {"q1" {:database 1}} :todos [{:id "a"}]}
+               (state-of))))
+      (testing "later turns merge in order -- maps merge entry-wise, vectors take the latest"
+        (insert! "assistant" {:queries {"q2" {:database 2}} :todos [{:id "b"}]})
+        (is (= {:queries {"q1" {:database 1} "q2" {:database 2}} :todos [{:id "b"}]}
+               (state-of))))
+      (testing "errored turns never leak into the baseline"
+        (insert! "assistant" {:todos [{:id "errored"}]} :error "boom")
+        (is (= {:queries {"q1" {:database 1} "q2" {:database 2}} :todos [{:id "b"}]}
+               (state-of))))
+      (testing "in-flight turns contribute nothing"
+        (insert! "assistant" {:todos [{:id "in-flight"}]} :finished nil)
+        (is (= {:queries {"q1" {:database 1} "q2" {:database 2}} :todos [{:id "b"}]}
+               (state-of))))
+      (testing "a response deleted from Slack rewinds its state back out"
+        (insert! "assistant" {:todos [{:id "deleted"}]} :deleted? true)
+        (is (= {:queries {"q1" {:database 1} "q2" {:database 2}} :todos [{:id "b"}]}
+               (state-of)))))))
+
+(deftest message-history-ignores-context-part-test
+  (testing "the stored <context> part of a row does not change the history that Slack replays"
+    (let [conv-id    (str (random-uuid))
+          tool-parts [{:type "step-start"}
+                      {:type "text" :text "hi"}
+                      {:type "tool-search" :toolCallId "x" :state "output-available"
+                       :input {} :output {:output "y"}}]
+          row        (fn [slack-msg-id data]
+                       {:conversation_id conv-id
+                        :slack_msg_id    slack-msg-id
+                        :role            "assistant"
+                        :profile_id      "slackbot"
+                        :total_tokens    10
+                        :finished        true
+                        :data            data
+                        :data_version    2})]
+      (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+        (t2/insert! :model/MetabotConversation {:id conv-id :user_id (mt/user->id :rasta)})
+        (t2/insert! :model/MetabotMessage
+                    (row "1709567890.000002"
+                         (into [{:type "data-context" :data {:block "<context>\nnow\n</context>\n" :full true}}]
+                               tool-parts)))
+        (t2/insert! :model/MetabotMessage (row "1709567890.000004" tool-parts))
+        (let [history (slackbot.persistence/message-history conv-id #{"1709567890.000002" "1709567890.000004"})]
+          (is (= 2 (count (get history "1709567890.000002"))))
+          (is (= (get history "1709567890.000004")
+                 (get history "1709567890.000002"))))))))

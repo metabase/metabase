@@ -2,8 +2,9 @@ import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
+import { Link } from "metabase/common/components/Link";
+import { Markdown } from "metabase/common/components/Markdown";
 import CS from "metabase/css/core/index.css";
-import { Link } from "metabase/router";
 import { Anchor, Box, Card, FixedSizeIcon, Group, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { getUserName } from "metabase/utils/user";
@@ -50,7 +51,9 @@ export function InfoSection({ node }: InfoSectionProps) {
       {description != null && (
         <InfoSectionItem label={t`Description`}>
           {description.length > 0 ? (
-            <Box className={CS.textWrap}>{description}</Box>
+            <Box className={CS.textWrap}>
+              <Markdown disallowHeading>{description}</Markdown>
+            </Box>
           ) : (
             <Box c="text-secondary">{t`No description`}</Box>
           )}
@@ -102,7 +105,7 @@ type InfoSectionItemProps = {
 
 function InfoSectionItem({ label, date, children }: InfoSectionItemProps) {
   return (
-    <Stack className={S.section} p="md" gap="xs">
+    <Stack className={S.section} p="lg" gap="xxs">
       <Box className={CS.textWrap} c="text-secondary" fz="sm" lh="h5">
         {label}
       </Box>

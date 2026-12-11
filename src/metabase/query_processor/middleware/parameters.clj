@@ -2,7 +2,6 @@
   "Middleware for substituting parameters in queries."
   (:refer-clojure :exclude [mapv some])
   (:require
-   [clojure.data :as data]
    [clojure.set :as set]
    [medley.core :as m]
    [metabase.lib.core :as lib]
@@ -28,8 +27,11 @@
     stage
     (let [f        (case (:lib/type stage)
                      :mbql.stage/mbql   qp.mbql/expand
-                     :mbql.stage/native (fn [query _path stage]
-                                          (qp.native/expand-stage query stage)))
+                     :mbql.stage/native (mu/fn :- ::lib.schema/stage.native
+                                          [query path _stage]
+                                          (let [{query* :query, :keys [stage-number]} (lib.walk/query-for-path query path)]
+                                            (-> (qp.native/expand-stage query* stage-number)
+                                                (lib/query-stage stage-number)))))
           expanded (f query path stage)]
       (dissoc expanded :parameters :template-tags))))
 
@@ -76,7 +78,7 @@
          (do
            (log/errorf "Query does not have a stage %d, ignoring parameter %s"
                        param-stage-number
-                       (pr-str parameter))
+                       (:id parameter))
            query)
          (lib/update-query-stage query param-stage-number
                                  update :parameters
@@ -114,15 +116,12 @@
                                          (not= value default)))))]
         (some non-default-param? params)))))
 
-(defn- maybe-skip-result-metadata-persistence
-  "Sets :qp/skip-result-metadata-persistence to true/false."
+(defn- mark-non-default-parameterized
+  "Set `:qp/non-default-parameterized?` to true when any stage carries parameters whose values diverge from
+  their template tag defaults."
   [query]
-  (->> (:stages query)
-       (some stage-has-non-default-params?)
-       boolean
-       ;; `qp/skip-result-metadata-persistence` is used by [[metabase.query-processor.middleware.results-metadata/record-metadata!]]
-       ;; to decide whether to record metadata.
-       (assoc query :qp/skip-result-metadata-persistence)))
+  (assoc query :qp/non-default-parameterized?
+         (boolean (some stage-has-non-default-params? (:stages query)))))
 
 (mu/defn- move-top-level-params-to-stage :- ::lib.schema/query
   "Move any top-level parameters to the stage they affect."
@@ -142,7 +141,7 @@
 
     (seq parameters)
     (-> (move-top-level-params-to-stage* parameters)
-        maybe-skip-result-metadata-persistence)))
+        mark-non-default-parameterized)))
 
 (mu/defn- expand-parameters :- ::lib.schema/query
   "If any parameters were supplied then substitute them into the query."
@@ -151,8 +150,7 @@
                move-top-level-params-to-stage
                expand-all)
     (when (not= <> query)
-      (when-let [diff (second (data/diff query <>))]
-        (log/tracef "\n\nSubstituted params:\n%s\n" (u/pprint-to-str 'cyan diff))))))
+      (log/trace "Substituted params into query"))))
 
 (mu/defn- assoc-database-id-in-snippet-tag :- ::lib.schema.template-tag/template-tags
   [template-tags :- ::lib.schema.template-tag/template-tags

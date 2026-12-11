@@ -3,6 +3,8 @@
   No-op if none of the notifications are changed.
   If a notification is changed, it will be replaced with a new one."
   (:require
+   [metabase.channel.models.channel :as models.channel]
+   [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
    [metabase.util :as u]
@@ -189,9 +191,10 @@
 
 (defn- cleanup-notification!
   [internal-id existing-row]
-  (t2/delete! :model/Notification :internal_id internal-id)
+  (when-let [notification (notification.db/notification-by-internal-id internal-id)]
+    (models.notification/delete-notifications! [(:id notification)]))
   (when-let [template-ids (->> existing-row :handlers (keep (comp :id :template)) seq)]
-    (t2/delete! :model/ChannelTemplate :id [:in template-ids])))
+    (models.channel/delete-channel-templates! (vec template-ids))))
 
 (defn- create-notification!
   [notification]
@@ -199,14 +202,9 @@
                    (if-let [template (:template handler)]
                      (-> handler
                          (dissoc :template)
-                         (assoc :template_id (t2/insert-returning-pk!
-                                              :model/ChannelTemplate
-                                              template)))
+                         (assoc :template_id (:id (first (models.channel/create-channel-templates! [template])))))
                      handler))]
-    (models.notification/create-notification!
-     (dissoc notification :handlers :subscriptions)
-     (:subscriptions notification)
-     handlers)))
+    (first (models.notification/create-notifications! [(assoc notification :handlers handlers)]))))
 
 (defn- replace-notification!
   "Replace an existing notification with a new one"
@@ -228,12 +226,11 @@
   "Hydrate an existing notification row for comparison. Don't use [[models.notification/hydrate-notification]]
    so we can migrate on schema changes."
   [notification]
-  (t2/hydrate notification :creator :payload :subscriptions
-              [:handlers :channel :template [:recipients :recipients-detail]]))
+  (t2/hydrate notification :creator :payload :subscriptions [:handlers :channel :template [:recipients :recipients-detail]]))
 
 (defn- sync-notification!
   [{:keys [internal_id] :as row}]
-  (let [existing-notification (some-> (t2/select-one :model/Notification :internal_id internal_id)
+  (let [existing-notification (some-> (notification.db/notification-by-internal-id internal_id)
                                       hydrate-existing-notification)]
     (u/prog1 (action existing-notification row)
       (case <>

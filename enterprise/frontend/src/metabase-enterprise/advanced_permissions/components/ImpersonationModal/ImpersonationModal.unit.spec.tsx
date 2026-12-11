@@ -13,9 +13,9 @@ import {
   screen,
   waitFor,
   waitForLoaderToBeRemoved,
+  within,
 } from "__support__/ui";
-import type { ModalComponentProps } from "metabase/common/components/ModalRoute";
-import { Route } from "metabase/router";
+import { Route, useLocation, useParams } from "metabase/router";
 import { ImpersonationModal } from "metabase-enterprise/advanced_permissions/components/ImpersonationModal/ImpersonationModal";
 import { advancedPermissionsSlice } from "metabase-enterprise/advanced_permissions/reducer";
 import { getImpersonations } from "metabase-enterprise/advanced_permissions/selectors";
@@ -25,6 +25,15 @@ import {
   createMockImpersonation,
   createMockTable,
 } from "metabase-types/api/mocks";
+
+/** Feeds the modal its route props the way `modalRoute` does in the app. */
+function RoutedImpersonationModal({ onClose }: { onClose: () => void }) {
+  const params = useParams();
+  const location = useLocation();
+  return (
+    <ImpersonationModal params={params} location={location} onClose={onClose} />
+  );
+}
 
 const groupId = 2;
 const databaseId = 1;
@@ -67,9 +76,7 @@ const setup = async ({
       <Route path="/" />
       <Route
         path="database/:databaseId/impersonated/group/:groupId"
-        component={(props: ModalComponentProps) => (
-          <ImpersonationModal {...props} onClose={onClose} />
-        )}
+        element={<RoutedImpersonationModal onClose={onClose} />}
       />
     </>,
     {
@@ -189,6 +196,28 @@ describe("impersonation modal", () => {
     });
 
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("should mark the system-defined tenant slug attribute in the picker", async () => {
+    await setup({
+      hasImpersonation: false,
+      userAttributes: ["foo", "@tenant.slug"],
+    });
+
+    await userEvent.click(
+      await screen.findByPlaceholderText("Pick a user attribute"),
+    );
+
+    expect(
+      within(
+        await screen.findByRole("option", { name: /@tenant.slug/ }),
+      ).getByTestId("system-defined-tooltip-icon"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("option", { name: /^foo/ })).queryByTestId(
+        "system-defined-tooltip-icon",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("should show only already selected attribute if attributes array is empty", async () => {

@@ -98,7 +98,7 @@ export function Results({
   }, [selectedIndex]);
 
   return (
-    <Box ref={ref} px="xl" pb="lg" className={S.results}>
+    <Box ref={ref} px="xxl" pb="xl" className={S.results}>
       <Box style={{ height: virtual.getTotalSize() }}>
         {virtualItems.map(({ start, index }) => {
           const item = items[index];
@@ -232,14 +232,14 @@ export function Results({
               onFocus={() => onSelectedIndexChange?.(index)}
               ref={virtual.measureElement}
             >
-              <Flex align="center" mih={ITEM_MIN_HEIGHT} py="xs" w="100%">
-                <Flex align="flex-start" gap="xs" w="100%">
-                  <Flex align="center" gap="xs">
+              <Flex align="center" mih={ITEM_MIN_HEIGHT} py="xxs" w="100%">
+                <Flex align="flex-start" gap="xxs" w="100%">
+                  <Flex align="center" gap="xxs">
                     {hasChildren(type) && !isEmpty && (
                       <Icon
                         name="chevronright"
                         size={10}
-                        c="text-disabled"
+                        c="text-secondary"
                         className={cx(S.chevron, {
                           [S.expanded]: isExpanded,
                         })}
@@ -293,7 +293,7 @@ export function Results({
                 !disabled && (
                   <TableVisibilityToggle
                     className={cx(S.visibilityToggle, {
-                      [S.hidden]: item.table.visibility_type == null,
+                      [S.hidden]: item.table.data_layer !== "hidden",
                     })}
                     table={item.table}
                     onUpdate={() => reload?.(value)}
@@ -316,7 +316,7 @@ function ItemLabel({ item, isActive }: { item: FlatItem; isActive: boolean }) {
     return (
       <Box
         className={S.label}
-        c="text-disabled"
+        c="text-secondary"
         data-testid="empty-placeholder"
         pl="1.25rem"
       >
@@ -328,7 +328,7 @@ function ItemLabel({ item, isActive }: { item: FlatItem; isActive: boolean }) {
   const isMutedTable =
     item.type === "table" &&
     item.table != null &&
-    item.table.visibility_type != null &&
+    item.table.data_layer === "hidden" &&
     !isActive;
 
   return (
@@ -351,7 +351,7 @@ function Loading() {
       data-testid="loading-placeholder"
       height={rem(16)}
       width={`${width}%`}
-      radius="sm"
+      radius="xs"
     />
   );
 }

@@ -1,116 +1,67 @@
-import type { Dayjs } from "dayjs";
+import { useMemo } from "react";
 import { match } from "ts-pattern";
 
-import { AIQuestionAnalysisSidebar } from "metabase/query_builder/components/AIQuestionAnalysisSidebar";
-import { QuestionInfoSidebar } from "metabase/query_builder/components/view/sidebars/QuestionInfoSidebar";
-import { QuestionSettingsSidebar } from "metabase/query_builder/components/view/sidebars/QuestionSettingsSidebar";
-import { SummarizeSidebar } from "metabase/query_builder/components/view/sidebars/SummarizeSidebar";
-import { TimelineSidebar } from "metabase/query_builder/components/view/sidebars/TimelineSidebar";
-import type { QueryModalType } from "metabase/querying/constants";
 import type Question from "metabase-lib/v1/Question";
-import type { Timeline, TimelineEvent } from "metabase-types/api";
+
+import type { UpdateQuestionOpts } from "../../../../actions";
+import { QuestionInfoSidebar } from "../../sidebars/QuestionInfoSidebar";
+import { QuestionSettingsSidebar } from "../../sidebars/QuestionSettingsSidebar";
+import {
+  SummarySidebar,
+  canPivotSummary,
+  getPivotColumnSplit,
+  getSummaryQuestion,
+  getSummaryStageIndex,
+} from "../../sidebars/SummarySidebar";
+import { TimelineSidebar } from "../../sidebars/TimelineSidebar";
 
 interface StructuredQueryRightSidebarProps {
-  deselectTimelineEvents: () => void;
-  hideTimelineEvents: (timelineEvents: TimelineEvent[]) => void;
   isShowingQuestionInfoSidebar: boolean;
   isShowingQuestionSettingsSidebar: boolean;
-  isShowingAIQuestionAnalysisSidebar: boolean;
   isShowingSummarySidebar: boolean;
   isShowingTimelineSidebar: boolean;
-  onCloseSummary: () => void;
-  onCloseAIQuestionAnalysisSidebar: () => void;
-  onCloseTimelines: () => void;
-  onOpenModal: (modal: QueryModalType, modalContext?: unknown) => void;
   onSave: (question: Question) => Promise<void>;
   question: Question;
-  selectTimelineEvents: (timelineEvents: TimelineEvent[]) => void;
-  selectedTimelineEventIds: number[];
-  showTimelineEvents: (timelineEvents: TimelineEvent[]) => void;
-  timelineEvents?: TimelineEvent[];
-  timelines: Timeline[];
-  updateQuestion: (question: Question, opts?: { run?: boolean }) => void;
-  visibleTimelineEventIds: number[];
-  xDomain?: [Dayjs, Dayjs];
+  updateQuestion: (question: Question, opts?: UpdateQuestionOpts) => void;
 }
 
 export const StructuredQueryRightSidebar = ({
-  deselectTimelineEvents,
-  hideTimelineEvents,
   isShowingQuestionInfoSidebar,
   isShowingQuestionSettingsSidebar,
-  isShowingAIQuestionAnalysisSidebar,
   isShowingSummarySidebar,
   isShowingTimelineSidebar,
-  onCloseSummary,
-  onCloseAIQuestionAnalysisSidebar,
-  onCloseTimelines,
-  onOpenModal,
   onSave,
   question,
-  selectTimelineEvents,
-  selectedTimelineEventIds,
-  showTimelineEvents,
-  timelineEvents,
-  timelines,
   updateQuestion,
-  visibleTimelineEventIds,
-  xDomain,
 }: StructuredQueryRightSidebarProps) => {
+  const query = question.query();
+  const summaryStageIndex = getSummaryStageIndex(query);
+  const pivotColumnSplit = useMemo(
+    () => (isShowingSummarySidebar ? getPivotColumnSplit(question) : undefined),
+    [question, isShowingSummarySidebar],
+  );
   return match({
     isSaved: question.isSaved(),
     isShowingSummarySidebar,
     isShowingTimelineSidebar,
     isShowingQuestionInfoSidebar,
     isShowingQuestionSettingsSidebar,
-    isShowingAIQuestionAnalysisSidebar,
   })
-    .with(
-      {
-        isShowingAIQuestionAnalysisSidebar: true,
-      },
-      () => (
-        <AIQuestionAnalysisSidebar
-          question={question}
-          visibleTimelineEvents={timelineEvents}
-          timelines={timelines}
-          onClose={onCloseAIQuestionAnalysisSidebar}
-        />
-      ),
-    )
-    .with(
-      {
-        isShowingSummarySidebar: true,
-      },
-      () => (
-        <SummarizeSidebar
-          query={question.query()}
-          onQueryChange={(nextQuery) => {
-            const nextQuestion = question.setQuery(nextQuery);
-            updateQuestion(nextQuestion.setDefaultDisplay(), {
-              run: true,
-            });
-          }}
-          onClose={onCloseSummary}
-          stageIndex={-1}
-        />
-      ),
-    )
-    .with({ isShowingTimelineSidebar: true }, () => (
-      <TimelineSidebar
-        question={question}
-        timelines={timelines}
-        visibleTimelineEventIds={visibleTimelineEventIds}
-        selectedTimelineEventIds={selectedTimelineEventIds}
-        xDomain={xDomain}
-        onShowTimelineEvents={showTimelineEvents}
-        onHideTimelineEvents={hideTimelineEvents}
-        onSelectTimelineEvents={selectTimelineEvents}
-        onDeselectTimelineEvents={deselectTimelineEvents}
-        onOpenModal={onOpenModal}
-        onClose={onCloseTimelines}
+    .with({ isShowingSummarySidebar: true }, () => (
+      <SummarySidebar
+        query={query}
+        canPivot={canPivotSummary(question, summaryStageIndex)}
+        pivotColumnSplit={pivotColumnSplit}
+        onQueryChange={(nextQuery, pivotChange, isInPlaceColumnChange) =>
+          updateQuestion(getSummaryQuestion(question, nextQuery, pivotChange), {
+            run: true,
+            isInPlaceColumnChange,
+          })
+        }
+        stageIndex={summaryStageIndex}
       />
     ))
+    .with({ isShowingTimelineSidebar: true }, () => <TimelineSidebar />)
     .with(
       {
         isSaved: true,

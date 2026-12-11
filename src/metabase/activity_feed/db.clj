@@ -1,0 +1,257 @@
+(ns metabase.activity-feed.db
+  "Application database queries for the activity feed module. Every function here is a direct Toucan 2 call with no
+  additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
+  (:require
+   [metabase.activity-feed.schema :as activity-feed.schema]
+   [metabase.app-db.core :as mdb]
+   [metabase.collections.models.collection :as collection]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.util :as u]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
+   [toucan2.core :as t2]))
+
+(mu/defn recent-cards
+  "The recently viewed Cards with `ids`, with their Collection and Dashboard names."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select [:model/Card
+                                   :id :name :collection_id :description :display
+                                   :dataset_query :type :archived :card_schema
+                                   ;; required alongside :card_schema for the Card schema upgrade
+                                   :entity_id :result_metadata :dimensions :dimension_mappings
+                                   :collection.authority_level [:collection.name :collection_name]
+                                   [:dashboard.name :dashboard_name] :dashboard_id]
+                                  {:where     [:in (u/qualified-key (t2/table-name :model/Card) :id) %]
+                                   :left-join [[(t2/table-name :model/Collection) :collection] [:= :collection.id (u/qualified-key (t2/table-name :model/Card) :collection_id)]
+                                               [(t2/table-name :model/Dashboard) :dashboard] [:= :dashboard.id (u/qualified-key (t2/table-name :model/Card) :dashboard_id)]]})
+                      ids))
+
+(mu/defn recent-dashboards
+  "The recently viewed Dashboards with `ids`, with their Collection names."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select [:model/Dashboard
+                                   :id :name :collection_id :description
+                                   :archived
+                                   (u/qualified-key (t2/table-name :model/Collection) :authority_level) [(u/qualified-key (t2/table-name :model/Collection) :name) :collection_name]]
+                                  {:where     [:in (u/qualified-key (t2/table-name :model/Dashboard) :id) %]
+                                   :left-join [(t2/table-name :model/Collection) [:= (u/qualified-key (t2/table-name :model/Collection) :id) (u/qualified-key (t2/table-name :model/Dashboard) :collection_id)]]})
+                      ids))
+
+(mu/defn recent-tables
+  "The recently viewed Tables with `ids`, with their Database names and sync status."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select [:model/Table
+                                   :id :name :db_id :active
+                                   :display_name [(u/qualified-key (t2/table-name :model/Database) :initial_sync_status) :initial-sync-status]
+                                   :data_layer
+                                   [(u/qualified-key (t2/table-name :model/Database) :name) :database-name]]
+                                  {:where     [:in (u/qualified-key (t2/table-name :model/Table) :id) %]
+                                   :left-join [(t2/table-name :model/Database) [:= (u/qualified-key (t2/table-name :model/Database) :id) (u/qualified-key (t2/table-name :model/Table) :db_id)]]})
+                      ids))
+
+(mu/defn recent-dashboard-and-table-views
+  "Up to `limit` most recently viewed unarchived, active Dashboards and Tables with their view counts and last
+  viewer."
+  [limit :- ms/PositiveInt]
+  (t2/select [:model/RecentViews
+              [[:min (u/qualified-key (t2/table-name :model/RecentViews) :user_id)] :user_id]
+              :model
+              :model_id
+              [[:max [:coalesce :d.view_count :t.view_count]] :cnt]
+              [[:max :timestamp] :max_ts]]
+             {:group-by  [:model :model_id]
+              :where     [:and
+                          [:= :context "view"]
+                          [:in :model #{"dashboard" "table"}]
+                          [:or [:= :active true] [:= :active nil]]
+                          [:or [:= :archived false] [:= :archived nil]]]
+              :order-by  [[:max_ts :desc] [:model :desc]]
+              :limit     limit
+              :left-join [[(t2/table-name :model/Dashboard) :d]
+                          [:and
+                           [:= :model "dashboard"]
+                           [:= :d.id :model_id]]
+                          [(t2/table-name :model/Table) :t]
+                          [:and
+                           [:= :model "table"]
+                           [:= :t.id :model_id]]]}))
+
+(mu/defn recent-card-runs
+  "Up to `limit` most recently run question Cards with their run counts and last runner."
+  [limit :- ms/PositiveInt]
+  (t2/select [:model/QueryExecution
+              [[:min :executor_id] :user_id]
+              [(u/qualified-key (t2/table-name :model/QueryExecution) :card_id) :model_id]
+              [[:count :*] :cnt]
+              [[:max :started_at] :max_ts]]
+             {:group-by [(u/qualified-key (t2/table-name :model/QueryExecution) :card_id) :context]
+              :where    [:and
+                         [:= :context [:literal :question]]]
+              :order-by [[:max_ts :desc]]
+              :limit    limit}))
+
+(mu/defn card-exists?
+  "Whether a Card with `id` exists."
+  [id :- ::lib.schema.id/card]
+  (t2/exists? :model/Card :id id))
+
+(mu/defn dashboard-exists?
+  "Whether a Dashboard with `id` exists."
+  [id :- ::lib.schema.id/dashboard]
+  (t2/exists? :model/Dashboard :id id))
+
+(mu/defn table-exists?
+  "Whether a Table with `id` exists."
+  [id :- ::lib.schema.id/table]
+  (t2/exists? :model/Table :id id))
+
+(mu/defn collection-exists?
+  "Whether a Collection with `id` exists."
+  [id :- ::lib.schema.id/collection]
+  (t2/exists? :model/Collection :id id))
+
+(mu/defn document-exists?
+  "Whether a Document with `id` exists."
+  [id :- ms/PositiveInt]
+  (t2/exists? :model/Document :id id))
+
+(mu/defn card
+  "The Card with `id`, or nil."
+  [id :- ::lib.schema.id/card]
+  (t2/select-one :model/Card :id id))
+
+(mu/defn table
+  "The Table with `id`, or nil."
+  [id :- [:maybe ::lib.schema.id/table]]
+  (t2/select-one :model/Table :id id))
+
+(mu/defn collection
+  "The Collection with `id`, or nil."
+  [id :- ::lib.schema.id/collection]
+  (t2/select-one :model/Collection :id id))
+
+(mu/defn document
+  "The Document with `id`, or nil."
+  [id :- ms/PositiveInt]
+  (t2/select-one :model/Document :id id))
+
+(mu/defn dashboard
+  "The Dashboard with `dashboard-id`, or nil."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (t2/select-one :model/Dashboard :id dashboard-id))
+
+(mu/defn card-document-id
+  "The Document id of the Card with `card-id`, or nil."
+  [card-id :- ::lib.schema.id/card]
+  (t2/select-one-fn :document_id :model/Card :id card-id))
+
+(mu/defn recent-views-for-users-contexts
+  "The RecentViews of the Users with `user-ids` in `contexts`, newest first, with the type of the viewed Card."
+  [user-ids :- [:sequential ::lib.schema.id/user]
+   contexts :- [:sequential :string]]
+  (->> (mdb/select-batched #(t2/select :model/RecentViews
+                                       {:select    [:rv.id :rv.user_id :rv.context :rv.model :rv.model_id [:rc.type :card_type] :rv.timestamp]
+                                        :from      [[(t2/table-name :model/RecentViews) :rv]]
+                                        :where     [:and
+                                                    [:in :rv.user_id %]
+                                                    [:in :rv.context (mapv (fn [s] [:literal s]) contexts)]]
+                                        :left-join [[(t2/table-name :model/Card) :rc]
+                                                    [:and
+                                                     [:= :rv.model [:literal "card"]]
+                                                     [:= :rc.id :rv.model_id]]]
+                                        :order-by  [[:rv.timestamp :desc]]})
+                           user-ids)
+       (sort-by :timestamp #(compare %2 %1))
+       (mapv #(dissoc % :timestamp))))
+
+(mu/defn insert-recent-views!
+  "Insert the RecentViews `rows`."
+  [rows :- [:sequential ::activity-feed.schema/recent-views.update]]
+  (t2/insert! :model/RecentViews rows))
+
+(mu/defn delete-recent-views!
+  "Delete the RecentViews with `ids`."
+  [ids :- [:set ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/RecentViews :id [:in %]) ids))
+
+(mu/defn most-recently-viewed-dashboard-id
+  "The id of the unarchived Dashboard the User with `user-id` viewed most recently after `since`, or nil."
+  [user-id :- ::lib.schema.id/user
+   since   :- ms/TemporalInstant]
+  (t2/select-one-fn
+   :model_id
+   :model/RecentViews
+   {:where    [:and
+               [:= :user_id user-id]
+               [:= :model [:literal "dashboard"]]
+               [:> :timestamp since]
+               [:not= :d.archived true]]
+    :order-by [[(u/qualified-key (t2/table-name :model/RecentViews) :id) :desc]]
+    :left-join [[(t2/table-name :model/Dashboard) :d]
+                [:= (u/qualified-key (t2/table-name :model/RecentViews) :model_id) :d.id]]}))
+
+(mu/defn recent-view-collections
+  "The unarchived Collections with `collection-ids`, with their location, type, authority level, effective parent, and
+  permissions."
+  [collection-ids :- [:sequential ::lib.schema.id/collection]]
+  (t2/hydrate
+   (mdb/select-batched #(t2/select :model/Collection
+                                   {:select [:id :name :description :authority_level
+                                             :archived :location :type :namespace :is_remote_synced]
+                                    :where [:and
+                                            [:in :id %]
+                                            [:= :archived false]]})
+                       collection-ids)
+   :effective_parent :can_read :can_write))
+
+(mu/defn recent-views-with-card-type
+  "The RecentViews of the User with `user-id` in `contexts`, newest first, with the type of the viewed Card. Narrowed
+  to `db-models` and to the Cards of `card-types` when given; excludes trashed and namespaced Collections, exploration
+  Documents, and, when `selections?`, the instance analytics Collection."
+  [user-id     :- ::lib.schema.id/user
+   contexts    :- [:sequential :string]
+   db-models   :- [:maybe [:sequential :string]]
+   card-types  :- [:sequential :string]
+   selections? :- :boolean]
+  (t2/select :model/RecentViews
+             {:select    [:rv.* [:rc.type :card_type]]
+              :from      [[(t2/table-name :model/RecentViews) :rv]]
+              :where     [:and
+                          [:= :rv.user_id user-id]
+                          [:in :rv.context contexts]
+                          (when (seq db-models)
+                            [:in :rv.model db-models])
+                          ;; Additionally filter by card type to distinguish questions/models/metrics
+                          (when (seq card-types)
+                            [:or
+                             [:!= :rv.model "card"]
+                             [:in :rc.type (map (fn [s] [:literal s]) card-types)]])
+                          ;; include non-collections, or collections without a namespace/type.
+                          [:or
+                           [:= :coll.id nil]
+                           [:and
+                            ;; trash collection is never returned
+                            [:or [:= nil :coll.type] [:not= :coll.type collection/trash-collection-type]]
+                            ;; collections in a different namespace can't interact with collections
+                            ;; in the normal NULL namespace.
+                            [:= nil :coll.namespace]
+                            ;; exclude instance analytics for selects
+                            (when selections?
+                              [:or [:= nil :coll.type] [:not= :coll.type collection/instance-analytics-collection-type]])]]
+                          ;; exploration documents are accessible only through their owning Exploration;
+                          ;; hide them from recents to match search and collection-listing behavior.
+                          [:or [:!= :rv.model "document"] [:= :doc.exploration_id nil]]]
+              :left-join [[(t2/table-name :model/Card) :rc]
+                          [:and
+                           ;; only want to join on card_type if it's a card
+                           [:= :rv.model "card"]
+                           [:= :rc.id :rv.model_id]]
+                          [(t2/table-name :model/Collection) :coll]
+                          [:and
+                           [:= :rv.model "collection"]
+                           [:= :coll.id :rv.model_id]]
+                          [(t2/table-name :model/Document) :doc]
+                          [:and
+                           [:= :rv.model "document"]
+                           [:= :doc.id :rv.model_id]]]
+              :order-by  [[:rv.timestamp :desc]]}))

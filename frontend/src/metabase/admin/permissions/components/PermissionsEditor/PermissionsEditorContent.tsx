@@ -1,34 +1,26 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { Subhead } from "metabase/common/components/type/Subhead";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
-import { Icon, Input, Text, TextInput } from "metabase/ui";
-import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
-
-import type {
-  PermissionEditorBreadcrumb,
-  PermissionEditorType,
-} from "../../types";
+import CS from "metabase/css/core/index.css";
 import {
+  type PermissionEditorBreadcrumb,
+  type PermissionEditorType,
   PermissionsTable,
   type PermissionsTableProps,
-} from "../PermissionsTable";
+} from "metabase/permissions";
+import { Box, Flex, Icon, Input, Text, TextInput } from "metabase/ui";
+import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 
 import { PermissionsEditorBreadcrumbs } from "./PermissionsEditorBreadcrumbs";
-import {
-  EditorEmptyStateContainer,
-  EditorFilterContainer,
-  PermissionEditorContentRoot,
-  PermissionTableWrapper,
-} from "./PermissionsEditorContent.styled";
 
 export type PermissionsEditorContentProps = PermissionEditorType &
   Pick<PermissionsTableProps, "onChange" | "onSelect" | "onAction"> & {
     onBreadcrumbsItemSelect?: (item: PermissionEditorBreadcrumb) => void;
-    postHeaderContent?: React.FC;
-    preHeaderContent?: React.FC;
+    postHeaderContent?: ReactNode;
+    preHeaderContent?: ReactNode;
   };
 
 export function PermissionsEditorContent({
@@ -42,8 +34,8 @@ export function PermissionsEditorContent({
   onChange,
   onSelect,
   onAction,
-  postHeaderContent: PostHeaderContent = () => null,
-  preHeaderContent: PreHeaderContent = () => null,
+  postHeaderContent,
+  preHeaderContent,
 }: PermissionsEditorContentProps) {
   const [filter, setFilter] = useState("");
   //this needs to be state to trigger a rerender when it's set
@@ -69,8 +61,8 @@ export function PermissionsEditorContent({
     setFilter(e.target.value);
 
   return (
-    <PermissionEditorContentRoot data-testid="permissions-editor">
-      <PreHeaderContent />
+    <Flex direction="column" pl="xxl" h="100%" data-testid="permissions-editor">
+      {preHeaderContent}
       <Subhead data-testid="permissions-editor-breadcrumbs">
         {title}{" "}
         {breadcrumbs && onBreadcrumbsItemSelect && (
@@ -83,27 +75,28 @@ export function PermissionsEditorContent({
 
       {description && <Text lh="normal">{description}</Text>}
 
-      <PostHeaderContent />
+      {postHeaderContent}
 
-      <EditorFilterContainer>
-        <TextInput
-          placeholder={filterPlaceholder}
-          onChange={handleFilterChange}
-          value={filter}
-          leftSection={<Icon name="search" />}
-          rightSectionPointerEvents="all"
-          rightSection={
-            filter.length > 0 ? (
-              <Input.ClearButton
-                c="text-secondary"
-                onClick={() => setFilter("")}
-              />
-            ) : null
-          }
-        />
-      </EditorFilterContainer>
+      <TextInput
+        mt="lg"
+        mb="sm"
+        w="17.5rem"
+        placeholder={filterPlaceholder}
+        onChange={handleFilterChange}
+        value={filter}
+        leftSection={<Icon name="search" />}
+        rightSectionPointerEvents="all"
+        rightSection={
+          filter.length > 0 ? (
+            <Input.ClearButton
+              c="text-secondary"
+              onClick={() => setFilter("")}
+            />
+          ) : null
+        }
+      />
 
-      <PermissionTableWrapper ref={setScrollElement}>
+      <Box ref={setScrollElement} className={CS.overflowAuto} flex={1} pb="xxl">
         <PermissionsTable
           entities={filteredEntities || entities}
           columns={columns}
@@ -112,12 +105,12 @@ export function PermissionsEditorContent({
           onAction={onAction}
           scrollElement={scrollElement}
           emptyState={
-            <EditorEmptyStateContainer>
+            <Box mt="7.5rem">
               <EmptyState message={t`Nothing here`} icon="folder" />
-            </EditorEmptyStateContainer>
+            </Box>
           }
         />
-      </PermissionTableWrapper>
-    </PermissionEditorContentRoot>
+      </Box>
+    </Flex>
   );
 }

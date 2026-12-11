@@ -6,9 +6,10 @@
    [clojure.test.check.properties :as prop]
    [metabase.util :as u]))
 
+(set! *warn-on-reflection* true)
+
 (deftest ^:parallel host-up?-test
   (testing "host-up?"
-    #_{:clj-kondo/ignore [:equals-true]}
     (are [s expected] (= expected
                          (u/host-up? s))
       "localhost"  true
@@ -17,8 +18,23 @@
     (is (= false
            (u/host-port-up? "nosuchhost" 8005)))))
 
+(defn- exception-with-frames [& class-names]
+  (doto (Exception. "boom")
+    (.setStackTrace (into-array StackTraceElement
+                                (for [class-name class-names]
+                                  (StackTraceElement. class-name "invoke" "File.java" 1))))))
+
+(deftest ^:parallel filtered-stacktrace-test
+  (testing "a trace with a Metabase frame keeps the frames before it, marks it, and drops non-Metabase frames after it"
+    (is (= ["org.h2.Driver.invoke(File.java:1)"
+            "--> sync.fields.invoke(File.java:1)"]
+           (u/filtered-stacktrace (exception-with-frames "org.h2.Driver" "metabase.sync.fields" "clojure.core")))))
+  (testing "a trace with no Metabase frame has no nil entry, so it satisfies [:sequential :string] (GHY-3856)"
+    (is (= [] (u/filtered-stacktrace (exception-with-frames))))
+    (is (= ["org.h2.Driver.invoke(File.java:1)"]
+           (u/filtered-stacktrace (exception-with-frames "org.h2.Driver"))))))
+
 (deftest ^:parallel ip-address?-test
-  #_{:clj-kondo/ignore [:equals-true]}
   (are [x expected] (= expected
                        (u/ip-address? x))
     "8.8.8.8"              true
@@ -122,3 +138,20 @@
            (u/all-ex-messages (RuntimeException. nil (RuntimeException. "test string 2")))))
     (is (nil?
          (u/all-ex-messages (RuntimeException. nil (RuntimeException. nil nil)))))))
+
+(deftest ^:parallel poll-test
+  (testing "returns the first result that is done"
+    (let [calls (atom 0)]
+      (is (= 3
+             (u/poll {:thunk       #(swap! calls inc)
+                      :done?       #(= 3 %)
+                      :timeout-ms  10000
+                      :interval-ms 1})))))
+  (testing "returns nil once the timeout has passed"
+    (let [timer (u/start-timer)]
+      (is (= {:result nil, :waited? true}
+             {:result  (u/poll {:thunk       (constantly :not-yet)
+                                :done?       #{:done}
+                                :timeout-ms  50
+                                :interval-ms 5})
+              :waited? (>= (u/since-ms timer) 50)})))))

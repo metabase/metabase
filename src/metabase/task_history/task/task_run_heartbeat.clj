@@ -5,12 +5,12 @@
    3. Mark orphaned tasks (in :started status with no heartbeat) as :unknown"
   (:require
    [metabase.config.core :as config]
-   [metabase.models.interface :as mi]
    [metabase.run-tracking.core :as rt]
+   [metabase.task-history.models.task-history :as task-history]
+   [metabase.task-history.models.task-run :as task-run]
    [metabase.task.core :as task]
    [metabase.tracing.core :as tracing]
-   [metabase.util.log :as log]
-   [toucan2.core :as t2]))
+   [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
 
@@ -26,10 +26,7 @@
   "Update updated_at for all :started runs belonging to this process."
   []
   (tracing/with-span :tasks "task.heartbeat.update" {}
-    (let [updated (t2/update! :model/TaskRun
-                              {:status       :started
-                               :process_uuid config/local-process-uuid}
-                              {:updated_at (mi/now)})]
+    (let [updated (task-run/heartbeat-task-runs-for-process! config/local-process-uuid)]
       (when (pos? updated)
         (log/debugf "Sent heartbeat for %d running task runs" updated))
       updated)))
@@ -41,12 +38,7 @@
    Returns the set of run IDs that were marked as orphaned."
   []
   (let [orphaned (tracing/with-span :tasks "task.heartbeat.mark-orphaned-runs" {}
-                   (rt/reap-rows! {:model    :model/TaskRun
-                                   :active   [:= :status "started"]
-                                   :terminal {:status "abandoned" :ended_at (mi/now)}
-                                   :stale    [:or
-                                              [:< :updated_at (rt/cutoff orphan-threshold-hours :hour)]
-                                              [:< :started_at (rt/cutoff max-run-duration-hours :hour)]]}))]
+                   (task-run/abandon-task-runs-for-cleanup! orphan-threshold-hours max-run-duration-hours))]
     (into #{} (map :id) orphaned)))
 
 (defn mark-orphaned-tasks!
@@ -54,11 +46,7 @@
   [orphaned-run-ids]
   (when (seq orphaned-run-ids)
     (tracing/with-span :tasks "task.heartbeat.mark-orphaned-tasks" {:heartbeat/orphaned-run-count (count orphaned-run-ids)}
-      (let [orphaned (t2/update! :model/TaskHistory
-                                 {:status :started
-                                  :run_id [:in orphaned-run-ids]}
-                                 {:status   :unknown
-                                  :ended_at (mi/now)})]
+      (let [orphaned (task-history/mark-task-history-unknown-for-task-runs! orphaned-run-ids)]
         (when (pos? orphaned)
           (log/infof "Marked %d orphaned tasks as :unknown" orphaned))
         orphaned))))

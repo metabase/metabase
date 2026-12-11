@@ -1,10 +1,14 @@
 import Color from "color";
-import _ from "underscore";
 
+import { ACCENT_COLOR_NAMES_MAP } from "./constants/accents";
 import { ACCENT_COUNT, color } from "./palette";
-import type { AccentColorOptions, ColorName, ColorPalette } from "./types";
+import type { AccentColorOptions, ColorPalette, NamedColor } from "./types";
 
-export const getAccentColors = (
+/**
+ * Accent colors paired with their palette names, so that a picked color can be
+ * stored as a reference to the palette instead of a fixed value.
+ */
+export const getNamedAccentColors = (
   {
     main = true,
     light = true,
@@ -13,63 +17,53 @@ export const getAccentColors = (
     gray = true,
   }: AccentColorOptions = {},
   palette?: ColorPalette,
-): string[] => {
-  const ranges: string[][] = [];
+): NamedColor[] => {
+  const variants: ("base" | "tint" | "shade")[] = [];
   if (main) {
-    ranges.push(getMainAccentColors(palette, gray));
+    variants.push("base");
   }
   if (light) {
-    ranges.push(getLightAccentColors(palette, gray));
+    variants.push("tint");
   }
   if (dark) {
-    ranges.push(getDarkAccentColors(palette, gray));
+    variants.push("shade");
   }
 
-  return harmony ? _.unzip(ranges).flat() : ranges.flat();
+  const accents = gray
+    ? ACCENT_COLOR_NAMES_MAP
+    : ACCENT_COLOR_NAMES_MAP.slice(0, ACCENT_COUNT);
+  const names = harmony
+    ? accents.flatMap((accent) => variants.map((variant) => accent[variant]))
+    : variants.flatMap((variant) => accents.map((accent) => accent[variant]));
+
+  return names.map((name) => ({
+    name,
+    value: Color(color(name, palette)).hex(),
+  }));
 };
 
-const getBaseAccentsNames = (withGray = false) => {
-  const accents: ColorName[] = _.times(
-    ACCENT_COUNT,
-    // Unjustified type cast. FIXME
-    (i) => `accent${i}` as ColorName,
-  );
-  if (withGray) {
-    accents.push("accent-gray");
-  }
-
-  return accents;
-};
+export const getAccentColors = (
+  options: AccentColorOptions = {},
+  palette?: ColorPalette,
+): string[] => getNamedAccentColors(options, palette).map(({ value }) => value);
 
 export const getMainAccentColors = (
   palette?: ColorPalette,
   withGray = false,
-): string[] => {
-  // Ensure that colors are defined in hex, not HSLA
-  return getBaseAccentsNames(withGray).map((accent) =>
-    Color(color(accent, palette)).hex(),
-  );
-};
+): string[] =>
+  getAccentColors({ light: false, dark: false, gray: withGray }, palette);
 
 export const getLightAccentColors = (
   palette?: ColorPalette,
   withGray = false,
-): string[] => {
-  return getBaseAccentsNames(withGray).map((accent) =>
-    // Unjustified type cast. FIXME
-    Color(color(`${accent}-light` as ColorName, palette)).hex(),
-  );
-};
+): string[] =>
+  getAccentColors({ main: false, dark: false, gray: withGray }, palette);
 
 export const getDarkAccentColors = (
   palette?: ColorPalette,
   withGray = false,
-) => {
-  return getBaseAccentsNames(withGray).map((accent) =>
-    // Unjustified type cast. FIXME
-    Color(color(`${accent}-dark` as ColorName, palette)).hex(),
-  );
-};
+): string[] =>
+  getAccentColors({ main: false, light: false, gray: withGray }, palette);
 
 export const getStatusColorRanges = (): string[][] => {
   return [

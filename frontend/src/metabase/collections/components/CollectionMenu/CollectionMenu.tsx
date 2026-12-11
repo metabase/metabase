@@ -1,12 +1,12 @@
-import { type ReactNode, useState } from "react";
+import { type JSX, type ReactNode, useState } from "react";
 import { t } from "ttag";
 
 import {
+  canMoveCollection,
+  isDataAppCollection,
   isDedicatedTenantCollectionRoot,
-  isInstanceAnalyticsCustomCollection,
   isPersonalCollection,
   isRootCollection,
-  isRootPersonalCollection,
 } from "metabase/common/collections/utils";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { useHasDashboardQuestionCandidates } from "metabase/common/components/MoveQuestionsIntoDashboardsModal/hooks";
@@ -43,18 +43,11 @@ export const CollectionMenu = ({
   const url = Urls.collection(collection);
   const isRoot = isRootCollection(collection);
   const isPersonal = isPersonalCollection(collection);
-  const isInstanceAnalyticsCustom =
-    isInstanceAnalyticsCustomCollection(collection);
   const isSharedTenantCollection =
     PLUGIN_TENANTS.isTenantCollection(collection);
 
   const canWrite = collection.can_write;
-  const canMove =
-    !isRoot &&
-    !isRootPersonalCollection(collection) &&
-    !isDedicatedTenantCollectionRoot(collection) &&
-    canWrite &&
-    !isInstanceAnalyticsCustom;
+  const canMove = canMoveCollection(collection);
 
   const moveItems = [];
   const cleanupItems = [];
@@ -85,7 +78,9 @@ export const CollectionMenu = ({
     isAdmin &&
     !isPersonal &&
     !isDedicatedTenantCollectionRoot(collection) &&
-    !isSharedTenantCollection
+    !isSharedTenantCollection &&
+    // a data app's collection takes its permissions from the groups assigned to the app
+    !isDataAppCollection(collection)
   ) {
     editItems.push(
       <Menu.Item
@@ -105,6 +100,7 @@ export const CollectionMenu = ({
   if (hasDqCandidates) {
     cleanupItems.push(
       <Menu.Item
+        key="collection-move-questions"
         leftSection={<Icon name="add_to_dash" />}
         component={ForwardRefLink}
         to={`${url}/move-questions-dashboard`}
@@ -151,7 +147,7 @@ export const CollectionMenu = ({
                 offset={6}
                 data-testid="menu-indicator-root"
               >
-                <ActionIcon size={32} variant="viewHeader">
+                <ActionIcon variant="subtle">
                   <Icon name="ellipsis" c="text-primary" />
                 </ActionIcon>
               </Indicator>

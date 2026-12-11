@@ -1,44 +1,74 @@
-import { type UnknownAction, isRejected, nanoid } from "@reduxjs/toolkit";
+import {
+  type ThunkDispatch,
+  type UnknownAction,
+  isRejected,
+} from "@reduxjs/toolkit";
 import { P, isMatching, match } from "ts-pattern";
 import { t } from "ttag";
 import _ from "underscore";
 
+import { Api } from "metabase/api";
 import {
   aiStreamingQuery,
   findMatchingInflightAiStreamingRequests,
 } from "metabase/api/ai-streaming";
 import type { ProcessedChatResponse } from "metabase/api/ai-streaming/process-stream";
+import type { GeneratedEntity } from "metabase/api/ai-streaming/schemas";
+import { idTag, listTag } from "metabase/api/tags";
+import { getUser } from "metabase/current-user";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
-import { PLUGIN_AUDIT } from "metabase/plugins";
-import { setIsNativeEditorOpen } from "metabase/redux/query-builder";
+import {
+  setIsNativeEditorOpen,
+  setPendingMetabotCard,
+} from "metabase/redux/query-builder";
 import type { Dispatch, State } from "metabase/redux/store";
 import { addUndo } from "metabase/redux/undo";
 import { createAsyncThunk } from "metabase/redux/utils";
-import { push } from "metabase/router";
-import { getSetting } from "metabase/selectors/settings";
-import { getUser } from "metabase/selectors/user";
+import {
+  getIsNavigationPending,
+  getRouterLocation,
+  hasUnsavedChanges,
+  matchPath,
+  navigate,
+} from "metabase/router";
+import { getSetting } from "metabase/settings";
+import * as Urls from "metabase/urls";
+import { getBasename } from "metabase/utils/basename";
+import { retry } from "metabase/utils/retry";
 import { uuid } from "metabase/utils/uuid";
 import type {
+  DashboardId,
   JSONValue,
   MetabotAgentRequest,
   MetabotAgentResponse,
   MetabotChatContext,
   MetabotCodeEditorBufferContext,
   MetabotStateContext,
-  MetabotTransformInfo,
 } from "metabase-types/api";
 
-import { METABOT_ERR_MSG, type MetabotProfileId } from "../constants";
+import { metabotApi } from "../api";
+import {
+  METABOT_ERR_MSG,
+  type MetabotProfileId,
+  isHistoryEnabledProfile,
+} from "../constants";
+import { PLUGIN_METABOT_SLASH_COMMANDS } from "../plugins";
+import { isReasoningVisible } from "../utils/reasoning-visibility";
 
 import { metabot } from "./reducer";
 import {
   getAgentRequestMetadata,
+  getConversationTitle,
   getDebugMode,
   getDeveloperMessage,
-  getIsProcessing,
+  getHasConversation,
+  getIsConversationProcessing,
+  getIsPollingForTitle,
   getMessageIdToRewind,
-  getMetabotConversation,
-  getUserPromptForMessageId,
+  getMessages,
+  getMetabotConversationId,
+  getPromptText,
+  getUserPromptMessage,
 } from "./selectors";
 import type {
   MetabotAgentDataPartMessage,
@@ -48,7 +78,11 @@ import type {
   MetabotUserChatMessage,
   SlashCommand,
 } from "./types";
-import { createMessageId, parseSlashCommand } from "./utils";
+import {
+  createMessageId,
+  getServerErrorDisplay,
+  parseSlashCommand,
+} from "./utils";
 
 export const {
   addAgentTextDelta,
@@ -56,23 +90,85 @@ export const {
   addDeveloperMessage,
   addUserMessage,
   setIsProcessing,
-  setMessageExternalIds,
+  setConversationSnapshot,
+  setConversationTitle,
   setNavigateToPath,
+  dashboardSaved,
   setProfileOverride,
+  reasoningStart,
+  reasoningDelta,
   toolCallStart,
   toolCallArgs,
   toolCallEnd,
+  toolCallTitled,
+  toolCallSearchResults,
   setMetabotReqIdOverride,
   setDebugMode,
-  addSuggestedTransform,
-  activateSuggestedTransform,
-  deactivateSuggestedTransform,
-  updateSuggestedTransformId,
   createAgent,
   destroyAgent,
+  attachAgentToConversation,
+  startNewConversation,
   addSuggestedCodeEdit,
   removeSuggestedCodeEdit,
+  setIsPollingForTitle,
+  markChartSaved,
 } = metabot.actions;
+
+const TITLE_POLL_INTERVAL_MS = 1500;
+const TITLE_POLL_MAX_ATTEMPTS = 40;
+const TITLE_PENDING = new Error("Metabot conversation title pending");
+
+type PollConversationTitleOptions = {
+  dispatch: ThunkDispatch<State, unknown, UnknownAction>;
+  getState: () => State;
+  conversationId: string;
+};
+
+const pollConversationTitle = async ({
+  dispatch,
+  getState,
+  conversationId,
+}: PollConversationTitleOptions) => {
+  dispatch(setIsPollingForTitle({ conversationId, isPollingForTitle: true }));
+  try {
+    const title = await retry(
+      async () => {
+        const result = await dispatch(
+          metabotApi.endpoints.getMetabotConversationTitle.initiate(
+            conversationId,
+            { forceRefetch: true, subscribe: false },
+          ),
+        );
+
+        if (result.data?.status !== "ready") {
+          throw TITLE_PENDING;
+        }
+
+        return result.data.title;
+      },
+      {
+        maxRetries: TITLE_POLL_MAX_ATTEMPTS - 1,
+        shouldRetry: (error) => error === TITLE_PENDING,
+        delayMs: () => TITLE_POLL_INTERVAL_MS,
+      },
+    ).catch(() => null);
+
+    if (!title) {
+      return;
+    }
+
+    if (getHasConversation(getState(), conversationId)) {
+      dispatch(setConversationTitle({ conversationId, title }));
+    }
+    dispatch(
+      metabotApi.util.invalidateTags([listTag("metabot-conversations")]),
+    );
+  } finally {
+    dispatch(
+      setIsPollingForTitle({ conversationId, isPollingForTitle: false }),
+    );
+  }
+};
 
 type HandledResponseError = {
   error: MetabotAgentTurnError;
@@ -163,17 +259,17 @@ export const setVisible =
 
 export const executeSlashCommand = createAsyncThunk<
   void,
-  { command: SlashCommand; agentId: MetabotAgentId }
+  { command: SlashCommand; conversationId: string }
 >(
   "metabase/metabot/executeSlashCommand",
-  async ({ command, agentId }, { dispatch, getState }) => {
+  async ({ command, conversationId }, { dispatch, getState }) => {
     match(command)
       .with({ cmd: "profile" }, ({ args }) => {
         if (args.length <= 1) {
           // cast allows custom overrides for development purposes; the backend validates
           dispatch(
             setProfileOverride({
-              agentId,
+              conversationId,
               // Unjustified type cast. FIXME
               profile: args[0] as MetabotProfileId | undefined,
             }),
@@ -184,7 +280,7 @@ export const executeSlashCommand = createAsyncThunk<
       })
       .with({ cmd: "metabot" }, ({ args }) => {
         if (args.length <= 1) {
-          dispatch(setMetabotReqIdOverride({ id: args[0], agentId }));
+          dispatch(setMetabotReqIdOverride({ id: args[0], conversationId }));
         } else {
           dispatch(addUndo({ message: "/metabot <name>" }));
         }
@@ -202,9 +298,9 @@ export const executeSlashCommand = createAsyncThunk<
         );
       })
       .otherwise(() => {
-        const handled = PLUGIN_AUDIT.handleMetabotSlashCommand({
+        const handled = PLUGIN_METABOT_SLASH_COMMANDS.handleSlashCommand({
           command,
-          agentId,
+          conversationId,
           dispatch,
           getState,
         });
@@ -241,43 +337,46 @@ export const submitInput = createAsyncThunk<
   MetabotPromptSubmissionResult,
   Omit<MetabotUserChatMessage, "id" | "role"> & {
     context: MetabotChatContext;
-    agentId: MetabotAgentId;
+    conversationId: string;
     metabot_id?: string;
     profile?: MetabotProfileId;
     retryMessageId?: string;
+    isFullPageMetabot?: boolean;
   }
 >(
   "metabase/metabot/submitInput",
   async (payload, { dispatch, getState, signal }) => {
     const state = getState();
     const {
-      agentId,
+      conversationId,
       message: rawPrompt,
       profile,
       retryMessageId,
+      isFullPageMetabot,
       ...data
     } = payload;
-    const convo = getMetabotConversation(state, agentId);
 
     const prompt = rawPrompt.trim();
     if (prompt === "") {
-      console.warn("An empty prompt was submitted to conversation: ", agentId);
+      console.warn(
+        "An empty prompt was submitted to conversation: ",
+        conversationId,
+      );
       return { prompt, success: true };
     }
 
     try {
-      const isProcessing = getIsProcessing(state, agentId);
-      if (isProcessing) {
+      if (getIsConversationProcessing(state, conversationId)) {
         console.error("Metabot is actively serving a request");
         return { prompt, success: false, shouldRetry: false };
       }
 
       // if there were from the last prompt, remove the last prompt from the history
-      const rewindToMessageId = getMessageIdToRewind(state, agentId);
+      const rewindToMessageId = getMessageIdToRewind(state, conversationId);
       if (rewindToMessageId) {
         dispatch(
           rewindConversation({
-            agentId,
+            conversationId,
             messageId: rewindToMessageId,
           }),
         );
@@ -288,7 +387,7 @@ export const submitInput = createAsyncThunk<
         await dispatch(
           executeSlashCommand({
             command,
-            agentId,
+            conversationId,
           }),
         );
         return { prompt, success: true };
@@ -298,19 +397,21 @@ export const submitInput = createAsyncThunk<
       // altering it by adding the current message the user is wanting to send
       const agentMetadata = getAgentRequestMetadata(
         getState(),
-        agentId,
+        conversationId,
         retryMessageId,
       );
       const messageId = createMessageId();
       const userMessageId = retryMessageId ?? uuid();
       const assistantMessageId = uuid();
-      const promptWithDevMessage = getDeveloperMessage(state, agentId) + prompt;
+      const promptWithDevMessage =
+        getDeveloperMessage(state, conversationId) + prompt;
       dispatch(
         addUserMessage({
           id: messageId,
+          externalId: userMessageId,
           ..._.omit(data, ["context", "metabot_id"]),
           message: prompt,
-          agentId,
+          conversationId,
         }),
       );
 
@@ -318,12 +419,12 @@ export const submitInput = createAsyncThunk<
         sendAgentRequest({
           ...data,
           message: promptWithDevMessage,
-          agentId,
-          conversation_id: convo.conversationId,
+          conversation_id: conversationId,
           ...agentMetadata,
           user_message_id: userMessageId,
           assistant_message_id: assistantMessageId,
           ...(profile ? { profile_id: profile } : {}),
+          isFullPageMetabot: isFullPageMetabot ?? false,
         }),
       );
       signal.addEventListener("abort", () => {
@@ -333,14 +434,28 @@ export const submitInput = createAsyncThunk<
       const result = await sendMessageRequestPromise;
 
       if (isRejected(result)) {
+        const metabotName = getSetting(getState(), "metabot-name");
         return {
           prompt: rawPrompt,
           success: false,
           shouldRetry: result.payload?.shouldRetry ?? true,
-          error:
-            result.payload?.type === "error"
-              ? result.payload.display
-              : undefined,
+          error: match(result)
+            .returnType<MetabotAgentTurnDisplayError | undefined>()
+            .with(
+              P.union(
+                { payload: { type: "abort" } },
+                { meta: { aborted: true } },
+              ),
+              () => ({
+                type: "aborted",
+                message: t`Response from ${metabotName} was interrupted`,
+              }),
+            )
+            .with(
+              { payload: { type: "error" } },
+              ({ payload }) => payload.display,
+            )
+            .otherwise(() => undefined),
         };
       }
 
@@ -364,8 +479,10 @@ type SendAgentRequestError =
       type: "error";
       conversation_id: string;
       shouldRetry: boolean;
+      serverStarted: boolean;
       error: MetabotAgentTurnError;
       display?: MetabotAgentTurnDisplayError;
+      elapsedMs?: number;
     }
   | ({
       type: "abort";
@@ -389,9 +506,92 @@ const findCodeEditBuffer = (
   return buffers.find((buffer) => buffer.id === bufferId);
 };
 
+/** The URL the user is on, with its search and hash. */
+const getRouterUrl = (): string | undefined => {
+  const location = getRouterLocation();
+  return location && `${location.pathname}${location.search}${location.hash}`;
+};
+
+const getViewedDashboardId = (): DashboardId | undefined => {
+  const pathname = getRouterLocation()?.pathname ?? "";
+  // the router's pathname keeps the basename of a subpath deployment
+  const match = matchPath(
+    { path: `${getBasename()}/dashboard/:slug`, end: false },
+    pathname,
+  );
+  return Urls.extractEntityId(match?.params.slug);
+};
+
+/**
+ * Opens a chart or dashboard that Metabot generated, and marks a card as Metabot's for the query builder.
+ */
+const openGeneratedEntity =
+  (entity: GeneratedEntity) => (dispatch: Dispatch) => {
+    const path = Urls.generatedEntity(entity);
+    if (entity.type === "card") {
+      // so the query builder does not count a native one as unsaved work until the user changes it
+      dispatch(setPendingMetabotCard({ url: path }));
+    }
+    navigate(path);
+  };
+
+/** Where a sidebar turn proposed to take the user. */
+type TurnDestination =
+  | { type: "generated-entity"; entity: GeneratedEntity }
+  | SavedDashboardDestination;
+
+type SavedDashboardDestination = {
+  type: "saved-dashboard";
+  dashboardId: DashboardId;
+  url: string;
+};
+
+/**
+ * Navigates to the last place a sidebar turn proposed, once the turn has ended.
+ * When that is a chart and the user is on a dashboard, the chart stays in the conversation as a link,
+ * and the dashboard the turn saved, if any, opens instead.
+ * It leaves the user where they are when:
+ * - they moved while the turn ran, or are moving now;
+ * - they already see the saved dashboard;
+ * - leaving would discard unsaved work.
+ */
+const openTurnDestination =
+  (
+    proposal: TurnDestination,
+    savedDashboard: SavedDashboardDestination | undefined,
+    startUrl: string | undefined,
+  ) =>
+  (dispatch: Dispatch) => {
+    const viewedDashboardId = getViewedDashboardId();
+    const isChartWhileOnDashboard =
+      proposal.type === "generated-entity" &&
+      proposal.entity.type === "card" &&
+      viewedDashboardId != null;
+    const destination = isChartWhileOnDashboard ? savedDashboard : proposal;
+    if (!destination) {
+      return;
+    }
+    // ad-hoc questions share a pathname and differ in the hash
+    const hasUserMoved =
+      getRouterUrl() !== startUrl || getIsNavigationPending();
+    const isViewingDestination =
+      destination.type === "saved-dashboard" &&
+      destination.dashboardId === viewedDashboardId;
+    const shouldStay =
+      hasUserMoved || isViewingDestination || hasUnsavedChanges();
+    if (shouldStay) {
+      return;
+    }
+    if (destination.type === "generated-entity") {
+      dispatch(openGeneratedEntity(destination.entity));
+    } else {
+      navigate(destination.url);
+    }
+  };
+
 export const sendAgentRequest = createAsyncThunk<
   SendAgentRequestResult,
-  MetabotAgentRequest & { agentId: MetabotAgentId },
+  MetabotAgentRequest & { isFullPageMetabot: boolean },
   { rejectValue: SendAgentRequestError }
 >(
   "metabase/metabot/sendAgentRequest",
@@ -399,10 +599,24 @@ export const sendAgentRequest = createAsyncThunk<
     payload,
     { dispatch, getState, signal, rejectWithValue, fulfillWithValue },
   ) => {
-    const { agentId, ...request } = payload;
+    const { isFullPageMetabot, ...request } = payload;
+    const conversationId = request.conversation_id;
+    // full-page Metabot and the embedding SDK don't open saved dashboards
+    const canOpenDashboards = !isFullPageMetabot && !isEmbeddingSdk();
+    const startUrl = getRouterUrl();
+    // the last chart or dashboard the turn proposed, opened when it ends
+    let destination: TurnDestination | undefined;
+    // the last dashboard the turn saved, opened when a later chart can't be
+    let savedDashboard: SavedDashboardDestination | undefined;
 
     let state: MetabotStateContext | undefined;
     let response: ProcessedChatResponse | undefined;
+    let receivedTitle = false;
+    let serverStarted = false;
+    const hadTitleBeforeTurn = Boolean(
+      getConversationTitle(getState(), conversationId),
+    );
+
     try {
       // store error object streamed across the wire
       let streamedError: MetabotAgentTurnError | undefined;
@@ -413,21 +627,28 @@ export const sendAgentRequest = createAsyncThunk<
           // is upsetting the types, casting for now
           body: request as JSONValue,
           signal,
-          sourceId: agentId,
+          sourceId: conversationId,
         },
         {
+          shouldPaceReasoning: () => isReasoningVisible(conversationId),
           onDataPart: function handleDataPart(part) {
             const pushDataPart = (
-              message: Omit<
-                MetabotAgentDataPartMessage,
-                "id" | "role" | "externalId"
-              >,
-            ) => dispatch(addAgentMessage({ ...message, agentId }));
+              message: Omit<MetabotAgentDataPartMessage, "id" | "role">,
+            ) => dispatch(addAgentMessage({ ...message, conversationId }));
 
             match(part)
               // only update the convo state if the request is successful
               .with({ type: "data-state" }, (part) => (state = part.data))
+              .with({ type: "data-conversation-title" }, (part) => {
+                receivedTitle = true;
+                dispatch(
+                  setConversationTitle({ conversationId, title: part.data }),
+                );
+              })
               .with({ type: "data-todo_list" }, (part) => {
+                pushDataPart({ type: "data_part", part });
+              })
+              .with({ type: "data-research_plan_update" }, (part) => {
                 pushDataPart({ type: "data_part", part });
               })
               .with({ type: "data-code_edit" }, (part) => {
@@ -447,64 +668,150 @@ export const sendAgentRequest = createAsyncThunk<
                   },
                 });
               })
-              .with({ type: "data-navigate_to" }, (part) => {
-                dispatch(setNavigateToPath(part.data));
+              .with({ type: "data-generated_entity" }, (part) => {
+                pushDataPart({ type: "data_part", part });
 
-                if (!isEmbeddingSdk()) {
-                  // Unjustified type cast. FIXME
-                  dispatch(push(part.data) as UnknownAction);
+                if (isFullPageMetabot) {
+                  return;
+                }
+
+                if (isEmbeddingSdk()) {
+                  if (part.data.type === "card") {
+                    dispatch(
+                      setNavigateToPath(Urls.generatedEntity(part.data)),
+                    );
+                  }
+                  return;
+                }
+
+                destination = { type: "generated-entity", entity: part.data };
+              })
+              .with({ type: "data-entity_saved" }, (part) => {
+                dispatch(
+                  markChartSaved({
+                    entityId: part.data.chart_id,
+                    cardId: part.data.card_id,
+                  }),
+                );
+                const { tool_call_id, title } = part.data;
+                if (tool_call_id && title) {
+                  dispatch(
+                    toolCallTitled({
+                      conversationId,
+                      toolCallId: tool_call_id,
+                      title,
+                    }),
+                  );
                 }
                 pushDataPart({ type: "data_part", part });
               })
-              .with({ type: "data-transform_suggestion" }, (part) => {
-                const suggestionId = nanoid();
-                const suggestedTransform = {
-                  ...part.data,
-                  id: part.data.id || undefined,
-                  active: true,
-                  suggestionId,
-                };
-                dispatch(addSuggestedTransform(suggestedTransform));
+              .with({ type: "data-dashboard_saved" }, (part) => {
+                const {
+                  dashboard_id,
+                  action,
+                  collection_id,
+                  open,
+                  saved_charts,
+                  url,
+                } = part.data;
+                // lists elsewhere, such as the dashboard's collection, refetch it
+                dispatch(
+                  Api.util.invalidateTags([
+                    listTag("dashboard"),
+                    idTag("dashboard", dashboard_id),
+                    idTag("collection", collection_id ?? "root"),
+                  ]),
+                );
+                saved_charts.forEach(({ chart_id, card_id }) =>
+                  dispatch(
+                    markChartSaved({ entityId: chart_id, cardId: card_id }),
+                  ),
+                );
+                // the dashboard page reloads itself when this names the dashboard it shows
+                dispatch(
+                  dashboardSaved({
+                    dashboardId: dashboard_id,
+                    saveId: part.data.tool_call_id,
+                  }),
+                );
+                pushDataPart({ type: "data_part", part });
 
-                const editorTransform = request.context.user_is_viewing
-                  .filter(
-                    (t): t is MetabotTransformInfo => t.type === "transform",
-                  )
-                  .find((t) => t.id === suggestedTransform.id);
-                pushDataPart({
-                  type: "data_part",
-                  part,
-                  metadata: { editorTransform, suggestionId },
-                });
+                if (open && canOpenDashboards) {
+                  savedDashboard = {
+                    type: "saved-dashboard",
+                    dashboardId: dashboard_id,
+                    url,
+                  };
+                  destination = savedDashboard;
+                } else if (
+                  action === "trashed" &&
+                  savedDashboard?.dashboardId === dashboard_id
+                ) {
+                  if (destination === savedDashboard) {
+                    destination = undefined;
+                  }
+                  savedDashboard = undefined;
+                }
+              })
+              .with({ type: "data-tool_title" }, (part) => {
+                const { tool_call_id, title } = part.data;
+                dispatch(
+                  toolCallTitled({
+                    conversationId,
+                    toolCallId: tool_call_id,
+                    title,
+                  }),
+                );
               })
               .with(
-                { type: "data-generated_entity" },
+                { type: "data-transform_suggestion" },
+                { type: "data-navigate_to" },
                 { type: "data-adhoc_viz" },
                 { type: "data-static_viz" },
-                (part) => {
-                  pushDataPart({ type: "data_part", part });
-                },
+                () => {},
               )
+              .with({ type: "data-search_results" }, (part) => {
+                dispatch(
+                  toolCallSearchResults({
+                    conversationId,
+                    toolCallId: part.data.tool_call_id,
+                    totalCount: part.data.total_count,
+                    results: part.data.results,
+                  }),
+                );
+              })
               .exhaustive();
           },
-          onStart: function handleStart(event) {
+          onStart: function handleStart() {
+            serverStarted = true;
+          },
+          onTextPart: function handleTextPart(delta, blockId) {
             dispatch(
-              setMessageExternalIds({
-                agentId,
-                agentMessageId: event.messageId,
-                userMessageId: event.messageMetadata?.userMessageId,
+              addAgentTextDelta({
+                conversationId,
+                text: delta,
+                blockId,
               }),
             );
           },
-          onTextPart: function handleTextPart(delta) {
-            dispatch(addAgentTextDelta({ agentId, text: delta }));
+          onReasoningStart: function handleReasoningStart() {
+            dispatch(reasoningStart({ conversationId }));
+          },
+          onReasoningDelta: function handleReasoningDelta(event) {
+            dispatch(
+              reasoningDelta({
+                conversationId,
+                text: event.delta,
+              }),
+            );
           },
           onToolInputStart: function handleToolInputStart(event) {
             dispatch(
               toolCallStart({
                 toolCallId: event.toolCallId,
                 toolName: event.toolName,
-                agentId,
+                title: event.title,
+                conversationId,
               }),
             );
           },
@@ -513,8 +820,9 @@ export const sendAgentRequest = createAsyncThunk<
               toolCallArgs({
                 toolCallId: event.toolCallId,
                 toolName: event.toolName,
+                title: event.title,
                 args: JSON.stringify(event.input),
-                agentId,
+                conversationId,
               }),
             );
           },
@@ -526,7 +834,7 @@ export const sendAgentRequest = createAsyncThunk<
                   typeof event.output === "string"
                     ? event.output
                     : JSON.stringify(event.output),
-                agentId,
+                conversationId,
               }),
             );
           },
@@ -536,7 +844,7 @@ export const sendAgentRequest = createAsyncThunk<
                 toolCallId: event.toolCallId,
                 result: event.errorText,
                 isError: true,
-                agentId,
+                conversationId,
               }),
             );
           },
@@ -561,14 +869,27 @@ export const sendAgentRequest = createAsyncThunk<
           type: "error",
           conversation_id: request.conversation_id,
           shouldRetry: true,
+          serverStarted,
           error: streamedError,
-          display: isMatching(
-            { type: "ai_usage_limit_reached", message: P.string },
-            streamedError,
-          )
-            ? // special case where we want to show the returned error from the backend
-              { type: "message" as const, message: streamedError.message }
-            : undefined,
+          display: getServerErrorDisplay(streamedError),
+          elapsedMs: response.messageMetadata?.elapsedMs,
+        });
+      }
+
+      if (destination) {
+        dispatch(openTurnDestination(destination, savedDashboard, startUrl));
+      }
+
+      const shouldPollForTitle =
+        !receivedTitle &&
+        !hadTitleBeforeTurn &&
+        !getIsPollingForTitle(getState(), request.conversation_id) &&
+        isHistoryEnabledProfile(request.profile_id);
+      if (shouldPollForTitle) {
+        void pollConversationTitle({
+          dispatch,
+          getState,
+          conversationId,
         });
       }
 
@@ -591,12 +912,16 @@ export const sendAgentRequest = createAsyncThunk<
 
       const handled = handleResponseError(
         error,
-        getSetting(getState(), "metabot-name") || "Metabot",
+        getSetting(getState(), "metabot-name"),
       );
+      if (handled.error.type === "unknown") {
+        console.error(error);
+      }
       return rejectWithValue({
         type: "error" as const,
         conversation_id: request.conversation_id,
         shouldRetry: true,
+        serverStarted,
         error: handled.error,
         display: handled.display,
       });
@@ -604,13 +929,24 @@ export const sendAgentRequest = createAsyncThunk<
   },
 );
 
-export const cancelInflightAgentRequests = createAsyncThunk(
-  "metabase/metabot/cancelInflightAgentRequests",
-  (agentId: MetabotAgentId) => {
+export const cancelInflightConversationRequests = createAsyncThunk(
+  "metabase/metabot/cancelInflightConversationRequests",
+  (conversationId: string) => {
     findMatchingInflightAiStreamingRequests(
       "/api/metabot/agent-streaming",
-      agentId,
+      conversationId,
     ).forEach((req) => req.abortController.abort());
+  },
+);
+
+export const cancelInflightAgentRequests = createAsyncThunk(
+  "metabase/metabot/cancelInflightAgentRequests",
+  (agentId: MetabotAgentId, { dispatch, getState }) => {
+    dispatch(
+      cancelInflightConversationRequests(
+        getMetabotConversationId(getState(), agentId),
+      ),
+    );
   },
 );
 
@@ -618,30 +954,30 @@ const rewindConversation = createAsyncThunk(
   "metabase/metabot/rewindConversation",
   (
     {
-      agentId,
+      conversationId,
       messageId,
     }: {
-      agentId: MetabotAgentId;
+      conversationId: string;
       messageId: string;
     },
     { dispatch, getState },
   ) => {
-    const promptMessage = getUserPromptForMessageId(
+    const userTurn = getUserPromptMessage(
       getState(),
-      agentId,
+      conversationId,
       messageId,
     );
-    if (!promptMessage) {
+    if (!userTurn) {
       throw new Error(
-        `Unable to find the prompt for message ${messageId} in conversation with agent ${agentId}`,
+        `Unable to find the prompt for message ${messageId} in conversation ${conversationId}`,
       );
     }
 
-    dispatch(cancelInflightAgentRequests(agentId));
+    dispatch(cancelInflightConversationRequests(conversationId));
     dispatch(
       metabot.actions.rewindStateToMessageId({
-        agentId,
-        messageId: promptMessage.id,
+        conversationId,
+        messageId: userTurn.id,
       }),
     );
   },
@@ -653,48 +989,173 @@ export const retryPrompt = createAsyncThunk<
     messageId: string;
     context: MetabotChatContext;
     metabot_id?: string;
-    agentId: MetabotAgentId;
+    conversationId: string;
+    profile?: MetabotProfileId;
+    isFullPageMetabot?: boolean;
   }
 >(
   "metabase/metabot/retryPrompt",
   async (
-    { messageId, context, metabot_id, agentId },
+    {
+      messageId,
+      context,
+      metabot_id,
+      conversationId,
+      profile,
+      isFullPageMetabot,
+    },
     { getState, dispatch },
   ) => {
     const state = getState();
 
-    const prompt = getUserPromptForMessageId(state, agentId, messageId);
-    if (!prompt) {
+    const userTurn = getUserPromptMessage(state, conversationId, messageId);
+    if (!userTurn) {
       throw new Error("Agent message was not proceeded by a user message");
     }
+    const promptText = getPromptText(userTurn);
 
-    const isProcessing = getIsProcessing(state, agentId);
-    if (isProcessing) {
+    if (getIsConversationProcessing(state, conversationId)) {
       console.error("Metabot is actively serving a request");
-      return { prompt: prompt.message, success: false, shouldRetry: false };
+      return { prompt: promptText, success: false, shouldRetry: false };
     }
 
-    dispatch(rewindConversation({ agentId, messageId: prompt.id }));
-    dispatch(cancelInflightAgentRequests(agentId));
-    dispatch(metabot.actions.rewindStateToMessageId({ agentId, messageId }));
+    // a turn the server never started has no rows to regenerate
+    const failedTurn = getMessages(state, conversationId).at(-1);
+    const retryMessageId =
+      failedTurn?.status.type === "errored" &&
+      failedTurn.status.serverStarted === false
+        ? undefined
+        : userTurn.externalId;
+
+    dispatch(rewindConversation({ conversationId, messageId: userTurn.id }));
+    dispatch(cancelInflightConversationRequests(conversationId));
 
     return await dispatch(
       submitInput({
-        agentId,
+        conversationId,
         type: "text",
-        message: prompt.message,
+        message: promptText,
         context,
         metabot_id,
-        retryMessageId: prompt.externalId,
+        profile,
+        retryMessageId,
+        isFullPageMetabot,
       }),
     ).unwrap();
   },
 );
 
-export const resetConversation = createAsyncThunk(
-  "metabase/metabot/resetConversation",
-  (payload: { agentId: MetabotAgentId }, { dispatch }) => {
-    dispatch(cancelInflightAgentRequests(payload.agentId));
-    dispatch(metabot.actions.resetConversation(payload));
+const assertConversationIsNotStreaming = (conversationId: string) => {
+  const isStreaming =
+    findMatchingInflightAiStreamingRequests(
+      "/api/metabot/agent-streaming",
+      conversationId,
+    ).length > 0;
+  if (isStreaming) {
+    throw new Error(
+      `Cannot load conversation ${conversationId} while it is streaming`,
+    );
+  }
+};
+
+export const fetchConversationSnapshot = createAsyncThunk(
+  "metabase/metabot/fetchConversationSnapshot",
+  async (conversationId: string, { dispatch }) => {
+    assertConversationIsNotStreaming(conversationId);
+
+    const { data: detail, error } = await dispatch(
+      metabotApi.endpoints.getMetabotConversation.initiate(conversationId, {
+        forceRefetch: true,
+        subscribe: false,
+      }),
+    );
+
+    if (error || !detail) {
+      dispatch(
+        addUndo({
+          variant: "negative",
+          message: t`Sorry, we couldn't load that conversation.`,
+        }),
+      );
+      return;
+    }
+
+    dispatch(
+      setConversationSnapshot({
+        conversationId: detail.conversation_id,
+        title: detail.title ?? undefined,
+        forkedFromConversationId:
+          detail.forked_from_conversation_id ?? undefined,
+        contextWindowTokens: detail.context_window_tokens,
+        messages: detail.messages,
+        state: detail.state,
+        activeToolCalls: [],
+      }),
+    );
+  },
+);
+
+export const loadConversation = createAsyncThunk(
+  "metabase/metabot/loadConversation",
+  async (
+    {
+      agentId,
+      conversationId,
+    }: { agentId: MetabotAgentId; conversationId: string },
+    { dispatch },
+  ) => {
+    assertConversationIsNotStreaming(conversationId);
+
+    // NOTE: deliberately doesn't cancel the inflight streaming-request;
+    // as we do not want to record it as an aborted response.
+    dispatch(attachAgentToConversation({ agentId, conversationId }));
+    await dispatch(fetchConversationSnapshot(conversationId)).unwrap();
+  },
+);
+
+export const forkConversation = createAsyncThunk(
+  "metabase/metabot/forkConversation",
+  async (
+    {
+      agentId,
+      conversationId,
+      messageId,
+    }: { agentId: MetabotAgentId; conversationId: string; messageId: string },
+    { dispatch },
+  ) => {
+    const conversation = await dispatch(
+      metabotApi.endpoints.forkMetabotConversation.initiate({
+        conversation_id: conversationId,
+        message_id: messageId,
+      }),
+    ).unwrap();
+
+    // attach new converation before setting snapshot so convo being
+    // forked will be evicted from the state
+    dispatch(
+      attachAgentToConversation({
+        agentId,
+        conversationId: conversation.conversation_id,
+      }),
+    );
+
+    dispatch(
+      setConversationSnapshot({
+        conversationId: conversation.conversation_id,
+        title: conversation.title ?? undefined,
+        forkedFromConversationId:
+          conversation.forked_from_conversation_id ?? undefined,
+        contextWindowTokens: conversation.context_window_tokens,
+        messages: conversation.messages,
+        state: conversation.state,
+        activeToolCalls: [],
+      }),
+    );
+
+    if (agentId === "ask") {
+      navigate(Urls.metabotConversation(conversation.conversation_id));
+    }
+
+    return conversation;
   },
 );

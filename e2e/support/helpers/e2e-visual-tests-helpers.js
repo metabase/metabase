@@ -1,7 +1,10 @@
 import { popover } from "e2e/support/helpers/e2e-ui-elements-helpers";
 import { color as getColor } from "metabase/ui/colors";
-import { GOAL_LINE_DASH } from "metabase/visualizations/echarts/cartesian/option/goal-line.ts";
-import { TREND_LINE_DASH } from "metabase/visualizations/echarts/cartesian/option/trend-line.ts";
+import {
+  CHART_STYLE,
+  GOAL_LINE_DASH,
+  TREND_LINE_WIDTH,
+} from "metabase/viz-core";
 
 import { isFixedPositionElementVisible } from "./e2e-element-visibility-helpers";
 
@@ -35,35 +38,37 @@ export function goalLine() {
   );
 }
 
-export function trendLine() {
-  return echartsContainer().find(
-    `path[stroke-dasharray='${TREND_LINE_DASH.join(",")}']`,
-  );
+export function goalLineMarker() {
+  return echartsContainer().find("path[fill-opacity='0']");
 }
 
-export function getXYTransform(element) {
-  const transform = element.prop("transform");
-  const {
-    baseVal: [{ matrix }],
-  } = transform;
-
-  const { e: x, f: y } = matrix;
-
-  return { x, y };
+export function trendLine() {
+  // Goal marker rings share the stroke width, but only line series use bevel joins.
+  return echartsContainer().find(
+    `path[stroke-width='${TREND_LINE_WIDTH}'][stroke-linejoin='bevel']`,
+  );
 }
 
 export function timelineEventChip(label) {
   return cy.get(`[data-testid="timeline-event-chip"][aria-label="${label}"]`);
 }
 
-export function chartGridLines() {
-  return echartsContainer().find(
-    "path[stroke='var(--mb-color-cartesian-grid-line)'][fill='none']",
-  );
+export function timelineEventMarkerLine() {
+  const lineWidth = CHART_STYLE.timelineEvents.selectionLineWidth;
+  return echartsContainer()
+    .find(`path[stroke-width='${lineWidth}'][fill='none']`)
+    .filter((_, element) => {
+      // a vertical line is drawn as "M x y1 L x y2" — two points with the same x
+      const coordinates = (element.getAttribute("d") ?? "")
+        .split(/[ML\s,]+/)
+        .filter(Boolean);
+      const [x1, , x2] = coordinates;
+      return coordinates.length === 4 && x1 === x2;
+    });
 }
 
-export function splitPanelAxisLines() {
-  const borderStrong = getColor("border-strong");
+export function splitPanelSeparators() {
+  const borderStrong = getColor("border-neutral-strong");
   return echartsContainer().find(`path[stroke="${borderStrong}"]`);
 }
 
@@ -73,10 +78,6 @@ export function chartPathWithFillColor(color) {
 
 export function sankeyEdge(color) {
   return echartsContainer().find(`path[fill="${color}"][fill-opacity="0.2"]`);
-}
-
-export function chartPathsWithFillColors(colors) {
-  return colors.map((color) => chartPathWithFillColor(color));
 }
 
 const CIRCLE_PATH = "M1 0A1 1 0 1 1 1 -0.0001";
@@ -102,10 +103,6 @@ export function cartesianChartCircleWithColors(colors) {
 
 export function otherSeriesChartPaths() {
   return chartPathWithFillColor("#949AAB");
-}
-
-export function scatterBubbleWithColor(color) {
-  return echartsContainer().find(`path[d="${CIRCLE_PATH}"][fill="${color}"]`);
 }
 
 export function getValueLabels() {
@@ -229,6 +226,9 @@ function assertTooltipFooter({ name, value, secondaryValue }) {
   });
 }
 
+/**
+ * @param {{ header?: string, rows?: { name: string, color?: string, value?: string, secondaryValue?: string, index?: number }[], footer?: { name: string, value: string, secondaryValue?: string } | null, blurAfter?: boolean }} options
+ */
 export function assertEChartsTooltip({ header, rows, footer, blurAfter }) {
   echartsTooltip().within(() => {
     if (header != null) {
@@ -279,4 +279,36 @@ export function applyBrush(left, right) {
     .trigger("mousedown", left, 100)
     .trigger("mousemove", right, 100)
     .trigger("mouseup", right, 100);
+}
+
+/**
+ * Select an inclusive range of distinct x positions, independent of chart padding.
+ * @param {number} startIndex
+ * @param {number} endIndex
+ * @param {Cypress.Chainable<JQuery<HTMLElement>>} elements
+ */
+export function applyBrushToPoints(
+  startIndex,
+  endIndex,
+  elements = cartesianChartCircles(),
+) {
+  elements.should("have.length.greaterThan", endIndex).then(($elements) => {
+    const positions = [
+      ...new Set(
+        $elements.toArray().map((element) => {
+          const { left, width } = element.getBoundingClientRect();
+          return Math.round((left + width / 2) * 100) / 100;
+        }),
+      ),
+    ].sort((left, right) => left - right);
+    expect(positions).to.have.length.greaterThan(endIndex);
+
+    echartsContainer().then(($container) => {
+      const { left } = $container[0].getBoundingClientRect();
+      applyBrush(
+        positions[startIndex] - left - 1,
+        positions[endIndex] - left + 1,
+      );
+    });
+  });
 }

@@ -24,12 +24,15 @@
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.middleware.limit :as limit]
    [metabase.query-processor.preprocess :as qp.preprocess]
+   ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
+   [metabase.query-processor.timezone :as qp.timezone]
    [metabase.query-processor.util.add-alias-info :as add]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.test.data.env :as tx.env]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli.registry :as mr]))
@@ -37,6 +40,8 @@
 (comment metabase.driver.sql.query-processor.deprecated/keep-me)
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (deftest ^:parallel compiled-test
   (is (= [:raw "x"]
@@ -234,9 +239,7 @@
                     (sql.qp/mbql->native :h2))))))))
 
 (defn- legacy-join->honeysql [driver join]
-  (sql.qp/join->honeysql driver (if (isa? driver/hierarchy driver :sql-mbql5)
-                                  (lib.convert/->mbql5 (#'lib.util/join->pipeline join))
-                                  join)))
+  (sql.qp/join->honeysql driver (lib.convert/->mbql5 (#'lib.util/join->pipeline join))))
 
 (deftest ^:parallel joins-against-native-queries-test
   (testing "Joins against native SQL queries should get converted appropriately! make sure correct HoneySQL is generated"
@@ -275,7 +278,7 @@
         (sql.qp/format-honeysql driver {:join join})))))
 
 ;;; Ok to hardcode driver names here because it's for general HoneySQL compilation behavior and not something that needs
-;;; to be run against all supported drivers
+;;; to be run against all supported drivers [kondo-keep]
 #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
 (deftest ^:parallel compile-honeysql-test
   (testing "make sure the generated HoneySQL will compile to the correct SQL"
@@ -294,10 +297,10 @@
                        [:week (-> [:dateadd
                                    (h2x/literal "day")
                                    [:inline 1]
-                                   (-> [:cast :created_at [:raw "datetime"]]
+                                   (-> [:cast :created_at [::h2x/raw-type-name "datetime"]]
                                        (h2x/with-database-type-info "datetime"))]
                                   (h2x/with-database-type-info "datetime"))]
-                       [:raw "datetime"]]
+                       [::h2x/raw-type-name "datetime"]]
                       (h2x/with-database-type-info "datetime"))]
                  (h2x/with-database-type-info "datetime"))
              (sql.qp/adjust-start-of-week :h2 (fn [x] [:week x]) :created_at))))
@@ -685,9 +688,7 @@
          (-> (lib.tu.macros/mbql-query venues
                {:source-table $$venues
                 :joins        [{:alias        "cat"
-                                :source-query {:source-table $$categories
-                                               ;; this will prevent the nesting from getting collapsed
-                                               ::whatever true}
+                                :source-query {:source-table $$categories}
                                 :condition    [:= $category-id &cat.*categories.id]}]
                 :order-by     [[:asc $name]]
                 :limit        3})
@@ -1426,7 +1427,7 @@
         (let [uuid #uuid "4f01dcfd-13f7-430c-8e6f-e505c0851027"]
           (is (= uuid
                  (sql.qp/->honeysql driver
-                                    (sql.qp/mbql-clause-with-opts driver :value {:base_type :type/UUID :effective_type :type/UUID} uuid)))))))))
+                                    [:value {:base_type :type/UUID :effective_type :type/UUID} uuid]))))))))
 
 (deftest ^:parallel multiple-counts-test
   (testing "Count of count grouping works (#15074)"
@@ -1788,3 +1789,104 @@
                  (->> (driver/prettify-native-form :h2))
                  (str/replace #"\"" "")
                  str/split-lines))))))
+
+(deftest pinned-current-datetime-honeysql-form-test
+  (testing "while the clock is pinned, the current time is a literal of the pinned moment, typed as the driver's own form"
+    (mt/with-results-timezone-id "Asia/Tokyo"
+      (driver/with-driver :h2
+        (let [sql  ["timestamp '2020-06-17 21:00:00.000'"]
+              form (qp.timezone/with-pinned-now (t/instant "2020-06-17T12:00:00Z")
+                     (sql.qp/current-datetime-honeysql-form :h2))]
+          (is (= sql (sql.qp/format-honeysql :h2 form)))
+          (is (= "timestamp" (h2x/database-type form)))
+          (testing "control: unpinned, the driver's own form"
+            (is (not= sql (sql.qp/format-honeysql :h2 (sql.qp/current-datetime-honeysql-form :h2))))))))))
+
+(deftest pinned-now-is-zoned-only-for-zoned-current-time-types-test
+  (testing "a pinned current time is a wall-clock time for an untyped form and for `timestamp` or `datetime`, any case"
+    (doseq [database-type [nil "timestamp" "TIMESTAMP" "datetime" "DATETIME"]]
+      (is (false? (#'sql.qp/zoned-type? database-type)) (pr-str database-type))))
+  (testing "and an instant for any other type"
+    (doseq [database-type ["timestamptz" "timestamp with time zone" "DateTime64(3, 'UTC')"]]
+      (is (true? (#'sql.qp/zoned-type? database-type)) database-type))))
+
+(defn- nested-field-metadata-provider
+  "`categories` with a struct column `INFO`, which has a nested field with the same name as the column `NAME`."
+  []
+  (lib.tu/merged-mock-metadata-provider
+   meta/metadata-provider
+   {:fields [{:id            999901
+              :table-id      (meta/id :categories)
+              :name          "INFO"
+              :display-name  "Info"
+              :base-type     :type/Dictionary
+              :database-type "STRUCT"
+              :position      100
+              :active        true}
+             {:id            999902
+              :table-id      (meta/id :categories)
+              :name          "NAME"
+              :display-name  "Name"
+              :base-type     :type/Text
+              :database-type "CHARACTER VARYING"
+              :parent-id     999901
+              :position      101
+              :active        true}]}))
+
+(deftest ^:parallel nested-field-through-join-test
+  (testing "a nested field (with a parent-id) that comes from a join uses the alias that the join subquery gives it"
+    (let [mp    (nested-field-metadata-provider)
+          field (fn [id] (lib.metadata/field mp id))
+          query (-> (lib/query mp (lib.metadata/table mp (meta/id :venues)))
+                    (lib/with-fields [(field (meta/id :venues :id))])
+                    (lib/join (-> (lib/join-clause (lib.metadata/table mp (meta/id :categories))
+                                                   [(lib/= (field (meta/id :venues :category-id))
+                                                           (field (meta/id :categories :id)))])
+                                  (lib/with-join-fields [(field (meta/id :categories :name)) (field 999902)]))))]
+      (is (= ["SELECT"
+              "  \"PUBLIC\".\"VENUES\".\"ID\" AS \"ID\","
+              "  \"Categories\".\"NAME\" AS \"Categories__NAME\","
+              "  \"Categories\".\"NAME_2\" AS \"Categories__NAME_2\""
+              "FROM"
+              "  \"PUBLIC\".\"VENUES\""
+              "  LEFT JOIN ("
+              "    SELECT"
+              "      \"PUBLIC\".\"CATEGORIES\".\"ID\" AS \"ID\","
+              "      \"PUBLIC\".\"CATEGORIES\".\"NAME\" AS \"NAME\","
+              "      \"PUBLIC\".\"CATEGORIES\".\"INFO\" AS \"INFO\","
+              "      \"PUBLIC\".\"CATEGORIES\".\"INFO\".\"NAME\" AS \"NAME_2\""
+              "    FROM"
+              "      \"PUBLIC\".\"CATEGORIES\""
+              "  ) AS \"Categories\" ON \"PUBLIC\".\"VENUES\".\"CATEGORY_ID\" = \"Categories\".\"ID\""
+              "LIMIT"
+              "  1048575"]
+             (->> (driver/with-driver :h2 (:query (qp.compile/compile query)))
+                  (driver/prettify-native-form :h2)
+                  str/split-lines))))))
+
+(deftest ^:parallel nested-field-in-later-stage-test
+  (testing "a nested field (with a parent-id) that comes from an earlier stage uses the alias of that stage"
+    (let [mp    (nested-field-metadata-provider)
+          field (fn [id] (lib.metadata/field mp id))
+          query (-> (lib/query mp (lib.metadata/table mp (meta/id :categories)))
+                    (lib/with-fields [(field (meta/id :categories :name)) (field 999902)])
+                    lib/append-stage
+                    (lib/filter (lib/= (field 999902) "a")))]
+      (is (= ["SELECT"
+              "  \"__mb_source\".\"NAME\" AS \"NAME\","
+              "  \"__mb_source\".\"NAME_2\" AS \"NAME_2\""
+              "FROM"
+              "  ("
+              "    SELECT"
+              "      \"PUBLIC\".\"CATEGORIES\".\"NAME\" AS \"NAME\","
+              "      \"PUBLIC\".\"CATEGORIES\".\"INFO\".\"NAME\" AS \"NAME_2\""
+              "    FROM"
+              "      \"PUBLIC\".\"CATEGORIES\""
+              "  ) AS \"__mb_source\""
+              "WHERE"
+              "  \"__mb_source\".\"NAME_2\" = ?"
+              "LIMIT"
+              "  1048575"]
+             (->> (driver/with-driver :h2 (:query (qp.compile/compile query)))
+                  (driver/prettify-native-form :h2)
+                  str/split-lines))))))

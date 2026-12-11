@@ -6,36 +6,45 @@ import { useCreateSegmentMutation } from "metabase/api";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { trackSegmentCreated } from "metabase/common/data-studio/analytics";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
+import { useMetadataToasts } from "metabase/common/hooks";
 import { getDatasetQueryPreviewUrl } from "metabase/data-studio/common/utils/get-dataset-query-preview-url";
-import { useMetadataToasts } from "metabase/metadata/hooks";
-import { useDispatch, useSelector } from "metabase/redux";
-import type { Route } from "metabase/router";
-import { push } from "metabase/router";
-import { getMetadataWithHiddenTables } from "metabase/selectors/metadata";
+import {
+  type MetadataSelectorOpts,
+  useMetadataProvider,
+  useQuestionFromOptsBuilder,
+} from "metabase/metadata-store";
+import { useNavigate } from "metabase/router";
 import { Button } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { DatasetQuery, Segment, Table } from "metabase-types/api";
 
-import { NewSegmentHeader } from "../../components/NewSegmentHeader";
 import { SegmentEditor } from "../../components/SegmentEditor";
 import { useSegmentQuery } from "../../hooks/use-segment-query";
 import { createInitialQueryForTable } from "../../utils/segment-query";
 
+import { NewSegmentHeader } from "./NewSegmentHeader";
+
+// Hoisted: the metadata selector memoises on the options object, so a fresh
+// literal each render would defeat it.
+const WITH_HIDDEN_TABLES: MetadataSelectorOpts = { includeHiddenTables: true };
+
 type NewSegmentPageProps = {
-  route: Route;
   table: Table;
   breadcrumbs: ReactNode;
   getSuccessUrl: (segment: Segment) => string;
 };
 
 export function NewSegmentPage({
-  route,
   table,
   breadcrumbs,
   getSuccessUrl,
 }: NewSegmentPageProps) {
-  const dispatch = useDispatch();
-  const metadata = useSelector(getMetadataWithHiddenTables);
+  const navigate = useNavigate();
+  const buildQuestion = useQuestionFromOptsBuilder();
+  const metadataProvider = useMetadataProvider(
+    table?.db_id ?? null,
+    WITH_HIDDEN_TABLES,
+  );
   const { sendSuccessToast, sendErrorToast } = useMetadataToasts();
 
   const [name, setName] = useState("");
@@ -48,18 +57,20 @@ export function NewSegmentPage({
   useEffect(() => {
     if (table && !isInitialized.current) {
       isInitialized.current = true;
-      setDefinition(createInitialQueryForTable(table, metadata));
+      setDefinition(createInitialQueryForTable(table, metadataProvider));
     }
-  }, [table, metadata]);
+  }, [table, metadataProvider]);
 
-  const { query, filters } = useSegmentQuery(definition, metadata);
+  const { query, filters } = useSegmentQuery(definition);
 
   const isDirty =
     !savedSegment &&
     (name.trim().length > 0 || description.length > 0 || filters.length > 0);
   const isValid = name.trim().length > 0 && filters.length > 0;
   const previewUrl =
-    filters.length > 0 ? getDatasetQueryPreviewUrl(definition) : undefined;
+    filters.length > 0
+      ? getDatasetQueryPreviewUrl(definition, buildQuestion)
+      : undefined;
 
   const setQuery = useCallback((newQuery: Lib.Query) => {
     setDefinition(Lib.toJsQuery(newQuery));
@@ -98,12 +109,12 @@ export function NewSegmentPage({
 
   useEffect(() => {
     if (savedSegment) {
-      dispatch(push(getSuccessUrl(savedSegment)));
+      navigate(getSuccessUrl(savedSegment));
     }
-  }, [savedSegment, dispatch, getSuccessUrl]);
+  }, [savedSegment, getSuccessUrl, navigate]);
 
   return (
-    <PageContainer data-testid="new-segment-page" gap="xl">
+    <PageContainer data-testid="new-segment-page" gap="xxl">
       <NewSegmentHeader
         previewUrl={previewUrl}
         onNameChange={setName}
@@ -127,7 +138,7 @@ export function NewSegmentPage({
         onQueryChange={setQuery}
         onDescriptionChange={setDescription}
       />
-      <LeaveRouteConfirmModal route={route} isEnabled={isDirty && !isSaving} />
+      <LeaveRouteConfirmModal isEnabled={isDirty && !isSaving} />
     </PageContainer>
   );
 }

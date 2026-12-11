@@ -1,9 +1,17 @@
 import type { CollectionId } from "./collection";
+import type {
+  ContentDiagnosticsDuplicatedUserParams,
+  ContentDiagnosticsImbalancedUserParams,
+  ContentDiagnosticsSlowUserParams,
+  ContentDiagnosticsStaleUserParams,
+} from "./content-diagnostics";
 import type { DashboardId } from "./dashboard";
 import type { DatabaseId } from "./database";
 import type { DependencyDiagnosticsUserParams } from "./dependencies";
+import type { ExportFormat, TableExportFormat } from "./export-format";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
-import type { ConcreteTableId, SchemaName } from "./table";
+import type { RemoteSyncWorktree } from "./remote-sync";
+import type { SchemaName, TableId } from "./table";
 
 export type UserId = number;
 export type UserAttributeKey = string;
@@ -44,6 +52,7 @@ export interface BaseUser {
   first_login: string;
   updated_at: string;
   tenant_id: number | null;
+  worktree?: RemoteSyncWorktree | null;
 }
 
 export interface UserPermissions {
@@ -60,7 +69,6 @@ export interface UserPermissions {
   can_access_subscription?: boolean;
   can_access_data_studio?: boolean;
   can_access_transforms?: boolean;
-  can_access_workspaces?: boolean;
 }
 
 export interface User extends BaseUser {
@@ -71,10 +79,20 @@ export interface User extends BaseUser {
   is_installer: boolean;
   has_invited_second_user: boolean;
   has_question_and_dashboard: boolean;
+  slack_account_status?: "active" | "inactive" | null;
   can_write_any_collection: boolean;
-  personal_collection_id: CollectionId;
+  personal_collection_id: CollectionId | null;
   tenant_collection_id: CollectionId | null;
-  sso_source: "jwt" | "ldap" | "google" | "scim" | "saml" | "oidc" | null;
+  sso_source:
+    | "jwt"
+    | "ldap"
+    | "google"
+    | "scim"
+    | "saml"
+    | "oidc"
+    | "slack"
+    | null;
+  has_used_password?: boolean;
   custom_homepage: {
     dashboard_id: DashboardId;
   } | null;
@@ -87,7 +105,11 @@ export interface UserListResult {
   last_name: string | null;
   common_name: string;
   email: string;
-  personal_collection_id: CollectionId;
+  /**
+   * `null` for API-key users (see `include-personal-collection-ids`
+   * in `collections/models/collection.clj`).
+   */
+  personal_collection_id: CollectionId | null;
   structured_attributes?: StructuredUserAttributes;
 }
 
@@ -148,6 +170,18 @@ export type UpdatePasswordRequest = {
   old_password?: string;
 };
 
+export type ForcePasswordResetRequest = (
+  | { user_ids: UserId[]; all?: never }
+  | { all: true; include_self?: boolean; user_ids?: never }
+) & {
+  send_email?: boolean;
+};
+
+export type ForcePasswordResetResponse = {
+  users_reset: number;
+  emails_queued: number;
+};
+
 export type ListUsersRequest = {
   status?: "deactivated" | "all";
   query?: string;
@@ -185,8 +219,8 @@ export type UserKeyValue =
       namespace: "last_download_format";
       key: string;
       value: {
-        last_download_format: "csv" | "xlsx" | "json" | "png";
-        last_table_download_format: "csv" | "xlsx" | "json";
+        last_download_format: ExportFormat;
+        last_table_download_format: TableExportFormat;
       };
     }
   | {
@@ -196,13 +230,53 @@ export type UserKeyValue =
     }
   | {
       namespace: "data_studio";
-      key: string;
+      key: "isNavbarOpened" | "hasSeenGuide";
+      value: boolean;
+    }
+  | {
+      namespace: "monitor";
+      key: "isNavbarOpened";
+      value: boolean;
+    }
+  | {
+      namespace: "embedding_hub";
+      key: "isNavbarOpened";
       value: boolean;
     }
   | {
       namespace: "dependency_diagnostics";
       key: string;
       value: DependencyDiagnosticsUserParams;
+    }
+  | {
+      namespace: "content_diagnostics";
+      key: "stale";
+      value: ContentDiagnosticsStaleUserParams;
+    }
+  | {
+      namespace: "content_diagnostics";
+      key: "slow";
+      value: ContentDiagnosticsSlowUserParams;
+    }
+  | {
+      namespace: "content_diagnostics";
+      key: "duplicated";
+      value: ContentDiagnosticsDuplicatedUserParams;
+    }
+  | {
+      namespace: "content_diagnostics";
+      key: "empty";
+      value: ContentDiagnosticsImbalancedUserParams;
+    }
+  | {
+      namespace: "content_diagnostics";
+      key: "sparse";
+      value: ContentDiagnosticsImbalancedUserParams;
+    }
+  | {
+      namespace: "content_diagnostics";
+      key: "crowded";
+      value: ContentDiagnosticsImbalancedUserParams;
     }
   | {
       namespace: "schema_viewer";
@@ -216,7 +290,7 @@ export type UserKeyValue =
       namespace: "schema_viewer";
       key: `${DatabaseId}__${SchemaName}`;
       value: {
-        table_ids: ConcreteTableId[];
+        table_ids: TableId[];
       };
     };
 

@@ -4,10 +4,19 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.collections.models.collection :as collection]
+   [metabase.comments.api :as comments.api]
+   [metabase.models.interface :as mi]
+   [metabase.notification.db :as notification.db]
    [metabase.notification.seed :as notification.seed]
+   [metabase.permissions.core :as perms]
+   [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.performance :refer [dropv]]
    [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
 
 (defn- relaxed-re [& s]
   (re-pattern (str "(?s).*" (str/join ".*" s) ".*")))
@@ -22,7 +31,7 @@
                     (name (first node)))
           block?  #{"paragraph"}
           attrs   (when (map? (second node)) (second node))
-          content (if attrs (drop 2 node) (drop 1 node))]
+          content (dropv (if attrs 2 1) node)]
       (u/remove-nils
        {:type    tag
         :attrs   (cond-> attrs
@@ -135,7 +144,7 @@
                                                     (str (:common_name (mt/fetch-user :lucky)) " replied to a thread"))}]}]}
                             (first (swap-vals! mt/inbox empty))))))))
             (testing "creates a comment for part of an entity"
-              (let [part-id (-> doc :content first :attrs :_id)
+              (let [part-id (get-in doc [:content 0 :attrs :_id])
                     created (mt/user-http-request :rasta :post 200 "comment/"
                                                   {:target_type     "document"
                                                    :target_id       doc-id
@@ -221,7 +230,7 @@
       (testing "updates comment content"
         (is (=? {:content {:text "Updated content"}}
                 (mt/user-http-request :rasta :put 200 (str "comment/" comment-id)
-                                      {:content {"text" "Updated content"}}))))
+                                      {:content {"type" "text" "text" "Updated content"}}))))
       (testing "updates comment resolution status"
         (is (=? {:is_resolved true}
                 (mt/user-http-request :rasta :put 200 (str "comment/" comment-id)
@@ -232,7 +241,7 @@
     (mt/with-temp [:model/Document {doc-id :id} {}
                    :model/Comment  {c-id :id}   {:target_id doc-id :creator_id (mt/user->id :rasta)}]
       (is (= "You don't have permissions to do that."
-             (mt/user-http-request :lucky :put 403 (str "comment/" c-id) {:content {:text "hi"}})))
+             (mt/user-http-request :lucky :put 403 (str "comment/" c-id) {:content {:type "text" :text "hi"}})))
       (is (= "You don't have permissions to do that."
              (mt/user-http-request :lucky :delete 403 (str "comment/" c-id)))))))
 
@@ -344,6 +353,45 @@
                                       :target_type "document"
                                       :target_id doc-id)))))))
 
+(defn- reactions-of
+  "The reactions on the Comment with `comment-id` on the Document with `doc-id`, as a set of `{:emoji :count}` maps."
+  [doc-id comment-id]
+  (let [{:keys [comments]} (mt/user-http-request :rasta :get 200 "comment/"
+                                                 :target_type "document" :target_id doc-id)]
+    (->> comments (filter #(= comment-id (:id %))) first :reactions
+         (map #(select-keys % [:emoji :count])) set)))
+
+(deftest long-emoji-reaction-test
+  ;; The limit is 10 Unicode code points, not 10 UTF-16 units: the England flag is 7 code points in 14 units, the
+  ;; kiss with skin tones 10 in 15. See ::comments.schema/reaction-emoji.
+  (testing "POST /api/comment/:comment-id/reaction accepts emoji longer than 10 UTF-16 units"
+    (let [england "\uD83C\uDFF4\uDB40\uDC67\uDB40\uDC62\uDB40\uDC65\uDB40\uDC6E\uDB40\uDC67\uDB40\uDC7F"
+          kiss    "\uD83D\uDC69\uD83C\uDFFD\u200D\u2764\uFE0F\u200D\uD83D\uDC8B\u200D\uD83D\uDC68\uD83C\uDFFC"]
+      (is (= [14 7] [(count england) (.codePointCount england 0 (count england))]))
+      (is (= [15 10] [(count kiss) (.codePointCount kiss 0 (count kiss))]))
+      (mt/with-temp [:model/Document {doc-id :id}     {}
+                     :model/Comment  {comment-id :id} {:target_id doc-id}]
+        (mt/with-model-cleanup [:model/CommentReaction]
+          (is (=? {:reacted true}
+                  (mt/user-http-request :rasta :post 200 (str "comment/" comment-id "/reaction") {:emoji england})))
+          (is (=? {:reacted true}
+                  (mt/user-http-request :rasta :post 200 (str "comment/" comment-id "/reaction") {:emoji kiss})))
+          (is (= #{{:emoji england :count 1} {:emoji kiss :count 1}}
+                 (reactions-of doc-id comment-id))))))))
+
+(deftest too-long-emoji-reaction-test
+  ;; The family of four with light skin tone is 11 code points in 19 UTF-16 units. It is a valid ZWJ sequence that the
+  ;; picker does not offer.
+  (testing "POST /api/comment/:comment-id/reaction rejects more than 10 code points"
+    (let [family "\uD83D\uDC68\uD83C\uDFFB\u200D\uD83D\uDC69\uD83C\uDFFB\u200D\uD83D\uDC67\uD83C\uDFFB\u200D\uD83D\uDC66\uD83C\uDFFB"]
+      (is (= [19 11] [(count family) (.codePointCount family 0 (count family))]))
+      (mt/with-temp [:model/Document {doc-id :id}     {}
+                     :model/Comment  {comment-id :id} {:target_id doc-id}]
+        (is (=? {:errors          {:emoji "Emoji must be 1 to 10 Unicode code points."}
+                 :specific-errors {:emoji [(str "must be 1 to 10 Unicode code points, received: " (pr-str family))]}}
+                (mt/user-http-request :rasta :post 400 (str "comment/" comment-id "/reaction")
+                                      {:emoji family})))))))
+
 (deftest multiple-emoji-reactions-test
   ;; Relies on comment_reaction.emoji using an exact (not linguistic) collation on MySQL/MariaDB -- see
   ;; migration v63.2026-07-06T00:00:00. Under the table's original utf8mb4_unicode_ci collation, distinct
@@ -355,11 +403,8 @@
       (mt/with-model-cleanup [:model/CommentReaction]
         (mt/user-http-request :rasta :post 200 (str "comment/" comment-id "/reaction") {:emoji "👍"})
         (mt/user-http-request :rasta :post 200 (str "comment/" comment-id "/reaction") {:emoji "🎉"})
-        (let [{:keys [comments]} (mt/user-http-request :rasta :get 200 "comment/"
-                                                       :target_type "document" :target_id doc-id)
-              reactions          (->> comments (filter #(= comment-id (:id %))) first :reactions
-                                      (map #(select-keys % [:emoji :count])) set)]
-          (is (= #{{:emoji "👍" :count 1} {:emoji "🎉" :count 1}} reactions)))))))
+        (is (= #{{:emoji "👍" :count 1} {:emoji "🎉" :count 1}}
+               (reactions-of doc-id comment-id)))))))
 
 (deftest multi-user-reaction-aggregation-test
   (testing "reactions from different users on the same emoji aggregate, and one user removing theirs doesn't affect the other's"
@@ -410,7 +455,7 @@
           (testing "PUT /api/comment/:id - users without document access cannot update comments"
             (is (= "You don't have permissions to do that."
                    (mt/user-http-request :lucky :put 403 (str "comment/" restricted-comment-id)
-                                         {:content {:text "Updated by lucky"}}))))
+                                         {:content {:type "text" :text "Updated by lucky"}}))))
           (testing "DELETE /api/comment/:id - users without document access cannot delete comments"
             (is (= "You don't have permissions to do that."
                    (mt/user-http-request :lucky :delete 403 (str "comment/" restricted-comment-id)))))
@@ -443,6 +488,69 @@
                        (:email (mt/fetch-user :crowberto)) expected}
                       (first (swap-vals! mt/inbox empty)))))))))))
 
+(deftest mention-notifications-follow-document-access-test
+  (testing "@mention notifications are only delivered to users who can read the target document"
+    (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-temp [:model/Collection {col-id :id} {}
+                       :model/Document   {doc-id :id} {:name          "Limited Audience"
+                                                       :collection_id col-id
+                                                       :creator_id    (mt/user->id :crowberto)}]
+          (mt/with-model-cleanup [:model/Comment :model/Notification]
+            (mt/with-fake-inbox
+              (notification.seed/seed-notification!)
+              (let [mention! (fn [entity-id & [parent-id]]
+                               (mt/user-http-request :crowberto :post 200 "comment/"
+                                                     (cond-> {:target_type "document"
+                                                              :target_id   doc-id
+                                                              :content     (tiptap [:smartLink {:model    "user"
+                                                                                                :entityId entity-id}])}
+                                                       parent-id (assoc :parent_comment_id parent-id))))]
+                (testing "no email for a mentioned user who cannot read the document"
+                  (let [root (mention! (mt/user->id :rasta))]
+                    (is (not (contains? @mt/inbox (:email (mt/fetch-user :rasta)))))
+                    (testing "the reply path applies the same check"
+                      (mention! (mt/user->id :rasta) (:id root))
+                      (is (not (contains? @mt/inbox (:email (mt/fetch-user :rasta))))))))
+                (testing "mentioning an id that matches no user is a no-op"
+                  (mention! Integer/MAX_VALUE)
+                  (is (empty? @mt/inbox)))
+                (testing "the email is delivered once the mentioned user can read the document"
+                  (perms/grant-collection-read-permissions! (perms/all-users-group) col-id)
+                  (mention! (mt/user->id :rasta))
+                  (is (contains? @mt/inbox (:email (mt/fetch-user :rasta)))))))))))))
+
+(deftest mention-entities-visibility-test
+  (testing "GET /api/comment/mentions applies the same visibility rules as GET /api/user/recipients"
+    (mt/with-premium-features #{:email-restrict-recipients}
+      (testing "user-visibility :none returns only the caller"
+        (mt/with-temporary-setting-values [user-visibility :none]
+          (is (= [(mt/user->id :rasta)]
+                 (->> (:data (mt/user-http-request :rasta :get 200 "comment/mentions"))
+                      (map :id))))
+          (testing "admins are unaffected"
+            (is (= ["crowberto@metabase.com" "lucky@metabase.com" "rasta@metabase.com"]
+                   (->> (:data (mt/user-http-request :crowberto :get 200 "comment/mentions"))
+                        (filter mt/test-user?)
+                        (map :email)))))))
+      (testing "user-visibility :group returns only users sharing a group with the caller"
+        (mt/with-temporary-setting-values [user-visibility :group]
+          (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                         :model/PermissionsGroupMembership _              {:user_id  (mt/user->id :rasta)
+                                                                           :group_id group-id}
+                         :model/PermissionsGroupMembership _              {:user_id  (mt/user->id :lucky)
+                                                                           :group_id group-id}]
+            (is (= ["lucky@metabase.com" "rasta@metabase.com"]
+                   (->> (:data (mt/user-http-request :rasta :get 200 "comment/mentions"))
+                        (filter mt/test-user?)
+                        (map :email)))))))
+      (testing "user-visibility :all returns everyone"
+        (mt/with-temporary-setting-values [user-visibility :all]
+          (is (= ["crowberto@metabase.com" "lucky@metabase.com" "rasta@metabase.com"]
+                 (->> (:data (mt/user-http-request :rasta :get 200 "comment/mentions"))
+                      (filter mt/test-user?)
+                      (map :email)))))))))
+
 (deftest mention-entities-test
   (testing "We can get users to mention"
     (is (=? {:data   [{:id int? :common_name "Crowberto Corv" :model "user"}
@@ -473,3 +581,196 @@
         (is (= "Not found."
                (mt/user-http-request :rasta :get 404 "comment/mentions"
                                      {:request-options {:headers {"x-metabase-client" "embedding-iframe"}}})))))))
+
+(deftest comment-context-is-a-closed-set-of-identity-keys-test
+  (testing "POST /api/comment/ context"
+    (mt/with-temp [:model/Document {doc-id :id} {}]
+      (let [content (tiptap [:p "hi"])
+            post!   (fn [status context]
+                      (mt/user-http-request :rasta :post status "comment/"
+                                            {:target_type "document"
+                                             :target_id   doc-id
+                                             :content     content
+                                             :context     context}))]
+        (testing "accepts the keys the product actually stores"
+          (is (=? {:context {:timeline_id 1}} (post! 200 {:timeline_id 1})))
+          (is (=? {:context {:exploration_query_ids [7]}}
+                  (post! 200 {:exploration_query_ids [7]})))
+          (is (=? {:context {:highlighted {:columnName "CATEGORY"}}}
+                  (post! 200 {:highlighted {:columnName "CATEGORY"
+                                            :dimensions [{:columnName "CATEGORY" :value "Gadget"}]}}))))
+        ;; The closed schema makes `defendpoint` strip undeclared keys during decoding rather than
+        ;; 400 — which is the safer of the two: the value cannot reach the row, and a client that
+        ;; still sends one is not broken by the change.
+        (testing "drops unknown keys, so the blob cannot quietly accrete new values"
+          (let [created (post! 200 {:some_future_key "anything"})]
+            (is (= {} (t2/select-one-fn :context :model/Comment :id (:id created))))))))))
+
+(deftest comment-highlight-label-is-stored-as-the-client-formatted-it-test
+  (testing "the label for a commented-on data point"
+    (mt/with-temp [:model/Document {doc-id :id} {}]
+      (let [highlighted {:columnName "TOTAL"
+                         :dimensions [{:columnName "TOTAL" :value 0}
+                                      {:columnName "REGION" :value "EU"}]}
+            post!       (fn [context]
+                          (mt/user-http-request :rasta :post 200 "comment/"
+                                                {:target_type "document"
+                                                 :target_id   doc-id
+                                                 :content     (tiptap [:p "hi"])
+                                                 :context     context}))
+            fetch       (fn [comment-id]
+                          (->> (mt/user-http-request :rasta :get 200 "comment/"
+                                                     :target_type "document"
+                                                     :target_id doc-id)
+                               :comments
+                               (filter #(= comment-id (:id %)))
+                               first))]
+        (testing "is stored as sent and round-trips verbatim — only the client knows the column
+                  formatting (binning, currency, date granularity) the point was rendered with, so a
+                  label rebuilt from the raw dimension values on read would not match the chart"
+          (let [created (post! {:highlighted     highlighted
+                                :highlight_label "$0 – $10, EU"})]
+            (is (= "$0 – $10, EU" (get-in created [:context :highlight_label])))
+            (is (= "$0 – $10, EU" (get-in (fetch (:id created)) [:context :highlight_label])))
+            (is (= {:highlighted highlighted :highlight_label "$0 – $10, EU"}
+                   (t2/select-one-fn :context :model/Comment :id (:id created))))))
+        (testing "is absent when the comment is not anchored to a data point"
+          (let [plain (post! {:timeline_id 1})]
+            (is (nil? (get-in plain [:context :highlight_label])))
+            (is (nil? (get-in (fetch (:id plain)) [:context :highlight_label])))))
+        (testing "is not derived on read for a comment that carries none"
+          (let [created (post! {:highlighted highlighted})]
+            (is (nil? (get-in (fetch (:id created)) [:context :highlight_label])))))))))
+
+(deftest reply-finds-notifications-once-test
+  (testing "POST /api/comment finds the notifications of its event once, and every earlier participant gets an email"
+    (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
+      (mt/with-model-cleanup [:model/Comment :model/Notification]
+        (mt/with-temp [:model/Document {doc-id :id} {:name "Thread Doc" :creator_id (mt/user->id :crowberto)}]
+          (mt/with-fake-inbox
+            (notification.seed/seed-notification!)
+            (let [lookup  (mt/original-fn #'notification.db/active-system-event-notifications)
+                  reply!  (fn [n]
+                            (let [users (t2/insert-returning-instances!
+                                         :model/User
+                                         (for [i (range n)]
+                                           (assoc (mt/with-temp-defaults :model/User)
+                                                  :email (str "thread-" n "-" i "@example.com"))))]
+                              (try
+                                (let [root-id (t2/insert-returning-pk! :model/Comment {:target_type "document"
+                                                                                       :target_id   doc-id
+                                                                                       :content     (tiptap [:p "root"])
+                                                                                       :creator_id  (:id (first users))})]
+                                  (doseq [user (rest users)]
+                                    (t2/insert! :model/Comment {:target_type       "document"
+                                                                :target_id         doc-id
+                                                                :parent_comment_id root-id
+                                                                :content           (tiptap [:p "reply"])
+                                                                :creator_id        (:id user)}))
+                                  (reset! mt/inbox {})
+                                  (let [lookups (atom 0)]
+                                    (mt/with-dynamic-fn-redefs [notification.db/active-system-event-notifications
+                                                                (fn [& args] (swap! lookups inc) (apply lookup args))]
+                                      (mt/user-http-request :rasta :post 200 "comment/"
+                                                            {:target_type       "document"
+                                                             :target_id         doc-id
+                                                             :parent_comment_id root-id
+                                                             :content           (tiptap [:p "answer"])}))
+                                    {:lookups @lookups
+                                     :emails  (into #{} (filter #(str/starts-with? % (str "thread-" n "-"))) (keys @mt/inbox))
+                                     :wanted  (into #{} (map :email) users)}))
+                                (finally
+                                  (t2/delete! :model/Comment :target_type "document" :target_id doc-id)
+                                  (t2/delete! :model/User :id [:in (map :id users)])))))
+                  small   (reply! 2)
+                  large   (reply! 6)]
+              (is (= (:lookups small) (:lookups large)))
+              (is (= (:wanted small) (:emails small)))
+              (is (= (:wanted large) (:emails large))))))))))
+
+(defn- mentioned-ids-per-user
+  "The ids among `user-ids` of active Users who read `entity`, one hydration of its `:can_read` as each of them."
+  [entity user-ids]
+  (->> (t2/select-pks-set :model/User :id [:in user-ids] :is_active true)
+       (filterv (fn [user-id]
+                  (request/with-current-user user-id
+                    (mi/can-read? (t2/hydrate entity :can_read)))))
+       set))
+
+(deftest mentioned-users-who-read-match-reads-of-each-user-test
+  (testing "the mentioned users told about a comment are those a read check as each of them lets through"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/PermissionsGroup {group-a :id} {}
+                     :model/PermissionsGroup {group-b :id} {}
+                     :model/User {admin-id :id}      {:is_superuser true}
+                     :model/User {one-group-id :id}  {}
+                     :model/User {two-groups-id :id} {}
+                     :model/User {no-access-id :id}  {}
+                     :model/User {owner-id :id}      {}
+                     :model/User {other-id :id}      {}
+                     :model/User {inactive-id :id}   {:is_active false}
+                     :model/PermissionsGroupMembership _ {:group_id group-a :user_id one-group-id}
+                     :model/PermissionsGroupMembership _ {:group_id group-a :user_id two-groups-id}
+                     :model/PermissionsGroupMembership _ {:group_id group-b :user_id two-groups-id}
+                     :model/PermissionsGroupMembership _ {:group_id group-a :user_id inactive-id}
+                     :model/Collection {shared-id :id} {}
+                     :model/Exploration {exploration-id :id} {:creator_id (mt/user->id :crowberto)}]
+        (perms/grant-collection-read-permissions! group-a shared-id)
+        (perms/grant-collection-read-permissions! group-b shared-id)
+        (let [owner-collection (:id (collection/user->personal-collection owner-id))
+              other-collection (:id (collection/user->personal-collection other-id))
+              user-ids         [admin-id one-group-id two-groups-id no-access-id owner-id other-id inactive-id]
+              creator-id       (mt/user->id :crowberto)
+              mentioned        #'comments.api/mentioned-ids-who-can-read]
+          (mt/with-temp [:model/Document root-doc         {:collection_id nil, :creator_id creator-id}
+                         :model/Document shared-doc       {:collection_id shared-id, :creator_id creator-id}
+                         :model/Document owner-doc        {:collection_id owner-collection, :creator_id creator-id}
+                         :model/Document other-doc        {:collection_id other-collection, :creator_id creator-id}
+                         :model/Document exploration-doc  {:collection_id shared-id, :creator_id creator-id
+                                                           :exploration_id exploration-id}
+                         :model/Exploration shared-exploration {:collection_id shared-id, :creator_id creator-id}
+                         :model/Exploration root-exploration   {:collection_id nil, :creator_id creator-id}]
+            (doseq [[label entity] {"document in the root collection"          root-doc
+                                    "document in a shared collection"          shared-doc
+                                    "document in the personal collection of a mentioned user" owner-doc
+                                    "document in the personal collection of another user"      other-doc
+                                    "document owned by an exploration"         exploration-doc
+                                    "exploration in a shared collection"       shared-exploration
+                                    "exploration in the root collection"       root-exploration}]
+              (testing label
+                (let [expected (mentioned-ids-per-user entity user-ids)]
+                  (is (= expected (set (mentioned entity user-ids))))
+                  (is (not (contains? expected inactive-id))))))
+            (testing "the matrix lets some mentioned users through and holds others back"
+              (is (= #{admin-id one-group-id two-groups-id} (set (mentioned shared-doc user-ids))))
+              (is (= #{admin-id owner-id} (set (mentioned owner-doc user-ids))))
+              (is (= #{admin-id} (set (mentioned root-doc user-ids)))))))))))
+
+(deftest mentions-read-statements-do-not-grow-with-mentions-test
+  (testing "POST /api/comment reads the same number of statements for 2 and 6 mentioned users who cannot read the document"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                     :model/PermissionsGroupMembership _ {:group_id group-id :user_id (mt/user->id :rasta)}
+                     :model/Collection {collection-id :id} {}
+                     :model/Document {doc-id :id} {:collection_id collection-id :creator_id (mt/user->id :rasta)}]
+        (perms/grant-collection-read-permissions! group-id collection-id)
+        (mt/with-model-cleanup [:model/Comment]
+          (let [post!  (fn [n]
+                         (let [users (mapv (fn [i] (t2/insert-returning-instance! :model/User
+                                                                                  {:first_name "Test" :last_name "User"
+                                                                                   :email (format "mention-%d-%s@example.com" i (random-uuid))
+                                                                                   :password "password"}))
+                                           (range n))]
+                           (try
+                             (t2/with-call-count [call-count]
+                               (mt/user-http-request :rasta :post 200 "comment"
+                                                     {:target_type "document"
+                                                      :target_id   doc-id
+                                                      :content     (tiptap (into [:p] (map (fn [u] [:smartLink {:model "user" :entityId (:id u)}])) users))})
+                               (call-count))
+                             (finally
+                               (t2/delete! :model/User :id [:in (map :id users)])))))
+                _warm  (post! 2)
+                small  (post! 2)
+                large  (post! 6)]
+            (is (= small large))))))))

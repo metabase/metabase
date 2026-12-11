@@ -15,15 +15,16 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
-   [metabase.warehouse-schema.models.table :as table]
    [toucan2.core :as t2]))
 
+(set! *warn-on-reflection* true)
+
 (deftest ^:parallel fetch-field-test
-  (let [field (t2/select-one :metadata/column (mt/id :categories :id))]
+  (let [field (t2/select-one :metadata/column :id (mt/id :categories :id))]
     (is (not (me/humanize (mr/explain ::lib.schema.metadata/column field))))))
 
 (deftest ^:parallel fetch-database-test
-  (is (=? {:lib/type :metadata/database, :features set?}
+  (is (=? {:lib/type :metadata/database, :features set?, :default-schema "PUBLIC"}
           (lib.metadata/database (mt/metadata-provider))))
   (testing "Should return nil correctly"
     (is (nil? (lib.metadata.protocols/database (lib.metadata.jvm/application-database-metadata-provider Integer/MAX_VALUE))))))
@@ -93,7 +94,6 @@
               (lib.metadata.calculation/returned-columns mbql5-query))))))
 
 (deftest ^:synchronized with-temp-source-question-metadata-test
-  #_{:clj-kondo/ignore [:discouraged-var]}
   (mt/with-temp [:model/Card card {:dataset_query
                                    (mt/mbql-query venues
                                      {:joins
@@ -184,7 +184,6 @@
              (mt/id :venues :id))))))
 
 (deftest ^:synchronized persisted-info-metadata-test
-  #_{:clj-kondo/ignore [:discouraged-var]}
   (mt/with-temp [:model/Card          {card-id :id} {:dataset_query {:database (mt/id)
                                                                      :type     :query
                                                                      :query    {:source-table (mt/id :venues)}}}
@@ -221,24 +220,22 @@
     (let [mp (mt/metadata-provider)
           display-names ["Checkins" "Categories" "Orders" "People" "Products" "Reviews" "Users" "Venues"]
           metadata-fns (for [expected-display-name display-names]
-                         (fn [{:keys [id display-name active visibility-type] :as _metadata}]
+                         (fn [{:keys [id display-name active data-layer] :as _metadata}]
                            (and (= display-name expected-display-name)
                                 (true? active)
-                                (nil? visibility-type)
+                                (not= :hidden data-layer)
                                 (pos-int? id))))
           result (lib.metadata/tables mp)]
       (is (every? #(some % result) metadata-fns)))))
 
 (deftest ^:synchronized tables-not-present-test
   (testing "Non-visible tables are not returned from `tables` function (includes app db call)"
-    (doseq [visibility-type table/visibility-types]
-      (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:visibility_type visibility-type}
-        (let [mp (mt/metadata-provider)]
-          (testing visibility-type
-            (is (not-any? (fn [{:keys [display-name] :as metadata}]
-                            (when (= "Orders" display-name)
-                              metadata))
-                          (lib.metadata/tables mp)))))))))
+    (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:data_layer :hidden}
+      (let [mp (mt/metadata-provider)]
+        (is (not-any? (fn [{:keys [display-name] :as metadata}]
+                        (when (= "Orders" display-name)
+                          metadata))
+                      (lib.metadata/tables mp)))))))
 
 (deftest ^:parallel metadatas-sanity-check-test
   (testing "Make sure various supported metadata specs compile to valid SQL and we are able to run a query against the app DB with them"
@@ -271,6 +268,22 @@
               (lib.metadata/table mp (:id buyer))))
       (is (=? {:database-partitioned true}
               (lib.metadata/field mp (:id buyer-id)))))))
+
+(deftest ^:parallel data-sensitivity-metadata-test
+  (mt/with-temp [:model/Database db      {:engine :h2}
+                 :model/Table    table   {:name "CONTACTS" :db_id (:id db)}
+                 :model/Field    labeled {:name "EMAIL" :table_id (:id table) :base_type :type/Text :data_sensitivity :PII}
+                 :model/Field    plain   {:name "ID"    :table_id (:id table) :base_type :type/Integer}]
+    (let [mp (lib.metadata.jvm/application-database-metadata-provider (:id db))]
+      (testing "a labeled field carries the label as a keyword under the kebab-case key"
+        (let [col (lib.metadata/field mp (:id labeled))]
+          (is (=? {:data-sensitivity :PII} col))
+          (is (not (me/humanize (mr/explain ::lib.schema.metadata/column col))))))
+      (testing "an unlabeled field carries nil"
+        (let [col (lib.metadata/field mp (:id plain))]
+          (is (contains? col :data-sensitivity))
+          (is (nil? (:data-sensitivity col)))
+          (is (not (me/humanize (mr/explain ::lib.schema.metadata/column col)))))))))
 
 (deftest ^:parallel instance->metadata-normalize-column-test
   (testing "instance->metadata should normalize column metadata"

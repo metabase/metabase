@@ -1,20 +1,18 @@
 /* istanbul ignore file */
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupUserRecipientsEndpoint } from "__support__/server-mocks";
 import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
+import { createMockDashboardState, createMockState } from "__support__/state";
 import type { Screen } from "__support__/ui";
-import { renderWithProviders } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import { getNextId } from "__support__/utils";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
 import { isEmbeddingSdk as mockIsEmbeddingSdk } from "metabase/embedding-sdk/config";
 import type { SelectedTabId } from "metabase/redux/store";
-import {
-  createMockDashboardState,
-  createMockState,
-} from "metabase/redux/store/mocks";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
   Dashboard,
@@ -22,6 +20,7 @@ import type {
   DashboardSubscription,
   DashboardTab,
   TokenFeatures,
+  UserListResult,
 } from "metabase-types/api";
 import {
   createMockActionDashboardCard,
@@ -104,6 +103,7 @@ type SetupOpts = {
     lastName: string;
   };
   pulseListDelay?: number;
+  recipients?: UserListResult[];
 };
 
 export function setup({
@@ -121,6 +121,7 @@ export function setup({
   pulses = [],
   currentUser,
   pulseListDelay = 0,
+  recipients = [user],
 }: SetupOpts = {}) {
   const dashboard = createMockDashboard({
     dashcards,
@@ -141,7 +142,7 @@ export function setup({
       name: "Email",
       allows_recipients: true,
       recipients: ["user", "email"],
-      schedules: ["hourly"],
+      schedules: ["hourly", "daily", "weekly", "monthly"],
       configured: true,
     };
   }
@@ -151,7 +152,7 @@ export function setup({
       type: "slack",
       name: "Slack",
       allows_recipients: false,
-      schedules: ["hourly"],
+      schedules: ["hourly", "daily", "weekly", "monthly"],
       configured: true,
       fields: [
         {
@@ -175,7 +176,7 @@ export function setup({
   setupNotificationChannelsEndpoints(channelData.channels);
 
   setupUserRecipientsEndpoint({
-    users: [user],
+    users: recipients,
   });
 
   fetchMock.get({
@@ -241,6 +242,18 @@ export const hasAdvancedFilterOptionsHidden = (screen: Screen) => {
   ).not.toBeInTheDocument();
 
   return true;
+};
+
+export const selectScheduleTime = async (time = "8:00") => {
+  await userEvent.click(screen.getByTestId("select-time"));
+  await userEvent.click(screen.getByRole("option", { name: time }));
+};
+
+export const pickFrequency = async (frequency: string) => {
+  await userEvent.click(screen.getByTestId("select-frequency"));
+  await userEvent.click(
+    within(await screen.findByRole("listbox")).getByText(frequency),
+  );
 };
 
 export const hasBasicFilterOptions = (screen: Screen) => {

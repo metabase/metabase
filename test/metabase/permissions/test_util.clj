@@ -1,7 +1,7 @@
 (ns metabase.permissions.test-util
   (:require
    [metabase.config.core :as config]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.schema :as permissions.schema]
@@ -23,13 +23,15 @@
       (finally
         (binding [perms/*allow-root-entries* true
                   perms/*allow-admin-permissions-changes* true]
-          (when config/ee-available?
-            (t2/delete! :model/Sandbox))
-          (t2/delete! :model/Permissions)
-          ;; Insert perms _before_ sandboxes because of a foreign key constraint on sandboxes.permission_id
-          (t2/insert! :model/Permissions original-perms)
-          (when config/ee-available?
-            (t2/insert! :model/Sandbox original-sandboxes)))))))
+          ;; One transaction, so that a restore that fails or is cut off leaves the rows it found rather than none.
+          (t2/with-transaction [_conn]
+            (when config/ee-available?
+              (t2/delete! :model/Sandbox))
+            (t2/delete! :model/Permissions)
+            ;; Insert perms _before_ sandboxes because of a foreign key constraint on sandboxes.permission_id
+            (t2/insert! :model/Permissions original-perms)
+            (when config/ee-available?
+              (t2/insert! :model/Sandbox original-sandboxes))))))))
 
 (defmacro with-restored-perms!
   "Runs `body`, and restores permissions and sandboxes to their original state afterwards."
@@ -52,15 +54,22 @@
       ;; TODO -- should this disabled the cache [[data-perms/*use-perms-cache?*]] ??
       (thunk)
       (finally
-        (let [existing-db-ids    (t2/select-pks-set :model/Database)
-              existing-table-ids (t2/select-pks-set :model/Table)
-              still-valid-perms  (filter
-                                  (fn [p] (and (contains? existing-db-ids (:db_id p))
-                                               (or (nil? (:table_id p))
-                                                   (contains? existing-table-ids (:table_id p)))))
-                                  original-perms)]
-          (t2/delete! :model/DataPermissions {:where select-condition})
-          (t2/insert! :model/DataPermissions still-valid-perms))))))
+        (let [existing-db-ids     (t2/select-pks-set :model/Database)
+              existing-table-ids  (t2/select-pks-set :model/Table)
+              destination-db-ids  (t2/select-pks-set :model/Database :router_database_id [:not= nil])
+              still-valid-perms   (filter
+                                   (fn [p] (and (contains? existing-db-ids (:db_id p))
+                                                (not (contains? destination-db-ids (:db_id p)))
+                                                (or (nil? (:table_id p))
+                                                    (contains? existing-table-ids (:table_id p)))))
+                                   original-perms)]
+          ;; One transaction, so that a restore that fails or is cut off leaves the rows it found rather than none:
+          ;; a database whose rows were lost here stays without them, since test setup grants them only on creation.
+          (t2/with-transaction [_conn]
+            (t2/delete! :model/DataPermissions {:where select-condition})
+            (doseq [rows (vals (into (sorted-map)
+                                     (group-by #(= :perms/transforms (:perm_type %)) still-valid-perms)))]
+              (t2/insert! :model/DataPermissions rows))))))))
 
 (defmacro with-restored-data-perms!
   "Runs `body`, and restores all permissions to their original state afterwards."
@@ -84,8 +93,9 @@
   ;; force creation of test-data if it is not already created
   (data/db)
   (with-restored-data-perms-for-group! (u/the-id (perms-group/all-users))
+    ;; Skip destination databases: they must never carry data_permissions rows (reached only via routing).
     (doseq [[perm-type _] permissions.schema/data-permissions
-            db-id         (t2/select-pks-set :model/Database)]
+            db-id         (t2/select-pks-set :model/Database :router_database_id nil)]
       (data-perms/set-database-permission! (perms-group/all-users)
                                            db-id
                                            perm-type
@@ -105,8 +115,9 @@
   ;; make sure app DB is set up and test users are created
   (initialize/initialize-if-needed! :db :test-users)
   (with-restored-data-perms-for-group! (u/the-id (perms-group/all-users))
+    ;; Skip destination databases: they must never carry data_permissions rows (reached only via routing).
     (doseq [[perm-type _] permissions.schema/data-permissions
-            db-id         (t2/select-pks-set :model/Database)]
+            db-id         (t2/select-pks-set :model/Database :router_database_id nil)]
       (data-perms/set-database-permission! (perms-group/all-users)
                                            db-id
                                            perm-type
@@ -167,6 +178,22 @@
   [group-or-id db-id perm-type value & body]
   `(do-with-db-perm-for-group! ~group-or-id ~db-id ~perm-type ~value (fn [] ~@body)))
 
+(defn do-with-db-perms-for-group!
+  "Implementation of `with-db-perms-for-group!`. Sets several data permissions for the given database to the given
+  values for the given permission group for the duration of the test, the transforms permission last since it needs
+  native query access set first."
+  [group-or-id db-id perm-type->value thunk]
+  (with-restored-data-perms-for-group! (u/the-id group-or-id)
+    (doseq [[perm-type value] (sort-by (comp #{:perms/transforms} key) perm-type->value)]
+      (data-perms/set-database-permission! group-or-id db-id perm-type value))
+    (thunk)))
+
+(defmacro with-db-perms-for-group!
+  "Runs `body`, and sets several data permissions for the given database to the given values for the given permission
+  group for the duration of the test."
+  [group-or-id db-id perm-type->value & body]
+  `(do-with-db-perms-for-group! ~group-or-id ~db-id ~perm-type->value (fn [] ~@body)))
+
 (defn do-with-data-analyst-role!
   "Implementation of `with-data-analyst-role!`. Sets the `is_data_analyst` column to true for the given user
   for the duration of the test, then restores the original value."
@@ -174,10 +201,10 @@
   (let [user-id        (u/the-id user-or-id)
         original-value (t2/select-one-fn :is_data_analyst :model/User :id user-id)]
     (try
-      (t2/update! :model/User user-id {:is_data_analyst true})
+      (t2/update! :model/User :id user-id {:is_data_analyst true})
       (thunk)
       (finally
-        (t2/update! :model/User user-id {:is_data_analyst original-value})))))
+        (t2/update! :model/User :id user-id {:is_data_analyst original-value})))))
 
 (defmacro with-data-analyst-role!
   "Runs `body` with the given user's `is_data_analyst` column set to true.

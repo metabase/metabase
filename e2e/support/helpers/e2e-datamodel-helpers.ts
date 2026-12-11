@@ -1,3 +1,4 @@
+import { UNNAMED_SCHEMA_NAME } from "metabase-lib/v1/metadata/utils/schema";
 import type {
   DatabaseId,
   FieldId,
@@ -22,7 +23,6 @@ export const DataModel = {
   Shared: {
     visitArea,
     getBasePathForArea,
-    getCheckLocation,
     getTriggeredFromArea,
     verifyAndCloseToast,
     verifyTablePreview,
@@ -31,10 +31,11 @@ export const DataModel = {
   },
   TablePicker: {
     get: getTablePicker,
+    expandDatabase: expandTablePickerDatabase,
+    expandSchema: expandTablePickerSchema,
     getDatabase: getTablePickerDatabase,
     getDatabaseToggle: getTablePickerDatabaseToggle,
     getDatabaseCheckbox,
-    getDatabases: getTablePickerDatabases,
     getSchemas: getTablePickerSchemas,
     getSchema: getTablePickerSchema,
     getSchemaToggle: getTablePickerSchemaToggle,
@@ -50,7 +51,6 @@ export const DataModel = {
   TableSection: {
     get: getTableSection,
     clickFieldsTab,
-    clickDetailsTab,
     getNameInput: getTableNameInput,
     getDescriptionInput: getTableDescriptionInput,
     getQueryBuilderLink: getTableQueryBuilderLink,
@@ -65,9 +65,7 @@ export const DataModel = {
     getFieldDescriptionInput: getTableSectionFieldDescriptionInput,
     getSortableField: getTableSectionSortableField,
     getSortableFields: getTableSectionSortableFields,
-    getVisibilityTypeInput: getTableSectionVisibilityTypeInput,
     clickField: clickTableSectionField,
-    getCloseButton: getTableSectionCloseButton,
   },
   FieldSection: {
     get: getFieldSection,
@@ -76,9 +74,7 @@ export const DataModel = {
     getDescriptionInput: getFieldDescriptionInput,
     getPreviewButton: getFieldPreviewButton,
     getFieldValuesButton: getFieldValuesButton,
-    getDataType: getFieldDataType,
     getCoercionToggle: getFieldCoercionToggle,
-    getCoercionInput: getFieldCoercionInput,
     getSemanticTypeInput: getFieldSemanticTypeInput,
     getSemanticTypeCurrencyInput: getFieldSemanticTypeCurrencyInput,
     getSemanticTypeFkTarget: getFieldSemanticTypeFkTargetInput,
@@ -87,11 +83,7 @@ export const DataModel = {
     getDisplayValuesInput: getFieldDisplayValuesInput,
     getDisplayValuesFkTargetInput: getFieldDisplayValuesFkTargetInput,
     getUnfoldJsonInput: getFieldUnfoldJsonInput,
-    getStyleInput: getFieldStyleInput,
-    getMiniBarChartToggle: getFieldMiniBarChartToggle,
-    getMultiplyByNumberInput: getFieldMultiplyByNumberInput,
     getPrefixInput: getFieldPrefixInput,
-    getSuffixInput: getFieldSuffixInput,
     getCloseButton: getFieldSectionCloseButton,
   },
   PreviewSection: {
@@ -103,19 +95,13 @@ export const DataModel = {
     getEmptyState: getSegmentListEmptyState,
     getNewSegmentLink: getSegmentListNewLink,
     getSegment: getSegmentListItem,
-    getSegments: getSegmentListItems,
   },
   SegmentEditor: {
     get: getSegmentEditor,
     getNameInput: getSegmentEditorNameInput,
-    getDescriptionInput: getSegmentEditorDescriptionInput,
     getFilterPlaceholder: getSegmentEditorFilterPlaceholder,
-    getPreviewLink: getSegmentEditorPreviewLink,
     getSaveButton: getSegmentEditorSaveButton,
-    getCancelButton: getSegmentEditorCancelButton,
     getActionsButton: getSegmentEditorActionsButton,
-    getBreadcrumb: getSegmentEditorBreadcrumb,
-    getDefinitionTab: getSegmentEditorDefinitionTab,
     getRevisionHistoryTab: getSegmentEditorRevisionHistoryTab,
     getDependenciesTab: getSegmentEditorDependenciesTab,
   },
@@ -149,10 +135,7 @@ export const DataModel = {
   SourceReplacement: {
     getModal: getSourceReplacementModal,
     getConfirmationModal: getSourceReplacementConfirmationModal,
-    getReplaceButton: getSourceReplacementReplaceButton,
-    getCancelButton: getSourceReplacementCancelButton,
     getTargetPickerButton: getSourceReplacementTargetPickerButton,
-    getDependentsTab: getSourceReplacementDependentsTab,
     getFindAndReplaceButton: getSourceReplacementFindAndReplaceButton,
   },
 };
@@ -175,7 +158,9 @@ function visit({
   basePath?: string;
 } = {}) {
   const normalizedBasePath = getNormalizedBasePath(basePath);
-  cy.intercept("GET", "/api/database").as("datamodel/visit/databases");
+  cy.intercept({ method: "GET", pathname: "/api/database" }).as(
+    "datamodel/visit/databases",
+  );
   cy.intercept("GET", "/api/database/*").as("datamodel/visit/database");
   cy.intercept("GET", "/api/table/*/query_metadata*").as(
     "datamodel/visit/metadata",
@@ -288,12 +273,74 @@ function getTablePickerDatabase(name: string) {
     .filter(`:contains("${name}")`);
 }
 
-function getTablePickerDatabaseToggle(name: string) {
-  return getTablePickerDatabase(name).find("[aria-expanded]");
+let tablePickerExpandCount = 0;
+
+/**
+ * Expands a database row in the table picker via its toggle, waits for the
+ * schemas request (and, for a lone schema, the dependent tables request) to
+ * resolve, and asserts the children rendered.
+ */
+function expandTablePickerDatabase(name: string) {
+  tablePickerExpandCount += 1;
+  const schemasAlias = `tablePickerSchemas${tablePickerExpandCount}`;
+  const tablesAlias = `tablePickerTables${tablePickerExpandCount}`;
+  cy.intercept("GET", "/api/database/*/schemas?*").as(schemasAlias);
+  cy.intercept("GET", "/api/database/*/schema/*").as(tablesAlias);
+
+  getTablePickerDatabaseToggle(name).should(
+    "have.attr",
+    "aria-expanded",
+    "false",
+  );
+  getTablePickerDatabaseToggle(name).click();
+
+  cy.wait(`@${schemasAlias}`, { timeout: 25000 }).then(({ response }) => {
+    expect(response?.statusCode).to.eq(200);
+    const schemas = response?.body;
+    if (
+      Array.isArray(schemas) &&
+      (schemas.length === 1 || schemas.includes(UNNAMED_SCHEMA_NAME))
+    ) {
+      cy.wait(`@${tablesAlias}`, { timeout: 25000 }).then(
+        ({ response: tablesResponse }) => {
+          expect(tablesResponse?.statusCode).to.eq(200);
+        },
+      );
+    }
+  });
+
+  getTablePickerDatabaseToggle(name).should(
+    "have.attr",
+    "aria-expanded",
+    "true",
+  );
 }
 
-function getTablePickerDatabases() {
-  return cy.findAllByTestId("tree-item").filter('[data-type="database"]');
+/**
+ * Expands a schema row in the table picker and synchronizes on its tables
+ * being loaded, mirroring expandTablePickerDatabase.
+ */
+function expandTablePickerSchema(name: string) {
+  tablePickerExpandCount += 1;
+  const tablesAlias = `tablePickerTables${tablePickerExpandCount}`;
+  cy.intercept("GET", "/api/database/*/schema/*").as(tablesAlias);
+
+  getTablePickerSchemaToggle(name).should(
+    "have.attr",
+    "aria-expanded",
+    "false",
+  );
+  getTablePickerSchemaToggle(name).click();
+
+  cy.wait(`@${tablesAlias}`, { timeout: 25000 }).then(({ response }) => {
+    expect(response?.statusCode).to.eq(200);
+  });
+
+  getTablePickerSchemaToggle(name).should("have.attr", "aria-expanded", "true");
+}
+
+function getTablePickerDatabaseToggle(name: string) {
+  return getTablePickerDatabase(name).find("[aria-expanded]");
 }
 
 function getTablePickerSchema(name: string) {
@@ -336,16 +383,8 @@ function clickFieldsTab() {
   cy.findByRole("tab", { name: /Fields/ }).click();
 }
 
-function clickDetailsTab() {
-  cy.findByRole("tab", { name: /Details/ }).click();
-}
-
 function getTableSection() {
   return cy.findByTestId("table-section");
-}
-
-function getTableSectionHeader() {
-  return cy.findByTestId("table-section-header");
 }
 
 function getTableNameInput() {
@@ -398,10 +437,6 @@ function getTableSectionSortableFields() {
   return getTableSection().findAllByRole("listitem");
 }
 
-function getTableSectionVisibilityTypeInput() {
-  return getTableSection().findByRole("textbox", { name: "Visibility layer" });
-}
-
 function getTableSectionFieldNameInput(name: string) {
   return getTableSectionField(name).findByPlaceholderText(
     "Give this field a name",
@@ -422,10 +457,6 @@ function clickTableSectionField(name: string) {
     .findByRole("img")
     .scrollIntoView()
     .click();
-}
-
-function getTableSectionCloseButton() {
-  return getTableSectionHeader().findByRole("link", { name: /close/ });
 }
 
 /** field section helpers */
@@ -460,16 +491,8 @@ function getRawFieldName() {
   return getFieldSection().findByLabelText("Field name");
 }
 
-function getFieldDataType() {
-  return getFieldSection().findByLabelText("Data type");
-}
-
 function getFieldCoercionToggle() {
   return getFieldSection().findByLabelText("Cast to a specific data type");
-}
-
-function getFieldCoercionInput() {
-  return getFieldSection().findByPlaceholderText("Select data type");
 }
 
 function getFieldSemanticTypeInput() {
@@ -506,28 +529,12 @@ function getFieldUnfoldJsonInput() {
   );
 }
 
-function getFieldMiniBarChartToggle() {
-  return getFieldSection().findByLabelText("Show a mini bar chart");
-}
-
-function getFieldMultiplyByNumberInput() {
-  return getFieldSection().findByLabelText("Multiply by a number");
-}
-
-function getFieldStyleInput() {
-  return getFieldSection().findByLabelText("Style");
-}
-
 function getFieldPrefixInput() {
   return getFieldSection().findByTestId("prefix");
 }
 
-function getFieldSuffixInput() {
-  return getFieldSection().findByTestId("suffix");
-}
-
 function getFieldSectionCloseButton() {
-  return getFieldSectioHeader().findByRole("link", { name: /close/ });
+  return getFieldSectioHeader().findByRole("link", { name: /close/i });
 }
 
 /** preview section helpers */
@@ -572,10 +579,6 @@ function getSegmentListItem(name: string) {
   return getSegmentList().findByRole("listitem", { name });
 }
 
-function getSegmentListItems() {
-  return getSegmentList().findAllByRole("listitem");
-}
-
 /** segment editor helpers */
 
 function getSegmentEditor() {
@@ -588,36 +591,16 @@ function getSegmentEditorNameInput() {
   return getSegmentEditor().findByPlaceholderText("New segment");
 }
 
-function getSegmentEditorDescriptionInput() {
-  return getSegmentEditor().findByLabelText("Give it a description");
-}
-
 function getSegmentEditorFilterPlaceholder() {
   return getSegmentEditor().findByText("Add filters to narrow your answer");
-}
-
-function getSegmentEditorPreviewLink() {
-  return getSegmentEditor().findByRole("link", { name: /Preview/i });
 }
 
 function getSegmentEditorSaveButton() {
   return getSegmentEditor().button("Save");
 }
 
-function getSegmentEditorCancelButton() {
-  return getSegmentEditor().button("Cancel");
-}
-
 function getSegmentEditorActionsButton() {
   return cy.findByLabelText("Segment actions");
-}
-
-function getSegmentEditorBreadcrumb(tableName: string) {
-  return cy.findByText(tableName);
-}
-
-function getSegmentEditorDefinitionTab() {
-  return cy.findByTestId("segment-pane-header").findByText("Definition");
 }
 
 function getSegmentEditorRevisionHistoryTab() {
@@ -681,7 +664,8 @@ function getMeasureEditorNameInput() {
 }
 
 function getMeasureEditorDescriptionInput() {
-  return getMeasureEditor().findByLabelText("Give it a description");
+  getMeasureEditor().findByLabelText("Give it a description").click();
+  return getMeasureEditor().findByPlaceholderText("Only if it really needs it");
 }
 
 function getMeasureEditorAggregationPlaceholder() {
@@ -754,13 +738,6 @@ export function getBasePathForArea(area: Area) {
   return () => (area === "admin" ? "/admin/datamodel" : "/data-studio/data");
 }
 
-export function getCheckLocation(area: Area) {
-  return (path: string) => {
-    const basePath = getBasePathForArea(area)();
-    cy.location("pathname").should("eq", `${basePath}${path}`);
-  };
-}
-
 export function getTriggeredFromArea(area: Area) {
   return () => (area === "admin" ? "admin" : "data_studio");
 }
@@ -805,13 +782,33 @@ function verifyTablePreview({
     });
 
     if (description != null) {
-      cy.findByTestId("header-cell").realHover();
+      hoverHeaderCell();
     }
   });
 
   if (description != null) {
     hovercard().should("contain.text", description);
   }
+}
+
+// Open the preview's column-description hovercard. The hovercard opens on a
+// delayed `openDelay` timer, and a single one-shot `realHover()` can miss it:
+// after `cy.wait("@dataset")` the table re-renders on a microtask (fetch
+// resolution) and Chrome v133+ headless hit-tests CDP mouse events
+// differently, either of which drops the hover and cancels the open timer,
+// leaving the hovercard permanently absent for that attempt. Re-query the cell
+// for each dispatch so the events land on the post-render DOM node, and fire
+// both `mouseover` (bubbles → React 18 synthetic onMouseEnter for any wrapper)
+// and `mouseenter` (for native useEventListener handlers Mantine attaches
+// directly to the cell).
+function hoverHeaderCell() {
+  const headerCell = () =>
+    cy
+      .findByTestId("header-cell")
+      .findByTestId("cell-data")
+      .should("be.visible");
+  headerCell().trigger("mouseenter", { force: true });
+  headerCell().trigger("mouseover", { force: true });
 }
 
 function verifyObjectDetailPreview({
@@ -855,14 +852,11 @@ function getInterceptsForArea(area: Area) {
   cy.intercept("PUT", "/api/table").as("updateTables");
   cy.intercept("PUT", "/api/table/*").as("updateTable");
 
+  cy.intercept({ method: "GET", pathname: "/api/database" }).as("databases");
+
   if (area === "admin") {
-    cy.intercept("GET", "/api/database?*").as("databases");
     cy.intercept("GET", "/api/field/*/values").as("fieldValues");
     cy.intercept("PUT", "/api/table/*").as("updateTable");
-  }
-
-  if (area === "data studio") {
-    cy.intercept("GET", "/api/database").as("databases");
   }
 }
 
@@ -876,27 +870,11 @@ function getSourceReplacementConfirmationModal() {
   return modal().should("have.length", 2).last();
 }
 
-function getSourceReplacementReplaceButton() {
-  return getSourceReplacementModal().findByRole("button", {
-    name: /Replace data source/,
-  });
-}
-
-function getSourceReplacementCancelButton() {
-  return getSourceReplacementModal().findByRole("button", { name: "Cancel" });
-}
-
 function getSourceReplacementTargetPickerButton() {
   return getSourceReplacementModal().contains(
     "button",
     "Pick a table, model, or saved question",
   );
-}
-
-function getSourceReplacementDependentsTab(count: number) {
-  return getSourceReplacementModal().findByRole("tab", {
-    name: new RegExp(`${count} items? will be changed`),
-  });
 }
 
 function getSourceReplacementFindAndReplaceButton() {

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
@@ -164,6 +165,8 @@ export function DatasetsList({
           ...createDataSource("card", card.id, card.name),
           display: card.display,
           result_metadata: card.result_metadata,
+          moderated_status:
+            "moderated_status" in card ? card.moderated_status : null,
           notRecommended: false,
         }));
     }
@@ -201,6 +204,7 @@ export function DatasetsList({
         ...createDataSource("card", +card.id, card.name),
         display: card.display,
         result_metadata: card.result_metadata,
+        moderated_status: card.moderated_status,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -233,18 +237,18 @@ export function DatasetsList({
 
   return (
     <Flex
-      gap="xs"
+      gap="xxs"
       direction="column"
       data-testid="datasets-list"
       style={{ overflow: "auto", ...style }}
     >
       {debouncedIsFetching && (
         <>
-          <Skeleton height={30} radius="sm" />
-          <Skeleton height={30} mt={6} radius="sm" />
-          <Skeleton height={30} mt={6} radius="sm" />
-          <Skeleton height={30} mt={6} radius="sm" />
-          <Skeleton height={30} mt={6} radius="sm" />
+          <Skeleton height={30} radius="xs" />
+          <Skeleton height={30} mt={6} radius="xs" />
+          <Skeleton height={30} mt={6} radius="xs" />
+          <Skeleton height={30} mt={6} radius="xs" />
+          <Skeleton height={30} mt={6} radius="xs" />
         </>
       )}
       {items && items.length === 0 && (

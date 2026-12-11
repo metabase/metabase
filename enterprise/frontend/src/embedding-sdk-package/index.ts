@@ -14,6 +14,10 @@ defineGlobalDependencies();
 export { CollectionBrowser } from "./components/public/CollectionBrowser";
 export { CreateQuestion } from "./components/public/CreateQuestion";
 export { CreateDashboardModal } from "./components/public/CreateDashboardModal";
+export {
+  DataApp,
+  type DataAppProps,
+} from "./data-apps/public/components/DataApp";
 export { EditableDashboard } from "./components/public/dashboard/EditableDashboard";
 export { InteractiveDashboard } from "./components/public/dashboard/InteractiveDashboard";
 export { StaticDashboard } from "./components/public/dashboard/StaticDashboard";
@@ -33,7 +37,6 @@ export { useAction } from "./hooks/public/use-action";
 export type {
   ActionExecuteError,
   ActionKind,
-  ActionResultForBulk,
   ActionResultForCreate,
   ActionResultForDelete,
   ActionResultForKind,
@@ -42,9 +45,21 @@ export type {
   AnyActionResult,
   UseActionResult,
 } from "./hooks/public/use-action";
-
 export { defineMetabaseAuthConfig } from "./lib/public/define-metabase-auth-config";
 export { defineMetabaseTheme } from "./lib/public/define-metabase-theme";
+
+export {
+  DataAppRouter,
+  type DataAppRouterProps,
+} from "./data-apps/public/components/DataAppRouter";
+export {
+  DataAppLink,
+  type DataAppLinkProps,
+} from "./data-apps/public/components/DataAppLink";
+export {
+  useDataAppLocation,
+  type UseDataAppLocationResult,
+} from "./data-apps/public/hooks/use-data-app-location";
 
 export {
   type CollectionBrowserProps,
@@ -72,6 +87,7 @@ export {
   type InteractiveQuestionQuestionSettingsProps,
   type InteractiveQuestionQuestionSettingsDropdownProps,
   type InteractiveQuestionQuestionVisualizationProps,
+  type InteractiveQuestionRefreshButtonProps,
   type InteractiveQuestionResetButtonProps,
   type InteractiveQuestionSaveButtonProps,
   type InteractiveQuestionSaveQuestionFormProps,
@@ -119,6 +135,7 @@ export type {
   MetabaseCollection,
   MetabaseCollectionItem,
   MetabaseDataPointObject,
+  MetabaseQueryObject,
   MetabaseDashboard,
   MetabaseDashboardPluginsConfig,
   MetabaseEmbeddingColorKeyV2,
@@ -127,6 +144,7 @@ export type {
   MetabaseFontFamily,
   MetabaseGlobalPluginsConfig,
   ProtectedColorKey,
+  MetabaseCard,
   MetabasePluginsConfig,
   MetabaseQuestion,
   MetabaseTheme,
@@ -137,12 +155,17 @@ export type {
   MetabotAgentTextMessage,
   MetabotChartProps,
   MetabotErrorMessage,
+  MetabotIncompleteResponse,
   MetabotMessage,
   MetabotUserTextMessage,
+  NavigatedEntityParameterChangePayload,
+  NavigatedEntityParameters,
+  NavigationId,
   ParameterChangeSource,
   ParameterChangePayload,
   UseMetabotResult,
   SdkEntityToken,
+  SdkBrowserCollectionId,
   SdkCollectionId,
   SdkDashboardId,
   SdkDashboardEntityPublicProps,
@@ -159,7 +182,19 @@ export type {
   SdkUserId,
   SqlParameterValues,
   SdkActionId,
+  SdkActionDefinition,
+  SdkActionInput,
+  SdkLegacyActionDefinition,
 } from "embedding-sdk-bundle/types";
+export type {
+  FieldSchema,
+  QueryData,
+  RowValue,
+  SchemaColumn,
+  SchemaJavaScriptType,
+  SchemaRow,
+} from "./hooks/public/data-schema";
+export type { QueryQuestionResult } from "embedding-sdk-bundle/lib/query-question";
 
 export type {
   EmbeddingEntityType,

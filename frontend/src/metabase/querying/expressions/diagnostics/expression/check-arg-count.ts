@@ -40,14 +40,13 @@ export function checkArgCount({
         );
       }
     } else {
-      const expectedArgsLength = args.length;
-      const maxArgCount = hasOptions
-        ? expectedArgsLength + 1
-        : expectedArgsLength;
-      if (
-        operands.length < expectedArgsLength ||
-        operands.length > maxArgCount
-      ) {
+      const minArgCount = args.length;
+      const maxArgCount = hasOptions ? minArgCount + 1 : clause.args.length;
+      if (operands.length < minArgCount || operands.length > maxArgCount) {
+        const expectedArgsLength =
+          operands.length > maxArgCount && !hasOptions
+            ? maxArgCount
+            : minArgCount;
         error(
           node,
           ngettext(

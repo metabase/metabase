@@ -1,15 +1,24 @@
 import { useDisclosure } from "@mantine/hooks";
-import { type PropsWithChildren, useMemo } from "react";
+import { type PropsWithChildren, useEffect, useMemo } from "react";
 import { jt, t } from "ttag";
 
+import { useSdkComponentPerformance } from "embedding-sdk-bundle/analytics/sdk-first-component-performance/react";
 import { useSdkSelector } from "embedding-sdk-bundle/store";
 import { getErrorComponent } from "embedding-sdk-bundle/store/selectors";
 import type { SdkErrorComponentProps } from "embedding-sdk-bundle/types";
 import { ERROR_DOC_LINKS } from "embedding-sdk-shared/errors";
 import type { MetabaseErrorCode } from "embedding-sdk-shared/errors/error-code";
-import { Alert } from "metabase/common/components/Alert";
 import { EMBEDDING_SDK_PORTAL_ROOT_ELEMENT_ID } from "metabase/embedding-sdk/config";
-import { Anchor, Box, Center, Code, Flex, Portal } from "metabase/ui";
+import {
+  Alert,
+  Anchor,
+  Box,
+  Center,
+  Code,
+  Flex,
+  Icon,
+  Portal,
+} from "metabase/ui";
 
 export const SdkError = ({
   message,
@@ -20,6 +29,15 @@ export const SdkError = ({
   const [visible, { close }] = useDisclosure(true);
 
   const CustomError = useSdkSelector(getErrorComponent);
+
+  const componentPerformance = useSdkComponentPerformance();
+  useEffect(() => {
+    // A "fixed" error is a banner over the page (e.g. the bundle and instance version mismatch), and the component still loads
+    if (type === "relative") {
+      // We don't know what failed here (init, not found, token error...), so we send no `error`
+      componentPerformance?.finish({ result: "failure" });
+    }
+  }, [componentPerformance, type]);
 
   const errorMessage = useMemo(() => {
     if (error && "code" in error && typeof error.code === "string") {
@@ -95,7 +113,25 @@ export function SdkPortalErrorWrapper({ children }: PropsWithChildren) {
 
 const DefaultErrorMessage = ({ message, onClose }: SdkErrorComponentProps) => (
   <Box p="sm" maw={600}>
-    <Alert variant="error" icon="warning" onClose={onClose}>
+    <Alert
+      color="error"
+      icon={<Icon name="warning" />}
+      withCloseButton={Boolean(onClose)}
+      onClose={onClose}
+      styles={{
+        root: { background: "var(--alert-bg)" },
+        closeButton: {
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 0,
+          border: 0,
+          background: "transparent",
+          appearance: "none",
+          cursor: "pointer",
+        },
+      }}
+    >
       <Box
         style={{
           WebkitLineClamp: 2,

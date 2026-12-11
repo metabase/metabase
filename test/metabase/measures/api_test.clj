@@ -2,6 +2,7 @@
   "Tests for /api/measure endpoints."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.measures.api-test]}}}}}}
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.api.response :as api.response]
    [metabase.lib-be.core :as lib-be]
@@ -57,18 +58,29 @@
   (testing "POST /api/measure"
     (is (=? {:errors {:name "value must be a non-blank string."}}
             (mt/user-http-request :crowberto :post 400 "measure" {})))
-    (is (=? {:errors {:definition "Value must be a map."}}
+    (is (=? {:errors {:definition "value must be a valid MBQL query with a source table."}}
             (mt/user-http-request :crowberto :post 400 "measure" {:name "abc"})))
-    (is (=? {:errors {:definition "Value must be a map."}}
-            (mt/user-http-request :crowberto :post 400 "measure" {:name       "abc"
-                                                                  :definition "foobar"})))
-    (testing "definition must specify a source table"
-      (is (= "Measure definition must specify a source table."
-             (mt/user-http-request :crowberto :post 400 "measure" {:name       "abc"
-                                                                   :definition {}})))
-      (is (= "Measure definition must specify a source table."
-             (mt/user-http-request :crowberto :post 400 "measure" {:name       "abc"
-                                                                   :definition {:aggregation [[:count]]}}))))))
+    (testing "a non-map definition is rejected while decoding, so the body is the message rather than :errors"
+      (is (=? "value must be a valid MBQL query."
+              (mt/user-http-request :crowberto :post 400 "measure" {:name       "abc"
+                                                                    :definition "foobar"}))))
+    (testing "a definition that isn't a full MBQL query (e.g. a bare MBQL4 fragment) is rejected"
+      (is (=? "Query must include :lib/type or :type"
+              (mt/user-http-request :crowberto :post 400 "measure" {:name       "abc"
+                                                                    :definition {:aggregation [[:count]]}}))))))
+
+(deftest blank-measure-name-test
+  (testing "a whitespace-only name is refused on create and update"
+    (is (=? {:errors {:name "value must be a non-blank string."}}
+            (mt/user-http-request :crowberto :post 400 "measure"
+                                  {:name       "   "
+                                   :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))})))
+    (mt/with-temp [:model/Measure {:keys [id]} {}]
+      (is (contains? (:errors (mt/user-http-request :crowberto :put 400 (str "measure/" id)
+                                                    {:name "   " :revision_message "blank"})) :name))
+      (is (=? {:name "Renamed"}
+              (mt/user-http-request :crowberto :put 200 (str "measure/" id)
+                                    {:name "Renamed" :revision_message "rename"}))))))
 
 (deftest create-measure-test
   (testing "POST /api/measure"
@@ -92,12 +104,11 @@
 (deftest update-permissions-test
   (testing "PUT /api/measure/:id"
     (testing "test security. requires superuser perms"
-      (mt/with-temp [:model/Measure measure {:table_id   (mt/id :venues)
-                                             :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+      (mt/with-temp [:model/Measure measure {}]
         (is (= "You don't have permissions to do that."
                (mt/user-http-request :rasta :put 403 (str "measure/" (:id measure))
                                      {:name             "abc"
-                                      :definition       {}
+                                      :definition       (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))
                                       :revision_message "something different"})))))))
 
 (deftest update-input-validation-test
@@ -109,23 +120,25 @@
     (is (=? {:errors {:revision_message "value must be a non-blank string."}}
             (mt/user-http-request :crowberto :put 400 "measure/1" {:name             "abc"
                                                                    :revision_message ""})))
-    (is (=? {:errors {:definition "nullable map"}}
+    (is (=? "value must be a valid MBQL query."
             (mt/user-http-request :crowberto :put 400 "measure/1" {:name             "abc"
                                                                    :revision_message "123"
                                                                    :definition       "foobar"})))))
 
 (deftest update-definition-table-test
   (testing "PUT /api/measure/:id"
-    (testing "an updated definition must still specify a source table"
-      (mt/with-temp [:model/Measure {:keys [id]} {:table_id   (mt/id :venues)
-                                                  :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
-        (is (= "Measure definition must specify a source table."
-               (mt/user-http-request :crowberto :put 400 (str "measure/" id)
-                                     {:revision_message "no more source table"
-                                      :definition       {}})))))
+    (testing "an updated definition must still be a valid MBQL query with a source table"
+      (mt/with-temp [:model/Measure {:keys [id]} {}]
+        (let [response (mt/user-http-request :crowberto :put 400 (str "measure/" id)
+                                             {:revision_message "no more source table"
+                                              :definition       {}})]
+          (is (=? {:errors {:definition some?}} response))
+          ;; The schema's own rule has to render, wherever malli files it. It used to be a
+          ;; `deferred-tru` under `:error/message`, which malli could not stringify, so the reason
+          ;; never reached the caller at all.
+          (is (str/includes? (pr-str response) "measure definition must have a source table")))))
     (testing "a definition that moves the Measure to another table keeps table_id in sync"
-      (mt/with-temp [:model/Measure {:keys [id]} {:table_id   (mt/id :venues)
-                                                  :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+      (mt/with-temp [:model/Measure {:keys [id]} {:definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
         (mt/user-http-request :crowberto :put 200 (str "measure/" id)
                               {:revision_message "move to checkins"
                                :definition       (mbql5-measure-definition (mt/id :checkins) (mt/id :checkins :user_id))})
@@ -134,8 +147,7 @@
 
 (deftest update-test
   (testing "PUT /api/measure/:id"
-    (mt/with-temp [:model/Measure {:keys [id]} {:table_id   (mt/id :venues)
-                                                :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+    (mt/with-temp [:model/Measure {:keys [id]} {}]
       (is (=? {:name        "Updated Measure"
                :description nil
                :creator_id  (mt/user->id :rasta)
@@ -156,8 +168,7 @@
 (deftest partial-update-test
   (testing "PUT /api/measure/:id"
     (testing "Can I update a measure's name without specifying all fields?"
-      (mt/with-temp [:model/Measure measure {:table_id   (mt/id :venues)
-                                             :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+      (mt/with-temp [:model/Measure measure {}]
         ;; just make sure API call doesn't barf
         (is (some? (mt/user-http-request :crowberto :put 200 (str "measure/" (u/the-id measure))
                                          {:name             "Cool name"
@@ -166,8 +177,7 @@
 (deftest archive-test
   (testing "PUT /api/measure/:id"
     (testing "Can we archive a Measure with the PUT endpoint?"
-      (mt/with-temp [:model/Measure {:keys [id]} {:table_id   (mt/id :venues)
-                                                  :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+      (mt/with-temp [:model/Measure {:keys [id]} {}]
         (is (map? (mt/user-http-request :crowberto :put 200 (str "measure/" id)
                                         {:archived true, :revision_message "Archive the Measure"})))
         (is (true?
@@ -176,9 +186,7 @@
 (deftest unarchive-test
   (testing "PUT /api/measure/:id"
     (testing "Can we unarchive a Measure with the PUT endpoint?"
-      (mt/with-temp [:model/Measure {:keys [id]} {:archived   true
-                                                  :table_id   (mt/id :venues)
-                                                  :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+      (mt/with-temp [:model/Measure {:keys [id]} {:archived true}]
         (is (map? (mt/user-http-request :crowberto :put 200 (str "measure/" id)
                                         {:archived false, :revision_message "Unarchive the Measure"})))
         (is (= false
@@ -189,8 +197,7 @@
 (deftest fetch-measure-permissions-test
   (testing "GET /api/measure/:id"
     (testing "test security. Requires manage-table-metadata perms for the Table it references"
-      (mt/with-temp [:model/Measure measure {:table_id   (mt/id :venues)
-                                             :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+      (mt/with-temp [:model/Measure measure {}]
         (mt/with-no-data-perms-for-all-users!
           (is (= "You don't have permissions to do that."
                  (mt/user-http-request :rasta :get 403 (str "measure/" (u/the-id measure))))))))))
@@ -199,8 +206,7 @@
   (testing "a data-analyst role (manage-table-metadata, not superuser) can read but not write measures
            without unrestricted view-data on the underlying table"
     (mt/with-no-data-perms-for-all-users!
-      (mt/with-temp [:model/Measure {measure-id :id} {:table_id   (mt/id :venues)
-                                                      :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+      (mt/with-temp [:model/Measure {measure-id :id} {}]
         (mt/with-data-analyst-role! (mt/user->id :lucky)
           (testing "GET /api/measure/:id succeeds"
             (is (=? {:id measure-id}
@@ -220,9 +226,7 @@
 
 (deftest fetch-measure-test
   (testing "GET /api/measure/:id"
-    (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
-                                                :table_id   (mt/id :venues)
-                                                :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+    (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)}]
       (mt/with-full-data-perms-for-all-users!
         (is (=? {:name        "Mock Measure"
                  :description nil
@@ -238,7 +242,6 @@
 (deftest fetch-measure-saves-dimensions-on-read-test
   (testing "GET /api/measure/:id saves dimensions and dimension_mappings to the database"
     (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
-                                                :table_id   (mt/id :venues)
                                                 :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
       (testing "no dimensions saved initially"
         (let [initial-measure (t2/select-one :model/Measure :id id)]
@@ -258,32 +261,62 @@
 (deftest fetch-measure-dimensions-have-has-field-values-test
   (testing "GET /api/measure/:id returns dimensions with has-field-values populated"
     (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
-                                                :table_id   (mt/id :venues)
                                                 :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
       (mt/with-full-data-perms-for-all-users!
         (let [response   (mt/user-http-request :rasta :get 200 (format "measure/%d" id))
               dimensions (:dimensions response)]
           (is (seq dimensions) "should have dimensions")
-          (testing "at least some dimensions have has-field-values"
-            (let [dims-with-hfv (filter :has-field-values dimensions)]
+          (testing "at least some dimensions have has_field_values"
+            (let [dims-with-hfv (filter :has_field_values dimensions)]
               (is (seq dims-with-hfv)
-                  "at least some dimensions should have has-field-values")
+                  "at least some dimensions should have has_field_values")
               (doseq [dim dims-with-hfv]
-                (is (#{"list" "search" "none"} (:has-field-values dim))
-                    (str "dimension " (:name dim) " has-field-values should be list, search, or none"))))))))))
+                (is (#{"list" "search" "none"} (:has_field_values dim))
+                    (str "dimension " (:name dim) " has_field_values should be list, search, or none"))))))))))
+
+(deftest fetch-measure-dimension-wire-format-test
+  (testing "GET /api/measure/:id and GET /api/measure/ serve dimensions and mappings with snake_case keys"
+    (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
+                                                :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+      (mt/with-full-data-perms-for-all-users!
+        (let [check-wire (fn [dimensions mappings]
+                           (doseq [dim dimensions]
+                             (is (string? (:display_name dim)))
+                             (is (string? (:effective_type dim)))
+                             (is (not (contains? dim :display-name))
+                                 (str "kebab-case :display-name leaked onto the wire: " (pr-str (keys dim))))
+                             (when (contains? dim :has_field_values)
+                               (is (string? (:has_field_values dim))))
+                             (when-let [group (:group dim)]
+                               (is (string? (:display_name group))
+                                   (str "group keys should be snake_case: " (pr-str (keys group)))))
+                             (doseq [source (:sources dim)]
+                               (is (contains? source :field-id)
+                                   (str "sources entries keep the kebab-case :field-id key: " (pr-str (keys source))))))
+                           (doseq [mapping mappings]
+                             (is (string? (:dimension_id mapping)))
+                             (is (int? (:table_id mapping)))
+                             (is (sequential? (:target mapping)))
+                             (is (not (contains? mapping :dimension-id))
+                                 (str "kebab-case :dimension-id leaked onto the wire: " (pr-str (keys mapping))))))]
+          (testing "GET /:id"
+            (let [{:keys [dimensions dimension_mappings]}
+                  (mt/user-http-request :rasta :get 200 (format "measure/%d" id))]
+              (is (seq dimensions))
+              (is (seq dimension_mappings))
+              (check-wire dimensions dimension_mappings)))
+          (testing "GET / list"
+            (let [listed (mt/user-http-request :rasta :get 200 "measure/")
+                  mine   (first (filter #(= id (:id %)) listed))]
+              (is (some? mine))
+              (check-wire (:dimensions mine) (:dimension_mappings mine)))))))))
 
 (deftest list-test
   (testing "GET /api/measure/"
-    (mt/with-temp [:model/Measure {id-1 :id} {:name       "Measure 1"
-                                              :table_id   (mt/id :venues)
-                                              :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}
-                   :model/Measure {id-2 :id} {:name       "Measure 2"
-                                              :table_id   (mt/id :products)
-                                              :definition (mbql5-measure-definition (mt/id :products) (mt/id :products :price))}
+    (mt/with-temp [:model/Measure {id-1 :id} {:name "Measure 1"}
+                   :model/Measure {id-2 :id} {:name "Measure 2"}
                    ;; archived measures shouldn't show up
-                   :model/Measure {id-3 :id} {:archived   true
-                                              :table_id   (mt/id :venues)
-                                              :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+                   :model/Measure {id-3 :id} {:archived true}]
       (mt/with-full-data-perms-for-all-users!
         (is (=? [{:id                     id-1
                   :name                   "Measure 1"
@@ -316,14 +349,12 @@
 (deftest api-accepts-mbql4-on-post-test
   (testing "POST /api/measure accepts MBQL4 definitions and returns MBQL5"
     (mt/with-model-cleanup [:model/Measure]
-      (testing "MBQL4 fragment format"
-        (let [response (mt/user-http-request
-                        :crowberto :post 200 "measure"
-                        {:name       "Fragment Measure"
-                         :definition (mbql4-fragment-definition (mt/id :venues) [[:count]])})]
-          (is (some? (:id response)))
-          (is (mbql5-definition? (:definition response))
-              "Returned definition should be MBQL5")))
+      (testing "an MBQL4 fragment is rejected with the specific normalization error"
+        (is (= "Query must include :lib/type or :type"
+               (mt/user-http-request
+                :crowberto :post 400 "measure"
+                {:name       "Fragment Measure"
+                 :definition (mbql4-fragment-definition (mt/id :venues) [[:count]])}))))
       (testing "MBQL4 full query format"
         (let [response (mt/user-http-request
                         :crowberto :post 200 "measure"
@@ -335,16 +366,13 @@
 
 (deftest api-accepts-mbql4-on-put-test
   (testing "PUT /api/measure/:id accepts MBQL4 definitions and returns MBQL5"
-    (mt/with-temp [:model/Measure {measure-id :id} {:table_id   (mt/id :venues)
-                                                    :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
-      (testing "MBQL4 fragment format"
-        (let [response (mt/user-http-request
-                        :crowberto :put 200 (str "measure/" measure-id)
-                        {:revision_message "Update with fragment"
-                         :definition       (mbql4-fragment-definition (mt/id :venues) [[:count]])})]
-          (is (= measure-id (:id response)))
-          (is (mbql5-definition? (:definition response))
-              "Returned definition should be MBQL5")))
+    (mt/with-temp [:model/Measure {measure-id :id} {:definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+      (testing "an MBQL4 fragment is rejected -- see `api-accepts-mbql4-on-post-test`"
+        (is (= "Query must include :lib/type or :type"
+               (mt/user-http-request
+                :crowberto :put 400 (str "measure/" measure-id)
+                {:revision_message "Update with fragment"
+                 :definition       (mbql4-fragment-definition (mt/id :venues) [[:count]])}))))
       (testing "MBQL4 full query format"
         (let [response (mt/user-http-request
                         :crowberto :put 200 (str "measure/" measure-id)
@@ -360,7 +388,7 @@
       (let [{measure-id :id} (mt/user-http-request
                               :crowberto :post 200 "measure"
                               {:name       "Venue Count"
-                               :definition (mbql4-fragment-definition (mt/id :venues) [[:count]])})
+                               :definition (legacy-mbql-measure-definition (mt/id) (mt/id :venues) [[:count]])})
             measure-query (mt/mbql-query venues {:aggregation [[:measure measure-id]]})
             direct-query  (mt/mbql-query venues {:aggregation [[:count]]})]
         (is (= (mt/rows (qp/process-query direct-query))
@@ -383,7 +411,6 @@
 (deftest dimension-values-test
   (testing "GET /api/measure/:id/dimension/:dimension-key/values"
     (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
-                                                :table_id   (mt/id :venues)
                                                 :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
       (mt/with-full-data-perms-for-all-users!
         (let [hydrated  (hydrate-measure id)
@@ -400,7 +427,6 @@
 (deftest dimension-search-test
   (testing "GET /api/measure/:id/dimension/:dimension-key/search"
     (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
-                                                :table_id   (mt/id :venues)
                                                 :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
       (mt/with-full-data-perms-for-all-users!
         (let [hydrated (hydrate-measure id)
@@ -415,7 +441,6 @@
 (deftest dimension-remapping-test
   (testing "GET /api/measure/:id/dimension/:dimension-key/remapping"
     (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
-                                                :table_id   (mt/id :venues)
                                                 :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
       (mt/with-full-data-perms-for-all-users!
         (let [hydrated  (hydrate-measure id)
@@ -426,3 +451,32 @@
                                                  :value "2")]
               ;; Should return [value] or [value, display-name]
               (is (= [2] response)))))))))
+
+(deftest reading-measure-records-no-audit-row-or-revision-test
+  (mt/with-premium-features #{:audit-app}
+    (mt/with-model-cleanup [:model/Measure]
+      (let [{id :id} (mt/user-http-request :crowberto :post 200 "measure"
+                                           {:name       "Synced measure"
+                                            :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))})
+            audit-id (fn [] (or (t2/select-one-fn :id :model/AuditLog {:order-by [[:id :desc]]}) 0))
+            before   (audit-id)
+            revs     (t2/count :model/Revision :model "Measure" :model_id id)]
+        (t2/update! :model/Measure :id id {:dimensions nil :dimension_mappings nil})
+        (mt/user-http-request :rasta :get 200 (str "measure/" id))
+        (testing "the read syncs the dimensions"
+          (is (seq (t2/select-one-fn :dimensions :model/Measure :id id))))
+        (testing "the sync is not an update by the reader"
+          (is (= [] (t2/select :model/AuditLog :id [:> before])))
+          (is (= revs (t2/count :model/Revision :model "Measure" :model_id id))))))))
+
+(deftest get-measure-keeps-updated-at-test
+  (testing "GET /api/measure/:id syncs dimensions of measure without changing its updated_at"
+    (mt/with-temp [:model/Measure {id :id} {:name       "Measure"
+                                            :table_id   (mt/id :venues)
+                                            :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+      (t2/update! :model/Measure :id id {:dimensions nil :dimension_mappings nil :updated_at #t "2000-01-01T00:00:00Z"})
+      (let [before (t2/select-one :model/Measure :id id)]
+        (mt/user-http-request :crowberto :get 200 (str "measure/" id))
+        (let [after (t2/select-one :model/Measure :id id)]
+          (is (seq (:dimensions after)))
+          (is (= (:updated_at before) (:updated_at after))))))))

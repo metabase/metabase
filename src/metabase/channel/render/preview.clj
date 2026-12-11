@@ -9,15 +9,16 @@
    [hickory.render :as hik.r]
    [hickory.zip :as hik.z]
    [metabase.api.common :as api]
+   [metabase.channel.db :as channel.db]
    [metabase.channel.email.result-attachment :as email.result-attachment]
    [metabase.channel.render.card :as render.card]
    [metabase.channel.render.image-bundle :as img]
+   [metabase.channel.render.markdown :as markdown]
    [metabase.channel.render.png :as png]
    [metabase.channel.render.style :as style]
    [metabase.notification.payload.core :as notification.payload]
-   [metabase.util :as u]
-   [metabase.util.markdown :as markdown]
-   [toucan2.core :as t2]))
+   [metabase.system.core :as system]
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -41,21 +42,22 @@
 
 (defn- render-csv-for-dashcard
   [part]
-  (-> part
-      (assoc-in [:card :include_csv] true)
-      (email.result-attachment/result-attachment api/*current-user-id*)
-      first
-      :content
-      slurp
-      csv-to-html-table))
+  (let [part (assoc-in part [:card :include_csv] true)]
+    (-> part
+        (email.result-attachment/result-attachment (first (email.result-attachment/download-levels [part] api/*current-user-id*)))
+        first
+        :content
+        slurp
+        csv-to-html-table)))
 
 (defn- render-one-dashcard
-  [{:keys [card dashcard result] :as dashboard-result}]
+  [{:keys [card dashcard result goal-values] :as dashboard-result}]
   (letfn [(cellfn [content]
             [:td {:style (style/style (merge table-style-map {:max-width "400px"}))}
              content])]
     (if card
-      (let [base-render (render.card/render-pulse-card :inline (render.card/defaulted-timezone card) card dashcard result)
+      (let [base-render (render.card/render-pulse-card :inline (render.card/defaulted-timezone card) card dashcard result
+                                                       {:channel.render/goal-values goal-values})
             html-src    (-> base-render :content)
             img-src     (-> base-render
                             (png/render-html-to-png 1200)
@@ -75,14 +77,14 @@
                                     :font-style              "normal"
                                     :color                   "#4c5773"
                                     :-moz-osx-font-smoothing "grayscale"})}
-         (markdown/process-markdown (:text dashboard-result) :html)])
+         (markdown/process-markdown (:text dashboard-result) :html (system/site-url))])
        (cellfn nil)])))
 
 (defn- render-dashboard-to-hiccup
   "Given a dashboard ID, renders all of the dashcards to hiccup datastructure."
   [dashboard-id]
-  (let [user              (t2/select-one :model/User)
-        dashboard         (t2/select-one :model/Dashboard :id dashboard-id)
+  (let [user              (channel.db/any-user)
+        dashboard         (channel.db/dashboard dashboard-id)
         dashboard-results (notification.payload/execute-dashboard (:id dashboard) (:id user) nil)
         render            (->> (map render-one-dashcard (map #(assoc % :dashboard-id dashboard-id) dashboard-results))
                                (into [[:tr

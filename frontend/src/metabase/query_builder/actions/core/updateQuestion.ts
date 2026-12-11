@@ -1,33 +1,36 @@
+import type { Action, ThunkDispatch } from "@reduxjs/toolkit";
 import _ from "underscore";
 
+import { cardApi } from "metabase/api";
+import { getVariableTemplateTags } from "metabase/querying/native";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { createThunkAction } from "metabase/redux";
-import {
-  onCloseQuestionInfo,
-  setUIControls,
-} from "metabase/redux/query-builder";
+import { setUIControls } from "metabase/redux/query-builder";
 import type {
   Dispatch,
   GetState,
   QueryBuilderMode,
+  State,
 } from "metabase/redux/store";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type NativeQuery from "metabase-lib/v1/queries/NativeQuery";
 
+import { UPDATE_QUESTION, onCloseQuestionInfo } from "../../store/actions";
 import {
   getIsShowingTemplateTagsEditor,
   getQueryBuilderMode,
   getQuestion,
   getRawSeries,
-} from "../../selectors";
+  getSummaryGeneratedExpressions,
+} from "../../store/selectors";
+import { reconcileSummaryFormulas } from "../../utils/summary-formulas";
+import { getAdHocQuestionWithVizSettings } from "../../utils/viz-settings";
 import { runQuestionQuery } from "../querying";
 import { setQueryBuilderMode } from "../ui";
 import { updateUrl } from "../url";
 
 import { setIsShowingTemplateTagsEditor } from "./native";
 import { computeQuestionPivotTable } from "./pivot-table";
-import { getAdHocQuestionWithVizSettings } from "./utils";
 
 function shouldTemplateTagEditorBeVisible({
   currentQuestion,
@@ -51,14 +54,10 @@ function shouldTemplateTagEditorBeVisible({
   ).isNative;
 
   const previousTags = isCurrentQuestionNative
-    ? // Unjustified type cast. FIXME
-      (
-        currentQuestion.legacyNativeQuery() as NativeQuery
-      ).variableTemplateTags()
+    ? getVariableTemplateTags(currentQuestion.query())
     : [];
   const nextTags = isNewQuestionNative
-    ? // Unjustified type cast. FIXME
-      (newQuestion.legacyNativeQuery() as NativeQuery).variableTemplateTags()
+    ? getVariableTemplateTags(newQuestion.query())
     : [];
   if (nextTags.length > previousTags.length) {
     return true;
@@ -69,6 +68,7 @@ function shouldTemplateTagEditorBeVisible({
 }
 
 export type UpdateQuestionOpts = {
+  isInPlaceColumnChange?: boolean;
   run?: boolean;
   shouldUpdateUrl?: boolean;
   shouldStartAdHocQuestion?: boolean;
@@ -77,11 +77,11 @@ export type UpdateQuestionOpts = {
 /**
  * Replaces the currently active question with the given Question object.
  */
-export const UPDATE_QUESTION = "metabase/qb/UPDATE_QUESTION";
 export const updateQuestion = (
   newQuestion: Question,
   {
     run = false,
+    isInPlaceColumnChange,
     shouldStartAdHocQuestion = true,
     shouldUpdateUrl = false,
   }: UpdateQuestionOpts = {},
@@ -93,6 +93,7 @@ export const updateQuestion = (
     newQuestion = getAdHocQuestionWithVizSettings({
       question: newQuestion,
       currentQuestion,
+      isInPlaceColumnChange,
       onCloseQuestionInfo: () => dispatch(onCloseQuestionInfo()),
       shouldStartAdHocQuestion:
         shouldStartAdHocQuestion && queryBuilderMode !== "dataset",
@@ -107,13 +108,15 @@ export const updateQuestion = (
     const computedPivotQuestion = computeQuestionPivotTable({
       question: newQuestion,
       currentQuestion,
-      rawSeries,
+      rawSeries: rawSeries ?? undefined,
     });
 
     newQuestion = computedPivotQuestion.question;
 
     if (computedPivotQuestion.shouldRun !== null) {
-      run = computedPivotQuestion.shouldRun;
+      run =
+        computedPivotQuestion.shouldRun ||
+        (run && computedPivotQuestion.hasStaleResults);
     }
 
     const isNewQuestionNative = Lib.queryDisplayInfo(
@@ -130,6 +133,17 @@ export const updateQuestion = (
     }
 
     newQuestion = newQuestion.applyTemplateTagParameters();
+
+    const generatedExpressions = getSummaryGeneratedExpressions(getState());
+    const reconciledExpressions = reconcileSummaryFormulas(
+      newQuestion.query(),
+      generatedExpressions,
+    );
+    if (reconciledExpressions.length !== generatedExpressions.length) {
+      dispatch(
+        setUIControls({ summaryGeneratedExpressions: reconciledExpressions }),
+      );
+    }
 
     await dispatch({
       type: UPDATE_QUESTION,
@@ -183,16 +197,31 @@ export const updateQuestion = (
 export const SET_ARCHIVED_QUESTION = "metabase/question/SET_ARCHIVED_QUESTION";
 export const setArchivedQuestion = createThunkAction(
   SET_ARCHIVED_QUESTION,
-  function (question, archived = true) {
-    return async function (dispatch) {
+  function (question: Question, archived: boolean = true) {
+    return async function (dispatch: ThunkDispatch<State, unknown, Action>) {
+      const card = await dispatch(
+        cardApi.endpoints.getCard.initiate(
+          { id: question.id() },
+          { forceRefetch: true, subscribe: false },
+        ),
+      ).unwrap();
       await dispatch(
-        updateQuestion(question.setArchived(archived), {
-          shouldUpdateUrl: false,
-          shouldStartAdHocQuestion: false,
-          // results can change after entering/leaving the trash
-          // due to references to questions in the trash or, so rerun after change
-          run: true,
-        }),
+        updateQuestion(
+          question.setCard({
+            ...question.card(),
+            archived,
+            can_write: card.can_write,
+            can_restore: card.can_restore,
+            can_delete: card.can_delete,
+          }),
+          {
+            shouldUpdateUrl: false,
+            shouldStartAdHocQuestion: false,
+            // results can change after entering/leaving the trash
+            // due to references to questions in the trash or, so rerun after change
+            run: true,
+          },
+        ),
       );
 
       if (archived) {

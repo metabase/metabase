@@ -1,0 +1,113 @@
+(ns metabase-enterprise.support-access-grants.db
+  "Application database queries for the support-access-grants module. Every function here is a direct Toucan 2 call with no
+  additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods, and transactions."
+  (:require
+   [malli.util :as mut]
+   [metabase-enterprise.support-access-grants.schema :as support-access-grants.schema]
+   [metabase.app-db.core :as mdb]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
+   [toucan2.core :as t2]))
+
+(mu/defn active-grant-exists?
+  "Whether a SupportAccessGrantLog is unrevoked and ends after `now`."
+  [now :- ms/TemporalInstant]
+  (t2/exists? :model/SupportAccessGrantLog :revoked_at nil :grant_end_timestamp [:> now]))
+
+(mu/defn grant
+  "The SupportAccessGrantLog with `grant-id`, or nil."
+  [grant-id :- ms/PositiveInt]
+  (t2/select-one :model/SupportAccessGrantLog :id grant-id))
+
+(mu/defn current-grant
+  "The newest unrevoked SupportAccessGrantLog that has not ended, or nil."
+  []
+  (t2/select-one :model/SupportAccessGrantLog
+                 {:where    [:and [:= :revoked_at nil]
+                             [:> :grant_end_timestamp [:now]]]
+                  :order-by [[:created_at :desc]
+                             [:id :desc]]}))
+
+(defn- grants-where
+  [include-revoked? ticket-number user-id]
+  (let [conditions (cond-> []
+                     (not include-revoked?) (conj [:= :revoked_at nil])
+                     ticket-number          (conj [:= :ticket_number ticket-number])
+                     user-id                (conj [:= :user_id user-id]))]
+    (when (seq conditions)
+      (into [:and] conditions))))
+
+(mu/defn grants-page
+  "The newest-first SupportAccessGrantLogs, optionally narrowed to `ticket-number` and `user-id` and excluding revoked
+  grants unless `include-revoked?`, paged by `limit` and `offset`."
+  [include-revoked? :- [:maybe :boolean]
+   ticket-number    :- [:maybe :string]
+   user-id          :- [:maybe ::lib.schema.id/user]
+   limit            :- ms/PositiveInt
+   offset           :- ms/IntGreaterThanOrEqualToZero]
+  (let [where (grants-where include-revoked? ticket-number user-id)]
+    (t2/select :model/SupportAccessGrantLog
+               (cond-> {:limit    limit
+                        :offset   offset
+                        :order-by [[:created_at :desc]]}
+                 where (assoc :where where)))))
+
+(mu/defn grant-count
+  "The number of SupportAccessGrantLogs [[grants-page]] would page through."
+  [include-revoked? :- [:maybe :boolean]
+   ticket-number    :- [:maybe :string]
+   user-id          :- [:maybe ::lib.schema.id/user]]
+  (let [where (grants-where include-revoked? ticket-number user-id)]
+    (t2/count :model/SupportAccessGrantLog
+              (cond-> {}
+                where (assoc :where where)))))
+
+(mu/defn insert-grant!
+  "Insert `grant` and return the new instance."
+  [grant :- (mut/select-keys ::support-access-grants.schema/support-access-grant-log.update [:user_id :ticket_number :notes :grant_start_timestamp :grant_end_timestamp])]
+  (t2/insert-returning-instance! :model/SupportAccessGrantLog grant))
+
+(mu/defn update-grant!
+  "Apply `changes` to the SupportAccessGrantLog with `grant-id`, returning the number updated."
+  [grant-id :- ms/PositiveInt
+   changes  :- (mut/select-keys ::support-access-grants.schema/support-access-grant-log.update [:revoked_at :revoked_by_user_id])]
+  (t2/update! :model/SupportAccessGrantLog :id grant-id changes))
+
+(mu/defn user
+  "The User with `user-id`, or nil."
+  [user-id :- ::lib.schema.id/user]
+  (t2/select-one :model/User :id user-id))
+
+(mu/defn user-by-email
+  "The User with `email`, or nil."
+  [email :- :string]
+  (t2/select-one :model/User :email email))
+
+(mu/defn user-superuser-flag-by-email
+  "The `:id` and `:is_superuser` of the User with `email`, or nil."
+  [email :- :string]
+  (t2/select-one [:model/User :id :is_superuser] :email email))
+
+(mu/defn user-names-and-emails
+  "A map of User ID to first name and email for `user-ids`."
+  [user-ids :- [:sequential ::lib.schema.id/user]]
+  (mdb/select-batched-map (fn [ids]
+                            (t2/select-pk->fn #(select-keys % [:first_name :email]) [:model/User :id :first_name :email]
+                                              :id [:in ids]))
+                          user-ids))
+
+(mu/defn unended-session-exists-for-user?
+  "Whether the User with `user-id` has a Session whose ending has not been recorded."
+  [user-id :- ::lib.schema.id/user]
+  (t2/exists? :model/Session :user_id user-id :ended_at nil))
+
+(mu/defn auth-identity-ids-of-user
+  "The IDs of the AuthIdentities of the User with `user-id`."
+  [user-id :- ::lib.schema.id/user]
+  (t2/select-pks-vec :model/AuthIdentity :user_id user-id))
+
+(mu/defn support-access-auth-identity-id
+  "The ID of the support-access-grant AuthIdentity of the User with `user-id`, or nil."
+  [user-id :- ::lib.schema.id/user]
+  (t2/select-one-pk :model/AuthIdentity :user_id user-id :provider "support-access-grant"))

@@ -17,23 +17,48 @@
    [metabase.collections.models.collection :as collection]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.parameters.dates :as params.dates]
+   [metabase.revisions.sql :as revisions.sql]
    [metabase.search.config :as search.config :refer [SearchableModel SearchContext]]
    [metabase.search.filter :as search.filter]
+   [metabase.search.in-place.search-model :as search-model]
    [metabase.search.in-place.util :as search.util]
    [metabase.search.permissions :as search.permissions]
+   [metabase.search.spec :as search.spec]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli :as mu])
+   [metabase.util.malli :as mu]
+   [toucan2.core :as t2])
   (:import
    (java.time LocalDate)))
 
-(def ^:private true-clause [:inline [:= 1 1]])
-(def ^:private false-clause [:inline [:= 0 1]])
+(def ^:private true-clause [:= [:inline 1] [:inline 1]])
+(def ^:private false-clause [:= [:inline 0] [:inline 1]])
+
+(def ^:private HoneySQLQuery
+  "A partially-built Honey SQL query map for the legacy (index-free) search query. Mirrors
+  `metabase.search.in-place.legacy/HoneySQLQuery` (duplicated here to avoid a circular require)."
+  [:schema
+   {:registry
+    {::expr  [:or :keyword :string number? :boolean nil?
+              [:sequential [:ref ::expr]]
+              [:set [:ref ::expr]]
+              [:ref ::query]]
+     ::query [:map {:closed true}
+              [:select    {:optional true} [:sequential [:ref ::expr]]]
+              [:from      {:optional true} [:sequential [:ref ::expr]]]
+              [:where     {:optional true} [:ref ::expr]]
+              [:with      {:optional true} [:sequential [:ref ::expr]]]
+              [:join      {:optional true} [:sequential [:ref ::expr]]]
+              [:left-join {:optional true} [:sequential [:ref ::expr]]]
+              [:union-all {:optional true} [:sequential [:ref ::expr]]]
+              [:order-by  {:optional true} [:sequential [:ref ::expr]]]
+              [:limit     {:optional true} [:ref ::expr]]]}}
+   [:ref ::query]])
 
 (def ^:private max-document-search-length
   "Cap the number of characters of a document's prose-mirror body that the legacy engine LIKE-scans.
   A leading-wildcard LIKE can't use an index, so this bounds the worst case for pathologically large
-  documents. Mirrors the appdb engine's `metabase.search.ingestion/max-searchable-value-length`."
+  documents. Mirrors the appdb engine's `metabase.search.ingestion.query/max-searchable-value-length`."
   500000)
 
 ;; ------------------------------------------------------------------------------------------------;;
@@ -49,8 +74,8 @@
   [model archived?]
   [:= (search.config/column-with-model-alias model :archived) archived?])
 
-;; Databases, transforms, and indexed-entities can't be archived
-(doseq [model ["database" "transform" "indexed-entity"]]
+;; Databases, transforms, indexed-entities, and data apps can't be archived
+(doseq [model ["database" "transform" "indexed-entity" "data-app"]]
   (defmethod archived-clause model
     [_model archived?]
     (if archived?
@@ -64,7 +89,7 @@
     false-clause ; No tables should appear in archive searches
     [:and
      [:= (search.config/column-with-model-alias model :active) true]
-     [:= (search.config/column-with-model-alias model :visibility_type) nil]]))
+     [:not= (search.config/column-with-model-alias model :data_layer) "hidden"]]))
 
 (mu/defn- search-string-clause-for-model
   [model                :- SearchableModel
@@ -73,14 +98,13 @@
   (when-let [query (:search-string search-context)]
     (into
      [:or]
-     (for [column           (->> (let [search-columns-fn (requiring-resolve 'metabase.search.in-place.legacy/searchable-columns)]
-                                   (search-columns-fn model search-native-query))
+     (for [column           (->> (search-model/searchable-columns model search-native-query)
                                  (map #(search.config/column-with-model-alias model %)))
            wildcarded-token (->> (search.util/normalize query)
                                  search.util/tokenize
                                  (map search.util/wildcard-match))]
        (cond
-         (and (= model "indexed-entity") (search.permissions/sandboxed-or-impersonated-user? search-context))
+         (and (= model "indexed-entity") (search.permissions/sandboxed-impersonated-or-routed-user? search-context))
          [:= 0 1]
 
          (and (#{"card" "dataset"} model) (= column (search.config/column-with-model-alias model :dataset_query)))
@@ -121,12 +145,12 @@
     [:= (search.config/column-with-model-alias model :creator_id) (first creator-ids)]
     [:in (search.config/column-with-model-alias model :creator_id) creator-ids]))
 
-(doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure"]]
+(doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure" "segment" "exploration"]]
   (defmethod build-optional-filter-query [:created-by model]
     [_filter model query creator-ids]
     (sql.helpers/where query (default-created-by-filter-clause model creator-ids))))
 
-(doseq [model ["card" "dataset" "metric" "dashboard" "action"]]
+(doseq [model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
   (defmethod build-optional-filter-query [:id model]
     [_filter model query ids]
     (sql.helpers/where query [:in (search.config/column-with-model-alias model :id) ids])))
@@ -138,12 +162,12 @@
   (assert (true? verified) "filter for non-verified cards is not supported")
   (if (premium-features/has-feature? :content-verification)
     (-> query
-        (sql.helpers/join :moderation_review
-                          [:= :moderation_review.moderated_item_id
+        (sql.helpers/join [(t2/table-name :model/ModerationReview) :vmr]
+                          [:= :vmr.moderated_item_id
                            (search.config/column-with-model-alias model :id)])
-        (sql.helpers/where [:= :moderation_review.status "verified"]
-                           [:= :moderation_review.moderated_item_type "card"]
-                           [:= :moderation_review.most_recent true]))
+        (sql.helpers/where [:= :vmr.status "verified"]
+                           [:= :vmr.moderated_item_type "card"]
+                           [:= :vmr.most_recent true]))
     (sql.helpers/where query false-clause)))
 
 (defmethod build-optional-filter-query [:verified "dataset"]
@@ -159,20 +183,21 @@
   (assert (true? verified) "filter for non-verified dashboards is not supported")
   (if (premium-features/has-feature? :content-verification)
     (-> query
-        (sql.helpers/join :moderation_review
-                          [:= :moderation_review.moderated_item_id
+        (sql.helpers/join [(t2/table-name :model/ModerationReview) :vmr]
+                          [:= :vmr.moderated_item_id
                            (search.config/column-with-model-alias model :id)])
-        (sql.helpers/where [:= :moderation_review.status "verified"]
-                           [:= :moderation_review.moderated_item_type "dashboard"]
-                           [:= :moderation_review.most_recent true]))
+        (sql.helpers/where [:= :vmr.status "verified"]
+                           [:= :vmr.moderated_item_type "dashboard"]
+                           [:= :vmr.most_recent true]))
     (sql.helpers/where query false-clause)))
 
-;; Curated filters — the "verified or curated content" setting for Metabot. The canonical rule is
-;; [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via a precomputed
-;; `curated` index column. The legacy in-place engine has no such column, so it approximates the rule
-;; in SQL over the signals that are tractable here: verified + official-collection for card-like models,
-;; and published-at-final-layer or authoritative for tables. Library-membership-by-root-collection-type is
-;; not enforced here; the legacy engine is being retired. Keep in sync with [[curated?]].
+;; Curated filters — the "verified or curated content" setting for Metabot.
+;; The canonical rule is [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via
+;; a precomputed `curated` index column.
+;; The legacy in-place engine has no such column, so it approximates the rule in SQL over the signals that are
+;; tractable here: verified + official-collection for card-like models, and published-at-final-layer for tables.
+;; Library-membership-by-root-collection-type is not enforced here; the legacy engine is being retired.
+;; Keep in sync with [[curated?]].
 
 (defn- curated-card-like-query
   "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type)."
@@ -184,13 +209,13 @@
                      (conj [:= :cur_coll.authority_level "official"]))]
     (-> query
         (cond-> (premium-features/has-feature? :content-verification)
-          (sql.helpers/left-join [:moderation_review :cur_mr]
+          (sql.helpers/left-join [(t2/table-name :model/ModerationReview) :cur_mr]
                                  [:and
                                   [:= :cur_mr.moderated_item_id (search.config/column-with-model-alias model :id)]
                                   [:= :cur_mr.moderated_item_type item-type]
                                   [:= :cur_mr.most_recent true]]))
         (cond-> (premium-features/has-feature? :official-collections)
-          (sql.helpers/left-join [:collection :cur_coll]
+          (sql.helpers/left-join [(t2/table-name :model/Collection) :cur_coll]
                                  [:= :cur_coll.id (search.config/column-with-model-alias model :collection_id)]))
         (sql.helpers/where (if (seq or-clauses) (into [:or] or-clauses) false-clause)))))
 
@@ -203,17 +228,27 @@
 (defmethod build-optional-filter-query [:curated "table"]
   [_filter model query curated?]
   (assert (true? curated?) "filter for non-curated content is not supported")
-  ;; Approximate collections.curation/curated? for tables: authoritative tables count unconditionally;
-  ;; published tables count only at the `final` layer. Unlike curated? (feature-ungated, since the precomputed
-  ;; column is only written while a feature is active), this live in-place filter gates the published branch
-  ;; on the current :library feature, matching the card-like in-place filters above.
-  (let [authoritative   [:= (search.config/column-with-model-alias model :data_authority) "authoritative"]
-        published-final (when (premium-features/has-feature? :library)
-                          [:and
-                           [:= (search.config/column-with-model-alias model :is_published) true]
-                           [:= (search.config/column-with-model-alias model :data_layer) "final"]])]
-    (sql.helpers/where query (cond-> [:or authoritative]
-                               published-final (conj published-final)))))
+  ;; Approximate collections.curation/curated? for tables: published tables count only at the `final` layer.
+  ;; Unlike curated?, which is feature-ungated since the precomputed column is only written while a feature
+  ;; is active, this live in-place filter requires the current :library feature, as the card-like filters above do.
+  (sql.helpers/where query (if (premium-features/has-feature? :library)
+                             [:and
+                              [:= :table_settings.is_published true]
+                              [:= (search.config/column-with-model-alias model :data_layer) "final"]]
+                             false-clause)))
+
+(doseq [model ["measure" "segment"]]
+  (defmethod build-optional-filter-query [:curated model]
+    [_filter _model query curated?]
+    (assert (true? curated?) "filter for non-curated content is not supported")
+    ;; A measure or segment is curated when its parent table is published into the Library.
+    ;; This engine has no index row to read the table's root collection type from, so it only checks that the
+    ;; parent table is published, and only with the :library feature, like the table filter above.
+    ;; The legacy query joins the settings of the parent table as `table_settings`; see
+    ;; metabase.search.in-place.legacy/search-query-for-model.
+    (sql.helpers/where query (if (premium-features/has-feature? :library)
+                               [:= :table_settings.is_published true]
+                               false-clause))))
 
 ;; Created at filters
 
@@ -242,7 +277,7 @@
       [:and [:>= dt-col start] [:< dt-col end]])))
 
 (doseq [model ["collection" "database" "table" "dashboard" "card" "dataset" "metric" "action" "document"
-               "transform" "measure"]]
+               "transform" "measure" "exploration" "data-app"]]
   (defmethod build-optional-filter-query [:created-at model]
     [_filter model query created-at]
     (sql.helpers/where query (date-range-filter-clause
@@ -252,52 +287,44 @@
 ;; Last edited by filter
 
 (defn- joined-with-table?
-  "Check if  the query have a join with `table`.
-  Note: this does a very shallow check by only checking if the join-clause is the same.
-  Using the same table with a different alias will return false.
-
-    (-> (sql.helpers/select :*)
-        (sql.helpers/from [:a])
-        (sql.helpers/join :b [:= :a.id :b.id])
-        (joined-with-table? :join :b))
-
-    ;; => true"
+  "Whether `query` has a `join-type` join with `table`, compared as the join clause is written."
   [query join-type table]
   (->> (get query join-type) (partition 2) (map first) (some #(= % table)) boolean))
 
 ;; We won't need this post-legacy as it defines the joins à la carte.
-(defn- search-model->revision-model [model]
-  ((requiring-resolve 'metabase.search.in-place.legacy/search-model->revision-model) model))
-
 (doseq [model ["dashboard" "card" "dataset" "metric"]]
   (defmethod build-optional-filter-query [:last-edited-by model]
     [_filter model query editor-ids]
     (cond-> query
       ;; both last-edited-by and last-edited-at join with revision, so we should be careful not to join twice
-      (not (joined-with-table? query :join :revision))
-      (-> (sql.helpers/join :revision [:= :revision.model_id (search.config/column-with-model-alias model :id)])
-          (sql.helpers/where [:= :revision.most_recent true]
-                             [:= :revision.model (search-model->revision-model model)]))
+      (not (joined-with-table? query :join [(t2/table-name :model/Revision) :rev]))
+      (-> (sql.helpers/join [(t2/table-name :model/Revision) :rev] [:= :rev.model_id (search.config/column-with-model-alias model :id)])
+          (sql.helpers/where [:= :rev.model (search-model/search-model->revision-model model)]
+                             (revisions.sql/newest-revision-clause :rev
+                                                                   (search-model/search-model->revision-model model)
+                                                                   (search.config/column-with-model-alias model :id))))
       (= 1 (count editor-ids))
-      (sql.helpers/where [:= :revision.user_id (first editor-ids)])
+      (sql.helpers/where [:= :rev.user_id (first editor-ids)])
 
       (> (count editor-ids) 1)
-      (sql.helpers/where [:in :revision.user_id editor-ids]))))
+      (sql.helpers/where [:in :rev.user_id editor-ids]))))
 
 (doseq [model ["dashboard" "card" "dataset" "metric"]]
   (defmethod build-optional-filter-query [:last-edited-at model]
     [_filter model query last-edited-at]
     (cond-> query
       ;; both last-edited-by and last-edited-at join with revision, so we should be careful not to join twice
-      (not (joined-with-table? query :join :revision))
-      (-> (sql.helpers/join :revision [:= :revision.model_id (search.config/column-with-model-alias model :id)])
-          (sql.helpers/where [:= :revision.most_recent true]
-                             [:= :revision.model (search-model->revision-model model)]))
+      (not (joined-with-table? query :join [(t2/table-name :model/Revision) :rev]))
+      (-> (sql.helpers/join [(t2/table-name :model/Revision) :rev] [:= :rev.model_id (search.config/column-with-model-alias model :id)])
+          (sql.helpers/where [:= :rev.model (search-model/search-model->revision-model model)]
+                             (revisions.sql/newest-revision-clause :rev
+                                                                   (search-model/search-model->revision-model model)
+                                                                   (search.config/column-with-model-alias model :id))))
       true
       ;; on UI we showed the the last edit info from revision.timestamp
       ;; not the model.updated_at column
       ;; to be consistent we use revision.timestamp to do the filtering
-      (sql.helpers/where (date-range-filter-clause :revision.timestamp last-edited-at)))))
+      (sql.helpers/where (date-range-filter-clause :rev.timestamp last-edited-at)))))
 
 ;; TODO: once we record revision for actions, we should update this to use the same approach with dashboard/card
 (defmethod build-optional-filter-query [:last-edited-at "action"]
@@ -313,7 +340,7 @@
     (sql.helpers/where query [:in (search.config/column-with-model-alias model :display) display-types])))
 
 ;; Collection filter - filters by collection and all descendants
-(doseq [model ["card" "dataset" "metric" "dashboard" "collection" "document"]]
+(doseq [model ["card" "dataset" "metric" "dashboard" "collection" "document" "exploration"]]
   (defmethod build-optional-filter-query [:collection model]
     [_filter model query collection-id]
     (let [collection-col (search.config/column-with-model-alias model :collection_id)]
@@ -331,16 +358,14 @@
                             [:like :collection.location (str "%" (collection/location-path collection-id) "%")]])))))
 
 (defmethod build-optional-filter-query [:collection "table"]
-  [_filter model query collection-id]
+  [_filter _model query collection-id]
   ;; Tables in collections are an EE feature (library)
   (if (premium-features/has-feature? :library)
-    (let [collection-col (search.config/column-with-model-alias model :collection_id)
-          published-col  (search.config/column-with-model-alias model :is_published)]
-      (sql.helpers/where query [:and
-                                [:= published-col true]
-                                [:or
-                                 [:= collection-col collection-id]
-                                 [:like :collection.location (str "%" (collection/location-path collection-id) "%")]]]))
+    (sql.helpers/where query [:and
+                              [:= :table_settings.is_published true]
+                              [:or
+                               [:= :table_settings.collection_id collection-id]
+                               [:like :collection.location (str "%" (collection/location-path collection-id) "%")]]])
     ;; OSS: tables don't belong to collections
     (sql.helpers/where query false-clause)))
 
@@ -361,7 +386,7 @@
   (-> (merge
        ;; models support search-native-query if there are additional columns to search when the `search-native-query`
        ;; argument is true
-       {:search-native-query (->> (dissoc (methods @(requiring-resolve 'metabase.search.in-place.legacy/searchable-columns)) :default)
+       {:search-native-query (->> (dissoc (methods search-model/searchable-columns) :default)
                                   (filter (fn [[model f]]
                                             (seq (set/difference (set (f model true)) (set (f model false))))))
                                   (map first)
@@ -395,8 +420,12 @@
                 display-type
                 is-superuser?]} search-context
         enabled-types (:enabled-transform-source-types search-context)
-        feature->supported-models (feature->supported-models)]
+        feature->supported-models (feature->supported-models)
+        hidden-by-visibility (into #{}
+                                   (remove #(search.filter/visible-to? search-context (search.spec/search-model-spec %)))
+                                   models)]
     (cond-> models
+      (seq hidden-by-visibility)   (set/difference hidden-by-visibility)
       (not   is-superuser?)        (disj "transform")
       (empty? enabled-types)       (disj "transform")
       (some? collection)           (set/intersection (:collection feature->supported-models))
@@ -411,7 +440,7 @@
 
 (mu/defn build-filters :- :map
   "Build the search filters for a model."
-  [honeysql-query :- :map
+  [honeysql-query :- HoneySQLQuery
    model          :- SearchableModel
    search-context :- SearchContext]
   (let [{:keys [models

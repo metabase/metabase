@@ -1,26 +1,34 @@
-import type { Location } from "history";
-import { useCallback, useEffect, useState } from "react";
-import { useLatest, useMount } from "react-use";
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMount } from "react-use";
 
-import { embedApi, makePivotAwareQueryRunner, publicApi } from "metabase/api";
+import { embedApi, publicApi } from "metabase/api";
 import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
 import { applyParameters } from "metabase/common/utils/card";
 import { fetchDataOrError } from "metabase/dashboard/utils";
 import { LocaleProvider } from "metabase/embedding/LocaleProvider";
 import { EmbeddingEntityContextProvider } from "metabase/embedding/context";
+import {
+  paramFieldsFetched,
+  selectQuestionFromCard,
+  useQuestionFromCard,
+} from "metabase/metadata-store";
 import { getParameterValuesByIdFromQueryParams } from "metabase/parameters/utils/parameter-parsing";
 import { useEmbedFrameOptions } from "metabase/public/hooks";
 import { usePublicEndpoints } from "metabase/public/hooks/use-public-endpoints";
 import { useSetEmbedFont } from "metabase/public/hooks/use-set-embed-font";
-import { useDispatch, useSelector } from "metabase/redux";
+import { makePivotAwareQueryRunner } from "metabase/querying/api/query-endpoints";
+import {
+  fetchGoalSourceResults,
+  getQuestionGoalSourcesScope,
+} from "metabase/querying/goal-source-results";
+import { useDispatch, useSelector, useStore } from "metabase/redux";
 import { setErrorPage } from "metabase/redux/app";
-import { updateMetadata } from "metabase/redux/metadata";
-import { FieldSchema } from "metabase/schema";
-import { getMetadata } from "metabase/selectors/metadata";
+import { useLocation, useParams } from "metabase/router";
 import { getCanWhitelabel } from "metabase/selectors/whitelabel";
-import { getCardUiParameters } from "metabase-lib/v1/parameters/utils/cards";
+import { parseSearchQuery } from "metabase/utils/browser";
+import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
 import { getParameterValuesBySlug } from "metabase-lib/v1/parameters/utils/parameter-values";
-import { getParametersFromCard } from "metabase-lib/v1/parameters/utils/template-tags";
 import type {
   Card,
   Dataset,
@@ -31,17 +39,12 @@ import type { EntityToken } from "metabase-types/api/entity";
 
 import { PublicOrEmbeddedQuestionView } from "../PublicOrEmbeddedQuestionView";
 
-export const PublicOrEmbeddedQuestion = ({
-  params: { uuid, token },
-  location,
-}: {
-  location: Location;
-  params: { uuid: string; token: EntityToken };
-}) => {
+export const PublicOrEmbeddedQuestion = () => {
+  const location = useLocation();
+  const { uuid, token } = useParams<{ uuid: string; token: EntityToken }>();
+
   const dispatch = useDispatch();
-  const metadata = useSelector(getMetadata);
-  // we cannot use `metadata` directly otherwise hooks will re-run on every metadata change
-  const metadataRef = useLatest(metadata);
+  const store = useStore();
 
   const [initialized, setInitialized] = useState(false);
 
@@ -59,6 +62,11 @@ export const PublicOrEmbeddedQuestion = ({
   const canWhitelabel = useSelector(getCanWhitelabel);
 
   usePublicEndpoints({ uuid, token });
+
+  const goalSourcesScope = useMemo(
+    () => getQuestionGoalSourcesScope({ token, uuid }),
+    [token, uuid],
+  );
 
   useMount(async () => {
     try {
@@ -80,22 +88,16 @@ export const PublicOrEmbeddedQuestion = ({
       }
 
       if (card.param_fields) {
-        await dispatch(
-          updateMetadata(Object.values(card.param_fields).flat(), [
-            FieldSchema,
-          ]),
-        );
+        await dispatch(paramFieldsFetched(card.param_fields));
       }
 
-      const parameters = getCardUiParameters(
+      const parameters = selectQuestionFromCard(
+        store.getState(),
         card,
-        metadataRef.current,
-        {},
-        card.parameters || undefined,
-      );
+      ).parameters();
       const parameterValuesById = getParameterValuesByIdFromQueryParams(
         parameters,
-        location.query,
+        parseSearchQuery(location.search),
       );
 
       setCard(card);
@@ -127,11 +129,18 @@ export const PublicOrEmbeddedQuestion = ({
       return;
     }
 
-    const parameters =
-      card.parameters || getParametersFromCard(card, metadataRef.current);
+    // This page loads its card from `GET /api/public/card/:uuid` or from
+    // `GET /api/embed/card/:token`. Both fold the native query's template tags
+    // into `parameters`, then blank the `dataset_query` they return. So
+    // `parameters` is always the complete set, and deriving it from the query
+    // would find nothing left to read.
+    const parameters = card.parameters ?? [];
+    const question = selectQuestionFromCard(store.getState(), card);
 
     try {
       setResult(null);
+
+      fetchGoalSourceResults(dispatch, goalSourcesScope, card);
 
       const runQuery = makePivotAwareQueryRunner(dispatch);
 
@@ -140,8 +149,7 @@ export const PublicOrEmbeddedQuestion = ({
         // embeds apply parameter values server-side
         resultPromise = runQuery(
           embedApi.endpoints.getEmbedCardQuery,
-          card,
-          metadataRef.current,
+          question,
           {
             token,
             parameters: JSON.stringify(
@@ -160,8 +168,7 @@ export const PublicOrEmbeddedQuestion = ({
         );
         resultPromise = runQuery(
           publicApi.endpoints.getPublicCardQuery,
-          card,
-          metadataRef.current,
+          question,
           {
             uuid,
             parameters: JSON.stringify(datasetQuery.parameters),
@@ -187,23 +194,20 @@ export const PublicOrEmbeddedQuestion = ({
       console.error("error", error);
       dispatch(setErrorPage(error));
     }
-  }, [card, metadataRef, dispatch, parameterValues, token, uuid]);
+  }, [card, store, dispatch, goalSourcesScope, parameterValues, token, uuid]);
 
   useEffect(() => {
     run();
   }, [run]);
 
+  const question = useQuestionFromCard(card);
+
   const getParameters = () => {
-    if (!initialized || !card) {
+    if (!initialized || !question) {
       return [];
     }
 
-    return getCardUiParameters(
-      card,
-      metadataRef.current,
-      {},
-      card.parameters || undefined,
-    );
+    return question.parameters();
   };
 
   return (
@@ -211,23 +215,24 @@ export const PublicOrEmbeddedQuestion = ({
       locale={canWhitelabel ? locale : undefined}
       shouldWaitForLocale
     >
-      <EmbeddingEntityContextProvider uuid={uuid} token={token}>
-        <PublicOrEmbeddedQuestionView
-          initialized={initialized}
-          card={card}
-          metadata={metadata}
-          result={result}
-          getParameters={getParameters}
-          parameterValues={parameterValues}
-          setParameterValue={setParameterValue}
-          setParameterValueToDefault={setParameterValueToDefault}
-          bordered={bordered}
-          hide_parameters={hide_parameters}
-          theme={theme}
-          titled={titled}
-          setCard={setCard}
-          downloadsEnabled={downloadsEnabled}
-        />
+      <EmbeddingEntityContextProvider uuid={uuid ?? null} token={token ?? null}>
+        <GoalSourcesScopeProvider scope={goalSourcesScope}>
+          <PublicOrEmbeddedQuestionView
+            initialized={initialized}
+            card={card}
+            result={result}
+            getParameters={getParameters}
+            parameterValues={parameterValues}
+            setParameterValue={setParameterValue}
+            setParameterValueToDefault={setParameterValueToDefault}
+            bordered={bordered}
+            hide_parameters={hide_parameters}
+            theme={theme}
+            titled={titled}
+            setCard={setCard}
+            downloadsEnabled={downloadsEnabled}
+          />
+        </GoalSourcesScopeProvider>
       </EmbeddingEntityContextProvider>
     </LocaleProvider>
   );

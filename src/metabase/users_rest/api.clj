@@ -2,32 +2,44 @@
   "/api/user endpoints"
   (:require
    [clojure.set :as set]
-   [honey.sql.helpers :as sql.helpers]
    [java-time.api :as t]
+   [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.appearance.core :as appearance]
    [metabase.auth-identity.core :as auth-identity]
+   [metabase.channel.email.messages :as messages]
+   [metabase.channel.settings :as channel.settings]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
-   [metabase.premium-features.core :as premium-features]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
+   [metabase.premium-features.core :as premium-features :refer [defenterprise]]
+   [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.request.core :as request]
+   [metabase.session.core :as session]
    [metabase.sso.core :as sso]
    [metabase.system.core :as system]
    [metabase.tenants.core :as tenants]
+   [metabase.users-rest.db :as users-rest.db]
    [metabase.users.core :as users]
    [metabase.users.models.user :as user]
    [metabase.users.schema :as users.schema]
    [metabase.users.settings :as users.settings]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.password :as u.password]
-   [toucan2.core :as t2]))
+   [metabase.util.secret :as u.secret]
+   [throttle.core :as throttle]
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent Semaphore)))
 
 (set! *warn-on-reflection* true)
 
@@ -51,7 +63,7 @@
       (let [{email :email} user-before-update
             new-collection-name (collection/format-personal-collection-name first_name last_name email :site)]
         (when-not (= new-collection-name (:name collection))
-          (t2/update! :model/Collection (:id collection) {:name new-collection-name}))))))
+          (collection/update-collections! [{:id (:id collection) :name new-collection-name}] nil))))))
 
 ;;; ------------ Serialize User Attribute Provenance ------------------
 
@@ -84,7 +96,10 @@
 
 (mu/defn- combine :- CombinedAttributes
   "Combines user, tenant, and system attributes. User can override "
-  [attributes :- [:map-of :keyword [:maybe SimpleAttributes]]
+  [attributes :- [:map {:closed true}
+                  [:jwt    {:optional true} [:maybe SimpleAttributes]]
+                  [:tenant {:optional true} [:maybe SimpleAttributes]]
+                  [:user   {:optional true} [:maybe SimpleAttributes]]]
    system :- [:maybe SystemAttributes]]
   (letfn [(value-map [s f vs] (into {}
                                     (for [[k v] vs]
@@ -173,7 +188,7 @@
   If the user is a sandboxed user, only return themselves regardless of the query parameters."
   [_route-params
    {:keys [status query group_id include_deactivated tenant_id tenancy is_data_analyst can_access_data_studio] :as params}
-   :- [:map
+   :- [:map {:closed true}
        [:status                  {:optional true} [:maybe :string]]
        [:query                   {:optional true} [:maybe :string]]
        [:group_id                {:optional true} [:maybe ms/PositiveInt]]
@@ -184,7 +199,7 @@
                                                    [:enum :all :internal :external]]]
        [:tenant_id               {:optional true} [:maybe ms/PositiveInt]]]]
   (or api/*is-superuser?*
-      api/*is-data-analyst?*
+      (api/entitled-data-analyst?)
       (if group_id
         (perms/check-manager-of-group group_id)
         (perms/check-group-manager)))
@@ -193,29 +208,28 @@
     (do
       (api/check-400 (not (every? #(contains? params %) [:tenant_id :tenancy]))
                      (tru "You cannot specify both `tenancy` and `tenant_id`"))
-      (let [clauses (let [clauses (user/filter-clauses {:status                  status
-                                                        :query                   query
-                                                        :group-ids               (when group_id [group_id])
-                                                        :include-deactivated     include_deactivated
-                                                        :is-data-analyst?        is_data_analyst
-                                                        :can-access-data-studio? can_access_data_studio
-                                                        :limit                   (request/limit)
-                                                        :offset                  (request/offset)})]
-                      (cond
-                        (not api/*is-superuser?*) (sql.helpers/where clauses [:= :tenant_id (:tenant_id @api/*current-user*)])
-                        (contains? params :tenant_id) (sql.helpers/where clauses [:= :tenant_id tenant_id])
-                        (= tenancy :all) clauses
-                        (= tenancy :external) (sql.helpers/where clauses [:not= :tenant_id nil])
-                        :else (sql.helpers/where clauses [:= :tenant_id nil])))]
-        {:data   (cond-> (t2/select
-                          (vec (cons :model/User (user-visible-columns)))
-                          (sql.helpers/order-by clauses
-                                                [:%lower.first_name :asc]
-                                                [:%lower.last_name :asc]
-                                                [:id :asc]))
+      (let [tenant-filter (cond
+                            (not api/*is-superuser?*)     (:tenant_id @api/*current-user*)
+                            (contains? params :tenant_id) tenant_id
+                            (= tenancy :all)               :all
+                            (= tenancy :external)           :external
+                            :else                           nil)
+            filters {:status                  status
+                     :query                   query
+                     :group-ids               (when group_id [group_id])
+                     :include-deactivated     include_deactivated
+                     :is-data-analyst?        is_data_analyst
+                     :can-access-data-studio? can_access_data_studio
+                     :tenant-filter           tenant-filter
+                     :sort                    :first-name
+                     :limit                   (request/limit)
+                     :offset                  (request/offset)}]
+        {:data   (cond-> (users-rest.db/users-with-columns
+                          (user-visible-columns)
+                          filters)
                    ;; For admins also include the IDs of Users' Personal Collections
                    api/*is-superuser?*
-                   (t2/hydrate :personal_collection_id :tenant_collection_id)
+                   (t2/hydrate :personal_collection_id :tenant_collection_id :has_used_password)
 
                    (or api/*is-superuser?*
                        api/*is-group-manager?*)
@@ -224,28 +238,11 @@
                    ;; multiple groups
                    group_id
                    distinct)
-         :total  (-> (t2/query
-                      (merge {:select [[[:count [:distinct :core_user.id]] :count]]
-                              :from   :core_user}
-                             (users/filter-clauses-without-paging clauses)))
+         :total  (-> (users-rest.db/distinct-user-count filters)
                      first
                      :count)
          :limit  (request/limit)
          :offset (request/offset)}))))
-
-(defn- same-groups-user-ids
-  "Return a list of all user-ids in the same group with the user with id `user-id`.
-  Ignore the All-user groups."
-  [user-id]
-  (map :user_id
-       (t2/query {:select-distinct [:permissions_group_membership.user_id]
-                  :from [:permissions_group_membership]
-                  :where [:in :permissions_group_membership.group_id
-                          ;; get all the groups ids that the current user is in
-                          {:select-distinct [:permissions_group_membership.group_id]
-                           :from  [:permissions_group_membership]
-                           :where [:and [:= :permissions_group_membership.user_id user-id]
-                                   [:not= :permissions_group_membership.group_id (:id (perms/all-users-group))]]}]})))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -259,21 +256,22 @@
    - If user-visibility is :none or the user is sandboxed, include only themselves."
   []
   ;; defining these functions so the branching logic below can be as clear as possible
-  (letfn [(all [] (let [clauses (cond-> (user/filter-clauses {})
-                                  (not api/*is-superuser?*) (sql.helpers/where
-                                                             [:= :tenant_id (:tenant_id @api/*current-user*)])
-                                  true                      (sql.helpers/order-by [:%lower.last_name :asc] [:%lower.first_name :asc]))]
-                    {:data   (t2/select (vec (cons :model/User (user-visible-columns))) clauses)
-                     :total  (t2/count :model/User (users/filter-clauses-without-paging clauses))
+  (letfn [(recipient-tenant-filter [] (cond
+                                        (not api/*is-superuser?*) (:tenant_id @api/*current-user*)
+                                        (not (perms/use-tenants)) nil
+                                        :else                     :all))
+          (all [] (let [filters {:tenant-filter (recipient-tenant-filter)
+                                 :sort          :last-name}]
+                    {:data   (users-rest.db/users-with-columns (user-visible-columns) filters)
+                     :total  (users-rest.db/user-count filters)
                      :limit  (request/limit)
                      :offset (request/offset)}))
-          (within-group [] (let [user-ids (same-groups-user-ids api/*current-user-id*)
-                                 clauses  (cond-> (user/filter-clauses {})
-                                            (not api/*is-superuser?*) (sql.helpers/where [:= :tenant_id (:tenant_id @api/*current-user*)])
-                                            (seq user-ids) (sql.helpers/where [:in :core_user.id user-ids])
-                                            true           (sql.helpers/order-by [:%lower.last_name :asc] [:%lower.first_name :asc]))]
-                             {:data   (t2/select (vec (cons :model/User (user-visible-columns))) clauses)
-                              :total  (t2/count :model/User (users/filter-clauses-without-paging clauses))
+          (within-group [] (let [user-ids (user/same-groups-user-ids api/*current-user-id*)
+                                 filters  {:tenant-filter (recipient-tenant-filter)
+                                           :user-ids      user-ids
+                                           :sort          :last-name}]
+                             {:data   (users-rest.db/users-with-columns (user-visible-columns) filters)
+                              :total  (users-rest.db/user-count filters)
                               :limit  (request/limit)
                               :offset (request/offset)}))]
     (cond
@@ -302,46 +300,41 @@
             :can_create_queries        can-create-queries
             :can_create_native_queries can-create-native-queries)))
 
-(defn- maybe-add-advanced-permissions
+(defenterprise maybe-add-advanced-permissions
   "If `advanced-permissions` is enabled, add to `user` a permissions map."
+  metabase-enterprise.advanced-permissions.oss-hooks
   [user]
-  (if-let [with-advanced-permissions
-           (and (premium-features/enable-advanced-permissions?)
-                config/ee-available?
-                (requiring-resolve 'metabase-enterprise.advanced-permissions.common/with-advanced-permissions))]
-    (with-advanced-permissions user)
-    user))
+  user)
 
 (defn- maybe-add-sso-source
   "Adds `sso_source` key to the `User`, so FE could determine if the user is logged in via SSO."
   [{:keys [id] :as user}]
   (if (premium-features/enable-any-sso?)
-    (assoc user :sso_source (t2/select-one-fn :sso_source :model/User :id id))
+    (assoc user :sso_source (users-rest.db/user-sso-source id))
     user))
+
+(defn- collection-user-info
+  "The user info of `user` for the Collection permission filters."
+  [user]
+  {:user-id          (:id user)
+   :is-superuser?    (boolean (:is_superuser user))
+   :is-data-analyst? (boolean (:is_data_analyst user))})
 
 (defn- add-has-question-and-dashboard
   "True when the user has permissions for at least one un-archived question and one un-archived dashboard, excluding
   internal/automatically-loaded content."
   [user]
-  (let [collection-filter (collection/visible-collection-filter-clause)
-        entity-exists? (fn [model & additional-clauses] (t2/exists? model
-                                                                    {:where (into [:and
-                                                                                   [:= :archived false]
-                                                                                   collection-filter
-                                                                                   (mi/exclude-internal-content-hsql model)]
-                                                                                  additional-clauses)}))]
-    (-> user
-        (assoc :has_question_and_dashboard
-               (and (entity-exists? :model/Card)
-                    (entity-exists? :model/Dashboard)))
-        (assoc :has_model (entity-exists? :model/Card [:= :type "model"])))))
+  (-> user
+      (assoc :has_question_and_dashboard
+             (and (users-rest.db/has-visible-card? (collection-user-info user) nil)
+                  (users-rest.db/has-visible-dashboard? (collection-user-info user))))
+      (assoc :has_model (users-rest.db/has-visible-card? (collection-user-info user) "model"))))
 
 (defn- add-first-login
   "Adds `first_login` key to the `User` with the oldest timestamp from that user's login history. Otherwise give the current time, as it's the user's first login."
   [{:keys [id] :as user}]
   (let [ts (or
-            (:timestamp (t2/select-one [:model/LoginHistory :timestamp] :user_id id
-                                       {:order-by [[:timestamp :asc]]}))
+            (:timestamp (users-rest.db/first-login id))
             (t/offset-date-time))]
     (assoc user :first_login ts)))
 
@@ -350,8 +343,8 @@
   [user]
   (let [enabled? (appearance/custom-homepage)
         id       (appearance/custom-homepage-dashboard)
-        dash     (t2/select-one :model/Dashboard :id id)
-        valid?   (and enabled? id (some? dash) (not (:archived dash)) (mi/can-read? dash))]
+        dash     (users-rest.db/dashboard id)
+        valid?   (and enabled? id (some? dash) (not (:archived dash)) (mi/can-read? (t2/hydrate dash :can_read)))]
     (assoc user
            :custom_homepage (when valid? {:dashboard_id id}))))
 
@@ -362,43 +355,100 @@
   [user]
   (assoc user :can_write_any_collection
          (or (:is_superuser user)
-             (t2/exists? :model/Collection {:where (collection/visible-collection-filter-clause
-                                                    :id
-                                                    {:include-trash-collection? false
-                                                     :include-archived-items :exclude
-                                                     :permission-level :write})}))))
+             (= :read-and-write (perms/some-collection-permission-for-user (collection-user-info user))))))
 
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :get "/current"
+(mr/def ::user-permissions
+  "Permission flags for the current user, used by the FE to decide which UI elements to show. The `can_access_*`,
+  `is_data_analyst`, and `is_group_manager` flags are only included when `advanced-permissions` is enabled."
+  [:map
+   [:can_create_queries        :boolean]
+   [:can_create_native_queries :boolean]
+   [:can_access_setting        {:optional true} :boolean]
+   [:can_access_subscription   {:optional true} :boolean]
+   [:can_access_monitoring     {:optional true} :boolean]
+   [:can_access_data_model     {:optional true} :boolean]
+   [:can_access_db_details     {:optional true} :boolean]
+   [:can_access_transforms     {:optional true} :boolean]
+   [:is_data_analyst           {:optional true} :boolean]
+   [:is_group_manager          {:optional true} :boolean]])
+
+(mr/def ::current-user-response
+  "Response for `GET /api/user/current`."
+  [:map
+   [:id                         ms/PositiveInt]
+   [:email                      ms/NonBlankString]
+   [:first_name                 [:maybe :string]]
+   [:last_name                  [:maybe :string]]
+   [:common_name                [:maybe :string]]
+   [:date_joined                :any]
+   [:last_login                 [:maybe :any]]
+   [:updated_at                 [:maybe :any]]
+   [:first_login                :any]
+   [:is_superuser               :boolean]
+   [:is_data_analyst            :boolean]
+   [:is_qbnewb                  :boolean]
+   [:is_active                  :boolean]
+   [:is_installer               :boolean]
+   [:has_invited_second_user    :boolean]
+   [:has_question_and_dashboard :boolean]
+   [:has_model                  :boolean]
+   [:slack_account_status       [:maybe [:enum "active" "inactive"]]]
+   [:can_write_any_collection   :boolean]
+   [:sso_source                 [:maybe :keyword]]
+   [:has_used_password          :boolean]
+   [:locale                     [:maybe :string]]
+   [:tenant_id                  [:maybe ms/PositiveInt]]
+   [:tenant_collection_id       [:maybe ms/PositiveInt]]
+   [:worktree                   [:maybe ::remote-sync.schema/worktree]]
+   ;; nil for API-key users, who have no personal collection
+   [:personal_collection_id     [:maybe ms/PositiveInt]]
+   [:group_ids                  [:set ms/PositiveInt]]
+   [:login_attributes           [:maybe [:map-of :string :any]]]
+   [:jwt_attributes             [:maybe [:map-of :string :any]]]
+   [:attributes                 [:map-of :string :any]]
+   [:permissions                ::user-permissions]
+   [:custom_homepage            [:maybe [:map [:dashboard_id ms/PositiveInt]]]]])
+
+(api.macros/defendpoint :get "/current" :- ::current-user-response
   "Fetch the current `User`."
+  {:scope api-scope/data-app}
   []
   (-> (api/check-404 @api/*current-user*)
-      (t2/hydrate :personal_collection_id :group_ids :is_installer :has_invited_second_user :tenant_collection_id)
+      ;; `:type` is selected for the current user so attribute resolution can check it, but isn't part of this
+      ;; endpoint's response
+      (dissoc :type)
+      (t2/hydrate :personal_collection_id :group_ids :is_installer :has_invited_second_user :tenant_collection_id
+                  :has_used_password :worktree)
       add-has-question-and-dashboard
       add-first-login
       add-query-permissions
       maybe-add-advanced-permissions
       maybe-add-sso-source
       add-custom-homepage-info
-      add-can-write-any-collection))
+      add-can-write-any-collection
+      (assoc :slack_account_status (sso/slack-account-status api/*current-user-id*))))
+
+(api.macros/defendpoint :delete "/:id/slack" :- ::api/generic-204-no-content
+  "Remove the current user's Slack Connect link."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/check-403 (= id api/*current-user-id*))
+  (sso/disconnect-slack-account! id)
+  api/generic-204-no-content)
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
-  "Fetch a `User`. You must be fetching yourself *or* be a superuser *or* a Group Manager."
-  [{:keys [id]} :- [:map
+  "Fetch a `User`. You must be fetching yourself *or* be a superuser *or* a Group Manager.
+  Only personal users can be fetched this way; API-key users and the internal user 404."
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (try
-    (users/check-self-or-superuser id)
-    (catch clojure.lang.ExceptionInfo _e
-      (perms/check-group-manager)))
-  (-> (api/check-404 (users/fetch-user :id id))
+  (api/read-check (users/fetch-user :id id))
+  (-> (api/check-404 (users/fetch-user :id id, :type :personal))
       (t2/hydrate :user_group_memberships)
+      (cond-> (or api/*is-superuser?* (= id api/*current-user-id*)) (t2/hydrate :has_used_password))
       add-structured-attributes))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -413,15 +463,20 @@
   "Create a new `User`, return a 400 if the email address is already taken"
   [_route-params
    _query-params
-   body :- [:map
+   body :- [:map {:closed true}
             [:first_name             {:optional true} [:maybe ms/NonBlankString]]
             [:last_name              {:optional true} [:maybe ms/NonBlankString]]
             [:email                  ms/Email]
+            ;; `invite-user!` passes this through to `create-and-invite-user!`; without it the new user gets a random
+            ;; password and can never log in. Deliberately not `ms/ValidPassword`: admins provisioning accounts here
+            ;; have never been held to the complexity rules that `PUT /api/user/:id/password` enforces.
+            [:password               {:optional true} [:maybe ms/NonBlankString]]
             [:user_group_memberships {:optional true} [:maybe [:sequential ::users.schema/user-group-membership]]]
             [:login_attributes       {:optional true} [:maybe users.schema/LoginAttributes]]
             [:source                 {:optional true, :default :admin} [:maybe keyword?]]
             [:tenant_id              {:optional true} [:maybe ms/PositiveInt]]
             [:invite_target          {:optional true} [:maybe users.schema/InviteTarget]]]]
+  (api/create-check :model/User body)
   (users/invite-user! (set/rename-keys body {:first_name             :first-name
                                              :last_name              :last-name
                                              :user_group_memberships :user-group-memberships
@@ -432,19 +487,6 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                      Updating a User -- PUT /api/user/:id                                      |
 ;;; +----------------------------------------------------------------------------------------------------------------+
-
-(defn- valid-email-update?
-  "This predicate tests whether or not the user is allowed to update the email address associated with this account."
-  [{:keys [sso_source email]} maybe-new-email]
-  (or
-   ;; Admin users can update
-   api/*is-superuser?*
-   ;; If the email address didn't change, let it through
-   (= email maybe-new-email)
-   ;; We should not allow a regular user to change their email address if they are a google/ldap user
-   (and
-    (not (= :google sso_source))
-    (not (= :ldap sso_source)))))
 
 (defn- valid-name-update?
   "This predicate tests whether or not the user is allowed to update the first/last name associated with this account.
@@ -458,11 +500,11 @@
   [user-id tenant-id]
   (perms/allow-changing-all-users-group-members
     (perms/allow-changing-all-external-users-group-members
-     (perms/remove-user-from-all-groups! user-id)
+     (perms-group-membership/remove-users-from-groups! [user-id] (vec (user/group-ids user-id)))
      (when tenant-id
-       (perms/add-user-to-group! user-id (perms/all-external-users-group)))
+       (perms-group-membership/add-users-to-groups! [{:user user-id :group (perms/all-external-users-group)}]))
      (when (nil? tenant-id)
-       (perms/add-user-to-group! user-id (perms/all-users-group))))))
+       (perms-group-membership/add-users-to-groups! [{:user user-id :group (perms/all-users-group)}])))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -471,12 +513,13 @@
 (api.macros/defendpoint :put "/:id"
   "Update an existing, active `User`.
   Self or superusers can update user info and groups.
-  Group Managers can only add/remove users from groups they are manager of."
-  [{:keys [id]} :- [:map
+  Group Managers can only add/remove users from groups they are manager of.
+  Only personal users can be updated this way; API-key users 404 (manage them via `/api/api-key` instead)."
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
    {:keys [email first_name last_name user_group_memberships is_superuser is_data_analyst] :as body}
-   :- [:map
+   :- [:map {:closed true}
        [:email                  {:optional true} [:maybe ms/Email]]
        [:first_name             {:optional true} [:maybe ms/NonBlankString]]
        [:last_name              {:optional true} [:maybe ms/NonBlankString]]
@@ -487,54 +530,43 @@
        [:login_attributes       {:optional true} [:maybe users.schema/LoginAttributes]]
        [:locale                 {:optional true} [:maybe ms/ValidLocale]]
        [:tenant_id              {:optional true} [:maybe ms/PositiveInt]]]]
-  (try
-    (users/check-self-or-superuser id)
-    (catch clojure.lang.ExceptionInfo _e
-      (perms/check-group-manager)))
+  (api/read-check (users/fetch-user :id id))
   (check-not-internal-user id)
   ;; only allow updates if the specified account is active
-  (api/let-404 [user-before-update (users/fetch-user :id id, :is_active true)]
-    ;; Google/LDAP non-admin users can't change their email to prevent account hijacking
-    (when (contains? body :email)
-      (api/check-403 (valid-email-update? user-before-update email)))
-    ;; SSO users (JWT, SAML, LDAP, Google) can't change their first/last names
-    (when (contains? body :first_name)
-      (api/checkp (valid-name-update? user-before-update :first_name first_name)
-                  "first_name" (tru "Editing first name is not allowed for SSO users.")))
-    (when (contains? body :last_name)
-      (api/checkp (valid-name-update? user-before-update :last_name last_name)
-                  "last_name" (tru "Editing last name is not allowed for SSO users.")))
-    ;; can't change email if it's already taken BY ANOTHER ACCOUNT
-    (when email
-      (api/checkp (not (t2/exists? :model/User, :%lower.email (u/lower-case-en email), :id [:not= id]))
-                  "email" (tru "Email address already associated to another user.")))
-    (t2/with-transaction [_conn]
-      ;; only superuser or self can update user info
-      ;; implicitly prevent group manager from updating users' info
-      (when (or (= id api/*current-user-id*)
-                api/*is-superuser?*)
-        (when-let [changes (not-empty
-                            (u/select-keys-when body
-                                                :present (cond-> #{:first_name :last_name :locale}
-                                                           api/*is-superuser?* (conj :login_attributes :tenant_id))
-                                                :non-nil (cond-> #{:email}
-                                                           api/*is-superuser?* (conj :is_superuser))))]
-          (t2/update! :model/User id changes)
+  (api/let-404 [user-before-update (users/fetch-user :id id, :is_active true, :type :personal)]
+    (let [updatable (user/updatable-columns user-before-update)
+          changes   (u/select-keys-when body
+                                        :present (set/intersection #{:first_name :last_name :locale :login_attributes :tenant_id}
+                                                                   updatable)
+                                        :non-nil (set/intersection #{:email :is_superuser} updatable))]
+      (when (seq changes)
+        (api/update-check user-before-update changes))
+      ;; SSO users (JWT, SAML, LDAP, Google) can't change their first/last names
+      (when (contains? body :first_name)
+        (api/checkp (valid-name-update? user-before-update :first_name first_name)
+                    "first_name" (tru "Editing first name is not allowed for SSO users.")))
+      (when (contains? body :last_name)
+        (api/checkp (valid-name-update? user-before-update :last_name last_name)
+                    "last_name" (tru "Editing last name is not allowed for SSO users.")))
+      ;; can't change email if it's already taken BY ANOTHER ACCOUNT
+      (when email
+        (api/checkp (not (users-rest.db/other-user-with-email-exists? email id))
+                    "email" (tru "Email address already associated to another user.")))
+      (t2/with-transaction [_conn]
+        (when (seq changes)
+          (user/update-users! [(assoc changes :id id)])
           (when (contains? changes :tenant_id)
             (api/check-400 (not (and (:tenant_id changes) (:is_superuser changes)))
                            "Superusers cannot be tenant users")
             (reset-magic-group-membership! id (:tenant_id changes)))
-          (events/publish-event! :event/user-update {:object (t2/select-one :model/User :id id)
-                                                     :previous-object user-before-update
-                                                     :user-id api/*current-user-id*}))
-        (maybe-update-user-personal-collection-name! user-before-update body)
+          (maybe-update-user-personal-collection-name! user-before-update changes))
         ;; Handle is_data_analyst by updating Data Analysts group membership
-        (when (and api/*is-superuser?* (contains? body :is_data_analyst))
+        (when (and (contains? updatable :is_data_analyst) (contains? body :is_data_analyst))
           (let [data-analyst-group-id (:id (perms/data-analyst-group))]
             (if is_data_analyst
-              (perms/add-user-to-group! id data-analyst-group-id)
-              (perms/remove-user-from-group! id data-analyst-group-id)))))
-      (users/maybe-set-user-group-memberships! id user_group_memberships is_superuser)))
+              (perms-group-membership/add-users-to-groups! [{:user id :group data-analyst-group-id}])
+              (perms-group-membership/remove-users-from-groups! [id] [data-analyst-group-id]))))
+        (users/maybe-set-user-group-memberships! id user_group_memberships is_superuser))))
   (-> (users/fetch-user :id id)
       (t2/hydrate :user_group_memberships)))
 
@@ -543,15 +575,15 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (defn- reactivate-user! [existing-user]
-  (t2/update! :model/User (u/the-id existing-user)
-              {:is_active     true
-               :is_superuser  false
-               ;; if the user originally logged in via Google Auth/LDAP and it's no longer enabled, convert them into a regular user
-               ;; (see metabase#3323)
-               :sso_source   (case (:sso_source existing-user)
-                               :google (when (sso/google-auth-enabled) :google)
-                               :ldap   (when (sso/ldap-enabled) :ldap)
-                               (:sso_source existing-user))})
+  (user/update-users! [{:id            (u/the-id existing-user)
+                        :is_active     true
+                        :is_superuser  false
+                        ;; if the user originally logged in via Google Auth/LDAP and it's no longer enabled, convert them into a regular user
+                        ;; (see metabase#3323)
+                        :sso_source   (case (:sso_source existing-user)
+                                        :google (when (sso/google-auth-enabled) :google)
+                                        :ldap   (when (sso/ldap-enabled) :ldap)
+                                        (:sso_source existing-user))}])
   ;; now return the existing user whether they were originally active or not
   (users/fetch-user :id (u/the-id existing-user)))
 
@@ -561,25 +593,25 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id/reactivate"
   "Reactivate user at `:id`"
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)
   (check-not-internal-user id)
-  (let [user (t2/select-one [:model/User :id :email :first_name :last_name :is_active :sso_source :tenant_id]
-                            :type :personal
-                            :id id)]
+  (let [user (users-rest.db/personal-user-columns id)]
     (api/check-404 user)
     ;; Can only reactivate inactive users
     (api/check (not (:is_active user))
                [400 {:message (tru "Not able to reactivate an active user")}])
     (api/check (tenants/tenant-is-active? (:tenant_id user))
                [400 {:message (tru "Not able to reactivate a user in a deactivated tenant")}])
-    (events/publish-event! :event/user-reactivated {:object user :user-id api/*current-user-id*})
     (reactivate-user! (dissoc user [:email :first_name :last_name]))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                               Updating a Password -- PUT /api/user/:id/password                                |
 ;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defonce ^:private password-change-throttler
+  (throttle/make-throttler :user-id :attempts-threshold 10))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -587,30 +619,48 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id/password"
   "Update a user's password."
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
-   {:keys [password old_password]} :- [:map
-                                       [:password ms/ValidPassword]]
+   {:keys [password old_password]} :- [:map {:closed true}
+                                       [:password     ms/ValidPassword]
+                                       [:old_password {:optional true} [:maybe :string]]]
    request]
-  (users/check-self-or-superuser id)
-  (api/let-404 [user (t2/select-one [:model/User :id :last_login :password_salt :password],
-                                    :id id,
-                                    :type :personal,
-                                    :is_active true)]
+  (api/write-check (users/fetch-user :id id))
+  (api/let-404 [user (users-rest.db/active-personal-user-login-columns id)]
+    ;; admins can't give a password to an SSO-only user (see `sso/sso-only-user?`); that would let them log in as that
+    ;; user while bypassing SSO. A user who already logs in with a password gains no new way in.
+    (when api/*is-superuser?*
+      (api/check-404 (not (sso/sso-only-user? id (:email user) (:sso_source user)))))
     ;; admins are allowed to reset anyone's password (in the admin people list) so no need to check the value of
     ;; `old_password` for them regular users have to know their password, however
     (when-not api/*is-superuser?*
-      (api/checkp (u.password/bcrypt-verify (str (:password_salt user) old_password) (:password user))
+      (when-not (config/config-bool :mb-disable-session-throttle)
+        (throttle/check password-change-throttler id))
+      (api/checkp (true? (:success? (auth-identity/authenticate :provider/password {:email    (:email user)
+                                                                                    :password old_password})))
                   "old_password"
                   (tru "Invalid password")))
-    (t2/update! :model/AuthIdentity :provider "password" :user_id id {:credentials {:plaintext_password password}})
-    ;; after a successful password update go ahead and offer the client a new session that they can use
-    (when (= id api/*current-user-id*)
-      (let [{session-key :key, :as session} (auth-identity/create-session-with-auth-tracking! user (request/device-info request) :provider/password)
-            response                        {:success    true
-                                             :session_id (str session-key)}]
-        (request/set-session-cookies request response session (t/zoned-date-time (t/zone-id "GMT")))))))
+    ;; We want to propagate MFA info from the old session so that users aren't auto-logged out.
+    ;; This needs to be done before we delete the old session.
+    (let [mfa-auth-identity-id (some-> request
+                                       :metabase-session-key
+                                       session/hash-session-key
+                                       users-rest.db/mfa-auth-identity-id-from-hashed-key
+                                       :mfa_auth_identity_id)]
+      ;; set-password! invalidates the user's existing sessions; a self-change gets a fresh one below
+      (auth-identity/set-password! id (u.secret/expose password) {:ended-by api/*current-user-id*})
+      (events/publish-event! :event/password-changed {:object user :user-id api/*current-user-id*})
+      ;; after a successful password update go ahead and offer the client a new session that they can use
+      (when (= id api/*current-user-id*)
+        (let [{session-key :key, :as session} (auth-identity/create-session-with-auth-tracking!
+                                               user
+                                               (request/device-info request)
+                                               :provider/password
+                                               mfa-auth-identity-id)
+              response                        {:success    true
+                                               :session_id (str session-key)}]
+          (request/set-session-cookies request response session (t/zoned-date-time (t/zone-id "GMT"))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                    Password Reset URL -- POST /api/user/:id/password-reset-url                                 |
@@ -619,36 +669,155 @@
 (api.macros/defendpoint :post "/:id/password-reset-url" :- [:map [:password_reset_url :string]]
   "Generate a password reset URL for a user. Admins can share this URL directly with the user.
   The link expires in 48 hours."
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)
-  (let [user (api/check-404 (t2/select-one [:model/User :id :is_active :type] :id id))]
+  (let [user (api/check-404 (users-rest.db/user-active-type-and-sso-source id))]
     (api/check-404 (:is_active user))
     (api/check-404 (= :personal (:type user)))
+    (api/check-404 (not (sso/sso-only-user? id (:email user) (:sso_source user))))
     (let [reset-token        (auth-identity/create-password-reset! id)
           password-reset-url (str (system/site-url) "/auth/reset_password/" reset-token)]
       (events/publish-event! :event/password-reset-initiated
-                             {:object (assoc user :token (t2/select-one-fn :reset_token :model/User :id id))})
+                             {:object (assoc user :token (auth-identity/reset-token-hash id))})
       {:password_reset_url password-reset-url})))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                         Forcing a Password Reset -- POST /api/user/force-password-reset                        |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn- sso-user?
+  "Whether `user` signs in through an SSO provider that is still enabled. They get no reset link: it would let them
+  bypass the provider."
+  [{:keys [sso_source]}]
+  (boolean (and sso_source (sso/sso-source-enabled? sso_source))))
+
+(def ^:private max-concurrent-reset-emails
+  "How many forced-reset emails may be sent at once, so a burst of resets doesn't open a burst of SMTP connections."
+  4)
+
+(defonce ^:private reset-email-permits
+  (Semaphore. max-concurrent-reset-emails))
+
+(defn- email-password-reset!
+  "Email `user` a fresh password-reset link, waiting for a free slot first (see [[max-concurrent-reset-emails]]). A
+  failure is logged rather than thrown: by now the user is locked out, which is what matters, and a link can still be
+  sent from the people list."
+  [{:keys [id email] :as user}]
+  (Semaphore/.acquire reset-email-permits)
+  (try
+    (let [reset-token (auth-identity/create-password-reset! id)]
+      (messages/send-admin-initiated-password-reset-email! email (str (system/site-url) "/auth/reset_password/" reset-token))
+      (events/publish-event! :event/password-reset-initiated
+                             {:object (assoc user :token (auth-identity/reset-token-hash id))}))
+    (catch Exception e
+      (log/errorf e "Failed to email a password reset link to user %d after forcing a password reset" id))
+    (finally
+      (Semaphore/.release reset-email-permits))))
+
+(mr/def ::ForcePasswordResetResult
+  [:map {:closed true}
+   [:users_reset   ms/IntGreaterThanOrEqualToZero]
+   [:emails_queued ms/IntGreaterThanOrEqualToZero]])
+
+(mr/def ::ForcePasswordResetResponse
+  ;; the second alternative is what a caller who included themselves gets: the same result inside a Ring response
+  ;; that clears their session cookie, as `DELETE /api/session` does on logout. That is a transport detail, so
+  ;; `:openapi/response-schema` documents the result alone.
+  [:or {:openapi/response-schema ::ForcePasswordResetResult}
+   ::ForcePasswordResetResult
+   [:map {:closed true}
+    [:status  [:= 200]]
+    [:body    ::ForcePasswordResetResult]
+    [:cookies [:map-of :string :map]]]])
+
+(defn- record-forced-password-reset!
+  "Write the audit trail for forcing `user` to reset their password. Never throws: by the time this runs the user is
+  locked out, and an audit problem must not stop the rest of a bulk reset or report failure to the caller."
+  [user]
+  (try
+    (events/publish-event! :event/password-reset-forced {:object user :user-id api/*current-user-id*})
+    (catch Throwable e
+      (log/warnf e "Error recording the forced password reset of user %d in the audit log" (:id user)))))
+
+(mu/defn- force-password-reset-users! :- ::ForcePasswordResetResult
+  "Lock all of `users` out until they set a new password, in one transaction (see
+  `auth-identity/force-password-resets!`). When `send-email?`, then email each one who signs in with a password a link
+  to set one, on a background thread."
+  [users       :- [:sequential [:map {:closed true}
+                                [:id         ::lib.schema.id/user]
+                                [:email      :string]
+                                [:sso_source [:maybe :keyword]]]]
+   send-email? :- :boolean]
+  (let [password-user-ids (auth-identity/force-password-resets! (mapv :id users) api/*current-user-id*)
+        email?            (and send-email? (channel.settings/email-configured?))
+        to-email          (filterv #(and email?
+                                         (contains? password-user-ids (:id %))
+                                         (not (sso-user? %)))
+                                   users)]
+    (run! record-forced-password-reset! users)
+    (doseq [user to-email]
+      (Thread/startVirtualThread (bound-fn [] (email-password-reset! user))))
+    {:users_reset   (count users)
+     :emails_queued (count to-email)}))
+
+(api.macros/defendpoint :post "/force-password-reset" :- ::ForcePasswordResetResponse
+  "Force users — the ones in `user_ids`, or with `all` every active user but you (and you too with `include_self`) —
+  to set a new password before they can use Metabase again, for responding to a security incident. For each one this ends every session they have,
+  stops their current password from working, and invalidates any password reset link already sent. Their new password
+  must differ from the current one.
+
+  Each person reset is also emailed a new reset link (unless `send_email` is false), in the background once their
+  lockout is done; `emails_queued` says how many will be sent.
+
+  A user who signs in through an enabled SSO provider is logged out but gets no email: their provider decides whether
+  they can sign in again. LDAP passwords live in the directory and must be reset there.
+
+  Exactly one of `user_ids` and `all` is required. `user_ids` may not include anyone who is not an active user. It may
+  include you; `all` leaves you out unless `include_self`, which only goes with `all`. Everyone is locked out in one
+  transaction. When you are among those reset, that ends the session this request was made with, so the response also
+  clears your session cookie.
+
+  `all` needs email to be set up: it locks out every admin but you, so without email nobody could get a link to set a
+  new password, and an admin who included themselves could only get back in from the command line."
+  [_route-params
+   _query-params
+   {:keys [user_ids all include_self send_email]} :- [:map {:closed true}
+                                                      [:user_ids     {:optional true} [:maybe [:sequential {:min 1} ::lib.schema.id/user]]]
+                                                      [:all          {:optional true} [:maybe :boolean]]
+                                                      [:include_self {:optional true} [:maybe :boolean]]
+                                                      [:send_email   {:optional true} [:maybe :boolean]]]]
+  (api/check-superuser)
+  (api/check (not= (boolean (seq user_ids)) (true? all))
+             [400 (tru "Provide either user_ids or all, but not both.")])
+  (api/check (or (not include_self) all)
+             [400 (tru "include_self can only be used with all.")])
+  (api/check (or (not all) (channel.settings/email-configured?))
+             [400 (tru "Email must be set up to force everyone to reset their password.")])
+  (let [user-ids (some-> user_ids distinct vec)
+        users    (users-rest.db/active-personal-users-for-password-reset user-ids
+                                                                         (when (and all (not include_self))
+                                                                           api/*current-user-id*))
+        self?    #(= (:id %) api/*current-user-id*)]
+    (when user-ids
+      (api/check (= (count users) (count user-ids))
+                 [400 (tru "Every user in user_ids must be an active user.")]))
+    (cond-> (force-password-reset-users! users (not (false? send_email)))
+      (some self? users) request/clear-session-cookie)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                             Deleting (Deactivating) a User -- DELETE /api/user/:id                             |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :delete "/:id"
+(api.macros/defendpoint :delete "/:id" :- [:map {:closed true} [:success [:= true]]]
   "Disable a `User`.  This does not remove the `User` from the DB, but instead disables their account."
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)
   ;; don't technically need to because the internal user is already 'deleted' (deactivated), but keeps the warnings consistent
   (check-not-internal-user id)
-  (api/check-404 (t2/exists? :model/User :id id))
-  (t2/update! :model/User id {:type :personal} {:is_active false})
-  (events/publish-event! :event/user-deactivated {:object (t2/select-one :model/User :id id) :user-id api/*current-user-id*})
+  (when (= :personal (:type (api/check-404 (users-rest.db/user-active-type-and-sso-source id))))
+    (user/update-users! [{:id id :is_active false}]))
   {:success true})
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -657,22 +826,19 @@
 
 ;; TODO - This could be handled by PUT /api/user/:id, we don't need a separate endpoint
 ;;
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :put "/:id/modal/:modal"
+(api.macros/defendpoint :put "/:id/modal/:modal" :- [:map {:closed true} [:success [:= true]]]
   "Indicate that a user has been informed about the vast intricacies of 'the' Query Builder."
-  [{:keys [id modal]} :- [:map
+  [{:keys [id modal]} :- [:map {:closed true}
                           [:id ms/PositiveInt]
                           [:modal [:enum "qbnewb" "datasetnewb"]]]]
-  (users/check-self-or-superuser id)
-  (check-not-internal-user id)
   (let [k (or (get {"qbnewb"      :is_qbnewb
                     "datasetnewb" :is_datasetnewb}
                    modal)
               (throw (ex-info (tru "Unrecognized modal: {0}" modal)
                               {:modal modal
                                :allowable-modals #{"qbnewb" "datasetnewb"}})))]
-    (api/check-500 (pos? (t2/update! :model/User id {:type :personal} {k false}))))
+    (api/update-check (api/check-404 (users/fetch-user :id id)) {k false})
+    (check-not-internal-user id)
+    (let [user-ids (api/check-500 (not-empty (user/user-ids-of-type [id] :personal)))]
+      (user/update-users! (for [user-id user-ids] {:id user-id k false}))))
   {:success true})

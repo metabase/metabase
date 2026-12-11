@@ -1,5 +1,3 @@
-import _ from "underscore";
-
 import { getColorsForValues } from "./charts";
 import { color } from "./palette";
 
@@ -32,7 +30,12 @@ describe("charts", () => {
   });
 
   it("should use harmony colors for > 8 series", () => {
-    const keys = ["count", "sum", "profit", ..._.times(8, (i) => `S${i}`)];
+    const keys = [
+      "count",
+      "sum",
+      "profit",
+      ...Array.from({ length: 8 }, (_, i) => `S${i}`),
+    ];
     const existingMapping = { count: color("accent1") };
 
     const newMapping = getColorsForValues(keys, existingMapping);
@@ -50,7 +53,12 @@ describe("charts", () => {
   });
 
   it("should reuse colors for > 24 series", () => {
-    const keys = ["count", "sum", "profit", ..._.times(48, (i) => `S${i}`)];
+    const keys = [
+      "count",
+      "sum",
+      "profit",
+      ...Array.from({ length: 48 }, (_, i) => `S${i}`),
+    ];
     const existingMapping = { count: color("accent1") };
 
     const newMapping = getColorsForValues(keys, existingMapping);
@@ -66,5 +74,32 @@ describe("charts", () => {
       S4: color("accent2"),
       S28: color("accent2"), // we have 24 colors in the palette, that's why they would repeat after 24 keys
     });
+  });
+
+  it("should hash default keys even when series keys are not sorted (metabase#83415)", () => {
+    // Visualizer remaps series to COLUMN_N while keeping original names as
+    // default keys. Reordering metrics puts COLUMN_N out of sorted order;
+    // colors must still follow the original names, not the COLUMN_N index.
+    const sortedKeys = ["COLUMN_2", "COLUMN_3"];
+    const sortedDefaultKeys = ["revenue", "bookings"];
+    const reorderedKeys = ["COLUMN_3", "COLUMN_2"];
+    const reorderedDefaultKeys = ["bookings", "revenue"];
+
+    const sortedMapping = getColorsForValues(
+      sortedKeys,
+      undefined,
+      undefined,
+      sortedDefaultKeys,
+    );
+    const reorderedMapping = getColorsForValues(
+      reorderedKeys,
+      undefined,
+      undefined,
+      reorderedDefaultKeys,
+    );
+
+    expect(reorderedMapping["COLUMN_2"]).toBe(sortedMapping["COLUMN_2"]);
+    expect(reorderedMapping["COLUMN_3"]).toBe(sortedMapping["COLUMN_3"]);
+    expect(sortedMapping["COLUMN_2"]).not.toBe(sortedMapping["COLUMN_3"]);
   });
 });

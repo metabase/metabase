@@ -1,4 +1,8 @@
-import { getDeduplicatedTableColumnSettings } from "metabase/visualizations/lib/settings/utils";
+/* eslint-disable @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
+import {
+  getDeduplicatedTableColumnSettings,
+  insertNewColumnSettings,
+} from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import {
   getColumnKey,
@@ -25,6 +29,7 @@ export function syncVizSettingsWithQuery(
   settings: VisualizationSettings,
   newQuery: Lib.Query,
   oldQuery: Lib.Query,
+  options: Pick<SyncVizSettingsOpts, "isInPlaceColumnChange"> = {},
 ): VisualizationSettings {
   if (isNativeQuery(newQuery) || isNativeQuery(oldQuery)) {
     return settings;
@@ -32,7 +37,7 @@ export function syncVizSettingsWithQuery(
 
   const newColumns = getReturnedColumns(newQuery);
   const oldColumns = getReturnedColumns(oldQuery);
-  return syncVizSettings(settings, newColumns, oldColumns);
+  return syncVizSettings(settings, newColumns, oldColumns, options);
 }
 
 export function syncVizSettingsWithSeries(
@@ -53,18 +58,37 @@ export function syncVizSettingsWithSeries(
 
   const newColumns = getSeriesColumns(newSingleSeries);
   const oldColumns = getSeriesColumns(oldSingleSeries);
-  return syncVizSettings(settings, newColumns, oldColumns);
+  return syncVizSettings(settings, newColumns, oldColumns, {
+    placeNewColumnsInQueryOrder: true,
+  });
 }
+
+export type SyncVizSettingsOpts = {
+  /** The change kept each result column in its position, so a renamed column keeps its settings. */
+  isInPlaceColumnChange?: boolean;
+  placeNewColumnsInQueryOrder?: boolean;
+};
 
 export function syncVizSettings(
   settings: VisualizationSettings,
   newColumns: ColumnInfo[],
   oldColumns: ColumnInfo[],
+  options: SyncVizSettingsOpts = {},
 ): VisualizationSettings {
+  const matchedColumns = options.isInPlaceColumnChange
+    ? matchColumnsByPosition(newColumns, oldColumns)
+    : newColumns;
   let nextSettings = settings;
-  nextSettings = syncTableColumns(nextSettings, newColumns, oldColumns);
-  nextSettings = syncColumnSettings(nextSettings, newColumns, oldColumns);
-  nextSettings = syncGraphMetrics(nextSettings, newColumns, oldColumns);
+  nextSettings = syncTableColumns(
+    nextSettings,
+    matchedColumns,
+    oldColumns,
+    options,
+  );
+  nextSettings = syncColumnSettings(nextSettings, matchedColumns, oldColumns);
+  nextSettings = syncGraphMetrics(nextSettings, matchedColumns, oldColumns);
+  nextSettings = syncColumnFormatting(nextSettings, matchedColumns, oldColumns);
+  // The summary sidebar already accounts for renamed columns when it prepares the pivot split.
   nextSettings = syncPivotColumnSplit(nextSettings, newColumns, oldColumns);
   nextSettings = syncPivotCollapsedRows(nextSettings, newColumns, oldColumns);
   return nextSettings;
@@ -107,6 +131,7 @@ type SyncColumnsOpts<T> = {
   setColumnName: (setting: T, newName: string) => T;
   createSetting: (column: ColumnInfo) => T;
   shouldCreateSetting?: (column: ColumnInfo) => boolean | undefined;
+  placeNewColumnsInQueryOrder?: boolean;
 };
 
 function syncColumns<T>({
@@ -117,6 +142,7 @@ function syncColumns<T>({
   setColumnName,
   createSetting,
   shouldCreateSetting = () => false,
+  placeNewColumnsInQueryOrder = false,
 }: SyncColumnsOpts<T>): T[] {
   const newNameByKey = Object.fromEntries(
     newColumns.map((column) => [column.key, column.name]),
@@ -139,16 +165,23 @@ function syncColumns<T>({
     return settings;
   }, []);
   const remappedNames = new Set(remappedSettings.map(getColumnName));
-  const addedSettings = newColumns
-    .filter(
-      (column) =>
-        !oldNameByKey[column.key] &&
-        !remappedNames.has(column.name) &&
-        shouldCreateSetting(column),
-    )
-    .map(createSetting);
+  const isNewColumn = (column: ColumnInfo) =>
+    !oldNameByKey[column.key] &&
+    !remappedNames.has(column.name) &&
+    shouldCreateSetting(column);
 
-  return [...remappedSettings, ...addedSettings];
+  if (!placeNewColumnsInQueryOrder) {
+    return [
+      ...remappedSettings,
+      ...newColumns.filter(isNewColumn).map(createSetting),
+    ];
+  }
+
+  return insertNewColumnSettings(remappedSettings, newColumns, {
+    getColumnName,
+    isNewColumn,
+    createSetting,
+  });
 }
 
 type SyncColumnNamesOpts = {
@@ -179,6 +212,7 @@ function syncTableColumns(
   settings: VisualizationSettings,
   newColumns: ColumnInfo[],
   oldColumns: ColumnInfo[],
+  { placeNewColumnsInQueryOrder }: SyncVizSettingsOpts,
 ): VisualizationSettings {
   const columnSettings = settings["table.columns"];
   if (!columnSettings) {
@@ -195,8 +229,26 @@ function syncTableColumns(
       setColumnName: (setting, newName) => ({ ...setting, name: newName }),
       createSetting: (column) => ({ name: column.name, enabled: true }),
       shouldCreateSetting: () => true,
+      placeNewColumnsInQueryOrder,
     }),
   };
+}
+
+/**
+ * Gives each new column the key of the old column in the same position. A rename can also
+ * change the suffix of a sibling with the same name.
+ */
+function matchColumnsByPosition(
+  newColumns: ColumnInfo[],
+  oldColumns: ColumnInfo[],
+) {
+  if (oldColumns.length !== newColumns.length) {
+    return newColumns;
+  }
+  return newColumns.map((column, index) => ({
+    ...column,
+    key: oldColumns[index].key,
+  }));
 }
 
 function syncColumnSettings(
@@ -243,6 +295,32 @@ function syncGraphMetrics(
       oldColumns,
       shouldCreateSetting: (column) => column.isAggregation,
     }),
+  };
+}
+
+/** Renames the columns of the conditional formatting rules. A removed column stays in its rule. */
+function syncColumnFormatting(
+  settings: VisualizationSettings,
+  newColumns: ColumnInfo[],
+  oldColumns: ColumnInfo[],
+): VisualizationSettings {
+  const rules = settings["table.column_formatting"];
+  if (!rules) {
+    return settings;
+  }
+
+  const newNameByKey = new Map(
+    newColumns.map((column) => [column.key, column.name]),
+  );
+  const newNameByOldName = new Map(
+    oldColumns.map((column) => [column.name, newNameByKey.get(column.key)]),
+  );
+  return {
+    ...settings,
+    "table.column_formatting": rules.map((rule) => ({
+      ...rule,
+      columns: rule.columns.map((name) => newNameByOldName.get(name) ?? name),
+    })),
   };
 }
 

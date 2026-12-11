@@ -35,9 +35,18 @@ export const ButtonBar = ({
 
   const handleConfirm = useCallback(async () => {
     const selectedItem = path[path.length - 1];
-    if (canConfirm) {
-      await onConfirm(selectedItem);
+    if (!canConfirm) {
+      return;
     }
+    try {
+      setError(null);
+      setLoading(true);
+      await onConfirm(selectedItem);
+    } catch (e) {
+      console.error(e);
+      setError(getErrorMessage(e));
+    }
+    setLoading(false);
   }, [canConfirm, onConfirm, path]);
 
   useEffect(() => {
@@ -64,40 +73,30 @@ export const ButtonBar = ({
     <Flex
       justify="space-between"
       align="center"
-      p="md"
+      p="lg"
       miw={0}
       style={{
         borderTop: "1px solid var(--mb-color-border-neutral)",
         overflowX: "auto",
       }}
     >
-      <Flex gap="md" mr="md">
+      <Flex gap="lg" mr="lg">
         <NewCollectionDialog />
         <NewDashboardDialog />
       </Flex>
       {error && (
-        <Text c="feedback-negative" px="md" lh="1rem">
+        <Text c="feedback-negative" px="lg" lh="1rem">
           {error}
         </Text>
       )}
-      <Flex gap="md">
+      <Flex gap="lg">
         <Button onClick={onCancel} type="button">
           {cancelButtonText ?? t`Cancel`}
         </Button>
         <Button
           ml={1}
           variant="filled"
-          onClick={async () => {
-            try {
-              setError(null);
-              setLoading(true);
-              await handleConfirm();
-            } catch (e: any) {
-              console.error(e);
-              setError(getErrorMessage(e));
-            }
-            setLoading(false);
-          }}
+          onClick={handleConfirm}
           disabled={!canConfirm || loading}
           data-testid="entity-picker-select-button"
         >

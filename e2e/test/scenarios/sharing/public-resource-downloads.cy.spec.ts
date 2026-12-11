@@ -43,81 +43,17 @@ describe("Public dashboards/questions downloads (results and pdf)", () => {
       H.expectNoBadSnowplowEvents();
     });
 
-    it("#downloads=false should disable both PDF downloads and dashcard results downloads", () => {
-      cy.visit(`${publicLink}#downloads=false`);
-      waitLoading();
-
-      cy.findByRole("button", { name: "Download as PDF" }).should("not.exist");
-
-      // we should not have any dashcard action in a public/embed scenario, so the menu should not be there
-      H.getEmbeddedDashboardCardMenu().should("not.exist");
-    });
-
-    it("#downloads=pdf should enable only PDF downloads", () => {
+    it("#downloads=pdf should enable only PDF downloads and allow downloading a public dashboard as PDF", () => {
       cy.visit(`${publicLink}#downloads=pdf`);
       waitLoading();
 
       cy.get("header")
         .findByRole("button", { name: "Download as PDF" })
         .should("exist");
+      H.getDashboardCard()
+        .findAllByTestId("cell-data")
+        .should("have.length.above", 0);
       H.getEmbeddedDashboardCardMenu().should("not.exist");
-    });
-
-    it("#downloads=results should enable only dashcard results downloads", () => {
-      cy.visit(`${publicLink}#downloads=results`);
-      waitLoading();
-
-      cy.get("header")
-        .findByRole("button", { name: "Download as PDF" })
-        .should("not.exist");
-
-      H.main().realHover();
-      H.getEmbeddedDashboardCardMenu().click();
-      cy.findByLabelText("Download results").should("be.visible");
-    });
-
-    it("#downloads=pdf,results should enable both PDF and results downloads", () => {
-      cy.visit(`${publicLink}#downloads=pdf,results`);
-      waitLoading();
-
-      cy.get("header")
-        .findByRole("button", { name: "Download as PDF" })
-        .should("exist");
-
-      H.main().realHover();
-      H.getEmbeddedDashboardCardMenu().should("exist").click();
-      cy.findByLabelText("Download results").should("be.visible");
-    });
-
-    it("#downloads=results,pdf should enable both PDF and results downloads (order agnostic)", () => {
-      cy.visit(`${publicLink}#downloads=results,pdf`);
-      waitLoading();
-
-      cy.get("header")
-        .findByRole("button", { name: "Download as PDF" })
-        .should("exist");
-
-      H.main().realHover();
-      H.getEmbeddedDashboardCardMenu().click();
-      cy.findByLabelText("Download results").should("be.visible");
-    });
-
-    it("#downloads=results, pdf should handle whitespace between parameters", () => {
-      cy.visit(`${publicLink}#downloads=results, pdf`);
-      waitLoading();
-
-      cy.get("header")
-        .findByRole("button", { name: "Download as PDF" })
-        .should("exist");
-
-      H.main().realHover();
-      H.getEmbeddedDashboardCardMenu().click();
-      cy.findByLabelText("Download results").should("be.visible");
-    });
-
-    it("should be able to download a public dashboard as PDF", () => {
-      cy.visit(`${publicLink}#downloads=true`);
-      waitLoading();
 
       cy.get("header")
         .findByRole("button", { name: "Download as PDF" })
@@ -132,9 +68,13 @@ describe("Public dashboards/questions downloads (results and pdf)", () => {
       });
     });
 
-    it("should be able to download a public dashcard as CSV", () => {
-      cy.visit(`${publicLink}`);
+    it("should enable both downloads by default and allow downloading a public dashcard as CSV", () => {
+      cy.visit(publicLink);
       waitLoading();
+
+      cy.get("header")
+        .findByRole("button", { name: "Download as PDF" })
+        .should("exist");
 
       const uuid = publicLink.split("/").at(-1);
 
@@ -180,24 +120,6 @@ describe("Public dashboards/questions downloads (results and pdf)", () => {
       cy.signOut();
     });
 
-    it("#downloads=results should enable result downloads", () => {
-      cy.visit(`${publicLink}#downloads=results`);
-      waitLoading();
-
-      H.main().realHover();
-      cy.findByRole("button", { name: "Download results" }).should(
-        "be.visible",
-      );
-    });
-
-    it("#downloads=false should disable result downloads", () => {
-      cy.visit(`${publicLink}#downloads=false`);
-      waitLoading();
-
-      H.main().realHover();
-      cy.findByRole("button", { name: "Download results" }).should("not.exist");
-    });
-
     it("should be able to download the question as PNG", () => {
       cy.visit(`${publicLink}`);
       waitLoading();
@@ -218,8 +140,8 @@ describe("Public dashboards/questions downloads (results and pdf)", () => {
       });
     });
 
-    it("should be able to download a public card as CSV", () => {
-      cy.visit(`${publicLink}`);
+    it("#downloads=results should enable result downloads and allow downloading a public card as CSV", () => {
+      cy.visit(`${publicLink}#downloads=results`);
       waitLoading();
 
       H.main().realHover();
@@ -307,7 +229,6 @@ describe("Public dashboards/questions downloads (results and pdf)", () => {
         H.downloadAndAssert({
           publicUuid: uuid,
           fileType: "csv",
-          questionId: ORDERS_BY_YEAR_QUESTION_ID,
           isDashboard: false,
           isEmbed: true,
         });

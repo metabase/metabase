@@ -1,15 +1,27 @@
+import type { GroupId } from "./group";
+import type { EnterpriseSettings } from "./settings";
+
 import type {
   CardDisplayType,
   CardId,
   CardType,
+  CreateCardRequest,
   DashboardId,
+  DashboardTabId,
+  DatabaseId,
   DatasetQuery,
   DraftTransform,
+  PaginationRequest,
   PaginationResponse,
+  ParameterId,
+  ParameterValueOrArray,
+  ResearchPlanContext,
   RowValue,
   SuggestedTransform,
   Transform,
   UnsavedCard,
+  User,
+  UserPermissions,
 } from ".";
 
 export type MetabotFeedbackType =
@@ -49,6 +61,7 @@ export type MetabotChatContext = {
   default_database_id?: number;
   capabilities: string[];
   code_editor?: MetabotCodeEditorContext;
+  research_plan?: ResearchPlanContext;
 };
 
 export type MetabotTool = {
@@ -82,7 +95,6 @@ export type MetabotSeriesConfig = {
 };
 
 export type MetabotChartConfig = {
-  image_base_64?: string;
   title?: string | null;
   description?: string | null;
   data?: Array<{
@@ -107,9 +119,19 @@ export type MetabotCardInfo = {
   error?: any;
 };
 
+export type MetabotDashboardFilterValue = {
+  id: ParameterId;
+  // null is a cleared filter
+  value: ParameterValueOrArray | null;
+};
+
 export type MetabotDashboardInfo = {
   type: "dashboard";
   id: DashboardId;
+  // The open tab, on a dashboard with tabs
+  tab_id?: DashboardTabId;
+  // The value of each filter as the dashboard's cards ran with it
+  parameters?: MetabotDashboardFilterValue[];
 };
 
 export type MetabotAdhocQueryInfo = {
@@ -152,7 +174,7 @@ export type MetabotAgentRequest = {
   parent_message_id?: string;
   retry_message_id?: string;
   user_message_id?: string; // uuid
-  assistant_message_id?: string; // uuid
+  assistant_message_id: string; // uuid
   metabot_id?: string;
   profile_id?: string;
 };
@@ -162,47 +184,29 @@ export type MetabotAgentResponse = {
   state?: MetabotStateContext;
 };
 
-export type MetabotProvider =
-  | "metabase"
-  | "anthropic"
-  | "azure"
-  | "bedrock"
-  | "openai"
-  | "openrouter";
+export type MetabotConversation = {
+  conversation_id: string;
+  created_at: string;
+  title: string | null;
+  user_id: number | null;
+  profile_id: string | null;
+  message_count: number;
+  last_message_at: string | null;
+  forked_from_conversation_id: string | null;
+};
 
-export interface BedrockCredentials {
-  "access-key-id"?: string | null;
-  "secret-access-key"?: string | null;
-  region?: string | null;
-  "session-token"?: string | null;
-}
+export type MetabotConversationTitleResponse =
+  | { status: "ready"; title: string }
+  | { status: "pending"; title: null }
+  | { status: "missing"; title: null };
 
-export interface AzureCredentials {
-  "api-key"?: string | null;
-  "base-url"?: string | null;
-}
+export type ListMetabotConversationsRequest = PaginationRequest & {
+  profile_id?: string | null;
+};
 
-/** One permissive map mirroring the backend's request schema: Bedrock sends AWS key
- * material, Azure sends an API key and base URL. */
-export interface MetabotCredentials
-  extends BedrockCredentials, AzureCredentials {}
-
-export interface MetabotSettingsResponse {
-  value: string | null;
-  "credentials-error"?: string | null;
-  models: {
-    id: string;
-    display_name: string;
-    group?: string | null;
-  }[];
-}
-
-export interface UpdateMetabotSettingsRequest {
-  provider: MetabotProvider;
-  model?: string;
-  "api-key"?: string | null;
-  credentials?: MetabotCredentials | null;
-}
+export type ListMetabotConversationsResponse = PaginationResponse & {
+  data: MetabotConversation[];
+};
 
 /* Metabot - Suggested Prompts */
 
@@ -218,17 +222,14 @@ export type SuggestedMetabotPrompt = {
 };
 
 type BaseSuggestedMetabotPromptsRequest = {
-  metabot_id: MetabotId;
+  metabot_id: MetabotId | MetabotInfo["entity_id"];
   model?: string;
   model_id?: number;
 };
 
 export type SuggestedMetabotPromptsRequest =
-  BaseSuggestedMetabotPromptsRequest & {
-    metabot_id: MetabotId;
-    model?: string;
-    model_id?: number;
-  } & (
+  BaseSuggestedMetabotPromptsRequest &
+    (
       | { sample?: void; limit?: number | null; offset?: number | null }
       | { sample: true; limit?: number | null; offset?: void }
     );
@@ -259,8 +260,28 @@ export const METABOT_ISSUE_TYPE_VALUES = [
 
 export type MetabotIssueType = (typeof METABOT_ISSUE_TYPE_VALUES)[number];
 
+export type GenerateCustomExpressionReference = {
+  name: string;
+  type?: string | null;
+};
+
+export type GenerateCustomExpressionRequest = {
+  mode: "aggregation" | "expression";
+  prompt: string;
+  columns: GenerateCustomExpressionReference[];
+  metrics?: GenerateCustomExpressionReference[] | null;
+  measures?: GenerateCustomExpressionReference[] | null;
+  table_name?: string | null;
+  metabot_id: string;
+  database_id: DatabaseId;
+};
+
+export type GenerateCustomExpressionResponse = {
+  expression: string;
+  name: string;
+};
+
 export type MetabotFeedback = {
-  metabot_id: MetabotId;
   message_id: string;
   freeform_feedback?: string;
 } & ({ positive: true } | { positive: false; issue_type?: MetabotIssueType });
@@ -268,7 +289,6 @@ export type MetabotFeedback = {
 export type MetabotSourceType = "table" | "card" | "model";
 
 export type MetabotSourceFeedback = {
-  metabot_id: MetabotId;
   message_id: string;
   source_id: number;
   source_type: MetabotSourceType;
@@ -311,6 +331,37 @@ export type SubmitMcpAppsFeedbackRequest = {
   payload: McpAppsFeedback;
 };
 
+/**
+ * The current-user projection `GET /api/embed-mcp/bootstrap` returns.
+ *
+ * Deliberately much narrower than `User`: the iframe's UI credential is minted from an
+ * MCP token that may hold nothing but `agent:query:run`, so it must not be able to read
+ * the full profile. Adding a field here means adding it to `::bootstrap-user` in
+ * `metabase.mcp.callback-api`, which is where that decision belongs.
+ */
+export type McpAppsBootstrapUser = Pick<
+  User,
+  | "id"
+  | "locale"
+  | "is_superuser"
+  | "is_data_analyst"
+  | "is_qbnewb"
+  | "tenant_id"
+  | "personal_collection_id"
+> & {
+  permissions: Pick<
+    UserPermissions,
+    "can_create_queries" | "can_create_native_queries"
+  >;
+};
+
+export type McpAppsBootstrapResponse = {
+  user: McpAppsBootstrapUser;
+
+  /** The settings a non-admin authenticated user may read, whoever the credential belongs to. */
+  settings: EnterpriseSettings;
+};
+
 /* Metabot v3 - Entity Types */
 
 export type MetabotId = number;
@@ -335,9 +386,22 @@ export interface MetabotGenerateContentRequest {
 }
 
 export interface MetabotGenerateContentResponse {
-  draft_card: (UnsavedCard & { name?: string }) | null;
+  draft_card: (UnsavedCard & { name?: string; database_id: DatabaseId }) | null;
   description: string;
   error: string | null;
+}
+
+/* Metabot v3 - Conversations */
+
+export interface SaveMetabotEntityRequest {
+  conversation_id: string;
+  chart_id: string;
+  card: CreateCardRequest;
+}
+
+export interface ForkMetabotConversationRequest {
+  conversation_id: string;
+  message_id: string;
 }
 
 /* Metabot v3 - Data Part Types */
@@ -385,6 +449,34 @@ export type MetabotPermissionsResponse = {
 
 export type UpdateMetabotPermissionsRequest = {
   permissions: MetabotGroupPermission[];
+};
+
+/* MCP - Group Tool Permissions */
+
+export type McpToolAccess = "yes" | "no";
+
+export type McpTool = {
+  name: string;
+  scope: string;
+  description: string;
+  default_access: "allowed" | "denied";
+};
+
+export type McpGroupPermission = {
+  group_id: GroupId;
+  mcp_enabled: boolean;
+  /** An absent tool takes its `default_access`. */
+  tool_access: Record<string, McpToolAccess>;
+};
+
+export type McpToolPermissionsResponse = {
+  advanced: boolean;
+  tools: McpTool[];
+  permissions: McpGroupPermission[];
+};
+
+export type UpdateMcpToolPermissionsRequest = {
+  permissions: McpGroupPermission[];
 };
 
 export type UserMetabotPermissions = {

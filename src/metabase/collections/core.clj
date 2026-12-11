@@ -2,36 +2,47 @@
   "Main namespace for interacting with collections"
   (:require
    [metabase.collections.create]
+   [metabase.collections.db]
    [metabase.collections.models.collection]
+   [metabase.collections.update]
    [metabase.collections.util]
    [potemkin :as p]))
 
 (comment
   metabase.collections.create/keep-me
+  metabase.collections.db/keep-me
   metabase.collections.models.collection/keep-me
+  metabase.collections.update/keep-me
   metabase.collections.util/keep-me)
 
 (p/import-vars
  [metabase.collections.create
   create-collection!]
+ [metabase.collections.update
+  update-collection!]
  [metabase.collections.models.collection
   has-remote-synced-collection?
-  check-for-remote-sync-update
-  check-non-remote-synced-dependencies
-  check-remote-synced-dependents
+  clear-remote-synced-collection!
   create-library-collection!
   descendant-ids
+  instance-analytics-collection-type
   library-collection
   library-collection-type
+  library-collection-types
   library-data-collection-type
   library-metrics-collection-type
   location-path
-  moving-from-remote-synced?
-  moving-into-remote-synced?
-  non-remote-synced-dependencies
-  remote-synced-collection
-  remote-synced-collection?
+  location-path->ids
+  set-remote-synced!
   shared-tenant-collection?
-  transforms-ns]
+  slugify
+  transforms-ns
+  trash-collection-id
+  ensure-trash-collection!
+  data-apps-ns
+  data-actions-ns
+  default-allowed-namespaces]
  [metabase.collections.util
-  annotate-dashboards])
+  annotate-dashboards
+  present-collection
+  with-effective-ancestors])

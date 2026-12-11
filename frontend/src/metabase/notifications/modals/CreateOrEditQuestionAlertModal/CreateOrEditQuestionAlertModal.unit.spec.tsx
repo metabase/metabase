@@ -2,23 +2,29 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import { createMockMetadataFromState } from "__support__/metadata";
 import {
   setupNotificationChannelsEndpoints,
   setupUserRecipientsEndpoint,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import { setupWebhookChannelsEndpoint } from "__support__/server-mocks/channel";
+import { setupCreateNotificationEndpoint } from "__support__/server-mocks/notification";
 import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { CreateOrEditQuestionAlertModal } from "metabase/notifications/modals";
-import { createMockState } from "metabase/redux/store/mocks";
-import { getMetadata } from "metabase/selectors/metadata";
-import { checkNotNull } from "metabase/utils/types";
+import * as Lib from "metabase-lib";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import Question from "metabase-lib/v1/Question";
 import type {
+  ChannelSpec,
+  GoalValue,
   Notification,
   NotificationChannel,
   UserListResult,
+  VisualizationSettings,
 } from "metabase-types/api";
 import {
   createMockCard,
@@ -62,6 +68,22 @@ describe("CreateOrEditQuestionAlertModal", () => {
     expect(await screen.findByTestId("alert-create")).toBeInTheDocument();
     const goalSelect = screen.getByTestId("alert-goal-select");
     expect(goalSelect).toHaveValue("When this metric has results");
+  });
+
+  it("should offer goal-based alerts when the goal value comes from another question", async () => {
+    setup({
+      isAdmin: true,
+      goalValue: { type: "card", id: 2, column: "TARGET" },
+    });
+
+    await userEvent.click(await screen.findByTestId("alert-goal-select"));
+
+    expect(
+      screen.getByRole("option", { name: "When results go above the goal" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "When results go below the goal" }),
+    ).toBeInTheDocument();
   });
 
   it("should display first available channel by default - Email", async () => {
@@ -141,7 +163,7 @@ describe("CreateOrEditQuestionAlertModal", () => {
     ).toBeInTheDocument();
   });
 
-  it("should show daily and 8am as default schedule settings", async () => {
+  it("should show daily schedule with no time selected by default", async () => {
     setup({
       isAdmin: true,
       isEmailSetup: true,
@@ -151,13 +173,32 @@ describe("CreateOrEditQuestionAlertModal", () => {
       expect(screen.getByText("New alert")).toBeInTheDocument();
     });
 
-    // Find the schedule type select (showing "daily")
     const scheduleTypeSelect = screen.getByTestId("select-frequency");
     expect(scheduleTypeSelect).toHaveValue("daily");
 
-    // Find the time selector (showing "8:00")
     const timeSelector = screen.getByTestId("select-time");
-    expect(timeSelector).toHaveValue("8:00");
+    expect(timeSelector).toHaveValue("");
+    expect(timeSelector).toHaveAttribute("placeholder", "HH:MM");
+    expect(
+      within(screen.getByTestId("select-am-pm")).getByRole("radio", {
+        name: "AM",
+      }),
+    ).toBeChecked();
+
+    expect(screen.getByRole("button", { name: /done/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /send now/i })).toBeEnabled();
+  });
+
+  it("should disable 'Send now' when there is nowhere to send the alert to", async () => {
+    setup({
+      isAdmin: true,
+      isEmailSetup: false,
+      isSlackSetup: true,
+    });
+
+    expect(await screen.findByTestId("alert-create")).toBeInTheDocument();
+
+    expect(screen.getByRole("button", { name: /send now/i })).toBeDisabled();
   });
 
   it("should show the editing alert data when in edit mode", async () => {
@@ -269,13 +310,16 @@ describe("CreateOrEditQuestionAlertModal", () => {
     const scheduleTypeSelect = screen.getByTestId("select-frequency");
     expect(scheduleTypeSelect).toHaveValue("daily");
 
-    // Change time from default 9:00 to 8:00
+    expect(screen.getByRole("button", { name: /done/i })).toBeDisabled();
+
+    // Explicitly select 8:00 as the alert time
     const timeSelector = screen.getByTestId("select-time");
     await userEvent.click(timeSelector);
     const option8am = screen.getByRole("option", { name: /8:00/i });
     await userEvent.click(option8am);
 
     const saveButton = screen.getByRole("button", { name: /done/i });
+    expect(saveButton).toBeEnabled();
     await userEvent.click(saveButton);
 
     // Verify the API was called with the correct cron schedule for 8am
@@ -284,11 +328,44 @@ describe("CreateOrEditQuestionAlertModal", () => {
 
     await waitFor(async () => {
       const requestBody = await calls[0].options?.body;
-      // Unjustified type cast. FIXME
-      const subscription = JSON.parse(requestBody as string).subscriptions[0];
+      const subscription = JSON.parse(String(requestBody)).subscriptions[0];
 
       // Verify the cron schedule is for 8am daily
       expect(subscription.cron_schedule).toBe("0 0 8 * * ? *");
+    });
+
+    expect(onAlertCreatedMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("should create a new notification with hourly schedule", async () => {
+    fetchMock.postOnce("path:/api/notification", { body: { id: 123 } });
+    const onAlertCreatedMock = jest.fn();
+
+    setup({
+      isAdmin: true,
+      isEmailSetup: true,
+      onAlertCreatedMock,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("New alert")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByTestId("select-frequency"));
+    await userEvent.click(screen.getByRole("option", { name: /hourly/i }));
+
+    const saveButton = screen.getByRole("button", { name: /done/i });
+    expect(saveButton).toBeEnabled();
+    await userEvent.click(saveButton);
+
+    const calls = fetchMock.callHistory.calls("path:/api/notification");
+    expect(calls.length).toBe(1);
+
+    await waitFor(async () => {
+      const requestBody = await calls[0].options?.body;
+      const subscription = JSON.parse(String(requestBody)).subscriptions[0];
+
+      expect(subscription.cron_schedule).toBe("0 0 * * * ? *");
     });
 
     expect(onAlertCreatedMock).toHaveBeenCalledTimes(1);
@@ -316,7 +393,8 @@ describe("CreateOrEditQuestionAlertModal", () => {
     const optionCustom = screen.getByRole("option", { name: /custom/i });
     await userEvent.click(optionCustom);
 
-    const cronInput = screen.getByDisplayValue("0 8 * * ?");
+    // A new alert has no hour picked yet, so the hour is left as a wildcard
+    const cronInput = screen.getByDisplayValue("0 * * * ?");
 
     await userEvent.clear(cronInput);
     await userEvent.type(cronInput, "0/10 8 * * ?");
@@ -330,8 +408,7 @@ describe("CreateOrEditQuestionAlertModal", () => {
 
     await waitFor(async () => {
       const requestBody = await calls[0].options?.body;
-      // Unjustified type cast. FIXME
-      const subscription = JSON.parse(requestBody as string).subscriptions[0];
+      const subscription = JSON.parse(String(requestBody)).subscriptions[0];
 
       // Verify the cron schedule is for 8am daily
       expect(subscription.cron_schedule).toBe("0 0/10 8 * * ? *");
@@ -445,14 +522,72 @@ describe("CreateOrEditQuestionAlertModal", () => {
 
     await waitFor(async () => {
       const requestBody = await calls[0].options?.body;
-      // Unjustified type cast. FIXME
-      const subscription = JSON.parse(requestBody as string).subscriptions[0];
+      const subscription = JSON.parse(String(requestBody)).subscriptions[0];
 
       // Verify the cron schedule is for Tuesday at 2pm (day 3)
       expect(subscription.cron_schedule).toBe("0 0 14 ? * 3 *");
     });
 
     expect(onAlertUpdatedMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("should keep the subscription identity when the schedule loses its time and gets a new one", async () => {
+    const notificationId = 42;
+    const subscriptionId = 7;
+    fetchMock.putOnce(`path:/api/notification/${notificationId}`, {
+      body: { id: notificationId },
+    });
+
+    const mockNotification = createMockNotification({
+      id: notificationId,
+      subscriptions: [
+        createMockNotificationCronSubscription({
+          id: subscriptionId,
+          notification_id: notificationId,
+          cron_schedule: "0 0 9 * * ?",
+        }),
+      ],
+    });
+
+    setup({
+      isAdmin: true,
+      isEmailSetup: true,
+      editingNotification: mockNotification,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Edit alert")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByTestId("select-frequency"));
+    await userEvent.click(screen.getByRole("option", { name: /hourly/i }));
+
+    await userEvent.click(screen.getByTestId("select-frequency"));
+    await userEvent.click(screen.getByRole("option", { name: /daily/i }));
+
+    expect(
+      screen.getByRole("button", { name: /save changes/i }),
+    ).toBeDisabled();
+
+    await userEvent.click(screen.getByTestId("select-time"));
+    await userEvent.click(screen.getByRole("option", { name: /10:00/i }));
+
+    const saveButton = screen.getByRole("button", { name: /save changes/i });
+    expect(saveButton).toBeEnabled();
+    await userEvent.click(saveButton);
+
+    const calls = fetchMock.callHistory.calls(
+      `path:/api/notification/${notificationId}`,
+    );
+    expect(calls.length).toBe(1);
+
+    const subscription = JSON.parse(String(calls[0].options?.body))
+      .subscriptions[0];
+
+    expect(subscription.id).toBe(subscriptionId);
+    expect(subscription.notification_id).toBe(notificationId);
+    expect(subscription.cron_schedule).toBe("0 0 10 * * ? *");
+    expect(subscription.ui_display_type).toBe("cron/builder");
   });
 
   const OWNER_BLOCK_TITLE = /who owns this alert\?/i;
@@ -532,8 +667,357 @@ describe("CreateOrEditQuestionAlertModal", () => {
 
     await waitFor(async () => {
       const requestBody = await calls[0].options?.body;
-      // Unjustified type cast. FIXME
-      expect(JSON.parse(requestBody as string).creator_id).toBe(7);
+      expect(JSON.parse(String(requestBody)).creator_id).toBe(7);
+    });
+  });
+
+  it("should not send the creator on 'Send now' in edit mode", async () => {
+    fetchMock.postOnce("path:/api/notification/send", 204);
+
+    setup({
+      isAdmin: true,
+      isEmailSetup: true,
+      editingNotification: createMockNotification(),
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /send now/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/notification/send"),
+      ).toHaveLength(1);
+    });
+
+    const [call] = fetchMock.callHistory.calls("path:/api/notification/send");
+    const requestBody = JSON.parse(String(call.options?.body));
+
+    expect(requestBody).not.toHaveProperty("creator");
+    expect(requestBody).toHaveProperty("handlers");
+  });
+
+  describe("with no channel set up", () => {
+    it("should link admins to the email, Slack and webhook settings", async () => {
+      setup({
+        isAdmin: true,
+        isEmailSetup: false,
+        isSlackSetup: false,
+        isHttpSetup: false,
+      });
+
+      const setupModal = await screen.findByTestId(
+        "alerts-channel-setup-modal",
+      );
+      expect(
+        within(setupModal).getByText(
+          "To get notified when something happens, or to send this chart on a schedule, first set up email, Slack, or a webhook.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(setupModal).getByRole("link", { name: /Set up email/ }),
+      ).toHaveAttribute("href", "/admin/settings/email");
+      expect(
+        within(setupModal).getByRole("link", { name: /Set up Slack/ }),
+      ).toHaveAttribute("href", "/admin/settings/slack");
+      expect(
+        within(setupModal).getByRole("link", { name: /Add a webhook/ }),
+      ).toHaveAttribute("href", "/admin/settings/webhooks");
+      expect(screen.queryByTestId("alert-create")).not.toBeInTheDocument();
+    });
+
+    it("should tell non-admins to ask an admin, without setup links", async () => {
+      setup({
+        isAdmin: false,
+        userCanAccessSettings: false,
+        isEmailSetup: false,
+        isSlackSetup: false,
+        isHttpSetup: false,
+      });
+
+      const setupModal = await screen.findByTestId(
+        "alerts-channel-setup-modal",
+      );
+      expect(
+        within(setupModal).getByText(
+          "To get notified when something happens, or to send this chart on a schedule, ask your admin to set up email, Slack, or a webhook.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(setupModal).queryByText("Set up email"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(setupModal).queryByText("Set up Slack"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(setupModal).queryByText("Add a webhook"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("alert types", () => {
+    const CARD_ID = 7;
+
+    const getCreateRequestBody = async (): Promise<unknown> => {
+      await waitFor(() => {
+        expect(
+          fetchMock.callHistory.calls("path:/api/notification", {
+            method: "POST",
+          }),
+        ).toHaveLength(1);
+      });
+      const [call] = fetchMock.callHistory.calls("path:/api/notification", {
+        method: "POST",
+      });
+      return JSON.parse(String(await call.options?.body));
+    };
+
+    const pickTimeAndSubmit = async () => {
+      await userEvent.click(screen.getByTestId("select-time"));
+      await userEvent.click(screen.getByRole("option", { name: "8:00" }));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    };
+
+    const expectRowsAlertOnly = async () => {
+      const goalSelect = screen.getByTestId("alert-goal-select");
+      expect(goalSelect).toHaveTextContent("When this question has results");
+      await userEvent.click(goalSelect);
+      expect(
+        screen.queryByRole("option", {
+          name: "When results go above the goal",
+        }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("When results go above the goal"),
+      ).not.toBeInTheDocument();
+    };
+
+    it("should only offer a rows-based alert for a timeseries question without a goal", async () => {
+      setupCreateNotificationEndpoint();
+      setup({
+        isAdmin: true,
+        cardId: CARD_ID,
+        visualizationSettings: {
+          "graph.show_goal": false,
+          "graph.goal_value": 7000,
+          "graph.dimensions": ["CREATED_AT"],
+          "graph.metrics": ["count"],
+        },
+      });
+
+      expect(await screen.findByText("New alert")).toBeInTheDocument();
+      await expectRowsAlertOnly();
+
+      await pickTimeAndSubmit();
+
+      expect(await getCreateRequestBody()).toMatchObject({
+        payload: { card_id: CARD_ID, send_condition: "has_result" },
+      });
+    });
+
+    it("should create a goal-based alert for a timeseries question with a goal", async () => {
+      setupCreateNotificationEndpoint();
+      setup({
+        isAdmin: true,
+        cardId: CARD_ID,
+        visualizationSettings: {
+          "graph.show_goal": true,
+          "graph.goal_value": 7000,
+          "graph.dimensions": ["CREATED_AT"],
+          "graph.metrics": ["count"],
+        },
+      });
+
+      expect(await screen.findByText("New alert")).toBeInTheDocument();
+      const goalSelect = screen.getByTestId("alert-goal-select");
+      expect(goalSelect).toBeEnabled();
+      await userEvent.click(goalSelect);
+      expect(
+        await screen.findByRole("option", {
+          name: "When results go above the goal",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("option", { name: "When results go below the goal" }),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("option", { name: "When results go above the goal" }),
+      );
+
+      await userEvent.click(
+        screen.getByLabelText("Delete this Alert after it's triggered"),
+      );
+      await pickTimeAndSubmit();
+
+      expect(await getCreateRequestBody()).toMatchObject({
+        payload: {
+          card_id: CARD_ID,
+          send_condition: "goal_above",
+          send_once: true,
+        },
+      });
+    });
+
+    it("should fall back to a rows-based alert for a multi-series question with a goal", async () => {
+      setupCreateNotificationEndpoint();
+      setup({
+        isAdmin: true,
+        cardId: CARD_ID,
+        visualizationSettings: {
+          "graph.show_goal": true,
+          "graph.goal_value": 7000,
+          "graph.dimensions": ["CREATED_AT"],
+          "graph.metrics": ["count", "sum"],
+        },
+      });
+
+      expect(await screen.findByText("New alert")).toBeInTheDocument();
+      await expectRowsAlertOnly();
+
+      await pickTimeAndSubmit();
+
+      expect(await getCreateRequestBody()).toMatchObject({
+        payload: { card_id: CARD_ID, send_condition: "has_result" },
+      });
+    });
+  });
+
+  describe("channels", () => {
+    const CARD_ID = 7;
+
+    const getChannelBlock = (title: string) => {
+      const block = screen
+        .getAllByTestId("channel-block")
+        .find((element) => within(element).queryByText(title));
+      if (!block) {
+        throw new Error(`No channel block titled ${title}`);
+      }
+      return block;
+    };
+
+    const getCreateRequestBody = async (): Promise<unknown> => {
+      await waitFor(() => {
+        expect(
+          fetchMock.callHistory.calls("path:/api/notification", {
+            method: "POST",
+          }),
+        ).toHaveLength(1);
+      });
+      const [call] = fetchMock.callHistory.calls("path:/api/notification", {
+        method: "POST",
+      });
+      return JSON.parse(String(await call.options?.body));
+    };
+
+    it("should set up an email alert and not show Slack when it is not configured (metabase#48407)", async () => {
+      setupCreateNotificationEndpoint();
+      setup({
+        isAdmin: true,
+        cardId: CARD_ID,
+        isEmailSetup: true,
+        isSlackSetup: false,
+        visualizationSettings: {},
+      });
+
+      expect(await screen.findByText("New alert")).toBeInTheDocument();
+      const configuredChannels = await configuredAlerts();
+      expect(within(configuredChannels).getByText("Email")).toBeInTheDocument();
+      expect(
+        within(configuredChannels).queryByTestId("loading-indicator"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(configuredChannels).queryByText("Slack"),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Slack" })).toHaveAttribute(
+        "href",
+        "/admin/settings/slack",
+      );
+      expect(screen.getByTestId("alert-goal-select")).toHaveTextContent(
+        "When this question has results",
+      );
+
+      await userEvent.click(screen.getByTestId("select-time"));
+      await userEvent.click(screen.getByRole("option", { name: "8:00" }));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      const body = await getCreateRequestBody();
+      expect(body).toMatchObject({
+        payload: { card_id: CARD_ID, send_condition: "has_result" },
+        handlers: [{ channel_type: "channel/email" }],
+      });
+      expect(body).toHaveProperty("handlers.length", 1);
+    });
+
+    it("should respect email toggled off and save the Slack channel_id (metabase#12349)", async () => {
+      setupCreateNotificationEndpoint();
+      setup({
+        isAdmin: true,
+        cardId: CARD_ID,
+        isEmailSetup: true,
+        isSlackSetup: true,
+        isHttpSetup: true,
+        webhooksResult: [createMockChannel({ id: 3, name: "Webhook" })],
+        slackFields: [
+          {
+            name: "channel",
+            displayName: "Post to",
+            options: [
+              { displayName: "#work", id: "C001" },
+              { displayName: "#play", id: "C002" },
+            ],
+            required: true,
+          },
+        ],
+      });
+
+      expect(await screen.findByText("New alert")).toBeInTheDocument();
+      await expectConfigured("Email");
+
+      await userEvent.click(
+        within(getChannelBlock("Email")).getByRole("button", {
+          name: "Remove",
+        }),
+      );
+      await userEvent.click(screen.getByText("Add a destination"));
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Slack" }),
+      );
+
+      await userEvent.click(
+        screen.getByPlaceholderText(/Pick a user or channel/),
+      );
+      await userEvent.click(
+        await screen.findByRole("option", { name: "#play" }),
+      );
+
+      await userEvent.click(screen.getByText("Add another destination"));
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Email" }),
+      );
+      await expectConfigured("Email");
+      await userEvent.click(
+        within(getChannelBlock("Email")).getByRole("button", {
+          name: "Remove",
+        }),
+      );
+      await expectNotConfigured("Email");
+
+      await userEvent.click(screen.getByTestId("select-time"));
+      await userEvent.click(screen.getByRole("option", { name: "8:00" }));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      const body = await getCreateRequestBody();
+      expect(body).toHaveProperty("handlers", [
+        {
+          channel_type: "channel/slack",
+          recipients: [
+            {
+              type: "notification-recipient/raw-value",
+              details: { value: "#play", channel_id: "C002" },
+            },
+          ],
+        },
+      ]);
     });
   });
 });
@@ -549,7 +1033,14 @@ function setup({
   onAlertCreatedMock = jest.fn(),
   onAlertUpdatedMock = jest.fn(),
   cardType = "question",
+  goalValue,
   users = [],
+  cardId = 1,
+  visualizationSettings = {
+    "graph.show_goal": true,
+    "graph.metrics": ["count"],
+  },
+  slackFields,
 }: {
   userCanAccessSettings?: boolean;
   isAdmin?: boolean;
@@ -561,7 +1052,11 @@ function setup({
   onAlertCreatedMock?: jest.Mock;
   onAlertUpdatedMock?: jest.Mock;
   cardType?: "question" | "model" | "metric";
+  goalValue?: GoalValue;
   users?: UserListResult[];
+  cardId?: number;
+  visualizationSettings?: VisualizationSettings;
+  slackFields?: ChannelSpec["fields"];
 }) {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({
@@ -573,16 +1068,18 @@ function setup({
   setupEnterpriseOnlyPlugin("application_permissions");
 
   const mockCard = createMockCard({
+    id: cardId,
+    dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
     type: cardType,
     display: "line",
     visualization_settings: createMockVisualizationSettings({
-      "graph.show_goal": true,
-      "graph.metrics": ["count"],
+      ...visualizationSettings,
+      ...(goalValue !== undefined && { "graph.goal_value": goalValue }),
     }),
   });
 
   setupNotificationChannelsEndpoints({
-    slack: { configured: isSlackSetup },
+    slack: { configured: isSlackSetup, fields: slackFields },
     email: { configured: isEmailSetup },
     http: { configured: isHttpSetup },
   });
@@ -612,11 +1109,11 @@ function setup({
   });
   const storeConfig = { storeInitialState };
 
-  const metadata = getMetadata(storeInitialState);
+  const metadata = createMockMetadataFromState(storeInitialState);
   // The modal takes `question` as a prop. In production it comes from the `getQuestion` selector
   // which composes metrics and models into runnable ad-hoc questions.
   // Matching that behavior here.
-  const savedQuestion = checkNotNull(metadata.question(mockCard.id));
+  const savedQuestion = new Question(mockCard, metadata);
   const question =
     cardType === "metric" || cardType === "model"
       ? savedQuestion.composeQuestion()

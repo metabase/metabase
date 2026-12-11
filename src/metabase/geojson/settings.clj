@@ -2,7 +2,9 @@
   (:require
    [clojure.java.io :as io]
    [metabase.config.core :as config]
+   [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting :refer [defsetting]]
+   [metabase.startup.core :as startup]
    [metabase.util.http :as http]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.json :as json]
@@ -12,6 +14,31 @@
    (java.net URI URL)))
 
 (set! *warn-on-reflection* true)
+
+(defsetting geojson-allowed-networks
+  (str "Controls which networks Metabase may connect to for custom map GeoJSON files.\n"
+       "Options:\n"
+       "- external-only (only globally reachable public addresses)\n"
+       "- allow-private (external + private networks but NOT loopback or link-local)\n"
+       "- allow-all (no restrictions).\n"
+       "Defaults to external-only on Metabase Cloud and allow-private when self-hosted.")
+  :type       :keyword
+  :visibility :internal
+  :export?    false
+  :setter     :none
+  :doc        (str "Set this when custom maps must load GeoJSON from a server on this machine (allow-all), or to "
+                   "restrict them to public hosts (external-only). Defaults to external-only on Metabase Cloud "
+                   "and allow-private when self-hosted. Metabase refuses to start if this is set to anything but "
+                   "one of the three policies.")
+  :getter     (fn []
+                (let [[env-var-name raw-value] (setting/env-var-source :geojson-allowed-networks)]
+                  (or (http/env-network-policy env-var-name raw-value)
+                      (if (premium-features/is-hosted?)
+                        :external-only
+                        :allow-private)))))
+
+(defmethod startup/def-startup-validation! ::geojson-allowed-networks [_]
+  (geojson-allowed-networks))
 
 (defsetting custom-geojson-enabled
   (deferred-tru "Whether or not the use of custom GeoJSON is enabled.")
@@ -73,12 +100,24 @@
   [^URL url]
   (#{"http" "https"} (.getProtocol url)))
 
+(defn- allowed-host?
+  "True when `url`'s host is allowed by [[geojson-allowed-networks]]. Except under `:allow-all`, the host must
+  resolve and *every* resolved address must be allowed. Unlike [[metabase.util.http/host-allowed-for-network-policy?]]
+  this rejects a host that does not resolve, so a bad URL fails to save (an obfuscated literal like `0xa9fea9fe`
+  presents as an unresolvable host on a modern JDK). The fetch re-checks the policy on every request."
+  [^URL url]
+  (let [policy (geojson-allowed-networks)]
+    (or (= policy :allow-all)
+        (boolean
+         (when-let [addrs (http/host->inet-addresses (.getHost url))]
+           (every? #(http/address-allowed-for-network-policy? policy %) addrs))))))
+
 (defn- valid-url?
   [url-string]
   (try
     (let [url (.toURL (URI. url-string))]
       (and (valid-protocol? url)
-           (http/valid-host? :external-only url)))
+           (allowed-host? url)))
     (catch Throwable _ false)))
 
 (defn valid-geojson-resource-path?
@@ -122,7 +161,7 @@
 
 (defsetting custom-geojson
   (deferred-tru "JSON containing information about custom GeoJSON files for use in map visualizations instead of the default US State or World GeoJSON.")
-  :encryption :no
+  :encryption :when-encryption-key-set
   :type       :json
   :getter     (fn [] (merge (setting/get-value-of-type :json :custom-geojson) (builtin-geojson)))
   :setter     (fn [new-value]
@@ -147,7 +186,7 @@
 (defn defined-region?
   "Whether `region-key` names a region map whose GeoJSON we could resolve: a built-in region (when default
   maps are enabled), or a user-defined one (when custom GeoJSON is enabled). Mirrors what
-  [[metabase.geojson.api/region-geojson]] can resolve, minus the fetch itself."
+  [[metabase.geojson.core/region-geojson]] can resolve, minus the fetch itself."
   [region-key]
   (let [k (keyword region-key)]
     (or (contains? (builtin-geojson) k)
@@ -168,7 +207,7 @@
   `:region_key`/`:region_name`, read straight from the classpath. Returns nil for unknown or non-built-in
   keys. Used by static (email/Slack) rendering to embed GeoJSON without an HTTP round-trip."
   [region-key]
-  (when-let [{:keys [url region_key region_name builtin]} (get (builtin-geojson) (keyword region-key))]
+  (when-let [{:keys [url region_key region_name builtin]} (get (builtin-geojson) (some-> region-key keyword))]
     (when-let [data (and builtin url (read-classpath-geojson url))]
       {:data        data
        :region_key  region_key

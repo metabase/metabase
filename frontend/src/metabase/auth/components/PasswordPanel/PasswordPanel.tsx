@@ -1,21 +1,21 @@
 import { useCallback, useState } from "react";
 import { t } from "ttag";
 
-import type { MfaChallengeResponse } from "metabase/api/session";
+import type {
+  MfaChallengeResponse,
+  MfaEnrollmentResponse,
+} from "metabase/api/session";
 import { PLUGIN_MULTI_FACTOR_AUTH } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
-import type { LoginData } from "metabase/redux/auth";
 import { login } from "metabase/redux/auth";
+import { useSetting } from "metabase/settings";
+import { Stack } from "metabase/ui";
+import type { LoginData } from "metabase-types/api";
 
-import {
-  getExternalAuthProviders,
-  getHasSessionCookies,
-  getIsLdapEnabled,
-} from "../../selectors";
+import { getExternalAuthProviders } from "../../selectors";
 import { AuthTextLink } from "../AuthButton";
 import { LoginForm } from "../LoginForm";
-
-import { ActionList, ActionListItem } from "./PasswordPanel.styled";
+import { PasswordResetRequired } from "../PasswordResetRequired";
 
 interface PasswordPanelProps {
   redirectUrl?: string;
@@ -23,27 +23,49 @@ interface PasswordPanelProps {
 
 export const PasswordPanel = ({ redirectUrl }: PasswordPanelProps) => {
   const providers = useSelector(getExternalAuthProviders);
-  const isLdapEnabled = useSelector(getIsLdapEnabled);
-  const hasSessionCookies = useSelector(getHasSessionCookies);
+  const isLdapEnabled = useSetting("ldap-enabled");
+  const hasSessionCookies = useSetting("session-cookies");
   const dispatch = useDispatch();
 
   const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeResponse | null>(
     null,
   );
+  const [mfaEnrollment, setMfaEnrollment] =
+    useState<MfaEnrollmentResponse | null>(null);
   const [remember, setRemember] = useState(false);
+  const [passwordResetRequiredEmail, setPasswordResetRequiredEmail] = useState<
+    string | null
+  >(null);
 
   const handleSubmit = useCallback(
     async (data: LoginData) => {
-      const { mfaChallenge: challenge } = await dispatch(
-        login({ data, redirectUrl }),
-      ).unwrap();
-      if (challenge) {
+      const {
+        mfaChallenge: challenge,
+        mfaEnrollment: enrollment,
+        passwordResetRequired,
+      } = await dispatch(login({ data, redirectUrl })).unwrap();
+
+      if (passwordResetRequired) {
+        setPasswordResetRequiredEmail(data.username);
+      } else if (challenge) {
         setRemember(Boolean(data.remember));
         setMfaChallenge(challenge);
+      } else if (enrollment) {
+        setRemember(Boolean(data.remember));
+        setMfaEnrollment(enrollment);
       }
     },
     [dispatch, redirectUrl],
   );
+
+  if (passwordResetRequiredEmail) {
+    return (
+      <PasswordResetRequired
+        email={passwordResetRequiredEmail}
+        onCancel={() => setPasswordResetRequiredEmail(null)}
+      />
+    );
+  }
 
   if (mfaChallenge) {
     return (
@@ -56,6 +78,18 @@ export const PasswordPanel = ({ redirectUrl }: PasswordPanelProps) => {
     );
   }
 
+  if (mfaEnrollment) {
+    return (
+      <PLUGIN_MULTI_FACTOR_AUTH.AuthEnrollmentForm
+        enrollmentToken={mfaEnrollment.enrollment_token}
+        secret={mfaEnrollment.secret}
+        otpauthUri={mfaEnrollment.otpauth_uri}
+        remember={remember}
+        onCancel={() => setMfaEnrollment(null)}
+      />
+    );
+  }
+
   return (
     <div>
       <LoginForm
@@ -63,18 +97,14 @@ export const PasswordPanel = ({ redirectUrl }: PasswordPanelProps) => {
         hasSessionCookies={hasSessionCookies}
         onSubmit={handleSubmit}
       />
-      <ActionList>
-        <ActionListItem>
-          <AuthTextLink to="/auth/forgot_password">
-            {t`I seem to have forgotten my password`}
-          </AuthTextLink>
-        </ActionListItem>
+      <Stack align="center" mt="xl">
+        <AuthTextLink to="/auth/forgot_password">
+          {t`I seem to have forgotten my password`}
+        </AuthTextLink>
         {providers.map((provider) => (
-          <ActionListItem key={provider.name}>
-            <provider.Button redirectUrl={redirectUrl} />
-          </ActionListItem>
+          <provider.Button key={provider.name} redirectUrl={redirectUrl} />
         ))}
-      </ActionList>
+      </Stack>
     </div>
   );
 };

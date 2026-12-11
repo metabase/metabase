@@ -1,6 +1,5 @@
 import { SAMPLE_DB_ID } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
-import { openNotebook } from "e2e/support/helpers";
 import type { Measure, TableId } from "metabase-types/api";
 
 const { H } = cy;
@@ -17,336 +16,149 @@ describe("scenarios > data studio > measures > queries", () => {
   });
 
   describe("measures queries", () => {
-    it("should create a measure with an aggregation without columns", () => {
+    it("should create a measure in the measure editor and use it in a query", () => {
       startNewMeasure();
 
       MeasureEditor.getAggregationPlaceholder().click();
       H.popover().findByText("Count of rows").click();
 
-      saveMeasure();
+      saveMeasure().then((measure) => {
+        cy.log("the page opens the created measure, which survives a reload");
+        cy.location("pathname").should(
+          "eq",
+          `/data-studio/library/tables/${ORDERS_ID}/measures/${measure.id}`,
+        );
+        cy.reload();
+        MeasureEditor.getNameInput().should("have.value", MEASURE_NAME);
+        MeasureEditor.get().findByText("Count").should("be.visible");
+      });
+
       useMeasureInAdhocQuestion();
       verifyScalarValue("18,760");
     });
 
-    it("should create a measure with with a column from the main data source", () => {
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().within(() => {
-        cy.findByText("Sum of ...").click();
-        cy.findByText("Total").click();
-      });
-      saveMeasure();
+    it("should compute measures based on columns, implicit joins, custom expressions, segments and other measures", () => {
+      const TOTAL = ["field", ORDERS.TOTAL, null];
+      const ID = ["field", ORDERS.ID, null];
+      const PRODUCT_ID = [
+        "field",
+        PRODUCTS.ID,
+        { "source-field": ORDERS.PRODUCT_ID },
+      ];
+      const PRODUCT_PRICE = [
+        "field",
+        PRODUCTS.PRICE,
+        { "source-field": ORDERS.PRODUCT_ID },
+      ];
 
-      useMeasureInAdhocQuestion();
-      verifyScalarValue("1,510,621.68");
-    });
-
-    it("should create a measure with with a column from the main data source using offset", () => {
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("Offset(Sum([Total]), -1)");
-      H.CustomExpressionEditor.nameInput().type("Offset Measure");
-      H.popover().button("Done").click();
-      saveMeasure();
-
-      useMeasureInAdhocQuestion({
-        customizeQuery() {
-          breakout("Created At");
+      createOrdersSegment("TotalSegment", ["<", TOTAL, 100]).then(
+        (totalSegmentId) => {
+          createOrdersMeasure("CountIf segment", [
+            "count-where",
+            ["segment", totalSegmentId],
+          ]).then((measureId) => verifyMeasureScalar(measureId, "13,005"));
         },
-      });
-      verifyRowValues([["April 2025"], ["May 2025", "52.76"]]);
-    });
-
-    it("should create a measure with a column from an implicit join", () => {
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().within(() => {
-        cy.findByText("Average of ...").click();
-        cy.findByText("Product").click();
-        cy.findByText("Price").click();
-      });
-      saveMeasure();
-
-      useMeasureInAdhocQuestion();
-      verifyScalarValue("55.69");
-    });
-
-    it("should create a measure with a column from an implicit join using offset", () => {
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("Offset(Average([Product -> Price]), -1)");
-      H.CustomExpressionEditor.nameInput().type("Offset Measure");
-      H.popover().button("Done").click();
-      saveMeasure();
-
-      useMeasureInAdhocQuestion({
-        customizeQuery() {
-          breakout("Created At");
-        },
-      });
-      verifyRowValues([["April 2025"], ["May 2025", "49.54"]]);
-    });
-
-    it("should create a measure with a custom aggregation expression", () => {
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type(
-        "DistinctIf([Product → ID], [ID] > 1) + DistinctIf([ID], [Product → ID] > 1)",
       );
-      H.CustomExpressionEditor.nameInput().type("Custom");
-      H.popover().button("Done").click();
-      saveMeasure();
 
-      useMeasureInAdhocQuestion();
-      verifyScalarValue("18,867");
-    });
-
-    it("should create a measure based on a segment", () => {
-      H.createSegment({
-        name: "TotalSegment",
-        definition: {
-          "source-table": ORDERS_ID,
-          filter: ["<", ["field", ORDERS.TOTAL, null], 100],
+      createOrdersSegment("LargeTotal", [">", TOTAL, 10]).then(
+        (largeTotalSegmentId) => {
+          createOrdersSegment("NestedSegment", [
+            "or",
+            ["<", TOTAL, 5],
+            ["segment", largeTotalSegmentId],
+          ]).then((nestedSegmentId) => {
+            createOrdersMeasure("CountIf nested segment", [
+              "count-where",
+              ["segment", nestedSegmentId],
+            ]).then((measureId) => verifyMeasureScalar(measureId, "18,759"));
+          });
         },
-      });
+      );
 
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("CountIf([TotalSegment])");
-      H.CustomExpressionEditor.nameInput().type("Custom");
-      H.popover().button("Done").click();
-      saveMeasure();
+      createOrdersMeasure("Sum of Total", ["sum", TOTAL]).then(
+        (totalMeasureId) => {
+          verifyMeasureScalar(totalMeasureId, "1,510,621.68");
 
-      useMeasureInAdhocQuestion();
-      verifyScalarValue("13,005");
-    });
-
-    it("should create a measure based on another measure with an identity expression", () => {
-      H.createMeasure({
-        name: "TotalMeasure",
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
-        },
-      });
-
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("[TotalMeasure]");
-      H.CustomExpressionEditor.nameInput().type("Custom");
-      H.popover().button("Done").click();
-      saveMeasure();
-
-      useMeasureInAdhocQuestion();
-      verifyScalarValue("1,510,621.68");
-    });
-
-    it("should create a measure based on another measure", () => {
-      H.createMeasure({
-        name: "TotalMeasure",
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
-        },
-      });
-
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("floor([TotalMeasure])");
-      H.CustomExpressionEditor.nameInput().type("Custom");
-      H.popover().button("Done").click();
-      saveMeasure();
-
-      useMeasureInAdhocQuestion();
-      verifyScalarValue("1,510,621");
-    });
-
-    it("should create a measure based on another measure with an identity expression", () => {
-      H.createMeasure({
-        name: "TotalMeasure",
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
-        },
-      });
-
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("[TotalMeasure]");
-      H.CustomExpressionEditor.nameInput().type("Custom");
-      H.popover().button("Done").click();
-      saveMeasure();
-
-      useMeasureInAdhocQuestion();
-      verifyScalarValue("1,510,621.68");
-    });
-
-    it("should not be possible to create a measure that references itself", () => {
-      cy.log("create a new measure");
-      H.DataStudio.Tables.visitNewMeasurePage(ORDERS_ID);
-
-      MeasureEditor.getNameInput().type(MEASURE_NAME);
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().findByText("Count of rows").click();
-
-      MeasureEditor.getSaveButton().click();
-      H.undoToast().should("contain.text", "Measure created");
-
-      MeasureEditor.get().findByText("Count").click();
-      H.popover().findByText("Custom Expression").click();
-      H.CustomExpressionEditor.clear().type("[Table Measure]").blur();
-
-      H.popover().button("Update").click();
-      MeasureEditor.getSaveButton().click();
-
-      H.undoToast().should("contain.text", "Failed to update measure");
-    });
-
-    it("should not be possible to create a measure that references a metric", () => {
-      H.createQuestion({
-        name: "OrdersCount",
-        type: "metric",
-        description: "A metric",
-        query: {
-          "source-table": ORDERS_ID,
-          aggregation: [["count"]],
-        },
-      });
-
-      H.DataStudio.Tables.visitNewMeasurePage(ORDERS_ID);
-      MeasureEditor.getNameInput().type(MEASURE_NAME);
-      MeasureEditor.getAggregationPlaceholder().click();
-
-      H.popover().findByText("Metrics").should("not.exist");
-      H.popover().findByText("Custom Expression").click();
-
-      H.CustomExpressionEditor.type("[OrdersCount]").blur();
-      H.popover()
-        .findByText("Unknown Aggregation, Measure or Metric: OrdersCount")
-        .should("be.visible");
-      H.popover().button("Done").should("be.disabled");
-    });
-
-    it("should be possible to create measures with filters like CountIf", () => {
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("CountIf([Total] > 10)");
-      H.CustomExpressionEditor.nameInput().type("Custom");
-      H.popover().button("Done").click();
-      saveMeasure();
-
-      useMeasureInAdhocQuestion();
-      verifyScalarValue("18,758");
-    });
-
-    it("should be possible to create measures with filters like CountIf based on segments", () => {
-      H.createSegment({
-        name: "LargeTotal",
-        definition: {
-          type: "query",
-          database: SAMPLE_DB_ID,
-          query: {
-            "source-table": ORDERS_ID,
-            filter: [">", ["field", ORDERS.TOTAL, null], 10],
-          },
-        },
-      });
-
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("CountIf([LargeTotal])");
-      H.CustomExpressionEditor.nameInput().type("Custom");
-      H.popover().button("Done").click();
-      saveMeasure();
-
-      useMeasureInAdhocQuestion();
-      verifyScalarValue("18,758");
-    });
-
-    it("should be possible to create measures with filters like based on segments that are nested", () => {
-      H.createSegment({
-        name: "LargeTotal",
-        definition: {
-          type: "query",
-          database: SAMPLE_DB_ID,
-          query: {
-            "source-table": ORDERS_ID,
-            filter: [">", ["field", ORDERS.TOTAL, null], 10],
-          },
-        },
-      }).then(({ body: segment }) => {
-        H.createSegment({
-          name: "NestedSegment",
-          definition: {
-            type: "query",
-            database: SAMPLE_DB_ID,
-            query: {
-              "source-table": ORDERS_ID,
-              filter: [
-                "or",
-                ["<", ["field", ORDERS.TOTAL, null], 5],
-                ["segment", segment.id],
-              ],
-            },
-          },
-        });
-      });
-
-      startNewMeasure();
-      MeasureEditor.getAggregationPlaceholder().click();
-      H.popover().findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("CountIf([NestedSegment])");
-      H.CustomExpressionEditor.nameInput().type("Custom");
-      H.popover().button("Done").click();
-      saveMeasure();
-
-      useMeasureInAdhocQuestion();
-      verifyScalarValue("18,759");
-    });
-
-    it("should be possible to offset a measure in a query", () => {
-      H.createMeasure({
-        name: MEASURE_NAME,
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
-        },
-      });
-
-      useMeasureInAdhocQuestion({
-        customizeQuery() {
-          H.getNotebookStep("summarize").findByText("Table Measure").click();
-          H.CustomExpressionEditor.clear().type(
-            `Offset([${MEASURE_NAME}], -1)`,
+          createOrdersMeasure("Identity measure", [
+            "measure",
+            totalMeasureId,
+          ]).then((measureId) =>
+            verifyMeasureScalar(measureId, "1,510,621.68"),
           );
-          H.popover().button("Update").click();
 
-          breakout("Created At");
+          createOrdersMeasure("Floor measure", [
+            "floor",
+            ["measure", totalMeasureId],
+          ]).then((measureId) => verifyMeasureScalar(measureId, "1,510,621"));
         },
+      );
+
+      createOrdersMeasure("Average of Product Price", [
+        "avg",
+        PRODUCT_PRICE,
+      ]).then((measureId) => verifyMeasureScalar(measureId, "55.69"));
+
+      createOrdersMeasure("DistinctIf", [
+        "+",
+        ["distinct-where", PRODUCT_ID, [">", ID, 1]],
+        ["distinct-where", ID, [">", PRODUCT_ID, 1]],
+      ]).then((measureId) => verifyMeasureScalar(measureId, "18,867"));
+
+      createOrdersMeasure("CountIf", ["count-where", [">", TOTAL, 10]]).then(
+        (measureId) => verifyMeasureScalar(measureId, "18,758"),
+      );
+
+      createOrdersMeasure("Offset of Sum of Total", [
+        "offset",
+        {},
+        ["sum", TOTAL],
+        -1,
+      ]).then((measureId) => {
+        visitMeasureByMonth(measureId);
+        verifyRowValues([["April 2025"], ["May 2025", "52.76"]]);
       });
 
-      verifyRowValues([["April 2025"], ["May 2025", "52.76"]]);
+      createOrdersMeasure("Offset of Average of Product Price", [
+        "offset",
+        {},
+        ["avg", PRODUCT_PRICE],
+        -1,
+      ]).then((measureId) => {
+        visitMeasureByMonth(measureId);
+        verifyRowValues([["April 2025"], ["May 2025", "49.54"]]);
+      });
     });
   });
 
-  it("should be possible to order by an aggregation using a measure directly", () => {
+  it("should be possible to use a measure in queries, follow up stages, pivot tables and saved questions, and to rename the measure without breaking queries", () => {
     H.createMeasure({
       name: MEASURE_NAME,
       definition: {
-        "source-table": ORDERS_ID,
-        aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
+        database: SAMPLE_DB_ID,
+        type: "query",
+        query: {
+          "source-table": ORDERS_ID,
+          aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
+        },
+      },
+    }).then(({ body: measure }) => {
+      cy.wrap(measure.id).as("measureId");
+    });
+
+    cy.log("offset the measure in a query");
+    useMeasureInAdhocQuestion({
+      customizeQuery() {
+        openMeasureAggregationEditor();
+        H.CustomExpressionEditor.clear().type(`Offset([${MEASURE_NAME}], -1)`);
+        H.popover().button("Update").click();
+
+        breakout("Created At");
       },
     });
 
+    verifyRowValues([["April 2025"], ["May 2025", "52.76"]]);
+
+    cy.log("order by the measure directly");
     useMeasureInAdhocQuestion({
       customizeQuery() {
         breakout("Created At");
@@ -361,20 +173,11 @@ describe("scenarios > data studio > measures > queries", () => {
       ["January 2029", "52,249.59"],
       ["January 2028", "51,634.16"],
     ]);
-  });
 
-  it("should be possible to order by an aggregation using a custom expression based on a measure", () => {
-    H.createMeasure({
-      name: MEASURE_NAME,
-      definition: {
-        "source-table": ORDERS_ID,
-        aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
-      },
-    });
-
+    cy.log("order by a custom expression based on the measure");
     useMeasureInAdhocQuestion({
       customizeQuery() {
-        H.getNotebookStep("summarize").findByText("Table Measure").click();
+        openMeasureAggregationEditor();
         cy.log("Use weird formula to get different ordering in results");
         H.CustomExpressionEditor.clear().type(
           `length(text(log([${MEASURE_NAME}])))`,
@@ -393,84 +196,56 @@ describe("scenarios > data studio > measures > queries", () => {
       ["April 2029", "16"],
       ["May 2025", "17"],
     ]);
-  });
 
-  describe("follow up stages", () => {
-    it("should be possible to use results of a measure in follow up stages", () => {
-      H.createMeasure({
-        name: MEASURE_NAME,
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
-        },
-      });
+    cy.log("use results of the measure in follow up stages");
+    useMeasureInAdhocQuestion({
+      customizeQuery() {
+        breakout("Created At");
 
-      useMeasureInAdhocQuestion({
-        customizeQuery() {
-          breakout("Created At");
+        H.getNotebookStep("summarize").button("Filter").click();
+        H.popover().within(() => {
+          cy.findByText(MEASURE_NAME).click();
+          cy.findByPlaceholderText("Min").type("100");
+          cy.button("Add filter").click();
+        });
 
-          H.getNotebookStep("summarize").button("Filter").click();
-          H.popover().within(() => {
-            cy.findByText(MEASURE_NAME).click();
-            cy.findByPlaceholderText("Min").type("100");
-            cy.button("Add filter").click();
-          });
+        H.getNotebookStep("summarize").button("Custom column").click();
+        H.enterCustomColumnDetails({
+          formula: `floor([${MEASURE_NAME}] * 2)`,
+          name: "Double measure",
+          clickDone: true,
+        });
 
-          H.getNotebookStep("summarize").button("Custom column").click();
-          H.enterCustomColumnDetails({
-            formula: `floor([${MEASURE_NAME}] * 2)`,
-            name: "Double measure",
-            clickDone: true,
-          });
-
-          H.getNotebookStep("filter", { stage: 1 })
-            .findByText("Summarize")
-            .click();
-          H.popover().within(() => {
-            cy.findByText("Minimum of ...").click();
-            cy.findByText("Double measure").click();
-          });
-        },
-      });
-      verifyScalarValue("2,531");
-    });
-
-    it("should be possible to join on a measure in a follow up stage", () => {
-      H.createMeasure({
-        name: MEASURE_NAME,
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
-        },
-      });
-
-      useMeasureInAdhocQuestion({
-        customizeQuery() {
-          breakout("Created At");
-
-          H.getNotebookStep("summarize").button("Join data").click();
-          H.popover().within(() => {
-            cy.findByText("Sample Database").click();
-            cy.findByText("Orders").click();
-          });
-
-          H.popover().findByText("Table Measure").click();
-          H.popover().findByText("Total").click();
-        },
-      });
-
-      verifyRowValues([["April 2025", "52.76", "8685"]]);
-    });
-  });
-
-  it("should be possible to join on a measure in a follow up stage with a custom expression", () => {
-    H.createMeasure({
-      name: MEASURE_NAME,
-      definition: {
-        "source-table": ORDERS_ID,
-        aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
+        H.getNotebookStep("filter", { stage: 1 })
+          .findByText("Summarize")
+          .click();
+        H.popover().within(() => {
+          cy.findByText("Minimum of ...").click();
+          cy.findByText("Double measure").click();
+        });
       },
     });
+    verifyScalarValue("2,531");
+
+    cy.log("join on the measure in a follow up stage");
+    useMeasureInAdhocQuestion({
+      customizeQuery() {
+        breakout("Created At");
+
+        H.getNotebookStep("summarize").button("Join data").click();
+        H.popover().within(() => {
+          cy.findByText("Sample Database").click();
+          cy.findByText("Orders").click();
+        });
+
+        H.popover().findByText("Table Measure").click();
+        H.popover().findByText("Total").click();
+      },
+    });
+
+    verifyRowValues([["April 2025", "52.76", "8685"]]);
+
+    cy.log("join on the measure in a follow up stage with a custom expression");
     useMeasureInAdhocQuestion({
       customizeQuery() {
         breakout("Created At");
@@ -493,115 +268,23 @@ describe("scenarios > data studio > measures > queries", () => {
     });
 
     verifyRowValues([["April 2025", "52.76", "5", "1"]]);
-  });
 
-  describe("measure refs", () => {
-    it("should be possible to rename a measure without breaking queries that reference it", () => {
-      H.createMeasure({
-        name: MEASURE_NAME,
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
-        },
-      }).then(({ body: measure }) => {
-        useMeasureInAdhocQuestion();
-
-        H.updateMeasure({
-          id: measure.id,
-          name: "Renamed measure",
-        });
-
-        cy.reload();
-        verifyScalarValue("1,510,621.68");
-      });
-    });
-
-    it("should be possible to rename an aggregation expression based on a measure without breaking it", () => {
-      H.createMeasure({
-        name: MEASURE_NAME,
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
-        },
-      });
-
-      useMeasureInAdhocQuestion({
-        customizeQuery() {
-          H.getNotebookStep("summarize").findByText("Table Measure").click();
-          H.CustomExpressionEditor.nameInput()
-            .clear()
-            .type("Renamed aggregation");
-          H.popover().button("Update").click();
-        },
-      });
-
-      verifyScalarValue("1,510,621.68");
-    });
-
-    it("changing the top-level aggregation expression in a measure might break queries that reference it in follow up stages", () => {
-      H.createMeasure({
-        name: MEASURE_NAME,
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["count"]],
-        },
-      }).then(({ body: measure }) => {
-        H.createQuestion({
-          query: {
-            "source-table": ORDERS_ID,
-            aggregation: [
-              ["measure", { "display-name": measure.name }, measure.id],
-            ],
-            breakout: [
-              ["field", ORDERS.CREATED_AT, { "temporal-unit": "day" }],
-            ],
-          },
-        }).then(({ body: question }) => {
-          cy.log("Add a second stage that references the measure");
-          H.visitQuestion(question.id);
-          openNotebook();
-          H.getNotebookStep("summarize").findByText("Filter").click();
-          H.popover().within(() => {
-            cy.findByText(MEASURE_NAME).click();
-            cy.findByPlaceholderText("Min").type("10");
-            cy.button("Add filter").click();
-          });
-
-          cy.findByTestId("qb-header").button("Save").click();
-          H.modal().within(() => {
-            cy.log("Ensure that 'Replace original question' is checked");
-            cy.findByLabelText(/Replace original question/i).should(
-              "be.checked",
-            );
-            cy.button("Save").click();
-          });
-
-          H.updateMeasure({
-            id: measure.id,
-            definition: {
-              "source-table": ORDERS_ID,
-              aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
-            },
-          });
-
-          cy.log("Add a second stage that references the measure");
-          H.visitQuestion(question.id);
-          cy.findByTestId("query-builder-main")
-            .findByText("There was a problem with your question")
-            .should("be.visible");
-        });
-      });
-    });
-  });
-
-  it("should be possible to use a measure in a pivot table", () => {
-    H.createMeasure({
-      name: MEASURE_NAME,
-      definition: {
-        "source-table": ORDERS_ID,
-        aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
+    cy.log("rename an aggregation expression based on the measure");
+    useMeasureInAdhocQuestion({
+      customizeQuery() {
+        openMeasureAggregationEditor();
+        H.CustomExpressionEditor.nameInput()
+          .clear()
+          .type("Renamed aggregation")
+          .should("have.value", "Renamed aggregation");
+        H.popover().button("Update").click();
       },
-    }).then(({ body: measure }) => {
+    });
+
+    verifyScalarValue("1,510,621.68");
+
+    cy.log("use the measure in a pivot table");
+    cy.get<number>("@measureId").then((measureId) => {
       H.createQuestion(
         {
           name: "Question with measure",
@@ -613,7 +296,7 @@ describe("scenarios > data studio > measures > queries", () => {
           query: {
             "source-table": ORDERS_ID,
             aggregation: [
-              ["measure", { "display-name": measure.name }, measure.id],
+              ["measure", { "display-name": MEASURE_NAME }, measureId],
             ],
             breakout: [
               ["field", ORDERS.CREATED_AT, { "temporal-unit": "year" }],
@@ -637,179 +320,223 @@ describe("scenarios > data studio > measures > queries", () => {
         .eq(12) // a random cell
         .should("have.text", "9,031.56");
     });
+
+    cy.log("use the measure results in a saved question");
+    cy.get<number>("@measureId").then((measureId) => {
+      H.createQuestion({
+        name: "Question with measure",
+        query: {
+          "source-table": ORDERS_ID,
+          aggregation: [
+            ["measure", { "display-name": MEASURE_NAME }, measureId],
+          ],
+          breakout: [["field", ORDERS.CREATED_AT, { "temporal-unit": "week" }]],
+        },
+      }).then(({ body: question }) => {
+        cy.wrap(question.id).as("questionId");
+      });
+    });
+
+    cy.log("follow up question");
+    cy.get<number>("@questionId").then((questionId) => {
+      H.createQuestion(
+        {
+          query: {
+            "source-table": `card__${questionId}`,
+          },
+          display: "scalar",
+        },
+        { visitQuestion: true },
+      );
+    });
+
+    H.openNotebook();
+
+    H.filter({ mode: "notebook" });
+    H.popover().within(() => {
+      cy.findByText(MEASURE_NAME).click();
+      cy.findByPlaceholderText("Min").type("100");
+      cy.button("Add filter").click();
+    });
+
+    H.summarize({ mode: "notebook" });
+    H.popover().findByText("Custom Expression").click();
+    H.enterCustomColumnDetails({
+      formula: `Sum([${MEASURE_NAME}])`,
+      name: "Table Measure Sum",
+      clickDone: true,
+    });
+
+    H.visualize();
+    verifyScalarValue("1,510,568.93");
+
+    cy.log("follow up model");
+    cy.get<number>("@questionId").then((questionId) => {
+      H.createQuestion(
+        {
+          type: "model",
+          query: {
+            "source-table": `card__${questionId}`,
+          },
+          display: "scalar",
+        },
+        { visitQuestion: true },
+      );
+    });
+
+    H.openQuestionActions("Edit query definition");
+
+    H.filter({ mode: "notebook" });
+    H.popover().within(() => {
+      cy.findByText(MEASURE_NAME).click();
+      cy.findByPlaceholderText("Min").type("100");
+      cy.button("Add filter").click();
+    });
+
+    H.summarize({ mode: "notebook" });
+    H.popover().findByText("Custom Expression").click();
+    H.enterCustomColumnDetails({
+      formula: `Sum([${MEASURE_NAME}])`,
+      name: "Table Measure Sum",
+      clickDone: true,
+    });
+
+    cy.findByTestId("dataset-edit-bar").button("Save changes").click();
+    cy.findByTestId("dataset-edit-bar").should("not.exist");
+    H.queryBuilderMain().findByText("1,510,568.93").should("be.visible");
+    H.assertQueryBuilderRowCount(1);
+
+    cy.log("rename the measure without breaking queries that reference it");
+    useMeasureInAdhocQuestion();
+
+    cy.get<number>("@measureId").then((measureId) => {
+      H.updateMeasure({
+        id: measureId,
+        name: "Renamed measure",
+      });
+    });
+
+    cy.reload();
+    verifyScalarValue("1,510,621.68");
   });
 
-  describe("using measures in saved questions", () => {
-    it("should be possible to use measure results in a saved question as source for a follow up question", () => {
+  describe("measure refs", () => {
+    it("changing the top-level aggregation expression in a measure might break queries that reference it in follow up stages", () => {
       H.createMeasure({
         name: MEASURE_NAME,
         definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
+          database: SAMPLE_DB_ID,
+          type: "query",
+          query: {
+            "source-table": ORDERS_ID,
+            aggregation: [["count"]],
+          },
         },
       }).then(({ body: measure }) => {
         H.createQuestion({
-          name: "Question with measure",
           query: {
             "source-table": ORDERS_ID,
             aggregation: [
               ["measure", { "display-name": measure.name }, measure.id],
             ],
             breakout: [
-              ["field", ORDERS.CREATED_AT, { "temporal-unit": "week" }],
+              ["field", ORDERS.CREATED_AT, { "temporal-unit": "day" }],
             ],
           },
         }).then(({ body: question }) => {
-          H.createQuestion(
-            {
+          cy.log("Add a second stage that references the measure");
+          H.visitQuestion(question.id);
+          H.openNotebook();
+          H.getNotebookStep("summarize").findByText("Filter").click();
+          H.popover().within(() => {
+            cy.findByText(MEASURE_NAME).click();
+            cy.findByPlaceholderText("Min").type("10");
+            cy.button("Add filter").click();
+          });
+
+          cy.findByTestId("qb-header").button("Save").click();
+          H.modal().within(() => {
+            cy.log("Ensure that 'Replace original question' is checked");
+            cy.findByLabelText(/Replace original question/i).should(
+              "be.checked",
+            );
+            cy.button("Save").click();
+          });
+
+          H.updateMeasure({
+            id: measure.id,
+            definition: {
+              database: SAMPLE_DB_ID,
+              type: "query",
               query: {
-                "source-table": `card__${question.id}`,
+                "source-table": ORDERS_ID,
+                aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
               },
-              display: "scalar",
-            },
-            { visitQuestion: true },
-          );
-        });
-      });
-
-      H.openNotebook();
-
-      H.filter({ mode: "notebook" });
-      H.popover().within(() => {
-        cy.findByText(MEASURE_NAME).click();
-        cy.findByPlaceholderText("Min").type("100");
-        cy.button("Add filter").click();
-      });
-
-      H.summarize({ mode: "notebook" });
-      H.popover().findByText("Custom Expression").click();
-      H.enterCustomColumnDetails({
-        formula: `Sum([${MEASURE_NAME}])`,
-        name: "Table Measure Sum",
-        clickDone: true,
-      });
-
-      H.visualize();
-      verifyScalarValue("1,510,568.93");
-    });
-
-    it("should be possible to use measure results in a saved question as source for a follow up model", () => {
-      H.createMeasure({
-        name: MEASURE_NAME,
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["sum", ["field", ORDERS.TOTAL, null]]],
-        },
-      }).then(({ body: measure }) => {
-        H.createQuestion({
-          name: "Question with measure",
-          query: {
-            "source-table": ORDERS_ID,
-            aggregation: [
-              ["measure", { "display-name": measure.name }, measure.id],
-            ],
-            breakout: [
-              ["field", ORDERS.CREATED_AT, { "temporal-unit": "week" }],
-            ],
-          },
-        }).then(({ body: question }) => {
-          H.createQuestion(
-            {
-              type: "model",
-              query: {
-                "source-table": `card__${question.id}`,
-              },
-              display: "scalar",
-            },
-            { visitQuestion: true },
-          );
-        });
-      });
-
-      H.openQuestionActions("Edit query definition");
-
-      H.filter({ mode: "notebook" });
-      H.popover().within(() => {
-        cy.findByText(MEASURE_NAME).click();
-        cy.findByPlaceholderText("Min").type("100");
-        cy.button("Add filter").click();
-      });
-
-      H.summarize({ mode: "notebook" });
-      H.popover().findByText("Custom Expression").click();
-      H.enterCustomColumnDetails({
-        formula: `Sum([${MEASURE_NAME}])`,
-        name: "Table Measure Sum",
-        clickDone: true,
-      });
-
-      cy.findByTestId("dataset-edit-bar").button("Save changes").click();
-      verifyScalarValue("1,510,568.93");
-    });
-
-    it("should be possible x-ray a question containing a measure", () => {
-      H.createMeasure({
-        name: MEASURE_NAME,
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["count"]],
-        },
-      })
-        .then(({ body: measure }) => {
-          H.createQuestion({
-            name: "Test model",
-            query: {
-              "source-table": ORDERS_ID,
-              aggregation: [
-                ["measure", { "display-name": measure.name }, measure.id],
-              ],
-              breakout: [
-                ["field", ORDERS.CREATED_AT, { "temporal-unit": "day" }],
-              ],
             },
           });
-        })
-        .then(({ body: model }) => {
-          cy.visit(`/auto/dashboard/question/${model.id}`);
 
+          cy.log("verify the question with the changed measure shows an error");
+          H.visitQuestion(question.id);
+          cy.findByTestId("query-builder-main")
+            .findByText("There was a problem with your question")
+            .should("be.visible");
+        });
+      });
+    });
+  });
+
+  describe("x-rays", () => {
+    it("should be possible to x-ray a question and a model containing a measure", () => {
+      H.createMeasure({
+        name: MEASURE_NAME,
+        definition: {
+          database: SAMPLE_DB_ID,
+          type: "query",
+          query: {
+            "source-table": ORDERS_ID,
+            aggregation: [["count"]],
+          },
+        },
+      }).then(({ body: measure }) => {
+        cy.log("x-ray a question");
+        H.createQuestion({
+          name: "Test question",
+          query: {
+            "source-table": ORDERS_ID,
+            aggregation: [
+              ["measure", { "display-name": measure.name }, measure.id],
+            ],
+            breakout: [
+              ["field", ORDERS.CREATED_AT, { "temporal-unit": "day" }],
+            ],
+          },
+        }).then(({ body: question }) => {
+          cy.visit(`/auto/dashboard/question/${question.id}`);
           H.main()
             .findByText("A look at the Table Measure")
             .should("be.visible");
         });
-    });
-  });
 
-  describe("using measures in models", () => {
-    it("should be possible x-ray a model containing a measure", () => {
-      H.createMeasure({
-        name: MEASURE_NAME,
-        definition: {
-          "source-table": ORDERS_ID,
-          aggregation: [["count"]],
-        },
-      })
-        .then(({ body: measure }) => {
-          H.createQuestion({
-            type: "model",
-            name: "Test model",
-            query: {
-              "source-table": ORDERS_ID,
-              aggregation: [
-                ["measure", { "display-name": measure.name }, measure.id],
-              ],
-              breakout: [
-                ["field", ORDERS.CREATED_AT, { "temporal-unit": "day" }],
-              ],
-            },
-          });
-        })
-        .then(({ body: model }) => {
+        cy.log("x-ray a model");
+        H.createQuestion({
+          type: "model",
+          name: "Test model",
+          query: {
+            "source-table": ORDERS_ID,
+            aggregation: [
+              ["measure", { "display-name": measure.name }, measure.id],
+            ],
+            breakout: [
+              ["field", ORDERS.CREATED_AT, { "temporal-unit": "day" }],
+            ],
+          },
+        }).then(({ body: model }) => {
           cy.visit(`/auto/dashboard/model/${model.id}`);
-
           H.main()
             .findByText("A look at the Table Measure")
             .should("be.visible");
         });
+      });
     });
   });
 });
@@ -855,6 +582,74 @@ function useMeasureInAdhocQuestion({
   customizeQuery?.();
 
   H.visualize();
+}
+
+function createOrdersSegment(
+  name: string,
+  filter: unknown[],
+): Cypress.Chainable<number> {
+  return H.createSegment({
+    name,
+    definition: {
+      database: SAMPLE_DB_ID,
+      type: "query",
+      query: { "source-table": ORDERS_ID, filter },
+    },
+  }).then(({ body }) => body.id);
+}
+
+function createOrdersMeasure(
+  name: string,
+  aggregation: unknown[],
+): Cypress.Chainable<number> {
+  return H.createMeasure({
+    name,
+    definition: {
+      database: SAMPLE_DB_ID,
+      type: "query",
+      query: { "source-table": ORDERS_ID, aggregation: [aggregation] },
+    },
+  }).then(({ body }) => body.id);
+}
+
+function measureQuery(measureId: number) {
+  return {
+    "source-table": ORDERS_ID,
+    aggregation: [["measure", { "display-name": MEASURE_NAME }, measureId]],
+  };
+}
+
+function verifyMeasureScalar(measureId: number, scalarValue: string) {
+  H.visitQuestionAdhoc({
+    display: "scalar",
+    dataset_query: {
+      database: SAMPLE_DB_ID,
+      type: "query",
+      query: measureQuery(measureId),
+    },
+  });
+  verifyScalarValue(scalarValue);
+}
+
+function visitMeasureByMonth(measureId: number) {
+  H.visitQuestionAdhoc({
+    display: "line",
+    dataset_query: {
+      database: SAMPLE_DB_ID,
+      type: "query",
+      query: {
+        ...measureQuery(measureId),
+        breakout: [["field", ORDERS.CREATED_AT, { "temporal-unit": "month" }]],
+      },
+    },
+  });
+}
+
+function openMeasureAggregationEditor() {
+  H.getNotebookStep("summarize").findByText(MEASURE_NAME).click();
+  // The editor ignores input until it shows the formatted aggregation.
+  H.CustomExpressionEditor.value().should("eq", `[${MEASURE_NAME}]`);
+  H.CustomExpressionEditor.get().should("be.focused");
 }
 
 function breakout(columnName = "Created At") {

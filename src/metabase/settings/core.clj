@@ -89,6 +89,7 @@
  [metabase.settings.models.setting
   admin-writable-site-wide-settings
   can-read-setting?
+  csv-string-entries
   current-user-readable-visibilities
   custom-disabled-reasons!
   db-stored-value
@@ -96,7 +97,9 @@
   defsetting
   disabled-for-db-reasons
   env-var-name
+  env-var-source
   env-var-value
+  exportable-settings
   export?
   get
   get-raw-value
@@ -104,27 +107,33 @@
   log-deprecated-env-var-usage!
   get-value-of-type
   has-advanced-setting-access?
-  migrate-encrypted-settings!
   obfuscate-value
+  obfuscated-value?
   read-setting
   registered-settings
   registered?
   resolve-setting
   set!
   set-many!
+  set-string!
   set-value-of-type!
   setting-env-map-name
   string->boolean
+  unreadable-user-settings-key
   user-facing-value
   user-readable-values-map
   uuid-nonce-base
+  validate-driver-feature-for-db
   validate-settings-formatting!
-  validate-settable-for-db!
+  validate-settable
+  validate-settable-for-db
+  warn-about-ignored-csv-lines!
   writable-settings]
  [metabase.settings.models.setting.cache
   cache-update-check-interval-ms
-  cache-last-updated-at
-  restore-cache!]
+  cached-marker
+  restore-cache!
+  restore-cache-if-needed!]
  [metabase.settings.models.setting.multi-setting
   define-multi-setting
   define-multi-setting-impl]

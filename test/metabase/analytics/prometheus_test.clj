@@ -4,14 +4,21 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [iapetos.core :as prometheus-core]
    [iapetos.registry :as registry]
    [metabase.analytics.prometheus :as prometheus]
+   [metabase.app-db.connection-pool-setup :as mdb.connection-pool-setup]
+   [metabase.app-db.data-source :as mdb.data-source]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
+   [metabase.driver.util :as driver.u]
    [metabase.search.engine :as search.engine]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u])
   (:import
-   (io.prometheus.client Collector GaugeMetricFamily)))
+   (com.mchange.v2.c3p0 DataSources)
+   (io.prometheus.client Collector GaugeMetricFamily)
+   (java.lang.management ManagementFactory)))
 
 (set! *warn-on-reflection* true)
 
@@ -144,15 +151,103 @@
         (is (seq (set/intersection expected-lines actual-lines))
             "Registry does not have c3p0 metrics in it")))))
 
+(defn- start-daemon-thread! ^Thread [^String thread-name f]
+  (doto (Thread. ^Runnable f thread-name)
+    (.setDaemon true)
+    (.start)))
+
+(deftest connection-pool-info-does-not-deadlock-pool-construction-test
+  (testing "reading pool stats while another thread builds a pool must not deadlock (swaldman/c3p0#95)"
+    ;; The application, Quartz and semantic-search pools are built outside the warehouse pool guard. A scrape that
+    ;; overlapped one of those constructions used to deadlock inside c3p0 (JMX read locks the pool MBean then the
+    ;; pool; construction locks them the other way round) and then hold the guard forever, so no warehouse pool could
+    ;; be built afterwards. One thread scrapes continuously, one builds and destroys a fixed number of pools through
+    ;; the app-db path, and a third builds a warehouse pool through the guarded path. All three must finish.
+    (let [num-builds      25
+          timeout-ms      10000
+          stop?           (atom false)
+          errors          (atom [])
+          scrapes         (atom 0)
+          first-scrape    (promise)
+          builds-done     (promise)
+          warehouse-built (promise)]
+      (mt/with-temp [:model/Database db {:engine :h2, :details {:db (str "mem:" (mt/random-name))}}]
+        (try
+          (start-daemon-thread!
+           "prometheus-test-scraper"
+           (fn []
+             (while (not @stop?)
+               (try
+                 (prometheus/connection-pool-info)
+                 (swap! scrapes inc)
+                 (deliver first-scrape true)
+                 (catch Exception e
+                   (swap! errors conj e))))))
+          (start-daemon-thread!
+           "prometheus-test-app-pool-builder"
+           (fn []
+             (dotimes [_ num-builds]
+               (try
+                 (let [pool (mdb.connection-pool-setup/connection-pool-data-source
+                             :h2
+                             (mdb.data-source/raw-connection-string->DataSource
+                              (format "jdbc:h2:mem:%s" (mt/random-name))))]
+                   (DataSources/destroy pool))
+                 (catch Exception e
+                   (swap! errors conj e))))
+             (deliver builds-done true)))
+          (start-daemon-thread!
+           "prometheus-test-warehouse-pool-builder"
+           (fn []
+             ;; start once scraping is under way, so a wedged guard is what this thread would run into
+             (when (true? (deref first-scrape timeout-ms false))
+               (try
+                 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))
+                 (deliver warehouse-built true)
+                 (catch Exception e
+                   (swap! errors conj e))))))
+          (is (true? (deref builds-done timeout-ms false))
+              "the pool-building thread did not finish its builds: a build deadlocked with a scrape")
+          (is (nil? (.findDeadlockedThreads (ManagementFactory/getThreadMXBean)))
+              "a scrape deadlocked with a pool construction")
+          (is (pos? @scrapes) "the scrape thread never completed a read")
+          (is (true? (deref warehouse-built timeout-ms false))
+              "the warehouse pool build did not complete: the pool guard is wedged")
+          (is (empty? @errors))
+          (finally
+            (reset! stop? true)
+            (sql-jdbc.conn/invalidate-pool-for-db! (:id db))))))))
+
 (deftest email-collector-test
   (testing "Registry has email metrics registered"
     (mt/with-prometheus-system! [port _]
-      (is (= #{"metabase_email_messages_total" "metabase_email_messages_created" "metabase_email_message_errors_total" "metabase_email_message_errors_created"}
+      (is (= #{"metabase_email_messages_total" "metabase_email_message_errors_total"}
              (->> (metric-lines port)
                   (map #(str/split % #"\s+"))
                   (map first)
                   (filter #(str/starts-with? % "metabase_email_"))
                   set))))))
+
+(deftest no-created-series-test
+  (testing "the endpoint has no `_created` series, which the Prometheus client adds to each counter and histogram"
+    (mt/with-prometheus-system! [port system]
+      (let [registry (-> (:registry system)
+                         (prometheus-core/register
+                          (prometheus-core/counter :test/things-created {:description "A counter whose own name ends in created."})
+                          (prometheus-core/histogram :test/durations {:description "A histogram." :buckets [1 10]})))]
+        (prometheus-core/inc registry :test/things-created)
+        (prometheus-core/observe registry :test/durations 5)
+        (let [body  (:body (http/get (format "http://localhost:%s/metrics" port)))
+              names (into #{} (comp (remove #(str/starts-with? % "#"))
+                                    (map #(re-find #"^[_a-zA-Z0-9:]+" %)))
+                          (str/split-lines body))]
+          (testing "a counter and a histogram keep their other series"
+            (is (contains? names "test_things_created_total"))
+            (is (contains? names "test_durations_count"))
+            (is (contains? names "test_durations_bucket")))
+          (testing "no series and no family declaration ends in `_created`"
+            (is (= [] (filterv #(str/ends-with? % "_created") names)))
+            (is (= [] (vec (re-seq #"(?m)^# TYPE \S+_created .*$" body))))))))))
 
 (defn approx=
   "Check that `actual` is within `epsilon` of `expected`.
@@ -209,7 +304,29 @@
           (is (approx= 7 (mt/metric-value system :metabase-search/appdb-index-size)))
           (finally
             (remove-method prometheus/pull-collector ::test)
-            (swap! @#'prometheus/pull-collector-last-runs dissoc ::test)))))))
+            (swap! @#'prometheus/pull-collector-next-runs dissoc ::test)))))))
+
+(deftest pull-collector-throttle-test
+  (testing "a pull collector runs again only once its :min-interval-s has passed"
+    (mt/with-prometheus-system! [_ system]
+      (let [refresher (registry/get (:registry system)
+                                    {:name "metabase_application_pull" :namespace "metabase"} nil)
+            calls     (atom 0)]
+        (try
+          (defmethod prometheus/pull-collector ::throttled [_]
+            {:min-interval-s 3600
+             :f              #(swap! calls inc)})
+          (.collect ^Collector refresher)
+          (.collect ^Collector refresher)
+          (testing "inside the interval, the second scrape skips it"
+            (is (= 1 @calls)))
+          (swap! @#'prometheus/pull-collector-next-runs assoc ::throttled (u/deadline-in 0))
+          (.collect ^Collector refresher)
+          (testing "once the interval has passed, it runs again"
+            (is (= 2 @calls)))
+          (finally
+            (remove-method prometheus/pull-collector ::throttled)
+            (swap! @#'prometheus/pull-collector-next-runs dissoc ::throttled)))))))
 
 (deftest search-engine-metrics-test
   (let [metrics       (#'prometheus/initial-labelled-metric-values)

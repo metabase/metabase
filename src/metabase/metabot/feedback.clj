@@ -2,7 +2,9 @@
   "Local persistence of Metabot feedback."
   (:require
    [metabase.api.common :as api]
-   [metabase.app-db.core :as app-db]
+   [metabase.metabot.db :as metabot.db]
+   [metabase.metabot.models.metabot-feedback :as metabot-feedback]
+   [metabase.metabot.models.metabot-source-feedback :as metabot-source-feedback]
    [metabase.models.interface :as mi]
    [toucan2.core :as t2]))
 
@@ -14,40 +16,26 @@
   Throws 404 if the message is missing, the conversation is missing, or the
   current user cannot read the conversation (superuser / originator / participant)."
   [external-id]
-  (let [message      (t2/select-one [:model/MetabotMessage :id :conversation_id]
-                                    :external_id external-id)
+  (let [message      (metabot.db/message-by-external-id external-id)
         _            (api/check-404 message)
-        conversation (t2/select-one [:model/MetabotConversation :id :user_id]
-                                    :id (:conversation_id message))
+        conversation (metabot.db/conversation-id-and-user-id (:conversation_id message))
         _            (api/check-404 conversation)
-        _            (api/check-404 (mi/can-read? conversation))]
+        _            (api/check-404 (mi/can-read? (t2/hydrate conversation :can_read)))]
     (assoc message :conversation conversation)))
 
 (defn- upsert-feedback!
   "Insert or update the `metabot_feedback` row for `(message-row-id, submitter-user-id)`."
   [message-row-id submitter-user-id {:keys [positive issue_type freeform_feedback]}]
-  (let [base-fields {:positive          positive
-                     :issue_type        issue_type
-                     :freeform_feedback freeform_feedback}]
-    (app-db/update-or-insert! :model/MetabotFeedback
-                              {:message_id message-row-id :user_id submitter-user-id}
-                              (fn [existing]
-                                (cond-> base-fields
-                                  existing (assoc :updated_at (java.time.OffsetDateTime/now)))))))
+  (metabot-feedback/upsert-metabot-feedback! message-row-id submitter-user-id
+                                             {:positive          positive
+                                              :issue_type        issue_type
+                                              :freeform_feedback freeform_feedback}))
 
 (defn- upsert-source-feedback!
   "Insert or update the `metabot_source_feedback` row for one source, message, and submitter."
   [message-row-id submitter-user-id {:keys [positive source_id source_type]}]
-  (let [conditions  {:message_id  message-row-id
-                     :user_id     submitter-user-id
-                     :source_id   source_id
-                     :source_type source_type}
-        base-fields {:positive positive}]
-    (app-db/update-or-insert! :model/MetabotSourceFeedback
-                              conditions
-                              (fn [existing]
-                                (cond-> base-fields
-                                  existing (assoc :updated_at (java.time.OffsetDateTime/now)))))))
+  (metabot-source-feedback/upsert-metabot-source-feedback! message-row-id submitter-user-id source_id source_type
+                                                           positive))
 
 (defn persist-feedback!
   "Upsert a `metabot_feedback` row for the rated message and return the

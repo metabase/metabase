@@ -1,17 +1,20 @@
-import { USER_GROUPS } from "e2e/support/cypress_data";
+import { USER_GROUPS, WRITABLE_DB_ID } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
-import { checkNotNull } from "metabase/utils/types";
 import type { CollectionItem, Dashboard } from "metabase-types/api";
 
 import {
   assertAllResultsAndValuesAreSandboxed,
   assertNoResultsOrValuesAreSandboxed,
+  assertResponseFailsClosed,
   assignAttributeToUser,
   configureSandboxPolicy,
   createSandboxingDashboardAndQuestions,
+  getCardResponses,
+  getDashcardResponses,
   gizmoViewer,
   modelCustomView,
   questionCustomView,
+  rowsShouldContainOnlyOneCategory,
   signInAs,
   widgetViewer,
 } from "./helpers/e2e-sandboxing-helpers";
@@ -38,8 +41,6 @@ describe(
     const customViews: CollectionItem[] = [];
 
     before(() => {
-      cy.intercept("/api/card/*/query").as("cardQuery");
-
       H.restore("postgres-12");
 
       cy.signInAsAdmin();
@@ -70,12 +71,9 @@ describe(
     });
 
     beforeEach(() => {
-      cy.intercept("/api/card/*/query").as("cardQuery");
-
       cy.intercept("/api/dashboard/*/dashcard/*/card/*/query").as(
         "dashcardQuery",
       );
-      cy.intercept("POST", "/api/dataset").as("datasetQuery");
       // Unjustified type cast. FIXME
       H.restore("sandboxing-snapshot" as any);
     });
@@ -197,7 +195,25 @@ describe(
           });
           signInAs(gizmoViewer);
 
-          H.visitDashboard(checkNotNull(dashboard).id);
+          getDashcardResponses(dashboard, sandboxableQuestions).then(
+            ({ questions, responses }) => {
+              if (customColumnType.endsWith("Literal")) {
+                // A literal column matches every row, so results stay mixed
+                responses.forEach((response) => {
+                  expect(JSON.stringify(response.body)).not.to.contain(
+                    "stacktrace",
+                  );
+                  expect(response.body.data.is_sandboxed).to.be.true;
+                });
+              } else {
+                rowsShouldContainOnlyOneCategory({
+                  questions,
+                  responses,
+                  productCategory: "Gizmo",
+                });
+              }
+            },
+          );
 
           H.getDashboardCard(0).within(() => {
             cy.findByText("Question showing all products").should("be.visible");
@@ -339,6 +355,7 @@ describe(
           cy.findByLabelText("WA").should("not.exist");
           cy.findByLabelText("Add filter").click();
         });
+        cy.location("search").should("contain", "Location=CA");
 
         signInAs(users["Washington"]);
         H.visitDashboard(dashboard_id);
@@ -358,6 +375,98 @@ describe(
             .find("li")
             .should("have.length", 2);
         });
+      });
+    });
+  },
+);
+
+describe(
+  "admin > permissions > sandboxing > misconfiguration",
+  { tags: "@external" },
+  () => {
+    before(() => {
+      H.restore("postgres-writable");
+
+      cy.signInAsAdmin();
+      H.activateToken("pro-self-hosted");
+
+      H.blockUserGroupPermissions(USER_GROUPS.ALL_USERS_GROUP, WRITABLE_DB_ID);
+      H.blockUserGroupPermissions(USER_GROUPS.COLLECTION_GROUP, WRITABLE_DB_ID);
+      H.blockUserGroupPermissions(USER_GROUPS.READONLY_GROUP, WRITABLE_DB_ID);
+
+      // @ts-expect-error - this isn't typed yet
+      cy.createUserFromRawData(gizmoViewer);
+
+      cy.log("Create a simple editable products table");
+      H.queryWritableDB("DROP TABLE IF EXISTS products");
+      H.queryWritableDB(
+        "CREATE TABLE IF NOT EXISTS products (id INT PRIMARY KEY, category VARCHAR, name VARCHAR)",
+      );
+      H.queryWritableDB(
+        "INSERT INTO products (id, name, category) VALUES (1, 'A', 'Gizmo'), (2, 'B', 'Widget')",
+      );
+      H.resyncDatabase({ dbId: WRITABLE_DB_ID, tableName: "products" });
+
+      H.snapshot("sandboxing-misconfiguration-snapshot");
+    });
+
+    beforeEach(() => {
+      cy.signInAsAdmin();
+      H.restore("sandboxing-misconfiguration-snapshot");
+    });
+
+    it("if we create a sandboxing policy on a column but then the column is deleted, the sandboxing system fails closed", () => {
+      assignAttributeToUser({ user: gizmoViewer, attributeValue: "Gizmo" });
+      configureSandboxPolicy(
+        {
+          filterTableBy: "column",
+          filterColumn: "Category",
+        },
+        {
+          tableName: "Products",
+          databaseId: WRITABLE_DB_ID,
+        },
+      );
+
+      const questionData = {
+        name: "Simple question based on the 'Products' table",
+        model: "card",
+      };
+
+      H.getTableId({
+        name: "products",
+      }).then((tableId) => {
+        H.createQuestion(
+          {
+            database: WRITABLE_DB_ID,
+            name: questionData.name,
+            query: {
+              "source-table": tableId,
+              limit: 20,
+            },
+          },
+          { wrapId: true },
+        );
+      });
+
+      signInAs(gizmoViewer);
+
+      cy.get<number>("@questionId").then((questionId) => {
+        getCardResponses([{ ...questionData, id: questionId }]).then((data) =>
+          rowsShouldContainOnlyOneCategory({
+            ...data,
+            productCategory: "Gizmo",
+          }),
+        );
+
+        H.queryWritableDB("ALTER TABLE products DROP COLUMN category");
+
+        cy.log(
+          "After the column is dropped, the sandboxing system should fail closed",
+        );
+        getCardResponses([{ ...questionData, id: questionId }]).then(
+          ({ responses }) => responses.forEach(assertResponseFailsClosed),
+        );
       });
     });
   },

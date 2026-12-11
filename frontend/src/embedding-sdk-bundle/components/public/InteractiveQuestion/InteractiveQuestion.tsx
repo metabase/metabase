@@ -21,6 +21,7 @@ import {
   QuestionSettings,
   QuestionSettingsDropdown,
   QuestionVisualization,
+  RefreshButton,
   SaveButton,
   SdkSaveQuestionForm,
   SqlParametersList,
@@ -33,11 +34,12 @@ import {
   SdkQuestion,
   type SdkQuestionProps,
 } from "embedding-sdk-bundle/components/public/SdkQuestion/SdkQuestion";
+import { resolveDeserializedCard } from "embedding-sdk-bundle/lib/sdk-question/resolve-deserialized-card";
 import type {
   SdkQuestionEntityInternalProps,
   SdkQuestionEntityPublicProps,
 } from "embedding-sdk-bundle/types/question";
-import { deserializeCardFromQuery } from "metabase/common/utils/card";
+import { useQuestionFromCard } from "metabase/metadata-store";
 
 import { QuestionAlertsButton } from "../notifications/QuestionAlertsButton";
 
@@ -47,9 +49,10 @@ export type InteractiveQuestionBaseProps = Omit<
   SdkQuestionProps,
   | "token"
   | "questionId"
-  | "getClickActionMode"
+  | "clickActionMode"
   | "navigateToNewCard"
   | "backToDashboard"
+  | "navigatedEntity"
 >;
 
 /**
@@ -78,6 +81,7 @@ export type InteractiveQuestionComponents = {
   Filter: typeof Filter;
   FilterDropdown: typeof FilterDropdown;
   ResetButton: typeof QuestionResetButton;
+  RefreshButton: typeof RefreshButton;
   Title: typeof Title;
   Summarize: typeof Summarize;
   SummarizeDropdown: typeof SummarizeDropdown;
@@ -106,7 +110,9 @@ export type InteractiveQuestionComponents = {
 function InteractiveQuestionInner(props: InteractiveQuestionInternalProps) {
   const {
     query,
+    card,
     questionId,
+    token,
     title,
     withDownloads,
     isSaveEnabled,
@@ -115,19 +121,16 @@ function InteractiveQuestionInner(props: InteractiveQuestionInternalProps) {
   } = props;
 
   const deserializedCard = useMemo(
-    () => (query ? deserializeCardFromQuery(query) : undefined),
-    [query],
+    () => resolveDeserializedCard({ card, query }),
+    [card, query],
   );
 
   // When rendered via the `query` prop (Metabot `navigate_to`), no questionId is
   // passed. Derive it from the card so a native query opens the SQL editor,
   // matching SdkAdHocQuestion / MetabotQuestion. See EMB-2042.
+  const deserializedQuestion = useQuestionFromCard(deserializedCard);
   const resolvedQuestionId = query
-    ? resolveQuestionId(
-        undefined,
-        // Unjustified type cast. FIXME
-        deserializedCard as { dataset_query?: { type?: string } } | undefined,
-      )
+    ? resolveQuestionId(undefined, deserializedQuestion)
     : questionId;
 
   const isNewQuestion =
@@ -159,6 +162,7 @@ function InteractiveQuestionInner(props: InteractiveQuestionInternalProps) {
     <SdkQuestion
       {...rest}
       questionId={resolvedQuestionId}
+      token={token}
       title={title}
       withDownloads={withDownloads}
       isSaveEnabled={isSaveEnabled}
@@ -176,6 +180,7 @@ const subComponents: InteractiveQuestionComponents = {
   Filter: Filter,
   FilterDropdown: FilterDropdown,
   ResetButton: QuestionResetButton,
+  RefreshButton: RefreshButton,
   Title: Title,
   Summarize: Summarize,
   SummarizeDropdown: SummarizeDropdown,
@@ -201,7 +206,7 @@ const subComponents: InteractiveQuestionComponents = {
 
 const _InteractiveQuestionWrapped = withPublicComponentWrapper(
   _InteractiveQuestion,
-  { supportsGuestEmbed: false },
+  { supportsGuestEmbed: false, sdkComponentName: "InteractiveQuestion" },
 );
 
 export const InteractiveQuestion = Object.assign(

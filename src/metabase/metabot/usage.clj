@@ -8,7 +8,7 @@
   (:require
    [clojure.string :as str]
    [metabase.api.common :as api]
-   [metabase.metabot.provider-util :as provider-util]
+   [metabase.llm.provider :as llm.provider]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.premium-features.core :as premium-features :refer [defenterprise defenterprise-schema]]
    [metabase.util :as u]
@@ -19,6 +19,8 @@
   [:map
    [:source                :string]
    [:model                 :string]
+   [:provider              {:optional true} [:maybe :string]]
+   [:model-name            {:optional true} [:maybe :string]]
    [:prompt-tokens         [:int {:min 0}]]
    [:completion-tokens     [:int {:min 0}]]
    [:cache-creation-tokens {:optional true} [:maybe [:int {:min 0}]]]
@@ -31,20 +33,28 @@
    [:ai-proxied            {:optional true} [:maybe :boolean]]])
 
 (defenterprise-schema log-ai-usage! :- :any
-  "Record an LLM API call in the ai_usage_log table.
+  "Record an LLM API call in the ai_usage_log table. Returns the id of the AiUsageLog, or nil when none was recorded.
   In OSS, this is a no-op."
   metabase-enterprise.metabot.usage
   [_usage-map :- usage-map-schema]
   nil)
 
+(defenterprise valid-usage-profile-id
+  "Return `profile-id` when usage logging accepts it, otherwise nil.
+  OSS accepts every profile because usage logging is disabled."
+  metabase-enterprise.metabot.usage
+  [profile-id]
+  profile-id)
+
 (defenterprise check-usage-limits!
   "Check all usage limits for the current user. Returns nil if all limits are within bounds,
-  or a user-friendly error message string if any limit is exceeded.
+  or a user-friendly error message string if any limit is exceeded. `request-id` is the id of the agent loop the
+  call belongs to; a message limit does not count that loop's earlier calls.
 
   In OSS, always returns nil (no limits enforced)."
   metabase-enterprise.metabot.usage
-  []
-  nil)
+  ([] nil)
+  ([_request-id] nil))
 
 (defn- meter-value
   [meters meter-key]
@@ -53,7 +63,7 @@
 (defn- default-metabase-meter-key
   []
   (some-> metabot.settings/default-metabase-llm-metabot-provider
-          provider-util/strip-metabase-prefix
+          llm.provider/strip-managed-prefix
           u/qualified-name
           (str/replace-first "/" ":")
           (str ":tokens")))
@@ -64,17 +74,29 @@
         default-key (default-metabase-meter-key)]
     (meter-value meters default-key)))
 
+(defn- managed-meter-locked?
+  [token-status]
+  (some-> (meter-entry token-status)
+          :is-locked))
+
 (defn managed-free-limit-reached?
-  "True when the configured managed Metabase provider is locked for free-tier usage."
-  ([] (and (provider-util/metabase-provider? (metabot.settings/llm-metabot-provider))
-           (some-> (premium-features/token-status) managed-free-limit-reached?)))
-  ([token-status]
-   (some-> (meter-entry token-status)
-           :is-locked)))
+  "True when `model-ref` is on the managed Metabase provider and its free tier is locked."
+  ([] (managed-free-limit-reached? (metabot.settings/llm-metabot-provider)))
+  ([model-ref]
+   (boolean (and (llm.provider/managed-model-ref? model-ref)
+                 (some-> (premium-features/token-status) managed-meter-locked?)))))
+
+(defn managed-free-limit-message
+  "The message for a used-up free-tier allowance on the managed Metabase provider."
+  []
+  (tru "You''ve used all of your included AI service tokens. To keep using AI features, end your trial early and start your subscription, or add your own AI provider API key."))
 
 (defn check-metabase-managed-free-limit!
-  "Return the free-trial lock message when the managed Metabase provider is locked."
-  []
-  (api/check (not (managed-free-limit-reached?))
-             [402 {:message    (tru "You''ve used all of your included AI service tokens. To keep using AI features, end your trial early and start your subscription, or add your own AI provider API key.")
-                   :error-code "metabase_ai_managed_locked"}]))
+  "Throw a 402 with the free-trial lock message when `model-ref` is on the locked managed Metabase provider.
+
+  `model-ref` defaults to the Metabot model."
+  ([] (check-metabase-managed-free-limit! (metabot.settings/llm-metabot-provider)))
+  ([model-ref]
+   (api/check (not (managed-free-limit-reached? model-ref))
+              [402 {:message    (managed-free-limit-message)
+                    :error-code "metabase_ai_managed_locked"}])))

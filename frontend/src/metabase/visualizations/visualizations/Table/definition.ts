@@ -1,35 +1,25 @@
 import { t } from "ttag";
 
-import { isNative } from "metabase/common/utils/card";
-import { displayNameForColumn } from "metabase/utils/formatting";
+import { displayNameForColumn } from "metabase/value-formatting";
 import {
   trackTableFreezeColumnsEnabled,
   trackTableFreezeRowsEnabled,
 } from "metabase/visualizations/analytics";
-import ChartSettingLinkUrlInput from "metabase/visualizations/components/settings/ChartSettingLinkUrlInput";
-import { ChartSettingNumberInput } from "metabase/visualizations/components/settings/ChartSettingNumberInput";
-import {
-  ChartSettingsTableFormatting,
-  isFormattable,
-} from "metabase/visualizations/components/settings/ChartSettingsTableFormatting";
 import * as DataGrid from "metabase/visualizations/lib/data_grid";
 import {
+  type ColumnSettingDefinition,
+  type ComputedVisualizationSettings,
+  type FormattableColumn,
+  type VisualizationDefinition,
   columnSettings,
-  isPivoted,
-  tableColumnSettings,
-} from "metabase/visualizations/lib/settings/column";
-import { getOptionFromColumn } from "metabase/visualizations/lib/settings/utils";
-import { makeCellBackgroundGetter } from "metabase/visualizations/lib/table_format";
-import { getDefaultPivotColumn } from "metabase/visualizations/lib/utils";
-import {
+  getDefaultPivotColumn,
   getDefaultSize,
   getMinSize,
-} from "metabase/visualizations/shared/utils/sizes";
-import type {
-  ColumnSettingDefinition,
-  ComputedVisualizationSettings,
-  VisualizationDefinition,
-} from "metabase/visualizations/types";
+  getOptionFromColumn,
+  isPivoted,
+  makeCellBackgroundGetter,
+  tableColumnSettings,
+} from "metabase/viz-core";
 import {
   isAvatarURL,
   isCoordinate,
@@ -43,10 +33,11 @@ import {
 } from "metabase-lib/v1/types/utils/isa";
 import type {
   ColumnSettings,
-  DatasetColumn,
   Series,
   VisualizationSettings,
 } from "metabase-types/api";
+
+import { isFormattable } from "../../components/settings/ChartSettingsTableFormatting";
 
 export const TABLE_DEFINITION = {
   getUiName: () => t`Table`,
@@ -86,6 +77,15 @@ export const TABLE_DEFINITION = {
       widget: "toggle",
       getDefault: () => false,
     },
+    "table.striped": {
+      getSection: () => t`Display`,
+      get title() {
+        return t`Striped rows`;
+      },
+      inline: true,
+      widget: "toggle",
+      getDefault: () => false,
+    },
     "table.freeze_columns": {
       getSection: () => t`Display`,
       get title() {
@@ -108,7 +108,7 @@ export const TABLE_DEFINITION = {
       get title() {
         return t`Number of columns to freeze`;
       },
-      widget: ChartSettingNumberInput,
+      widget: "numberInput",
       default: 1,
       isValid: (_series: Series, settings: VisualizationSettings) =>
         settings["table.freeze_columns_count"] >= 1,
@@ -139,7 +139,7 @@ export const TABLE_DEFINITION = {
       get title() {
         return t`Number of rows to freeze`;
       },
-      widget: ChartSettingNumberInput,
+      widget: "numberInput",
       default: 1,
       isValid: (_series: Series, settings: VisualizationSettings) =>
         settings["table.freeze_rows_count"] >= 1,
@@ -155,30 +155,22 @@ export const TABLE_DEFINITION = {
       },
       widget: "toggle",
       inline: true,
-      getHidden: (
-        [{ data }]: Series,
-        settings: ComputedVisualizationSettings,
-      ) => data && data.cols.length !== 3 && !settings["table.pivot"],
-      getDefault: ([{ card, data }]: Series) => {
-        let native: boolean;
-        try {
-          native = isNative(card);
-        } catch (error) {
-          // isNative throws when used in the visualizer
-          native = false;
-        }
+      getHidden: ([{ data }]: Series) => data && data.cols.length < 3,
+      getDefault: ([series]: Series) => {
+        const { data } = series;
         if (
           !data ||
           data.cols.length !== 3 ||
-          native ||
+          data.cols.some((col) => col.source === "native") ||
           data.cols.filter(isMetric).length !== 1 ||
           data.cols.filter(isDimension).length !== 2
         ) {
           return false;
         }
 
-        return getDefaultPivotColumn(data.cols, data.rows) != null;
+        return getDefaultPivotColumn(series) != null;
       },
+      persistDefault: true,
     },
 
     "table.pivot_column": {
@@ -187,12 +179,8 @@ export const TABLE_DEFINITION = {
         return t`Pivot column`;
       },
       widget: "field",
-      getDefault: ([
-        {
-          data: { cols, rows },
-        },
-      ]: Series) => {
-        return getDefaultPivotColumn(cols, rows)?.name;
+      getDefault: ([series]: Series) => {
+        return getDefaultPivotColumn(series)?.name;
       },
       getProps: ([
         {
@@ -239,7 +227,7 @@ export const TABLE_DEFINITION = {
     "table.column_widths": {},
     [DataGrid.COLUMN_FORMATTING_SETTING]: {
       getSection: () => t`Conditional Formatting`,
-      widget: ChartSettingsTableFormatting,
+      widget: "tableFormatting",
       getDefault: () => [],
       getProps: (series: Series, settings: VisualizationSettings) => ({
         cols: series[0].data.cols.filter(isFormattable),
@@ -266,14 +254,14 @@ export const TABLE_DEFINITION = {
           rows,
           cols,
           settings[DataGrid.COLUMN_FORMATTING_SETTING] ?? [],
-          settings["table.pivot"],
+          settings["table.pivot"] ?? false,
         );
       },
       readDependencies: [DataGrid.COLUMN_FORMATTING_SETTING, "table.pivot"],
     },
   },
 
-  columnSettings: (column: DatasetColumn) => {
+  columnSettings: (column: FormattableColumn) => {
     const settings: Record<
       string,
       ColumnSettingDefinition<unknown, unknown>
@@ -285,8 +273,8 @@ export const TABLE_DEFINITION = {
       },
       click_behavior: {},
       text_align: {
-        title: t`Align`,
-        widget: "select",
+        title: t`Alignment`,
+        widget: "segmentedControl",
         getDefault: (column) => {
           const baseColumn = column?.remapped_to_column ?? column;
           return isNumber(baseColumn) || isCoordinate(baseColumn)
@@ -296,8 +284,8 @@ export const TABLE_DEFINITION = {
         getProps: () => ({
           options: [
             { name: t`Left`, value: "left" },
-            { name: t`Right`, value: "right" },
             { name: t`Middle`, value: "middle" },
+            { name: t`Right`, value: "right" },
           ],
         }),
       },
@@ -346,12 +334,12 @@ export const TABLE_DEFINITION = {
     }
     if (!column.semantic_type) {
       defaultValue = "auto";
-      options.push({ name: t`Automatic`, value: "auto" });
+      options.push({ name: t`Choose automatically`, value: "auto" });
     }
 
     if (options.length > 1) {
       settings["view_as"] = {
-        title: t`Display as`,
+        title: t`Display as text, link, or image`,
         widget: options.length === 2 ? "radio" : "select",
         getDefault: () => defaultValue,
         getProps: () => ({
@@ -364,24 +352,14 @@ export const TABLE_DEFINITION = {
 
     settings["link_text"] = {
       title: t`Link text`,
-      widget: ChartSettingLinkUrlInput,
+      widget: "linkUrlInput",
       hint: linkFieldsHint,
       getDefault: () => null,
       getHidden: (_, settings) =>
         settings["view_as"] !== "link" && settings["view_as"] !== "email_link",
       readDependencies: ["view_as"],
-      getProps: (
-        column,
-        settings,
-        onChange,
-        {
-          series: [
-            {
-              data: { cols },
-            },
-          ],
-        },
-      ) => {
+      getProps: (column, settings, onChange, { series }) => {
+        const cols = series[0]?.data.cols ?? [];
         return {
           options: cols.map((column) => column.name),
           placeholder: t`Link to {{bird_id}}`,
@@ -391,23 +369,13 @@ export const TABLE_DEFINITION = {
 
     settings["link_url"] = {
       title: t`Link URL`,
-      widget: ChartSettingLinkUrlInput,
+      widget: "linkUrlInput",
       hint: linkFieldsHint,
       getDefault: () => null,
       getHidden: (_, settings) => settings["view_as"] !== "link",
       readDependencies: ["view_as"],
-      getProps: (
-        column,
-        settings,
-        onChange,
-        {
-          series: [
-            {
-              data: { cols },
-            },
-          ],
-        },
-      ) => {
+      getProps: (column, settings, onChange, { series }) => {
+        const cols = series[0]?.data.cols ?? [];
         return {
           options: cols.map((column) => column.name),
           placeholder: t`http://toucan.example/{{bird_id}}`,

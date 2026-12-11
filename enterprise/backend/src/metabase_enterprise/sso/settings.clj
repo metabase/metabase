@@ -4,10 +4,12 @@
   information. Separating out this information creates a better dependency graph and avoids circular dependencies."
   (:require
    [buddy.core.codecs :as codecs]
+   [clojure.string :as str]
    [metabase-enterprise.scim.core :as scim]
    [metabase.appearance.core :as appearance]
    [metabase.settings.core :as setting :refer [define-multi-setting-impl defsetting]]
    [metabase.system.core :as system]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -51,12 +53,23 @@
   :audit   :getter
   :doc     "When set to `true`, users who log in via LDAP will automatically get a Metabase account if they don't have one, or get their existing account reactivated. When set to `false`, only users with active Metabase accounts can log in via LDAP.")
 
+(mu/defn- check-identity-provider-uri
+  "Throws a 400 unless `uri` is blank or an absolute HTTP(S) URL."
+  [uri :- [:maybe :string]]
+  (when (and (not (str/blank? uri))
+             (not (u/url? uri)))
+    (throw (ex-info (tru "The identity provider URI must be an absolute URL starting with http:// or https://.")
+                    {:status-code 400}))))
+
 (defsetting saml-identity-provider-uri
   (deferred-tru "This is the URL where your users go to log in to your identity provider. Depending on which IdP you''re
 using, this usually looks like `https://your-org-name.example.com` or `https://example.com/app/my_saml_app/abc123/sso/saml`")
   :encryption :when-encryption-key-set
   :feature    :sso-saml
-  :audit      :getter)
+  :audit      :getter
+  :setter     (fn [new-value]
+                (check-identity-provider-uri new-value)
+                (setting/set-value-of-type! :string :saml-identity-provider-uri new-value)))
 
 (mu/defn- validate-saml-idp-cert
   "Validate that an encoded identity provider certificate is valid, or throw an Exception."
@@ -64,7 +77,7 @@ using, this usually looks like `https://your-org-name.example.com` or `https://e
   (try
     (instance? java.security.cert.X509Certificate (saml/->X509Certificate idp-cert-str))
     (catch Throwable e
-      (log/error e "Error parsing SAML identity provider certificate")
+      (log/errorf "Error parsing SAML identity provider certificate: %s" (ex-message e))
       (throw
        (Exception. (tru "Invalid identity provider certificate. Certificate should be a base-64 encoded string."))))))
 
@@ -73,7 +86,7 @@ using, this usually looks like `https://your-org-name.example.com` or `https://e
 open it in a text editor, then copy and paste the certificate''s contents here.")
   :feature    :sso-saml
   :audit      :no-value
-  :encryption :no
+  :encryption :when-encryption-key-set
   :setter     (fn [new-value]
                 ;; when setting the idp cert validate that it's something we
                 (when new-value
@@ -213,7 +226,10 @@ on your IdP, this usually looks something like `http://www.example.com/141xkex60
   (deferred-tru "URL for JWT-based login page.")
   :encryption :when-encryption-key-set
   :feature    :sso-jwt
-  :audit      :getter)
+  :audit      :getter
+  :setter     (fn [new-value]
+                (check-identity-provider-uri new-value)
+                (setting/set-value-of-type! :string :jwt-identity-provider-uri new-value)))
 
 (defsetting jwt-shared-secret
   (deferred-tru (str "String used to seed the private key used to validate JWT messages."
@@ -320,7 +336,7 @@ on your IdP, this usually looks something like `http://www.example.com/141xkex60
   :doc              false)
 
 (defsetting sdk-encryption-validation-key
-  (deferred-tru "Used for encrypting and checking whether SDK requests are signed")
+  "Used for encrypting and checking whether SDK requests are signed"
   :type       :string
   :init       (fn []
                 (let [ba (byte-array 32)
@@ -344,14 +360,22 @@ on your IdP, this usually looks something like `http://www.example.com/141xkex60
 ;; TODO - maybe we want to add a csv setting type?
 (defsetting ldap-sync-user-attributes-blacklist
   (deferred-tru "Comma-separated list of user attributes to skip syncing for LDAP users.")
-  :encryption :no
+  :encryption :when-encryption-key-set
   :default    "userPassword,dn,distinguishedName"
   :type       :csv
   :audit      :getter)
 
+(defsetting ldap-sync-user-attributes-allowlist
+  (deferred-tru "Comma-separated list of user attributes to sync for LDAP users. Only these attributes are synced; leave blank to sync none.")
+  :encryption :no
+  :default    ""
+  :type       :csv
+  :export?    false
+  :audit      :getter)
+
 (defsetting ldap-group-membership-filter
   (deferred-tru "Group membership lookup filter. The placeholders '{dn}' and '{uid}' will be replaced by the user''s Distinguished Name and UID, respectively.")
-  :encryption :no
+  :encryption :when-encryption-key-set
   :default    "(member={dn})"
   :audit      :getter)
 
@@ -363,7 +387,7 @@ on your IdP, this usually looks something like `http://www.example.com/141xkex60
   :type        :json
   :default     []
   :feature     :sso-oidc
-  :visibility  :settings-manager
+  :visibility  :admin
   :export?     false
   :audit       :no-value
   :sensitive?  true)
@@ -401,6 +425,7 @@ on your IdP, this usually looks something like `http://www.example.com/141xkex60
 
 (defsetting oidc-login-providers
   (deferred-tru "Public-facing list of enabled OIDC providers for the login page.")
+  :encryption :no
   :type       :json
   :default    []
   :feature    :sso-oidc
@@ -430,6 +455,7 @@ on your IdP, this usually looks something like `http://www.example.com/141xkex60
 (defsetting other-sso-enabled?
   "Are we using an SSO integration other than LDAP or Google Auth or OIDC? These integrations use the `/auth/sso` endpoint
   (SAML/JWT) for authorization rather than the normal login form or Google Auth button."
+  :encryption :no
   :visibility :public
   :setter     :none
   :getter     (fn [] (or (saml-enabled) (jwt-enabled-and-configured))))

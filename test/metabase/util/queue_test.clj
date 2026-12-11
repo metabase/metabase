@@ -5,7 +5,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.queue :as queue])
-  (:import (java.util.concurrent LinkedBlockingQueue)))
+  (:import (java.util.concurrent LinkedBlockingQueue TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -17,36 +17,37 @@
   (let [sent          (atom 0)
         dropped       (atom 0)
         skipped       (atom 0)
-        realtime-fn   (fn []
-                        (let [id (rand-int 1000)]
-                          (doseq [e realtime-events]
-                            (case (queue/maybe-put! queue {:thread (str "real-" id) :payload e})
-                              true  (swap! sent inc)
-                              false (swap! dropped inc)
-                              nil   (swap! skipped inc)))))
-        background-fn (fn []
-                        (doseq [e backfill-events]
-                          (queue/blocking-put! queue timeout-ms {:thread "back", :payload e})))
-        run!          (fn [f]
-                        (future (f)))]
-    (run! background-fn)
+        realtime-done (atom false)
+        backfill-done (atom false)]
+    ;; Backfill thread
     (future
-      (dotimes [_ realtime-threads]
-        (run! realtime-fn)))
-    (let [processed (volatile! [])]
-      (try
-        (while true
+      (doseq [e backfill-events]
+        (queue/blocking-put! queue timeout-ms {:thread "back", :payload e}))
+      (reset! backfill-done true))
+    ;; Realtime threads
+    (dotimes [_ realtime-threads]
+      (future
+        (let [id (rand-int 1000)]
+          (doseq [e realtime-events]
+            (case (queue/maybe-put! queue {:thread (str "real-" id) :payload e})
+              true  (swap! sent inc)
+              false (swap! dropped inc)
+              nil   (swap! skipped inc)))))
+      (reset! realtime-done true))
+    ;; Consumer
+    (let [processed (atom [])]
+      (u/with-timeout timeout-ms
+        (try
           ;; Stop the consumer once we are sure that there are no more events coming.
-          (u/with-timeout timeout-ms
-            (vswap! processed conj (:payload (queue/blocking-take! queue timeout-ms)))
+          (while (not (and @realtime-done @backfill-done))
+            (swap! processed conj (:payload (queue/blocking-take! queue timeout-ms)))
             ;; Sleep to provide some backpressure
-            (Thread/sleep 1)))
-        (assert false "this is never reached")
-        (catch Exception _
-          {:processed @processed
-           :sent      @sent
-           :dropped   @dropped
-           :skipped   @skipped})))))
+            (Thread/sleep 1))
+          (catch Exception _)))
+      {:processed @processed
+       :sent      @sent
+       :dropped   @dropped
+       :skipped   @skipped})))
 
 (deftest bounded-transfer-queue-test
   (let [realtime-event-count 500
@@ -78,35 +79,49 @@
     (testing "The realtime events are processed in order"
       (mt/ordered-subset? realtime-events processed))))
 
-(deftest ^:synchronized take-batch-test
-  (let [q           (queue/delay-queue)
-        n           5
-        first-delay 300
-        extra-delay 200
-        buffer      50
-        msg-delay   #(+ first-delay (* extra-delay %))]
-    (dotimes [i n]
-      (queue/put-with-delay! q (msg-delay i) i))
-    ;; queue an outlier
-    (queue/put-with-delay! q (msg-delay 10) 10)
-    (let [started-roughly (u/start-timer)
-          since-start     #(u/since-ms started-roughly)
-          time-until-nth  #(max 0 (+ buffer (- (msg-delay %) (since-start))))
-          take-batch-wait-ms (time-until-nth 10)]
-      (testing "Polling for a short initial time will return before any messages are ready, regardless the max-next-ms"
-        (is (nil? (#'queue/take-batch! q 10 100 5000))))
-      (testing "With a long max-first-ms and max-next-ms, we limit by the max-batch-messages"
-        (is (= [0 1 2] (#'queue/take-batch! q take-batch-wait-ms 3 (time-until-nth 3)))))
-      (testing "Some time later we can read an additional batch of messages without any polling delay"
-        (Thread/sleep ^long (time-until-nth n))
-        ;; Wait until all items have matured
-        (is (= [3 4] (#'queue/take-batch! q 0 5 0))))
-      (testing "But the outlier is not yet ready"
-        (is (nil? (#'queue/take-batch! q 0 5 0))))
-      (testing "Eventually the outlier is ready"
-        (is (= [10] (#'queue/take-batch! q take-batch-wait-ms 5 50))))
-      (testing "Afterwards the queue is empty"
-        (is (nil? (#'queue/take-batch! q take-batch-wait-ms 5 0)))))))
+(deftest take-batch-test
+  (doseq [[responses max-first-ms max-messages max-next-ms expected expected-polls]
+          [[[] 10 100 5000 nil [[10 TimeUnit/MILLISECONDS]]]
+           [[0 1 2 3] 5000 3 50 [0 1 2]
+            [[5000 TimeUnit/MILLISECONDS] [50 TimeUnit/MILLISECONDS] [50 TimeUnit/MILLISECONDS]]]
+           [[0 nil 1] 5000 5 50 [0]
+            [[5000 TimeUnit/MILLISECONDS] [50 TimeUnit/MILLISECONDS]]]
+           [[0 1 nil] 0 5 0 [0 1] [[0 TimeUnit/MILLISECONDS] [] []]]]]
+    (testing (str "responses " responses ", limits " [max-first-ms max-messages max-next-ms])
+      (let [remaining (atom responses)
+            polls     (atom [])
+            next-item (fn []
+                        (let [item (first @remaining)]
+                          (swap! remaining next)
+                          item))
+            q         (proxy [LinkedBlockingQueue] []
+                        (poll
+                          ([]
+                           (swap! polls conj [])
+                           (next-item))
+                          ([wait-ms unit]
+                           (swap! polls conj [wait-ms unit])
+                           (next-item))))]
+        (is (= expected (#'queue/take-batch! q max-first-ms max-messages max-next-ms)))
+        (is (= expected-polls @polls))))))
+
+(deftest take-batch-leaves-delayed-items-test
+  (let [q (queue/delay-queue)]
+    (queue/put-with-delay! q 0 :ready)
+    (queue/put-with-delay! q (.toMillis TimeUnit/HOURS 1) :later)
+    (is (= [:ready] (#'queue/take-batch! q 0 5 0)))
+    (is (nil? (#'queue/take-batch! q 0 5 0)))
+    (is (= 1 (.size q)))))
+
+(deftest ^:synchronized same-deadline-take-batch-is-fifo-test
+  (testing "messages that mature together come off in the order they were put on"
+    ;; Consumers that queue a removal after an update rely on this: comparing only on the remaining delay
+    ;; leaves same-millisecond messages in whatever order the heap happens to hold them.
+    (let [q (queue/delay-queue)
+          n 50]
+      (dotimes [i n]
+        (queue/put-with-delay! q 0 i))
+      (is (= (range n) (#'queue/take-batch! q 100 n 10))))))
 
 (deftest non-delayed-take-batch-test
   (testing "take-batch works with any blocking queue"

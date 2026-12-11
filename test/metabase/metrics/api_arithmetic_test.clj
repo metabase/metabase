@@ -39,7 +39,12 @@
         (is (= "completed" (:status response)))
         (is (pos? (:row_count response)))
         ;; Each row should have [dim-value, sum] where sum is a+b for that dimension value
-        (is (every? #(= 2 (count %)) (get-in response [:data :rows])))))))
+        (is (every? #(= 2 (count %)) (get-in response [:data :rows])))
+        (testing "the computed column is QP result metadata: snake_case keys, generic Expression name"
+          (let [agg-col (last (get-in response [:data :cols]))]
+            (is (= "expression" (:name agg-col)))
+            (is (= "Expression" (:display_name agg-col)))
+            (is (not (contains? agg-col :display-name)))))))))
 
 (deftest arithmetic-subtraction-test
   (testing "POST /api/metric/dataset with metric_A - metric_B"
@@ -102,6 +107,27 @@
                                                           [:metric {:lib/uuid "b"} (:id metric)]]}})]
         (is (= "completed" (:status response)))
         (is (= 1 (:row_count response)))))))
+
+(deftest arithmetic-nested-sum-plus-constant-scalar-test
+  (testing "POST /api/metric/dataset without projections computes (A + A) + 123 as one value"
+    (mt/with-temp [:model/Card metric {:name          "Test Metric"
+                                       :type          :metric
+                                       :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
+      (let [scalar   (fn [expression]
+                       (mt/user-http-request :rasta :post 202 "metric/dataset"
+                                             {:definition {:expression expression}}))
+            baseline (scalar [:metric {:lib/uuid "x"} (:id metric)])
+            response (scalar [:+ {}
+                              [:+ {}
+                               [:metric {:lib/uuid "a"} (:id metric)]
+                               [:metric {:lib/uuid "b"} (:id metric)]]
+                              123])
+            [[base]] (get-in baseline [:data :rows])]
+        (is (= "completed" (:status response)))
+        (is (pos? base))
+        (is (= [[(+ (* 2 base) 123)]]
+               (get-in response [:data :rows])))))))
+
 (deftest arithmetic-nested-expression-test
   (testing "POST /api/metric/dataset with nested (A + B) * C"
     (mt/with-temp [:model/Card metric {:name          "Test Metric"
@@ -297,12 +323,11 @@
                                              :type          :metric
                                              :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}
                      :model/Measure measure {:name       "Test Measure"
-                                             :table_id   (mt/id :venues)
                                              :definition mbql5-def}]
         (mt/with-full-data-perms-for-all-users!
           ;; Sync dimensions for both metric and measure
           (mt/user-http-request :rasta :get 200 (str "metric/" (:id metric)))
-          (metrics/sync-dimensions! :metadata/measure (:id measure))
+          (metrics/sync-dimensions! :metadata/measure [(:id measure)])
           ;; Get dimension UUIDs from each entity
           (let [metric-response  (mt/user-http-request :rasta :get 200 (str "metric/" (:id metric)))
                 dim-metric-uuid  (:id (first (:dimensions metric-response)))

@@ -1,5 +1,6 @@
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  type AuditInfo,
   setupAuditInfoEndpoint,
   setupDashboardEndpoints,
   setupPerformanceEndpoints,
@@ -7,12 +8,23 @@ import {
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { renderWithProviders, waitForLoaderToBeRemoved } from "__support__/ui";
+import {
+  renderWithProviders,
+  waitForLoaderToBeRemoved,
+  waitForSidesheetToOpen,
+} from "__support__/ui";
+import { UndoListing } from "metabase/common/components/UndoListing";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
-import { createMockState } from "metabase/redux/store/mocks";
 import { Route } from "metabase/router";
-import type { Dashboard, Settings, TokenFeatures } from "metabase-types/api";
+import type {
+  Dashboard,
+  Revision,
+  Settings,
+  TokenFeatures,
+  User,
+} from "metabase-types/api";
 import {
   createMockDashboard,
   createMockSettings,
@@ -26,23 +38,29 @@ import { DashboardInfoSidebar } from "../DashboardInfoSidebar";
 export interface SetupOpts {
   dashboard?: Dashboard;
   settings?: Settings;
+  revisions?: Revision[];
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
+  auditInfo?: Partial<AuditInfo>;
+  user?: Partial<User>;
 }
 
 export async function setup({
   dashboard = createMockDashboard(),
   settings = createMockSettings(),
+  revisions = [],
   enterprisePlugins = [],
+  auditInfo,
+  user,
 }: SetupOpts = {}) {
   const setDashboardAttribute = jest.fn();
   const onClose = jest.fn();
 
-  const currentUser = createMockUser();
+  const currentUser = createMockUser(user);
   setupDashboardEndpoints(dashboard);
   setupUsersEndpoints([currentUser]);
-  setupRevisionsEndpoints([]);
+  setupRevisionsEndpoints(revisions);
   setupPerformanceEndpoints([]);
-  setupAuditInfoEndpoint();
+  setupAuditInfoEndpoint({ auditInfo });
 
   const state = createMockState({
     currentUser,
@@ -54,7 +72,6 @@ export async function setup({
     }),
     entities: createMockEntitiesState({
       databases: [createSampleDatabase()],
-      dashboards: [dashboard],
     }),
   });
 
@@ -62,10 +79,10 @@ export async function setup({
     setupEnterpriseOnlyPlugin(plugin);
   });
 
-  renderWithProviders(
+  const { store } = renderWithProviders(
     <Route
       path="*"
-      component={() => (
+      element={
         <MockDashboardContext
           dashboard={dashboard}
           // Unjustified type cast. FIXME
@@ -73,17 +90,20 @@ export async function setup({
           closeSidebar={onClose}
         >
           <DashboardInfoSidebar />
+          <UndoListing />
         </MockDashboardContext>
-      )}
+      }
     />,
     { storeInitialState: state, withRouter: true },
   );
+  await waitForSidesheetToOpen();
   await waitForLoaderToBeRemoved();
 
   return {
     setDashboardAttribute,
     onClose,
     dashboard,
+    store,
   };
 }
 

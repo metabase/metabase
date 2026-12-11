@@ -7,21 +7,28 @@
   But we need a 'real' module, because all tests must belong to a module."
   (:require
    [java-time.api :as t]
+   [metabase-enterprise.transforms.db :as transforms.db]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
+   [metabase.transforms.models.transform :as transform]
    [metabase.util.json :as json]
-   [metabase.util.log :as log]
-   [toucan2.core :as t2]))
+   [metabase.util.log :as log]))
 
 (defenterprise persist-table-dependencies!
-  "Best-effort write-back of `:uncached` deps from `transform-ordering` into the
-  `transform.table_dependencies` column, keyed by transform id."
+  "Best-effort write-back of `:uncached` deps from `transform-ordering` into the `transform.table_dependencies` column,
+  keyed by transform id, for all transforms at once or, when that fails, for each one on its own."
   :feature :none
   [id->raw-deps]
-  (doseq [[id raw-deps] id->raw-deps]
+  (when (seq id->raw-deps)
     (try
-      (t2/update! (t2/table-name :model/Transform) id {:table_dependencies (json/encode (vec raw-deps))})
+      (transform/set-table-dependencies! (update-vals id->raw-deps #(json/encode (vec %))))
       (catch Throwable e
-        (log/warnf e "Failed to cache table-dependencies for transform %s" id)))))
+        (log/warnf "Failed to cache table-dependencies for %d transforms, caching them one by one: %s"
+                   (count id->raw-deps) (ex-message e))
+        (doseq [[id raw-deps] id->raw-deps]
+          (try
+            (transform/set-table-dependencies! {id (json/encode (vec raw-deps))})
+            (catch Throwable e
+              (log/warnf "Failed to cache table-dependencies for transform %s: %s" id (ex-message e)))))))))
 
 (defenterprise transform-metered-as
   "Return the meter bucket a new transform run of the given source-type counts toward,
@@ -36,7 +43,8 @@
       (:native :mbql) (cond
                         ;; These transforms are metered differently based on plan and addons status:
                         ;; - the advanced transforms addon adds the writable-connection feature, which
-                        ;;   augments what they can do and meters them as advanced
+                        ;;   augments what they can do and meters them as advanced; the
+                        ;;   writable-connection-basic feature of Pro/EE plans doesn't
                         (and basic? writable?) "transform-advanced"
                         ;; - hosted instances with basic transforms get these metered as basic
                         (and basic? hosted?)   "transform-basic"
@@ -56,12 +64,7 @@
         yesterday-utc (t/minus today-utc (t/days 1))
         counts-for    (fn [date]
                         (into {} (map (juxt :metered_as :cnt))
-                              (t2/query {:select   [:r.metered_as [[:count :r.id] :cnt]]
-                                         :from     [[:transform_run :r]]
-                                         :where    [:and
-                                                    [:= :r.status "succeeded"]
-                                                    [:= [:cast :r.end_time :date] [:cast date :date]]]
-                                         :group-by [:r.metered_as]})))
+                              (transforms.db/succeeded-run-counts-by-meter date)))
         yesterday     (counts-for yesterday-utc)
         today         (counts-for today-utc)]
     {:transform-basic-runs            (get yesterday "transform-basic" 0)

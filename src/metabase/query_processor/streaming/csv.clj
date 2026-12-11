@@ -28,6 +28,13 @@
                                                               (streaming.common/export-filename-timestamp))}
     :write-keepalive-newlines? false}))
 
+(defn- escape-cell
+  "Stringify a cell the way [[clojure.data.csv/write-cell]] would, then neutralize spreadsheet formula injection. The
+  `str` matters: a formatter may hand us a wrapper record (e.g. `TextWrapper`) whose `toString` is what actually gets
+  written, so checking the raw value would miss it."
+  [cell]
+  (streaming.common/escape-spreadsheet-formula (str cell)))
+
 (defn- write-csv
   "Custom implementation of `clojure.data.csv/write-csv` with a more efficient quote? predicate and configurable
   separator."
@@ -47,7 +54,11 @@
                              true
                              (recur (unchecked-inc i))))))))
         newline "\n"]
-    (#'clojure.data.csv/write-csv* writer data separator quote quote? newline)))
+    ;; Escaping here rather than at each call site covers header rows, plain rows and pivot output in one place. It
+    ;; deliberately does *not* go in the `write-cell` rebind below: that is a global root binding, and formula escaping
+    ;; must not reach the other `data.csv` writers -- the content-translation dictionary is exported, edited and
+    ;; re-uploaded, and `setting/serialize-csv` writes to the app DB.
+    (#'clojure.data.csv/write-csv* writer (map #(mapv escape-cell %) data) separator quote quote? newline)))
 
 ;; Rebind write-cell to avoid using clojure.core/escape. Instead, use String.replace with known arguments (we never
 ;; change quote symbol anyway).
@@ -77,7 +88,7 @@
         (let [col-names            (vec (streaming.common/column-titles ordered-cols viz-settings format-rows?))
               pivot-grouping-index (pivot.postprocess/pivot-grouping-index col-names)]
           (cond
-            (and pivot? pivot-export-options)
+            (and pivot? pivot-export-options pivot-grouping-index)
             (vreset! pivot-data
                      {:settings             viz-settings
                       :data                 {:cols (vec ordered-cols)
@@ -93,7 +104,7 @@
           (vreset! ordered-formatters
                    (mapv #(formatter/create-formatter results_timezone % viz-settings format-rows?) ordered-cols))
           ;; Write the column names for non-pivot tables
-          (when (or (not pivot?) (not enable-pivoted-exports?))
+          (when (or (not pivot?) (not enable-pivoted-exports?) (not pivot-grouping-index))
             (let [header (m/remove-nth (or pivot-grouping-index (inc (count col-names))) col-names)]
               (write-csv writer [header])
               (.flush writer)))))

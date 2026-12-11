@@ -3,8 +3,8 @@ import { useLatest } from "react-use";
 import { t } from "ttag";
 
 import { useUpdateTableMutation } from "metabase/api";
-import { useMetadataToasts } from "metabase/metadata/hooks";
-import { ActionIcon, Icon, Loader, Tooltip } from "metabase/ui";
+import { useMetadataToasts } from "metabase/common/hooks";
+import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import type { Table } from "metabase-types/api";
 
 interface Props {
@@ -17,13 +17,13 @@ export function TableVisibilityToggle({ className, table, onUpdate }: Props) {
   const [updateTable, { isLoading }] = useUpdateTableMutation();
   const { sendErrorToast, sendSuccessToast, sendUndoToast } =
     useMetadataToasts();
-  const isHidden = table.visibility_type != null;
+  const isHidden = table.data_layer === "hidden";
   const onUpdateRef = useLatest(onUpdate);
 
   const hide = async () => {
     const { error } = await updateTable({
       id: table.id,
-      visibility_type: "hidden",
+      data_layer: "hidden",
     });
 
     onUpdateRef.current();
@@ -34,7 +34,7 @@ export function TableVisibilityToggle({ className, table, onUpdate }: Props) {
       sendSuccessToast(t`Hid ${table.display_name}`, async () => {
         const { error } = await updateTable({
           id: table.id,
-          visibility_type: null,
+          data_layer: "internal",
         });
 
         onUpdateRef.current();
@@ -46,7 +46,7 @@ export function TableVisibilityToggle({ className, table, onUpdate }: Props) {
   const unhide = async () => {
     const { error } = await updateTable({
       id: table.id,
-      visibility_type: null,
+      data_layer: "internal",
     });
 
     onUpdateRef.current();
@@ -57,7 +57,7 @@ export function TableVisibilityToggle({ className, table, onUpdate }: Props) {
       sendSuccessToast(t`Unhid ${table.display_name}`, async () => {
         const { error } = await updateTable({
           id: table.id,
-          visibility_type: "hidden",
+          data_layer: "hidden",
         });
 
         onUpdateRef.current();
@@ -77,22 +77,18 @@ export function TableVisibilityToggle({ className, table, onUpdate }: Props) {
     }
   };
 
-  if (isLoading) {
-    return (
-      <ActionIcon disabled variant="transparent">
-        <Loader size="xs" />
-      </ActionIcon>
-    );
-  }
-
   return (
-    <Tooltip label={isHidden ? t`Unhide table` : t`Hide table`}>
+    <Tooltip
+      label={isHidden ? t`Unhide table` : t`Hide table`}
+      position="right"
+    >
       <ActionIcon
+        variant="subtle"
         aria-label={isHidden ? t`Unhide table` : t`Hide table`}
-        c={table.visibility_type != null ? "text-secondary" : undefined}
+        c={isHidden ? "text-secondary" : undefined}
         className={className}
-        disabled={isLoading}
-        variant="transparent"
+        size="sm"
+        loading={isLoading}
         onClick={handleClick}
       >
         <Icon name={isHidden ? "eye_crossed_out" : "eye"} />

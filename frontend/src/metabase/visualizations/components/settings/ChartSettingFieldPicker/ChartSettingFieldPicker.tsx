@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument -- FIXME: any-typed values */
 import cx from "classnames";
 import type { ComponentPropsWithoutRef, Ref } from "react";
 import { useMemo } from "react";
@@ -6,7 +7,7 @@ import _ from "underscore";
 
 import CS from "metabase/css/core/index.css";
 import { ActionIcon, Group, Icon } from "metabase/ui";
-import { keyForSingleSeries } from "metabase/visualizations/lib/settings/series";
+import { keyForSingleSeries } from "metabase/viz-core";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type { DatasetColumn, Series } from "metabase-types/api";
 
@@ -35,8 +36,13 @@ type ChartSettingFieldPickerProps = {
   dragHandleListeners?: Partial<ComponentPropsWithoutRef<typeof Icon>>;
   dragHandleRef?: Ref<HTMLElement>;
   fieldSettingWidget?: string | null;
+  hasDefaultInputStyle?: boolean;
   onChange?: (value: string) => void;
-  onChangeSeriesColor?: (seriesKey: string, value: string) => void;
+  onChangeSeriesColor?: (
+    seriesKey: string,
+    hexValue: string,
+    colorName?: string,
+  ) => void;
   onRemove?: (() => void) | null;
   onShowWidget?: (widget: MenuWidgetInfo, target: HTMLElement) => void;
   options?: Array<{ name: string; value: string }>;
@@ -56,6 +62,7 @@ export const ChartSettingFieldPicker = ({
   dragHandleListeners,
   dragHandleRef,
   fieldSettingWidget = null,
+  hasDefaultInputStyle,
   onChange,
   onChangeSeriesColor,
   onRemove,
@@ -120,9 +127,12 @@ export const ChartSettingFieldPicker = ({
 
   return (
     <Group
-      className={cx(S.root, className)}
+      className={cx(
+        S.root,
+        { [S.defaultInputStyle]: hasDefaultInputStyle },
+        className,
+      )}
       data-testid="chartsettings-field-picker"
-      bg="background_page-primary"
       align="center"
     >
       <ChartSettingSelect
@@ -135,7 +145,14 @@ export const ChartSettingFieldPicker = ({
         onChange={(value) => onChange?.(String(value))}
         leftSection={
           hasLeftSection ? (
-            <Group wrap="nowrap" gap="xs" p="xs" ml="sm" mr="md" align="center">
+            <Group
+              wrap="nowrap"
+              gap="xxs"
+              p="xxs"
+              ml="sm"
+              mr="lg"
+              align="center"
+            >
               {showDragHandle && (
                 <Icon
                   // Unjustified type cast. FIXME
@@ -152,8 +169,9 @@ export const ChartSettingFieldPicker = ({
                 <ChartSettingColorPicker
                   pillSize="small"
                   value={colors[seriesKey]}
-                  onChange={(value) => {
-                    onChangeSeriesColor?.(seriesKey, value);
+                  forwardColorName
+                  onChange={(hexValue, colorName) => {
+                    onChangeSeriesColor?.(seriesKey, hexValue, colorName);
                   }}
                   className={CS.pointerEventsAll}
                 />
@@ -168,7 +186,12 @@ export const ChartSettingFieldPicker = ({
         rightSection={
           <>
             {!disabled && (
-              <ActionIcon c="text-secondary" size="sm" radius="xl" p={0}>
+              <ActionIcon
+                variant="subtle"
+                c="text-secondary"
+                size="sm"
+                radius="xl"
+              >
                 <Icon name="chevrondown" />
               </ActionIcon>
             )}
@@ -192,3 +215,11 @@ export const ChartSettingFieldPicker = ({
     </Group>
   );
 };
+
+/**
+ * The picker as a single field of the chart settings, styled like the other inputs,
+ * e.g. the Metric field of a map.
+ */
+export const ChartSettingSingleFieldPicker = (
+  props: ChartSettingFieldPickerProps,
+) => <ChartSettingFieldPicker {...props} hasDefaultInputStyle />;

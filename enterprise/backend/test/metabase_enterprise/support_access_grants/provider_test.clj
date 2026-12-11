@@ -4,8 +4,10 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.support-access-grants.provider :as sag.provider]
+   [metabase.auth-identity.core :as auth-identity]
    [metabase.auth-identity.provider :as provider]
    [metabase.test :as mt]
+   [metabase.util.password :as u.password]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -103,13 +105,15 @@
             new-password "new-secure-password-123"]
         (provider/login! :provider/support-access-grant {:token token
                                                          :password new-password})
-        (let [updated-user (t2/select-one [:model/User :password] :id user-id)
-              updated-pw-auth-identity (t2/select-one :model/AuthIdentity :user_id user-id :provider "password")
+        (let [updated-pw-auth-identity (t2/select-one :model/AuthIdentity :user_id user-id :provider "password")
               updated-auth-identity (t2/select-one :model/AuthIdentity :id (:id auth-identity) :provider "support-access-grant")
               session (t2/select-one :model/Session :auth_identity_id (:id updated-auth-identity))]
           (is (some? (:expires_at session)))
           (is (= grant-end (:expires_at updated-pw-auth-identity)))
-          (is (= (get-in updated-pw-auth-identity [:credentials :password_hash]) (:password updated-user)))
+          (is (u.password/verify-password new-password
+                                          (get-in updated-pw-auth-identity [:credentials :password_salt])
+                                          (get-in updated-pw-auth-identity [:credentials :password_hash]))
+              "the new password is stored on the password AuthIdentity and verifies")
           (is (some? (get-in updated-auth-identity [:credentials :consumed_at]))))))))
 
 (deftest support-access-authenticate-inherits-from-emailed-secret-test
@@ -161,9 +165,21 @@
             auth-identity (t2/select-one :model/AuthIdentity
                                          :user_id user-id
                                          :provider "support-access-grant")]
-        (t2/update! :model/AuthIdentity (:id auth-identity)
+        (t2/update! :model/AuthIdentity :id (:id auth-identity)
                     {:credentials (assoc (:credentials auth-identity)
                                          :expires_at (t/minus (t/offset-date-time) (t/hours 1)))})
         (let [result (provider/authenticate :provider/support-access-grant {:token token})]
           (is (false? (:success? result)))
           (is (= :expired-token (:error result))))))))
+
+(deftest support-user-expired-password-is-not-a-forced-reset-test
+  (testing "a support user's password expired by the end of their grant is not a forced reset"
+    (mt/with-temp [:model/User {user-id :id :as user}]
+      (auth-identity/set-password! user-id "support-pw-1!Abc" {:expires-at (t/minus (t/instant) (t/hours 1))})
+      (t2/insert! :model/AuthIdentity {:user_id     user-id
+                                       :provider    "support-access-grant"
+                                       :credentials {:token_hash "not-a-real-hash"}})
+      (is (false? (auth-identity/password-reset-required? user-id)))
+      (is (= :authentication-expired
+             (:error (auth-identity/authenticate :provider/password {:email    (:email user)
+                                                                     :password "support-pw-1!Abc"})))))))

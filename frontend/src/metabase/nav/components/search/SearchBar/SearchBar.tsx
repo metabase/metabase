@@ -1,5 +1,4 @@
 import cx from "classnames";
-import type { LocationDescriptorObject } from "history";
 import { useKBar } from "kbar";
 import type {
   ChangeEvent,
@@ -18,13 +17,18 @@ import {
   getSearchTextFromLocation,
   isSearchPageLocation,
 } from "metabase/common/search";
-import type { SearchAwareLocation } from "metabase/common/search/types";
 import { RecentsList } from "metabase/nav/components/search/RecentsList";
 import { SearchResultsDropdown } from "metabase/nav/components/search/SearchResultsDropdown";
 import { APP_BAR_HEIGHT } from "metabase/nav/constants";
-import { useDispatch, useSelector } from "metabase/redux";
-import { push, withRouter } from "metabase/router";
-import { getSetting } from "metabase/selectors/settings";
+import { useSelector } from "metabase/redux";
+import type { To } from "metabase/router";
+import {
+  queryToSearch,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+} from "metabase/router";
+import { getSetting } from "metabase/settings";
 import { Box, Flex, Icon, UnstyledButton, rem } from "metabase/ui";
 import { modelToUrl } from "metabase/urls";
 import { isSmallScreen } from "metabase/utils/dom";
@@ -36,11 +40,7 @@ import S from "./SearchBar.module.css";
 
 const ALLOWED_SEARCH_FOCUS_ELEMENTS = new Set(["BODY", "A"]);
 
-type RouterProps = {
-  location: SearchAwareLocation;
-};
-
-type OwnProps = {
+type Props = {
   onSearchActive?: () => void;
   onSearchInactive?: () => void;
   /**
@@ -51,14 +51,13 @@ type OwnProps = {
   onSearchItemSelect?: (result: SearchResult) => void;
 };
 
-type Props = RouterProps & OwnProps;
-
-function SearchBarView({
-  location,
+function SearchBar({
   onSearchActive,
   onSearchInactive,
   onSearchItemSelect: onSearchItemSelectProp,
 }: Props) {
+  const location = useLocation();
+  const navigationType = useNavigationType();
   const isTypeaheadEnabled = useSelector((state) =>
     getSetting(state, "search-typeahead-enabled"),
   );
@@ -79,14 +78,13 @@ function SearchBarView({
   const previousLocation = usePrevious(location);
   const container = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
-  const dispatch = useDispatch();
+  const navigate = useNavigate();
 
   const hasSearchText = searchText.trim().length > 0;
 
   const onChangeLocation = useCallback(
-    (nextLocation: LocationDescriptorObject | string) =>
-      dispatch(push(nextLocation)),
-    [dispatch],
+    (nextLocation: To) => navigate(nextLocation),
+    [navigate],
   );
 
   const onInputContainerClick = useCallback(() => {
@@ -147,11 +145,11 @@ function SearchBarView({
   }, [previousLocation, location]);
 
   useEffect(() => {
-    if (previousLocation !== location && location.action !== "REPLACE") {
+    if (previousLocation !== location && navigationType !== "REPLACE") {
       // deactivate search when page changes
       setInactive();
     }
-  }, [previousLocation, location, setInactive]);
+  }, [previousLocation, location, navigationType, setInactive]);
 
   const goToSearchApp = useCallback(() => {
     const shouldPersistFilters = isSearchPageLocation(previousLocation);
@@ -162,8 +160,8 @@ function SearchBarView({
       ...filters,
     };
     onChangeLocation({
-      pathname: "search",
-      query,
+      pathname: "/search",
+      search: queryToSearch(query),
     });
   }, [onChangeLocation, previousLocation, searchFilters, searchText]);
 
@@ -262,8 +260,6 @@ function SearchBarView({
     </Box>
   );
 }
-
-export const SearchBar = withRouter(SearchBarView);
 
 // for some reason our unit test don't work if this is a name export ¯\_(ツ)_/¯
 // eslint-disable-next-line import/no-default-export

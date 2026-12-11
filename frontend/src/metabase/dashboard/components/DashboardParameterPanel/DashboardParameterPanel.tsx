@@ -11,16 +11,19 @@ import { FullWidthContainer } from "metabase/styled-components/layout/FullWidthC
 import { isSmallScreen } from "metabase/utils/dom";
 import { DASHBOARD_HEADER_PARAMETERS_PDF_EXPORT_NODE_ID } from "metabase/visualizations/lib/save-dashboard-pdf";
 
+import { CollapsibleParametersRow } from "../CollapsibleParametersRow";
 import DashboardS from "../Dashboard/Dashboard.module.css";
 import { FixedWidthContainer } from "../Dashboard/DashboardComponents";
 import { ParametersList } from "../Dashboard/components";
 
 import S from "./DashboardParameterPanel.module.css";
+import { DashboardParameterPanelSkeleton } from "./DashboardParameterPanelSkeleton";
 
 export function DashboardParameterPanel() {
   const parameters = useSelector(getDashboardHeaderValuePopulatedParameters);
 
-  const { dashboard, hideParameters, isEditing } = useDashboardContext();
+  const { dashboard, dashboardId, hideParameters, isEditing } =
+    useDashboardContext();
 
   const visibleParameters = getVisibleParameters(parameters, hideParameters);
   const hasVisibleParameters = visibleParameters.length > 0;
@@ -33,6 +36,15 @@ export function DashboardParameterPanel() {
     parameterPanelRef,
     disabled: !allowSticky || !hasVisibleParameters,
   });
+
+  if (!dashboard) {
+    return (
+      <DashboardParameterPanelSkeleton
+        dashboardId={dashboardId}
+        hideParameters={hideParameters}
+      />
+    );
+  }
 
   if (!hasVisibleParameters) {
     return null;
@@ -79,7 +91,15 @@ export function DashboardParameterPanel() {
           isFixedWidth={dashboard?.width === "fixed"}
           data-testid="fixed-width-filters"
         >
-          <ParametersList />
+          <CollapsibleParametersRow parameters={visibleParameters}>
+            {({ listRef, listClassName, hiddenParameterIds }) => (
+              <ParametersList
+                ref={listRef}
+                className={listClassName}
+                hiddenParameterIds={hiddenParameterIds}
+              />
+            )}
+          </CollapsibleParametersRow>
         </FixedWidthContainer>
       </FullWidthContainer>
     </span>

@@ -1,10 +1,14 @@
 (ns metabase.mq.listener-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.mq.core :as mq]
    [metabase.mq.listener :as listener]
    [metabase.mq.queue.registry :as q.registry]
-   [metabase.mq.test-util :as mq.tu])
+   [metabase.mq.test-util :as mq.tu]
+   [metabase.test :as mt]
+   [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)))
 
@@ -53,6 +57,34 @@
       (is (= ["m1"] @multi-received))
       (is (pos? @multi-count) "the side-effecting first statement also ran"))))
 
+(deftest register-listeners!-is-idempotent-test
+  (testing "a second register-listeners! run replaces registrations instead of throwing"
+    ;; This is the REPL scenario: `mq.init/start!` runs once (dev-server startup, or a prior
+    ;; `test.initialize :mq`), then runs again against the same root `*listeners*` atom — e.g. a
+    ;; tools.namespace refresh unloads `metabase.test.initialize` (resetting its `defonce` of
+    ;; initialized steps) without reloading `metabase.mq.listener`. The second run must win
+    ;; quietly, like `register-queues!` does, rather than dying with "Listener already registered".
+    (binding [listener/*listeners* (atom {})
+              q.registry/*queues*  (atom {})]
+      (q.registry/register-queues!)
+      (listener/register-listeners!)
+      (let [first-registration (:listener (listener/get-listener :queue/listener-macro-test))]
+        (is (fn? first-registration))
+        (listener/register-listeners!)
+        (let [second-registration (:listener (listener/get-listener :queue/listener-macro-test))]
+          (is (fn? second-registration))
+          (testing "the re-run replaced the registration (latest declaration wins)"
+            (is (not (identical? first-registration second-registration)))))))))
+
+(deftest claim-listener-declaration-test
+  (testing "re-claiming a channel from its own declaring namespace is a no-op (namespace reload)"
+    (is (nil? (listener/claim-listener-declaration! :queue/listener-macro-test
+                                                    'metabase.mq.listener-test))))
+  (testing "claiming an already-claimed channel from a different namespace throws at load time"
+    (is (thrown-with-msg? ExceptionInfo #"already declared"
+                          (listener/claim-listener-declaration! :queue/listener-macro-test
+                                                                'metabase.some.other.ns)))))
+
 (deftest listener-requires-declared-queue-test
   (binding [listener/*listeners* (atom {})
             q.registry/*queues*  (atom {})]
@@ -90,3 +122,27 @@
                                 (listener/register-listeners!)))))
       (finally
         (remove-method listener/def-listener* channel)))))
+
+(def ^:private worktree-scopes (atom []))
+
+(mq/def-queue! :queue/listener-worktree-test {:transactional :try})
+(mq/def-listener! :queue/listener-worktree-test [messages]
+  (swap! worktree-scopes into (map (fn [message] [message (mdb/worktree-id)])) messages))
+
+(deftest listener-runs-in-worktree-of-publisher-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+        (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch "test-branch"})]
+          (reset! worktree-scopes [])
+          (mq.tu/with-test-mq [ctx]
+            (mdb/with-worktree-scope worktree-id
+              (mq/with-queue :queue/listener-worktree-test [q]
+                (mq/put q "from worktree")))
+            (mdb/with-all-worktrees-scope
+              (mq/with-queue :queue/listener-worktree-test [q]
+                (mq/put q "from every worktree")))
+            (mq.tu/eventually! ctx #(= 2 (count @worktree-scopes)) 5000)
+            (is (= #{["from worktree" worktree-id]
+                     ["from every worktree" mdb/default-worktree-id]}
+                   (set @worktree-scopes)))))))))

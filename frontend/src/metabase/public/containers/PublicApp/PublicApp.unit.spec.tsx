@@ -2,10 +2,10 @@ import userEvent from "@testing-library/user-event";
 import type { JSX } from "react";
 
 import { mockSettings } from "__support__/settings";
-import { getIcon, renderWithProviders, screen } from "__support__/ui";
+import { act, getIcon, renderWithProviders, screen } from "__support__/ui";
 import { SyncedEmbedFrame } from "metabase/public/components/EmbedFrame";
+import { setErrorPage } from "metabase/redux/app";
 import type { AppErrorDescriptor } from "metabase/redux/store";
-import { createMockAppState } from "metabase/redux/store/mocks";
 import { Route } from "metabase/router";
 
 import PublicApp from "./PublicApp";
@@ -25,27 +25,35 @@ function setup({
   hash = "",
   ...embedFrameProps
 }: SetupOpts = {}) {
-  const app = createMockAppState({ errorPage: error });
   const settings = mockSettings({ "hide-embed-branding?": !hasEmbedBranding });
 
-  renderWithProviders(
-    <Route
-      path="/public/dashboard/:id"
-      component={(props) => (
-        <PublicApp {...props}>
+  const { store } = renderWithProviders(
+    <Route path="/public/dashboard/:id" element={<PublicApp />}>
+      <Route
+        index
+        element={
           <SyncedEmbedFrame {...embedFrameProps}>
             <h1 data-testid="test-content">Test</h1>
           </SyncedEmbedFrame>
-        </PublicApp>
-      )}
-    />,
+        }
+      />
+    </Route>,
     {
       mode: "public",
       initialRoute: `/public/dashboard/UUID${hash}`,
-      storeInitialState: { app, settings },
+      storeInitialState: { settings },
       withRouter: true,
     },
   );
+
+  // `errorPage` is set at runtime by a failed request, after the mount
+  // `LOCATION_CHANGE` that resets it. Seeding it in the initial store would be
+  // cleared by that mount dispatch, so set it the way the app does: afterwards.
+  if (error) {
+    act(() => {
+      store.dispatch(setErrorPage(error));
+    });
+  }
 }
 
 describe("PublicApp", () => {
@@ -111,6 +119,36 @@ describe("PublicApp", () => {
   it("hides branding in error states if it's turned off", () => {
     setup({ error: { status: 404 }, hasEmbedBranding: false });
     expect(screen.queryByText("Powered by")).not.toBeInTheDocument();
+  });
+
+  describe("page background (metabase#62391)", () => {
+    // jsdom has no stylesheet to give the page its background, so the test sets one
+    const PAGE_BACKGROUND = "rgb(255, 255, 255)";
+    const TRANSPARENT = "rgba(0, 0, 0, 0)";
+
+    beforeEach(() => {
+      document.body.style.backgroundColor = PAGE_BACKGROUND;
+    });
+
+    afterEach(() => {
+      delete window.overrideIsWithinIframe;
+      document.body.style.removeProperty("background-color");
+    });
+
+    it("keeps the page background with #background=false outside of an iframe", () => {
+      setup({ hash: "#background=false" });
+
+      expect(screen.getByTestId("embed-frame")).toBeInTheDocument();
+      expect(document.body).toHaveStyle({ backgroundColor: PAGE_BACKGROUND });
+    });
+
+    it("makes the page background transparent inside an iframe", () => {
+      window.overrideIsWithinIframe = true;
+      setup({ hash: "#background=false" });
+
+      expect(screen.getByTestId("embed-frame")).toBeInTheDocument();
+      expect(document.body).toHaveStyle({ backgroundColor: TRANSPARENT });
+    });
   });
 
   describe("theming", () => {

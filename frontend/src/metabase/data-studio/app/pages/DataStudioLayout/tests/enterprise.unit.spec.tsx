@@ -2,7 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { screen, waitFor, within } from "__support__/ui";
-import * as Urls from "metabase/urls";
+import { reinitialize } from "metabase/plugins";
 
 import { DEFAULT_EE_SETTINGS, setup } from "./setup";
 
@@ -17,192 +17,54 @@ describe("DataStudioLayout", () => {
     jest.restoreAllMocks();
   });
 
-  describe("Set up remote sync button", () => {
-    it("should show Set up remote sync button when git settings is visible", async () => {
-      setup({ remoteSyncEnabled: false });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      expect(screen.getByLabelText("Set up remote sync")).toBeInTheDocument();
+  describe("remote sync", () => {
+    afterEach(() => {
+      reinitialize();
     });
 
-    it("should hide Set up remote sync button when git settings is not visible", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncEnabled: true });
+    it("offers remote sync setup in modal", async () => {
+      setup(DEFAULT_EE_SETTINGS);
 
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Set up git integration" }),
+      );
 
       expect(
-        screen.queryByLabelText("Set up remote sync"),
+        await screen.findByText("Set up git integration for your Library"),
+      ).toBeInTheDocument();
+    });
+
+    it("shows remote sync controls once set up", async () => {
+      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncBranch: "main" });
+
+      expect(
+        await screen.findByTestId("git-sync-controls"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Set up git integration" }),
       ).not.toBeInTheDocument();
-    });
-
-    it("should open modal when Set up remote sync button is clicked", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncEnabled: false });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      const gitSettingsButton = screen.getByLabelText("Set up remote sync");
-      await userEvent.click(gitSettingsButton);
-
-      await waitFor(() => {
-        expect(
-          screen.getByText("Set up remote sync for your Library"),
-        ).toBeInTheDocument();
-      });
-    });
-
-    it("should close modal when onClose is called", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncEnabled: false });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      // Open the modal
-      const gitSettingsButton = screen.getByLabelText("Set up remote sync");
-      await userEvent.click(gitSettingsButton);
-
-      await waitFor(() => {
-        expect(
-          screen.getByText("Set up remote sync for your Library"),
-        ).toBeInTheDocument();
-      });
-
-      // Close the modal by pressing escape
-      await userEvent.keyboard("{Escape}");
-
-      await waitFor(() => {
-        expect(
-          screen.queryByText("Set up remote sync for your Library"),
-        ).not.toBeInTheDocument();
-      });
-    });
-
-    it("should show Set up remote sync text when sidebar is expanded", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncEnabled: false,
-        isNavbarOpened: true,
-      });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      expect(screen.getByText("Set up remote sync")).toBeInTheDocument();
     });
   });
 
   describe("sidebar rendering", () => {
     it("should render the sidebar with navigation tabs", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncBranch: "main" });
+      setup(DEFAULT_EE_SETTINGS);
 
       await waitFor(() => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
       });
 
-      expect(screen.getByText("Library")).toBeInTheDocument();
-    });
-
-    it("should render GitSyncAppBarControls when sidebar is expanded", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: true,
-      });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      expect(screen.getByTestId("git-sync-controls")).toBeInTheDocument();
-    });
-
-    it("should not render GitSyncAppBarControls when sidebar is collapsed", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: false,
-      });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      expect(screen.queryByTestId("git-sync-controls")).not.toBeInTheDocument();
+      expect(screen.getByText("Semantic layer")).toBeInTheDocument();
     });
 
     it("should render content area", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncBranch: null });
+      setup(DEFAULT_EE_SETTINGS);
 
       await waitFor(() => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
       });
 
       expect(screen.getByTestId("content")).toBeInTheDocument();
-    });
-  });
-
-  describe("transform dirty indicator", () => {
-    it("should show dirty indicator on Transforms tab when transforms have dirty changes", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: true,
-        hasTransformDirtyChanges: true,
-        remoteSyncTransforms: true,
-      });
-
-      const transformsTab = await screen.findByLabelText("Transforms");
-      await waitFor(() => {
-        expect(
-          within(transformsTab).getByTestId("remote-sync-status"),
-        ).toBeInTheDocument();
-      });
-    });
-
-    it("should not show dirty indicator on Transforms tab when no dirty changes", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: true,
-        hasTransformDirtyChanges: false,
-        remoteSyncTransforms: true,
-      });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      const transformsTab = screen.getByLabelText("Transforms");
-      expect(
-        within(transformsTab).queryByTestId("remote-sync-status"),
-      ).not.toBeInTheDocument();
-    });
-
-    it("should not show dirty indicator when remote-sync-transforms setting is disabled", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: true,
-        hasTransformDirtyChanges: true,
-        remoteSyncTransforms: false,
-      });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      const transformsTab = screen.getByLabelText("Transforms");
-      expect(
-        within(transformsTab).queryByTestId("remote-sync-status"),
-      ).not.toBeInTheDocument();
     });
   });
 
@@ -223,7 +85,7 @@ describe("DataStudioLayout", () => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
       });
 
-      expect(screen.getByLabelText("Transforms")).toBeInTheDocument();
+      expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
     it("should show Transforms tab for a non-admin with transforms permission", async () => {
@@ -238,7 +100,7 @@ describe("DataStudioLayout", () => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
       });
 
-      expect(screen.getByLabelText("Transforms")).toBeInTheDocument();
+      expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
     it("should hide Transforms tab for a non-admin without transforms permission", async () => {
@@ -257,22 +119,72 @@ describe("DataStudioLayout", () => {
     });
   });
 
-  describe("workspaces tab", () => {
-    it("admin sees the tab and it links to the workspaces index", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, isAdmin: true });
-
-      const tab = await screen.findByLabelText("Workspaces");
-      expect(tab).toHaveAttribute("href", Urls.workspaces());
+  describe("upsell gems", () => {
+    afterEach(() => {
+      reinitialize();
     });
 
-    it("non-admin does not see the tab", async () => {
+    it("does not mark Data transformation as gated in pro self-hosted", async () => {
       setup({
         ...DEFAULT_EE_SETTINGS,
-        isAdmin: false,
+        enterprisePlugins: [
+          ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+          "transforms",
+        ],
+        tokenFeatures: {
+          ...DEFAULT_EE_SETTINGS.tokenFeatures,
+          "transforms-basic": true,
+        },
       });
 
-      expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(screen.queryByLabelText("Workspaces")).not.toBeInTheDocument();
+      const nav = await screen.findByTestId("data-studio-nav");
+      const dataAppsTab = within(nav).getByRole("link", { name: "Data apps" });
+      expect(within(dataAppsTab).getByTestId("upsell-gem")).toBeInTheDocument();
+
+      const transformsTab = within(nav).getByRole("link", {
+        name: /Data transformation/,
+      });
+      expect(
+        within(transformsTab).queryByTestId("upsell-gem"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("data apps tab", () => {
+    const enterprisePlugins = [
+      ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+      "data-apps" as const,
+    ];
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("shows Data apps as an upsell without the data-apps feature", async () => {
+      setup({ ...DEFAULT_EE_SETTINGS, enterprisePlugins });
+
+      const dataAppsTab = await screen.findByRole("link", {
+        name: "Data apps",
+      });
+      expect(within(dataAppsTab).getByTestId("upsell-gem")).toBeInTheDocument();
+    });
+
+    it("shows Data apps without an upsell with the data-apps feature", async () => {
+      setup({
+        ...DEFAULT_EE_SETTINGS,
+        enterprisePlugins,
+        tokenFeatures: {
+          ...DEFAULT_EE_SETTINGS.tokenFeatures,
+          "data-apps": true,
+        },
+      });
+
+      const dataAppsTab = await screen.findByRole("link", {
+        name: "Data apps",
+      });
+      expect(
+        within(dataAppsTab).queryByTestId("upsell-gem"),
+      ).not.toBeInTheDocument();
     });
   });
 });

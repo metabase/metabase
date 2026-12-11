@@ -12,6 +12,7 @@
    the time-based throttle allows it."
   (:require
    [metabase.util.log :as log]
+   [metabase.util.log.throttle :as log.throttle]
    [net.cgrand.macrovich :as macros])
   #?(:cljs (:require-macros [metabase.util.experiment])))
 
@@ -24,18 +25,10 @@
   experiments-enabled-fn
   (atom (constantly false)))
 
-(def ^:dynamic *enabled-override*
-  "When non-nil, used as the enabled? value instead of consulting [[experiments-enabled-fn]]. Bind this per-thread
-  (e.g. via a test fixture) to enable or disable experiments locally without touching the global atom."
-  nil)
-
 (defn experiments-enabled?
-  "Returns true if experiments are enabled. Checks [[*enabled-override*]] first (so per-thread `binding` wins);
-  otherwise consults the global [[experiments-enabled-fn]]."
+  "Returns true if experiments are enabled, according to the global [[experiments-enabled-fn]]."
   []
-  (if (some? *enabled-override*)
-    *enabled-override*
-    (@experiments-enabled-fn)))
+  (@experiments-enabled-fn))
 
 (defn set-experiments-enabled-fn!
   "Set the function that determines whether experiments are enabled.
@@ -47,36 +40,15 @@
                  Nil means no reporting. Can be overridden per-experiment via :report-fn in the opts map."}
   default-report-fn (atom nil))
 
-(def ^:dynamic *report-fn-override*
-  "When non-nil, used as the report-fn instead of consulting [[default-report-fn]] (the per-experiment `:report-fn`
-  option still takes precedence over both). Bind this per-thread to install a thread-local reporter."
-  nil)
-
 (defn set-default-report-fn!
   "Set the default report function for experiment results."
   [f]
   (reset! default-report-fn f))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *sync?*
   "When true, forces synchronous candidate execution on JVM. For testing only."
   false)
-
-;;; -------------------------------------------------- Throttling -------------------------------------------------
-
-(defonce ^:private last-run-times (atom {}))
-
-(defn- current-time-ms []
-  #?(:clj  (System/currentTimeMillis)
-     :cljs (js/Date.now)))
-
-(defn- throttle-allows?
-  "Returns true if enough time has elapsed since the last run of this experiment."
-  [experiment-name min-interval-ms]
-  (let [now      (current-time-ms)
-        last-run (get @last-run-times experiment-name 0)]
-    (when (>= (- now last-run) min-interval-ms)
-      (swap! last-run-times assoc experiment-name now)
-      true)))
 
 ;;; --------------------------------------------- Outcome comparison ----------------------------------------------
 
@@ -114,9 +86,13 @@
    Checks the global kill switch and throttle, and if both allow, runs the candidate."
   [{:keys [name min-interval-ms comparator-fn report-fn]} control-outcome control-duration-ns candidate-thunk]
   (when (and (experiments-enabled?)
-             (throttle-allows? name (or min-interval-ms 1000)))
+             ;; on the JVM `allow?` takes a `long`, so an interval past its range is clamped, rather than
+             ;; throwing in place of the control
+             (log.throttle/allow? [::throttle name]
+                                  #?(:clj  (long (min (or min-interval-ms 1000) Long/MAX_VALUE))
+                                     :cljs (or min-interval-ms 1000))))
     (let [comparator-fn (or comparator-fn =)
-          report-fn (or report-fn *report-fn-override* @default-report-fn)
+          report-fn (or report-fn @default-report-fn)
           run-fn
           (fn []
             (let [start             (nanotime)
@@ -129,7 +105,7 @@
                   match?            (outcomes-match? comparator-fn control-outcome candidate-outcome)]
               (when-not match?
                 (if (contains? candidate-outcome :error)
-                  (log/warnf "Experiment %s: candidate threw %s" name (str (:error candidate-outcome)))
+                  (log/warnf "Experiment %s: candidate threw %s" name (ex-message (:error candidate-outcome)))
                   (log/warnf "Experiment %s: result MISMATCH" name)))
               (when report-fn
                 (report-fn {:name                  name

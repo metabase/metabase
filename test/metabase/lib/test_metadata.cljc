@@ -285,7 +285,6 @@
    :active                  true
    :id                      (id :categories)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :initial-sync-status     "complete"
    :display-name            "Categories"
@@ -434,7 +433,6 @@
    :active                  true
    :id                      (id :checkins)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :initial-sync-status     "complete"
    :display-name            "Checkins"
@@ -595,7 +593,6 @@
    :active                  true
    :id                      (id :users)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :initial-sync-status     "complete"
    :display-name            "Users"
@@ -789,7 +786,7 @@
    :name                "PRICE"
    :fingerprint-version 5
    :has-field-values    :list
-   :settings            {:is_priceless true}
+   :settings            {:decimals 2}
    :caveats             nil
    :fk-target-field-id  nil
    :custom-position     0
@@ -835,7 +832,6 @@
    :active                  true
    :id                      (id :venues)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :initial-sync-status     "complete"
    :display-name            "Venues"
@@ -1136,7 +1132,6 @@
    :active                  true
    :id                      (id :products)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :initial-sync-status     "complete"
    :display-name            "Products"
@@ -1476,7 +1471,6 @@
    :active                  true
    :id                      (id :orders)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :initial-sync-status     "complete"
    :display-name            "Orders"
@@ -1961,7 +1955,6 @@
    :active                  true
    :id                      (id :people)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :initial-sync-status     "complete"
    :display-name            "People"
@@ -2196,7 +2189,6 @@
    :active                  true
    :id                      (id :reviews)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :initial-sync-status     "complete"
    :display-name            "Reviews"
@@ -2290,7 +2282,6 @@
    :active                  true
    :id                      (id :ic/accounts)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :is-upload               false
    :initial-sync-status     :complete
@@ -2409,7 +2400,6 @@
    :active                  true
    :id                      (id :ic/reports)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :is-upload               false
    :initial-sync-status     :complete
@@ -2449,8 +2439,7 @@
    :display-name               "ID"
    :database-required          true
    :points-of-interest         nil
-   :fingerprint                {:global {:distinct-count 2, :nil% 0.0}
-                                :type   {:type/UUID {}}}
+   :fingerprint                {:global {:distinct-count 2, :nil% 0.0}}
    :lib/type                   :metadata/column})
 
 (defmethod field-metadata-method [:gh/issues :reporter-id]
@@ -2640,7 +2629,6 @@
    :active                  true
    :id                      (id :gh/issues)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :is-upload               false
    :initial-sync-status     :complete
@@ -2772,7 +2760,6 @@
    :active                  true
    :id                      (id :gh/users)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :is-upload               false
    :initial-sync-status     :complete
@@ -2812,8 +2799,7 @@
    :preview-display            true
    :database-required          true
    :points-of-interest         nil
-   :fingerprint                {:global {:distinct-count 150, :nil% 0.0}
-                                :type   {:type/UUID {}}}
+   :fingerprint                {:global {:distinct-count 150, :nil% 0.0}}
    :lib/type                   :metadata/column})
 
 (defmethod field-metadata-method [:gh/comments :author-id]
@@ -2916,8 +2902,7 @@
    :preview-display            true
    :database-required          true
    :points-of-interest         nil
-   :fingerprint                {:global {:distinct-count 200, :nil% 0.0}
-                                :type   {:type/UUID {}}}
+   :fingerprint                {:global {:distinct-count 200, :nil% 0.0}}
    :lib/type                   :metadata/column})
 
 (defmethod field-metadata-method [:gh/comments :body-markdown]
@@ -2968,7 +2953,6 @@
    :active                  true
    :id                      (id :gh/comments)
    :db-id                   (id)
-   :visibility-type         nil
    :field-order             :database
    :is-upload               false
    :initial-sync-status     :complete
@@ -3180,7 +3164,6 @@
    :id                      (id :feedback)
    :name                    "FEEDBACK"
    :schema                  "PUBLIC"
-   :visibility-type         nil
    :lib/type                :metadata/table})
 
 (defmethod field-metadata-method [:accounts :id]
@@ -3627,7 +3610,6 @@
    :id                      (id :accounts)
    :name                    "ACCOUNTS"
    :schema                  "PUBLIC"
-   :visibility-type         nil
    :lib/type                :metadata/table})
 
 (defmethod field-metadata-method [:analytic-events :id]
@@ -3795,7 +3777,6 @@
    :id                      (id :analytic-events)
    :name                    "ANALYTIC_EVENTS"
    :schema                  "PUBLIC"
-   :visibility-type         nil
    :lib/type                :metadata/table})
 
 (defmethod field-metadata-method [:invoices :id]
@@ -3959,7 +3940,6 @@
    :id                      (id :invoices)
    :name                    "INVOICES"
    :schema                  "PUBLIC"
-   :visibility-type         nil
    :lib/type                :metadata/table})
 
 (def metadata
@@ -4000,7 +3980,8 @@
    :name                        "test-data"
    :settings                    {:breakout-bin-width 10.0
                                  :breakout-bins-num  8
-                                 :enable-xrays       true}
+                                 :enable-xrays       true
+                                 :start-of-week      :sunday}
    :caveats                     nil
    :tables                      [(table-metadata-method :categories)
                                  (table-metadata-method :checkins)
@@ -4027,6 +4008,7 @@
    :is-on-demand                false
    :options                     nil
    :engine                      :h2
+   :default-schema              "PUBLIC"
    :initial-sync-status         "complete"
    :native-permissions          :write
    :dbms-version                {:flavor "H2", :version "2.1.212 (2022-04-09)", :semantic-version [2 1]}

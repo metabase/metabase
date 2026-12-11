@@ -116,6 +116,31 @@
                   [->local-date 2.0]
                   (qp/process-query query)))))))))
 
+(deftest ^:parallel cumulative-sum-of-literal-number-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :window-functions/cumulative)
+    (testing "cumulative sum of a literal number should not be interpreted as a Field ID (#27807)"
+      (let [metadata-provider   (mt/metadata-provider)
+            products            (lib.metadata/table metadata-provider (mt/id :products))
+            created-at-month    (lib/with-temporal-bucket
+                                  (lib.metadata/field metadata-provider (mt/id :products :created_at))
+                                  :month)
+            query               (-> (lib/query metadata-provider products)
+                                    (lib/aggregate (lib/cum-sum 1))
+                                    (lib/breakout created-at-month)
+                                    (lib/order-by created-at-month :asc)
+                                    (lib/limit 6)
+                                    (assoc-in [:middleware :format-rows?] false))]
+        (mt/with-native-query-testing-context query
+          (is (= [[#t "2016-04-01"  2]
+                  [#t "2016-05-01"  9]
+                  [#t "2016-06-01" 14]
+                  [#t "2016-07-01" 21]
+                  [#t "2016-08-01" 27]
+                  [#t "2016-09-01" 36]]
+                 (mt/formatted-rows
+                  [->local-date int]
+                  (qp/process-query query)))))))))
+
 (deftest ^:parallel cumulative-count-test
   (mt/test-drivers (mt/normal-drivers-with-feature :window-functions/cumulative)
     (testing "cumulative count aggregations"
@@ -224,6 +249,28 @@
                   [4 100]]
                  (mt/formatted-rows
                   [int int]
+                  (qp/process-query query)))))))))
+
+(deftest ^:parallel cumulative-count-of-column-with-nulls-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :window-functions/cumulative)
+    (testing "cumulative count of a column counts its non-NULL values, not the rows"
+      (let [metadata-provider (mt/metadata-provider)
+            orders            (lib.metadata/table metadata-provider (mt/id :orders))
+            orders-created-at (lib.metadata/field metadata-provider (mt/id :orders :created_at))
+            ;; most orders have no discount
+            orders-discount   (lib.metadata/field metadata-provider (mt/id :orders :discount))
+            query             (-> (lib/query metadata-provider orders)
+                                  (lib/breakout (lib/with-temporal-bucket orders-created-at :year))
+                                  (lib/aggregate (lib/cum-count orders-discount))
+                                  (assoc-in [:middleware :format-rows?] false))]
+        (mt/with-native-query-testing-context query
+          (is (= [[#t "2016-01-01" 68]
+                  [#t "2017-01-01" 429]
+                  [#t "2018-01-01" 1029]
+                  [#t "2019-01-01" 1704]
+                  [#t "2020-01-01" 1915]]
+                 (mt/formatted-rows
+                  [->local-date int]
                   (qp/process-query query)))))))))
 
 (deftest ^:parallel cumulative-count-with-bucketed-breakout-test
@@ -630,8 +677,21 @@
                            (lib/aggregate (lib/cum-count))
                            (lib/breakout (lib/with-temporal-bucket created-at :month))
                            lib/append-stage
-                           (lib/expression "Foo Bar" (lib/+ 57910 1)))]
-        (is (seq (mt/rows (qp/process-query query))))))))
+                           (lib/expression "Foo Bar" (lib/+ 57910 1)))
+            month      (m/find-first #(= "Created At: Month" (:display-name %)) (lib/orderable-columns query))
+            _          (assert (some? month))
+            ;; the outer stage has no implicit order, so sort by month for the first and last rows
+            query      (lib/order-by query month :asc)
+            result     (qp/process-query query)]
+        (is (= ["Created At: Month" "Cumulative count" "Foo Bar"]
+               (map :display_name (mt/cols result))))
+        (testing "the cumulative count runs up to every order, and every row has the expression value"
+          (is (= [[1 57911] [20 57911]]
+                 (->> (mt/formatted-rows [identity int int] result) (take 2) (map rest))))
+          (is (= [18760 57911]
+                 (->> (mt/formatted-rows [identity int int] result) last rest)))
+          (is (= #{57911}
+                 (into #{} (map last) (mt/formatted-rows [identity int int] result)))))))))
 
 (deftest ^:parallel cumulative-count-with-post-aggregation-filter-test
   (testing "a cum-count + month breakout query wrapped in an outer filter stage still returns rows (#33330)"

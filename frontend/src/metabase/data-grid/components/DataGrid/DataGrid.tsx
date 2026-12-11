@@ -6,11 +6,11 @@ import {
 import type { HeaderGroup } from "@tanstack/react-table";
 import cx from "classnames";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import _ from "underscore";
 
-import { useForceUpdate } from "metabase/common/hooks/use-force-update";
 import { getScrollBarSize } from "metabase/utils/dom";
+import { useForceUpdate } from "metabase/utils/use-force-update";
 
 import {
   ADD_COLUMN_BUTTON_WIDTH,
@@ -26,10 +26,11 @@ import type {
   DataGridRowType,
   DataGridTheme,
 } from "../../types";
+import { getStripedBackgroundColor } from "../../utils/striped-background-color";
 import { AddColumnButton } from "../AddColumnButton/AddColumnButton";
 import { DataGridHeader } from "../DataGridHeader/DataGridHeader";
 import { DataGridRow } from "../DataGridRow/DataGridRow";
-import { Footer } from "../Footer/Footer";
+import { Footer, type FooterProps } from "../Footer/Footer";
 
 import S from "./DataGrid.module.css";
 import type { DataGridStylesProps } from "./types";
@@ -38,11 +39,13 @@ export interface DataGridProps<TData>
   extends DataGridInstance<TData>, DataGridStylesProps {
   emptyState?: React.ReactNode;
   showRowsCount?: boolean;
-  rowsTruncated?: number;
+  striped?: boolean;
   isColumnReorderingDisabled?: boolean;
   theme?: DataGridTheme;
   zoomedRowIndex?: number;
   tableFooterExtraButtons?: React.ReactNode;
+  formatRowsCountMessage?: FooterProps<TData>["formatRowsCountMessage"];
+  formatPaginationMessage?: FooterProps<TData>["formatPaginationMessage"];
 }
 
 export const DataGrid = function DataGrid<TData>({
@@ -57,6 +60,7 @@ export const DataGrid = function DataGrid<TData>({
   styles,
   enablePagination,
   showRowsCount,
+  striped = false,
   getPinnedRows,
   getCenterRows,
   getPinnedColumns,
@@ -69,7 +73,8 @@ export const DataGrid = function DataGrid<TData>({
   onBodyCellClick,
   onWheel,
   tableFooterExtraButtons,
-  rowsTruncated,
+  formatRowsCountMessage,
+  formatPaginationMessage,
   onAddColumnClick,
   onHeaderCellClick,
   isColumnReorderingDisabled,
@@ -88,6 +93,7 @@ export const DataGrid = function DataGrid<TData>({
     return () => window.removeEventListener("resize", handleResize);
   }, [forceUpdate]);
 
+  const addColumnButtonRef = useRef<HTMLButtonElement>(null);
   const hasAddColumnButton = onAddColumnClick != null;
   const isAddColumnButtonSticky =
     hasAddColumnButton &&
@@ -102,6 +108,11 @@ export const DataGrid = function DataGrid<TData>({
     (backgroundColor == null || backgroundColor === "transparent"
       ? "var(--mb-color-background_page-primary)"
       : backgroundColor);
+
+  const stripedBackgroundColor = useMemo(
+    () => getStripedBackgroundColor(theme),
+    [theme],
+  );
 
   const centerRows = getCenterRows();
   const pinnedRows = getPinnedRows();
@@ -138,6 +149,7 @@ export const DataGrid = function DataGrid<TData>({
       key={row.virtualItem?.key ?? row.origin.id}
       row={row}
       rowMeasureRef={measureRef}
+      striped={striped}
       pinnedRowsCount={pinnedRows.length}
       columns={columns}
       datasetIndexAttributeName={datasetIndexAttributeName}
@@ -231,6 +243,8 @@ export const DataGrid = function DataGrid<TData>({
           style={{
             fontSize: theme?.fontSize ?? DEFAULT_FONT_SIZE,
             backgroundColor,
+            // CSSProperties has no index signature for custom properties
+            ["--data-grid-striped-bg-color" as string]: stripedBackgroundColor,
             ...styles?.root,
           }}
         >
@@ -274,7 +288,10 @@ export const DataGrid = function DataGrid<TData>({
                 </SortableContext>
               ))}
               {hasAddColumnButton && !isAddColumnButtonSticky && (
-                <AddColumnButton onClick={onAddColumnClick} />
+                <AddColumnButton
+                  ref={addColumnButtonRef}
+                  onClick={onAddColumnClick}
+                />
               )}
             </div>
 
@@ -319,6 +336,7 @@ export const DataGrid = function DataGrid<TData>({
             <AddColumnButton
               isSticky
               marginRight={addColumnMarginRight}
+              ref={addColumnButtonRef}
               onClick={onAddColumnClick}
             />
           )}
@@ -327,10 +345,11 @@ export const DataGrid = function DataGrid<TData>({
             table={table}
             enablePagination={enablePagination}
             showRowsCount={showRowsCount}
-            rowsTruncated={rowsTruncated}
             style={styles?.footer}
             className={classNames?.footer}
             tableFooterExtraButtons={tableFooterExtraButtons}
+            formatRowsCountMessage={formatRowsCountMessage}
+            formatPaginationMessage={formatPaginationMessage}
           />
         </div>
       </DndContext>

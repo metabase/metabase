@@ -1,33 +1,57 @@
-import { updateMetadata } from "metabase/redux/metadata";
-import { QueryMetadataSchema } from "metabase/schema";
+import * as Lib from "metabase-lib";
 import type {
   CardQueryMetadata,
   Dataset,
   DatasetQuery,
   FieldValue,
   GetRemappedParameterValueRequest,
+  InternalDatasetQuery,
+  JsonQuery,
   NativeDatasetResponse,
 } from "metabase-types/api";
 
-import { Api } from "./api";
+import { Api, type RtkCacheKeyed } from "./api";
 import {
   provideAdhocDatasetTags,
   provideAdhocQueryMetadataTags,
   provideParameterValuesTags,
 } from "./tags";
-import { handleQueryFulfilled } from "./utils/lifecycle";
-
-interface RefetchDeps {
-  /**
-   * This attribute won't be a part of the API request and can be used to invalidate
-   * the cache of a given RTK query using its built-in caching mechanism.
-   */
-  _refetchDeps?: unknown;
-}
 
 interface IgnorableError {
   ignore_error?: boolean;
 }
+
+/**
+ * Names the Metabot reply that a chart's query run belongs to. It goes to the
+ * server in request headers, for the record of the run, not in the query.
+ */
+export type MetabotChartRun = {
+  conversation_id: string;
+  /** The external id of the assistant message that holds the chart. */
+  message_id?: string;
+  /** Whether this is a later run of the chart, not its first. */
+  rerun: boolean;
+};
+
+interface MetabotChartRunArg {
+  metabot_run?: MetabotChartRun;
+}
+
+/* eslint-disable metabase/no-literal-metabase-strings -- request header names */
+const METABOT_CONVERSATION_ID_HEADER = "X-Metabase-Metabot-Conversation-Id";
+const METABOT_MESSAGE_ID_HEADER = "X-Metabase-Metabot-Message-Id";
+const METABOT_RERUN_HEADER = "X-Metabase-Metabot-Rerun";
+/* eslint-enable metabase/no-literal-metabase-strings */
+
+const getMetabotChartRunHeaders = ({
+  conversation_id,
+  message_id,
+  rerun,
+}: MetabotChartRun): Record<string, string> => ({
+  [METABOT_CONVERSATION_ID_HEADER]: conversation_id,
+  ...(message_id ? { [METABOT_MESSAGE_ID_HEADER]: message_id } : {}),
+  [METABOT_RERUN_HEADER]: String(rerun),
+});
 
 export type DownloadDatasetArgs = {
   method: "GET" | "POST";
@@ -63,37 +87,48 @@ export const datasetApi = Api.injectEndpoints({
     }),
     getAdhocQuery: builder.query<
       Dataset,
-      DatasetQuery & RefetchDeps & IgnorableError
+      (JsonQuery | InternalDatasetQuery) &
+        RtkCacheKeyed &
+        IgnorableError &
+        MetabotChartRunArg
     >({
-      query: ({ _refetchDeps, ignore_error, ...body }) => ({
+      query: ({ ignore_error, metabot_run, ...body }) => ({
         method: "POST",
         url: "/api/dataset",
         body,
+        headers: metabot_run
+          ? getMetabotChartRunHeaders(metabot_run)
+          : undefined,
         noEvent: ignore_error,
       }),
+      serializeQueryArgs: ({ queryArgs }) =>
+        Lib.canonicalizeLibUuids(queryArgs),
       providesTags: () => provideAdhocDatasetTags(),
-      // Dataset results can be large and the cache key is the full
-      // DatasetQuery, so cross-caller cache hits are rare. Evict
-      // immediately on unsubscribe to match the legacy fetch-and-discard
-      // behavior used by the imperative `runAdhocDatasetQuery` runner.
+      // Dataset results can be large, so evict immediately on unsubscribe
+      // to match the legacy fetch-and-discard behavior used by the
+      // imperative `runAdhocDatasetQuery` runner. Callers subscribed at
+      // the same time still share an entry when their queries differ only
+      // in Lib UUIDs (see `serializeQueryArgs`).
       keepUnusedDataFor: 0,
     }),
     getAdhocPivotQuery: builder.query<
       Dataset,
-      DatasetQuery & {
+      JsonQuery & {
         pivot_rows?: number[];
         pivot_cols?: number[];
         show_row_totals?: boolean;
         show_column_totals?: boolean;
-      } & RefetchDeps &
+      } & RtkCacheKeyed &
         IgnorableError
     >({
-      query: ({ _refetchDeps, ignore_error, ...body }) => ({
+      query: ({ ignore_error, ...body }) => ({
         method: "POST",
         url: "/api/dataset/pivot",
         body,
         noEvent: ignore_error,
       }),
+      serializeQueryArgs: ({ queryArgs }) =>
+        Lib.canonicalizeLibUuids(queryArgs),
       providesTags: () => provideAdhocDatasetTags(),
       keepUnusedDataFor: 0,
     }),
@@ -105,12 +140,8 @@ export const datasetApi = Api.injectEndpoints({
       }),
       providesTags: (metadata) =>
         metadata ? provideAdhocQueryMetadataTags(metadata) : [],
-      onQueryStarted: (_, { queryFulfilled, dispatch }) =>
-        handleQueryFulfilled(queryFulfilled, (data) =>
-          dispatch(updateMetadata(data, QueryMetadataSchema)),
-        ),
     }),
-    getNativeDataset: builder.query<NativeDatasetResponse, DatasetQuery>({
+    getNativeDataset: builder.query<NativeDatasetResponse, JsonQuery>({
       query: (body) => ({
         method: "POST",
         url: "/api/dataset/native",

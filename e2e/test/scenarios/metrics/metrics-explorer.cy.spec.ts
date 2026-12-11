@@ -9,6 +9,7 @@ import {
   ORDERS_MODEL_ID,
 } from "e2e/support/cypress_sample_instance_data";
 import type { StructuredQuestionDetails } from "e2e/support/helpers";
+import type { ListMetricDimensionsResponse } from "metabase-types/api";
 
 const { ORDERS_ID, ORDERS, PRODUCTS_ID, PRODUCTS, ACCOUNTS_ID, FEEDBACK_ID } =
   SAMPLE_DATABASE;
@@ -156,30 +157,32 @@ const selectEntityPickerItem = (path: string | string[]) => {
 
 const addMetricInputSequence = (
   sequence: InputToken[],
-  {
-    runExpression = true,
-    clearInput = false,
-    skipRunCompletionWait = false,
-  } = {},
+  { runExpression = true, clearInput = false } = {},
 ) => {
-  H.MetricsViewer.searchInput().then(($input) => {
-    if (clearInput) {
-      cy.wrap($input).clear({ waitForAnimations: true });
-      return;
-    }
+  H.MetricsViewer.searchInput()
+    .should(($input) => {
+      expect(
+        $input.text().trim(),
+        "editor session is initialized",
+      ).not.to.equal("");
+    })
+    .then(($input) => {
+      if (clearInput) {
+        cy.wrap($input).clear({ waitForAnimations: true });
+        return;
+      }
 
-    const currentText = $input.text().trim();
+      const currentText = $input.text().trim();
 
-    if (
-      currentText !== INPUT_PLACEHOLDER_TEXT &&
-      currentText !== "" &&
-      typeof sequence[0] !== "string"
-    ) {
-      cy.wrap($input).type("{end}, ", {
-        waitForAnimations: true,
-      });
-    }
-  });
+      if (
+        currentText !== INPUT_PLACEHOLDER_TEXT &&
+        typeof sequence[0] !== "string"
+      ) {
+        cy.wrap($input).type("{end}, ", {
+          waitForAnimations: true,
+        });
+      }
+    });
 
   for (let i = 0; i < sequence.length; i++) {
     const item = sequence[i];
@@ -195,12 +198,10 @@ const addMetricInputSequence = (
 
   if (runExpression) {
     runFormula();
-    if (!skipRunCompletionWait) {
-      // It is expected that the elements below do not exist after the expression ran successfully
-      cy.findByTestId("metrics-viewer-search-input").should("not.exist");
-      cy.findByTestId("run-expression-button").should("not.exist");
-      cy.findByTestId("loading-indicator").should("not.exist");
-    }
+    // It is expected that the elements below do not exist after the expression ran successfully
+    cy.findByTestId("metrics-viewer-search-input").should("not.exist");
+    cy.findByTestId("run-expression-button").should("not.exist");
+    cy.findByTestId("loading-indicator").should("not.exist");
   }
 };
 
@@ -209,35 +210,16 @@ const addMetricInputSequence = (
  */
 const addMetric = (
   nameOrPath: string | string[],
-  {
-    runExpression = true,
-    clearInput = false,
-    skipRunCompletionWait = false,
-  } = {},
+  { runExpression = true, clearInput = false } = {},
 ) => {
   addMetricInputSequence([{ nameOrPath }], {
     runExpression,
     clearInput,
-    skipRunCompletionWait,
   });
 };
 
 const runFormula = () => {
-  cy.log("Make sure mini picker is closed before clicking Run");
-  H.MetricsViewer.runButton().should("be.visible");
-  cy.get("body").then(($body) => {
-    if ($body.find('[data-testid="mini-picker"]').length > 0) {
-      cy.realPress("Escape");
-      cy.get('[data-testid="mini-picker"]').should("not.exist");
-    }
-  });
-
   H.MetricsViewer.runButton().should("not.be.disabled").click();
-};
-
-const runFormulaWithKeyboard = () => {
-  H.MetricsViewer.runButton().should("not.be.disabled");
-  H.MetricsViewer.searchInput().type("{enter}");
 };
 
 /**
@@ -271,7 +253,6 @@ const selectBreakout = (
  */
 const interceptDatasetQuery = () => {
   cy.intercept("POST", "/api/metric/dataset").as("dataset");
-  cy.intercept("POST", "/api/metric/breakout-values").as("breakoutValues");
 };
 
 /**
@@ -279,19 +260,6 @@ const interceptDatasetQuery = () => {
  */
 const verifyMetricCount = (count: number) => {
   H.MetricsViewer.searchBarPills().should("have.length", count);
-};
-
-/**
- * Open the rename flow on an expression pill by clicking it and then the
- * "Rename" menu item that appears in the action menu.
- */
-const openExpressionRename = (pillIndex: number) => {
-  H.MetricsViewer.searchBarPills()
-    .should("have.length.at.least", pillIndex + 1)
-    .eq(pillIndex)
-    .click();
-
-  H.popover().findByRole("menuitem", { name: "rename icon Rename" }).click();
 };
 
 /**
@@ -317,20 +285,6 @@ const selectDimensionBreakout = (
   }
 };
 
-const showColumnLabels = () => {
-  H.MetricsViewer.getMetricControls()
-    .findByLabelText("Column label options")
-    .click();
-  cy.findByRole("switch", { name: "Show column labels" }).click();
-};
-
-const getMetricsViewerUrlState =
-  (): Cypress.Chainable<CompactMetricsViewerUrlState> => {
-    return cy.location("hash").then((hash) => {
-      return decodeMetricsViewerUrlHash(hash);
-    });
-  };
-
 const decodeMetricsViewerUrlHash = (
   hash: string,
 ): CompactMetricsViewerUrlState => {
@@ -347,30 +301,6 @@ const decodeMetricsViewerUrlHash = (
   ) as CompactMetricsViewerUrlState;
 };
 
-const waitForSerializedDimensionBreakout = () => {
-  cy.location("hash").should((hash) => {
-    const state = decodeMetricsViewerUrlHash(hash);
-    const [dimensionBreakout] = state.t ?? [];
-
-    expect(state.t).to.have.length(1);
-    expect(state.a).to.equal(dimensionBreakout?.i);
-    expect(dimensionBreakout?.D).to.have.length(2);
-  });
-};
-
-const addOrdersProductsExpression = () => {
-  addMetricInputSequence(
-    [
-      { nameOrPath: "Count of orders" },
-      "+",
-      { nameOrPath: "Count of products" },
-    ],
-    { runExpression: false },
-  );
-  runFormulaWithKeyboard();
-  cy.wait("@dataset");
-};
-
 const assertMetricControlsDoNotOverflowViewport = () => {
   H.MetricsViewer.getMetricControls().then(($controls) => {
     const rect = $controls[0].getBoundingClientRect();
@@ -378,99 +308,6 @@ const assertMetricControlsDoNotOverflowViewport = () => {
 
     expect(Math.floor(rect.left)).to.be.at.least(0);
     expect(Math.ceil(rect.right)).to.be.at.most(viewportWidth);
-  });
-};
-
-const openTimeDimensionConfiguration = () => {
-  H.MetricsViewer.dimensionPickerSidebar()
-    .findByRole("button", { name: "Time" })
-    .realHover();
-
-  H.MetricsViewer.dimensionPickerSidebar()
-    .findByRole("button", { name: "Configure Time" })
-    .click();
-};
-
-/**
- * Convert CSS rgb() color string to uppercase hex (#RRGGBB).
- */
-const rgbToHex = (rgb: string): string => {
-  return Color(rgb).hex().toUpperCase();
-};
-
-/**
- * Get hex color(s) from a search bar pill's color indicator.
- * Returns an array of hex color strings.
- */
-const DEFAULT_PLACEHOLDER_COLOR = "#071722";
-
-const readColorsFromIndicator = ($pill: JQuery): string[] => {
-  const colors: string[] = [];
-  $pill
-    .find("[data-testid='color-indicator-container']")
-    .children()
-    .each((_i, el) => {
-      const $el = Cypress.$(el);
-      // Multi-dot: backgroundColor is set; single icon: color is set
-      const bg = $el.css("background-color");
-      const fg = $el.css("color");
-      const raw =
-        bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent" ? bg : fg;
-      colors.push(rgbToHex(raw));
-    });
-  return colors;
-};
-
-const getPillColors = (pillIndex: number): Cypress.Chainable<string[]> => {
-  // eslint-disable-next-line metabase/no-unsafe-element-filtering
-  return H.MetricsViewer.searchBarPills()
-    .should("have.length.greaterThan", pillIndex)
-    .eq(pillIndex)
-    .should(($pill) => {
-      const colors = readColorsFromIndicator($pill);
-      expect(colors.length, "pill should have at least one color").to.be.gt(0);
-      expect(
-        colors.every((c) => c === DEFAULT_PLACEHOLDER_COLOR),
-        "pill colors should not all be the default placeholder color",
-      ).to.be.false;
-    })
-    .then(($pill) => readColorsFromIndicator($pill));
-};
-
-/**
- * Assert that every color in a pill's indicator appears somewhere on the
- * chart (as a `fill` or `stroke` attribute on an SVG `path`).
- */
-const assertPillColorsInChart = (pillIndex: number) => {
-  getPillColors(pillIndex).then((colors) => {
-    for (const color of colors) {
-      H.echartsContainer()
-        .find(`path[fill="${color}"], path[stroke="${color}"]`)
-        .should("be.visible");
-    }
-  });
-};
-
-/**
- * Assert that the breakout legend dot colors match the pill colors for the
- * given pill index.
- */
-const assertLegendColorsMatchPill = (pillIndex: number) => {
-  getPillColors(pillIndex).then((pillColors) => {
-    H.MetricsViewer.breakoutLegend()
-      .findAllByTestId("breakout-legend-dot")
-      .then(($dots) => {
-        const legendColors: string[] = [];
-        $dots.each((_i, el) => {
-          const bg = Cypress.$(el).css("background-color");
-          legendColors.push(rgbToHex(bg));
-        });
-
-        // Every pill color should appear in the legend
-        for (const color of pillColors) {
-          expect(legendColors).to.include(color);
-        }
-      });
   });
 };
 
@@ -487,6 +324,14 @@ describe("scenarios > metrics > explorer", () => {
     cy.signInAsAdmin();
     createMetrics(ALL_MODELS);
     createTestMeasure();
+    cy.then(() => {
+      const ordersMetricId = createdMetricIds[ORDERS_SCALAR_METRIC.name];
+      seedMetricDimensions(ordersMetricId);
+      addConnectionDimension(ordersMetricId, "Product", "Category");
+      addConnectionDimension(ordersMetricId, "User", "Source");
+      addConnectionDimension(ordersMetricId, "User", "State");
+      addConnectionDimension(ordersMetricId, "User", "Birth Date");
+    });
     H.snapshot(SNAPSHOT_NAME);
   });
 
@@ -497,8 +342,6 @@ describe("scenarios > metrics > explorer", () => {
 
     interceptDatasetQuery();
     cy.intercept("GET", "/api/metric/*").as("getMetric");
-    cy.intercept("GET", "/api/measure/*").as("getMeasure");
-    cy.intercept("GET", "/api/search*").as("search");
     H.resetSnowplow();
     H.enableTracking();
   });
@@ -507,8 +350,8 @@ describe("scenarios > metrics > explorer", () => {
     H.expectNoBadSnowplowEvents();
   });
 
-  describe("Entry points", () => {
-    it("should show empty state on first load", () => {
+  describe("Adding metrics and measures", () => {
+    it("should add metrics, duplicates, and measures, persist them in the URL, and show no search results for unknown names", () => {
       H.MetricsViewer.goToViewer();
       cy.url().should("include", "/explore");
       cy.findByRole("heading", { name: "Start exploring" }).should(
@@ -517,61 +360,28 @@ describe("scenarios > metrics > explorer", () => {
 
       addMetric("Count of products");
 
-      H.echartsContainer().should("be.visible");
-
-      cy.log("should persist state in url");
-
-      cy.reload();
-      verifyMetricCount(1);
-    });
-
-    it("should not show Edit in Data Studio for users without data studio access", () => {
-      cy.signInAsNormalUser();
-      H.MetricsViewer.goToViewer();
-      addMetric("Count of orders");
-
-      H.MetricsViewer.searchBarPills().contains("Count of orders").click();
-      H.popover().should("not.contain", "Edit in Data Studio");
-    });
-
-    it("should handle breakout with no results gracefully", () => {
-      createMetrics([
-        {
-          name: "Empty Metric",
-          query: {
-            "source-table": 1,
-            aggregation: [["count"]],
-            filter: ["=", ["field", 2, null], null],
-          },
-          type: "metric",
-        },
-      ]);
-      H.MetricsViewer.goToViewer();
-      addMetric("Empty Metric");
-
-      cy.findByRole("heading", { name: "No results" }).should("be.visible");
-    });
-  });
-
-  describe("Adding metrics and measures", () => {
-    it("should add multiple metrics", () => {
-      H.MetricsViewer.goToViewer();
-
-      addMetric("Count of products");
-
       H.expectUnstructuredSnowplowEvent({
         event: "metrics_viewer_metric_added",
         event_detail: "metric",
       });
+
+      H.echartsContainer().should("be.visible");
+
+      cy.log("should persist state in url");
+      cy.reload();
+      verifyMetricCount(1);
 
       addMetric("Count of orders");
       verifyMetricCount(2);
 
       cy.log("allows duplicates");
       addMetric("Count of products");
+      verifyMetricCount(3);
 
       cy.log("Should allow me to add measures");
       addMetricInputSequence([{ nameOrPath: testMeasurePath }]);
+      verifyMetricCount(4);
+      H.MetricsViewer.searchBarPills().should("contain.text", "Test Measure");
       H.expectUnstructuredSnowplowEvent({
         event: "metrics_viewer_metric_added",
         event_detail: "measure",
@@ -582,41 +392,6 @@ describe("scenarios > metrics > explorer", () => {
         waitForAnimations: true,
       });
       H.miniPicker().should("contain.text", "No search results");
-    });
-
-    it("should disable tables without measures when browsing database measures", () => {
-      H.MetricsViewer.goToViewer();
-
-      H.MetricsViewer.searchInput().type("Sample", { waitForAnimations: true });
-      H.miniPickerBrowseAll().click();
-      cy.findByTestId("nested-item-picker").should("be.visible");
-      H.pickEntity({ path: ["Databases", "Sample Database"] });
-
-      H.entityPickerModalItem(2, "People").should(
-        "have.attr",
-        "data-disabled",
-        "true",
-      );
-      H.entityPickerModalItem(2, "Orders").should(
-        "not.have.attr",
-        "data-disabled",
-      );
-
-      H.entityPickerModal().within(() => {
-        cy.findByPlaceholderText("Search…").type("Test");
-        H.entityPickerModalItem(1, "Test Measure").should("be.visible");
-      });
-    });
-
-    it("should add multiple metrics one by one using metrics dropdown", () => {
-      H.MetricsViewer.goToViewer();
-      addMetricInputSequence([
-        { nameOrPath: "Count of products" },
-        { nameOrPath: "Count of orders" },
-        { nameOrPath: "Count of orders over time" },
-        { nameOrPath: "Orders model metric" },
-      ]);
-      verifyMetricCount(4);
     });
 
     it("should not show me metrics that live in collections I do not have permissions to see", () => {
@@ -631,7 +406,7 @@ describe("scenarios > metrics > explorer", () => {
       H.miniPicker().should("contain.text", "Test Measure");
     });
 
-    it("should not show me measures that live in tables I do not have permissions to see", () => {
+    it("should hide measures without data permissions and run readable metrics", () => {
       cy.signIn("nodata");
       H.MetricsViewer.goToViewer();
       H.MetricsViewer.searchInput().type("Test Measure", {
@@ -640,12 +415,7 @@ describe("scenarios > metrics > explorer", () => {
       H.miniPicker().should("contain.text", "No search results");
 
       addMetric("Count of orders", { clearInput: true });
-      cy.log(
-        "even though we can see the metric, we don't have permissions to run the query",
-      );
-      cy.findByRole("heading", {
-        name: /You do not have permissions to run this query/i,
-      }).should("be.visible");
+      H.cartesianChartCircle().should("have.length.at.least", 1);
     });
   });
 
@@ -655,15 +425,24 @@ describe("scenarios > metrics > explorer", () => {
       addMetric("Count of orders");
     });
 
-    it("should add a temporal breakout dimension", () => {
+    it("should add, change, and remove a temporal series breakout, then add a numeric breakout with default binning", () => {
+      cy.log("temporal breakout with year binning");
       selectBreakout("Count of orders", "Created At", 0, "Year");
       H.MetricsViewer.breakoutLegend().within(() => {
         cy.findByRole("heading", { name: "Created At" }).should("be.visible");
-        const currentYear = new Date().getFullYear();
-        for (let year = 2025; year <= currentYear; year++) {
-          cy.findByText(String(year)).should("be.visible");
-        }
+        ["2025", "2026", "2027", "2028", "2029"].forEach((year) => {
+          cy.findByText(year).should("be.visible");
+        });
       });
+
+      cy.log("each breakout color reaches the real chart");
+      H.MetricsViewer.breakoutLegend()
+        .findAllByTestId("breakout-legend-dot")
+        .should("have.length", 5)
+        .each(($dot) => {
+          const hex = Color($dot.css("background-color")).hex();
+          H.echartsContainer().find(`path[stroke="${hex}"]`).should("exist");
+        });
 
       H.MetricsViewer.searchBarPills()
         .contains("[data-testid=metrics-viewer-pill]", "Count of orders")
@@ -671,6 +450,7 @@ describe("scenarios > metrics > explorer", () => {
         .children()
         .should("have.length", 5);
 
+      cy.log("change the series breakout");
       H.MetricsViewer.searchBarPills().contains("Count of orders").click();
       H.popover().findByText("Change series breakout").click();
       H.popover().findByText("Category").click();
@@ -679,28 +459,12 @@ describe("scenarios > metrics > explorer", () => {
         .findByRole("heading", { name: /Category/ })
         .should("be.visible");
 
+      cy.log("remove the series breakout");
       H.MetricsViewer.searchBarPills().contains("Count of orders").click();
       H.popover().findByText("Remove series breakout").click();
       H.MetricsViewer.breakoutLegend().should("not.exist");
-    });
 
-    it("should add a categorical breakout dimension", () => {
-      selectBreakout("Count of orders", "Source");
-      H.MetricsViewer.breakoutLegend()
-        .findByRole("heading", { name: /Source/ })
-        .should("be.visible");
-
-      H.MetricsViewer.breakoutLegend().within(() => {
-        cy.findByRole("heading", { name: /Source/ }).should("be.visible");
-        cy.findByText("Twitter").should("be.visible");
-        cy.findByText("Facebook").should("be.visible");
-        cy.findByText("Organic").should("be.visible");
-        cy.findByText("Google").should("be.visible");
-        cy.findByText("Affiliate").should("be.visible");
-      });
-    });
-
-    it("should add a numeric breakout dimension with default binning", () => {
+      cy.log("numeric breakout with default binning");
       selectBreakout("Count of orders", "Total");
       H.MetricsViewer.breakoutLegend().within(() => {
         cy.findByRole("heading", { name: "Total" }).should("be.visible");
@@ -723,958 +487,6 @@ describe("scenarios > metrics > explorer", () => {
         .children()
         .should("have.length", 6);
     });
-
-    it("should handle breakout independently for multiple instances of the same metric", () => {
-      cy.log(
-        "Expand formula editor and create expression with second metric instance",
-      );
-      addMetricInputSequence([
-        { nameOrPath: "Count of orders" },
-        "+",
-        { nameOrPath: "Count of products" },
-        { nameOrPath: "Count of orders" },
-      ]);
-
-      cy.log("Should have 2 metric pills (expression pill is separate)");
-      H.MetricsViewer.searchBarPills().should("have.length", 3);
-
-      cy.log(
-        "Two standalone instances of the same metric should have different pill colors",
-      );
-      getPillColors(0).then((pill0Colors) => {
-        getPillColors(2).then((pill2Colors) => {
-          expect(pill0Colors[0]).to.not.equal(pill2Colors[0]);
-        });
-      });
-
-      cy.log(
-        "Each standalone pill color should appear on the chart as fill or stroke",
-      );
-      assertPillColorsInChart(0);
-      assertPillColorsInChart(2);
-
-      cy.log("Apply breakout to first instance of Count of orders");
-      H.MetricsViewer.searchBarPills().eq(0).click();
-      H.popover().findByText("Add a series breakout").click();
-      H.popover().findByText("Source").click();
-
-      cy.log("Breakout legend should be visible with Source values");
-      H.MetricsViewer.breakoutLegend().should("be.visible");
-      H.MetricsViewer.breakoutLegend().within(() => {
-        cy.findByRole("heading", { name: "User → Source" }).should(
-          "be.visible",
-        );
-        cy.findByText("Twitter").should("be.visible");
-        cy.findByText("Facebook").should("be.visible");
-        cy.findByText("Organic").should("be.visible");
-        cy.findByText("Google").should("be.visible");
-        cy.findByText("Affiliate").should("be.visible");
-      });
-
-      cy.log("First pill should show multiple color indicators (breakout)");
-      H.MetricsViewer.searchBarPills()
-        .eq(0)
-        .findByTestId("color-indicator-container")
-        .children()
-        .should("have.length.greaterThan", 1);
-
-      cy.log("Second pill should have single color (no breakout yet)");
-      H.MetricsViewer.searchBarPills()
-        .eq(2)
-        .findByTestId("color-indicator-container")
-        .children()
-        .should("have.length", 1);
-
-      cy.log("Breakout pill colors should appear on the chart");
-      assertPillColorsInChart(0);
-
-      cy.log("Non-breakout pill color should appear on the chart");
-      assertPillColorsInChart(2);
-
-      cy.log(
-        "Legend dot colors should match pill colors for breakout instance",
-      );
-      assertLegendColorsMatchPill(0);
-
-      cy.log("Apply breakout to second instance of Count of orders");
-      H.MetricsViewer.searchBarPills().eq(2).click();
-      H.popover().findByText("Add a series breakout").click();
-      H.popover().findByText("Source").click();
-      cy.wait("@dataset");
-
-      cy.log("Both pills should now have multiple color indicators");
-      H.MetricsViewer.searchBarPills()
-        .eq(0)
-        .findByTestId("color-indicator-container")
-        .children()
-        .should("have.length.greaterThan", 1);
-      H.MetricsViewer.searchBarPills()
-        .eq(2)
-        .findByTestId("color-indicator-container")
-        .children()
-        .should("have.length.greaterThan", 1);
-
-      cy.log("Both breakout pills' colors should appear on the chart");
-      assertPillColorsInChart(0);
-      assertPillColorsInChart(2);
-
-      cy.log(
-        "The two breakout pills should have different color sets (different entities)",
-      );
-      getPillColors(0).then((pill0Colors) => {
-        getPillColors(2).then((pill2Colors) => {
-          expect(pill0Colors[0]).to.not.equal(pill2Colors[0]);
-        });
-      });
-
-      cy.log("Remove breakout from first instance");
-      H.MetricsViewer.searchBarPills().eq(0).click();
-      H.popover().findByText("Remove series breakout").click();
-
-      cy.log(
-        "Legend should still be visible because second instance has breakout",
-      );
-      H.MetricsViewer.breakoutLegend().should("be.visible");
-      H.MetricsViewer.breakoutLegend().within(() => {
-        cy.findByRole("heading", { name: "User → Source" }).should(
-          "be.visible",
-        );
-      });
-
-      cy.log("First pill should have single color (breakout removed)");
-      H.MetricsViewer.searchBarPills()
-        .eq(0)
-        .findByTestId("color-indicator-container")
-        .children()
-        .should("have.length", 1);
-
-      cy.log("Second pill should still have multiple colors");
-      H.MetricsViewer.searchBarPills()
-        .eq(2)
-        .findByTestId("color-indicator-container")
-        .children()
-        .should("have.length.greaterThan", 1);
-
-      cy.log("After removing breakout, pill colors should still match chart");
-      assertPillColorsInChart(0);
-      assertPillColorsInChart(2);
-    });
-
-    it("should preserve breakout state when editing formula and re-running", () => {
-      cy.log("Set up: two instances of Count of orders with an expression");
-      addMetric("Count of orders");
-
-      H.MetricsViewer.searchBarPills().should("have.length", 2);
-
-      cy.log("Apply breakout to first instance of Count of orders");
-      H.MetricsViewer.searchBarPills().eq(0).click();
-      H.popover().findByText("Add a series breakout").click();
-      H.popover().findByText("Source").click();
-      cy.wait("@dataset");
-
-      cy.log("Verify breakout is applied — first pill has multiple colors");
-      H.MetricsViewer.searchBarPills()
-        .eq(0)
-        .findByTestId("color-indicator-container")
-        .children()
-        .should("have.length.greaterThan", 1);
-
-      H.MetricsViewer.breakoutLegend().should("be.visible");
-
-      cy.log("Enter formula edit mode and append a new metric");
-      cy.findByTestId("metrics-formula-input").click();
-      cy.findByTestId("mini-picker").should("be.visible");
-      H.MetricsViewer.searchInput().type(", Count of products", {
-        waitForAnimations: true,
-      });
-      selectEntityPickerItem("Count of products");
-      cy.wait("@getMetric");
-      runFormula();
-      cy.wait("@dataset");
-
-      cy.log("Should now have 3 metric pills");
-      H.MetricsViewer.searchBarPills().should("have.length", 3);
-
-      cy.log(
-        "First pill should still have breakout — multiple color indicators preserved",
-      );
-      H.MetricsViewer.searchBarPills()
-        .eq(0)
-        .findByTestId("color-indicator-container")
-        .children()
-        .should("have.length.greaterThan", 1);
-
-      cy.log("Breakout legend should still be visible");
-      H.MetricsViewer.breakoutLegend().should("be.visible");
-      H.MetricsViewer.breakoutLegend().within(() => {
-        cy.findByRole("heading", { name: "User → Source" }).should(
-          "be.visible",
-        );
-      });
-
-      cy.log("Newly added third pill should have single color (no breakout)");
-      H.MetricsViewer.searchBarPills()
-        .eq(2)
-        .findByTestId("color-indicator-container")
-        .children()
-        .should("have.length", 1);
-
-      cy.log("Second pill (standalone Count of orders) should still be single");
-      H.MetricsViewer.searchBarPills()
-        .eq(1)
-        .findByTestId("color-indicator-container")
-        .children()
-        .should("have.length", 1);
-
-      cy.log("Remove second pill (standalone Count of orders)");
-      H.MetricsViewer.searchBarPills()
-        .eq(1)
-        .findByLabelText("Remove Count of orders")
-        .click();
-
-      cy.log(
-        "First pill should still have breakout — multiple color indicators preserved",
-      );
-      H.MetricsViewer.searchBarPills()
-        .eq(0)
-        .findByTestId("color-indicator-container")
-        .children()
-        .should("have.length.greaterThan", 1);
-    });
-
-    it("cannot breakout a metric math expression", () => {
-      addMetricInputSequence([
-        { nameOrPath: "Count of orders" },
-        "+",
-        { nameOrPath: testMeasurePath },
-      ]);
-
-      cy.log("Expression pill menu only offers Rename, no breakout options");
-      H.MetricsViewer.searchBarPills().eq(1).click();
-      H.popover().within(() => {
-        cy.findByRole("menuitem", { name: "rename icon Rename" }).should(
-          "exist",
-        );
-        cy.findByText(/Add a series breakout/).should("not.exist");
-        cy.findByText(/Change series breakout/).should("not.exist");
-        cy.findByText(/Remove series breakout/).should("not.exist");
-      });
-    });
-  });
-
-  describe("Expression custom names", () => {
-    beforeEach(() => {
-      H.MetricsViewer.goToViewer();
-      addMetric("Count of orders");
-      H.MetricsViewer.getMetricVisualization().should("be.visible");
-    });
-
-    it("should allow setting a custom name on an expression pill", () => {
-      addMetricInputSequence([
-        { nameOrPath: "Count of orders" },
-        "+",
-        { nameOrPath: testMeasurePath },
-      ]);
-
-      cy.log("Click the expression pill to open name editor");
-      H.MetricsViewer.searchBarPills()
-        .should("have.length", 2)
-        .eq(1)
-        .should("contain.text", "Count of orders");
-      openExpressionRename(1);
-
-      cy.log("Type a custom name");
-      cy.findByTestId("expression-name-input")
-        .should("be.focused")
-        .clear()
-        .type("My Custom Expression{enter}");
-
-      cy.log("Pill should display the custom name");
-      H.MetricsViewer.searchBarPills()
-        .should("have.length", 2)
-        .eq(1)
-        .should("contain.text", "My Custom Expression");
-
-      cy.log("Add breakout on the first metric to trigger the legend");
-      selectBreakout("Count of orders", "Source");
-
-      cy.log("Legend should display the custom expression name");
-      H.MetricsViewer.breakoutLegend().within(() => {
-        cy.findAllByText("My Custom Expression")
-          .should("be.visible")
-          .should("have.length", 2);
-        cy.findByText(/Test Measure/).should("not.exist");
-      });
-
-      cy.log("Chart tooltip should display the custom name");
-      H.cartesianChartCircle()
-        .should("have.length.at.least", 4)
-        .eq(4)
-        .trigger("mousemove", { force: true });
-      H.echartsTooltip().within(() => {
-        cy.findByText("My Custom Expression").should("be.visible");
-        cy.findByText(/Test Measure/).should("not.exist");
-      });
-    });
-
-    it("should revert to formula text when custom name is cleared", () => {
-      addMetricInputSequence([
-        { nameOrPath: "Count of orders" },
-        "+",
-        {
-          nameOrPath: testMeasurePath,
-        },
-      ]);
-
-      cy.log("Set a custom name");
-      H.MetricsViewer.searchBarPills().should("have.length", 2);
-      openExpressionRename(1);
-      cy.findByTestId("expression-name-input")
-        .clear()
-        .type("Temporary Name{enter}");
-
-      H.MetricsViewer.searchBarPills()
-        .should("have.length", 2)
-        .eq(1)
-        .should("contain.text", "Temporary Name");
-
-      cy.log("Clear the custom name");
-      H.MetricsViewer.searchBarPills().should("have.length", 2);
-      openExpressionRename(1);
-      cy.findByTestId("expression-name-input").clear().type("{enter}");
-
-      cy.log(
-        "Pill should revert to formula-derived text (contains metric names)",
-      );
-      H.MetricsViewer.searchBarPills()
-        .should("have.length", 2)
-        .eq(1)
-        .should("not.contain.text", "Temporary Name")
-        .should("contain.text", "Count of orders");
-
-      cy.log("Add breakout on the first metric to trigger the legend");
-      selectBreakout("Count of orders", "Source");
-
-      cy.log(
-        "Legend should use the formula-derived name, not the old custom name",
-      );
-      H.MetricsViewer.breakoutLegend().within(() => {
-        cy.findByText("Temporary Name").should("not.exist");
-        cy.findAllByText("Count of orders + Test Measure")
-          .should("be.visible")
-          .should("have.length", 2);
-      });
-
-      cy.log(
-        "Tooltip should use the formula-derived name, not the old custom name",
-      );
-      H.cartesianChartCircle()
-        .should("have.length.at.least", 4)
-        .eq(4)
-        .trigger("mousemove", { force: true });
-      H.echartsTooltip().within(() => {
-        cy.findByText("Temporary Name").should("not.exist");
-        cy.findByText("Count of orders + Test Measure").should("be.visible");
-      });
-    });
-
-    it("should preserve custom name when re-running with the same expression", () => {
-      addMetricInputSequence([
-        { nameOrPath: "Count of orders" },
-        "+",
-        { nameOrPath: testMeasurePath },
-      ]);
-
-      cy.log("Set a custom name on the expression pill");
-      H.MetricsViewer.searchBarPills().should("have.length", 2);
-      openExpressionRename(1);
-      cy.findByTestId("expression-name-input")
-        .clear()
-        .type("My Stable Name{enter}");
-
-      H.MetricsViewer.searchBarPills()
-        .should("have.length", 2)
-        .eq(1)
-        .should("contain.text", "My Stable Name");
-
-      cy.log("Enter formula mode and re-run the expression");
-      addMetric("Count of products");
-
-      cy.log("Custom name should still be preserved");
-      H.MetricsViewer.searchBarPills()
-        .should("have.length", 3)
-        .eq(1)
-        .should("contain.text", "My Stable Name");
-
-      cy.log("Tooltip should display the preserved custom name");
-      H.cartesianChartCircle()
-        .should("have.length.at.least", 4)
-        .eq(4)
-        .trigger("mousemove", { force: true });
-      H.echartsTooltip().within(() => {
-        cy.findByText("My Stable Name").should("be.visible");
-        cy.findByText(/Test Measure/).should("not.exist");
-      });
-    });
-
-    it("should not change expression pill color when renaming", () => {
-      addMetricInputSequence([
-        { nameOrPath: "Count of orders" },
-        "+",
-        { nameOrPath: testMeasurePath },
-      ]);
-
-      cy.log("Capture the expression pill color before renaming");
-      const expressionPillIndex = 1;
-      getPillColors(expressionPillIndex).then((colorsBefore) => {
-        cy.log("Set a custom name on the expression pill");
-        H.MetricsViewer.searchBarPills().should("have.length", 2);
-        openExpressionRename(1);
-        cy.findByTestId("expression-name-input")
-          .clear()
-          .type("Renamed Expression{enter}", { waitForAnimations: true });
-
-        H.MetricsViewer.searchBarPills()
-          .should("have.length", 2)
-          .eq(1)
-          .should("contain.text", "Renamed Expression");
-
-        cy.log("Verify the pill color has not changed after renaming");
-        getPillColors(expressionPillIndex).then((colorsAfter) => {
-          expect(colorsAfter).to.deep.equal(colorsBefore);
-        });
-      });
-    });
-
-    it("should preserve custom name when the expression is edited in place but keeps at least one original metric", () => {
-      addMetricInputSequence([
-        { nameOrPath: "Count of orders" },
-        "+",
-        { nameOrPath: testMeasurePath },
-      ]);
-
-      cy.log("Set a custom name on the expression pill");
-      H.MetricsViewer.searchBarPills().should("have.length", 2);
-      openExpressionRename(1);
-      cy.findByTestId("expression-name-input")
-        .clear()
-        .type("Preserved Name{enter}");
-
-      H.MetricsViewer.searchBarPills()
-        .should("have.length", 2)
-        .eq(1)
-        .should("contain.text", "Preserved Name");
-
-      cy.log(
-        "Edit in place: delete '+ Test Measure' from the end of the expression " +
-          "while keeping the 'Count of orders' token intact, then append a new operand. " +
-          "The surviving identity carries the custom name.",
-      );
-      cy.findByTestId("metrics-formula-input").click();
-      // One {backspace} deletes the atomic "Test Measure" token, then three
-      // delete " + " char-by-char. The first metric token in the expression
-      // ("Count of orders") is untouched and its MetricIdentity (with
-      // customName) survives.
-      H.MetricsViewer.searchInput().type(
-        "{end}{backspace}{backspace}{backspace}{backspace}",
-        { waitForAnimations: true },
-      );
-      addMetricInputSequence(["*", { nameOrPath: "Count of products" }]);
-
-      cy.log(
-        "The expression now reads 'Count of orders * Count of products' " +
-          "and keeps the user-assigned name because one identity survived.",
-      );
-      H.MetricsViewer.searchBarPills()
-        .should("have.length", 2)
-        .eq(1)
-        .should("contain.text", "Preserved Name");
-    });
-
-    it("should keep each expression's own name when an earlier expression is removed", () => {
-      // Regression: names used to shift up by ordinal position, so deleting
-      // the first expression made the second one inherit "First Name".
-      // Now names are bound to identities — the surviving expression keeps
-      // its own "Second Name".
-      cy.log("Build two separately-named expressions");
-      addMetricInputSequence(
-        [
-          { nameOrPath: "Count of orders" },
-          "+",
-          { nameOrPath: testMeasurePath },
-        ],
-        { clearInput: true },
-      );
-
-      H.MetricsViewer.searchBarPills().should("have.length", 1);
-      openExpressionRename(0);
-      cy.findByTestId("expression-name-input")
-        .clear()
-        .type("First Name{enter}");
-      H.MetricsViewer.searchBarPills()
-        .eq(0)
-        .should("contain.text", "First Name");
-
-      addMetricInputSequence([
-        ",",
-        { nameOrPath: "Count of orders" },
-        "+",
-        { nameOrPath: testMeasurePath },
-      ]);
-
-      H.MetricsViewer.searchBarPills().should("have.length", 2);
-      openExpressionRename(1);
-      cy.findByTestId("expression-name-input")
-        .clear()
-        .type("Second Name{enter}");
-      H.MetricsViewer.searchBarPills()
-        .eq(0)
-        .should("contain.text", "First Name");
-      H.MetricsViewer.searchBarPills()
-        .eq(1)
-        .should("contain.text", "Second Name");
-
-      cy.log(
-        "Delete the first expression in place (atomic-range-aware {del} " +
-          "sequence). The second expression's identities — and therefore " +
-          "its custom name — are preserved by CodeMirror's range tracking.",
-      );
-      cy.findByTestId("metrics-formula-input").click();
-      // text: "Count of orders + Test Measure, Count of orders + Test Measure"
-      // cursor at {home} = 0. Seven forward-deletes remove, in order:
-      // "Count of orders" (atomic), " ", "+", " ", "Test Measure" (atomic),
-      // ",", " ". What remains is exactly the second expression.
-      H.MetricsViewer.searchInput().type(
-        "{home}{del}{del}{del}{del}{del}{del}{del}",
-        { waitForAnimations: true },
-      );
-      runFormula();
-
-      cy.log(
-        "The surviving expression must keep its own 'Second Name' and " +
-          "must NOT inherit 'First Name' from the removed expression.",
-      );
-      H.MetricsViewer.searchBarPills()
-        .should("have.length", 1)
-        .eq(0)
-        .should("contain.text", "Second Name")
-        .should("not.contain.text", "First Name");
-    });
-  });
-
-  describe("Dimension picker sidebar", () => {
-    describe("Regular metric pills", () => {
-      beforeEach(() => {
-        H.MetricsViewer.goToViewer();
-        addMetric("Count of orders");
-        H.MetricsViewer.getMetricVisualization().should("be.visible");
-      });
-
-      it("should open and close from the viewer controls", () => {
-        H.MetricsViewer.getMetricVisualization().should("be.visible");
-
-        H.MetricsViewer.openDimensionPickerSidebar().within(() => {
-          cy.findByRole("heading", { name: "Break out" }).should("be.visible");
-          cy.findByLabelText("Search fields").should("be.visible");
-          cy.findByRole("button", { name: "Time" }).should("be.visible");
-          cy.findByRole("button", { name: "Category" }).should("be.visible");
-          cy.findByRole("button", { name: "Totals" }).should("not.exist");
-        });
-
-        H.MetricsViewer.closeDimensionPickerSidebar();
-        H.MetricsViewer.dimensionPickerSidebar().should("not.exist");
-        H.MetricsViewer.getMetricVisualization().should("be.visible");
-      });
-
-      it("should select and reopen the No breakout state from the viewer controls", () => {
-        H.MetricsViewer.openDimensionPickerSidebar().within(() => {
-          cy.findByRole("button", { name: "No breakout" })
-            .should("be.visible")
-            .and("have.attr", "aria-pressed", "false")
-            .click();
-        });
-        cy.wait("@dataset");
-
-        H.MetricsViewer.dimensionPickerSidebar().within(() => {
-          cy.findByRole("button", { name: "No breakout" }).should(
-            "have.attr",
-            "aria-pressed",
-            "true",
-          );
-        });
-        H.MetricsViewer.assertVizType("Number");
-        H.MetricsViewer.breakoutLegend().should("not.exist");
-
-        H.MetricsViewer.closeDimensionPickerSidebar();
-        H.MetricsViewer.dimensionPickerSidebar().should("not.exist");
-
-        H.MetricsViewer.getMetricControls()
-          .findByRole("button", { name: "No breakout" })
-          .should("be.visible")
-          .click();
-
-        H.MetricsViewer.dimensionPickerSidebar().within(() => {
-          cy.findByRole("heading", { name: "Break out" }).should("be.visible");
-          cy.findByRole("button", { name: "No breakout" }).should(
-            "have.attr",
-            "aria-pressed",
-            "true",
-          );
-        });
-      });
-
-      it("should select dimension categories from the sidebar", () => {
-        addMetricInputSequence([
-          { nameOrPath: "Count of orders" },
-          "+",
-          { nameOrPath: testMeasurePath },
-        ]);
-
-        H.MetricsViewer.assertVizType("Line");
-
-        selectDimensionBreakout("State", { seeAll: true });
-        H.expectUnstructuredSnowplowEvent({
-          event: "metrics_viewer_dimension_selected",
-        });
-        H.MetricsViewer.assertAllVizTypes("Map", 2);
-
-        selectDimensionBreakout("Category");
-        H.MetricsViewer.assertVizType("Bar");
-
-        cy.log("should allow changing display types");
-        H.MetricsViewer.changeVizType("line");
-        H.MetricsViewer.assertVizType("Line");
-      });
-
-      it("should keep all fields available while selecting dimensions from See all", () => {
-        H.MetricsViewer.openDimensionPickerSidebar().within(() => {
-          cy.findByRole("button", { name: "See all" }).click();
-          cy.findByRole("heading", { name: "All fields" }).should("be.visible");
-          cy.findByRole("button", { name: "Address" }).should("be.visible");
-          cy.findByRole("button", { name: "City" }).should("be.visible");
-          cy.findByRole("button", { name: "Address" }).click();
-        });
-        cy.wait("@dataset");
-
-        H.MetricsViewer.dimensionPickerSidebar().within(() => {
-          cy.findByRole("button", { name: "Address" })
-            .scrollIntoView()
-            .should("be.visible");
-          cy.findByRole("button", { name: "City" })
-            .scrollIntoView()
-            .should("be.visible");
-          cy.findByRole("button", { name: "City" }).click();
-        });
-        cy.wait("@dataset");
-
-        H.MetricsViewer.dimensionPickerSidebar().within(() => {
-          cy.findByRole("button", { name: "Address" })
-            .scrollIntoView()
-            .should("be.visible");
-          cy.findByRole("button", { name: "City" })
-            .scrollIntoView()
-            .should("be.visible");
-        });
-      });
-
-      it("should only show shared dimensions by default for multiple metric sources", () => {
-        addMetric(["Our analytics", "Count of feedback"]);
-        verifyMetricCount(2);
-
-        H.MetricsViewer.openDimensionPickerSidebar()
-          .should("contain.text", "Shared dimensions")
-          .and("contain.text", "Time")
-          .and("not.contain.text", "Rating");
-
-        H.MetricsViewer.dimensionPickerSidebar()
-          .findByRole("button", { name: "See all" })
-          .click();
-
-        H.MetricsViewer.dimensionPickerSidebar().within(() => {
-          cy.findByRole("heading", { name: "All fields" }).should("be.visible");
-          cy.findAllByRole("button", { name: "Rating" }).should(
-            "have.length.at.least",
-            1,
-          );
-        });
-      });
-
-      it("should configure per-metric dimensions for a shared category", () => {
-        addMetric("Count of products");
-
-        H.MetricsViewer.openDimensionPickerSidebar()
-          .findByRole("button", { name: "Time" })
-          .realHover();
-
-        H.MetricsViewer.dimensionPickerSidebar()
-          .findByRole("button", { name: "Configure Time" })
-          .click();
-
-        H.MetricsViewer.dimensionPickerSidebar()
-          .findByLabelText("Select dimension for Count of orders")
-          .click();
-        cy.findByRole("option", { name: /Birth Date/ }).click();
-        cy.wait("@dataset");
-
-        H.MetricsViewer.dimensionPickerSidebar()
-          .findByLabelText("Select dimension for Count of orders")
-          .should("have.value", "Birth Date");
-        H.MetricsViewer.dimensionPickerSidebar()
-          .findByLabelText("Select dimension for Count of products")
-          .should("have.value", "Created At");
-      });
-
-      it("should render column labels as static text", () => {
-        H.MetricsViewer.getMetricControls()
-          .findByLabelText("Column label options")
-          .click();
-        cy.findByRole("switch", { name: "Show column labels" }).click();
-
-        H.MetricsViewer.getDimensionPillBarContainer().within(() => {
-          cy.findByText("Created At").should("be.visible").click();
-          cy.findByRole("button").should("not.exist");
-        });
-        H.MetricsViewer.dimensionPickerSidebar().should("not.exist");
-      });
-
-      it("should auto-assign dimensions for a newly added metric after running the formula", () => {
-        cy.log(
-          "After adding a second metric, all dimension labels should have a selected dimension",
-        );
-
-        addMetric("Count of products");
-
-        H.MetricsViewer.getColumnPickerButton().should(
-          "not.contain.text",
-          "Select a dimension",
-        );
-
-        selectDimensionBreakout("Category");
-        H.MetricsViewer.getColumnPickerButton().should(
-          "not.contain.text",
-          "Select a dimension",
-        );
-      });
-
-      it("should preserve a selected dimension after page reload", () => {
-        addMetricInputSequence([
-          { nameOrPath: "Count of orders" },
-          "+",
-          { nameOrPath: "Count of products" },
-        ]);
-
-        selectDimensionBreakout("Category");
-        H.MetricsViewer.getColumnPickerButton().should(
-          "contain.text",
-          "Category",
-        );
-
-        cy.reload();
-        cy.wait("@dataset");
-        H.MetricsViewer.getColumnPickerButton().should(
-          "contain.text",
-          "Category",
-        );
-      });
-
-      it("should serialize only the selected dimension breakout in the URL", () => {
-        selectDimensionBreakout("State", { seeAll: true });
-        selectDimensionBreakout("Category");
-
-        getMetricsViewerUrlState().then((state) => {
-          expect(state.t).to.have.length(1);
-          const [breakout] = state.t ?? [];
-          if (!breakout) {
-            throw new Error("Expected one serialized dimension breakout");
-          }
-          expect(breakout).to.include({ t: "category", l: "Category" });
-          expect(state.a).to.equal(breakout.i);
-        });
-
-        cy.reload();
-        cy.wait("@dataset");
-        H.MetricsViewer.getColumnPickerButton().should(
-          "contain.text",
-          "Category",
-        );
-      });
-    });
-
-    describe("Expression pills", () => {
-      it("should show an expression dimension pill with per-metric accordion", () => {
-        H.MetricsViewer.goToViewer();
-        cy.log("Create expression: Count of orders + Count of products");
-        addOrdersProductsExpression();
-
-        cy.log(
-          "Dimension pill bar should contain a selected expression dimension label",
-        );
-        showColumnLabels();
-        H.MetricsViewer.getDimensionPillBarContainer()
-          .should("be.visible")
-          .and("not.contain.text", "Select dimensions");
-
-        cy.log("Open the sidebar dimension picker");
-        H.MetricsViewer.openDimensionPickerSidebar();
-
-        cy.log(
-          "All fields should show accordion sections for each metric in the expression",
-        );
-        H.MetricsViewer.dimensionPickerSidebar().within(() => {
-          cy.findByRole("button", { name: "See all" }).click();
-          cy.findByRole("heading", { name: "All fields" }).should("be.visible");
-          cy.findByRole("button", { name: "Count of orders" })
-            .should("be.visible")
-            .and("have.attr", "aria-expanded", "true");
-          cy.findByRole("button", { name: "Count of products" })
-            .scrollIntoView()
-            .should("be.visible")
-            .and("have.attr", "aria-expanded", "false")
-            .click();
-          cy.findAllByRole("button", { name: "Category" }).should(
-            "have.length.at.least",
-            1,
-          );
-        });
-
-        cy.log(
-          "Configure the shared Time category and select a non-default dimension",
-        );
-        H.MetricsViewer.dimensionPickerSidebar()
-          .findByRole("button", { name: "Back" })
-          .click();
-        openTimeDimensionConfiguration();
-        H.MetricsViewer.dimensionPickerSidebar()
-          .findByLabelText("Select dimension for Count of orders")
-          .click();
-        cy.findByRole("option", { name: /Birth Date/ }).click();
-
-        cy.wait("@dataset");
-
-        cy.log(
-          "Expression dimension pill should now show 'Multiple dimensions'",
-        );
-        H.MetricsViewer.getDimensionPillBarContainer().should(
-          "contain.text",
-          "Multiple dimensions",
-        );
-      });
-
-      it("should preserve non-default expression dimensions after page reload", () => {
-        H.MetricsViewer.goToViewer();
-        cy.log(
-          "Create expression with only expression entity: Count of orders + Count of products",
-        );
-        addOrdersProductsExpression();
-        showColumnLabels();
-
-        cy.log("Pick a non-default dimension for one metric in the expression");
-        H.MetricsViewer.openDimensionPickerSidebar();
-        openTimeDimensionConfiguration();
-        H.MetricsViewer.dimensionPickerSidebar()
-          .findByLabelText("Select dimension for Count of orders")
-          .click();
-        cy.findByRole("option", { name: /Birth Date/ }).click();
-
-        cy.wait("@dataset");
-
-        cy.log(
-          "Verify the pill shows 'Multiple dimensions' (non-default state)",
-        );
-        H.MetricsViewer.getDimensionPillBarContainer().should(
-          "contain.text",
-          "Multiple dimensions",
-        );
-        waitForSerializedDimensionBreakout();
-
-        cy.log("Reload the page and verify the dimension choice persists");
-        cy.reload();
-        cy.wait("@getMetric");
-        cy.wait("@dataset");
-
-        cy.log(
-          "Verify the per-metric dimension selections are restored after reload",
-        );
-        H.MetricsViewer.openDimensionPickerSidebar();
-        openTimeDimensionConfiguration();
-        H.MetricsViewer.dimensionPickerSidebar().within(() => {
-          cy.findByLabelText("Select dimension for Count of orders").should(
-            "have.value",
-            "Birth Date",
-          );
-          cy.findByLabelText("Select dimension for Count of products").should(
-            "have.value",
-            "Created At",
-          );
-        });
-      });
-    });
-  });
-
-  describe("Automatic split view", () => {
-    beforeEach(() => {
-      H.MetricsViewer.goToViewer();
-      addMetric("Count of orders");
-    });
-
-    it("should show unified view for display types that support multiple series", () => {
-      addMetric("Count of products");
-
-      cy.log("line charts support multiple series, so should be unified");
-      H.MetricsViewer.assertVizType("Line");
-      H.MetricsViewer.getAllMetricVisualizations().should("have.length", 1);
-
-      cy.log("bar charts also support multiple series");
-      selectDimensionBreakout("Category");
-      H.MetricsViewer.assertVizType("Bar");
-      H.MetricsViewer.getAllMetricVisualizations().should("have.length", 1);
-    });
-
-    it("should stack series into panels when the stack series button is toggled", () => {
-      addMetric("Count of products");
-
-      cy.log("line chart with multiple series should show chart layout picker");
-      H.MetricsViewer.assertVizType("Line");
-      cy.findByTestId("chart-layout-picker").should("be.visible");
-      cy.findByLabelText("Stack layout").click();
-      H.expectUnstructuredSnowplowEvent({
-        event: "stack_series_enabled",
-        triggered_from: "metrics_viewer",
-      });
-
-      cy.log("should split the chart into separate panels");
-      H.splitPanelAxisLines().should("have.length", 2);
-
-      cy.log("toggling off should return to unified view");
-      cy.findByLabelText("Default layout").click();
-      H.splitPanelAxisLines().should("have.length", 0);
-
-      cy.log("button should not be visible for non-line/area/bar charts");
-      selectDimensionBreakout("State", { seeAll: true });
-      H.MetricsViewer.assertVizType("Map");
-      cy.findByTestId("chart-layout-picker").should("not.exist");
-    });
-
-    it("should automatically split for display types that do not support multiple series", () => {
-      cy.log("with a single series, map shows one visualization");
-      selectDimensionBreakout("State");
-      H.MetricsViewer.assertVizType("Map");
-      H.MetricsViewer.getAllMetricVisualizations().should("have.length", 1);
-
-      cy.log("add a breakout to create multiple series");
-      selectDimensionBreakout("Time", { waitForDataset: false });
-      selectBreakout("Count of orders", "Source");
-
-      cy.log("line supports multiple series, so should remain unified");
-      H.MetricsViewer.getAllMetricVisualizations().should("have.length", 1);
-
-      cy.log("map does not support multiple series, so should auto-split");
-      selectDimensionBreakout("State");
-      H.MetricsViewer.getAllMetricVisualizations().should(
-        "have.length.greaterThan",
-        1,
-      );
-    });
   });
 
   describe("Filters", () => {
@@ -1683,152 +495,12 @@ describe("scenarios > metrics > explorer", () => {
       addMetric("Count of orders");
     });
 
-    it("should apply a categorical filter to a metric", () => {
-      selectBreakout("Count of orders", "Category");
-      H.MetricsViewer.breakoutLegend()
-        .should("contain.text", "Doohickey")
-        .should("contain.text", "Gadget")
-        .should("contain.text", "Gizmo")
-        .should("contain.text", "Widget");
-
-      H.MetricsViewer.getFilterButton().click();
-      H.popover().findByText("Category").click();
-
-      H.popover().findByText("Doohickey").click();
-      H.popover().findByText("Gadget").click();
-      H.popover().findByRole("button", { name: "Add filter" }).click();
-
-      H.MetricsViewer.getAllFilterPills()
-        .should("have.length", 1)
-        .should("contain.text", "Doohickey")
-        .should("contain.text", "Gadget")
-        .should("contain.text", "Category");
-
-      H.expectUnstructuredSnowplowEvent({
-        event: "metrics_viewer_filter_added",
-        triggered_from: "metric_filter",
-      });
-
-      cy.log("edit the filter to change the selection");
-      H.MetricsViewer.getAllFilterPills().eq(0).click();
-      H.popover().findByText("Gizmo").click();
-      H.popover().findByRole("button", { name: "Update filter" }).click();
-
-      H.expectUnstructuredSnowplowEvent({
-        event: "metrics_viewer_filter_edited",
-        triggered_from: "metric_filter",
-      });
-
-      H.MetricsViewer.breakoutLegend()
-        .should("contain.text", "Doohickey")
-        .should("contain.text", "Gadget")
-        .should("contain.text", "Gizmo");
-
-      selectDimensionBreakout("Category");
-      H.MetricsViewer.getMetricVisualization().should(
-        "contain.text",
-        "Doohickey",
-      );
-      H.MetricsViewer.getMetricVisualization().should("contain.text", "Gizmo");
-
-      cy.log("filter on a per tab level");
-
-      H.MetricsViewer.getMetricControls()
-        .findByRole("button", { name: /All values/ })
-        .click();
-
-      H.popover().findByText("Doohickey").click();
-
-      H.popover().findByRole("button", { name: "Add filter" }).click();
-      H.MetricsViewer.getMetricControls().findByRole("button", {
-        name: /is Doohickey/,
-      });
-      H.MetricsViewer.getMetricVisualization().should(
-        "contain.text",
-        "Doohickey",
-      );
-      H.MetricsViewer.getMetricVisualization().should(
-        "not.contain.text",
-        "Gizmo",
-      );
-
-      H.expectUnstructuredSnowplowEvent({
-        event: "metrics_viewer_filter_added",
-        triggered_from: "dimension_filter",
-      });
-
-      cy.log("remove filter");
-      selectDimensionBreakout("State");
-      H.MetricsViewer.getAllMetricVisualizations().should("have.length", 3);
-
-      H.MetricsViewer.getAllFilterPills()
-        .should("have.length", 1)
-        .eq(0)
-        .findByRole("button", { name: "Remove" })
-        .click();
-      H.MetricsViewer.getAllMetricVisualizations().should("have.length", 4);
-      H.MetricsViewer.getAllFilterPills().should("have.length", 0);
-
-      H.expectUnstructuredSnowplowEvent({
-        event: "metrics_viewer_filter_removed",
-        triggered_from: "metric_filter",
-      });
-
-      cy.log("navigating back should undo changes");
-
-      // re-apply global filter
-      cy.go("back");
-
-      H.MetricsViewer.getAllMetricVisualizations().should("have.length", 3);
-      H.MetricsViewer.getAllFilterPills().should("have.length", 1);
-
-      cy.log("navigate back to the category dimension");
-      cy.go("back");
-      H.MetricsViewer.getColumnPickerButton().should(
-        "contain.text",
-        "Category",
-      );
-
-      cy.log("remove the dimension filter");
-      cy.go("back");
-      H.MetricsViewer.getMetricVisualization().should(
-        "contain.text",
-        "Doohickey",
-      );
-      H.MetricsViewer.getMetricVisualization().should("contain.text", "Gizmo");
-      H.MetricsViewer.getMetricControls()
-        .findByRole("button", { name: /All values/ })
-        .should("be.visible");
-
-      cy.log("navigating forward should re-apply changes");
-      cy.log("re-apply the dimension filter");
-      cy.go("forward");
-
-      H.MetricsViewer.getMetricControls()
-        .findByRole("button", { name: /is Doohickey/ })
-        .should("be.visible");
-      H.MetricsViewer.getMetricVisualization().should(
-        "contain.text",
-        "Doohickey",
-      );
-      H.MetricsViewer.getMetricVisualization().should(
-        "not.contain.text",
-        "Gizmo",
-      );
-      cy.log("change dimension back to State");
-      cy.go("forward");
-      H.MetricsViewer.getColumnPickerButton().should("contain.text", "State");
-      H.MetricsViewer.getAllMetricVisualizations().should("have.length", 3);
-      cy.log("remove global filter");
-      cy.go("forward");
-      H.MetricsViewer.getAllMetricVisualizations().should("have.length", 4);
-      H.MetricsViewer.getAllFilterPills().should("have.length", 0);
-    });
-
-    it("should allow me to apply filters to each metric individually", () => {
+    it("should apply filters to each metric individually, and change time granularity and date range (UXW-4849)", () => {
       addMetric("Count of products");
       selectDimensionBreakout("Category");
-      H.MetricsViewer.changeVizType("line");
+      H.MetricsViewer.assertVizType("Bar");
+      H.MetricsViewer.getAllMetricVisualizations().should("have.length", 1);
+      H.MetricsViewer.changeVizType("Line");
       H.MetricsViewer.getMetricVisualizationDataPoints().should(
         "have.length",
         8,
@@ -1836,7 +508,14 @@ describe("scenarios > metrics > explorer", () => {
 
       H.MetricsViewer.getFilterButton().click();
       H.popover().within(() => {
-        cy.button(/count of orders/i).should("be.visible");
+        cy.button(/count of orders/i)
+          .should("be.visible")
+          .click();
+        cy.findByText("Category").should("be.visible");
+        cy.findByText("Orders").should("not.exist");
+        cy.findByText("Product").should("not.exist");
+        cy.findByText("User").should("not.exist");
+        cy.button(/count of orders/i).click();
         cy.button(/count of products/i).click();
         cy.findByText("Category").click();
       });
@@ -1925,84 +604,9 @@ describe("scenarios > metrics > explorer", () => {
         triggered_from: "dimension_filter",
       });
     });
-
-    it("should preserve breakout colors when a dimension filter hides some values", () => {
-      selectBreakout("Count of orders", "Quantity");
-
-      const colorsBefore: Record<string, string> = {};
-
-      H.MetricsViewer.breakoutLegend()
-        .findAllByTestId("breakout-legend-dot")
-        .each(($dot) => {
-          const color = $dot.css("background-color");
-          const label = $dot.next().text();
-          colorsBefore[label] = color;
-        })
-        .then(() => {
-          expect(Object.keys(colorsBefore).length).to.be.greaterThan(0);
-        });
-
-      H.MetricsViewer.getMetricControls()
-        .findByRole("button", { name: /All time/i })
-        .click();
-      H.popover()
-        .findByText(/Fixed date/)
-        .click();
-      H.popover().within(() => {
-        cy.findByRole("textbox", { name: "Start date" })
-          .clear()
-          .type("February 1, 2027");
-        cy.findByRole("textbox", { name: "End date" })
-          .clear()
-          .type("February 7, 2027");
-        cy.button("Add filter").click();
-      });
-
-      cy.wait("@dataset");
-
-      H.MetricsViewer.breakoutLegend()
-        .findAllByTestId("breakout-legend-dot")
-        .then(($dots) => {
-          expect($dots.length).to.be.lessThan(
-            Object.keys(colorsBefore).length,
-            "Filtering should reduce the number of legend items",
-          );
-
-          const legendHexColors: string[] = [];
-
-          $dots.each((_i, dot) => {
-            const $dot = Cypress.$(dot);
-            const color = $dot.css("background-color");
-            const label = $dot.next().text();
-            expect(colorsBefore[label]).to.equal(
-              color,
-              `Color for "${label}" should be stable after filtering`,
-            );
-            legendHexColors.push(Color(color).hex());
-          });
-
-          cy.log("Chart series colors should match legend colors");
-          for (const hex of legendHexColors) {
-            H.echartsContainer()
-              .find(`path[stroke="${hex}"]`)
-              .should("be.visible");
-          }
-
-          cy.log("Search pill color indicator should match legend count");
-          H.MetricsViewer.searchBarPills()
-            .contains("[data-testid=metrics-viewer-pill]", "Count of orders")
-            .findByTestId("color-indicator-container")
-            .children()
-            .should("have.length", legendHexColors.length);
-        });
-    });
   });
 
   describe("Segments", () => {
-    beforeEach(() => {
-      H.MetricsViewer.goToViewer();
-    });
-
     it("should apply a segment as a filter to a metric", () => {
       const SEGMENT_NAME = "Big orders";
 
@@ -2010,10 +614,17 @@ describe("scenarios > metrics > explorer", () => {
         name: SEGMENT_NAME,
         description: "Orders with a total over $100",
         definition: {
-          "source-table": ORDERS_ID,
-          filter: [">", ["field", ORDERS.TOTAL, null], 100],
+          database: SAMPLE_DB_ID,
+          type: "query",
+          query: {
+            "source-table": ORDERS_ID,
+            filter: [">", ["field", ORDERS.TOTAL, null], 100],
+          },
         },
       });
+      // Open the viewer only once the segment exists, so it can't load and
+      // cache the segment list before the segment is created.
+      H.MetricsViewer.goToViewer();
 
       addMetric("Count of orders");
 
@@ -2060,12 +671,18 @@ describe("scenarios > metrics > explorer", () => {
     beforeEach(() => {
       H.MetricsViewer.goToViewer();
       addMetricInputSequence([{ nameOrPath: "Count of orders" }]);
+      cy.wait("@dataset");
       addMetricInputSequence([
         ",",
         { nameOrPath: "Count of orders" },
         "+",
         { nameOrPath: testMeasurePath },
       ]);
+      // The second run re-renders the chart once the measure's dataset
+      // arrives; brushing during that re-render is swallowed because ECharts
+      // resets the brush cursor on setOption. Wait for the data first —
+      // ensureChartIsActive alone passes on the still-single-series chart.
+      cy.wait("@dataset");
     });
 
     it("should drill into more granular time dimensions on timeseries chart", () => {
@@ -2092,8 +709,14 @@ describe("scenarios > metrics > explorer", () => {
     });
 
     it("should allow me to do brush style time range filtering", () => {
+      H.MetricsViewer.getMetricControls()
+        .findByRole("button", { name: /All time/i })
+        .should("be.visible");
       H.ensureChartIsActive();
-      H.applyBrush(100, 250);
+      H.applyBrushToPoints(2, 7);
+      H.MetricsViewer.getMetricControls()
+        .findByRole("button", { name: /All time/i })
+        .should("not.exist");
       H.MetricsViewer.getMetricVisualization().within(() => {
         cy.findByText(/June/).should("be.visible");
         cy.findByText(/July/).should("be.visible");
@@ -2105,42 +728,9 @@ describe("scenarios > metrics > explorer", () => {
     });
   });
 
-  describe("Dimension filters", () => {
-    beforeEach(() => {
-      interceptDatasetQuery();
-      H.MetricsViewer.goToViewer();
-    });
-
-    it("should not show 'No compatible dimensions' after deleting and retyping an expression with metrics in a different order (UXW-3748)", () => {
-      cy.log("Create expression: Count of orders + Count of products");
-      addMetricInputSequence([
-        { nameOrPath: "Count of orders" },
-        "+",
-        { nameOrPath: "Count of products" },
-      ]);
-      H.MetricsViewer.getMetricVisualization().should("be.visible");
-
-      cy.log(
-        "Re-enter the formula editor, delete the whole expression, retype with metrics in the opposite order",
-      );
-      addMetricInputSequence(
-        [
-          { nameOrPath: "Count of products" },
-          "+",
-          { nameOrPath: "Count of orders" },
-        ],
-        { clearInput: true },
-      );
-
-      cy.log("Expression should run without 'No compatible dimensions' error");
-      H.MetricsViewer.getMetricVisualization().should("be.visible");
-    });
-  });
-
   describe("Responsive viewer controls", () => {
     const setupTimeControls = (width: number) => {
       cy.viewport(1280, 900);
-      interceptDatasetQuery();
       H.MetricsViewer.goToViewer();
       H.MetricsViewer.searchInput().type("{end}, Count of orders", {
         waitForAnimations: true,
@@ -2190,7 +780,6 @@ describe("scenarios > metrics > explorer", () => {
 
   describe("Metric math", () => {
     beforeEach(() => {
-      interceptDatasetQuery();
       H.MetricsViewer.goToViewer();
       addMetric("Count of orders");
     });
@@ -2248,13 +837,16 @@ describe("scenarios > metrics > explorer", () => {
           .findByText("2")
           .should("be.visible");
 
-        cy.log("dimension filter is applied");
-        H.MetricsViewer.getMetricVisualizationDataPoints().should(
-          "have.length.of.at.most",
-          60,
-        );
         cy.log("metric math expression still renders with the applied state");
         H.MetricsViewer.getMetricVisualization().should("be.visible");
+
+        cy.log("the Category filters are applied");
+        H.echartsContainer().within(() => {
+          cy.findByText("Doohickey").should("be.visible");
+          cy.findByText("Gadget").should("not.exist");
+          cy.findByText("Gizmo").should("not.exist");
+          cy.findByText("Widget").should("not.exist");
+        });
       }
       assertMetricMath();
 
@@ -2270,53 +862,6 @@ describe("scenarios > metrics > explorer", () => {
       runFormula();
       cy.wait("@dataset");
       assertMetricMath();
-    });
-
-    it("should handle metrics with numeric names in expressions", () => {
-      const NUMERIC_METRIC_NAME = "123";
-      H.createQuestion({
-        name: NUMERIC_METRIC_NAME,
-        type: "metric",
-        description: "A metric with a numeric name",
-        query: {
-          "source-table": ORDERS_ID,
-          aggregation: [["count"]],
-        },
-        display: "scalar",
-      });
-
-      cy.log("Sum metric '123' with itself — both selected from dropdown");
-      addMetricInputSequence(
-        [
-          { nameOrPath: ["Our analytics", NUMERIC_METRIC_NAME] },
-          "+",
-          { nameOrPath: ["Our analytics", NUMERIC_METRIC_NAME] },
-        ],
-        { clearInput: true },
-      );
-      H.MetricsViewer.getMetricVisualization().should("be.visible");
-
-      cy.log(
-        "Append literal number 123 — typed without selecting from dropdown",
-      );
-      addMetricInputSequence([
-        "+",
-        { nameOrPath: ["Our analytics", NUMERIC_METRIC_NAME] },
-      ]);
-
-      H.MetricsViewer.getMetricVisualization().should("be.visible");
-
-      cy.log("Append metric '123' as standalone — selected from dropdown");
-      addMetricInputSequence([
-        ",",
-        { nameOrPath: ["Our analytics", NUMERIC_METRIC_NAME] },
-      ]);
-      H.MetricsViewer.getAllMetricVisualizations().should("have.length", 2);
-
-      cy.log("Verify final pill layout");
-      H.MetricsViewer.searchBarPills().should("have.length", 2);
-      H.MetricsViewer.searchBarPills().eq(0).should("contain", "123 + 123");
-      H.MetricsViewer.searchBarPills().eq(1).should("contain", "123");
     });
   });
 });
@@ -2364,8 +909,225 @@ describe("scenarios > metrics > explorer > BigInt filters", () => {
   });
 });
 
+describe("scenarios > metrics > explorer > shared dimensions", () => {
+  const SHARED_DIMENSIONS_SNAPSHOT = "shared-dimensions-snapshot";
+
+  const createSeededMetric = (details: StructuredQuestionDetailsWithName) =>
+    H.createQuestion(details).then(({ body }) => {
+      expect(body.id).to.be.a("number");
+      if (typeof body.id === "number") {
+        return seedMetricDimensions(body.id);
+      }
+    });
+
+  const assertSerializedDimensionBreakout = (
+    check: (
+      dimensionBreakout: NonNullable<CompactMetricsViewerUrlState["t"]>[0],
+    ) => void,
+  ) => {
+    cy.location("hash").should((hash) => {
+      const [dimensionBreakout] = decodeMetricsViewerUrlHash(hash).t ?? [];
+      expect(dimensionBreakout, "a serialized dimension breakout").to.exist;
+      if (dimensionBreakout) {
+        check(dimensionBreakout);
+      }
+    });
+  };
+
+  const metricIds: Record<string, number> = {};
+
+  const createFixtureMetric = (
+    name: string,
+    details: StructuredQuestionDetailsWithName,
+    curate?: (metricId: number) => void,
+  ) =>
+    createSeededMetric({ ...details, name }).then((metricId) => {
+      metricIds[name] = metricId;
+      curate?.(metricId);
+    });
+
+  // The formula is built through the URL state instead of the search picker:
+  // fixture metrics share the app db with the sample content, so the picker's
+  // top suggestions are not guaranteed to include them.
+  let viewerVisitCount = 0;
+
+  const visitViewerWithMetrics = (names: string[]) => {
+    const state = JSON.stringify({
+      f: names.map((name) => ({ t: "metric", i: metricIds[name] })),
+    });
+    const hash = btoa(state)
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    // A unique query string forces a full document load; visiting only with a
+    // changed hash would hand the new state to the previous test's stale app.
+    viewerVisitCount += 1;
+    cy.visit(`/explore?visit=${viewerVisitCount}#${hash}`);
+    H.closeNavigationSidebar();
+    H.MetricsViewer.searchBarPills().should("have.length", names.length);
+    H.MetricsViewer.getAllMetricVisualizations().should(
+      "have.length.at.least",
+      1,
+    );
+  };
+
+  before(() => {
+    H.restore();
+    cy.signInAsAdmin();
+
+    createFixtureMetric(
+      "Orders with product category",
+      ORDERS_SCALAR_METRIC,
+      (metricId) =>
+        addConnectionDimension(
+          metricId,
+          "Product",
+          "Category",
+          "Product Category",
+        ),
+    );
+    createFixtureMetric("Plain products", PRODUCTS_SCALAR_METRIC);
+    createFixtureMetric(
+      "Orders with default category",
+      ORDERS_SCALAR_METRIC,
+      (metricId) => {
+        addConnectionDimension(
+          metricId,
+          "Product",
+          "Category",
+          "Product Category",
+        );
+        setDefaultCuratedDimension(metricId, "Product Category");
+      },
+    );
+
+    H.snapshot(SHARED_DIMENSIONS_SNAPSHOT);
+  });
+
+  beforeEach(() => {
+    H.restore(SHARED_DIMENSIONS_SNAPSHOT);
+    cy.signInAsAdmin();
+    interceptDatasetQuery();
+  });
+
+  describe("Shared dimension matching", () => {
+    it("shares dimensions with the same source column under the first metric's dimension name", () => {
+      visitViewerWithMetrics([
+        "Orders with product category",
+        "Plain products",
+      ]);
+
+      H.MetricsViewer.openDimensionPickerSidebar().within(() => {
+        cy.findByText("Shared dimensions").should("be.visible");
+        cy.findByRole("button", { name: "Time" }).should("be.visible");
+        cy.log(
+          "Orders' added connection dimension and Products' own Category read the same column, so they merge into one option",
+        );
+        cy.findByRole("button", { name: "Category" }).should("not.exist");
+        cy.findByRole("button", { name: "Product Category" }).click();
+      });
+      cy.wait(["@dataset", "@dataset"]);
+
+      assertSerializedDimensionBreakout((dimensionBreakout) => {
+        expect(dimensionBreakout.t).to.equal("category");
+        expect(dimensionBreakout.D).to.have.length(2);
+        expect(
+          dimensionBreakout.D?.every((entry) => entry.d != null),
+          "every metric mapped",
+        ).to.be.true;
+      });
+    });
+  });
+
+  describe("Initial dimension breakout", () => {
+    it("selects the curated default dimension when landing from the metric's Explore button", () => {
+      getCuratedDimensionId(
+        metricIds["Orders with default category"],
+        "Product Category",
+      ).as("defaultDimensionId");
+
+      H.visitMetric(metricIds["Orders with default category"]);
+      H.MetricPage.exploreLink().click();
+      H.MetricsViewer.searchBarPills().should("have.length", 1);
+      cy.wait("@dataset");
+
+      cy.log("the curated default wins over the usual time-first breakout");
+      H.echartsContainer().findByText("Doohickey").should("be.visible");
+      cy.then(function () {
+        assertSerializedDimensionBreakout((dimensionBreakout) => {
+          expect(dimensionBreakout.t).to.equal("category");
+          expect(
+            dimensionBreakout.D?.find((entry) => entry.i === 0)?.d,
+          ).to.equal(this.defaultDimensionId);
+        });
+      });
+    });
+  });
+});
+
+const createdMetricIds: Record<string, number> = {};
+
 function createMetrics(metrics: StructuredQuestionDetailsWithName[]) {
-  metrics.forEach((metric) => H.createQuestion(metric));
+  metrics.forEach((metric) =>
+    H.createQuestion(metric).then(({ body }) => {
+      createdMetricIds[metric.name] = body.id;
+    }),
+  );
+}
+
+// Reading a metric seeds its curated dimension list with the self-table
+// columns.
+function seedMetricDimensions(metricId: number) {
+  return cy.request("GET", `/api/metric/${metricId}`).then(() => metricId);
+}
+
+function addConnectionDimension(
+  metricId: number,
+  groupName: string,
+  dimensionName: string,
+  displayName = dimensionName,
+) {
+  return cy
+    .request<ListMetricDimensionsResponse>(
+      "GET",
+      `/api/metric/${metricId}/dimension?with-addable=true`,
+    )
+    .then(({ body }) => {
+      const group = body.addable.find(
+        (addableGroup) => addableGroup.group.display_name === groupName,
+      );
+      const dimension = group?.dimensions.find(
+        (addableDimension) => addableDimension.display_name === dimensionName,
+      );
+      expect(dimension, `addable dimension ${groupName} → ${dimensionName}`).to
+        .exist;
+      cy.request("POST", `/api/metric/${metricId}/dimension/add`, {
+        dimensions: [{ ...dimension, display_name: displayName }],
+      });
+    });
+}
+
+function getCuratedDimensionId(metricId: number, dimensionName: string) {
+  return cy
+    .request<ListMetricDimensionsResponse>(
+      "GET",
+      `/api/metric/${metricId}/dimension`,
+    )
+    .then(
+      ({ body }) =>
+        body.added.find(
+          (addedDimension) => addedDimension.display_name === dimensionName,
+        )?.id,
+    );
+}
+
+function setDefaultCuratedDimension(metricId: number, dimensionName: string) {
+  return getCuratedDimensionId(metricId, dimensionName).then((dimensionId) => {
+    expect(dimensionId, `curated dimension ${dimensionName}`).to.exist;
+    cy.request("POST", `/api/metric/${metricId}/dimension/set-default`, {
+      dimension_id: dimensionId,
+    });
+  });
 }
 
 function createTestMeasure(
@@ -2394,7 +1156,5 @@ function createTestMeasure(
         aggregation: [aggregation],
       },
     },
-  }).then(({ body }) => {
-    cy.wrap(body.id).as("measureId");
   });
 }

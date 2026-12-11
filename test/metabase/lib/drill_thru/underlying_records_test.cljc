@@ -121,9 +121,9 @@
   ;; here's a hard-coded value. This can be any month, provided it is in the range of the Sample Database, which is
   ;; roughly +/- 2 years. I've picked June 2026 in October 2025, so this value should be good for a few years.
   #?(:cljs "2026-06-01"
-     :clj  (let [last-month (-> (t/zoned-date-time (t/year) (t/month))
-                                (t/minus (t/months 1)))]
-             (t/format :iso-offset-date-time last-month))))
+     :clj  (let [month-start (-> (t/zoned-date-time (t/year) (t/month))
+                                 (t/minus (t/months 1)))]
+             (t/format :iso-offset-date-time month-start))))
 
 ;; See the note above under [[last-month]] about the hard-coded values in CLJS.
 (let [[start end] #?(:cljs ["2026-06-01" "2026-06-30"]
@@ -195,6 +195,36 @@
                                           :month)))
                       0 #_agg-index
                       6572.12
+                      [last-month]
+                      (fn [_agg-dim [breakout-dim]]
+                        [[:between {}
+                          (-> (:column-ref breakout-dim)
+                              (lib.options/with-options {:temporal-unit :month}))
+                          last-month-start
+                          last-month-end]
+                         [:= {} (-> (meta/field-metadata :products :category)
+                                    lib/ref
+                                    (lib.options/with-options {}))
+                          "Doohickey"]]))))
+
+(deftest ^:parallel underlying-records-apply-test-count-where-79023
+  ;; Direct reproduction of #79023: a pivot table summarized with a
+  ;; `CountIf([Source] = "Invite")` aggregation and broken out by a dimension.
+  ;; Clicking a body cell and drilling to "See these X" must apply BOTH the
+  ;; breakout equality filter AND the count-where's inner filter, matching how
+  ;; the same aggregation drills from a line chart. `underlying-state` feeds a
+  ;; well-formed cell-click context (aggregation column + column-ref + value +
+  ;; breakout dimensions) — the shape the pivot layer produces post-fix.
+  (testing "count_where(products.category = \"Doohickey\") over time (#79023)"
+    (underlying-state (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                          (lib/aggregate (lib/count-where
+                                          (lib/= (meta/field-metadata :products :category)
+                                                 "Doohickey")))
+                          (lib/breakout (lib/with-temporal-bucket
+                                          (meta/field-metadata :orders :created-at)
+                                          :month)))
+                      0 #_agg-index
+                      42
                       [last-month]
                       (fn [_agg-dim [breakout-dim]]
                         [[:between {}

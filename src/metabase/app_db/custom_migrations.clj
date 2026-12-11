@@ -17,21 +17,22 @@
    [clojure.pprint :as pprint]
    [clojure.set :as set]
    [clojure.string :as str]
-   [clojure.walk :as walk]
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.scheduler :as qs]
    [clojurewerkz.quartzite.triggers :as triggers]
    [medley.core :as m]
    [metabase.app-db.connection :as mdb.connection]
+   [metabase.app-db.custom-migrations.llm-providers :as llm-providers]
    [metabase.app-db.custom-migrations.metrics-v2 :as metrics-v2]
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
    [metabase.app-db.custom-migrations.reserve-at-symbol-user-attributes :as reserve-at-symbol-user-attributes]
    [metabase.app-db.custom-migrations.util :as custom-migrations.util]
+   [metabase.app-db.quartz]
+   [metabase.app-db.setting :as mdb.setting]
    [metabase.config.core :as config]
-   [metabase.task.bootstrap]
+   [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.encryption :as encryption]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.match :as match]
@@ -39,13 +40,10 @@
    [toucan2.execute :as t2.execute])
   (:import
    (java.util Locale)
-   (javax.sql DataSource)
    (liquibase Scope)
    (liquibase.change Change)
    (liquibase.change.custom CustomTaskChange CustomTaskRollback)
-   (liquibase.exception ValidationErrors)
-   (liquibase.util BooleanUtil)
-   (org.mindrot.jbcrypt BCrypt)))
+   (liquibase.exception ValidationErrors)))
 
 (set! *warn-on-reflection* true)
 
@@ -56,7 +54,7 @@
   The same problem has been fixed for forward changes in Liquibase
   but for rollback it has not."
   []
-  (BooleanUtil/isTrue (.get (Scope/getCurrentScope) Change/SHOULD_EXECUTE true)))
+  (.equals Boolean/TRUE (.get (Scope/getCurrentScope) Change/SHOULD_EXECUTE true)))
 
 (defmacro define-reversible-migration
   "Define a reversible custom migration. Both the forward and reverse migrations are defined using the same structure,
@@ -125,26 +123,30 @@
     (try
       (json/decode s keywordize-keys?)
       (catch Throwable e
-        (log/error e "Error parsing JSON")
+        (log/errorf "Error parsing JSON: %s" (ex-message e))
         s))
     s))
 
-(def ^:private encrypted-json-in
-  "Should mirror [[metabase.models.interface/encrypted-json-in]]"
-  (comp encryption/maybe-encrypt json-in))
+(defn- encrypted-json-in
+  "Serialize `v` to replace `stored`, the encrypted-json column value it was derived from, keeping the column as it
+  was: encrypted when `stored` decrypts with the current key, plaintext otherwise. A migration that rewrites a row
+  never changes whether it is encrypted at rest; the startup sweep does that, with a warning."
+  [stored v]
+  (cond-> (json-in v)
+    (encryption/decryptable-string? stored) encryption/encrypt))
 
 (defn- encrypted-json-out
-  "Should mirror [[metabase.models.interface/encrypted-json-out]]"
+  "Lenient deserialize of an encrypted-json column that tolerates plaintext at rest, for reading legacy rows during
+  migrations. Mirrors [[metabase.models.interface/encrypted-json-in]]'s inverse from before that read became strict."
   [v]
-  (let [decrypted (encryption/maybe-decrypt v)]
-    (try
-      (json/decode+kw decrypted)
-      (catch Throwable e
-        (if (or (encryption/possibly-encrypted-string? decrypted)
-                (encryption/possibly-encrypted-bytes? decrypted))
-          (log/error e "Could not decrypt encrypted field! Have you forgot to set MB_ENCRYPTION_SECRET_KEY?")
-          (log/error e "Error parsing JSON"))  ; same message as in `json-out`
-        v))))
+  (try
+    (json/decode+kw (encryption/maybe-decrypt-accepting-plaintext v))
+    (catch Throwable e
+      (if (or (encryption/possibly-encrypted-string? v)
+              (encryption/possibly-encrypted-bytes? v))
+        (log/errorf "Could not decrypt encrypted field! Have you forgot to set MB_ENCRYPTION_SECRET_KEY?: %s" (ex-message e))
+        (log/errorf "Error parsing JSON: %s" (ex-message e)))  ; same message as in `json-out`
+      v)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                  MIGRATIONS                                                    |
@@ -171,9 +173,9 @@
                            (juxt :object :group_id)
                            :permissions
                            {:where [:or
-                                    [:like :object (h2x/literal "/db/%")]
-                                    [:like :object (h2x/literal "/data/db/%")]
-                                    [:like :object (h2x/literal "/query/db/%")]]})
+                                    [:like :object [:literal "/db/%"]]
+                                    [:like :object [:literal "/data/db/%"]]
+                                    [:like :object [:literal "/query/db/%"]]]})
         v2-perms-set      (into #{} (mapcat
                                      (fn [[v1-path group-id]]
                                        (for [v2-path (->v2-paths v1-path)]
@@ -185,8 +187,8 @@
                              :columns     [:object :group_id]
                              :values      new-v2-perms})))
   (t2.execute/query-one {:delete-from :permissions
-                         :where [:or [:like :object (h2x/literal "/data/db/%")]
-                                 [:like :object (h2x/literal "/query/db/%")]]}))
+                         :where [:or [:like :object [:literal "/data/db/%"]]
+                                 [:like :object [:literal "/query/db/%"]]]}))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                           Quartz Scheduler Helpers                                             |
@@ -723,9 +725,10 @@
 
 (define-reversible-migration MigrateDatabaseOptionsToSettings
   (let [update-one! (fn [{:keys [id settings options]}]
-                      (let [settings     (encrypted-json-out settings)
+                      (let [stored       settings
+                            settings     (encrypted-json-out settings)
                             options      (json-out options true)
-                            new-settings (encrypted-json-in (merge settings options))]
+                            new-settings (encrypted-json-in stored (merge settings options))]
                         (t2/query {:update :metabase_database
                                    :set    {:settings new-settings}
                                    :where  [:= :id id]})))]
@@ -736,12 +739,13 @@
                                                     [:not= :options "{}"]
                                                     [:not= :options nil]]})))
   (let [rollback-one! (fn [{:keys [id settings options]}]
-                        (let [settings (encrypted-json-out settings)
+                        (let [stored   settings
+                              settings (encrypted-json-out settings)
                               options  (json-out options true)]
                           (when (some? (:persist-models-enabled settings))
                             (t2/query {:update :metabase_database
                                        :set    {:options (json/encode (select-keys settings [:persist-models-enabled]))
-                                                :settings (encrypted-json-in (dissoc settings :persist-models-enabled))}
+                                                :settings (encrypted-json-in stored (dissoc settings :persist-models-enabled))}
                                        :where  [:= :id id]}))))]
     (run! rollback-one! (t2/reducible-query {:select [:id :settings :options]
                                              :from   [:metabase_database]}))))
@@ -815,20 +819,16 @@
                             ;; the settings tree
                             existing-fixed)
         fixed-dashcard  (update (fix-top-level dashcard) "column_settings" fix-cols)
-        final-settings  (->> (m/deep-merge fixed-card fixed-dashcard (existing-fixed dashcard))
-                             ;; remove nils and empty maps _AFTER_ deep merging so that the shapes are
-                             ;; uniform. otherwise risk not fully clobbering an underlying form if the one going on top
-                             ;; doesn't have link text
-                             (walk/postwalk (fn [form]
-                                              (if (map? form)
-                                                (into {} (for [[k v] form
-                                                               :when (if (seqable? v)
-                                                                       ;; remove keys with empty maps. must be postwalk
-                                                                       (seq v)
-                                                                       ;; remove nils
-                                                                       (some? v))]
-                                                           [k v]))
-                                                form))))]
+        final-settings  (match/replace-all (m/deep-merge fixed-card fixed-dashcard (existing-fixed dashcard))
+                          ;; remove nils and empty maps _AFTER_ deep merging so that the shapes are
+                          ;; uniform. otherwise risk not fully clobbering an underlying form if the one going on top
+                          ;; doesn't have link text
+                          #'map? (m/filter-vals #(if (seqable? %)
+                                                   ;; remove keys with empty maps. must be bottom-up (replace-all)
+                                                   (seq %)
+                                                   ;; remove nils
+                                                   (some? %))
+                                                &match))]
     (when (not= final-settings dashcard)
       {:id                     id
        :visualization_settings final-settings})))
@@ -851,7 +851,7 @@
                    (filter :visualization_settings))
              (completing
               (fn [_ {:keys [id visualization_settings]}]
-                (t2/update! :report_dashboardcard id
+                (t2/update! :report_dashboardcard :id id
                             {:visualization_settings (json/encode visualization_settings)})))
              nil
              ;; flamber wrote a manual postgres migration that this faithfully recreates: see
@@ -928,35 +928,38 @@
                            :from   [:information_schema.columns]
                            :where  [:and
                                     [:= :data_type "timestamp without time zone"]
-                                    [:= :table_schema :%current_schema]
-                                    [:= :table_catalog :%current_database]]}
+                                    [:= :table_schema [:current_schema]]
+                                    [:= :table_catalog [:current_database]]]}
 
                 :mysql    {:select [:table_name :column_name :is_nullable]
                            :from   [:information_schema.columns]
                            :where  [:and
                                     [:= :data_type "datetime"]
-                                    [:= :table_schema :%database]]}
+                                    [:= :table_schema [:database]]]}
                 :h2      {:select [:table_name :column_name :is_nullable]
                           :from   [:information_schema.columns]
                           :where  [:= :data_type "TIMESTAMP"]})]
     (->> (t2/query query)
          (map #(update-vals % (comp keyword lower-case-en)))
          (remove (fn [{:keys [table_name]}]
-                   (or (#{:databasechangelog :databasechangeloglock} table_name)
+                   ;; databasechangelog_first_run copies the changelog's dateexecuted, so it keeps the same type
+                   (or (#{:databasechangelog :databasechangeloglock :databasechangelog_first_run} table_name)
                        ;; excludes views
                        (str/starts-with? (name table_name) "v_"))))
          (map #(update % :is_nullable (fn [x] (= :yes x))))
          (map (juxt :table_name :column_name :is_nullable)))))
 
+(defn- db-type*
+  "Like [[metabase.app-db.connection/db-type]] but distinguishes between mysql and mariadb."
+  []
+  (if (mdb.connection/mariadb?)
+    :mariadb
+    (mdb.connection/db-type)))
+
 (defn- alter-table-column-type-sql
-  [db-type table column ttype nullable?]
-  (let [ttype (name ttype)
-        db-type (if (and (= db-type :mysql)
-                         (with-open [conn (.getConnection (mdb.connection/data-source))]
-                           (= "MariaDB" (.getDatabaseProductName (.getMetaData conn)))))
-                  :mariadb
-                  db-type)]
-    (case db-type
+  [table column ttype nullable?]
+  (let [ttype (name ttype)]
+    (case (db-type*)
       :postgres
       (format "ALTER TABLE \"%s\" ALTER COLUMN \"%s\" TYPE %s USING (\"%s\"::%s), ALTER COLUMN %s %s"
               table column ttype column ttype column (if nullable? "DROP NOT NULL" "SET NOT NULL"))
@@ -996,7 +999,7 @@
                                           [:postgres :core_user :updated_at])]]
       (when is-pg-specical-case?
         (t2/query ["DROP VIEW IF EXISTS v_users;"]))
-      (t2/query [(alter-table-column-type-sql db-type (name table) (name column) target-type nullable?)])
+      (t2/query [(alter-table-column-type-sql (name table) (name column) target-type nullable?)])
       (when is-pg-specical-case?
         (t2/query [(slurp (io/resource "migrations/instance_analytics_views/users/v1/postgres-users.sql"))])))))
 
@@ -1004,100 +1007,43 @@
   (unify-time-column-type! :up)
   (unify-time-column-type! :down))
 
-(defn- mariadb?
-  [ds]
-  (with-open [conn (.getConnection ^DataSource ds)]
-    (= "MariaDB" (.getDatabaseProductName (.getMetaData conn)))))
+(defn- partition-by-size
+  "The `[id json]` pairs `revisions` in consecutive groups whose JSON adds up to at most two million characters, or a
+  single pair whose JSON alone is larger, so that no UPDATE outgrows MySQL's and MariaDB's `max_allowed_packet`."
+  [revisions]
+  (lazy-seq
+   (when (seq revisions)
+     (let [sizes (reductions + (map (comp count second) revisions))
+           n     (max 1 (count (take-while #(<= % 2000000) sizes)))]
+       (cons (take n revisions) (partition-by-size (drop n revisions)))))))
 
-(defn- db-type*
-  "Like [[metabase.connection/db-type]] but distinguishes between mysql and mariadb."
-  []
-  (let [db-type (mdb.connection/db-type)]
-    (if (= db-type :mysql)
-      (if (mariadb? (mdb.connection/data-source))
-        :mariadb
-        :mysql)
-      db-type)))
+(defn- update-card-revision-objects!
+  "Replace the object of every Card revision whose JSON holds a non-null `json-key` with `f` applied to it, reading and
+  updating the candidate revisions in batches, so that no cursor stays open while one is written and no statement grows
+  too large."
+  [json-key f]
+  (doseq [ids (partition-all 1000 (map :id (t2/query {:select   [:id]
+                                                      :from     [:revision]
+                                                      :where    [:and
+                                                                 [:= :model "Card"]
+                                                                 [:like :object (str "%\"" (name json-key) "\"%")]]
+                                                      :order-by [:id]})))
+          revisions (partition-by-size
+                     (for [{:keys [id object]} (t2/query {:select [:id :object] :from [:revision] :where [:in :id ids]})
+                           :let [object (json/decode+kw object)]
+                           :when (some? (get object json-key))]
+                       [id (json/encode (f object))]))]
+    (t2/query {:update :revision
+               :set    {:object (into [:case] (mapcat (fn [[id object]] [[:= :id id] object])) revisions)}
+               :where  [:in :id (mapv first revisions)]})))
 
 (define-reversible-migration CardRevisionAddType
-  (case (db-type*)
-    :postgres
-    ;; postgres doesn't allow `\u0000` in text when converting to jsonb, so we need to remove them before we can
-    ;; parse the json. We use negative look behind to avoid matching `\\u0000` (metabase#40835)
-    (t2/query ["UPDATE revision
-               SET object = replace(jsonb_set(
-                  (regexp_replace(object, '(?<!\\\\)\\\\u0000', '286b707c-e895-4cd3-acfc-569147f54371', 'g'))::jsonb, '{type}',
-                  to_jsonb(CASE
-                              WHEN ((regexp_replace(object, '(?<!\\\\)\\\\u0000', '286b707c-e895-4cd3-acfc-569147f54371', 'g'))::jsonb->>'dataset')::boolean THEN 'model'
-                              ELSE 'question'
-                           END)::jsonb, true)::text, '286b707c-e895-4cd3-acfc-569147f54371', '\\u0000')
-               WHERE model = 'Card' AND ((regexp_replace(object, '(?<!\\\\)\\\\u0000', '286b707c-e895-4cd3-acfc-569147f54371', 'g'))::jsonb->>'dataset') IS NOT NULL;"])
-
-    :mysql
-    (t2/query ["UPDATE revision
-               SET object = JSON_SET(
-                   object,
-                   '$.type',
-                   CASE
-                       WHEN JSON_UNQUOTE(JSON_EXTRACT(object, '$.dataset')) = 'true' THEN 'model'
-                       ELSE 'question'
-                   END)
-               WHERE model = 'Card' AND JSON_UNQUOTE(JSON_EXTRACT(object, '$.dataset')) IS NOT NULL;;"])
-
-    ;; json_extract on mariadb throws an error if the json is more than 32 levels nested. See #41924
-    ;; So we do this in clojure land for mariadb
-    (:h2 :mariadb)
-    (let [migrate! (fn [revision]
-                     (let [object     (json/decode+kw (:object revision))
-                           new-object (assoc object :type (if (:dataset object)
-                                                            "model"
-                                                            "question"))]
-                       (t2/query {:update :revision
-                                  :set    {:object (json/encode new-object)}
-                                  :where  [:= :id (:id revision)]})))]
-      (run! migrate! (t2/reducible-query {:select [:*]
-                                          :from   [:revision]
-                                          :where  [:= :model "Card"]}))))
-  (case (db-type*)
-    :postgres
-    (t2/query ["UPDATE revision
-                SET object = jsonb_set(
-                    object::jsonb - 'type',
-                    '{dataset}',
-                    to_jsonb(CASE
-                                 WHEN (object::jsonb->>'type') = 'model'
-                                 THEN true ELSE false
-                             END)
-                )
-                WHERE model = 'Card' AND (object::jsonb->>'type') IS NOT NULL;"])
-
-    :mysql
-    (do
-      (t2/query ["UPDATE revision
-                 SET object = JSON_SET(
-                     object,
-                     '$.dataset',
-                     CASE
-                         WHEN JSON_UNQUOTE(JSON_EXTRACT(object, '$.type')) = 'model'
-                         THEN true ELSE false
-                     END)
-                 WHERE model = 'Card' AND JSON_UNQUOTE(JSON_EXTRACT(object, '$.type')) IS NOT NULL;"])
-      (t2/query ["UPDATE revision
-                 SET object = JSON_REMOVE(object, '$.type')
-                 WHERE model = 'Card' AND JSON_UNQUOTE(JSON_EXTRACT(object, '$.type')) IS NOT NULL;"]))
-
-    (:h2 :mariadb)
-    (let [rollback! (fn [revision]
-                      (let [object     (json/decode+kw (:object revision))
-                            new-object (-> object
-                                           (assoc :dataset (= (:type object) "model"))
-                                           (dissoc :type))]
-                        (t2/query {:update :revision
-                                   :set    {:object (json/encode new-object)}
-                                   :where  [:= :id (:id revision)]})))]
-      (run! rollback! (t2/reducible-query {:select [:*]
-                                           :from   [:revision]
-                                           :where  [:= :model "Card"]})))))
+  (update-card-revision-objects! :dataset (fn [object]
+                                            (assoc object :type (if (:dataset object) "model" "question"))))
+  (update-card-revision-objects! :type (fn [object]
+                                         (-> object
+                                             (assoc :dataset (= (:type object) "model"))
+                                             (dissoc :type)))))
 
 (define-migration DeleteScanFieldValuesTriggerForDBThatTurnItOff
   ;; If you config scan field values for a DB to either "Only when adding a new filter widget" or "Never, I’ll do this manually if I need to"
@@ -1114,44 +1060,36 @@
       ;; use the table, not model/Database because we don't want to trigger the hooks
       (t2/update! :metabase_database :id [:in (map :id dbs)] {:cache_field_values_schedule nil}))))
 
-(defn- hash-bcrypt
-  "Hashes a given plaintext password using bcrypt.  Should be used to hash
-   passwords included in stored user credentials that are to be later verified
-   using `bcrypt-credential-fn`."
-  [password]
-  (BCrypt/hashpw password (BCrypt/gensalt)))
-
 (defn- internal-user-exists? []
-  (pos? (first (vals (t2/query-one {:select [:%count.*] :from :core_user :where [:= :id config/internal-mb-user-id]})))))
+  (pos? (first (vals (t2/query-one {:select [[[:count :*]]] :from :core_user :where [:= :id config/internal-mb-user-id]})))))
 
 (define-migration CreateInternalUser
   ;; the internal user may have been created in a previous version for Metabase Analytics, so don't add it again if it
-  ;; exists already.
+  ;; exists already. It has no password: it is inactive and can never log in, and a password would be copied into
+  ;; `auth_identity` bare by the v58 SQL changesets.
   (when (not (internal-user-exists?))
-    (let [salt     (str (random-uuid))
-          password (hash-bcrypt (str salt (random-uuid)))
-          user     {;; we insert the internal user ID directly because it's
-                    ;; deliberately high enough to not conflict with any other
-                    :id               config/internal-mb-user-id
-                    :password_salt    salt
-                    :password         password
-                    :email            "internal@metabase.com"
-                    :first_name       "Metabase"
-                    :locale           nil
-                    :last_login       nil
-                    :is_active        false
-                    :settings         nil
-                    :type             "internal"
-                    :is_qbnewb        true
-                    :updated_at       nil
-                    :reset_triggered  nil
-                    :is_superuser     false
-                    :login_attributes nil
-                    :reset_token      nil
-                    :last_name        "Internal"
-                    :date_joined      :%now
-                    :sso_source       nil
-                    :is_datasetnewb   true}]
+    (let [user {;; we insert the internal user ID directly because it's
+                ;; deliberately high enough to not conflict with any other
+                :id               config/internal-mb-user-id
+                :password_salt    nil
+                :password         nil
+                :email            "internal@metabase.com"
+                :first_name       "Metabase"
+                :locale           nil
+                :last_login       nil
+                :is_active        false
+                :settings         nil
+                :type             "internal"
+                :is_qbnewb        true
+                :updated_at       nil
+                :reset_triggered  nil
+                :is_superuser     false
+                :login_attributes nil
+                :reset_token      nil
+                :last_name        "Internal"
+                :date_joined      [:now]
+                :sso_source       nil
+                :is_datasetnewb   true}]
       (t2/query {:insert-into :core_user :values [user]}))
     (let [all-users-id (first (vals (t2/query-one {:select [:id] :from :permissions_group :where [:= :name "All Users"]})))
           perms-group  {:user_id config/internal-mb-user-id :group_id all-users-id}]
@@ -1166,7 +1104,7 @@
 (defn- no-user?
   "If there is a user that is not the internal user, we know it's not a fresh install."
   []
-  (zero? (first (vals (t2/query-one {:select [:%count.*] :from :core_user :where [:not= :id config/internal-mb-user-id]})))))
+  (zero? (first (vals (t2/query-one {:select [[[:count :*]]] :from :core_user :where [:not= :id config/internal-mb-user-id]})))))
 
 (defn- no-db?
   "We check there is no database is not present, because the sample database could have been installed from a previous version and be out of
@@ -1174,6 +1112,7 @@
   []
   (nil? (t2/query-one {:select [:*] :from :metabase_database})))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *create-sample-content*
   "If true, we create sample content in the `CreateSampleContent` migration. This is bound to false sometimes in
    load-from-h2, during serialization load, and in some tests because the sample content makes tests slow enough to
@@ -1185,7 +1124,7 @@
 
 (defn- replace-temporals [v]
   (if (isa? (type v) java.time.temporal.Temporal)
-    :%now
+    [:now]
     v))
 
 (defn- table-name->rows [data table-name]
@@ -1209,7 +1148,8 @@
             example-dashboard-id  1
             example-collection-id 2 ;; trash collection is 1
             expected-sample-db-id 1
-            dbs                   (table-name->rows table-name->raw-rows :metabase_database)
+            dbs                   (map #(update % :details encryption/maybe-encrypt)
+                                       (table-name->rows table-name->raw-rows :metabase_database))
             _                     (t2/query {:insert-into :metabase_database :values dbs})
             db-ids                (set (map :id (t2/query {:select :id :from :metabase_database})))]
         ;; If that did not succeed in creating the metabase_database rows we could be reusing a database that
@@ -1239,9 +1179,10 @@
                                           :perm_type     "perms/collection-access"
                                           :perm_value    "read-and-write"
                                           :collection_id example-collection-id}]}))
+              ;; `example-dashboard-id` is encrypted at rest (`:setter :none` defaults to `:when-encryption-key-set`)
               (t2/query {:insert-into :setting
                          :values      [{:key   "example-dashboard-id"
-                                        :value (str example-dashboard-id)}]})))))))
+                                        :value (encryption/maybe-encrypt (str example-dashboard-id))}]})))))))
 
 (comment
   ;; How to create `resources/sample-content.edn` used in `CreateSampleContent`
@@ -1255,6 +1196,7 @@
   (defn- pretty-spit [file-name data]
     (with-open [writer (io/writer file-name)]
       (binding [*out* writer]
+        ;; REPL recipe in (comment): pprints EDN into a file writer, not the console
         #_{:clj-kondo/ignore [:discouraged-var]}
         (pprint/pprint data))))
 
@@ -1405,7 +1347,7 @@
 (defn- raw-setting-value [key]
   (some-> (t2/query-one {:select [:value], :from :setting, :where [:= :key key]})
           :value
-          encryption/maybe-decrypt))
+          encryption/maybe-decrypt-accepting-plaintext))
 
 (define-reversible-migration MigrateUploadsSettings
   (do (when (some-> (raw-setting-value "uploads-enabled") parse-boolean)
@@ -1758,13 +1700,14 @@
 ;; on migrate up:
 ;; - migrate alerts from pulse table to notification table
 ;; - And then on startup new send notification triggers are created by running
-;; [[metabase.notification.task.send/init-send-notification-triggers!]]
+;; [[metabase.notification.task.send-trigger/init-send-notification-triggers!]]
 (define-migration MigrateAlertToNotification
   (pulse-to-notification/migrate-alerts!))
 
 (define-reversible-migration MigrateClickHouseDetailsToMultiDB
   (let [update-one! (fn [{:keys [id details]}]
-                      (let [decrypted-details (encrypted-json-out details)
+                      (let [stored details
+                            decrypted-details (encrypted-json-out details)
                             scan-all-databases? (boolean (:scan-all-databases decrypted-details))
                             db-filters-type (if scan-all-databases? "all" "inclusion")
                             dbname (:dbname decrypted-details)
@@ -1776,7 +1719,7 @@
                                                {:db-filters-type db-filters-type}
                                                (when-not scan-all-databases?
                                                  {:db-filters-patterns db-filters-patterns}))
-                            encrypted-details (encrypted-json-in new-details)]
+                            encrypted-details (encrypted-json-in stored new-details)]
                         (t2/query {:update :metabase_database
                                    :set    {:details encrypted-details}
                                    :where  [:= :id id]})))]
@@ -1784,12 +1727,13 @@
                                            :from   [:metabase_database]
                                            :where  [:= :engine "clickhouse"]})))
   (let [rollback-one! (fn [{:keys [id details]}]
-                        (let [decrypted-details (encrypted-json-out details)
+                        (let [stored details
+                              decrypted-details (encrypted-json-out details)
                               new-details (dissoc decrypted-details
                                                   :enable-multiple-db
                                                   :db-filters-type
                                                   :db-filters-patterns)
-                              encrypted-details (encrypted-json-in new-details)]
+                              encrypted-details (encrypted-json-in stored new-details)]
                           (t2/query {:update :metabase_database
                                      :set    {:details encrypted-details}
                                      :where  [:= :id id]})))]
@@ -2162,8 +2106,8 @@
                                                         :data_source         "metabase-transform"
                                                         :data_authority      "computed"
                                                         :initial_sync_status "complete"
-                                                        :created_at          :%now
-                                                        :updated_at          :%now}]})
+                                                        :created_at          [:now]
+                                                        :updated_at          [:now]}]})
                               (find-table-id db-id schema table-name)
                               (catch Exception _
                                 (find-table-id db-id schema table-name)))))]
@@ -2237,3 +2181,173 @@
                              :where  [:and
                                       [:= :provider "totp"]
                                       [:= :confirmed_at nil]]})))
+
+(define-reversible-migration MigrateLlmProviderSettings
+  (llm-providers/migrate-up!)
+  (llm-providers/migrate-down!))
+
+(define-migration BackfillExampleDashboardIdValueWithAad
+  ;; `CreateSampleContentV2` runs before `setting.value_with_aad` exists, so it writes the setting's legacy `value` only.
+  ;; Integer settings are `:encryption :no`, and versions before 0.58 wrote this row as the plaintext dashboard ID even
+  ;; with a key set, so a numeric `value` is taken as-is; anything else must be the encrypted form newer versions write.
+  (when-let [value (:value (t2/query-one {:select [:value]
+                                          :from   [:setting]
+                                          :where  [:and [:= :key "example-dashboard-id"] [:= :value_with_aad nil]]}))]
+    (let [plain (if (re-matches #"\d+" value)
+                  value
+                  (encryption/maybe-decrypt value))]
+      (t2/query {:update :setting
+                 :set    {:value_with_aad (encryption/maybe-encrypt plain {:aad (mdb.setting/setting-aad "example-dashboard-id")})}
+                 :where  [:= :key "example-dashboard-id"]}))))
+
+;;; MCP v1 retirement: `/api/metabase-mcp` serves the v2 tool surface, which gates every tool on one of six
+;;; coarse scopes. Clients connected to v0.60–v0.63 hold OAuth tokens carrying the per-entity agent scopes
+;;; instead, and no legacy scope satisfies any v2 scope. The MCP endpoint refuses a token with no v2 scope
+;;; with a 401 `invalid_token`, so the client re-authorizes; that re-authorization only validates if the
+;;; client's registered scope snapshot includes the v2 scopes.
+;;;
+;;; The scope strings are literals rather than a read of `metabase.mcp.scope/v2-surface-scopes`: a
+;;; migration's behaviour must be frozen against later edits to that vector.
+
+(def ^:private ^:no-doc mcp-v2-scopes
+  ["agent:content:read"
+   "agent:content:write"
+   "agent:query:run"
+   "agent:sql:run"
+   "agent:delivery:write"
+   "agent:resource:read"])
+
+(defn- json-array-out
+  "Parse a JSON-array column into a vector, tolerating a row that is already a collection. Returns nil
+   for anything that isn't an array — including unparseable JSON — so a malformed row is skipped
+   rather than rewritten."
+  [v]
+  (let [parsed (cond
+                 (string? v) (try (json/decode v) (catch Exception _ nil))
+                 (coll? v)   v)]
+    (when (sequential? parsed)
+      (vec parsed))))
+
+(define-migration WidenDynamicOAuthClientScopesForMcpV2
+  ;; Raise the ceiling. Dynamically registered clients snapshot the scope set that
+  ;; existed when they registered, and `validate-scope` rejects any requested scope absent from that
+  ;; snapshot. Without this a user who re-authorizes is answered `400 invalid_request`, rendered raw
+  ;; in the browser tab, because `/oauth/authorize` validates before narrowing. Widening the snapshot
+  ;; grants nothing on its own: consent still happens per-authorization.
+  (run! (fn [{:keys [id scopes]}]
+          (when-let [existing (json-array-out scopes)]
+            (let [widened (into existing (remove (set existing)) mcp-v2-scopes)]
+              (when-not (= widened existing)
+                (t2/query {:update :oauth_client
+                           :set    {:scopes (json/encode widened)}
+                           :where  [:= :id id]})))))
+        (t2/reducible-query {:select [:id :scopes]
+                             :from   [:oauth_client]
+                             :where  [:= :registration_type "dynamic"]})))
+
+(define-migration RevokeLegacyMcpOAuthTokens
+  ;; Kept as a no-op. The MCP endpoint refuses legacy-scoped tokens with a 401 `invalid_token`, so the
+  ;; client re-authorizes and revoking the tokens adds nothing. The changeset stays so that instances
+  ;; which already ran it can still roll back past it.
+  nil)
+
+(define-migration MoveDataAppResourceCollectionsToTheirNamespace
+  ;; Every data app owns a resource collection, a root collection of the `data-apps` namespace, from its insert
+  ;; on (see `metabase-enterprise.data-apps.models.data-app`). Collections created before the namespace existed sit
+  ;; in the default namespace; an app whose collection was deleted has none. Both are brought to the invariant here.
+  (t2/query {:update :collection
+             :set    {:namespace "data-apps"}
+             :where  [:exists ^:allow-subquery {:select [1]
+                                                :from   [:data_app]
+                                                :where  [:= :data_app.resource_collection_id :collection.id]}]})
+  (run! (fn [{:keys [id name]}]
+          (let [collection-name (str "Data App: " name)
+                ;; slugified as the Collection model does (`collection-slug-max-length`), so a later rename changes nothing
+                collection-id   (t2/insert-returning-pk! :collection {:name       collection-name
+                                                                      :slug       (u/slugify collection-name {:max-length 510})
+                                                                      :location   "/"
+                                                                      :namespace  "data-apps"
+                                                                      :entity_id  (u/generate-nano-id)
+                                                                      :created_at [:now]})]
+            (t2/query {:update :data_app
+                       :set    {:resource_collection_id collection-id}
+                       :where  [:= :id id]})))
+        (t2/reducible-query {:select [:id :name]
+                             :from   [:data_app]
+                             :where  [:= :resource_collection_id nil]})))
+
+(define-migration DeleteDataAppDrafts
+  ;; A draft reserved a data app's slug and resources before the app existed, for the SDK's query sync, which is
+  ;; gone. A draft has no bundle and can never be served, so the row goes, with the permission group made for it,
+  ;; as deleting an app deletes both. Its collection goes too when nothing was put in it; one that holds content
+  ;; stays for an admin to look at.
+  (doseq [{:keys [id resource_collection_id permission_group_id]} (t2/select :data_app :draft true)]
+    (t2/query {:delete-from :data_app :where [:= :id id]})
+    (when permission_group_id
+      (t2/query {:delete-from :permissions_group :where [:= :id permission_group_id]}))
+    (when resource_collection_id
+      (let [in-collection (fn [table] (t2/exists? table :collection_id resource_collection_id))
+            location      (str "/" resource_collection_id "/")]
+        (when-not (or (some in-collection [:report_card :action :report_dashboard :document :timeline :pulse
+                                           :native_query_snippet :metabase_table :transform])
+                      (t2/exists? :collection :location [:like (str location "%")]))
+          (t2/query {:delete-from :permissions :where [:= :collection_id resource_collection_id]})
+          (t2/query {:delete-from :collection :where [:= :id resource_collection_id]}))))))
+
+(defn- segment-definition-fragment
+  "The decoded `definition` of a segment when it is a bare MBQL 4 fragment, such as `{\"filter\" [...]}`, and nil when
+  it is empty or a full query already."
+  [definition]
+  (let [parsed (try (json/decode definition) (catch Exception _ nil))]
+    (when (and (map? parsed)
+               (seq parsed)
+               (not-any? #(contains? parsed %) ["lib/type" "type" "database"]))
+      parsed)))
+
+(define-migration UpgradeSegmentDefinitionFragments
+  (run! (fn [{:keys [id definition table_id db_id]}]
+          (when-let [fragment (segment-definition-fragment definition)]
+            (t2/query {:update :segment
+                       :set    {:definition (json/encode {"database" db_id
+                                                          "type"     "query"
+                                                          "query"    (merge {"source-table" table_id}
+                                                                            (dissoc fragment "aggregation"))})}
+                       :where  [:= :id id]})))
+        (t2/reducible-query {:select [:segment.id :segment.definition :segment.table_id :metabase_table.db_id]
+                             :from   [:segment]
+                             :join   [:metabase_table [:= :metabase_table.id :segment.table_id]]})))
+
+(defn- unused-tag-name
+  "The first of `name` followed by \" (2)\", \" (3)\", ... that no transform tag has, cut to fit the column."
+  [name]
+  (let [max-length 254]
+    (->> (iterate inc 2)
+         (map (fn [n]
+                (let [suffix (str " (" n ")")]
+                  (str (subs name 0 (min (count name) (- max-length (count suffix)))) suffix))))
+         (remove #(t2/exists? :transform_tag :name %))
+         first)))
+
+(define-migration RenameDuplicateTransformTags
+  (doseq [{tag-name :name} (t2/query {:select   [:name]
+                                      :from     [:transform_tag]
+                                      :group-by [:name]
+                                      :having   [:> [:count :*] 1]})
+          id               (rest (t2/select-pks-vec :transform_tag :name tag-name {:order-by [[:id :asc]]}))]
+    (t2/query {:update :transform_tag
+               :set    {:name (unused-tag-name tag-name)}
+               :where  [:= :id id]})))
+
+(define-migration RenumberDuplicateDashboardCardSeriesPositions
+  (doseq [dashcard-id (into #{}
+                            (map :dashboardcard_id)
+                            (t2/query {:select   [:dashboardcard_id]
+                                       :from     [:dashboardcard_series]
+                                       :group-by [:dashboardcard_id :position]
+                                       :having   [:> [:count :*] 1]}))
+          [position id] (map-indexed vector (t2/select-pks-vec :dashboardcard_series
+                                                               :dashboardcard_id dashcard-id
+                                                               {:order-by [[:position :asc] [:id :asc]]}))]
+    (t2/query {:update :dashboardcard_series
+               :set    {:position position}
+               :where  [:= :id id]})))

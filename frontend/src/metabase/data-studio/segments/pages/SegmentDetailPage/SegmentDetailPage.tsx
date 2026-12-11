@@ -6,14 +6,13 @@ import { useUpdateSegmentMutation } from "metabase/api";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { getUserCanWriteSegments } from "metabase/common/data-studio/selectors";
+import { useMetadataToasts } from "metabase/common/hooks";
 import { getDatasetQueryPreviewUrl } from "metabase/data-studio/common/utils/get-dataset-query-preview-url";
-import { useMetadataToasts } from "metabase/metadata/hooks";
+import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
 import { useSelector } from "metabase/redux";
-import type { Route } from "metabase/router";
-import { getMetadata } from "metabase/selectors/metadata";
 import { Button, Group } from "metabase/ui";
 import * as Lib from "metabase-lib";
-import type { Segment } from "metabase-types/api";
+import type { Segment, Table } from "metabase-types/api";
 
 import { SegmentEditor } from "../../components/SegmentEditor";
 import { SegmentHeader } from "../../components/SegmentHeader";
@@ -21,24 +20,23 @@ import { useSegmentQuery } from "../../hooks/use-segment-query";
 import type { SegmentTabUrls } from "../../types";
 
 type SegmentDetailPageProps = {
-  route: Route;
   segment: Segment;
+  table: Table;
   tabUrls: SegmentTabUrls;
   breadcrumbs: ReactNode;
   onRemove: () => Promise<void>;
 };
 
 export function SegmentDetailPage({
-  route,
   segment,
+  table,
   tabUrls,
   breadcrumbs,
   onRemove,
 }: SegmentDetailPageProps) {
-  const metadata = useSelector(getMetadata);
-  const table = metadata.tables[segment.table_id];
+  const buildQuestion = useQuestionFromOptsBuilder();
   const canWriteSegments = useSelector((state) =>
-    getUserCanWriteSegments(state, !!table?.is_published),
+    getUserCanWriteSegments(state, table.collection != null),
   );
   const { sendSuccessToast, sendErrorToast } = useMetadataToasts();
 
@@ -46,18 +44,20 @@ export function SegmentDetailPage({
   const [definition, setDefinition] = useState(segment.definition);
   const [savedSegment, setSavedSegment] = useState(segment);
 
-  const { query, filters } = useSegmentQuery(definition, metadata);
+  const { query, filters } = useSegmentQuery(definition);
 
   const isDirty = useMemo(
     () =>
       description !== (savedSegment.description ?? "") ||
-      !Lib.areLegacyQueriesEqual(definition, savedSegment.definition),
+      !Lib.areQueriesEqual(definition, savedSegment.definition),
     [description, definition, savedSegment],
   );
 
   const isValid = filters.length > 0;
   const previewUrl =
-    filters.length > 0 ? getDatasetQueryPreviewUrl(definition) : undefined;
+    filters.length > 0
+      ? getDatasetQueryPreviewUrl(definition, buildQuestion)
+      : undefined;
 
   const setQuery = useCallback((newQuery: Lib.Query) => {
     setDefinition(Lib.toJsQuery(newQuery));
@@ -134,7 +134,6 @@ export function SegmentDetailPage({
       {canWriteSegments && (
         <LeaveRouteConfirmModal
           key={segment.id}
-          route={route}
           isEnabled={isDirty && !isSaving}
         />
       )}

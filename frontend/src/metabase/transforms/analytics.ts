@@ -1,14 +1,84 @@
 import { trackSimpleEvent } from "metabase/analytics";
 import type {
+  CollectionId,
   IndexKind,
   InspectorCardId,
   InspectorLensId,
+  TransformDagDirection,
   TransformId,
   TransformJobId,
 } from "metabase-types/api";
 
 /** Lens ID concatenated with params */
 type LensKey = string;
+
+export type TransformDeletedTriggeredFrom =
+  | "transform_page"
+  | "content_diagnostics";
+
+export async function deleteTransformAndTrack({
+  deleteTransform,
+  transformId,
+  triggeredFrom,
+}: {
+  deleteTransform: () => Promise<unknown>;
+  transformId: TransformId;
+  triggeredFrom: TransformDeletedTriggeredFrom;
+}): Promise<void> {
+  const startTime = performance.now();
+  const track = (result: "success" | "failure") =>
+    trackSimpleEvent({
+      event: "transform_deleted",
+      target_id: transformId,
+      triggered_from: triggeredFrom,
+      duration_ms: Math.trunc(performance.now() - startTime),
+      result,
+    });
+
+  try {
+    await deleteTransform();
+    track("success");
+  } catch (error) {
+    track("failure");
+    throw error;
+  }
+}
+
+type TransformsFolderDeletedEventDetail =
+  | "transforms_only"
+  | "transforms_and_tables";
+
+export async function deleteTransformsFolderAndTrack({
+  deleteFolder,
+  collectionId,
+  deleteTables,
+}: {
+  deleteFolder: () => Promise<unknown>;
+  collectionId: CollectionId;
+  deleteTables: boolean;
+}): Promise<void> {
+  const startTime = performance.now();
+  const eventDetail: TransformsFolderDeletedEventDetail = deleteTables
+    ? "transforms_and_tables"
+    : "transforms_only";
+  const track = (result: "success" | "failure") =>
+    trackSimpleEvent({
+      event: "transform_folder_deleted",
+      target_id: Number(collectionId),
+      triggered_from: "transform_list_page",
+      event_detail: eventDetail,
+      duration_ms: Math.trunc(performance.now() - startTime),
+      result,
+    });
+
+  try {
+    await deleteFolder();
+    track("success");
+  } catch (error) {
+    track("failure");
+    throw error;
+  }
+}
 
 export function trackTransformTriggerManualRun({
   transformId,
@@ -21,6 +91,20 @@ export function trackTransformTriggerManualRun({
   });
 }
 
+export function trackTransformTriggerDagRun({
+  transformId,
+  direction,
+}: {
+  transformId: TransformId;
+  direction: TransformDagDirection;
+}) {
+  trackSimpleEvent({
+    event: "transform_trigger_dag_run",
+    target_id: transformId,
+    event_detail: direction,
+  });
+}
+
 export function trackTransformJobTriggerManualRun({
   jobId,
 }: {
@@ -29,6 +113,17 @@ export function trackTransformJobTriggerManualRun({
   trackSimpleEvent({
     event: "transform_job_trigger_manual_run",
     target_id: jobId,
+  });
+}
+
+export function trackTransformRunsViewToggled({
+  view,
+}: {
+  view: "detailed" | "grouped";
+}) {
+  trackSimpleEvent({
+    event: "transform_runs_view_toggled",
+    event_detail: view,
   });
 }
 

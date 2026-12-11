@@ -1,22 +1,30 @@
 (ns metabase.xrays.api.automagic-dashboards-test
-  {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.xrays.api.automagic-dashboards-test]}}}}}}
+  {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query     {:namespaces [metabase.xrays.api.automagic-dashboards-test]}
+                                                            metabase.test.data/run-mbql-query {:namespaces [metabase.xrays.api.automagic-dashboards-test]}}}}}}
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
    [malli.core :as mc]
+   [metabase.api.macros :as api.macros]
+   [metabase.collections.models.collection :as collection]
    [metabase.indexed-entities.models.model-index :as model-index]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.query-processor.test :as qp]
+   [metabase.sample-data.core :as sample-data]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.xrays.api.automagic-dashboards :as api.magic]
+   [metabase.xrays.automagic-dashboards.schema :as ads]
    [metabase.xrays.automagic-dashboards.util :as magic.util]
-   [metabase.xrays.test-util.automagic-dashboards :refer [with-rollback-only-transaction]]
+   [metabase.xrays.test-util.automagic-dashboards :refer [mbql5-cell-query with-rollback-only-transaction]]
    [metabase.xrays.test-util.domain-entities :as test.de]
    [metabase.xrays.test-util.transforms :as transforms.test]
    [metabase.xrays.transforms.core :as tf]
@@ -30,6 +38,13 @@
   (fn [thunk]
     (mt/id)
     (thunk)))
+
+(defn- segment-definition
+  "A full query on `table-id` filtered by `field-id` greater than `value`."
+  [table-id field-id value]
+  (let [mp (mt/metadata-provider)]
+    (lib/filter (lib/query mp (lib.metadata/table mp table-id))
+                (lib/> (lib.metadata/field mp field-id) value))))
 
 (defn- dashcards-schema-check
   [dashcards]
@@ -121,8 +136,7 @@
                         (mt/user-http-request :crowberto :get 200 (format "dashboard/%d" (u/the-id saved-dashboard)))))))))))))
 
 (deftest segment-xray-test
-  (mt/with-temp [:model/Segment {segment-id :id} {:table_id   (mt/id :venues)
-                                                  :definition {:filter [:> [:field (mt/id :venues :price) nil] 10]}}]
+  (mt/with-temp [:model/Segment {segment-id :id} {:definition (segment-definition (mt/id :venues) (mt/id :venues :price) 10)}]
     (testing "GET /api/automagic-dashboards/segment/:id"
       (is (some? (api-call! "segment/%s" [segment-id]))))
     (testing "GET /api/automagic-dashboards/segment/:id/rule/example/indepth"
@@ -132,13 +146,18 @@
   (testing "GET /api/automagic-dashboards/field/:id"
     (is (some? (api-call! "field/%s" [(mt/id :venues :price)])))))
 
+(defn- encoded-cell-query
+  "Base64-encode `legacy-filter-clause` as the MBQL 5 cell query of an X-Ray URL."
+  [legacy-filter-clause]
+  (magic.util/encode-base64-json (mbql5-cell-query legacy-filter-clause)))
+
 (defn- revoke-collection-permissions!
   [collection-id]
   (perms/revoke-collection-permissions! (perms-group/all-users) collection-id))
 
 (deftest question-xray-test
   (mt/with-non-admin-groups-no-root-collection-perms
-    (let [cell-query (magic.util/encode-base64-json [:> [:field (mt/id :venues :price) nil] 5])]
+    (let [cell-query (encoded-cell-query [:> [:field (mt/id :venues :price) nil] 5])]
       (doseq [test-fn
               [(fn [collection-id card-id]
                  (testing "GET /api/automagic-dashboards/question/:id"
@@ -165,7 +184,7 @@
   (testing "The API surface of a model (dataset = true) is very much like that of a question,
   even though the underlying API will assert that dataset is true and the returned dashboard will be different."
     (mt/with-non-admin-groups-no-root-collection-perms
-      (let [cell-query (magic.util/encode-base64-json [:> [:field (mt/id :venues :price) nil] 5])]
+      (let [cell-query (encoded-cell-query [:> [:field (mt/id :venues :price) nil] 5])]
         (doseq [test-fn
                 [(fn [collection-id card-id]
                    (testing "GET /api/automagic-dashboards/model/:id"
@@ -210,8 +229,7 @@
   (let [query (magic.util/encode-base64-json
                (mt/mbql-query venues
                  {:filter [:> $price 10]}))
-        cell-query (magic.util/encode-base64-json
-                    [:> [:field (mt/id :venues :price) nil] 5])]
+        cell-query (encoded-cell-query [:> [:field (mt/id :venues :price) nil] 5])]
     (testing "GET /api/automagic-dashboards/adhoc/:query"
       (is (some? (api-call! "adhoc/%s" [query]))))
     (testing "GET /api/automagic-dashboards/adhoc/:query/cell/:cell-query"
@@ -223,8 +241,7 @@
 
 (def ^:private segment
   (delay
-    {:table_id   (mt/id :venues)
-     :definition {:filter [:> [:field (mt/id :venues :price) nil] 10]}}))
+    {:definition (segment-definition (mt/id :venues) (mt/id :venues :price) 10)}))
 
 (deftest comparisons-test
   (mt/with-temp [:model/Segment {segment-id :id} @segment]
@@ -242,34 +259,39 @@
                       [(->> (mt/mbql-query venues
                               {:filter [:> $price 10]})
                             (magic.util/encode-base64-json))
-                       (->> [:= [:field (mt/id :venues :price) nil] 15]
-                            (magic.util/encode-base64-json))
+                       (encoded-cell-query [:= [:field (mt/id :venues :price) nil] 15])
                        segment-id]))))))
 
 (deftest compare-nested-query-test
   (testing "Ad-hoc X-Rays should work for queries have Card source queries (#15655)"
     (let [card-query (mt/native-query {:query "select * from people"})]
-      (mt/with-temp [:model/Collection {collection-id :id} {}
-                     :model/Card       {card-id :id} (merge
-                                                      (mt/card-with-source-metadata-for-query card-query)
-                                                      {:name            "15655_Q1"
-                                                       :collection_id   collection-id})]
-        (let [query      {:database (mt/id)
-                          :type     :query
-                          :query    {:source-table (format "card__%d" card-id)
-                                     :breakout     [[:field "SOURCE" {:base-type :type/Text}]]
-                                     :aggregation  [[:count]]}}
-              cell-query [:= [:field "SOURCE" {:base-type :type/Text}] "Affiliate"]]
-          (testing "X-Ray"
-            (is (some? (api-call! "adhoc/%s/cell/%s"
-                                  (map magic.util/encode-base64-json [query cell-query])
-                                  #(revoke-collection-permissions! collection-id)))))
-          (perms/grant-collection-read-permissions! (perms-group/all-users) collection-id)
-          (testing "Compare"
-            (is (some? (api-call! "adhoc/%s/cell/%s/compare/table/%s"
-                                  (concat (map magic.util/encode-base64-json [query cell-query])
-                                          [(format "card__%d" card-id)])
-                                  #(revoke-collection-permissions! collection-id))))))))))
+      (mt/with-model-cleanup [:model/Collection]
+        (let [{collection-id :id} (first (collection/create-collections! [{:name (mt/random-name) :location "/"}]))]
+          (mt/with-temp [:model/Card {card-id :id} (merge
+                                                    (mt/card-with-source-metadata-for-query card-query)
+                                                    {:name            "15655_Q1"
+                                                     :collection_id   collection-id})]
+            (let [query      {:database (mt/id)
+                              :type     :query
+                              :query    {:source-table (format "card__%d" card-id)
+                                         :breakout     [[:field "SOURCE" {:base-type :type/Text}]]
+                                         :aggregation  [[:count]]}}
+                  cell-query (mbql5-cell-query [:= [:field "SOURCE" {:base-type :type/Text}] "Affiliate"])]
+              (testing "X-Ray"
+                (is (some? (api-call! "adhoc/%s/cell/%s"
+                                      (map magic.util/encode-base64-json [query cell-query])
+                                      #(revoke-collection-permissions! collection-id)))))
+              (perms/grant-collection-read-permissions! (perms-group/all-users) collection-id)
+              (testing "Compare"
+                (is (some? (api-call! "adhoc/%s/cell/%s/compare/table/%s"
+                                      (concat (map magic.util/encode-base64-json [query cell-query])
+                                              [(format "card__%d" card-id)])
+                                      #(revoke-collection-permissions! collection-id)))))
+              (testing "Compare with question"
+                (is (some? (api-call! "adhoc/%s/cell/%s/compare/question/%s"
+                                      (concat (map magic.util/encode-base64-json [query cell-query])
+                                              [card-id])
+                                      #(revoke-collection-permissions! collection-id))))))))))))
 
 ;;; ------------------- Transforms -------------------
 
@@ -305,13 +327,6 @@
                                       :dataset_query
                                       qp/process-query))))))))))))
 
-(deftest cards-have-can-run-adhoc-query-test
-  (api-call! "table/%s" [(mt/id :venues)]
-             (constantly true)
-             (fn [dashboard]
-               (is (every? #(get-in % [:card :can_run_adhoc_query])
-                           (filter :card (:dashcards dashboard)))))))
-
 ;;; ------------------- Index Entities Xrays -------------------
 
 (deftest add-source-model-link-auto-width-test
@@ -331,16 +346,14 @@
   (mt/with-temp [:model/Card model {:type          :model
                                     :dataset_query query}]
     (t2/with-transaction [_conn nil {:rollback-only true}]
-      (let [model-index (model-index/create {:model-id   (:id model)
-                                             :pk-ref     pk-ref
-                                             :value-ref  value-ref
-                                             :creator-id (mt/user->id :crowberto)})]
+      (let [model-index (first (model-index/create-model-indexes! [{:model-id   (:id model)
+                                                                    :pk-ref     pk-ref
+                                                                    :value-ref  value-ref
+                                                                    :creator-id (mt/user->id :crowberto)}]))]
         (model-index/add-values! model-index)
-        (f {:model             model
-            :model-index       (t2/select-one :model/ModelIndex :id (:id model-index))
-            :model-index-value (t2/select-one :model/ModelIndexValue
-                                              :model_index_id (:id model-index)
-                                              :model_pk 1)})))))
+        (f {:model       model
+            :model-index (t2/select-one :model/ModelIndex :id (:id model-index))
+            :model-pk    1})))))
 
 (defmacro with-indexed-model!
   "Creates a model based on `query-info`, which is indexed.
@@ -358,10 +371,10 @@
   [:fn neg-int?])
 
 (defn- expected-filters
-  [{:keys [model-index-value] :as info}]
+  [{:keys [model-pk] :as info}]
   (let [linked-tables (api.magic/linked-entities info)]
     (into #{} (map (fn [{fk-id :linked-field-id}]
-                     [:= [:field fk-id nil] (:model_pk model-index-value)]))
+                     [:= [:field fk-id nil] model-pk]))
           linked-tables)))
 
 (defn- cards-have-filters?
@@ -386,22 +399,22 @@
                                                    :virtual_card        {:display :text},
                                                    :dashcard.background false,
                                                    :text.align_vertical :bottom}}]}
-            (#'api.magic/create-linked-dashboard {:model             nil
-                                                  :linked-tables     ()
-                                                  :model-index       nil
-                                                  :model-index-value nil})))))
+            (#'api.magic/create-linked-dashboard {:model         nil
+                                                  :linked-tables ()
+                                                  :model-index   nil
+                                                  :model-pk      1})))))
 
 (deftest create-linked-dashboard-test-regular-queries
   (mt/dataset test-data
     (testing "x-ray an mbql model"
-      (with-indexed-model! [{:keys [model model-index model-index-value]}
+      (with-indexed-model! [{:keys [model model-index model-pk]}
                             {:query     (mt/mbql-query products)
                              :pk-ref    (mt/$ids :products $id)
                              :value-ref (mt/$ids :products $title)}]
         (let [dash (#'api.magic/create-linked-dashboard
-                    {:model             model
-                     :model-index       model-index
-                     :model-index-value model-index-value
+                    {:model       model
+                     :model-index model-index
+                     :model-pk    model-pk
                      :linked-tables     (mt/$ids [{:linked-table-id $$reviews
                                                    :linked-field-id %reviews.product_id}
                                                   {:linked-table-id $$orders
@@ -424,16 +437,14 @@
                          (group-by :dashboard_tab_id)
                          vals
                          (map first)))))
-          (testing "The generated dashboard has a meaningful name and description"
-            (is (true?
-                 (and
-                  (str/includes? (:name dash) (:name model))
-                  (str/includes? (:name dash) (:name model-index-value)))))
-            (is (true? (str/includes? (:description dash) (:name model-index-value)))))
+          (testing "Without an indexed value the dashboard is named after the model and the pk"
+            (is (str/includes? (:name dash) (:name model)))
+            (is (str/includes? (:name dash) (str model-pk)))
+            (is (str/includes? (:description dash) (:name model))))
           (testing "All query cards have the correct filters"
-            (let [pk-filters (expected-filters {:model             model
-                                                :model-index       model-index
-                                                :model-index-value model-index-value})]
+            (let [pk-filters (expected-filters {:model       model
+                                                :model-index model-index
+                                                :model-pk    model-pk})]
               (cards-have-filters? (:dashcards dash) pk-filters))))))
     (testing "X-ray a native model"
       (letfn [(lower [x] (u/lower-case-en x))
@@ -454,12 +465,12 @@
               id-field-ref    (:field_ref (by-id results-meta "id"))
               title-field-ref (:field_ref (by-id results-meta "title"))
               id-field-id     (mt/id :products :id)]
-          (with-indexed-model! [{:keys [model model-index model-index-value]}
+          (with-indexed-model! [{:keys [model model-index model-pk]}
                                 {:query     (mt/native-query {:query "select * from products"})
                                  :pk-ref    id-field-ref
                                  :value-ref title-field-ref}]
             ;; need user metadata edits to find linked tables to an otherwise opaque native query
-            (t2/update! :model/Card (:id model)
+            (t2/update! :model/Card :id (:id model)
                         {:result_metadata (annotating results-meta id-field-ref
                                                       #(assoc % :id id-field-id))})
             (assert (= (-> (t2/select-one-fn :result_metadata :model/Card
@@ -469,9 +480,9 @@
                     "Metadata not updated with the mapping to the database column")
             (let [model (t2/select-one 'Card :id (:id model))
                   dash  (#'api.magic/create-linked-dashboard
-                         {:model             model
-                          :model-index       model-index
-                          :model-index-value model-index-value
+                         {:model       model
+                          :model-index model-index
+                          :model-pk    model-pk
                           :linked-tables     (mt/$ids [{:linked-table-id $$reviews
                                                         :linked-field-id %reviews.product_id}
                                                        {:linked-table-id $$orders
@@ -482,22 +493,22 @@
                         :name "A look at Orders" :position 1}]
                       (:tabs dash)))
               (testing "All query cards have the correct filters"
-                (let [pk-filters (expected-filters {:model             model
-                                                    :model-index       model-index
-                                                    :model-index-value model-index-value})]
+                (let [pk-filters (expected-filters {:model       model
+                                                    :model-index model-index
+                                                    :model-pk    model-pk})]
                   (cards-have-filters? (:dashcards dash) pk-filters))))))))))
 
 (deftest create-linked-dashboard-test-single-link
   (mt/dataset test-data
     (testing "with only single linked table"
-      (with-indexed-model! [{:keys [model model-index model-index-value]}
+      (with-indexed-model! [{:keys [model model-index model-pk]}
                             {:query     (mt/mbql-query people)
                              :pk-ref    (mt/$ids :people $id)
                              :value-ref (mt/$ids :people $email)}]
         (let [dash (#'api.magic/create-linked-dashboard
-                    {:model             model
-                     :model-index       model-index
-                     :model-index-value model-index-value
+                    {:model       model
+                     :model-index model-index
+                     :model-pk    model-pk
                      :linked-tables     (mt/$ids [{:linked-table-id $$orders
                                                    :linked-field-id %orders.user_id}])})]
           ;; FE has a bug where it doesn't fire off queries for cards if there's only a single tab. So we hack around
@@ -512,17 +523,65 @@
                                               :model   "dataset"
                                               :display "table"}}}}
                     (->> dash :dashcards first))))
-          (testing "The generated dashboard has a meaningful name and description"
-            (is (true?
-                 (and
-                  (str/includes? (:name dash) (:name model))
-                  (str/includes? (:name dash) (:name model-index-value)))))
-            (is (true? (str/includes? (:description dash) (:name model-index-value)))))
+          (testing "Without an indexed value the dashboard is named after the model and the pk"
+            (is (str/includes? (:name dash) (:name model)))
+            (is (str/includes? (:name dash) (str model-pk)))
+            (is (str/includes? (:description dash) (:name model))))
           (testing "All query cards have the correct filters"
-            (let [pk-filters (expected-filters {:model             model
-                                                :model-index       model-index
-                                                :model-index-value model-index-value})]
+            (let [pk-filters (expected-filters {:model       model
+                                                :model-index model-index
+                                                :model-pk    model-pk})]
               (cards-have-filters? (:dashcards dash) pk-filters))))))))
+
+(defn- linked-pk-filter-values
+  "For every query card in `dashcards` (MBQL 5 over the wire), the value its `=` filter on one of `fk-field-ids`
+  compares against, or nil when it has no such filter."
+  [dashcards fk-field-ids]
+  (for [{:keys [card]} dashcards
+        :let [query (:dataset_query card)]
+        :when query]
+    (some (fn [[op _opts [_ _ field-id] value]]
+            (when (and (= "=" op) (contains? fk-field-ids field-id))
+              value))
+          (-> query :stages first :filters))))
+
+(deftest model-index-primary-key-endpoint-does-not-expose-indexed-values-test
+  (testing "GET /api/automagic-dashboards/model_index/:model-index-id/primary_key/:pk-id"
+    (mt/dataset test-data
+      (mt/with-temp [:model/Card model (mt/card-with-metadata {:type          :model
+                                                               :table_id      (mt/id :products)
+                                                               :dataset_query (mt/mbql-query products)})]
+        (mt/with-model-cleanup [:model/ModelIndex]
+          (let [model-index  (first (model-index/create-model-indexes! [{:model-id   (:id model)
+                                                                         :pk-ref     (mt/$ids :products $id)
+                                                                         :value-ref  (mt/$ids :products $title)
+                                                                         :creator-id (mt/user->id :crowberto)}]))
+                ;; a value no warehouse row carries, so its presence anywhere in a response is unambiguous
+                sentinel     "SENTINEL-INDEXED-VALUE-7f3a"
+                url          (format "automagic-dashboards/model_index/%d/primary_key/1" (:id model-index))
+                fk-field-ids (mt/$ids #{%orders.product_id %reviews.product_id})]
+            (model-index/add-values! model-index)
+            (t2/update! :model/ModelIndexValue {:model_index_id (:id model-index) :model_pk 1} {:name sentinel})
+            (testing "an admin gets a dashboard filtered on the pk from the URL, titled with the record's value as
+                      read through the QP -- never the cached one"
+              (let [dash       (mt/user-http-request :crowberto :get 200 url)
+                    pk-filters (linked-pk-filter-values (:dashcards dash) fk-field-ids)
+                    title      (-> (mt/run-mbql-query products {:filter [:= $id 1] :fields [$title]}) mt/rows ffirst)]
+                (is (not (str/includes? (json/encode dash) sentinel)))
+                (is (= (format "Here's a look at \"%s\" from \"%s\"" title (:name model)) (:name dash)))
+                (is (str/includes? (:description dash) title))
+                (is (seq pk-filters))
+                (is (every? #{1} pk-filters))))
+            (testing "a user with read access to the model but no data permissions gets neither value: the title
+                      falls back to the pk"
+              (mt/with-no-data-perms-for-all-users!
+                (let [dash (mt/user-http-request :rasta :get 200 url)]
+                  (is (not (str/includes? (json/encode dash) sentinel)))
+                  (is (= (format "Here's a look at \"%s\" #1" (:name model)) (:name dash))))))
+            (testing "a pk with no indexed value still yields a dashboard, so existence is not confirmed either"
+              (is (map? (mt/user-http-request :crowberto :get 200
+                                              (format "automagic-dashboards/model_index/%d/primary_key/999999"
+                                                      (:id model-index))))))))))))
 
 ;; ------------------------------------------------ `show` limit test  -------------------------------------------------
 ;; Historically, the used params are `nil` and "all", so this tests the integer case.
@@ -550,8 +609,7 @@
 
 (deftest ^:parallel segment-xray-show-param-test
   (testing "x-ray of a segment with show set reduces the number of returned cards"
-    (mt/with-temp [:model/Segment {segment-id :id} {:table_id   (mt/id :venues)
-                                                    :definition {:filter [:> [:field (mt/id :venues :price) nil] 10]}}]
+    (mt/with-temp [:model/Segment {segment-id :id} {:definition (segment-definition (mt/id :venues) (mt/id :venues :price) 10)}]
       (let [show-limit 1
             {:keys [base-count show-count]} (card-count-check show-limit "segment/%s" [segment-id])]
         (testing "The non-slimmed dashboard isn't already at \"limit\" cards"
@@ -573,7 +631,7 @@
     (mt/with-temp [:model/Card {card-id :id} {:table_id      (mt/id :venues)
                                               :dataset_query (mt/mbql-query venues
                                                                {:filter [:> $price 10]})}]
-      (let [cell-query (magic.util/encode-base64-json [:> [:field (mt/id :venues :price) nil] 5])
+      (let [cell-query (encoded-cell-query [:> [:field (mt/id :venues :price) nil] 5])
             show-limit 2
             {:keys [base-count show-count]} (card-count-check show-limit "question/%s/cell/%s" [card-id cell-query])]
         (testing "The non-slimmed dashboard isn't already at \"limit\" cards"
@@ -590,8 +648,7 @@
                                                               [(->> (mt/mbql-query venues
                                                                       {:filter [:> $price 10]})
                                                                     (magic.util/encode-base64-json))
-                                                               (->> [:= [:field (mt/id :venues :price) nil] 15]
-                                                                    (magic.util/encode-base64-json))
+                                                               (encoded-cell-query [:= [:field (mt/id :venues :price) nil] 15])
                                                                segment-id])]
         (testing "The slimmed dashboard produces less than the base dashboard"
           ;;NOTE - Comparisons produce multiple dashboards and merge the results, so you don't get exactly `show-limit` cards
@@ -605,9 +662,97 @@
 
 (deftest ^:parallel allow-equals-in-base-64-encoding-for-now-test
   (testing "Allow `=` in the route part of X-Rays API requests... for now"
-    (doseq [schema [::api.magic/base-64-encoded-json
-                    ::api.magic/entity-id-or-query]]
+    (doseq [schema [::api.magic/entity-id-or-query]]
       (testing schema
         (let [pattern (:api/regex (mc/properties (mr/resolve-schema schema)))]
           (assert (instance? java.util.regex.Pattern pattern))
-          (is (re= pattern "0IjoieWVhciJ9XV19LCJkYXRhYmFzZSI6MX0=")))))))
+          (is (re-matches pattern "0IjoieWVhciJ9XV19LCJkYXRhYmFzZSI6MX0=")))))))
+
+(deftest ^:parallel cell-query-decode-strips-extra-properties-test
+  (testing "the ::cell-query schema decodes a base64 JSON filter clause, validates it, and strips undeclared properties"
+    (let [encoded (u/encode-base64 (json/encode [">" {:a 1 :a/b 2} ["field" {} 1] 10]))
+          result  (api.macros/decode-and-validate-params :query ::api.magic/cell-query encoded)]
+      (is (mr/validate ::ads/root.cell-query result)
+          "decoded cell query is a valid filter clause")
+      (is (= :> (first result)))
+      (let [opts (second result)]
+        (is (map? opts))
+        (is (not (contains? opts :a)))
+        (is (not (contains? opts :a/b)))))))
+
+(deftest ^:parallel mbql5-cell-query-test
+  (testing "X-Ray endpoints take the cell query the FE sends: an MBQL 5 filter clause as JSON, base64-encoded"
+    (let [mp            (mt/metadata-provider)
+          adhoc-query   (magic.util/encode-base64-json (lib/query mp (lib.metadata/table mp (mt/id :venues))))
+          filter-clause ["=" {"lib/uuid" (str (random-uuid))}
+                         ["field" {"lib/uuid" (str (random-uuid)), "base-type" "type/Integer"} (mt/id :venues :price)]
+                         2]]
+      (testing "the ::cell-query schema"
+        (is (=? [:= {:lib/uuid string?} [:field {:lib/uuid string?, :base-type :type/Integer} (mt/id :venues :price)] 2]
+                (api.macros/decode-and-validate-params
+                 :query ::api.magic/cell-query (u/encode-base64 (json/encode filter-clause))))))
+      (doseq [template ["adhoc/%s/cell/%s"
+                        "adhoc/%s/cell/%s/rule/example/indepth"
+                        (str "adhoc/%s/cell/%s/compare/table/" (mt/id :venues))
+                        (str "adhoc/%s/cell/%s/rule/example/indepth/compare/table/" (mt/id :venues))]]
+        (testing template
+          (let [url (format (str "automagic-dashboards/" template)
+                            adhoc-query
+                            (magic.util/encode-base64-json filter-clause))]
+            (is (=? {:dashcards seq}
+                    (mt/user-http-request :crowberto :get 200 url)))))))))
+
+(deftest ^:parallel cell-comparison-applies-cell-query-test
+  (testing "Comparing a cell with the rest compares the rows the cell query selects against all rows"
+    (let [mp           (mt/metadata-provider)
+          source-field (lib.metadata/field mp (mt/id :people :source))
+          adhoc-query  (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                           (lib/aggregate (lib/count))
+                           (lib/breakout source-field))
+          cell-query   (first (lib/filters (lib/filter adhoc-query (lib/= source-field "Affiliate"))))]
+      (doseq [template [(str "adhoc/%s/cell/%s/compare/table/" (mt/id :people))
+                        (str "adhoc/%s/cell/%s/rule/example/indepth/compare/table/" (mt/id :people))]]
+        (testing template
+          (let [dashboard (mt/user-http-request :crowberto :get 200
+                                                (format (str "automagic-dashboards/" template)
+                                                        (magic.util/encode-base64-json adhoc-query)
+                                                        (magic.util/encode-base64-json cell-query)))]
+            (testing "the dashboard is named after the cell"
+              (is (= "Comparison of Number of People where Source is Affiliate and All People"
+                     (:name dashboard))))
+            (testing "the cards on the cell's side are filtered by the cell query"
+              (is (some (fn [dashcard]
+                          (let [[[tag _opts _field value]] (-> dashcard :card :dataset_query :stages first :filters)]
+                            (= ["=" "Affiliate"] [tag value])))
+                        (:dashcards dashboard))))))))))
+
+(deftest adhoc-query-decode-strips-extra-keys-test
+  (testing "adhoc queries are validated and stripped of the query processor's internal keys"
+    ;; `:qp/stage-had-source-card` is a key the QP adds to a stage while a query runs and that permissions later read,
+    ;; so a client must never be able to send it in through an x-ray's adhoc query.
+    (mt/with-test-user :rasta
+      (let [q      {:database (mt/id)
+                    :type     "query"
+                    :query    {:source-table             (mt/id :venues)
+                               :qp/stage-had-source-card 1}}
+            dq     (:dataset_query (#'api.magic/adhoc-query-instance q))]
+        (is (mr/validate ::ads/query dq)
+            "decoded adhoc query is a valid MBQL query")
+        (is (every? (fn [stage] (not (contains? stage :qp/stage-had-source-card))) (:stages dq))
+            "internal keys are stripped from every stage")))))
+
+(deftest sample-database-number-field-xray-cards-run-test
+  (testing "cards of x-ray for numeric field of sample database only use aggregations its driver supports (#78686)"
+    (mt/with-sample-h2-app-db!
+      (sample-data/extract-and-sync-sample-database!)
+      (mt/with-temp [:model/User {user-id :id} {:is_superuser true}]
+        (mt/with-current-user user-id
+          (let [table-id (t2/select-one-pk :model/Table :name "ANALYTIC_EVENTS")
+                field-id (t2/select-one-pk :model/Field :table_id table-id :name "ID")
+                result   (api.magic/get-automagic-dashboard :field (str field-id) nil)]
+            (is (seq (:dashcards result)))
+            (doseq [dashcard (:dashcards result)
+                    :let     [query (get-in dashcard [:card :dataset_query])]
+                    :when    query]
+              (is (not= :failed (:status (qp/process-query (assoc-in query [:info :context] :ad-hoc))))
+                  (str "card failed: " (get-in dashcard [:card :name]))))))))))

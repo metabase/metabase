@@ -11,7 +11,7 @@
 (deftest update-database-type-test
   (testing "make sure that if a driver reports back a different database-type the Field gets updated accordingly"
     (mt/with-temp [:model/Database db (select-keys (mt/db) [:details :engine])]
-      (sync/sync-database! db)
+      (sync/sync-database! (:id db))
       (let [venues-table (t2/select-one :model/Table :db_id (u/the-id db), :display_name "Venues")]
         ;; ok, now give all the Fields `?` as their `database_type`. (This is what the DB migration does for existing
         ;; Fields)
@@ -21,7 +21,7 @@
           (is (= {:total-fields 52, :updated-fields 6}
                  (sync.util-test/only-step-keys step-info)))
           (is (= {:total-fields 52, :updated-fields 6}
-                 (:task_details task-history)))
+                 (sync.util-test/only-step-keys (:task_details task-history))))
           (testing "The database_type of these Fields should get set to the correct types. Let's see..."
             (is (= #{{:name "PRICE",       :database_type "INTEGER"}
                      {:name "CATEGORY_ID", :database_type "INTEGER"}
@@ -44,11 +44,11 @@
           (is (= {:updated-fields 52, :total-fields 52}
                  (sync.util-test/only-step-keys new-step-info)))
           (is (= {:updated-fields 52, :total-fields 52}
-                 (:task_details new-task-history)))
+                 (sync.util-test/only-step-keys (:task_details new-task-history))))
           (is (= {:updated-fields 6, :total-fields 52}
                  (sync.util-test/only-step-keys after-step-info)))
           (is (= {:updated-fields 6, :total-fields 52}
-                 (:task_details after-task-history)))
+                 (sync.util-test/only-step-keys (:task_details after-task-history))))
           (testing "The database_type of these Fields should get set to the correct types. Let's see..."
             (is (= #{{:name "CATEGORY_ID", :base_type :type/Integer}
                      {:name "LONGITUDE",   :base_type :type/Float}

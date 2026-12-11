@@ -1,17 +1,22 @@
 (ns metabase.timeline.api.timeline-event
   "/api/timeline-event endpoints."
   (:require
+   [medley.core :as m]
    [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.collections.models.collection :as collection]
    [metabase.events.core :as events]
+   [metabase.timeline.db :as timeline.db]
    [metabase.timeline.models.timeline-event :as timeline-event]
+   [metabase.timeline.schema :as timeline.schema]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [metabase.util.malli.schema :as ms]))
+
+(events/derive! :event/timeline-create :metabase/event)
+(events/derive! :event/timeline-update :metabase/event)
+(events/derive! :event/timeline-delete :metabase/event)
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -21,41 +26,35 @@
   "Create a new [[TimelineEvent]]."
   [_route-params
    _query-params
-   {:keys [timestamp time_matters icon timeline_id source question_id] :as body}
-   :- [:map
-       [:name         ms/NonBlankString]
+   {:keys [timestamp time_matters timeline_id source question_id] :as body}
+   :- [:map {:closed true}
+       [:name         ::timeline.schema/name]
        [:description  {:optional true} [:maybe :string]]
        [:timestamp    ms/TemporalString]
-       [:time_matters {:optional true} [:maybe :boolean]]
-       [:timezone     :string]
-       [:icon         {:optional true} [:maybe timeline-event/Icon]]
+       [:time_matters {:optional true} [:maybe ::timeline.schema/time-matters]]
+       [:timezone     timeline-event/Timezone]
+       [:icon         {:optional true} [:maybe ::timeline.schema/icon]]
        [:timeline_id  ms/PositiveInt]
        [:source       {:optional true} [:maybe timeline-event/Source]]
        [:question_id  {:optional true} [:maybe ms/PositiveInt]]
        [:archived     {:optional true} [:maybe :boolean]]]]
   ;; deliberately not using api/check-404 so we can have a useful error message.
-  (let [timeline (t2/select-one :model/Timeline :id timeline_id)]
+  (let [timeline (timeline.db/timeline timeline_id)]
     (when-not timeline
       (throw (ex-info (tru "Timeline with id {0} not found" timeline_id)
                       {:status-code 404})))
-    (api/create-check :model/TimelineEvent {:timeline timeline})
+    (api/create-check :model/TimelineEvent {:timeline_id timeline_id})
     ;; todo: revision system
-    (let [parsed   (if (nil? timestamp)
-                     (throw (ex-info (tru "Timestamp cannot be null") {:status-code 400}))
-                     (u.date/parse timestamp))
-          tl-event (merge (dissoc body :source :question_id)
+    (let [tl-event (merge (m/remove-vals nil? (dissoc body :source :question_id))
                           {:creator_id api/*current-user-id*
-                           :timestamp  parsed}
-                          (when-not icon
-                            {:icon (t2/select-one-fn :icon :model/Timeline :id timeline_id)}))]
+                           :timestamp  (u.date/parse timestamp)})]
       (analytics/track-event! :snowplow/timeline
                               (cond-> {:event         :new-event-created
                                        :time_matters  time_matters
                                        :collection_id (:collection_id timeline)}
                                 (boolean source)      (assoc :source source)
                                 (boolean question_id) (assoc :question_id question_id)))
-      (u/prog1 (first (t2/insert-returning-instances! :model/TimelineEvent tl-event))
-        (events/publish-event! :event/timeline-create {:object (t2/select-one :model/Timeline :id (:timeline_id <>)) :user-id api/*current-user-id*})))))
+      (first (timeline-event/create-timeline-events! [tl-event])))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -63,7 +62,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
   "Fetch the [[TimelineEvent]] with `id`."
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/read-check :model/TimelineEvent id))
 
@@ -73,41 +72,37 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
   "Update a [[TimelineEvent]]."
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
    {:keys [timestamp]
-    :as   timeline-event-updates} :- [:map
-                                      [:name         {:optional true} [:maybe ms/NonBlankString]]
+    :as   timeline-event-updates} :- [:map {:closed true}
+                                      [:name         {:optional true} [:maybe ::timeline.schema/name]]
                                       [:description  {:optional true} [:maybe :string]]
-                                      [:timestamp    {:optional true} [:maybe ms/TemporalString]]
-                                      [:time_matters {:optional true} [:maybe :boolean]]
+                                      [:timestamp    {:optional true} ms/TemporalString]
+                                      [:time_matters {:optional true} [:maybe ::timeline.schema/time-matters]]
                                       [:timezone     {:optional true} [:maybe :string]]
-                                      [:icon         {:optional true} [:maybe timeline-event/Icon]]
+                                      [:icon         {:optional true} ::timeline.schema/icon]
                                       [:timeline_id  {:optional true} [:maybe ms/PositiveInt]]
                                       [:archived     {:optional true} [:maybe :boolean]]]]
-  (let [existing (api/write-check :model/TimelineEvent id)
+  (let [existing (api/check-404 (timeline.db/timeline-event id))
         timeline-event-updates (cond-> timeline-event-updates
-                                 (boolean timestamp) (update :timestamp u.date/parse))]
-    (collection/check-allowed-to-change-collection existing timeline-event-updates)
+                                 (boolean timestamp) (update :timestamp u.date/parse))
+        changes  (u/select-keys-when timeline-event-updates
+                                     :present #{:description :timestamp :timezone :icon :timeline_id :archived}
+                                     :non-nil #{:name :time_matters})]
+    (when (and (api/column-will-change? (:timezone existing) (get changes :timezone ::api/not-provided))
+               (not (some-> (:timezone changes) timeline-event/valid-timezone?)))
+      (throw (ex-info (tru "Invalid Timeline event timezone.") {:status-code 400})))
+    (api/update-check existing changes)
     ;; todo: if we accept a new timestamp, must we require a timezone? gut says yes?
-    (t2/update! :model/TimelineEvent id
-                (u/select-keys-when timeline-event-updates
-                                    :present #{:description :timestamp :time_matters :timezone :icon :timeline_id :archived}
-                                    :non-nil #{:name}))
-    (u/prog1 (t2/select-one :model/TimelineEvent :id id)
-      (events/publish-event! :event/timeline-update {:object (t2/select-one :model/Timeline :id (:timeline_id <>)) :user-id api/*current-user-id*}))))
+    (timeline-event/update-timeline-events! [(assoc changes :id id)] nil)
+    (u/prog1 (timeline.db/timeline-event id))))
 
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :delete "/:id"
+(api.macros/defendpoint :delete "/:id" :- ::api/generic-204-no-content
   "Delete a [[TimelineEvent]]."
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/write-check :model/TimelineEvent id)
-  (let [timeline-event (api/write-check :model/TimelineEvent id)]
-    (t2/delete! :model/TimelineEvent :id id)
-    (events/publish-event! :event/timeline-delete {:object (t2/select-one :model/Timeline :id (:timeline_id timeline-event)) :user-id api/*current-user-id*}))
+  (timeline-event/delete-timeline-events! [id])
   api/generic-204-no-content)

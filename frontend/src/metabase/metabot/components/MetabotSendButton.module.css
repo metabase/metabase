@@ -1,0 +1,18 @@
+.button {
+  flex-shrink: 0;
+  transition: opacity 300ms ease;
+
+  svg {
+    --mb-ai-icon-size: 0.8rem;
+  }
+}
+
+.responding svg {
+  --mb-ai-icon-size: 0.7rem;
+}
+
+/* Stays in the layout so the input doesn't change width, and fades in when shown */
+.hidden {
+  opacity: 0;
+  transition-duration: 0ms;
+}

@@ -4,15 +4,19 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
    [medley.core :as m]
-   [metabase.api.common :as api]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.data.one-off-dbs :as one-off-dbs]
+   [metabase.test.fixtures :as fixtures]
    [metabase.xrays.related :as related]
    [toucan2.core :as t2]))
+
+;; Initialize test users before these tests run in parallel. Each creates a `with-temp` Card whose creator defaults
+;; to Rasta; creating that User within the transaction would roll it back and make every test race to reinsert it.
+(use-fixtures :once (fixtures/initialize :test-users))
 
 (deftest ^:parallel collect-context-bearing-forms-test
   (is (= #{[:field 1 nil] [:metric 1] [:field 2 nil] [:segment 1]}
@@ -50,6 +54,23 @@
           (is (= expected-similarity
                  (double (#'related/similarity (t2/select-one :model/Card :id (get cards card-x)) (t2/select-one :model/Card :id (get cards card-y)))))))))))
 
+(deftest ^:parallel similarity-tolerates-an-unparseable-query-test
+  (testing "a Card whose stored query will not parse has no context-bearing forms, and does not stop the ranking"
+    (mt/with-temp [:model/Card broken {:name "broken", :dataset_query {}}
+                   :model/Card {:as reference} {:name          "reference"
+                                                :dataset_query (mt/mbql-query venues
+                                                                 {:aggregation [[:sum $price]]
+                                                                  :breakout    [$category_id]})}
+                   :model/Card {:as similar} {:name          "similar"
+                                              :dataset_query (mt/mbql-query venues
+                                                               {:aggregation [[:sum $longitude]]
+                                                                :breakout    [$category_id]})}]
+      (is (nil? (#'related/definition broken)))
+      (is (zero? (double (#'related/similarity reference broken))))
+      (testing "the similar Card still ranks above the broken one"
+        (is (= ["similar" "broken"]
+               (map :name (#'related/rank-by-similarity reference [broken similar]))))))))
+
 (def ^:private ^:dynamic *world* {})
 
 (defn- do-with-world [f]
@@ -63,10 +84,8 @@
                                                       :type          :metric
                                                       :dataset_query (mt/mbql-query venues {:aggregation [[:count]]
                                                                                             :breakout    [$category_id]})}
-                 :model/Segment {segment-id-a :id} {:table_id (mt/id :venues)
-                                                    :definition (mbql5-segment-definition (mt/id :venues) (mt/id :venues :category_id) nil)}
-                 :model/Segment {segment-id-b :id} {:table_id (mt/id :venues)
-                                                    :definition (mbql5-segment-definition (mt/id :venues) (mt/id :venues :name) nil)}
+                 :model/Segment {segment-id-a :id} {:definition (mbql5-segment-definition (mt/id :venues) (mt/id :venues :category_id) nil)}
+                 :model/Segment {segment-id-b :id} {:definition (mbql5-segment-definition (mt/id :venues) (mt/id :venues :name) nil)}
                  :model/Card       {card-id-a :id} {:table_id      (mt/id :venues)
                                                     :dataset_query (mt/mbql-query venues
                                                                      {:aggregation [[:sum $price]]
@@ -151,7 +170,7 @@
         (is (= 1
                (count-related-fields))))
       (exec! "ALTER TABLE blueberries_consumed DROP COLUMN weight")
-      (sync/sync-database! (mt/db))
+      (sync/sync-database! (mt/id))
       (testing "after"
         (is (= 0
                (count-related-fields)))))))
@@ -167,9 +186,30 @@
                                                      :object   {}}
                  :model/DashboardCard _             {:card_id (:id card-1), :dashboard_id dash-id}
                  :model/DashboardCard _             {:card_id (:id card-2), :dashboard_id dash-id}]
-    (binding [api/*current-user-id*              (mt/user->id :rasta)
-              api/*current-user-permissions-set* (atom #{"/"})]
+    (mt/with-test-user :crowberto
       (is (=? [{:id dash-id}]
               ;; filter out dashboards unrelated to this test
               (filter #(= (:id %) dash-id)
                       (#'related/recommended-dashboards [card-1 card-2 card-3])))))))
+
+(deftest cards-sharing-dashboard-statement-count-test
+  (testing "cards-sharing-dashboard costs as many statements for 12 other Cards on the Dashboard as for 6"
+    (mt/with-temp [:model/Card      {card-id :id}      {}
+                   :model/Dashboard {dashboard-id :id} {}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id}]
+      (mt/with-model-cleanup [:model/Card]
+        (let [add-cards! (fn [n]
+                           (doseq [other-id (t2/insert-returning-pks! :model/Card
+                                                                      (repeatedly n #(mt/with-temp-defaults :model/Card)))]
+                             (t2/insert! :model/DashboardCard (merge (mt/with-temp-defaults :model/DashboardCard)
+                                                                     {:dashboard_id dashboard-id :card_id other-id}))))
+              counts     (fn []
+                           (mt/with-test-user :rasta
+                             (related/cards-sharing-dashboard {:id card-id})
+                             (t2/with-call-count [call-count]
+                               (is (= 5 (count (related/cards-sharing-dashboard {:id card-id}))))
+                               (call-count))))]
+          (add-cards! 6)
+          (let [small (counts)]
+            (add-cards! 6)
+            (is (= small (counts)))))))))

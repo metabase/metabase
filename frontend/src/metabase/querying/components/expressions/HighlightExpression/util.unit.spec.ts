@@ -11,7 +11,14 @@ describe("highlight", () => {
   it("should highlight a simple expression", () => {
     const html = highlight(`if([User Id] > 10, "YES", 42 + 1e7)`);
     expect(html).toBe(
-      '<span class="variableName">if</span><span class="paren">(</span><span class="processingInstruction">[User Id]</span> <span class="compareOperator">></span> <span class="number">10</span>, <span class="string">"YES"</span>, <span class="number">42</span> <span class="arithmeticOperator">+</span> <span class="number">1e7</span><span class="paren">)</span>',
+      '<span class="variableName">if</span><span class="paren">(</span><span class="processingInstruction">[User Id]</span> <span class="compareOperator">&gt;</span> <span class="number">10</span>, <span class="string">&quot;YES&quot;</span>, <span class="number">42</span> <span class="arithmeticOperator">+</span> <span class="number">1e7</span><span class="paren">)</span>',
+    );
+  });
+
+  it("should render html special characters in expression text as literal text", () => {
+    const html = highlight(`concat([<b>Name</b>], " & ")`);
+    expect(html).toBe(
+      '<span class="variableName">concat</span><span class="paren">(</span><span class="processingInstruction">[&lt;b&gt;Name&lt;/b&gt;]</span>, <span class="string">&quot; &amp; &quot;</span><span class="paren">)</span>',
     );
   });
 });

@@ -4,9 +4,9 @@ import { t } from "ttag";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
-import { useMetadataToasts } from "metabase/metadata/hooks";
+import { useMetadataToasts } from "metabase/common/hooks";
 import { useSelector } from "metabase/redux";
-import type { Route } from "metabase/router";
+import { useParams } from "metabase/router";
 import { Alert, Box, Card, Stack } from "metabase/ui";
 import type * as Urls from "metabase/urls";
 import { isResourceNotFoundError } from "metabase/utils/errors";
@@ -14,17 +14,12 @@ import {
   useGetPythonLibraryQuery,
   useUpdatePythonLibraryMutation,
 } from "metabase-enterprise/api/python-transform-library";
-import { getIsRemoteSyncReadOnly } from "metabase-enterprise/remote_sync/selectors";
+import { getIsCurrentWorktreeReadOnly } from "metabase-enterprise/remote_sync/selectors";
 
 import { PythonEditor } from "../../components/PythonEditor";
 
 import { PythonLibraryEditorHeader } from "./PythonLibraryEditorHeader";
 import S from "./PythonLibraryEditorPage.module.css";
-
-type PythonLibraryEditorPageProps = {
-  params: Urls.TransformPythonLibraryParams;
-  route: Route;
-};
 
 const EMPTY_LIBRARY_SOURCE = `
 # This is your Python library.
@@ -33,13 +28,18 @@ const EMPTY_LIBRARY_SOURCE = `
   .trim()
   .concat("\n");
 
-export function PythonLibraryEditorPage({
-  params,
-  route,
-}: PythonLibraryEditorPageProps) {
-  const { path } = params;
+export function PythonLibraryEditorPage() {
+  const { path } = useParams<Urls.TransformPythonLibraryParams>();
+  return path == null ? null : <PythonLibraryEditor path={path} />;
+}
+
+type PythonLibraryEditorProps = {
+  path: string;
+};
+
+function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
   const [source, setSource] = useState(EMPTY_LIBRARY_SOURCE);
-  const isRemoteSyncReadOnly = useSelector(getIsRemoteSyncReadOnly);
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const {
     data: library,
@@ -87,7 +87,7 @@ export function PythonLibraryEditorPage({
 
   if (isLoading || (error && !isResourceNotFoundError(error))) {
     return (
-      <Box p="md">
+      <Box p="lg">
         <LoadingAndErrorWrapper loading={isLoading} error={error} />
       </Box>
     );
@@ -106,11 +106,10 @@ export function PythonLibraryEditorPage({
 
           {isRemoteSyncReadOnly && (
             <Alert
+              size="compact"
               className={S.flexStart}
               color="warning"
-              p="0.75rem"
-              title={t`The Python library is not editable because Remote Sync is in read-only mode.`}
-              variant="outline"
+              title={t`The Python library is not editable because synced content is read-only here.`}
               w="auto"
             />
           )}
@@ -127,7 +126,7 @@ export function PythonLibraryEditorPage({
           />
         </Card>
       </PageContainer>
-      <LeaveRouteConfirmModal route={route} isEnabled={isDirty} />
+      <LeaveRouteConfirmModal isEnabled={isDirty} />
     </>
   );
 }

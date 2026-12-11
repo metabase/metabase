@@ -1,56 +1,67 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
-import {
-  setupDatabaseHealthcheckEndpoint,
-  setupUpdateDatabaseEndpoint,
-  setupUpdateDatabaseEndpointError,
-} from "__support__/server-mocks/database";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import { UndoListing } from "metabase/common/components/UndoListing";
-import type { Database } from "metabase-types/api";
+import { renderWithProviders, screen } from "__support__/ui";
+import type { WorkspaceDatabaseSectionProps } from "metabase/plugins";
+import type {
+  Database,
+  DatabaseLocalSettingAvailability,
+} from "metabase-types/api";
 import { createMockDatabase } from "metabase-types/api/mocks";
 
 import { WorkspaceDatabaseSection } from "./WorkspaceDatabaseSection";
 
+const DATABASE_ID = 1;
+
+type UpdateDatabase = WorkspaceDatabaseSectionProps["updateDatabase"];
+
 interface SetupOpts {
   database?: Database;
-  withError?: boolean;
+  availability?: DatabaseLocalSettingAvailability | null;
+  updateDatabase?: UpdateDatabase;
 }
 
-function setup({
-  database = createMockDatabase({ features: ["workspace"] }),
-  withError = false,
-}: SetupOpts = {}) {
-  setupDatabaseHealthcheckEndpoint(database.id);
-  if (withError) {
-    setupUpdateDatabaseEndpointError(database.id);
-  } else {
-    setupUpdateDatabaseEndpoint(database);
-  }
+const setup = ({
+  database = createMockDatabase({ id: DATABASE_ID }),
+  availability = { enabled: true },
+  updateDatabase = jest
+    .fn<ReturnType<UpdateDatabase>, Parameters<UpdateDatabase>>()
+    .mockResolvedValue(undefined),
+}: SetupOpts = {}) => {
   renderWithProviders(
-    <>
-      <WorkspaceDatabaseSection database={database} />
-      <UndoListing />
-    </>,
+    <WorkspaceDatabaseSection
+      database={database}
+      settingsAvailable={
+        availability === null
+          ? {}
+          : { "database-enable-workspaces": availability }
+      }
+      updateDatabase={updateDatabase}
+    />,
   );
-}
 
-function createWorkspaceDatabase(opts: Partial<Database> = {}) {
-  return createMockDatabase({
-    features: ["workspace"],
-    settings: { "database-enable-workspaces": true },
-    ...opts,
-  });
-}
+  return { updateDatabase };
+};
 
 describe("WorkspaceDatabaseSection", () => {
-  it("should not render for a non-modifiable database (attached DWH)", () => {
+  it("renders nothing when the setting is unavailable", () => {
+    setup({ availability: null });
+
+    expect(
+      screen.queryByTestId("workspace-database-section"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders nothing when the driver does not support workspaces", () => {
     setup({
-      database: createMockDatabase({
-        is_attached_dwh: true,
-        features: ["workspace"],
-      }),
+      availability: {
+        enabled: false,
+        reasons: [
+          {
+            key: "driver-feature-missing",
+            message: "The H2 driver does not support the `workspace` feature",
+          },
+        ],
+      },
     });
 
     expect(
@@ -58,95 +69,67 @@ describe("WorkspaceDatabaseSection", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("should not render when the database does not support the workspace feature", () => {
-    setup({ database: createMockDatabase({ features: [] }) });
+  it("disables the switch and shows the reason for any other disabled reason", () => {
+    setup({
+      availability: {
+        enabled: false,
+        reasons: [
+          {
+            key: "setting-disabled",
+            message: "This setting is disabled for all databases.",
+          },
+        ],
+      },
+    });
 
+    expect(screen.getByLabelText("Enable workspaces")).toBeDisabled();
     expect(
-      screen.queryByTestId("workspace-database-section"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("should render the enable toggle unchecked when Workspaces are disabled", () => {
-    setup({ database: createMockDatabase({ features: ["workspace"] }) });
-
-    expect(
-      screen.getByTestId("workspace-database-section"),
+      screen.getByText("This setting is disabled for all databases."),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("switch", { name: /Enable workspaces/i }),
-    ).not.toBeChecked();
   });
 
-  it("should render the enable toggle checked when Workspaces are enabled", () => {
-    setup({ database: createWorkspaceDatabase() });
+  it("turns workspaces on", async () => {
+    const { updateDatabase } = setup();
 
-    expect(
-      screen.getByRole("switch", { name: /Enable workspaces/i }),
-    ).toBeChecked();
-  });
+    const toggle = screen.getByLabelText("Enable workspaces");
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
 
-  it("should not show the connection section while Workspaces are disabled", () => {
-    setup({ database: createMockDatabase({ features: ["workspace"] }) });
-
-    expect(
-      screen.queryByText("Admin database connection"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("should persist the database-enable-workspaces setting when toggling on", async () => {
-    const database = createMockDatabase({ features: ["workspace"] });
-    setup({ database });
-
-    await userEvent.click(
-      screen.getByRole("switch", { name: /Enable workspaces/i }),
-    );
-
-    await waitFor(() => {
-      expect(
-        fetchMock.callHistory.calls(`path:/api/database/${database.id}`, {
-          method: "PUT",
-        }),
-      ).toHaveLength(1);
+    expect(updateDatabase).toHaveBeenCalledTimes(1);
+    expect(updateDatabase).toHaveBeenCalledWith({
+      id: DATABASE_ID,
+      settings: { "database-enable-workspaces": true },
     });
   });
 
-  it("should show the description and an Add connection link when enabled without a connection", () => {
-    setup({ database: createWorkspaceDatabase() });
-
-    expect(screen.getByText("Admin database connection")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Used to create isolated schemas and temporary users for workspaces.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Add admin connection")).toBeInTheDocument();
-  });
-
-  it("should show the connection status with Edit and Remove buttons when a connection exists", async () => {
-    setup({
-      database: createWorkspaceDatabase({ admin_details: { user: "admin" } }),
-    });
-
-    expect(
-      await screen.findByTestId("database-connection-health-info"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Edit connection details")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Remove admin connection" }),
-    ).toBeInTheDocument();
-  });
-
-  it("should disable the toggle and warn when database routing is enabled", () => {
-    setup({
+  it("turns workspaces off", async () => {
+    const { updateDatabase } = setup({
       database: createMockDatabase({
-        features: ["workspace"],
-        router_user_attribute: "some_attribute",
+        id: DATABASE_ID,
+        settings: { "database-enable-workspaces": true },
       }),
     });
 
-    expect(
-      screen.getByRole("switch", { name: /Enable workspaces/i }),
-    ).toBeDisabled();
+    const toggle = screen.getByLabelText("Enable workspaces");
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+
+    expect(updateDatabase).toHaveBeenCalledTimes(1);
+    expect(updateDatabase).toHaveBeenCalledWith({
+      id: DATABASE_ID,
+      settings: { "database-enable-workspaces": false },
+    });
+  });
+
+  it("disables turning workspaces on when database routing is enabled", () => {
+    setup({
+      database: createMockDatabase({
+        id: DATABASE_ID,
+        router_user_attribute: "region",
+      }),
+    });
+
+    expect(screen.getByLabelText("Enable workspaces")).toBeDisabled();
     expect(
       screen.getByText(
         "Workspaces can't be enabled when database routing is enabled.",
@@ -154,33 +137,17 @@ describe("WorkspaceDatabaseSection", () => {
     ).toBeInTheDocument();
   });
 
-  it("should disable the Add connection button when database routing is enabled", () => {
+  it("shows the error when saving the setting fails", async () => {
     setup({
-      database: createWorkspaceDatabase({
-        router_user_attribute: "some_attribute",
-      }),
+      updateDatabase: jest
+        .fn<ReturnType<UpdateDatabase>, Parameters<UpdateDatabase>>()
+        .mockRejectedValue({ data: { message: "Could not save the setting" } }),
     });
 
-    expect(
-      screen.getByRole("button", { name: "Add admin connection" }),
-    ).toBeDisabled();
-  });
-
-  it("should show an error toast when removing the connection fails", async () => {
-    const database = createWorkspaceDatabase({
-      admin_details: { user: "admin" },
-    });
-    setup({ database, withError: true });
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Remove admin connection" }),
-    );
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Remove" }),
-    );
+    await userEvent.click(screen.getByLabelText("Enable workspaces"));
 
     expect(
-      await screen.findByText("Failed to remove connection"),
+      await screen.findByText("Could not save the setting"),
     ).toBeInTheDocument();
   });
 });

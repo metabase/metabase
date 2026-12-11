@@ -1,19 +1,22 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import { createSelector } from "@reduxjs/toolkit";
 import _ from "underscore";
 
 import type { VisualizerState } from "metabase/redux/store/visualizer";
 import {
+  type ComputedVisualizationSettings,
   extractRemappings,
+  getComputedSettingsForSeries,
   getVisualization,
   getVisualizationTransformed,
   isCartesianChart,
-} from "metabase/visualizations";
-import { getComputedSettingsForSeries } from "metabase/visualizations/lib/settings/visualization";
-import type { ComputedVisualizationSettings } from "metabase/visualizations/types";
-import type { Card, DatasetData, RawSeries } from "metabase-types/api";
+} from "metabase/viz-core";
+import { STRUCTURED_QUERY_TEMPLATE } from "metabase-lib/v1/queries/templates";
+import type { DatasetData, RawSeries } from "metabase-types/api";
 
 import {
   createDataSource,
+  createDataSourceQuery,
   extractReferencedColumns,
   mergeVisualizerData,
   shouldSplitVisualizerSeries,
@@ -156,14 +159,13 @@ const getVisualizerFlatRawSeries = createSelector(
 
     const series: RawSeries = [
       {
-        // Unjustified type cast. FIXME
         card: {
           display,
-          dataset_query: {},
+          dataset_query: createDataSourceQuery(cards[0]),
           name: cards[0].name,
           description: cards[0].description,
           visualization_settings: settings,
-        } as Card,
+        },
 
         data,
 
@@ -249,14 +251,13 @@ export const getTabularPreviewSeries = createSelector(
     return [
       {
         ...rest,
-        // Unjustified type cast. FIXME
         card: {
           display: "table",
-          dataset_query: {},
+          dataset_query: STRUCTURED_QUERY_TEMPLATE,
           visualization_settings: {},
-        } as Card,
+        },
       },
-    ];
+    ] satisfies RawSeries;
   },
 );
 

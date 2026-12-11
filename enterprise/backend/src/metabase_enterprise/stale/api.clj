@@ -3,121 +3,31 @@
   Currently supports Dashboards and Cards."
   (:require
    [java-time.api :as t]
+   [metabase-enterprise.stale.db :as stale.db]
    [metabase-enterprise.stale.impl :as stale]
    [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
-   [metabase.collections.core :as collections]
    [metabase.collections.models.collection :as collection]
    [metabase.premium-features.core :as premium-features]
-   [metabase.queries.core :as queries]
    [metabase.request.core :as request]
+   [metabase.staleness.core :as staleness]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [metabase.util.malli.schema :as ms]))
 
 (defn- effective-children-ids
-  "Returns effective children ids for collection."
-  [collection _permissions-set]
-  (let [visible-collection-ids (set (collection/visible-collection-ids {:permission-level :write}))
-        all-descendants (map :id (collection/descendants-flat collection))]
-    (filterv visible-collection-ids all-descendants)))
+  "The ids of the unarchived descendants of `collection` the current user writes, answered together."
+  [collection]
+  (let [ids (into [] (comp (map :id) (remove #(= % (collection/trash-collection-id))))
+                  (collection/descendants-flat collection false))]
+    (filterv (collection/visible-collection-ids ids :write) ids)))
 
-(defmulti present-model-items
-  "Given a model and a list of items, return the items in the format the API client expects. Note that order does not
-  matter! The calling function, `present-items`, is responsible for ensuring the order is maintained."
-  {:arglists '([model items])}
-  (fn [model _items] model))
-
-(defn- present-collections [rows]
-  (let [coll-id->coll (into {} (for [{coll :collection} rows
-                                     :when (some? coll)] [(:id coll) coll]))
-        to-fetch (into #{} (comp (keep :effective_location)
-                                 (mapcat collection/location-path->ids)
-                                 (remove coll-id->coll))
-                       (vals coll-id->coll))
-        coll-id->coll (merge (if (seq to-fetch)
-                               (t2/select-pk->fn identity :model/Collection :id [:in to-fetch])
-                               {})
-                             coll-id->coll)
-        annotate (fn [x]
-                   (assoc x :collection {:id (get-in x [:collection :id])
-                                         :name (get-in x [:collection :name])
-                                         :authority_level (get-in x [:collection :authority_level])
-                                         :type (get-in x [:collection :type])
-                                         :effective_ancestors (if-let [loc (:effective_location (:collection x))]
-                                                                (->> (collection/location-path->ids loc)
-                                                                     (map coll-id->coll)
-                                                                     (map #(select-keys % [:id :name :authority_level :type])))
-                                                                [])}))]
-    (map annotate rows)))
-
-(defmethod present-model-items :model/Card [_ cards]
-  (->> (t2/hydrate (t2/select [:model/Card
-                               :id
-                               :dashboard_id
-                               :description
-                               :collection_id
-                               :name
-                               :entity_id
-                               :archived
-                               :collection_position
-                               :display
-                               :collection_preview
-                               :database_id
-                               [nil :location]
-                               :dataset_query
-                               :card_schema
-                               :last_used_at
-                               [{:select   [:status]
-                                 :from     [:moderation_review]
-                                 :where    [:and
-                                            [:= :moderated_item_type "card"]
-                                            [:= :moderated_item_id :report_card.id]
-                                            [:= :most_recent true]]
-                                 ;; limit 1 to ensure that there is only one result but this invariant should hold true, just
-                                 ;; protecting against potential bugs
-                                 :order-by [[:id :desc]]
-                                 :limit    1}
-                                :moderated_status]]
-                              :id [:in (set (map :id cards))])
-                   :can_write :can_delete :can_restore [:collection :effective_location] :dashboard_count [:dashboard :moderation_status])
-       present-collections
-       (map (fn [card]
-              (-> card
-                  (assoc :model (if (queries/model? card) "dataset" "card"))
-                  (assoc :fully_parameterized (queries/fully-parameterized? card))
-                  (dissoc :dataset_query))))))
-
-(defn- annotate-dashboard-with-collection-info
-  "For dashboards, we want `here` and `location` since they can contain cards as children."
-  [dashboards]
-  (for [{parent-coll :collection
-         :as dashboard} (collections/annotate-dashboards dashboards)]
-    (assoc dashboard
-           :location (or (some-> parent-coll collection/children-location)
-                         "/")
-           :is_tenant_dashboard (some-> parent-coll collection/shared-tenant-collection?))))
-
-(defmethod present-model-items :model/Dashboard [_ dashboards]
-  (->> (t2/hydrate (t2/select [:model/Dashboard
-                               :id
-                               :description
-                               :collection_id
-                               :name
-                               :entity_id
-                               :archived
-                               :collection_position
-                               [:last_viewed_at :last_used_at]
-                               ["dashboard" :model]
-                               [nil :dashboard_id]
-                               [nil :location]
-                               [nil :database_id]]
-                              :id [:in (set (map :id dashboards))])
-                   :can_write :can_delete :can_restore [:collection :effective_location])
-       annotate-dashboard-with-collection-info
-       present-collections))
+(defn- present-model-items
+  "The API items of the stale rows of `model`, in no particular order: `present-items` keeps their order."
+  [model rows]
+  (let [{:keys [render], load-rows :load} (staleness/spec model)]
+    (map render (load-rows (into #{} (map :id) rows)))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -133,9 +43,9 @@
   - `is_recursive` - if true, return entities from all children of the collection, not just the direct children (default: false)
   - `sort_column` - the column to sort by (default: name)
   - `sort_direction` - the direction to sort by (default: asc)"
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id [:or ms/PositiveInt [:= :root]]]]
-   {:keys [before_date is_recursive sort_column sort_direction]} :- [:map
+   {:keys [before_date is_recursive sort_column sort_direction]} :- [:map {:closed true}
                                                                      [:before_date    {:optional true}  [:maybe :string]]
                                                                      [:is_recursive   {:default false}  :boolean]
                                                                      [:sort_column    {:default :name}  [:enum :name :last_used_at]]
@@ -147,14 +57,14 @@
                                 (throw (ex-info (str "invalid before_date: '"
                                                      before_date
                                                      "' expected format: 'yyyy-MM-dd'")
-                                                {:status 400}))))
+                                                {:status-code 400}))))
                          (t/minus (t/local-date) (t/months 6)))
         collection     (if (= id :root)
                          collection/root-collection
-                         (t2/select-one :model/Collection id))
+                         (stale.db/collection id))
         _              (api/read-check collection)
         collection-ids (->> (if is_recursive
-                              (conj (effective-children-ids collection @api/*current-user-permissions-set*)
+                              (conj (effective-children-ids collection)
                                     id)
                               [id])
                             (mapv (fn root->nil [x] (if (= :root x) nil x)))

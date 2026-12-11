@@ -5,11 +5,15 @@
    [java-time.api :as t]
    [metabase-enterprise.sso.integrations.token-utils :as token-utils]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [metabase.util.encryption :as encryption])
   (:import
    (java.net URLDecoder URLEncoder)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (deftest generate-token-test
   (testing "generate-token"
@@ -24,12 +28,12 @@
       (mt/with-temporary-setting-values [sdk-encryption-validation-key "1FlZMdousOLX9d3SSL+KuWq2+l1gfKoFM7O4ZHqKjTgabo7QdqP8US2bNPN+PqisP1QOKvesxkxOigIrvvd5OQ=="]
         (let [token           (token-utils/generate-token)
               decoded-token   (URLDecoder/decode token "UTF-8")
-              decrypted       (encryption/decrypt (encryption/secret-key->hash "1FlZMdousOLX9d3SSL+KuWq2+l1gfKoFM7O4ZHqKjTgabo7QdqP8US2bNPN+PqisP1QOKvesxkxOigIrvvd5OQ==") decoded-token)
+              decrypted       (encryption/decrypt decoded-token {:secret-key (encryption/secret-key->hash "1FlZMdousOLX9d3SSL+KuWq2+l1gfKoFM7O4ZHqKjTgabo7QdqP8US2bNPN+PqisP1QOKvesxkxOigIrvvd5OQ==")})
               [ts exp nonce]  (str/split decrypted #"\." 3)
               timestamp       (Long/parseLong ts)
               expiration      (Long/parseLong exp)]
           ;; Timestamp should be recent (within last 5 seconds)
-          (is (> timestamp (- (/ (System/currentTimeMillis) 1000) 5)))
+          (is (> timestamp (- (u/now-epoch-seconds) 5)))
           ;; Expiration should be about 5 minutes (300 seconds) in the future
           (is (< (- expiration timestamp) 301))
           (is (> (- expiration timestamp) 299))
@@ -49,7 +53,7 @@
                 expiration (t/instant (t/plus now (t/seconds 300)))
                 nonce (random-uuid)
                 payload (str (.getEpochSecond now) "." (.getEpochSecond expiration) "." nonce)
-                encrypted (encryption/encrypt encryption-key payload)
+                encrypted (encryption/encrypt payload {:secret-key encryption-key})
                 token (URLEncoder/encode encrypted "UTF-8")]
             (is (true? (token-utils/validate-token token)))))
         (testing "returns false for expired token"
@@ -57,7 +61,7 @@
                 expiration (t/instant (t/minus now (t/seconds 10))) ;; 10 seconds in the past
                 nonce (random-uuid)
                 payload (str (.getEpochSecond now) "." (.getEpochSecond expiration) "." nonce)
-                encrypted (encryption/encrypt encryption-key payload)
+                encrypted (encryption/encrypt payload {:secret-key encryption-key})
                 token (URLEncoder/encode encrypted "UTF-8")]
             (is (false? (token-utils/validate-token token)))))
         (testing "returns false for nil token"
@@ -71,6 +75,6 @@
                 expiration (t/instant (t/plus now (t/seconds 300)))
                 nonce (random-uuid)
                 payload (str (.getEpochSecond now) "." (.getEpochSecond expiration) "." nonce)
-                encrypted (encryption/encrypt encryption-key payload)
+                encrypted (encryption/encrypt payload {:secret-key encryption-key})
                 token (URLEncoder/encode (str encrypted "tampered") "UTF-8")]
             (is (false? (token-utils/validate-token token)))))))))

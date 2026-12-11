@@ -3,10 +3,10 @@
   (:require
    [metabase.collections.models.collection :as collection]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions :as permissions]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [metabase.util.malli.schema :as ms]))
 
 (mu/defn- revoke-perms-when-moving-into-tenant-specific!
   "When moving a `collection` that is *not* in the tenant-specific namespace into the tenant-specific namespace
@@ -15,11 +15,10 @@
 
   This needs to be done recursively for all descendants as well."
   [collection :- (ms/InstanceOf :model/Collection)]
-  (t2/query-one {:delete-from :permissions
-                 :where       [:in :object (for [coll (cons collection (collection/descendants collection))
-                                                 path-fn [perms/collection-read-path
-                                                          perms/collection-readwrite-path]]
-                                             (path-fn coll))]}))
+  (permissions/delete-permissions-for-objects! (for [coll (cons collection (collection/descendants-flat collection))
+                                                     path-fn [perms/collection-read-path
+                                                              perms/collection-readwrite-path]]
+                                                 (path-fn coll))))
 
 (mu/defn- grant-perms-when-moving-out-of-tenant-specific!
   "When moving a descendant of a tenant-specific Collection into a regular Collection namespace, we need to grant it
@@ -30,8 +29,9 @@
   (by definition) to somewhere else and lose all access for it."
   [collection :- (ms/InstanceOf :model/Collection) new-location :- @#'collection/LocationPath]
   ;; TODO(johnswanson, 2025-11-25) fix the private bits
-  (#'collection/copy-collection-permissions! (#'collection/parent {:location new-location})
-                                             (cons collection (collection/descendants collection))))
+  (let [parent (collection/parent-or-root nil (collection/location-path->parent-id new-location))]
+    (#'collection/copy-collection-permissions! (for [target (cons collection (collection/descendants-flat collection))]
+                                                 [parent (:id target)]))))
 
 (defenterprise update-perms-for-tenant-specific-namespace-change!
   "If a Collection is moving into or out of the tenant-specific namespace, adjust the Permissions for it accordingly.

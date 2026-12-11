@@ -1,7 +1,7 @@
 import _ from "underscore";
 
 import { isNotNull } from "metabase/utils/types";
-import { isCartesianChart } from "metabase/visualizations";
+import { getVisualizerSeriesCardId, isCartesianChart } from "metabase/viz-core";
 import type {
   RawSeries,
   VisualizerColumnValueSource,
@@ -111,21 +111,12 @@ export function splitVisualizerSeries(
             columnNames.includes(insight.col),
           ),
           results_metadata: { columns: resultMetadataCols },
+          results_timezone: data.results_timezone,
+          requested_timezone: data.requested_timezone,
         },
         columnValuesMapping,
         started_at: new Date().toISOString(),
       };
     })
     .filter(isNotNull) as RawSeries;
-}
-
-function getVisualizerSeriesCardId(seriesIndex: number) {
-  return -(seriesIndex + 1);
-}
-
-export function getVisualizerSeriesCardIndex(cardId?: number) {
-  if (!cardId) {
-    return 0;
-  }
-  return -cardId - 1;
 }

@@ -5,10 +5,11 @@
    [clojure.edn :as edn]
    [clojure.set :as set]
    [java-time.api :as t]
-   [metabase-enterprise.security-center.schema :as security-center.schema]
-   [metabase.app-db.core :as mdb]
+   [metabase-enterprise.security-center.db :as security-center.db]
+   [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase.config.core :as config]
    [metabase.premium-features.core :as premium-features]
+   [metabase.security-center.schema :as security-center.schema]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -60,11 +61,7 @@
 (defn- latest-updated-at
   "Return the maximum `updated_at` across all advisories as an ISO-8601 string, or nil if none exist."
   []
-  (some-> (mdb/query {:select [[[:max :updated_at]]]
-                      :from   [:security_advisory]})
-          first
-          vals
-          first
+  (some-> (security-center.db/max-advisory-updated-at)
           t/instant
           t/format))
 
@@ -106,7 +103,8 @@
    :updated_at        (t/offset-date-time (:updated_at advisory))})
 
 (mu/defn ^:private fetch-advisories-from-store :- [:maybe [:sequential [:map]]]
-  "GET advisories from the MetaStore. Returns a seq of advisory maps or nil on failure.
+  "GET advisories from the MetaStore. Returns a seq of advisory maps, or nil when there is no token.
+   Throws when the MetaStore responds with a non-2xx status.
    Sends the latest `updated_at` as a `since` cursor so only changed advisories are returned."
   []
   (when-let [token (premium-features/premium-embedding-token)]
@@ -125,38 +123,28 @@
         (let [advisories (:advisories (json/decode+kw (:body resp)))]
           (mu/validate-throw [:sequential ::advisory] advisories)
           (mapv parse-advisory advisories))
-        (log/warnf "Advisory fetch failed with status %s" (:status resp))))))
-
-(defn- upsert-advisory!
-  "Insert or update a single advisory by :advisory_id.
-   On insert, match_status starts as :unknown until the matching engine evaluates it.
-   On update, merges new data but preserves :match_status, :last_evaluated_at, and acknowledgement fields."
-  [advisory]
-  (mdb/update-or-insert! :model/SecurityAdvisory
-                         {:advisory_id (:advisory_id advisory)}
-                         (fn [existing]
-                           (if existing
-                             advisory
-                             (assoc advisory :match_status :unknown)))))
+        (throw (ex-info (format "Advisory fetch failed with status %s" (:status resp))
+                        {:status (:status resp)}))))))
 
 (defn sync-advisories!
-  "Fetch advisories from the MetaStore and upsert into the appdb."
+  "Fetch advisories from the MetaStore and upsert into the appdb.
+   Throws if the fetch fails or any advisory fails to upsert."
   []
-  (let [advisories (try
-                     (fetch-advisories-from-store)
-                     (catch Exception e
-                       (log/warn e "Error fetching advisories from MetaStore")))]
+  (let [advisories (fetch-advisories-from-store)]
     (if (seq advisories)
       (let [total    (count advisories)
             failures (reduce (fn [n advisory]
                                (try
-                                 (upsert-advisory! advisory)
+                                 (security-advisory/upsert-advisory! advisory)
                                  n
                                  (catch Exception e
-                                   (log/warnf e "Error upserting advisory %s" (:advisory_id advisory))
+                                   (log/errorf e "Error upserting advisory %s" (:advisory_id advisory))
                                    (inc n))))
                              0
                              advisories)
             synced   (- total failures)]
-        (log/infof "Synced %d/%d advisories from MetaStore" synced total))
+        (log/infof "Synced %d/%d advisories from MetaStore" synced total)
+        (when (pos? failures)
+          (throw (ex-info (format "Failed to upsert %d/%d advisories" failures total)
+                          {:failures failures :total total}))))
       (log/info "No new advisories from MetaStore"))))

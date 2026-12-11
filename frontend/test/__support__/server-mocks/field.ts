@@ -12,6 +12,9 @@ import { PERMISSION_ERROR } from "./constants";
 
 export function setupFieldEndpoints(field: Field) {
   fetchMock.get(`path:/api/field/${field.id}`, field);
+  fetchMock.put(`path:/api/field/${field.id}`, field, {
+    name: `field-${field.id}-put`,
+  });
   fetchMock.post(
     `path:/api/field/${field.id}/rescan_values`,
     {},
@@ -21,6 +24,21 @@ export function setupFieldEndpoints(field: Field) {
     `path:/api/field/${field.id}/discard_values`,
     {},
     { name: `field-${field.id}-discard-values` },
+  );
+}
+
+/**
+ * Answers `GET /api/field/:id` with the field of that id in `fields`, and
+ * other ids with a 404. Register it before `setupFieldEndpoints` to serve
+ * other versions of the fields: fetch-mock answers with the first route that
+ * matches.
+ */
+export function setupGetFieldsEndpoint(fields: Field[]) {
+  fetchMock.get(
+    "express:/api/field/:id",
+    (call) =>
+      fields.find(({ id }) => String(id) === call.expressParams?.id) ?? 404,
+    { name: "get-fields-by-id" },
   );
 }
 

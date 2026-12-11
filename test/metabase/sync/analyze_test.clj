@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.analyze.classifiers.category :as classifiers.category]
+   [metabase.analyze.classifiers.data-sensitivity :as classifiers.data-sensitivity]
    [metabase.analyze.classifiers.name :as classifiers.name]
    [metabase.analyze.classifiers.no-preview-display
     :as classifiers.no-preview-display]
@@ -10,14 +11,16 @@
    [metabase.analyze.fingerprint.fingerprinters :as fingerprinters]
    [metabase.models.interface :as mi]
    [metabase.sync.analyze :as analyze]
-   [metabase.sync.interface :as i]
+   [metabase.sync.interface :as sync.interface]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.test :as mt]
    [metabase.test.data :as data]
-   [metabase.test.sync :refer [sync-survives-crash?!]]
+   [metabase.test.sync :refer [sync-survives-crash?! cache-normal-sync-steps-fixture]]
    [metabase.util :as u]
    [metabase.util.quick-task :as quick-task]
    [toucan2.core :as t2]))
+
+(use-fixtures :once #'cache-normal-sync-steps-fixture)
 
 (deftest skip-analysis-of-fields-with-current-fingerprint-version-test
   (testing "Check that Fields do *not* get analyzed if they're not newly created and fingerprint version is current"
@@ -60,7 +63,7 @@
 
 (deftest mark-fields-as-analyzed-test
   (testing "Make sure that only the correct Fields get marked as recently analyzed"
-    (with-redefs [i/*latest-fingerprint-version* Short/MAX_VALUE]
+    (with-redefs [sync.interface/*latest-fingerprint-version* Short/MAX_VALUE]
       (mt/with-temp [:model/Table table {}
                      :model/Field _ {:table_id            (u/the-id table)
                                      :name                "Current fingerprint, not analyzed"
@@ -96,6 +99,11 @@
 (deftest survive-classify-table-errors
   (testing "Make sure we survive table classification failing"
     (sync-survives-crash?! classifiers.name/infer-entity-type-by-name)))
+
+(deftest survive-data-sensitivity-errors
+  (testing "sync survives the data sensitivity rules failing; the setting must be on for the rules to be reached"
+    (mt/with-temporary-setting-values [data-sensitivity-scan-enabled true]
+      (sync-survives-crash?! classifiers.data-sensitivity/infer-data-sensitivity))))
 
 (defn- classified-semantic-type [values]
   (let [field (mi/instance :model/Field {:base_type :type/Text})]
@@ -158,13 +166,13 @@
                     :table_id      (u/the-id table)
                     {:order-by [[:last_analyzed :desc]]}))
 
-(defn- set-table-visibility-type-via-api!
-  "Change the `visibility-type` of `table` via an API call. (This is done via the API so we can see which, if any, side
+(defn- set-table-data-layer-via-api!
+  "Change the `data-layer` of `table` via an API call. (This is done via the API so we can see which, if any, side
   effects (e.g. analysis) get triggered.)"
-  [table visibility-type]
-  (mt/user-http-request :crowberto :put 200 (format "table/%d" (:id table)) {:display_name    "hiddentable"
-                                                                             :visibility_type visibility-type
-                                                                             :description     "What a nice table!"}))
+  [table data-layer]
+  (mt/user-http-request :crowberto :put 200 (format "table/%d" (:id table)) {:display_name "hiddentable"
+                                                                             :data_layer   data-layer
+                                                                             :description  "What a nice table!"}))
 
 (defn- api-sync!
   "Trigger a sync of `table` via the API."
@@ -184,16 +192,16 @@
 (defn- analyze-table! [table]
   ;; we're calling `analyze-db!` instead of `analyze-table!` because the latter doesn't care if you try to sync a
   ;; hidden table and will allow that. TODO - Does that behavior make sense?
-  (analyze/analyze-db! (t2/select-one :model/Database :id (:db_id table))))
+  (analyze/analyze-db! (:id (t2/select-one :model/Database :id (:db_id table)))))
 
 (deftest dont-analyze-hidden-tables-test
   (testing "expect all the kinds of hidden tables to stay un-analyzed through transitions and repeated syncing"
     (letfn [(tests [sync!*]
-              (mt/with-temp [:model/Table table (assoc (fake-table) :visibility_type "hidden")
+              (mt/with-temp [:model/Table table (fake-table)
                              :model/Field field (fake-field table)]
-                (letfn [(set-visibility! [visibility]
-                          (set-table-visibility-type-via-api! table visibility)
-                          (testing "after updating visibility type"
+                (letfn [(set-visibility! [data-layer]
+                          (set-table-data-layer-via-api! table data-layer)
+                          (testing "after updating data layer"
                             (is (= false
                                    (fake-field-was-analyzed? field)))))
                         (sync! []
@@ -204,20 +212,22 @@
                   (testing "visibility -> hidden"
                     (set-visibility! "hidden")
                     (sync!))
-                  (testing "visibility -> cruft"
-                    (set-visibility! "cruft")
-                    (set-visibility! "cruft")
-                    (sync!))
-                  (testing "visibility -> technical"
-                    (set-visibility! "technical")
-                    (sync!))
-                  (testing "visibility -> technical (again)"
-                    (set-visibility! "technical")
+                  (testing "visibility -> hidden (again)"
+                    (set-visibility! "hidden")
                     (sync!)
                     (sync!)))))]
       (tests api-sync!)
       (testing "\nsame test but with sync triggered programatically rather than via the API"
         (tests analyze-table!)))))
+
+(deftest dont-analyze-data-layer-hidden-tables-test
+  (testing "a table hidden through the Data Studio data layer stays un-analyzed"
+    (mt/with-temp [:model/Table table (fake-table)
+                   :model/Field field (fake-field table)]
+      (mt/user-http-request :crowberto :post 200 "data-studio/table/edit"
+                            {:table_ids [(u/the-id table)] :data_layer "hidden"})
+      (analyze-table! table)
+      (is (false? (fake-field-was-analyzed? field))))))
 
 (deftest analyze-db!-return-value-test
   (testing "Returns values"
@@ -225,7 +235,8 @@
                    :model/Field _     (fake-field table)]
       (let [results (analyze-table! table)]
         (testing "has the steps performed"
-          (is (= ["fingerprint-fields" "classify-fields" "classify-tables" "score-interestingness"]
+          (is (= ["fingerprint-fields" "classify-fields" "classify-tables" "score-interestingness"
+                  "classify-data-sensitivity"]
                  (->> results :steps (map first)))))
         (testing "has start and finish times"
           (is (seq (select-keys results [:start-time :end-time]))))))))
@@ -235,21 +246,21 @@
     (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
       (mt/with-temp [:model/Table table (fake-table)
                      :model/Field field (fake-field table)]
-        (set-table-visibility-type-via-api! table "hidden")
-        (set-table-visibility-type-via-api! table nil)
+        (set-table-data-layer-via-api! table "hidden")
+        (set-table-data-layer-via-api! table "internal")
         (is (true?
              (fake-field-was-analyzed? field)))))))
 
 (deftest dont-analyze-rehidden-table-test
   (testing "re-hiding a table should not cause it to be analyzed"
     ;; create an initially hidden table
-    (mt/with-temp [:model/Table table (fake-table :visibility_type "hidden")
+    (mt/with-temp [:model/Table table (fake-table :data_layer :hidden)
                    :model/Field _     (fake-field table)]
       ;; switch the table to visible (triggering a sync) and get the last sync time
-      (let [last-sync-time (do (set-table-visibility-type-via-api! table nil)
+      (let [last-sync-time (do (set-table-data-layer-via-api! table "internal")
                                (latest-sync-time table))]
         ;; now make it hidden again
-        (set-table-visibility-type-via-api! table "hidden")
+        (set-table-data-layer-via-api! table "hidden")
         (is (= last-sync-time
                (latest-sync-time table))
             "sync time shouldn't change")))))

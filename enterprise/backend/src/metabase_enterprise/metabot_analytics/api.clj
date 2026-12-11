@@ -9,6 +9,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.metabot.schema :as metabot.schema]
    [metabase.metabot.tools :as metabot.tools]
    [metabase.request.core :as request]
    [metabase.util.malli.schema :as ms]))
@@ -29,35 +30,38 @@
 (def ^:private ConversationSummary
   "Schema for a conversation summary in list responses."
   [:map
-   [:conversation_id         ms/UUIDString]
-   [:created_at              ms/TemporalInstant]
-   [:summary                 [:maybe :string]]
-   [:message_count           ms/IntGreaterThanOrEqualToZero]
-   [:user_message_count      ms/IntGreaterThanOrEqualToZero]
-   [:assistant_message_count ms/IntGreaterThanOrEqualToZero]
-   [:total_tokens            ms/IntGreaterThanOrEqualToZero]
-   [:cache_read_tokens       ms/IntGreaterThanOrEqualToZero]
-   [:last_message_at         [:maybe ms/TemporalInstant]]
-   [:profile_id              [:maybe :string]]
-   [:search_count            ms/IntGreaterThanOrEqualToZero]
-   [:query_count             ms/IntGreaterThanOrEqualToZero]
-   [:ip_address              [:maybe :string]]
-   [:embedding_hostname      [:maybe :string]]
-   [:embedding_path          [:maybe :string]]
-   [:user_agent              [:maybe :string]]
-   [:sanitized_user_agent    [:maybe :string]]
-   [:user                    [:maybe UserInfo]]])
+   [:conversation_id             ms/UUIDString]
+   [:created_at                  ms/TemporalInstant]
+   [:title                       [:maybe :string]]
+   [:message_count               ms/IntGreaterThanOrEqualToZero]
+   [:user_message_count          ms/IntGreaterThanOrEqualToZero]
+   [:assistant_message_count     ms/IntGreaterThanOrEqualToZero]
+   [:total_tokens                ms/IntGreaterThanOrEqualToZero]
+   [:uncached_tokens             ms/IntGreaterThanOrEqualToZero]
+   [:cache_read_tokens           ms/IntGreaterThanOrEqualToZero]
+   [:last_message_at             [:maybe ms/TemporalInstant]]
+   [:profile_id                  [:maybe :string]]
+   [:search_count                ms/IntGreaterThanOrEqualToZero]
+   [:query_count                 ms/IntGreaterThanOrEqualToZero]
+   [:ip_address                  [:maybe :string]]
+   [:embedding_hostname          [:maybe :string]]
+   [:embedding_path              [:maybe :string]]
+   [:user_agent                  [:maybe :string]]
+   [:sanitized_user_agent        [:maybe :string]]
+   [:forked_from_conversation_id [:maybe ms/UUIDString]]
+   [:user                        [:maybe UserInfo]]])
 
 (def ^:private SortColumn
   "Allow-list of columns the list endpoint can sort by."
-  [:enum "created_at" "message_count" "total_tokens" "cache_read_tokens" "user" "profile_id" "ip_address"])
+  [:enum "created_at" "title" "message_count" "total_tokens" "uncached_tokens" "cache_read_tokens"
+   "user" "profile_id" "ip_address"])
 
 (def ^:private SortDirection
   [:enum "asc" "desc"])
 
 (def ^:private ListConversationsQueryParams
   "Query-param schema for `GET /conversations`."
-  [:map
+  [:map {:closed true}
    [:sort_by   {:optional true} [:maybe SortColumn]]
    [:sort_dir  {:optional true} [:maybe SortDirection]]
    [:user_id   {:optional true} [:maybe ms/PositiveInt]]
@@ -99,33 +103,84 @@
    [:updated_at        ms/TemporalInstant]])
 
 (def ^:private ConversationMessage
+  "A client message plus the parent pointer that threads the conversation — with
+  regenerated replies as siblings — into the tree the detail page walks, and
+  the time the message was inserted."
+  [:merge
+   ::metabot.schema/client-message
+   [:map
+    [:parent_message_id [:maybe :string]]
+    [:created_at        [:maybe ms/TemporalInstant]]]])
+
+(def ^:private LlmCallTiming
+  "Schema for the timing of one LLM call attempt of a reply. `:duration_ms` is nil while the attempt runs.
+   `:trace_id` is the OpenTelemetry trace the attempt ran in, nil when tracing was off."
   [:map
-   [:id                :string]
-   [:parent_message_id [:maybe :string]]
-   [:role              [:enum "user" "agent"]]
-   [:type              :string]])
+   [:iteration      [:maybe :int]]
+   [:attempt        ms/PositiveInt]
+   [:provider       [:maybe :string]]
+   [:model          [:maybe :string]]
+   [:status         ::metabot.schema/metabot-llm-call.status]
+   [:started_at     ms/TemporalInstant]
+   [:duration_ms    [:maybe ms/IntGreaterThanOrEqualToZero]]
+   [:error_class    [:maybe :string]]
+   [:retry_delay_ms [:maybe :int]]
+   [:trace_id       [:maybe :string]]])
+
+(def ^:private ToolCallTiming
+  "Schema for the timing of one tool call of a reply. `:call_id` is the id of the tool call in the message parts.
+   `:wait_ms` is the time from the submit of the call to its start, `:duration_ms` the time it ran; both are nil for
+   a call that did not start. `:trace_id` is the OpenTelemetry trace the tool ran in, nil when tracing was off."
+  [:map
+   [:call_id     :string]
+   [:tool_name   :string]
+   [:status      ::metabot.schema/metabot-tool-call.status]
+   [:created_at  ms/TemporalInstant]
+   [:wait_ms     [:maybe ms/IntGreaterThanOrEqualToZero]]
+   [:duration_ms [:maybe ms/IntGreaterThanOrEqualToZero]]
+   [:error_class [:maybe :string]]
+   [:trace_id    [:maybe :string]]])
+
+(def ^:private MessageTiming
+  "Schema for the timing of one reply. `:message_id` is the `:id` of the reply in `:messages`. `:duration_ms` is the
+   time the server worked on the reply, nil while the turn runs."
+  [:map
+   [:message_id  :string]
+   [:started_at  ms/TemporalInstant]
+   [:finished_at [:maybe ms/TemporalInstant]]
+   [:duration_ms [:maybe ms/IntGreaterThanOrEqualToZero]]
+   [:llm_calls   [:sequential LlmCallTiming]]
+   [:tool_calls  [:sequential ToolCallTiming]]])
 
 (def ^:private ConversationDetail
   "Schema for full conversation detail response."
   [:map
-   [:conversation_id ms/UUIDString]
-   [:created_at      ms/TemporalInstant]
-   [:summary         [:maybe :string]]
-   [:user            [:maybe UserInfo]]
-   [:message_count   ms/IntGreaterThanOrEqualToZero]
-   [:total_tokens    ms/IntGreaterThanOrEqualToZero]
-   [:profile_id      [:maybe :string]]
-   [:slack_permalink [:maybe :string]]
-   [:messages        [:sequential ConversationMessage]]
-   [:queries         [:sequential GeneratedQuery]]
-   [:search_count    ms/IntGreaterThanOrEqualToZero]
-   [:query_count     ms/IntGreaterThanOrEqualToZero]
-   [:ip_address           [:maybe :string]]
-   [:embedding_hostname   [:maybe :string]]
-   [:embedding_path       [:maybe :string]]
-   [:user_agent           [:maybe :string]]
-   [:sanitized_user_agent [:maybe :string]]
-   [:feedback             [:sequential ConversationFeedback]]])
+   [:conversation_id             ms/UUIDString]
+   [:created_at                  ms/TemporalInstant]
+   [:title                       [:maybe :string]]
+   [:user                        [:maybe UserInfo]]
+   [:message_count               ms/IntGreaterThanOrEqualToZero]
+   [:total_tokens                ms/IntGreaterThanOrEqualToZero]
+   [:uncached_tokens             ms/IntGreaterThanOrEqualToZero]
+   [:cache_read_tokens           ms/IntGreaterThanOrEqualToZero]
+   [:profile_id                  [:maybe :string]]
+   [:slack_permalink             [:maybe :string]]
+   [:messages                    [:sequential ConversationMessage]]
+   [:queries                     [:sequential GeneratedQuery]]
+   [:search_count                ms/IntGreaterThanOrEqualToZero]
+   [:query_count                 ms/IntGreaterThanOrEqualToZero]
+   [:ip_address                  [:maybe :string]]
+   [:embedding_hostname          [:maybe :string]]
+   [:embedding_path              [:maybe :string]]
+   [:user_agent                  [:maybe :string]]
+   [:sanitized_user_agent        [:maybe :string]]
+   [:forked_from_conversation_id [:maybe ms/UUIDString]]
+   [:fork_boundary_message_id    [:maybe :string]]
+   [:feedback                    [:sequential ConversationFeedback]]
+   ;; the sum of the `:duration_ms` of `:timings`, nil when no reply has one
+   [:duration_ms                 [:maybe ms/IntGreaterThanOrEqualToZero]]
+   ;; only the replies with a recorded time: none for a reply from before the records existed or copied by a fork
+   [:timings                     [:sequential MessageTiming]]])
 
 (def ^:private ListConversationsResponse
   "Response schema for `GET /conversations`."
@@ -137,7 +192,7 @@
 
 (def ^:private ConversationIdParams
   "Route-param schema for endpoints addressing a single conversation by id."
-  [:map [:id ms/UUIDString]])
+  [:map {:closed true} [:id ms/UUIDString]])
 
 ;;; -------------------------------------------------- Endpoints --------------------------------------------------
 

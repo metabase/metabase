@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupGroupsEndpoint,
@@ -6,9 +8,9 @@ import {
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
-import { createMockState } from "metabase/redux/store/mocks";
-import type { Tenant, User } from "metabase-types/api";
+import type { EnterpriseSettings, Tenant, User } from "metabase-types/api";
 import {
   createMockGroup,
   createMockTokenFeatures,
@@ -16,6 +18,17 @@ import {
 } from "metabase-types/api/mocks";
 
 import { PeopleListingApp } from "./PeopleListingApp";
+
+interface SetupOpts {
+  external?: boolean;
+  showInviteButton?: boolean;
+  noResultsMessage?: string;
+  users?: User[];
+  currentUser?: User;
+  tenants?: Tenant[];
+  useTenants?: boolean;
+  settings?: Partial<EnterpriseSettings>;
+}
 
 const setup = ({
   external = false,
@@ -27,20 +40,14 @@ const setup = ({
   }),
   tenants = [],
   useTenants = true,
-}: {
-  external?: boolean;
-  showInviteButton?: boolean;
-  noResultsMessage?: string;
-  users?: User[];
-  currentUser?: User;
-  tenants?: Tenant[];
-  useTenants?: boolean;
-} = {}) => {
+  settings: settingOverrides = {},
+}: SetupOpts = {}) => {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({
       tenants: true,
     }),
     "use-tenants": useTenants,
+    ...settingOverrides,
   });
 
   setupEnterprisePlugins();
@@ -113,13 +120,60 @@ describe("people table", () => {
   });
 });
 
-describe("user strategy button", () => {
-  it("should appear when viewing internal users page", async () => {
-    setup();
+describe("settings menu", () => {
+  it("should offer the user strategy and a force password reset for everyone", async () => {
+    setup({ settings: { "email-configured?": true } });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "People settings" }),
+    );
 
     expect(
-      await screen.findByRole("button", { name: /gear/i }),
-    ).toBeInTheDocument();
+      await screen.findByRole("menuitem", { name: "Pick a user strategy" }),
+    ).toHaveAttribute("href", "/admin/people/user-strategy");
+    expect(
+      screen.getByRole("menuitem", { name: "Force password reset" }),
+    ).toHaveAttribute("href", "/admin/people/force-reset");
+  });
+
+  it("should link the gear straight to the user strategy when email is not set up", async () => {
+    setup({ settings: { "email-configured?": false } });
+
+    expect(await screen.findByText("Internal users")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "People settings" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /gear/ })).toHaveAttribute(
+      "href",
+      "/admin/people/user-strategy",
+    );
+  });
+
+  it("should not replace the menu with a standalone force password reset button", async () => {
+    setup();
+
+    expect(await screen.findByText("Invite someone")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Force password reset/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should be hidden when the current user is not an admin", async () => {
+    setup({ currentUser: createMockUser({ is_superuser: false }) });
+
+    expect(await screen.findByText("Internal users")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "People settings" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should be hidden on the tenant users page", async () => {
+    setup({ external: true });
+
+    expect(await screen.findByText("Tenant users")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "People settings" }),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -166,5 +220,59 @@ describe("no results message", () => {
     });
 
     expect(await screen.findByText(noResultsMessage)).toBeInTheDocument();
+  });
+});
+
+describe("user menu", () => {
+  const ssoUser = createMockUser({
+    id: 10,
+    email: "sso@example.com",
+    sso_source: "saml",
+  });
+
+  const openUserMenu = async () => {
+    await userEvent.click(
+      await screen.findByRole("button", { name: /ellipsis/i }),
+    );
+    await screen.findByRole("menuitem", { name: "Edit user" });
+  };
+
+  it("should offer to reset the password of a password user", async () => {
+    setup({ users: [createMockUser({ id: 10, sso_source: null })] });
+    await openUserMenu();
+
+    expect(
+      screen.getByRole("menuitem", { name: "Reset password" }),
+    ).toBeInTheDocument();
+  });
+
+  it("should not offer to reset the password of a user whose SSO provider is enabled", async () => {
+    setup({ users: [ssoUser], settings: { "saml-enabled": true } });
+    await openUserMenu();
+
+    expect(
+      screen.queryByRole("menuitem", { name: "Reset password" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should offer to reset password of SSO user who has used password", async () => {
+    setup({
+      users: [{ ...ssoUser, has_used_password: true }],
+      settings: { "saml-enabled": true },
+    });
+    await openUserMenu();
+
+    expect(
+      screen.getByRole("menuitem", { name: "Reset password" }),
+    ).toBeInTheDocument();
+  });
+
+  it("should offer to reset the password of an SSO user once their provider is disabled", async () => {
+    setup({ users: [ssoUser], settings: { "saml-enabled": false } });
+    await openUserMenu();
+
+    expect(
+      screen.getByRole("menuitem", { name: "Reset password" }),
+    ).toBeInTheDocument();
   });
 });

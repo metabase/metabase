@@ -5,7 +5,7 @@
    [medley.core :as m]
    [metabase.lib.breakout :as lib.breakout]
    [metabase.lib.core :as lib]
-   [metabase.lib.query :as lib.query]
+   [metabase.lib.options :as lib.options]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.mocks-31368 :as lib.tu.mocks-31368]
@@ -183,6 +183,16 @@
                  {:display-name "Name"}]
                 (lib/breakoutable-columns query)))))))
 
+(defn- legacy-people-query-with-birth-date-breakout
+  "A legacy MBQL query against People, broken out by Birth Date bucketed by `temporal-unit`."
+  [temporal-unit]
+  {:database (meta/id)
+   :type     :query
+   :query    {:source-table (meta/id :people)
+              :breakout     [[:field
+                              (meta/id :people :birth-date)
+                              {:base-type :type/Date, :temporal-unit temporal-unit}]]}})
+
 (deftest ^:parallel multiple-breakouts-for-the-same-column-test
   (testing "multiple breakout positions for the same column"
     (let [base-query         (lib.tu/venues-query)
@@ -226,22 +236,16 @@
           breakouts  (lib/breakouts query)]
       (is (= 1 (count breakouts)))))
   (testing "should ignore duplicate breakouts with the same temporal bucket when converting from legacy MBQL"
-    (let [base-query (lib/query meta/metadata-provider (meta/table-metadata :people))
-          column     (meta/field-metadata :people :birth-date)
-          query      (lib/breakout (->> (lib/breakout base-query (lib/with-temporal-bucket column :year))
-                                        (lib.query/->legacy-MBQL)
-                                        (lib/query meta/metadata-provider))
-                                   (lib/with-temporal-bucket column :year))
-          breakouts  (lib/breakouts query)]
+    (let [column    (meta/field-metadata :people :birth-date)
+          query     (lib/breakout (lib/query meta/metadata-provider (legacy-people-query-with-birth-date-breakout :year))
+                                  (lib/with-temporal-bucket column :year))
+          breakouts (lib/breakouts query)]
       (is (= 1 (count breakouts)))))
   (testing "should allow multiple breakouts with different temporal buckets when converting from legacy MBQL"
-    (let [base-query (lib/query meta/metadata-provider (meta/table-metadata :people))
-          column     (meta/field-metadata :people :birth-date)
-          query      (lib/breakout (->> (lib/breakout base-query (lib/with-temporal-bucket column :year))
-                                        (lib.query/->legacy-MBQL)
-                                        (lib/query meta/metadata-provider))
-                                   (lib/with-temporal-bucket column :month))
-          breakouts  (lib/breakouts query)]
+    (let [column    (meta/field-metadata :people :birth-date)
+          query     (lib/breakout (lib/query meta/metadata-provider (legacy-people-query-with-birth-date-breakout :year))
+                                  (lib/with-temporal-bucket column :month))
+          breakouts (lib/breakouts query)]
       (is (= 2 (count breakouts))))))
 
 (deftest ^:parallel breakoutable-explicit-joins-test
@@ -838,3 +842,36 @@
                               (= :source/table-defaults (:lib/source %)))
                         (lib/breakoutable-columns query))]
       (is (= 1 (count cols))))))
+
+(deftest ^:parallel named-breakout-column-name-test
+  (testing "breakout ref with `:name` gives its result column that name, as an aggregation's `:name` does"
+    (let [created-at (meta/field-metadata :orders :created-at)
+          named      (fn [column column-name]
+                       (lib.options/update-options (lib/ref column) assoc :name column-name))
+          query      (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                         (lib/breakout (named (lib/with-temporal-bucket created-at :month) "created_month"))
+                         (lib/breakout (named (lib/with-temporal-bucket created-at :year) "created_year"))
+                         (lib/aggregate (lib/count)))]
+      (is (= [["created_month" "created_month"] ["created_year" "created_year"] ["count" "count"]]
+             (map (juxt :name :lib/original-name) (lib/returned-columns query))))
+      (testing "next stage sees the columns by those names, as their original names"
+        (is (= [["created_month" "created_month"] ["created_year" "created_year"] ["count" "count"]]
+               (map (juxt :name :lib/original-name) (lib/visible-columns (lib/append-stage query))))))
+      (testing "breakout-column gives the breakout's column its name, with its temporal bucket"
+        (is (=? [{:name "created_month" :lib/original-name "created_month" :lib/temporal-unit :month}
+                 {:name "created_year" :lib/original-name "created_year" :lib/temporal-unit :year}]
+                (map #(lib/breakout-column query %) (lib/breakouts query)))))
+      (testing "the SQL alias of the source column stays the field's own name"
+        (is (= ["CREATED_AT" "CREATED_AT"]
+               (map :lib/source-column-alias (take 2 (lib/returned-columns query)))))))))
+
+(deftest ^:parallel unnamed-breakout-column-name-test
+  (testing "breakout ref without `:name` keeps the field's name, deduplicated"
+    (let [created-at (meta/field-metadata :orders :created-at)
+          query      (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                         (lib/breakout (lib/with-temporal-bucket created-at :month))
+                         (lib/breakout (lib/with-temporal-bucket created-at :year)))]
+      (is (= ["CREATED_AT" "CREATED_AT_2"]
+             (map :name (lib/returned-columns query))))
+      (is (= ["CREATED_AT" "CREATED_AT"]
+             (map #(:name (lib/breakout-column query %)) (lib/breakouts query)))))))

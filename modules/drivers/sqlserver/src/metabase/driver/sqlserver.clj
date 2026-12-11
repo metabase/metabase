@@ -1,6 +1,6 @@
 (ns metabase.driver.sqlserver
   "Driver for SQLServer databases. Uses the official Microsoft JDBC driver under the hood (pre-0.25.0, used jTDS)."
-  (:refer-clojure :exclude [mapv get-in not-empty])
+  (:refer-clojure :exclude [empty? mapv get-in not-empty])
   (:require
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
@@ -20,12 +20,14 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.parameters.substitution :as sql.params.substitution]
+   [metabase.driver.sql.pivot :as sql.pivot]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.query-processor.boolean-to-comparison :as sql.qp.boolean-to-comparison]
    [metabase.driver.sql.query-processor.like-escape-char-built-in :as like-escape-char-built-in]
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.options :as lib.options]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util :as u]
@@ -35,10 +37,11 @@
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
-   [metabase.util.performance :as perf :refer [mapv get-in not-empty]]
+   [metabase.util.performance :refer [empty? mapv get-in not-empty]]
    [next.jdbc :as next.jdbc])
   (:import
-   (java.sql Connection DatabaseMetaData PreparedStatement ResultSet Time)
+   (com.microsoft.sqlserver.jdbc ISQLServerConnection)
+   (java.sql Connection DatabaseMetaData PreparedStatement ResultSet Statement Time Types)
    (java.time LocalDate LocalDateTime LocalTime OffsetDateTime OffsetTime ZonedDateTime)
    (java.time.format DateTimeFormatter)
    (java.util UUID)))
@@ -46,6 +49,15 @@
 (set! *warn-on-reflection* true)
 
 (driver/register! :sqlserver, :parent #{:sql-jdbc ::like-escape-char-built-in/like-escape-char-built-in})
+
+(defmethod driver/host-carrying-parameters :sqlserver
+  [_driver]
+  ["serverName" "failoverPartner" "enclaveAttestationUrl"])
+
+(defmethod driver/non-host-parameters :sqlserver
+  [_driver]
+  ["hostNameInCertificate" "iPAddressPreference" "instanceName" "integratedSecurity" "serverCertificate"
+   "serverNameAsACE" "serverPreparedStatementDiscardThreshold" "serverSpn" "trustServerCertificate"])
 
 (doseq [[feature supported?] {:case-sensitivity-string-filter-options false
                               :connection-impersonation               true
@@ -63,15 +75,18 @@
                               :regex                                  false
                               :test/jvm-timezone-setting              false
                               :metadata/table-existence-check         true
+                              :native-pivot-tables                    true
                               :transforms/python                      true
                               :transforms/table                       true
                               :transforms/index-ddl                   true
+                              :transforms/testing                     true
                               :jdbc/statements                        false
                               :describe-default-expr                  true
                               :describe-is-nullable                   true
                               :describe-is-generated                  true
                               :workspace                              true
-                              :table-privileges                       true}]
+                              :table-privileges                       true
+                              :stage-ctes                             true}]
   (defmethod driver/database-supports? [:sqlserver feature] [_driver _feature _db] supported?))
 
 (defmethod driver/qualified-name-components :sqlserver
@@ -99,10 +114,6 @@
 (defmethod driver/db-start-of-week :sqlserver
   [_]
   :sunday)
-
-(defmethod driver.sql/default-schema :sqlserver
-  [_]
-  "dbo")
 
 (defn- quote-schema [s] (sql.u/quote-name :sqlserver :schema s))
 (defn- quote-field  [s] (sql.u/quote-name :sqlserver :field s))
@@ -157,6 +168,42 @@
     (keyword "decimal identity")  :type/Decimal
     (keyword "numeric identity")  :type/Decimal} column-type))
 
+(def ^:private jdbc-type->base-type
+  {Types/BIGINT                  :type/BigInteger
+   Types/BIT                     :type/Boolean
+   Types/BOOLEAN                 :type/Boolean
+   Types/CHAR                    :type/Text
+   Types/DATE                    :type/Date
+   Types/DECIMAL                 :type/Decimal
+   Types/DOUBLE                  :type/Float
+   Types/FLOAT                   :type/Float
+   Types/INTEGER                 :type/Integer
+   Types/LONGNVARCHAR            :type/Text
+   Types/LONGVARCHAR             :type/Text
+   Types/NCHAR                   :type/Text
+   Types/NUMERIC                 :type/Decimal
+   Types/NVARCHAR                :type/Text
+   Types/REAL                    :type/Float
+   Types/SMALLINT                :type/Integer
+   Types/TIME                    :type/Time
+   Types/TIME_WITH_TIMEZONE      :type/TimeWithTZ
+   Types/TIMESTAMP               :type/DateTime
+   Types/TIMESTAMP_WITH_TIMEZONE :type/DateTimeWithZoneOffset
+   Types/TINYINT                 :type/Integer
+   Types/VARCHAR                 :type/Text})
+
+(defmethod sql-jdbc.sync/describe-table-fields :sqlserver
+  [driver conn table db-name-or-nil]
+  ;; When TYPE_NAME is a user-defined type alias (`CREATE TYPE Key10 FROM varchar(10)`),
+  ;; `database-type->base-type` can't resolve it. The MSSQL JDBC driver already exposes the underlying
+  ;; base type as `DATA_TYPE` (a `java.sql.Types` code), so use it as a fallback. `:database-type` stays
+  ;; the alias name, so the original type is still visible in field metadata.
+  (into #{}
+        (map (fn [{:keys [base-type jdbc-type] :as col}]
+               (cond-> col
+                 (= base-type :type/*) (assoc :base-type (get jdbc-type->base-type jdbc-type base-type)))))
+        ((get-method sql-jdbc.sync/describe-table-fields :sql-jdbc) driver conn table db-name-or-nil)))
+
 (defmulti ^:private type->database-type
   "Internal type->database-type multimethod for SQL Server that dispatches on type."
   {:arglists '([type])}
@@ -171,7 +218,9 @@
 (defmethod type->database-type :type/Integer [_] [:int])
 (defmethod type->database-type :type/Number [_] [:bigint])
 (defmethod type->database-type :type/BigInteger [_] [:bigint])
-(defmethod type->database-type :type/Text [_] [:text])
+;; not `text` -- SQL Server forbids comparing, sorting, or grouping text/ntext columns
+;; (IS NULL and LIKE only); nvarchar(max) is equally unbounded without the restriction.
+(defmethod type->database-type :type/Text [_] [[:raw "nvarchar(max)"]])
 (defmethod type->database-type :type/Time [_] [:time])
 (defmethod type->database-type :type/UUID [_] [:uniqueidentifier])
 
@@ -180,75 +229,148 @@
   (type->database-type base-type))
 
 (defmethod sql-jdbc.conn/connection-details->spec :sqlserver
-  [_ {:keys [user password db host port instance domain ssl]
-      :or   {user "dbuser", password "dbpassword", db "", host "localhost"}
+  [_ {:keys [user password db host port instance domain ssl auth-mode
+             ad-client-id ad-client-secret ad-managed-identity-client-id]
+      :or   {user "dbuser", password "dbpassword", db "", host "localhost"
+             auth-mode "sql"}
       :as   details}]
-  (-> {:applicationName    driver-api/mb-version-and-process-identifier
-       :subprotocol        "sqlserver"
-       ;; it looks like the only thing that actually needs to be passed as the `subname` is the host; everything else
-       ;; can be passed as part of the Properties
-       :subname            (str "//" host)
-       ;; everything else gets passed as `java.util.Properties` to the JDBC connection.  (passing these as Properties
-       ;; instead of part of the `:subname` is preferable because they support things like passwords with special
-       ;; characters)
-       :database           db
-       :password           password
-       ;; Wait up to 10 seconds for connection success. If we get no response by then, consider the connection failed
-       :loginTimeout       10
-       ;; apparently specifying `domain` with the official SQLServer driver is done like `user:domain\user` as opposed
-       ;; to specifying them separately as with jTDS see also:
-       ;; https://social.technet.microsoft.com/Forums/sqlserver/en-US/bc1373f5-cb40-479d-9770-da1221a0bc95/connecting-to-sql-server-in-a-different-domain-using-jdbc-driver?forum=sqldataaccess
-       :user               (str (when domain (str domain "\\"))
-                                user)
-       :instanceName       instance
-       :encrypt            (boolean ssl)
-       ;; only crazy people would want this. See https://docs.microsoft.com/en-us/sql/connect/jdbc/configuring-how-java-sql-time-values-are-sent-to-the-server?view=sql-server-ver15
-       :sendTimeAsDatetime false}
-      ;; only include `port` if it is specified; leave out for dynamic port: see
-      ;; https://github.com/metabase/metabase/issues/7597
-      (merge (when port {:port port}))
-      (sql-jdbc.common/handle-additional-options details, :seperator-style :semicolon)))
+  (let [base       {:applicationName    driver-api/mb-version-and-process-identifier
+                    :subprotocol        "sqlserver"
+                    ;; it looks like the only thing that actually needs to be passed as the `subname` is the host;
+                    ;; everything else can be passed as part of the Properties. Passing them as Properties (instead of
+                    ;; part of the `:subname`) is preferable because they support things like passwords with special
+                    ;; characters.
+                    :subname            (str "//" host)
+                    :database           db
+                    ;; Wait up to 10 seconds for connection success. If we get no response by then, consider the
+                    ;; connection failed.
+                    :loginTimeout       10
+                    :encrypt            (boolean ssl)
+                    ;; only crazy people would want this. See
+                    ;; https://docs.microsoft.com/en-us/sql/connect/jdbc/configuring-how-java-sql-time-values-are-sent-to-the-server?view=sql-server-ver15
+                    :sendTimeAsDatetime false}
+        auth-props (case auth-mode
+                     ;; https://learn.microsoft.com/en-us/sql/connect/jdbc/connecting-using-azure-active-directory-authentication?view=sql-server-ver17#connect-using-activedirectoryserviceprincipal-authentication-mode
+                     "ad-service-principal"
+                     {:authentication "ActiveDirectoryServicePrincipal"
+                      :user           ad-client-id
+                      :password       ad-client-secret}
 
-(def ^:private disallowed-additional-opts
-  #"(?i)(?:socketFactoryClass|socketFactoryConstructorArg|trustManagerClass|trustManagerConstructorArg|accessTokenCallbackClass)")
+                     ;; https://learn.microsoft.com/en-us/sql/connect/jdbc/connecting-using-azure-active-directory-authentication?view=sql-server-ver17#connect-using-activedirectoryserviceprincipalcertificate-authentication-mode
+                     "ad-service-principal-certificate"
+                     (let [cert-file     (driver-api/secret-value-as-file!  :sqlserver details "ad-client-certificate")
+                           cert-password (driver-api/secret-value-as-string :sqlserver details "ad-client-certificate-password")
+                           key-file      (driver-api/secret-value-as-file!  :sqlserver details "ad-client-key")
+                           key-password  (driver-api/secret-value-as-string :sqlserver details "ad-client-key-password")]
+                       (cond-> {:authentication    "ActiveDirectoryServicePrincipalCertificate"
+                                :user              ad-client-id
+                                :clientCertificate cert-file}
+                         (not (str/blank? cert-password)) (assoc :password cert-password)
+                         key-file                         (assoc :clientKey key-file)
+                         (not (str/blank? key-password))  (assoc :clientKeyPassword key-password)))
+
+                     ;; https://learn.microsoft.com/en-us/sql/connect/jdbc/connecting-using-azure-active-directory-authentication?view=sql-server-ver17#connect-using-activedirectorymanagedidentity-authentication-mode
+                     ;; Managed identity pulls a token from the Azure Instance Metadata Service of the Metabase
+                     ;; host, i.e. it authenticates as the host's cloud identity rather than something the admin
+                     ;; chose. Metabase Cloud runs on AWS, where the endpoint does not exist at all; even on an
+                     ;; Azure host it would be ambient-authority auth.
+                     ;; Missing :user = default identity; set :user for user-assigned managed identity.
+                     "ad-managed-identity"
+                     (do
+                       (when (driver-api/is-hosted?)
+                         (throw (ex-info (tru (str "Azure AD managed identity is not available on Metabase Cloud. "
+                                                   "Use an Azure AD service principal or SQL Server authentication."))
+                                         {:auth-mode auth-mode})))
+                       (cond-> {:authentication "ActiveDirectoryManagedIdentity"}
+                         (not (str/blank? ad-managed-identity-client-id))
+                         (assoc :user ad-managed-identity-client-id)))
+
+                     ;; "sql" (default), nil (legacy connections without auth-mode), or any unknown value.
+                     ;; apparently specifying `domain` with the official SQLServer driver is done like
+                     ;; `user:domain\user` as opposed to specifying them separately as with jTDS. See also:
+                     ;; https://social.technet.microsoft.com/Forums/sqlserver/en-US/bc1373f5-cb40-479d-9770-da1221a0bc95/connecting-to-sql-server-in-a-different-domain-using-jdbc-driver?forum=sqldataaccess
+                     {:user     (str (when domain (str domain "\\")) user)
+                      :password password})]
+    (-> (merge base auth-props)
+        ;; only include `port` if it is specified; leave out for dynamic port: see
+        ;; https://github.com/metabase/metabase/issues/7597
+        ;; only include `instanceName` if supplied — mssql-jdbc treats an empty string as a named instance and
+        ;; initiates SQL Server Browser lookup, which breaks Microsoft Fabric / Synapse serverless endpoints
+        ;; that drop the connection whenever the property is present (#81270)
+        (merge (when port {:port port})
+               (when-not (str/blank? instance) {:instanceName instance}))
+        (sql-jdbc.common/handle-additional-options details, :seperator-style :semicolon))))
+
+(def ^:private sqlserver-disallowed-parameters
+  [;; Instantiates an arbitrary class
+   "socketFactoryClass"
+   ;; The constructor argument for `socketFactoryClass`
+   "socketFactoryConstructorArg"
+   ;; Instantiates an arbitrary class
+   "trustManagerClass"
+   ;; The constructor argument for `trustManagerClass`
+   "trustManagerConstructorArg"
+   ;; Instantiates an arbitrary class
+   "accessTokenCallbackClass"])
+
+(defmethod driver/disallowed-connection-parameters :sqlserver
+  [driver]
+  (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver) sqlserver-disallowed-parameters))
 
 (defmethod driver/validate-db-details! :sqlserver
-  [_driver {:keys [host additional-options]}]
-  (when-let [match (some->> (str host ";" additional-options) (re-find disallowed-additional-opts))]
-    (throw (ex-info "Potentially dangerous keys in connection details" {:disallowed-key match}))))
+  [driver {:keys [host] :as details}]
+  ;; `host` is written into the connection string too, so a property can be smuggled in through it after a `;`
+  (when-let [match (driver.u/disallowed-connection-parameter driver host)]
+    (throw (ex-info "Potentially dangerous keys in connection details" {:status-code 400, :disallowed-key match})))
+  (driver.u/validate-connection-parameters! driver details))
 
 (defmethod driver/can-connect? :sqlserver
   [driver details]
   (driver/validate-db-details! driver details)
   ((get-method driver/can-connect? :sql-jdbc) driver details))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *field-options*
   "The options part of the `:field` clause we're currently compiling."
   nil)
 
 (defmethod sql.qp/->honeysql [:sqlserver :field]
-  [driver [_ _ options :as field-clause]]
+  [driver [_ options _ :as field-clause]]
   (let [parent-method (get-method sql.qp/->honeysql [:sql :field])]
     (binding [*field-options* options]
       (parent-method driver field-clause))))
+
+;; SQL Server's `GROUPING()` is single-arg only. `GROUPING_ID(a, b, ...)` is its multi-arg counterpart.
+(defmethod sql.pivot/pivot-grouping-hsql :sqlserver
+  [_driver exprs]
+  (into [::sql.pivot/grouping-id-fn] exprs))
 
 (defn- maybe-inline-number [x]
   (if (number? x)
     [:inline x]
     x))
 
+(def ^:private allowed-dateparts
+  #{:year :quarter :month :dayofyear :day :week :iso_week :weekday
+    :hour :minute :second :millisecond :microsecond :nanosecond})
+
+(defn- datepart-token [unit]
+  (when-not (contains? allowed-dateparts unit)
+    (throw (ex-info (str "Invalid temporal unit: " (pr-str unit)) {:unit unit})))
+  (name unit))
+
 ;; See https://docs.microsoft.com/en-us/sql/t-sql/functions/datepart-transact-sql?view=sql-server-ver15
 (defn- date-part [unit expr]
-  (-> [:datepart [:raw (name unit)] expr]
+  (-> [:datepart [:raw (datepart-token unit)] expr]
       (h2x/with-database-type-info "integer")))
 
 (defn- date-add [unit & exprs]
-  (into [:dateadd [:raw (name unit)]]
+  (into [:dateadd [:raw (datepart-token unit)]]
         (map maybe-inline-number)
         exprs))
 
 (defn- date-diff [unit x y]
-  [:datediff_big [:raw (name unit)] x y])
+  [:datediff_big [:raw (datepart-token unit)] x y])
 
 ;; See https://docs.microsoft.com/en-us/sql/t-sql/functions/date-and-time-data-types-and-functions-transact-sql for
 ;; details on the functions we're using.
@@ -455,14 +577,8 @@
   "Parsed xml may contain whitespace elements as `\"\n\n\t\t\"` in its contents. Leave only maps in content for
   purposes of [[zone-id->windows-zone]]."
   [parsed]
-  (perf/postwalk
-   (fn [x]
-     (if (and (map? x)
-              (contains? x :content)
-              (seq (:content x)))
-       (update x :content (partial filter map?))
-       x))
-   parsed))
+  (match/replace-all parsed
+    {:content #'seq} (update &match :content (partial filter map?))))
 
 (defonce
   ^{:private true
@@ -482,11 +598,16 @@
          (apply merge {"UTC" "UTC"}))))
 
 (defmethod sql.qp/->honeysql [:sqlserver :convert-timezone]
-  [driver [_ arg target-timezone source-timezone]]
+  [driver [_ _opts arg target-timezone source-timezone]]
   (let [expr            (sql.qp/->honeysql driver arg)
         datetimeoffset? (or (sql.qp.u/field-with-tz? arg)
-                            (h2x/is-of-type? expr "datetimeoffset"))]
-    (sql.u/validate-convert-timezone-args datetimeoffset? target-timezone source-timezone)
+                            (h2x/is-of-type? expr "datetimeoffset"))
+        _               (sql.u/validate-convert-timezone-args datetimeoffset? target-timezone source-timezone)
+        ;; `AT TIME ZONE` rejects a `date` argument (error 8116), so cast dates to `datetime2` first (#27186).
+        expr            (if (or (instance? LocalDate expr)
+                                (h2x/is-of-type? expr "date"))
+                          (h2x/cast "datetime2" expr)
+                          expr)]
     (-> (if datetimeoffset?
           expr
           (h2x/at-time-zone expr (zone-id->windows-zone source-timezone)))
@@ -494,7 +615,7 @@
         h2x/->datetime)))
 
 (defmethod sql.qp/->honeysql [:sqlserver :datetime-diff]
-  [driver [_ x y unit]]
+  [driver [_ _opts x y unit]]
   (let [x (sql.qp/->honeysql driver x)
         y (sql.qp/->honeysql driver y)
         _ (sql.qp/datetime-diff-check-args x y (partial re-find #"(?i)^(timestamp|date)"))
@@ -533,6 +654,44 @@
 (defmethod sql.qp/datetime-diff [:sqlserver :minute] [_driver _unit x y] (date-diff :minute x y))
 (defmethod sql.qp/datetime-diff [:sqlserver :second] [_driver _unit x y] (date-diff :second x y))
 
+(defn- comparison-lhs-datetimeoffset?
+  "True when [[sql.qp/*parent-honeysql-col-type-info*]] indicates the LHS of the enclosing comparison is a
+  `datetimeoffset` column."
+  [parent-info]
+  (or (= "datetimeoffset" (:database-type parent-info))
+      (isa? (:effective-type parent-info) :type/DateTimeWithZoneOffset)
+      (isa? (:base-type parent-info) :type/DateTimeWithZoneOffset)))
+
+(defn- maybe-attach-report-timezone
+  "Wrap `rhs` in `AT TIME ZONE '<report-tz-windows-name>'` when:
+
+    - the LHS of the enclosing comparison is a `datetimeoffset` column,
+    - a report timezone is configured, and
+    - `rhs` is a naive `datetime`/`datetime2` (nothing to preserve).
+
+  Otherwise return `rhs` unchanged. This restores the report-timezone offset that date bucketing drops.
+  Without it, SQL Server implicitly treats a naive `datetime2` as offset +00:00 when comparing against
+  `datetimeoffset`, shifting the filter window by the report tz offset (#78612)."
+  [rhs]
+  (let [report-windows-tz (some-> (driver-api/requested-timezone-id) zone-id->windows-zone)
+        rhs-naive?        (contains? #{"datetime" "datetime2"}
+                                     (h2x/type-info->db-type (h2x/type-info rhs)))]
+    (cond-> rhs
+      (and report-windows-tz
+           rhs-naive?
+           (comparison-lhs-datetimeoffset? sql.qp/*parent-honeysql-col-type-info*))
+      (h2x/at-time-zone report-windows-tz))))
+
+(defmethod sql.qp/->honeysql [:sqlserver :relative-datetime]
+  [driver clause]
+  (maybe-attach-report-timezone
+   ((get-method sql.qp/->honeysql [:sql :relative-datetime]) driver clause)))
+
+(defmethod sql.qp/->honeysql [:sqlserver :absolute-datetime]
+  [driver clause]
+  (maybe-attach-report-timezone
+   ((get-method sql.qp/->honeysql [:sql :absolute-datetime]) driver clause)))
+
 (defmethod sql.qp/cast-temporal-string [:sqlserver :Coercion/ISO8601->DateTime]
   [_driver _semantic_type expr]
   (h2x/->datetime expr))
@@ -562,9 +721,13 @@
 
 (defmethod sql.qp/apply-top-level-clause [:sqlserver :page]
   [_driver _top-level-clause honeysql-form {{:keys [items page]} :page}]
-  (assoc honeysql-form :offset [:raw (format "%d ROWS FETCH NEXT %d ROWS ONLY"
-                                             (* items (dec page))
-                                             items)]))
+  (-> honeysql-form
+      ;; SQL Server rejects OFFSET/FETCH without an ORDER BY (#81988). Supply a placeholder when the
+      ;; caller didn't provide one; the row order is unspecified either way.
+      (cond-> (empty? (:order-by honeysql-form))
+        (assoc :order-by [[{:select [nil]}]]))
+      (assoc :offset (sql.qp/inline-num (* items (dec page)))
+             :fetch  (sql.qp/inline-num items))))
 
 (defn- optimized-temporal-buckets
   "If `field-clause` is being truncated temporally to `:year`, `:month`, or `:day`, return a optimized set of
@@ -593,11 +756,11 @@
   query is much more efficient. See #9934 for more details."
   [field-clause]
   (when (driver-api/is-clause? :field field-clause)
-    (let [[_ id-or-name {:keys [temporal-unit], :as opts}] field-clause]
+    (let [[_ {:keys [temporal-unit], :as opts} id-or-name] field-clause]
       (when (#{:year :month :day} temporal-unit)
         (mapv
          (fn [unit]
-           [:field id-or-name (assoc opts :temporal-unit unit, ::optimized-bucketing? true)])
+           [:field (assoc opts :temporal-unit unit, ::optimized-bucketing? true) id-or-name])
          (case temporal-unit
            :year  [:year]
            :month [:year :month]
@@ -634,23 +797,23 @@
       ;; remove duplicate group by clauses (from the optimize breakout clauses stuff)
       (update new-hsql :group-by distinct))))
 
+(defn- maybe-add-cast
+  "Tell [[sql.qp/as]] to insert a cast to :bit for boolean expressions. This ensures the :type/Boolean is
+  preserved in results metadata, so downstream questions and query stages can use the column in contexts
+  where a boolean is required; otherwise, SQL Server returns a value of type int for `SELECT 1 AS MyBool`.
+  For comparison expressions (e.g. [:> field1 field2]), tell [[sql.qp/as]] to wrap it in a case statement
+  and then cast it to a :bit. See #53805 for more details."
+  [clause]
+  (cond-> clause
+    (sql.qp.boolean-to-comparison/predicate-expression-clause? clause)
+    (lib.options/update-options assoc ::sql.qp/add-cast :bit ::sql.qp/wrap-in-case true)
+
+    (sql.qp.boolean-to-comparison/boolean-expression-clause? clause)
+    (lib.options/update-options assoc ::sql.qp/add-cast :bit)))
+
 (defmethod sql.qp/apply-top-level-clause [:sqlserver :fields]
   [driver _ honeysql-form query]
-  (let [parent-method (get-method sql.qp/apply-top-level-clause [:sql-jdbc :fields])
-        ;; Tell [[sql.qp/as]] to insert a cast to :bit for boolean expressions. This ensures the :type/Boolean is
-        ;; preserved in results metadata, so downstream questions and query stages can use the column in contexts
-        ;; where a boolean is required; otherwise, SQL Server returns a value of type int for `SELECT 1 AS MyBool`.
-        ;; For comparison expressions (e.g. [:> field1 field2]), tell [[sql.qp/as]] to wrap it in a case statement
-        ;; and then cast it to a :bit. See #53805 for more details.
-        maybe-add-cast #(cond
-                          (sql.qp.boolean-to-comparison/predicate-expression-clause? %)
-                          (-> %
-                              (driver-api/assoc-field-options ::sql.qp/wrap-in-case true)
-                              (driver-api/assoc-field-options ::sql.qp/add-cast :bit))
-                          (sql.qp.boolean-to-comparison/boolean-expression-clause? %)
-                          (driver-api/assoc-field-options % ::sql.qp/add-cast :bit)
-                          :else
-                          %)]
+  (let [parent-method (get-method sql.qp/apply-top-level-clause [:sql :fields])]
     (->> (update query :fields #(mapv maybe-add-cast %))
          (parent-method driver :fields honeysql-form))))
 
@@ -659,10 +822,10 @@
   [subclauses]
   (vec
    (mapcat
-    (fn [[direction field :as subclause]]
+    (fn [[direction opts field :as subclause]]
       (if-let [optimized (optimized-temporal-buckets field)]
         (for [optimized-clause optimized]
-          [direction optimized-clause])
+          [direction opts optimized-clause])
         [subclause]))
     subclauses)))
 
@@ -671,22 +834,32 @@
   ;; similar to the way we optimize GROUP BY above, optimize temporal bucketing in the ORDER BY if possible, because
   ;; year(), month(), and day() can make use of indexes while DateFromParts() cannot.
   (let [query         (update query :order-by optimize-order-by-subclauses)
-        parent-method (get-method sql.qp/apply-top-level-clause [:sql-jdbc :order-by])]
+        parent-method (get-method sql.qp/apply-top-level-clause [:sql :order-by])]
     (-> (parent-method driver :order-by honeysql-form query)
         ;; order bys have to be distinct in SQL Server!!!!!!!1
         (update :order-by distinct))))
 
+(defn- boolean->comparison [clause]
+  (sql.qp.boolean-to-comparison/boolean->comparison clause))
+
 (defmethod sql.qp/apply-top-level-clause [:sqlserver :filter]
   [driver _k honeysql-form query]
-  (let [parent-method (get-method sql.qp/apply-top-level-clause [:sql-jdbc :filter])]
-    (->> (update query :filter sql.qp.boolean-to-comparison/boolean->comparison)
+  (let [parent-method (get-method sql.qp/apply-top-level-clause [:sql :filter])]
+    (->> (update query :filter boolean->comparison)
          (parent-method driver :filter honeysql-form))))
+
+(defmethod sql.qp/apply-top-level-clause [:sqlserver :filters]
+  [driver _k honeysql-form query]
+  (let [parent-method (get-method sql.qp/apply-top-level-clause [:sql :filters])]
+    (->> (update query :filters #(mapv boolean->comparison %))
+         (parent-method driver :filters honeysql-form))))
 
 ;; SQL Server doesn't like backslashes as the escape character for `LIKE` clauses. Use character classes instead to
 ;; escape the `LIKE` metacharacters `%` and `_`.
 (defmethod sql.qp/escape-like-pattern :sqlserver
   [_driver like-pattern]
   (-> like-pattern
+      (str/replace "["  "[[]")
       (str/replace "\\" "[\\]")
       (str/replace "%"  "[%]")
       (str/replace "_"  "[_]")))
@@ -698,60 +871,60 @@
 
 (defmethod sql.qp/->honeysql [:sqlserver :and]
   [driver clause]
-  (->> (mapv sql.qp.boolean-to-comparison/boolean->comparison clause)
-       ((get-method sql.qp/->honeysql [:sql-jdbc :and]) driver)))
+  (->> (mapv boolean->comparison clause)
+       ((get-method sql.qp/->honeysql [:sql :and]) driver)))
 
 (defmethod sql.qp/->honeysql [:sqlserver :or]
   [driver clause]
-  (->> (mapv sql.qp.boolean-to-comparison/boolean->comparison clause)
-       ((get-method sql.qp/->honeysql [:sql-jdbc :or]) driver)))
+  (->> (mapv boolean->comparison clause)
+       ((get-method sql.qp/->honeysql [:sql :or]) driver)))
 
 (defmethod sql.qp/->honeysql [:sqlserver :not]
   [driver clause]
-  (->> (mapv sql.qp.boolean-to-comparison/boolean->comparison clause)
-       ((get-method sql.qp/->honeysql [:sql-jdbc :not]) driver)))
+  (->> (mapv boolean->comparison clause)
+       ((get-method sql.qp/->honeysql [:sql :not]) driver)))
 
 (defmethod sql.qp/->honeysql [:sqlserver :case]
   [driver clause]
   (->> (sql.qp.boolean-to-comparison/case-boolean->comparison clause)
-       ((get-method sql.qp/->honeysql [:sql-jdbc :case]) driver)))
+       ((get-method sql.qp/->honeysql [:sql :case]) driver)))
 
 (defmethod sql.qp/->honeysql [:sqlserver Time]
   [_ time-value]
   (h2x/->time time-value))
 
 (defmethod sql.qp/->honeysql [:sqlserver :stddev]
-  [driver [_ field]]
+  [driver [_ _opts field]]
   [:stdevp (sql.qp/->honeysql driver field)])
 
 (defmethod sql.qp/->honeysql [:sqlserver :var]
-  [driver [_ field]]
+  [driver [_ _opts field]]
   [:varp (sql.qp/->honeysql driver field)])
 
 (defmethod sql.qp/->honeysql [:sqlserver :substring]
-  [driver [_ arg start length]]
+  [driver [_ _opts arg start length]]
   (if length
     [:substring (sql.qp/->honeysql driver arg) (sql.qp/->honeysql driver start) (sql.qp/->honeysql driver length)]
     [:substring (sql.qp/->honeysql driver arg) (sql.qp/->honeysql driver start) [:len (sql.qp/->honeysql driver arg)]]))
 
 (defmethod sql.qp/->honeysql [:sqlserver :length]
-  [driver [_ arg]]
+  [driver [_ _opts arg]]
   [:len (sql.qp/->honeysql driver arg)])
 
 (defmethod sql.qp/->honeysql [:sqlserver :ceil]
-  [driver [_ arg]]
+  [driver [_ _opts arg]]
   [:ceiling (sql.qp/->honeysql driver arg)])
 
 (defmethod sql.qp/->honeysql [:sqlserver :round]
-  [driver [_ arg]]
+  [driver [_ _opts arg]]
   [:round (h2x/cast :float (sql.qp/->honeysql driver arg)) 0])
 
 (defmethod sql.qp/->honeysql [:sqlserver :power]
-  [driver [_ arg power]]
+  [driver [_ _opts arg power]]
   [:power (h2x/cast :float (sql.qp/->honeysql driver arg)) (sql.qp/->honeysql driver power)])
 
 (defmethod sql.qp/->honeysql [:sqlserver :avg]
-  [driver [_ field]]
+  [driver [_ _opts field]]
   [:avg [:cast (sql.qp/->honeysql driver field) :float]])
 
 (defn- format-approx-percentile-cont
@@ -765,15 +938,16 @@
 (sql/register-fn! ::approx-percentile-cont #'format-approx-percentile-cont)
 
 (defmethod sql.qp/->honeysql [:sqlserver :percentile]
-  [driver [_ arg val]]
+  [driver [_ _opts arg val]]
   [::approx-percentile-cont
    (sql.qp/->honeysql driver arg)
    (sql.qp/->honeysql driver val)])
 
 (defmethod sql.qp/->honeysql [:sqlserver :median]
-  [driver [_ arg]]
-  (sql.qp/->honeysql driver [:percentile arg 0.5]))
+  [driver [_ _opts arg]]
+  (sql.qp/->honeysql driver [:percentile {} arg 0.5]))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *compared-field-options*
   "This variable is set to the options of the field we are comparing
   (presumably in a filter)."
@@ -821,43 +995,44 @@
 ;;; this is a psuedo-MBQL clause to signify that we need to do a cast, see the code below where we add it for an
 ;;; explanation.
 (defmethod sql.qp/->honeysql [:sqlserver ::cast]
-  [driver [_tag expr database-type]]
+  [driver [_tag _opts expr database-type]]
   (h2x/maybe-cast database-type (sql.qp/->honeysql driver expr)))
 
 (doseq [op [:= :!= :< :<= :> :>= :between]]
   (defmethod sql.qp/->honeysql [:sqlserver op]
-    [driver [_tag field & args :as _clause]]
+    [driver [_tag opts field & args :as _clause]]
     (binding [*compared-field-options* (when (and (vector? field)
                                                   (= (get field 0) :field))
-                                         (get field 2))]
+                                         (get field 1))]
       ;; We read string literals like `2019-11-05T14:23:46.410` as `datetime2`, which is never going to be `=` to a
       ;; `datetime` (etc.). Wrap all args after the first in temporal filters in a cast() to the same type as the first
       ;; arg so filters work correctly. Do this before we fully compile to Honey SQL so we can still use the parent
       ;; method to take care of things like `[:= <string> <expr>]` generating `WHERE <string> = ? AND <string> IS NOT
       ;; NULL` for us.
-      (let [clause (into [op field]
+      (let [clause (into [op opts field]
                          ;; we're compiling this ahead of time and throwing out the compiled value to make it easier to
                          ;; get the real database type of the expression... maybe when we convert this to MBQL 5 we can
                          ;; just use Lib metadata or type calculation functions instead.
                          (or (when-let [field-database-type (h2x/database-type (sql.qp/->honeysql driver field))]
                                (when (#{"datetime" "datetime2" "datetimeoffset" "smalldatetime"} field-database-type)
-                                 (map (fn [[_type val :as expr]]
+                                 (map (fn [expr]
                                         ;; Do not cast nil arguments to enable transformation to IS NULL.
-                                        (if (some? val)
-                                          [::cast expr field-database-type]
+                                        (if (some? (driver-api/match-one expr
+                                                     [_ (_opts :guard :lib/uuid) val & _] val
+                                                     [_ val & _] val))
+                                          [::cast {} expr field-database-type]
                                           expr)))))
                              identity)
                          args)]
-        ((get-method sql.qp/->honeysql [:sql-jdbc op]) driver clause)))))
+        ((get-method sql.qp/->honeysql [:sql op]) driver clause)))))
 
 (defmethod sql.qp/->honeysql [:sqlserver ::sql.qp/cast-to-text]
-  [driver [_ expr]]
-  (sql.qp/->honeysql driver [::sql.qp/cast expr "varchar(256)"]))
-
+  [driver [_ _opts expr]]
+  (sql.qp/->honeysql driver [::sql.qp/cast {} expr "varchar(256)"]))
 ;; This is used to wrap comparison expressions (e.g. [:> field1 field2]) in a case statement as
 ;; SQL server does not have a boolean data type. See #53805 for more details.
 (defmethod sql.qp/->honeysql [:sqlserver ::sql.qp/wrap-in-case]
-  [driver [_tag expr]]
+  [driver [_tag _opts expr]]
   [:case (sql.qp/->honeysql driver expr) [:inline 1] :else [:inline 0]])
 
 (defmethod driver/db-default-timezone :sqlserver
@@ -895,43 +1070,38 @@
 ;;
 ;; - Add a max-results `:limit` to source queries if there's not already one
 
-(defn- fix-order-bys [inner-query]
-  (letfn [;; `in-source-query?` = whether the DIRECT parent is `:source-query`. This is only called on maps that have
-          ;; `:limit`, and the only two possible parents there are `:query` (for top-level queries) or `:source-query`.
-          (in-source-query? [path]
-            (= (last path) :source-query))
-          ;; `in-join-source-query?` = whether the parent is `:source-query`, and the grandparent is `:joins`, i.e. we
-          ;; are a source query being joined against. In this case it's apparently ok to remove the ORDER BY.
-          ;;
-          ;; What about source-query in source-query in Join? Not sure about that case. Probably better to be safe and
-          ;; not do the aggressive optimizations. See
-          ;; https://github.com/metabase/metabase/pull/19384#discussion_r787002558 for more details.
-          (in-join-source-query? [path]
-            (and (in-source-query? path)
-                 (= (last (butlast path)) :joins)))
-          (has-order-by-without-limit? [m]
-            (and (map? m)
-                 (:order-by m)
-                 (not (:limit m))))
-          (remove-order-by? [path m]
-            (and (has-order-by-without-limit? m)
-                 (in-join-source-query? path)))
-          (add-limit? [path m]
-            (and (has-order-by-without-limit? m)
-                 (not (in-join-source-query? path))
-                 (in-source-query? path)))]
-    (match/replace inner-query
-      ;; remove order by and then recurse in case we need to do more transformations at another level
-      (m :guard (remove-order-by? &parents m))
-      (fix-order-bys (dissoc m :order-by))
+(defn- has-order-by-without-limit? [stage]
+  (and (:order-by stage)
+       (not (:limit stage))))
 
-      (m :guard (add-limit? &parents m))
-      (fix-order-bys (assoc m :limit driver-api/absolute-max-results)))))
+(defn- fix-order-bys
+  [stages join-source?]
+  (let [n (count stages)]
+    (vec
+     (map-indexed
+      (fn [i stage]
+        (let [last? (= i (dec n))
+              ;; recurse into any joins first — each join's own `:stages` is a fresh derived table
+              stage (cond-> stage
+                      (:joins stage)
+                      (update :joins (fn [joins]
+                                       (mapv #(update % :stages fix-order-bys true) joins))))]
+          (cond
+            ;; last stage of a join = the derived table directly under JOIN → dropping the ORDER BY is fine
+            (and last? join-source? (has-order-by-without-limit? stage))
+            (dissoc stage :order-by)
+
+            ;; any non-final subquery stage → make the ORDER BY legal by giving it a TOP
+            (and (not last?) (has-order-by-without-limit? stage))
+            (assoc stage :limit driver-api/absolute-max-results)
+
+            :else stage)))
+      stages))))
 
 (defmethod sql.qp/preprocess :sqlserver
   [driver inner-query]
   (let [parent-method (get-method sql.qp/preprocess :sql)]
-    (fix-order-bys (parent-method driver inner-query))))
+    (fix-order-bys (parent-method driver inner-query) false)))
 
 ;; SQL server only supports setting holdability at the connection level, not the statement level, as per
 ;; https://docs.microsoft.com/en-us/sql/connect/jdbc/using-holdability?view=sql-server-ver15
@@ -963,11 +1133,18 @@
       (try
         (.setFetchDirection stmt ResultSet/FETCH_FORWARD)
         (catch Throwable e
-          (log/debug e "Error setting statement fetch direction to FETCH_FORWARD")))
+          (log/debugf "Error setting statement fetch direction to FETCH_FORWARD: %s" (ex-message e))))
       stmt
       (catch Throwable e
         (.close stmt)
         (throw e)))))
+
+(defmethod sql-jdbc.execute/cancelation-poisons-connection? :sqlserver
+  [_driver]
+  ;; `.cancel` sends an out-of-band TDS attention packet. Its acknowledgement is not drained before the Connection is
+  ;; checked back into the pool, and it surfaces later as `The result set is closed.` while an unrelated query is
+  ;; reading rows on the recycled Connection.
+  true)
 
 (defmethod sql.qp/inline-value [:sqlserver LocalDate]
   [_ ^LocalDate t]
@@ -1101,11 +1278,35 @@
         modified-sql (sql-tools/add-into-clause driver sql-query table-name)]
     [modified-sql sql-params]))
 
+(defmethod driver/temp-table-name :sqlserver
+  [_driver]
+  (str "#mb_test_" (str/replace (str (random-uuid)) "-" "")))
+
+(defmethod driver/compile-create-temp-table :sqlserver
+  [driver {:keys [table query]}]
+  (let [{sql-query :query sql-params :params} query
+        ^String table-name (first (sql.qp/format-honeysql driver (keyword table)))]
+    [(sql-tools/add-into-clause driver sql-query table-name) sql-params]))
+
+(defmethod driver/do-with-test-connection :sqlserver
+  [driver database f]
+  ((get-method driver/do-with-test-connection :sql-jdbc)
+   driver
+   database
+   (fn [^Connection conn]
+     (let [^ISQLServerConnection sqlserver-conn (.unwrap conn ISQLServerConnection)
+           prepare-method                        (.getPrepareMethod sqlserver-conn)]
+       (.setPrepareMethod sqlserver-conn "scopeTempTablesToConnection")
+       (try
+         (f conn)
+         (finally
+           (.setPrepareMethod sqlserver-conn prepare-method)))))))
+
 (defmethod driver/compile-insert :sqlserver
   [driver {:keys [query output-table]}]
   (let [{sql-query :query sql-params :params} query
         ^String table-name (first (sql.qp/format-honeysql driver (keyword output-table)))]
-    [(format "INSERT INTO %s %s" table-name sql-query) sql-params]))
+    [(sql-tools/add-insert-clause driver sql-query table-name) sql-params]))
 
 (defmethod driver/run-transform! [:sqlserver :table-incremental]
   [driver transform-details opts]
@@ -1134,18 +1335,18 @@
 
 (defmethod driver/create-schema-if-needed! :sqlserver
   [driver conn-spec schema]
-  (let [sql [[(format "IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = '%s') EXEC('CREATE SCHEMA %s;');"
-                      (sql.u/escape-sql schema :ansi)
-                      (quote-schema schema))]]]
+  (let [sql [[(format "IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = %s) EXEC('CREATE SCHEMA %s;');"
+                      (sql.u/quote-literal schema :ansi)
+                      (sql.u/escape-sql (quote-schema schema) :ansi))]]]
     (driver/execute-raw-queries! driver conn-spec sql)))
 
 (defmethod driver/rename-table! :sqlserver
   [_driver db-id old-table-name new-table-name]
-  (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec db-id)]
+  (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))]
     (with-open [stmt (.createStatement ^java.sql.Connection (:connection conn))]
-      (let [sql (format "EXEC sp_rename '%s', '%s';"
-                        (sql.u/escape-sql (name old-table-name) :ansi)
-                        (sql.u/escape-sql (name new-table-name) :ansi))]
+      (let [sql (format "EXEC sp_rename %s, %s;"
+                        (sql.u/quote-literal (name old-table-name) :ansi)
+                        (sql.u/quote-literal (name new-table-name) :ansi))]
         (.execute stmt sql)))))
 
 (defmethod driver/table-name-length-limit :sqlserver
@@ -1164,75 +1365,294 @@
 ;;; |                                         Workspace Isolation                                                    |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(defn- existing-workspace-principals
+  "Descriptions of the login, database user and schema named like the workspace's that already exist, such as
+  `login \"ws_user\"`. Empty when none do."
+  [^Connection conn username schema-name]
+  (with-open [stmt (.prepareStatement conn (str "SELECT "
+                                                "(SELECT COUNT(*) FROM master.sys.server_principals WHERE name = ?) AS login_count, "
+                                                "(SELECT COUNT(*) FROM sys.database_principals WHERE name = ?) AS user_count, "
+                                                "(SELECT COUNT(*) FROM sys.schemas WHERE name = ?) AS schema_count"))]
+    (.setString stmt 1 username)
+    (.setString stmt 2 username)
+    (.setString stmt 3 schema-name)
+    (with-open [rs (.executeQuery stmt)]
+      (.next rs)
+      (cond-> []
+        (pos? (.getInt rs "login_count"))  (conj (str "login " (quote-field username)))
+        (pos? (.getInt rs "user_count"))   (conj (str "database user " (quote-field username)))
+        (pos? (.getInt rs "schema_count")) (conj (str "schema " (quote-schema schema-name)))))))
+
+(defn- admin-session-permissions
+  "Whether the admin connection's login can see every session (`:view-sessions?`) and end another login's session
+  (`:end-sessions?`), with the login's name as QUOTENAME gives it (`:login`). Teardown reads sys.dm_exec_sessions,
+  which shows a login only its own sessions unless it has VIEW SERVER PERFORMANCE STATE on SQL Server 2022 and later,
+  or VIEW SERVER STATE before 2022. VIEW SERVER STATE implies VIEW SERVER PERFORMANCE STATE. HAS_PERMS_BY_NAME
+  returns NULL for a permission that the server does not know, so before 2022 the check falls back to VIEW SERVER
+  STATE. KILL needs ALTER ANY CONNECTION. A sysadmin has both."
+  [^Connection conn]
+  (with-open [stmt (.createStatement conn)
+              rs   (.executeQuery stmt (str "SELECT QUOTENAME(SUSER_SNAME()) AS login, "
+                                            "COALESCE(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER PERFORMANCE STATE'), "
+                                            "HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE')) AS view_sessions, "
+                                            "HAS_PERMS_BY_NAME(NULL, NULL, 'ALTER ANY CONNECTION') AS end_sessions"))]
+    (.next rs)
+    {:login          (.getString rs "login")
+     :view-sessions? (= 1 (.getInt rs "view_sessions"))
+     :end-sessions?  (= 1 (.getInt rs "end_sessions"))}))
+
+(defn- check-admin-can-end-sessions!
+  "Throws a 412 unless the admin connection's login, described by `permissions` from [[admin-session-permissions]], can
+  see and end the workspace user's sessions. Teardown ends them: ALTER LOGIN DISABLE leaves open sessions connected,
+  and a session that holds a lock makes the drops wait. An idle session makes DROP LOGIN fail."
+  [{:keys [login view-sessions? end-sessions?]}]
+  (let [missing (cond-> []
+                  (not view-sessions?) (conj "VIEW SERVER STATE")
+                  (not end-sessions?)  (conj "ALTER ANY CONNECTION"))]
+    (when (seq missing)
+      (throw (ex-info (format (str "The admin connection's login %s lacks %s, which it needs to see and end the workspace "
+                                   "user's sessions when it removes the workspace. Have an administrator run `USE master; %s` "
+                                   "and retry.")
+                              login
+                              (str/join " and " missing)
+                              (str/join " " (map #(format "GRANT %s TO %s;" % login) missing)))
+                      {:status-code 412, :workspace/cleanup? false})))))
+
+(defn- workspace-exists-error
+  "The 409 for a login, user or schema that init found already there, described by `found`. That object may belong to
+  another workspace, so the caller must not tear down the workspace that init was provisioning: see
+  `:workspace/cleanup?` in [[driver/init-workspace-isolation!]]."
+  [found cause]
+  (ex-info (str found " It may belong to another workspace, so it was left unchanged. Drop it by hand, or deprovision the"
+                " workspace that owns it, then provision again.")
+           {:status-code 409, :workspace/cleanup? false}
+           cause))
+
+(def ^:private duplicate-object-error-codes
+  "SQL Server error numbers for creating a login (15025), a database user (15023) or a schema (2714) whose name is
+  taken. SQL Server raises them whoever created the object. Init checks for these objects first, so during init one of
+  these errors means that the object was created after the check."
+  #{15025 15023 2714})
+
+(defn- workspace-init-sqls
+  "The batch that creates the workspace's login, database user and schema, grants the user access to that schema,
+  and grants the user CREATE TABLE in the database. No statement uses IF NOT EXISTS: if another session creates one of
+  these objects between the existence check and this batch, the batch fails."
+  [username password schema-name]
+  (let [quoted-user   (quote-field username)
+        quoted-schema (quote-schema schema-name)]
+    [(format "CREATE LOGIN %s WITH PASSWORD = N'%s'" quoted-user (sql.u/escape-sql password :ansi))
+     (format "CREATE USER %s FOR LOGIN %s" quoted-user quoted-user)
+     ;; CREATE SCHEMA must be the only statement in its T-SQL batch
+     (format "EXEC('CREATE SCHEMA %s')" quoted-schema)
+     ;; Least-privilege grant on the workspace's own schema (vs. the old GRANT
+     ;; CONTROL, dropping EXECUTE, VIEW DEFINITION, REFERENCES, and re-grant rights):
+     ;;   ALTER  - create/drop/sp_rename objects in the schema
+     ;;   SELECT, INSERT, UPDATE, DELETE - full DML (SQL Server, unlike Postgres,
+     ;;            does not confer DML from ALTER/ownership, so grant it explicitly)
+     (format "GRANT ALTER, SELECT, INSERT, UPDATE, DELETE ON SCHEMA::%s TO %s" quoted-schema quoted-user)
+     ;; db-level CREATE TABLE: SELECT INTO (transform materialization) needs it too
+     (format "GRANT CREATE TABLE TO %s" quoted-user)]))
+
+(defn- init-error
+  "`t`, from init before its transaction began to commit, marked so the caller does not tear the workspace down. Init
+  creates nothing before its transaction, and the transaction rolls back in full: CREATE LOGIN takes part in the
+  transaction like the database-level statements. A teardown could drop a login, user or schema of the same name that
+  another workspace owns."
+  [t]
+  (if (contains? (ex-data t) :workspace/cleanup?)
+    t
+    (ex-info (ex-message t) (assoc (ex-data t) :workspace/cleanup? false) t)))
+
 (defmethod driver/init-workspace-isolation! :sqlserver
-  [_driver database workspace]
-  (let [schema-name      (driver.u/workspace-isolation-namespace-name workspace)
-        username         (driver.u/workspace-isolation-user-name workspace)
-        password         (driver.u/random-workspace-password)
+  [driver database workspace]
+  (let [schema-name      (:schema workspace)
+        {:keys [user password]} (:database_details workspace)
         escaped-password (sql.u/escape-sql password :ansi)
-        escaped-username (sql.u/escape-sql username :ansi)
-        escaped-schema   (sql.u/escape-sql schema-name :ansi)
-        quoted-user      (quote-field username)
-        quoted-schema    (quote-schema schema-name)
-        conn-spec        (sql-jdbc.conn/db->pooled-connection-spec (:id database))]
-    ;; SQL Server: create login (server level), then user (database level), then schema
+        ;; set just before COMMIT: from then on the transaction may have committed, and its objects need the teardown
+        committing?      (volatile! false)]
     (try
-      (doseq [sql [(format (str "IF NOT EXISTS (SELECT name FROM master.sys.server_principals WHERE name = '%s') "
-                                "CREATE LOGIN %s WITH PASSWORD = N'%s'")
-                           escaped-username quoted-user escaped-password)
-                   (format "IF NOT EXISTS (SELECT name FROM sys.database_principals WHERE name = '%s') CREATE USER %s FOR LOGIN %s"
-                           escaped-username quoted-user quoted-user)
-                   (format "IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = '%s') EXEC('CREATE SCHEMA %s')"
-                           escaped-schema quoted-schema)
-                   ;; Least-privilege grant on the workspace's own schema (vs. the old GRANT
-                   ;; CONTROL, dropping EXECUTE, VIEW DEFINITION, REFERENCES, and re-grant rights):
-                   ;;   ALTER  - create/drop/sp_rename objects in the schema
-                   ;;   SELECT, INSERT, UPDATE, DELETE - full DML (SQL Server, unlike Postgres,
-                   ;;            does not confer DML from ALTER/ownership, so grant it explicitly)
-                   (format "GRANT ALTER, SELECT, INSERT, UPDATE, DELETE ON SCHEMA::%s TO %s"
-                           quoted-schema quoted-user)
-                   ;; db-level CREATE TABLE: SELECT INTO (transform materialization) needs it too
-                   (format "GRANT CREATE TABLE TO %s" quoted-user)]]
-        (jdbc/execute! conn-spec [sql]))
+      ;; SQL Server: create login (server level), then user (database level), then schema
+      (sql-jdbc.execute/do-with-connection-with-options
+       driver (driver.u/ensure-lib-database database) {:write? true}
+       (fn [^Connection conn]
+         (check-admin-can-end-sessions! (admin-session-permissions conn))
+         ;; The names are deterministic from the workspace id, so a login, user or schema of the same name may belong
+         ;; to another workspace, such as one restored from the same backup. Adopting it would hand that workspace's
+         ;; objects and grants to this one, and tearing this one down would drop them.
+         (let [existing (existing-workspace-principals conn user schema-name)]
+           (when (seq existing)
+             (throw (workspace-exists-error (str "SQL Server already has a " (str/join ", " existing) ".") nil))))
+         ;; one transaction, so a failed init leaves nothing behind
+         (.setAutoCommit conn false)
+         (try
+           (with-open [^Statement stmt (.createStatement conn)]
+             (doseq [sql (workspace-init-sqls user password schema-name)]
+               (.addBatch stmt ^String sql))
+             (.executeBatch stmt))
+           (vreset! committing? true)
+           (.commit conn)
+           (catch Throwable t
+             ;; Restore autocommit only after a rollback that succeeded: JDBC commits an open transaction when autocommit
+             ;; is turned back on, which would keep whatever part of the batch succeeded. A failed rollback or reset
+             ;; must not replace the error that caused it, and leaves the connection in a state the pool cannot be
+             ;; trusted to reset, so it is discarded. The reset error is attached to the scrubbed error as suppressed:
+             ;; scrubbing builds new exceptions and copies no suppressed ones.
+             (let [reset-error (try
+                                 (.rollback conn)
+                                 (.setAutoCommit conn true)
+                                 nil
+                                 (catch Throwable reset-error
+                                   (sql-jdbc.conn/discard-pooled-connection! conn)
+                                   reset-error))
+                   t           (driver.u/batch-exception t)
+                   scrubbed    (driver.u/scrub-exceptions t [password escaped-password])]
+               (when reset-error
+                 (.addSuppressed ^Throwable scrubbed (driver.u/scrub-exceptions reset-error [password escaped-password])))
+               (if (and (instance? java.sql.SQLException t)
+                        (duplicate-object-error-codes (.getErrorCode ^java.sql.SQLException t)))
+                 (throw (workspace-exists-error (ex-message scrubbed) scrubbed))
+                 (throw scrubbed)))))
+         (.setAutoCommit conn true)))
       (catch Throwable t
-        (throw (driver.u/scrub-exceptions t [password escaped-password]))))
-    {:schema           schema-name
-     :database_details {:user     username
-                        :password password}}))
+        (throw (if @committing? t (init-error t)))))
+    nil))
+
+(def ^:private workspace-lock-timeout-ms
+  "The most milliseconds a workspace teardown, grant or revoke statement waits for a lock that another session holds,
+  such as a session of a login other than the workspace user's on one of the workspace's tables."
+  30000)
+
+(defn- call-with-workspace-lock-timeout
+  "Calls `(f stmt)` with a statement of `conn` whose session waits for a lock at most [[workspace-lock-timeout-ms]], and
+  returns what `f` returns. Afterwards the lock timeout is reset to -1, the value every connection starts with, which
+  waits without a bound. A failed reset discards the connection, and is attached as suppressed to an error of `f`, or
+  logged."
+  [^Connection conn f]
+  (with-open [^Statement stmt (.createStatement conn)]
+    ;; SET LOCK_TIMEOUT lasts for the session, and the connection returns to the pool
+    (.execute stmt (format "SET LOCK_TIMEOUT %d" workspace-lock-timeout-ms))
+    (let [[result ^Throwable error] (try
+                                      [(f stmt) nil]
+                                      (catch Throwable t
+                                        [nil t]))]
+      (try
+        (.execute stmt "SET LOCK_TIMEOUT -1")
+        (catch Throwable reset-error
+          ;; the pool cannot be trusted to reset the lock timeout of this connection
+          (sql-jdbc.conn/discard-pooled-connection! conn)
+          (if error
+            (.addSuppressed error reset-error)
+            (log/warn reset-error "Could not reset the lock timeout of a workspace connection, so it was discarded"))))
+      (when error
+        (throw error))
+      result)))
+
+(defn- lock-timeout-error
+  "`e`, or a 409 with `message` when `e` is a lock timeout (error 1222), which the caller can retry."
+  ^Throwable [^Throwable e message]
+  (if (and (instance? java.sql.SQLException e)
+           (= 1222 (.getErrorCode ^java.sql.SQLException e)))
+    (ex-info message {:status-code 409} e)
+    e))
+
+(defn- execute-workspace-batch!
+  "Runs `sqls` on `stmt` as one batch. A failure throws the error of the statement that failed, and a lock timeout a 409
+  with `lock-message`. A lock timeout ends its own statement only: SQL Server runs the statements after it."
+  [^Statement stmt sqls lock-message]
+  (doseq [^String sql sqls]
+    (.addBatch stmt sql))
+  (try
+    (.executeBatch stmt)
+    (catch Throwable t
+      (throw (lock-timeout-error (driver.u/batch-exception t) lock-message)))))
+
+(defn- bracket
+  "`identifier` in brackets, with each `]` in it doubled, as QUOTENAME does: a statement that holds it runs whatever
+  the session's QUOTED_IDENTIFIER setting, and a name such as `*` stays a name."
+  [identifier]
+  (str "[" (str/replace identifier "]" "]]") "]"))
+
+(defn- teardown-error
+  "The error that teardown throws for `errors`, the errors of its failed statements in the order they ran: the first
+  one, with each later one attached as suppressed. A first error of 1222, a lock timeout, becomes a 409 the caller can
+  retry."
+  ^Throwable [[^java.sql.SQLException first-error & later-errors]]
+  (let [error (lock-timeout-error first-error
+                                  (str "Another session holds a lock that removing this workspace needs, such as a "
+                                       "session on one of its tables. Retry once that session ends."))]
+    (doseq [^Throwable later-error later-errors]
+      (.addSuppressed error later-error))
+    error))
 
 (defmethod driver/destroy-workspace-isolation! :sqlserver
-  [_driver database workspace]
-  (let [schema-name      (driver.u/workspace-isolation-namespace-name workspace)
-        username         (driver.u/workspace-isolation-user-name workspace)
+  [driver database workspace]
+  (let [schema-name      (:schema workspace)
+        username         (-> workspace :database_details :user)
         escaped-schema   (sql.u/escape-sql schema-name :ansi)
         escaped-username (sql.u/escape-sql username :ansi)
         quoted-schema    (quote-schema schema-name)
         quoted-user      (quote-field username)
-        conn-spec        (sql-jdbc.conn/db->pooled-connection-spec (:id database))]
-    (doseq [sql [(format (str "DECLARE @sql NVARCHAR(MAX) = ''; "
-                              "SELECT @sql += 'DROP TABLE %s.[' + name + ']; ' "
-                              "FROM sys.tables WHERE schema_id = SCHEMA_ID('%s'); "
-                              "EXEC sp_executesql @sql")
-                         quoted-schema escaped-schema)
-                 (format "IF EXISTS (SELECT * FROM sys.schemas WHERE name = '%s') DROP SCHEMA %s"
-                         escaped-schema quoted-schema)
-                 (format "IF EXISTS (SELECT * FROM sys.database_principals WHERE name = '%s') DROP USER %s"
-                         escaped-username quoted-user)
-                 ;; Kill all sessions using this login before dropping it
-                 (format (str "DECLARE @sql NVARCHAR(MAX) = ''; "
-                              "SELECT @sql += 'KILL ' + CAST(session_id AS VARCHAR(10)) + '; ' "
-                              "FROM sys.dm_exec_sessions WHERE login_name = '%s'; "
-                              "EXEC sp_executesql @sql")
-                         escaped-username)
-                 (format "IF EXISTS (SELECT * FROM master.sys.server_principals WHERE name = '%s') DROP LOGIN %s"
-                         escaped-username quoted-user)]]
-      (jdbc/execute! conn-spec [sql]))))
+        steps            [;; Disable the login and kill its sessions before any drop: a session of the workspace user
+                          ;; could hold a lock on one of its tables, and the drops would wait on it.
+                          [:disable-login
+                           (format "IF EXISTS (SELECT * FROM master.sys.server_principals WHERE name = '%s') ALTER LOGIN %s DISABLE"
+                                   escaped-username quoted-user)]
+                          [:kill-sessions
+                           (format (str "DECLARE @kill_sessions_sql NVARCHAR(MAX) = ''; "
+                                        "SELECT @kill_sessions_sql += 'KILL ' + CAST(session_id AS VARCHAR(10)) + '; ' "
+                                        "FROM sys.dm_exec_sessions WHERE login_name = '%s'; "
+                                        "EXEC sp_executesql @kill_sessions_sql")
+                                   escaped-username)]
+                          ;; Table names come from the warehouse. QUOTENAME puts each schema name and table name in
+                          ;; brackets and escapes any `]` in it.
+                          [:drop-tables
+                           (format (str "DECLARE @drop_tables_sql NVARCHAR(MAX) = ''; "
+                                        "SELECT @drop_tables_sql += 'DROP TABLE ' + QUOTENAME(SCHEMA_NAME(schema_id)) + '.' + QUOTENAME(name) + '; ' "
+                                        "FROM sys.tables WHERE schema_id = SCHEMA_ID('%s'); "
+                                        "EXEC sp_executesql @drop_tables_sql")
+                                   escaped-schema)]
+                          [:drop-schema
+                           (format "IF EXISTS (SELECT * FROM sys.schemas WHERE name = '%s') DROP SCHEMA %s"
+                                   escaped-schema quoted-schema)]
+                          [:drop-user
+                           (format "IF EXISTS (SELECT * FROM sys.database_principals WHERE name = '%s') DROP USER %s"
+                                   escaped-username quoted-user)]
+                          [:drop-login
+                           (format "IF EXISTS (SELECT * FROM master.sys.server_principals WHERE name = '%s') DROP LOGIN %s"
+                                   escaped-username quoted-user)]]]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver (driver.u/ensure-lib-database database) {:write? true}
+     (fn [^Connection conn]
+       (call-with-workspace-lock-timeout
+        conn
+        (fn [^Statement stmt]
+          ;; One statement at a time, not a batch, so that each error is that of the statement that failed. A failed
+          ;; statement does not stop the ones after it: the user and the login are dropped whenever SQL Server allows
+          ;; it. A user that owns no securable can be dropped while its schema stays, and a login can be dropped while a
+          ;; user is mapped to it. DROP SCHEMA is skipped after DROP TABLE fails, such as on a lock timeout (1222): a
+          ;; schema that holds a table cannot be dropped. The schema stays when it holds an object that no statement
+          ;; drops, such as a sequence.
+          (let [{:keys [errors]} (reduce (fn [{:keys [failed] :as result} [step ^String sql]]
+                                           (if (and (= :drop-schema step) (contains? failed :drop-tables))
+                                             result
+                                             (try
+                                               (.execute stmt sql)
+                                               result
+                                               (catch java.sql.SQLException e
+                                                 (-> result
+                                                     (update :failed conj step)
+                                                     (update :errors conj e))))))
+                                         {:failed #{}, :errors []}
+                                         steps)]
+            (when (seq errors)
+              (throw (teardown-error errors))))))))
+    nil))
 
 (defmethod driver/grant-workspace-read-access! :sqlserver
-  [_driver database workspace schemas]
-  (let [conn-spec (sql-jdbc.conn/db->pooled-connection-spec (:id database))
-        username  (-> workspace :database_details :user)
-        db-name   (:db (:details database))]
+  [driver database workspace schemas]
+  (let [username (-> workspace :database_details :user)
+        db-name  (:db (:details database))]
     (when-not username
       (throw (ex-info (tru "Cannot grant workspace read access. Workspace details have no read user — initialization may have failed. Re-run workspace initialization and retry.")
                       {:workspace-id (:id workspace) :step :grant})))
@@ -1241,15 +1661,127 @@
                       {:database-id (:id database) :step :grant})))
     ;; SQL Server connection is bound to one DB (`:db` in details). Per-schema
     ;; grant: SELECT on the schema covers existing + future objects within it.
-    (let [quoted-user (quote-field username)]
-      (doseq [schema schemas]
-        (when (str/blank? schema)
-          (throw (ex-info (tru "Cannot grant workspace read access. Input schema name is blank. Remove the blank entry from the workspace input schemas and retry.")
-                          {:database-id (:id database) :step :grant})))
-        (jdbc/execute! conn-spec
-                       [(format "GRANT SELECT ON SCHEMA::%s TO %s"
-                                (quote-schema schema)
-                                quoted-user)])))))
+    (doseq [schema schemas]
+      (when (str/blank? schema)
+        (throw (ex-info (tru "Cannot grant workspace read access. Input schema name is blank. Remove the blank entry from the workspace input schemas and retry.")
+                        {:database-id (:id database) :step :grant}))))
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver (driver.u/ensure-lib-database database) {:write? true}
+     (fn [^Connection conn]
+       (call-with-workspace-lock-timeout
+        conn
+        (fn [^Statement stmt]
+          (execute-workspace-batch!
+           stmt
+           (for [schema schemas]
+             (format "GRANT SELECT ON SCHEMA::%s TO %s" (bracket schema) (bracket username)))
+           (str "Another session holds a lock that the grant needs, such as a session that changes permissions on a "
+                "schema to add. The grants of the other schemas ran and stay. Retry once that session ends."))))))
+    nil))
+
+(def ^:private workspace-read-permissions-sql
+  "The permissions of a database user, by name, that can read a schema: on a schema or an object, and the database-wide
+  ones [[workspace-read-permissions]] lists."
+  (str "SELECT p.class, p.permission_name, p.state, "
+       "       COALESCE(s.name, os.name) AS schema_name, o.name AS object_name, "
+       "       USER_NAME(p.grantor_principal_id) AS grantor, "
+       "       pr.name AS principal_name, pr.type AS principal_type "
+       "FROM sys.database_permissions p "
+       "LEFT JOIN sys.database_principals pr ON p.class = 4 AND pr.principal_id = p.major_id "
+       "LEFT JOIN sys.schemas s ON p.class = 3 AND s.schema_id = p.major_id "
+       "LEFT JOIN sys.objects o ON p.class = 1 AND o.object_id = p.major_id "
+       "LEFT JOIN sys.schemas os ON os.schema_id = o.schema_id "
+       "WHERE p.grantee_principal_id = DATABASE_PRINCIPAL_ID(?) "
+       "  AND p.state IN ('G', 'W') "
+       "  AND (p.class IN (1, 3) "
+       "       OR (p.class = 0 AND p.permission_name IN ('SELECT', 'EXECUTE', 'CONTROL')) "
+       "       OR (p.class = 4 AND p.permission_name IN ('IMPERSONATE', 'CONTROL')))"))
+
+(defn- workspace-read-permissions
+  "The distinct permissions the database user `username` holds, from any grantor, that read a schema in `schemas`. Each
+  is `{:sql :grantor :revoke?}`: `:sql` is the REVOKE that takes it away, `:grantor` the database user who must run it,
+  and `:revoke?` is false for one that a remove reports and does not revoke. They are:
+
+  - every permission on the schema, or on an object or a column in it; a REVOKE on an object also takes the same
+    grantor's column permissions on it;
+  - when one of `schemas` exists, the ones that read every schema: SELECT or EXECUTE on the whole database, and, not
+    revoked, CONTROL on the whole database, and IMPERSONATE or CONTROL on a database user or role, through which the
+    user reads what that user or role reads.
+
+  `schemas` match the catalog's names as SQL Server resolves names, under the database's collation, so a name in
+  another letter case finds its schema. A schema that no longer exists, or one the user holds nothing on, gets none. A
+  permission granted WITH GRANT OPTION needs CASCADE."
+  [conn username schemas]
+  (when (seq schemas)
+    (let [existing (into #{} (map :name)
+                         (jdbc/query conn (into [(str "SELECT name FROM sys.schemas WHERE name IN ("
+                                                      (str/join ", " (repeat (count schemas) "?")) ")")]
+                                                schemas)))
+          rows     (when (seq existing)
+                     (jdbc/query conn [workspace-read-permissions-sql username]))]
+      (distinct
+       (for [{:keys [class permission_name state schema_name object_name grantor principal_name principal_type]} rows
+             ;; a database-wide permission reads every schema, so it counts once a removed schema exists
+             :when (or (contains? #{0 4} class) (contains? existing schema_name))]
+         {:sql     (format "REVOKE %s%s FROM %s%s"
+                           permission_name
+                           (cond
+                             (= 0 class)   ""
+                             (= 4 class)   (str (case principal_type "R" " ON ROLE::" "A" " ON APPLICATION ROLE::" " ON USER::")
+                                                (bracket principal_name))
+                             object_name   (str " ON OBJECT::" (bracket schema_name) "." (bracket object_name))
+                             :else         (str " ON SCHEMA::" (bracket schema_name)))
+                           (bracket username)
+                           (if (= "W" state) " CASCADE" ""))
+          :grantor grantor
+          :revoke? (not (or (and (= 0 class) (= "CONTROL" permission_name)) (= 4 class)))})))))
+
+(defn- left-permissions-error
+  "The 412 for the permissions `left` that the database user `username` still holds after the revoke, from
+  [[workspace-read-permissions]]."
+  [username left]
+  (let [{survived true, kept false} (group-by :revoke? left)
+        statements                  (fn [permissions]
+                                      (str/join "; " (for [{:keys [grantor sql]} permissions]
+                                                       (str "as " (bracket grantor) ": " sql))))]
+    (ex-info (str/join
+              " "
+              (cond-> [(format (str "Workspace user %s may still read a schema to remove. This login revoked the "
+                                    "permissions it could, and those revokes stay.")
+                               (bracket username))]
+                (seq survived)
+                (conj (format "Other users granted these, and this login cannot revoke them: %s."
+                              (statements survived)))
+                (seq kept)
+                (conj (format (str "These let the workspace user control the whole database, act as another database "
+                                   "user, or control a role, which may read the schema; a remove does not take them "
+                                   "away: %s.")
+                              (statements kept)))
+                :always
+                (conj (str "To finish the remove, have each grantor run its statement, then retry. To keep the schema, "
+                           "add it again."))))
+             {:status-code 412, :user username})))
+
+(defmethod driver/revoke-workspace-read-access! :sqlserver
+  [driver database workspace schemas]
+  (let [username (-> workspace :database_details :user)]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver (driver.u/ensure-lib-database database) {:write? true}
+     (fn [^Connection conn]
+       (let [spec {:connection conn}]
+         (call-with-workspace-lock-timeout
+          conn
+          (fn [^Statement stmt]
+            (execute-workspace-batch!
+             stmt
+             (keep #(when (:revoke? %) (:sql %)) (workspace-read-permissions spec username schemas))
+             (str "Another session holds a lock that the revoke needs, such as a session on a table in a schema to "
+                  "remove. The other revokes ran and stay. Retry once that session ends."))))
+         ;; a permission that survived its REVOKE, such as one another grantor made, throws rather than report a schema
+         ;; removed that the user can still read
+         (when-let [left (seq (workspace-read-permissions spec username schemas))]
+           (throw (left-permissions-error username left))))))
+    nil))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          Indexes (Index Manager)                                               |
@@ -1289,7 +1821,7 @@
 (defn- sql-string-literal
   "A SQL Server `N'...'` string literal for trusted `s`, escaping embedded quotes."
   [s]
-  (str "N'" (sql.u/escape-sql s :ansi) \'))
+  (str "N" (sql.u/quote-literal s :ansi)))
 
 (defmethod driver/compile-create-index :sqlserver
   [_driver schema table {index-name :name, :keys [if-not-exists] :as structured}]
@@ -1345,10 +1877,6 @@
 
 (defmethod driver/llm-sql-dialect-resource :sqlserver [_]
   "metabot/prompts/dialects/sqlserver.md")
-
-(defmethod driver/validate-impersonated-query :sqlserver
-  [driver query]
-  (driver.sql/validate-impersonated-query* driver query))
 
 (defmethod sql-jdbc.sync/current-user-table-privileges :sqlserver
   [_driver conn-spec & {:as _options}]

@@ -6,6 +6,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.mq.impl :as mq.impl]
    [metabase.mq.listener :as listener]
    [metabase.mq.payload :as payload]
@@ -18,7 +19,8 @@
    [metabase.task.core :as task]
    [metabase.task.impl :as task.impl]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures])
+   [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u])
   (:import
    (java.time Instant)
    (java.util Date Properties)
@@ -43,7 +45,7 @@
                     (.setProperty "org.quartz.threadPool.threadCount" (str thread-count))
                     (.setProperty "org.quartz.jobStore.class" "org.quartz.simpl.RAMJobStore"))
         scheduler (.getScheduler (StdSchedulerFactory. props))]
-    (binding [task.impl/*quartz-scheduler* (atom scheduler)]
+    (mc/with-bindings {(task.impl/scheduler-handle) scheduler}
       (.start scheduler)
       (try (thunk) (finally (.shutdown scheduler true))))))
 
@@ -51,10 +53,10 @@
   "Polls `pred` until it returns truthy or `timeout-ms` elapses; returns the final value."
   ([pred] (wait-for! pred 5000))
   ([pred timeout-ms]
-   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+   (let [deadline (u/deadline-in timeout-ms)]
      (loop []
        (or (pred)
-           (when (< (System/currentTimeMillis) deadline)
+           (when-not (u/deadline-passed? deadline)
              (Thread/sleep 10)
              (recur)))))))
 
@@ -198,7 +200,8 @@
       (listener/batch-listen! queue (fn [_msgs] (throw (ex-info "handler boom" {}))))
       (try
         ;; simulate the scheduler being momentarily unavailable so the retry can't be written
-        (with-redefs-fn {#'q.quartz/schedule-message-trigger! (fn [& _] (throw (ex-info "scheduler down" {})))}
+        (with-redefs-fn {#'q.quartz/schedule-message-trigger! (fn [& _] (throw (ex-info "scheduler down" {})))
+                         #'q.quartz/backoff-before-refire! (fn [] (Thread/sleep 500))}
           (fn []
             (let [ex (try (#'q.quartz/deliver-batch! ctx) nil
                           (catch JobExecutionException e e))]
@@ -285,10 +288,25 @@
     ;; A nil scheduler (e.g. MB_DISABLE_SCHEDULER) must NOT be a silent no-op: the transactional
     ;; outbox relies on a thrown failure to keep the row for the recovery sweep, and the publish
     ;; buffer relies on it to retry/loudly drop rather than silently lose the message.
-    (binding [task.impl/*quartz-scheduler* (atom nil)]
+    (mc/with-bindings {(task.impl/scheduler-handle) nil}
       (is (thrown-with-msg?
            clojure.lang.ExceptionInfo #"scheduler is not running"
            (publish! (keyword "queue" (str "quartz-nosched-" (random-uuid))) "x"))))))
+
+(deftest quartz-publish-with-disabled-scheduler-throws-test
+  (testing "publishing while the scheduler is disabled throws instead of writing a trigger that never fires"
+    ;; With MB_DISABLE_SCHEDULER the scheduler is still *initialized* (standby, so its Quartz job
+    ;; store accepts writes) but never started. Without a guard the trigger would be durably written
+    ;; and silently never delivered; throwing keeps outbox rows for the recovery sweep and lets the
+    ;; publish buffer retry/loudly drop, same as the nil-scheduler case above.
+    (mt/with-temp-scheduler!
+      (mt/with-dynamic-fn-redefs [task/scheduler-disabled? (constantly true)]
+        (let [queue (keyword "queue" (str "quartz-disabled-" (random-uuid)))]
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo #"scheduler is not running"
+               (publish! queue "x")))
+          (is (empty? (job-triggers (task/scheduler) queue))
+              "nothing was written to the job store"))))))
 
 (deftest quartz-requeue-no-listener-reschedules-not-refires-test
   (testing "no listener on this node re-schedules the message back into the store (so it goes back through acquisition and node-affinity routes it to a node that has the listener), rather than refiring it here — a refire would loop on this node forever"

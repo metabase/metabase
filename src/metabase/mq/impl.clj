@@ -3,6 +3,7 @@
   code that **topics and queues share** once topics exist."
   (:require
    [metabase.analytics-interface.core :as analytics]
+   [metabase.app-db.core :as mdb]
    [metabase.mq.listener :as listener]
    [metabase.mq.payload :as payload]
    [metabase.util.log :as log]))
@@ -53,12 +54,31 @@
       (analytics/inc! :metabase-mq/batches-handled (assoc labels :status "success"))
       nil
       (catch Throwable e
-        (log/error e (str "Error handling " (namespace channel) " message") labels)
+        (log/error (str "Error handling " (namespace channel) " message") labels (ex-message e))
         (analytics/inc! :metabase-mq/batches-handled (assoc labels :status "error"))
         e)
       (finally
         (analytics/observe! :metabase-mq/handle-duration-ms labels
                             (/ (double (- (System/nanoTime) start)) 1e6))))))
+
+(defn tag-worktree
+  "`messages` tagged with the id of the remote sync worktree other than the default one this thread works in, a value
+  that survives the JSON of the payload, so that [[deliver!]] runs their listener in it."
+  [messages]
+  (if (mdb/non-default-worktree?)
+    (let [worktree-id (mdb/worktree-id)]
+      (mapv (fn [message] {::worktree-id worktree-id ::message message}) messages))
+    messages))
+
+(defn- run-listener-in-worktrees!
+  "Invokes `listener` once with the `messages` of each worktree they were published in, in that worktree, for every
+  worktree even when one throws. Returns nil on success, or the first `Throwable` a listener threw."
+  [channel listener messages]
+  (->> (group-by #(get % ::worktree-id mdb/default-worktree-id) messages)
+       (mapv (fn [[worktree-id tagged]]
+               (mdb/with-worktree-scope worktree-id
+                 (run-listener! channel listener (mapv #(get % ::message %) tagged)))))
+       (some identity)))
 
 (defn- decode-or-drop!
   "Decodes the opaque `payload` for `channel`. Returns the decoded messages on success. If the payload
@@ -69,8 +89,9 @@
   (try
     (payload/decode payload)
     (catch Exception e
-      (log/error e "Dropping queue message with an undecodable payload"
-                 {:channel channel :payload-bytes (count (str payload))})
+      (log/error "Dropping queue message with an undecodable payload"
+                 {:channel channel :payload-bytes (count (str payload))}
+                 (ex-message e))
       (analytics/inc! :metabase-mq/batches-dropped {:channel (name channel) :reason "undecodable"})
       undecodable)))
 
@@ -97,5 +118,5 @@
         (do
           (analytics/inc! :metabase-mq/messages-received
                           {:transport (namespace channel) :channel (name channel)} (count messages))
-          (run-listener! channel listener messages))
+          (run-listener-in-worktrees! channel listener messages))
         no-listener))))

@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
 import type { ResolvedColorScheme } from "metabase/utils/color-scheme";
+import { MEASUREMENT_ROOT_CLASSNAME } from "metabase/utils/measure-container";
 
-import { EmotionCacheProvider } from "./EmotionCacheProvider";
 import { ThemeProvider } from "./ThemeProvider";
 
 interface MeasurementProvidersProps {
@@ -37,10 +37,12 @@ function readCurrentColorScheme(): ResolvedColorScheme {
 export function MeasurementProviders({ children }: MeasurementProvidersProps) {
   const resolvedColorScheme = readCurrentColorScheme();
   return (
-    <EmotionCacheProvider>
-      <ThemeProvider resolvedColorScheme={resolvedColorScheme}>
-        {children}
-      </ThemeProvider>
-    </EmotionCacheProvider>
+    <ThemeProvider
+      resolvedColorScheme={resolvedColorScheme}
+      // Scope variable creation to the measurement container to prevent overriding main app vars
+      cssVariablesSelector={`.${MEASUREMENT_ROOT_CLASSNAME}`}
+    >
+      {children}
+    </ThemeProvider>
   );
 }

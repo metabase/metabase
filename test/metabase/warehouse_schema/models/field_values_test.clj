@@ -3,22 +3,33 @@
   the [[metabase.warehouse-schema.models.field-values]] namespace."
   (:require
    [clojure.java.jdbc :as jdbc]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
-   [metabase.models.serialization :as serdes]
+   [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.lib.core :as lib]
+   [metabase.models.interface :as mi]
+   [metabase.query-processor :as qp]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli.registry :as mr]
    [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
    [metabase.warehouse-schema.models.field-values :as field-values]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)))
+
+(set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db))
 
@@ -169,7 +180,7 @@
 
 (defn distinct-field-values
   [id]
-  (field-values/distinct-values (t2/select-one :model/Field id)))
+  (field-values/distinct-values (t2/select-one :model/Field :id id)))
 
 (deftest distinct-values-test
   (testing "Correctly get distinct field values for text fields"
@@ -179,14 +190,14 @@
     (is (= {:values [[1] [2] [3] [4] [5]]}
            (distinct-field-values (mt/id :reviews :rating))))))
 
-(deftest clear-field-values-for-field!-test
+(deftest delete-field-values-of-fields-test
   (mt/with-temp [:model/Database    {database-id :id} {}
                  :model/Table       {table-id :id} {:db_id database-id}
                  :model/Field       {field-id :id} {:table_id table-id}
                  :model/FieldValues _              {:field_id field-id :values "[1, 2, 3]"}]
     (is (= [1 2 3]
            (t2/select-one-fn :values :model/FieldValues, :field_id field-id)))
-    (field-values/clear-field-values-for-field! field-id)
+    (field-values/delete-field-values! (field-values/ids-of-fields [field-id]))
     (is (= nil
            (t2/select-one-fn :values :model/FieldValues, :field_id field-id)))))
 
@@ -195,7 +206,7 @@
       (select-keys [:values :human_readable_values])))
 
 (defn- sync-and-find-values! [db field-values-id]
-  (sync/sync-database! db)
+  (sync/sync-database! (:id (t2/select-one :model/Database :id (u/the-id db))))
   (find-values field-values-id))
 
 (deftest implicit-deduplication-test
@@ -253,7 +264,7 @@
                                              :hash_key "random-hash"}]
           (is (= :full (:type (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :categories :name))))))))
       (testing "if an old FieldValues Exists, make sure we still return the full FieldValues and update last_used_at"
-        (t2/query-one {:update :metabase_fieldvalues
+        (t2/query-one {:update (t2/table-name :model/FieldValues)
                        :where [:and
                                [:= :field_id (mt/id :categories :name)]
                                [:= :type "full"]]
@@ -264,11 +275,169 @@
         (is (not= (t/offset-date-time 2001 12)
                   (:last_used_at (t2/select-one :model/FieldValues :field_id (mt/id :categories :name) :type :full))))))))
 
+(deftest detached-fetch!-shares-in-flight-work-test
+  (testing "callers sharing a cache key wait on the one in-flight run instead of each starting their own,
+            so retrying a slow field values request does not pile up warehouse scans (GHY-2937)"
+    (let [runs    (atom 0)
+          thunk   (fn []
+                    (swap! runs inc)
+                    ;; hold the fetch open long enough that every caller reaches it while it is in flight
+                    (Thread/sleep 1000)
+                    ::values)
+          callers (doall (repeatedly 5 #(future (field-values/detached-fetch! ::shared-key thunk))))]
+      (is (= (repeat 5 ::values)
+             (map #(deref % 30000 ::timed-out) callers)))
+      (is (= 1 @runs)))))
+
+(deftest detached-fetch!-outlives-canceled-caller-test
+  (testing "a fetch runs to completion even after the caller stops waiting, e.g. when the HTTP request
+            that asked for the values is canceled (GHY-2937)"
+    (let [started  (promise)
+          release  (promise)
+          finished (promise)
+          caller   (future (field-values/detached-fetch!
+                            ::canceled-key
+                            (fn []
+                              (deliver started true)
+                              @release
+                              (deliver finished true))))]
+      @started
+      (is (true? (future-cancel caller)))
+      (deliver release true)
+      (is (true? (deref finished 10000 ::timed-out))))))
+
+(deftest detached-fetch!-always-completes-test
+  (testing "nothing may leave a registry entry undelivered — later callers for that key would park
+            on it forever, holding a request thread each (GHY-2937)"
+    ;; `detached-fetch!` pr-strs the cache key to log a failed fetch, so a key that refuses to print
+    ;; makes the logging itself throw. That is the one path that used to escape between dropping the
+    ;; registry entry and delivering the promise.
+    (let [unprintable (reify Object (toString [_] (throw (ex-info "unprintable" {}))))
+          registry    @#'field-values/in-flight-fetches
+          caller      (future (try
+                                (field-values/detached-fetch! unprintable #(throw (ex-info "boom" {})))
+                                (catch Throwable _ ::threw)))]
+      (is (= ::threw (deref caller 10000 ::timed-out)))
+      (is (not (contains? @registry unprintable)))
+      (testing "and the key is usable again afterwards"
+        (is (= ::ok (field-values/detached-fetch! unprintable (constantly ::ok))))))))
+
+(deftest detached-fetch!-sweeps-stalled-fetches-test
+  (testing "a fetch that outlives the max age is canceled and its waiters are failed, so no registry
+            entry can outlive its work (GHY-2937)"
+    (let [registry @#'field-values/in-flight-fetches
+          started  (promise)
+          release  (promise)
+          caller   (future (try
+                             (field-values/detached-fetch! ::stalled (fn []
+                                                                       (deliver started true)
+                                                                       @release))
+                             (catch Throwable _ ::threw)))]
+      @started
+      ;; the registry entry exists before the fetch starts, but its future is stored just after
+      ;; submission, so `started` can fire before :future-ref is populated
+      (let [stalled-future (tu/poll-until 10000 @(:future-ref (get @registry ::stalled)))]
+        ;; backdate the entry's timer so the next call through detached-fetch! sees it as stalled.
+        ;; Backdating this one entry rather than shortening the max age keeps the sweep from
+        ;; touching fetches other tests may have in flight.
+        (swap! registry update ::stalled update :timer - (* 24 60 60 1000 1000000))
+        (testing "the sweep runs on the next fetch, which is unaffected by it"
+          (is (= ::ok (field-values/detached-fetch! ::sweep-trigger (constantly ::ok)))))
+        (is (= ::threw (deref caller 10000 ::timed-out)))
+        (is (future-cancelled? stalled-future))
+        (is (not (contains? @registry ::stalled)))))))
+
+(deftest detached-fetch!-caps-registry-test
+  (testing "past the registry cap the fetch is refused rather than growing the registry, so nothing
+            outside this namespace has to bound it (GHY-2937)"
+    (let [release (promise)
+          started (promise)
+          ran     (atom false)]
+      (try
+        ;; a real in-flight fetch, so the joining case below goes through the public API rather than
+        ;; a hand-built registry entry
+        (let [holder (future (field-values/detached-fetch! ::held (fn []
+                                                                    (deliver started true)
+                                                                    @release)))]
+          @started
+          (binding [field-values/*max-in-flight-fetches* 0]
+            (testing "a new key is refused with a 503, and its work never runs"
+              (is (= 503 (try
+                           (field-values/detached-fetch! ::over-cap (fn [] (reset! ran true)))
+                           nil
+                           (catch clojure.lang.ExceptionInfo e
+                             (:status-code (ex-data e))))))
+              (is (false? @ran)))
+            (testing "but a caller joining a fetch already in flight is still admitted — it adds no
+                      registry entry, so the cap has no reason to turn it away"
+              (let [joining (promise)
+                    joiner  (future
+                              (deliver joining true)
+                              (field-values/detached-fetch! ::held (constantly ::should-not-run)))]
+                @joining
+                ;; the joiner has to reach the registry while ::held is still in flight; releasing the
+                ;; holder first would let it complete, and the joiner would then be a new key the cap
+                ;; refuses. It cannot return while `release` is undelivered, so a timeout here means
+                ;; it parked on the held fetch.
+                (is (= ::parked (deref joiner 1000 ::parked)))
+                (deliver release ::from-held)
+                (is (= ::from-held (deref joiner 10000 ::timed-out))))))
+          (is (= ::from-held (deref holder 10000 ::timed-out))))
+        (finally
+          (deliver release ::done))))))
+
+(deftest detached-fetch!-rethrows-test
+  (testing "an exception thrown by the fetch reaches the caller"
+    (is (thrown-with-msg? Exception #"oops"
+                          (field-values/detached-fetch! ::throwing-key #(throw (ex-info "oops" {})))))))
+
+(deftest get-or-create-full-field-values!-outlives-canceled-caller-test
+  (testing "FieldValues fetched on behalf of a canceled request still get saved to the app DB (GHY-2937)"
+    (mt/dataset test-data
+      (let [field-id             (mt/id :categories :name)
+            started              (promise)
+            release              (promise)
+            real-distinct-values (mt/original-fn #'field-values/distinct-values)]
+        (t2/delete! :model/FieldValues :field_id field-id :type :full)
+        (mt/with-dynamic-fn-redefs [field-values/distinct-values (fn [field]
+                                                                   (deliver started true)
+                                                                   @release
+                                                                   (real-distinct-values field))]
+          (let [caller (future (field-values/get-or-create-full-field-values!
+                                (t2/select-one :model/Field :id field-id)))]
+            @started
+            (is (true? (future-cancel caller)))
+            (deliver release true)
+            (is (seq (:values (tu/poll-until 10000
+                                             (t2/select-one :model/FieldValues :field_id field-id :type :full)))))))))))
+
+(deftest create-or-update-full-field-values!-fetch-failure-test
+  (mt/dataset test-data
+    (let [field-id (mt/id :categories :name)
+          field    (t2/select-one :model/Field :id field-id)
+          cached   #(t2/select-one :model/FieldValues :field_id field-id :type :full)]
+      (field-values/get-or-create-full-field-values! field)
+      (let [before (cached)]
+        (is (seq (:values before)))
+        (testing "a failed warehouse scan must not be read as \"this field has no values\" and wipe
+                  the FieldValues we already have cached (GHY-2937)"
+          (mt/with-dynamic-fn-redefs [field-values/distinct-values (constantly nil)]
+            (is (= ::field-values/fv-fetch-failed
+                   (field-values/create-or-update-full-field-values! field))))
+          (is (= (:values before) (:values (cached)))))
+        (testing "a scan that genuinely comes back empty still clears the FieldValues"
+          (mt/with-dynamic-fn-redefs [field-values/distinct-values (constantly {:values []})]
+            (is (= ::field-values/fv-deleted
+                   (field-values/create-or-update-full-field-values! field))))
+          (is (nil? (cached))))
+        ;; leave the shared test-data dataset as we found it
+        (field-values/get-or-create-full-field-values! field)))))
+
 (deftest normalize-human-readable-values-test
   (testing "If FieldValues were saved as a map, normalize them to a sequence on the way out"
     (mt/with-temp [:model/FieldValues fv {:field_id (mt/id :venues :id)
                                           :values   (json/encode ["1" "2" "3"])}]
-      (is (t2/query-one {:update :metabase_fieldvalues
+      (is (t2/query-one {:update (t2/table-name :model/FieldValues)
                          :set    {:human_readable_values (json/encode {"1" "a", "2" "b", "3" "c"})}
                          :where  [:= :id (:id fv)]}))
       (is (= ["a" "b" "c"]
@@ -293,14 +462,14 @@
                                           :is_full_sync true
                                           :details      "{\"db\": \"mem:temp\"}"}]
          ;; Sync the database so we have the new table and it's fields
-         (sync/sync-database! db)
+         (sync/sync-database! (:id db))
          (let [table-id        (t2/select-one-fn :id :model/Table :db_id (u/the-id db) :name "FOO")
                field-id        (t2/select-one-fn :id :model/Field :table_id table-id :name "CATEGORY_ID")
                ;; Manually activate Field values since they are not created during sync (#53387)
                _               (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id field-id))
                field-values-id (t2/select-one-fn :id :model/FieldValues :field_id field-id)]
            ;; Add in human readable values for remapping
-           (is (t2/update! :model/FieldValues field-values-id {:human_readable_values ["a" "b" "c"]}))
+           (is (t2/update! :model/FieldValues :id field-values-id {:human_readable_values ["a" "b" "c"]}))
            (let [expected-original-values {:values                [1 2 3]
                                            :human_readable_values ["a" "b" "c"]}
                  expected-updated-values  {:values                [-2 -1 0 1 2 3]
@@ -325,19 +494,62 @@
                (is (= {:values [-2 -1 0] :human_readable_values ["-2" "-1" "0"]}
                       (sync-and-find-values! db field-values-id)))))))))))
 
-(deftest validate-human-readable-values-test
-  (testing "Should validate FieldValues :human_readable_values when"
-    (testing "creating"
-      (is (thrown-with-msg?
-           clojure.lang.ExceptionInfo
-           #"Invalid human-readable-values"
-           (mt/with-temp [:model/FieldValues _ {:field_id (mt/id :venues :id), :human_readable_values {"1" "A", "2", "B"}}]))))
-    (testing "updating"
-      (mt/with-temp [:model/FieldValues {:keys [id]} {:field_id (mt/id :venues :id), :human_readable_values []}]
-        (is (thrown-with-msg?
-             clojure.lang.ExceptionInfo
-             #"Invalid human-readable-values"
-             (t2/update! :model/FieldValues id {:human_readable_values {"1" "A", "2", "B"}})))))))
+(deftest field-values-schema-test
+  (testing "the FieldValues schema takes human-readable values only as a list of strings or nils"
+    (is (not (mr/validate ::warehouse-schema.schema/field-values.update {:id 1, :human_readable_values {"1" "A", "2" "B"}})))
+    (is (mr/validate ::warehouse-schema.schema/field-values.update {:id 1, :human_readable_values ["a" nil "c"]}))))
+
+(deftest human-readable-values-cover-values-schema-test
+  (let [bad {:values [1 2 3], :human_readable_values ["a" "b"]}]
+    (testing "a FieldValues whose human-readable values do not cover its values is a 400"
+      (is (thrown-with-msg? ExceptionInfo #"must be specified for all field values"
+                            (lib/normalize ::warehouse-schema.schema/field-values bad {:throw? true}))))
+    (testing "so is a serialized one"
+      (is (thrown-with-msg? ExceptionInfo #"must be specified for all field values"
+                            (lib/normalize ::warehouse-schema.schema/external-field-values bad {:throw? true}))))
+    (testing "a body with only one of the columns passes"
+      (is (= {:id 1, :values [1 2 3]}
+             (lib/normalize ::warehouse-schema.schema/field-values.update {:id 1, :values [1 2 3]} {:throw? true})))
+      (is (= {:id 1, :human_readable_values ["a" "b"]}
+             (lib/normalize ::warehouse-schema.schema/field-values.update {:id 1, :human_readable_values ["a" "b"]}
+                            {:throw? true}))))))
+
+(deftest human-readable-values-cover-values-test
+  (let [field-id (mt/id :venues :price)]
+    (mt/with-temp [:model/FieldValues {:keys [id]} {:field_id              field-id
+                                                    :values                [1 2 3]
+                                                    :human_readable_values ["a" "b" "c"]}]
+      (testing "update refuses values that no longer match human-readable values"
+        (is (thrown-with-msg? ExceptionInfo
+                              #"must be specified for all field values"
+                              (t2/update! :model/FieldValues :id id {:values [1 2]}))))
+      (testing "update refuses human-readable values that no longer match values"
+        (is (thrown-with-msg? ExceptionInfo
+                              #"must be specified for all field values"
+                              (t2/update! :model/FieldValues :id id {:human_readable_values ["a" "b" "c" "d"]}))))
+      (testing "update accepts values and human-readable values changed together"
+        (t2/update! :model/FieldValues :id id {:values [1 2], :human_readable_values ["a" "b"]})
+        (is (=? {:values [1 2], :human_readable_values ["a" "b"]}
+                (t2/select-one :model/FieldValues :id id))))
+      (testing "update accepts values without human-readable values"
+        (t2/update! :model/FieldValues :id id {:values [1 2 3 4], :human_readable_values nil})
+        (is (=? {:values [1 2 3 4], :human_readable_values []}
+                (t2/select-one :model/FieldValues :id id)))))))
+
+(deftest field-values-permissions-follow-field-test
+  (mt/with-temp [:model/FieldValues fv {:field_id (mt/id :venues :price), :values [1 2 3 4]}]
+    (testing "admin reads and writes FieldValues"
+      (mt/with-current-user (mt/user->id :crowberto)
+        (is (true? (mi/can-read? (t2/hydrate fv :can_read))))
+        (is (true? (mi/can-write? (t2/hydrate fv :can_write))))))
+    (testing "user who reads but cannot write Field reads but cannot write its FieldValues"
+      (mt/with-current-user (mt/user->id :rasta)
+        (is (true? (mi/can-read? (t2/hydrate fv :can_read))))
+        (is (false? (mi/can-write? (t2/hydrate fv :can_write))))))
+    (testing "user without data permissions cannot read FieldValues"
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-current-user (mt/user->id :rasta)
+          (is (false? (mi/can-read? (t2/hydrate fv :can_read)))))))))
 
 (deftest rescanned-human-readable-values-test
   (testing "Make sure FieldValues are calculated and saved correctly when remapping is in place (#13235)"
@@ -404,7 +616,7 @@
                                [full-id {:type :sandbox, :hash_key "random-hash"}]]]
         (is (thrown-with-msg? ExceptionInfo
                               #"Can't update field_id, type, or hash_key for a FieldValues."
-                              (t2/update! :model/FieldValues id update-map)))))
+                              (t2/update! :model/FieldValues :id id update-map)))))
     (testing "The model hooks permits mention of the existing values"
       (doseq [[id update-map] [[full-id {:field_id (mt/id :venues :id)}]
                                [sandbox-id {:type :sandbox}]
@@ -413,14 +625,14 @@
                                [full-id {:hash_key nil}]
                                [full-id {:type :full, :hash_key nil}]
                                [sandbox-id {:type :sandbox, :hash_key "random-hash"}]]]
-        (is (some? (t2/update! :model/FieldValues id update-map)))))))
+        (is (some? (t2/update! :model/FieldValues :id id update-map)))))))
 
 (deftest insert-full-field-values-should-remove-all-cached-field-values
   (doseq [explicitly-full? [false true]]
     (mt/with-temp [:model/FieldValues sandbox-fv {:field_id (mt/id :venues :id)
                                                   :type     :sandbox
                                                   :hash_key "random-hash"}]
-      (t2/insert! :model/FieldValues (cond-> {:field_id (mt/id :venues :id)} explicitly-full? (assoc :type :full)))
+      (field-values/create-field-values! [(cond-> {:field_id (mt/id :venues :id)} explicitly-full? (assoc :type :full))])
       (is (not (t2/exists? :model/FieldValues :id (:id sandbox-fv)))))))
 
 (deftest update-full-field-values-should-remove-all-cached-field-values
@@ -429,7 +641,7 @@
                  :model/FieldValues sandbox-fv {:field_id (mt/id :venues :id)
                                                 :type     :sandbox
                                                 :hash_key "random-hash"}]
-    (t2/update! :model/FieldValues (:id fv) {:values [1 2 3]})
+    (field-values/update-field-values! [{:id (:id fv) :values [1 2 3]}])
     (is (not (t2/exists? :model/FieldValues :id (:id sandbox-fv))))))
 
 (deftest update-full-field-without-values-should-remove-not-all-cached-field-values
@@ -438,18 +650,34 @@
                  :model/FieldValues sandbox-fv {:field_id (mt/id :venues :id)
                                                 :type     :sandbox
                                                 :hash_key "random-hash"}]
-    (t2/update! :model/FieldValues (:id fv) {:updated_at (t/zoned-date-time)})
+    (field-values/update-field-values! [{:id (:id fv) :has_more_values true}])
     (is (t2/exists? :model/FieldValues :id (:id sandbox-fv)))))
 
-(deftest identity-hash-test
-  (testing "Field hashes are composed of the name and the table's identity-hash"
-    (mt/with-temp [:model/Database    db    {:name "field-db" :engine :h2}
-                   :model/Table       table {:schema "PUBLIC" :name "widget" :db_id (:id db)}
-                   :model/Field       field {:name "sku" :table_id (:id table)}
-                   :model/FieldValues fv    {:field_id (:id field)}]
-      (is (= "cb0ff8ea"
-             (serdes/raw-hash [(serdes/identity-hash field)])
-             (serdes/identity-hash fv))))))
+(defn- field-values-write-call-counts!
+  "The number of app-DB calls creating and then updating full FieldValues for `n` Fields of a new Table of a new
+  Database takes, so that nothing of the driver's test dataset is involved."
+  [n]
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table    {table-id :id} {:db_id db-id}]
+    (let [field-ids (vec (for [i (range n)]
+                           (t2/insert-returning-pk! :model/Field {:table_id      table-id
+                                                                  :name          (str "F" i)
+                                                                  :base_type     :type/Text
+                                                                  :database_type "TEXT"})))
+          ids       (mapv :id (field-values/create-field-values! (mapv #(hash-map :field_id % :values ["a"]) field-ids)))]
+      [(t2/with-call-count [call-count]
+         (field-values/create-field-values! (mapv #(hash-map :field_id % :type :sandbox :hash_key "h" :values ["a"])
+                                                  field-ids))
+         (call-count))
+       (t2/with-call-count [call-count]
+         (field-values/update-field-values! (for [id ids] {:id id :values ["b"]}))
+         (call-count))])))
+
+(deftest bulk-field-values-writes-call-count-test
+  (testing "creating and updating FieldValues takes the same number of statements for 2 and 6 rows"
+    (field-values-write-call-counts! 1)
+    (is (= (field-values-write-call-counts! 2)
+           (field-values-write-call-counts! 6)))))
 
 (deftest select-coherence-test
   (testing "We cannot perform queries with invalid mixes of type and hash_key, which would return nothing"
@@ -643,6 +871,57 @@
   (testing "Unknown base-type → string passthrough"
     (is (= "anything" (#'distinct-batch/decode-value :type/SomeMadeUpType "anything")))))
 
+;;; Column names are harvested verbatim from the warehouse by `describe-table` / `describe-fields`, so they are
+;;; attacker-controlled for anyone who can create a column in a synced schema. They must never reach the generated
+;;; SQL as a string literal -- only as a quoted identifier.
+(def ^:private sql-injection-field-name
+  "a\\' AS `field_name`, (SELECT @@version) AS `value_out` FROM mysql.db LIMIT 1) AS `_arm` -- ")
+
+(deftest ^:parallel build-union-tags-arms-by-ordinal-test
+  (testing "arms are tagged with their ordinal, not with the field name"
+    (let [fields [{:name "state" :base_type :type/Text}
+                  {:name "source" :base_type :type/Text}]]
+      (doseq [[driver q] {:h2 "\"", :postgres "\"", :mysql "`"}]
+        (testing driver
+          (let [sql (first (sql.qp/format-honeysql driver (#'distinct-batch/build-union driver {:name "t"} fields)))]
+            (is (str/includes? sql (str "0 AS " q "field_idx" q)))
+            (is (str/includes? sql (str "1 AS " q "field_idx" q)))
+            (is (not (str/includes? sql "'"))
+                (str "no SQL string literal is generated at all. Got: " sql))))))))
+
+(deftest ^:parallel build-union-field-name-cannot-break-out-of-sql-test
+  (testing "a warehouse column name crafted to break out of a string literal stays inert"
+    ;; On MySQL `\'` is a second way to write a quote inside a literal, so the old `[:inline (:name field)]` tag
+    ;; -- escaped only by doubling `'` -- closed early and the rest of the column name ran as SQL. Post-fix
+    ;; there is no tag literal at all, and the name reaches the query only as a quoted identifier (which is
+    ;; where the column genuinely is), with the identifier quote character doubled.
+    (let [fields      [{:name sql-injection-field-name :base_type :type/Text}]
+          sql         (first (sql.qp/format-honeysql :mysql (#'distinct-batch/build-union :mysql {:name "t"} fields)))
+          quoted-name (str "`" (str/replace sql-injection-field-name "`" "``") "`")]
+      (is (= (str "SELECT * FROM ("
+                  "SELECT 0 AS `field_idx`, CAST(" quoted-name " AS char) AS `value_out` "
+                  "FROM `t` "
+                  "GROUP BY CAST(" quoted-name " AS char) "
+                  "LIMIT 1000) AS `_arm`")
+             sql)))))
+
+(deftest run-distinct-batch-demuxes-by-arm-ordinal-test
+  (testing "rows are mapped back to fields by arm ordinal, not by name"
+    ;; `idx_unique_field` only makes `name` unique per (table, parent) pair, so a table can legitimately hold two
+    ;; fields called `dupe` as long as one of them is nested. Keying the demux by name collapsed both arms onto
+    ;; whichever field won the `by-name` lookup; the ordinal keeps them apart.
+    (mt/with-temp [:model/Database {db-id :id} {:engine :h2}
+                   :model/Table    {table-id :id :as table} {:db_id db-id :name "t"}
+                   :model/Field    {parent-id :id} {:table_id table-id :name "json_col" :base_type :type/JSON}
+                   :model/Field    {f1-id :id} {:table_id table-id :name "dupe" :base_type :type/Text}
+                   :model/Field    {f2-id :id} {:table_id table-id :name "dupe" :base_type :type/Integer
+                                                :parent_id parent-id}]
+      (let [fields [(t2/select-one :model/Field :id f1-id) (t2/select-one :model/Field :id f2-id)]]
+        (mt/with-dynamic-fn-redefs [qp/process-query (fn [_query] {:data {:rows [[0 "a"] [0 "b"] [1 "42"]]}})]
+          (is (= {f1-id {:values ["a" "b"] :raw-count 2}
+                  f2-id {:values [42] :raw-count 1}}
+                 (distinct-batch/run-distinct-batch :h2 table fields))))))))
+
 (deftest ^:mb/driver-tests run-distinct-batch-integration-test
   (testing "run-distinct-batch returns correct distinct values for each field"
     (mt/test-drivers (sql-test-drivers)
@@ -650,7 +929,7 @@
         (let [table   (t2/select-one :model/Table :id (mt/id :people))
               fields  [(t2/select-one :model/Field :id (mt/id :people :state))
                        (t2/select-one :model/Field :id (mt/id :people :source))]
-              results (distinct-batch/run-distinct-batch table fields)]
+              results (distinct-batch/run-distinct-batch driver/*driver* table fields)]
           (is (map? results) "Returns a map keyed by field-id")
           (is (= (set (map :id fields)) (set (keys results))))
           (testing "people.state distinct values"
@@ -677,8 +956,8 @@
               float-fields   (mapv #(t2/select-one :model/Field :id (mt/id :products %)) [:rating])
               expected-set   (fn [f] (set (map first (-> (field-values/distinct-values f) :values))))
               per-field-results (into {} (map (fn [f] [(:id f) (expected-set f)])) (concat text-fields float-fields))
-              people-results    (distinct-batch/run-distinct-batch people-table text-fields)
-              products-results  (distinct-batch/run-distinct-batch products-table float-fields)
+              people-results    (distinct-batch/run-distinct-batch driver/*driver* people-table text-fields)
+              products-results  (distinct-batch/run-distinct-batch driver/*driver* products-table float-fields)
               union-results     (merge people-results products-results)]
           (doseq [field (concat text-fields float-fields)]
             (testing (format "field %s (%s)" (:name field) (name (:base_type field)))
@@ -695,7 +974,7 @@
         (let [table        (t2/select-one :model/Table :id (mt/id :people))
               state-field  (t2/select-one :model/Field :id (mt/id :people :state))
               source-field (t2/select-one :model/Field :id (mt/id :people :source))
-              results      (distinct-batch/run-distinct-batch table [state-field source-field])]
+              results      (distinct-batch/run-distinct-batch driver/*driver* table [state-field source-field])]
           (testing "Result map is keyed by field-id with :values / :raw-count entries"
             (is (map? results))
             (is (= #{(:id state-field) (:id source-field)} (set (keys results)))))
@@ -709,3 +988,13 @@
               (is (< raw-count field-values/*distinct-limit*)
                   "source has few enough distinct values to not hit the LIMIT")
               (is (every? string? values)))))))))
+
+(deftest display-values-are-not-changed-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Display values can only be changed in the default worktree"
+                              (mt/with-temp [:model/FieldValues _ {:field_id              (mt/id :venues :price)
+                                                                   :type                  :full
+                                                                   :values                [1 2]
+                                                                   :human_readable_values ["one" "two"]}])))))))

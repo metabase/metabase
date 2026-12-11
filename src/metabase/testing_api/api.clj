@@ -3,39 +3,76 @@
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
+   [clojure.walk :as walk]
    [java-time.api :as t]
    [java-time.clock]
+   [medley.core :as m]
    [metabase.analytics.core :as analytics]
+   [metabase.api-keys.usage :as api-keys.usage]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.dashboards.models.dashboard :as dashboard]
+   [metabase.documents.models.document :as document]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.lib.schema.test-spec :as lib.schema.test-spec]
+   [metabase.llm.provider :as llm.provider]
+   [metabase.llm.settings :as llm.settings]
    [metabase.mcp.usage :as mcp.usage]
-   [metabase.permissions.core :as perms]
+   [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.models.ai-usage-log :as ai-usage-log]
+   [metabase.metabot.models.metabot-conversation :as metabot-conversation]
+   [metabase.metabot.models.metabot-message :as metabot-message]
+   [metabase.metabot.tools :as metabot.tools]
+   [metabase.permissions.models.permissions-group :as permissions-group]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.queries.models.card :as card]
    [metabase.search.core :as search]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.task.search-index :as task.search-index]
+   [metabase.security-center.schema :as security-center.schema]
    [metabase.session.api :as session.api]
+   [metabase.settings.core :as setting]
+   [metabase.testing-api.db :as testing-api.db]
+   [metabase.transforms.models.transform :as transform]
+   [metabase.transforms.models.transform-run :as transform-run]
+   [metabase.users.models.user :as user]
+   [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.files :as u.files]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2])
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms])
   (:import
    (com.mchange.v2.c3p0 PoolBackedDataSource)
-   (java.util Queue)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
 
 (set! *warn-on-reflection* true)
 
 ;; EVERYTHING BELOW IS FOR H2 ONLY.
+
+(def ^:private llm-provider-fixture-schema
+  ;; Keep the outer map closed; config keys are allowlisted below before persistence.
+  [:map {:closed true}
+   [:key ms/NonBlankString]
+   [:type ms/NonBlankString]
+   [:name ms/NonBlankString]
+   [:config (ms/string-keyed-map [:maybe :string])]])
+
+(defn- validate-llm-provider-fixture!
+  [{:keys [type config]}]
+  (let [provider-type (llm.provider/provider-type type)
+        known-fields  (into (set (:stored-config-fields provider-type)) (map :key) (:fields provider-type))
+        unknown-fields (remove known-fields (keys config))]
+    (api/check-400 provider-type (str "Unknown provider type " (pr-str type) "."))
+    (api/check-400 (empty? unknown-fields)
+                   (str "Unknown " type " provider config fields: " (pr-str (vec unknown-fields)) "."))
+    (llm.provider/validate-config! type config)))
 
 (defn- assert-h2 [app-db]
   (assert (= (:db-type app-db) :h2)
@@ -59,10 +96,9 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/snapshot/:name"
   "Snapshot the database for testing purposes."
-  [{snapshot-name :name} :- [:map
+  [{snapshot-name :name} :- [:map {:closed true}
                              [:name ms/NonBlankString]]]
   (task.search-index/wait-for-init!)
   (search.ingestion/wait-for-idle!)
@@ -89,22 +125,7 @@
                       ["DROP ALL OBJECTS"]
                       ["RUNSCRIPT FROM ?" snapshot-path]]]
       (jdbc/execute! {:connection conn} sql-args))
-    ;; We've found a delightful bug in H2 where if you:
-    ;; - create a table, then
-    ;; - create a view based on the table, then
-    ;; - modify the original table, then
-    ;; - generate a snapshot
-
-    ;; the generated snapshot has the `CREATE VIEW` *before* the `CREATE TABLE`. This results in a view that can't be
-    ;; queried successfully until it is recompiled. Our workaround is to recompile ALL views immediately after we
-    ;; restore the app DB from a snapshot. Bug report is here: https://github.com/h2database/h2database/issues/3942
-    (doseq [table-name
-            (->> (jdbc/query {:connection conn} ["SELECT table_name FROM information_schema.views WHERE table_schema=?" "PUBLIC"])
-                 (map :table_name))]
-      ;; parameterization doesn't work with view names. If someone maliciously named a table, this is bad. On the
-      ;; other hand, this is not running in prod and you already had to have enough access to maliciously name the
-      ;; table, so this is probably safe enough.
-      (jdbc/execute! {:connection conn} (format "ALTER VIEW %s RECOMPILE" table-name)))))
+    (mdb/recompile-h2-views! conn)))
 
 (defn- restore-snapshot! [snapshot-name]
   (assert-h2 (mdb/app-db))
@@ -135,14 +156,15 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/restore/:name"
   "Restore a database snapshot for testing purposes."
-  [{snapshot-name :name} :- [:map
+  [{snapshot-name :name} :- [:map {:closed true}
                              [:name ms/NonBlankString]]]
   ;; reset the system clock, in case `/set-time` was called without cleanup
   (alter-var-root #'java-time.clock/*clock* (constantly nil))
-  (.clear ^Queue @#'search.ingestion/queue)
+  (search.ingestion/clear-queue!)
+  (api/check (search.ingestion/await-pending-updates! 30000)
+             [500 "Timed out waiting for search indexing before restoring a snapshot."])
   (restore-snapshot! snapshot-name)
   (search/sync-from-restored-db!)
   nil)
@@ -150,13 +172,16 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(mr/def ::echo.body
+  "The body of an echo request, returned as it arrived."
+  [:map {:closed false, :description "echo request body"}])
+
 (api.macros/defendpoint :post "/echo"
   "Simple echo handler. Fails when you POST with `?fail=true`."
   [_route-params
-   {:keys [fail]} :- [:map
+   {:keys [fail]} :- [:map {:closed true}
                       [:fail {:default false} ms/BooleanValue]]
-   body]
+   body :- ::echo.body]
   (if fail
     {:status 400
      :body {:error-code "oops"}}
@@ -166,12 +191,11 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/set-time"
   "Make java-time see world at exact time."
   [_route-params
    _query-params
-   {:keys [time add-ms]} :- [:map
+   {:keys [time add-ms]} :- [:map {:closed true}
                              [:time   {:optional true} [:maybe ms/TemporalString]]
                              [:add-ms {:optional true} [:maybe ms/Int]]]]
   (let [clock (when-let [time' (cond
@@ -187,13 +211,12 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/echo"
   "Simple echo handler. Fails when you GET with `?fail=true`."
   [_route-params
-   {:keys [fail body]} :- [:map
+   {:keys [fail body]} :- [:map {:closed true}
                            [:fail {:default false} ms/BooleanValue]
-                           [:body ms/JSONString]]]
+                           [:body :string]]]
   (if fail
     {:status 400
      :body {:error-code "oops"}}
@@ -203,12 +226,13 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/mark-stale"
-  "Mark the card or dashboard as stale"
+  "Backdate an entity's activity so the staleness checks treat it as stale. Cards and dashboards carry
+  the timestamp directly, a document is stale once it has not been viewed since the cutoff, and a
+  transform is stale once it was created before the cutoff with no later run. Intended only for E2E tests."
   [_route-params
    _query-params
-   {:keys [id model date-str]} :- [:map
+   {:keys [id model date-str]} :- [:map {:closed true}
                                    [:id       ms/PositiveInt]
                                    [:model    :string]
                                    [:date-str {:optional true} [:maybe :string]]]]
@@ -218,16 +242,22 @@
                       (throw (ex-info (str "invalid date: '"
                                            date-str
                                            "' expected format: 'yyyy-MM-dd'")
-                                      {:status 400}))))
+                                      {:status-code 400}))))
                (t/minus (t/local-date) (t/months 7)))]
     (case model
-      "card"      (t2/update! :model/Card :id id {:last_used_at date})
-      "dashboard" (t2/update! :model/Dashboard :id id {:last_viewed_at date}))))
+      "card"      (card/set-last-used-at! id date)
+      "dashboard" (dashboard/set-last-viewed-at! id date)
+      "document"  (document/set-last-viewed-at! id date)
+      "transform" (do
+                    (transform/update-transforms! [{:id id :created_at date}])
+                    ;; collapsed to a zero-length run so backdating staleness can't also make the
+                    ;; transform look slow
+                    (transform-run/set-run-times! id date))
+      (throw (ex-info (str "unknown model: '" model "'") {:status-code 400})))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/stats"
   "Triggers a send of instance usage stats"
   []
@@ -239,11 +269,21 @@
   metabase-enterprise.cache.task.refresh-cache-configs
   [])
 
-(defenterprise clear-metabot-limit-cache!
-  "Clears the metabot usage limit memoization cache on EE so that limit checks re-evaluate immediately.
-  No-op on OSS."
-  metabase-enterprise.metabot.usage
+(defenterprise run-content-diagnostics-scan!
+  "Runs a content diagnostics scan on EE and returns its topline. No-op on OSS."
+  metabase-enterprise.content-diagnostics.scan
   [])
+
+(api.macros/defendpoint :post "/content-diagnostics/scan"
+  :- [:maybe [:map
+              [:scan_id       :string]
+              [:finding_count :int]
+              [:duration_ms   :int]]]
+  "Run a content diagnostics scan synchronously and return its topline. Findings only reach the UI
+  through a scan, and the production trigger is a nightly job, so E2E tests need a way to run one on
+  demand. Intended only for E2E tests."
+  []
+  (run-content-diagnostics-scan!))
 
 (defenterprise reset-mfa-throttlers-for-testing!
   "Clears the accumulated MFA management throttle state (enroll/disable/regenerate) on EE.
@@ -261,66 +301,86 @@
   (reset-mfa-throttlers-for-testing!)
   {:success true})
 
+(api.macros/defendpoint :put "/llm-providers" :- :nil
+  "Replace the stored LLM provider connections without probing their credentials. E2E tests use fake credentials and
+  mock provider responses, so they cannot seed their fixtures through the production provider API."
+  [_route-params
+   _query-params
+   {:keys [value]} :- [:map {:closed true} [:value [:sequential llm-provider-fixture-schema]]]]
+  (let [value (mapv #(update % :config update-keys keyword) value)]
+    (run! validate-llm-provider-fixture! value)
+    (llm.settings/set-llm-providers! value))
+  nil)
+
+(api.macros/defendpoint :put "/isolated-origin" :- :nil
+  "Set `MB_ISOLATED_ORIGIN`, or unset it with a nil `value`. It is an environment-only setting, and the E2E backend is
+  one process for every spec, so a spec turns the isolated origin on here. A snapshot restore unsets it."
+  [_route-params
+   _query-params
+   {:keys [value]} :- [:map {:closed true} [:value [:maybe ms/NonBlankString]]]]
+  (setting/set! :isolated-origin value :bypass-read-only? true)
+  nil)
+
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/refresh-caches"
   "Manually triggers the cache refresh task, if Enterprise code is available."
   []
   (refresh-cache-configs!))
 
+(mr/def ::query-spec
+  "A test query spec, of which only the database is read here."
+  [:map {:closed false, :description "a test query spec"}
+   [:database ::lib.schema.id/database]])
+
 (api.macros/defendpoint :post "/query" :- ::lib.schema/query
   "Creates a query from a test query spec."
   [_route-params
    _query-params
-   {:keys [database], :as query-spec} :- [:merge
-                                          [:map
-                                           [:database ::lib.schema.id/database]]
-                                          [:ref ::lib.schema.test-spec/test-query-spec]]]
-  (-> (lib-be/application-database-metadata-provider database)
+   query-spec :- ::query-spec]
+  (-> (lib-be/application-database-metadata-provider (:database query-spec))
       (lib/test-query query-spec)))
 
 (def ^:private TestAdvisory
   "Schema for a single advisory in the testing seed endpoint."
-  [:map
+  [:map {:closed true}
    [:advisory_id       ms/NonBlankString]
    [:title             ms/NonBlankString]
    [:severity          [:enum "critical" "high" "medium" "low"]]
    [:description       ms/NonBlankString]
    [:advisory_url      {:optional true} [:maybe ms/NonBlankString]]
    [:remediation       ms/NonBlankString]
-   [:affected_versions [:sequential [:map [:min :string] [:fixed :string]]]]
-   [:download_jar_urls {:optional true} [:maybe [:sequential [:map [:version :string] [:url :string]]]]]
-   [:matching_query    {:optional true} [:maybe [:map-of :keyword :string]]]
+   [:affected_versions [:sequential [:map {:closed true} [:min :string] [:fixed :string]]]]
+   [:download_jar_urls {:optional true} [:maybe [:sequential [:map {:closed true} [:version :string] [:url :string]]]]]
+   [:matching_query    {:optional true} [:maybe ::security-center.schema/matching-query]]
    [:match_status      [:enum "unknown" "active" "resolved" "not_affected" "error"]]
-   [:published_at      :any]
-   [:updated_at        :any]])
+   [:published_at      [:maybe :string]]
+   [:updated_at        [:maybe :string]]])
 
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(defenterprise replace-security-advisories!
+  "Delete every SecurityAdvisory and insert `advisories`, which only EE has."
+  metabase-enterprise.security-center.models.security-advisory
+  [_advisories]
+  (throw (ex-info "Security advisories need the enterprise edition." {:status-code 400})))
+
 (api.macros/defendpoint :post "/security-advisories"
   "Nuke all existing security advisories and insert the provided ones."
   [_route-params
    _query-params
-   {:keys [advisories]} :- [:map
+   {:keys [advisories]} :- [:map {:closed true}
                             [:advisories [:sequential TestAdvisory]]]]
-  (t2/delete! :model/SecurityAdvisory)
-  (t2/insert-returning-instances! :model/SecurityAdvisory advisories))
+  (replace-security-advisories! (mapv #(m/update-existing % :matching_query walk/keywordize-keys) advisories)))
 
 (api.macros/defendpoint :post "/native-query" :- ::lib.schema/query
   "Creates a native query from a test query spec."
   [_route-params
    _query-params
-   {:keys [database], :as native-query-spec} :- [:merge
-                                                 [:map
-                                                  [:database ::lib.schema.id/database]]
-                                                 [:ref ::lib.schema.test-spec/test-native-query-spec]]]
-  (-> (lib-be/application-database-metadata-provider database)
+   native-query-spec :- ::query-spec]
+  (-> (lib-be/application-database-metadata-provider (:database native-query-spec))
       (lib/test-native-query native-query-spec)))
 
 ;;;; Metabot AI usage seeding
-
-(def ^:private e2e-usage-source "e2e-test")
 
 (def ^:private e2e-usage-auditing-group-name "E2E Usage Auditing")
 
@@ -339,48 +399,48 @@
 
 (defn- e2e-usage-auditing-group-id!
   []
-  (or (t2/select-one-pk :model/PermissionsGroup :name e2e-usage-auditing-group-name)
-      (t2/insert-returning-pk! :model/PermissionsGroup {:name e2e-usage-auditing-group-name})))
+  (or (testing-api.db/permissions-group-id e2e-usage-auditing-group-name)
+      (:id (first (permissions-group/create-permissions-groups! [{:name e2e-usage-auditing-group-name}])))))
 
 (defn- ensure-seeded-usage-auditing-group-membership!
   [user-id]
   (let [group-id (e2e-usage-auditing-group-id!)]
-    (when-not (t2/exists? :model/PermissionsGroupMembership :user_id user-id :group_id group-id)
-      (perms/add-user-to-group! user-id group-id))))
+    (when-not (testing-api.db/group-membership-exists? user-id group-id)
+      (perms-group-membership/add-users-to-groups! [{:user user-id :group group-id}]))))
 
 (defn- delete-seeded-usage-auditing-data!
   []
-  (t2/delete! :model/AiUsageLog {:where [:in :conversation_id e2e-usage-auditing-conversation-ids]})
-  (t2/delete! :model/MetabotConversation {:where [:in :id e2e-usage-auditing-conversation-ids]}))
+  (ai-usage-log/delete-ai-usage-logs! (ai-usage-log/ids-for-conversations e2e-usage-auditing-conversation-ids))
+  (metabot-conversation/delete-metabot-conversations! e2e-usage-auditing-conversation-ids))
 
 (defn- insert-seeded-usage-auditing-conversation!
   [{:keys [id user-id created-at source profile-id prompt-tokens completion-tokens total-tokens roles ip-address tenant-id]}]
-  (t2/insert! :model/MetabotConversation
-              {:id         id
-               :user_id    user-id
-               :summary    "E2E usage auditing conversation"
-               :created_at created-at
-               :ip_address ip-address})
+  (metabot-conversation/seed-metabot-conversation!
+   {:id         id
+    :user_id    user-id
+    :title      "E2E usage auditing conversation"
+    :created_at created-at
+    :ip_address ip-address})
   (doseq [role roles]
-    (t2/insert! :model/MetabotMessage
-                {:conversation_id id
-                 :user_id         user-id
-                 :role            role
-                 :profile_id      profile-id
-                 :data            []
-                 :data_version    2
-                 :total_tokens    0
-                 :created_at      created-at}))
-  (t2/insert! :model/AiUsageLog
-              (cond-> {:source            source
-                       :model             "anthropic/claude-sonnet-4-6"
-                       :conversation_id   id
-                       :user_id           user-id
-                       :prompt_tokens     prompt-tokens
-                       :completion_tokens completion-tokens
-                       :total_tokens      total-tokens
-                       :created_at        created-at}
-                tenant-id (assoc :tenant_id tenant-id))))
+    (metabot-message/seed-metabot-message!
+     {:conversation_id id
+      :user_id         user-id
+      :role            role
+      :profile_id      profile-id
+      :data            []
+      :data_version    2
+      :total_tokens    0
+      :created_at      created-at}))
+  (ai-usage-log/seed-ai-usage-log!
+   (cond-> {:source            source
+            :model             "anthropic/claude-sonnet-4-6"
+            :conversation_id   id
+            :user_id           user-id
+            :prompt_tokens     prompt-tokens
+            :completion_tokens completion-tokens
+            :total_tokens      total-tokens
+            :created_at        created-at}
+     tenant-id (assoc :tenant_id tenant-id))))
 
 (defn- seed-usage-auditing-data!
   ([user-id second-user-id]
@@ -409,10 +469,9 @@
          out-of-bounds  (t/minus today (t/days 395))]
      (ensure-seeded-usage-auditing-group-membership! user-id)
      (ensure-seeded-usage-auditing-group-membership! second-user-id)
-     (when tenant-id
-       (t2/update! :model/User user-id {:tenant_id tenant-id}))
-     (when second-tenant-id
-       (t2/update! :model/User second-user-id {:tenant_id second-tenant-id}))
+     (user/update-users! (cond-> []
+                           tenant-id        (conj {:id user-id :tenant_id tenant-id})
+                           second-tenant-id (conj {:id second-user-id :tenant_id second-tenant-id})))
      (delete-seeded-usage-auditing-data!)
      (doseq [conversation [{:id                (nth e2e-usage-auditing-conversation-ids 0)
                             :user-id           user-id
@@ -531,38 +590,6 @@
      {:inserted (count e2e-usage-auditing-conversation-ids)
       :date     (str (t/local-date today))})))
 
-(api.macros/defendpoint :post "/metabot/seed-ai-usage"
-  :- [:map [:inserted :int]]
-  "Insert `count` rows into `ai_usage_log` for the given `user_id`, then clear the metabot limit
-  cache so limit checks re-evaluate immediately.  Intended only for E2E tests."
-  [_route-params
-   _query-params
-   {:keys [user_id count]} :- [:map
-                               [:user_id ms/PositiveInt]
-                               [:count   ms/PositiveInt]]]
-  (dotimes [_ count]
-    (t2/insert! :model/AiUsageLog
-                {:source            e2e-usage-source
-                 :model             "test/model"
-                 :prompt_tokens     0
-                 :completion_tokens 0
-                 :total_tokens      0
-                 :user_id           user_id}))
-  (clear-metabot-limit-cache!)
-  {:inserted count})
-
-(api.macros/defendpoint :delete "/metabot/seed-ai-usage"
-  :- [:map [:deleted :int]]
-  "Delete all `ai_usage_log` rows inserted by the seeding endpoint for the given `user_id`, then
-  clear the metabot limit cache.  Intended only for E2E tests."
-  [_route-params
-   _query-params
-   {:keys [user_id]} :- [:map
-                         [:user_id ms/PositiveInt]]]
-  (let [deleted (t2/delete! :model/AiUsageLog :user_id user_id :source e2e-usage-source)]
-    (clear-metabot-limit-cache!)
-    {:deleted deleted}))
-
 (api.macros/defendpoint :post "/metabot/seed-usage-auditing"
   :- [:map
       [:inserted :int]
@@ -570,12 +597,61 @@
   "Seed deterministic Metabot conversation, message, and token usage rows for the usage auditing E2E charts."
   [_route-params
    _query-params
-   {:keys [user_id second_user_id tenant_id second_tenant_id]} :- [:map
+   {:keys [user_id second_user_id tenant_id second_tenant_id]} :- [:map {:closed true}
                                                                    [:user_id ms/PositiveInt]
                                                                    [:second_user_id ms/PositiveInt]
                                                                    [:tenant_id {:optional true} [:maybe ms/PositiveInt]]
                                                                    [:second_tenant_id {:optional true} [:maybe ms/PositiveInt]]]]
   (seed-usage-auditing-data! user_id second_user_id tenant_id second_tenant_id))
+
+(mr/def ::retriever-arguments
+  "The arguments of a retrieval tool, passed through as they arrived: the selected tool's own schema validates them."
+  [:map {:closed false, :description "retrieval tool arguments"}])
+
+(api.macros/defendpoint :get "/metabot/search-config"
+  :- [:map {:closed true}
+      [:vector_selection [:enum :cutoff :floor]]
+      [:vector_k [:maybe ms/PositiveInt]]]
+  "Return the effective vector-selection rule for Metabot and MCP general search, for eval capture provenance.
+  Admins only, because the testing routes are not behind the authentication middleware."
+  [_route-params _query-params _body _request]
+  (api/check-superuser)
+  (let [rule (if (setting/registered? :metabot-search-vector-selection)
+               (setting/get :metabot-search-vector-selection)
+               :cutoff)]
+    {:vector_selection rule
+     :vector_k         (when (= rule :floor)
+                         (setting/get :metabot-search-vector-k))}))
+
+(api.macros/defendpoint :post "/metabot/retrieve" :- [:map {:closed true} [:output :string]]
+  "Run one of Metabot's read-only retrieval tools with fixed arguments and no model, for search evals.
+  Admins only, because the testing routes are not behind the authentication middleware.
+  Answers 400 when the tool rejects the arguments, and 502 when the call or any of its queries fails.
+  That way a caller can tell a failed or partial search from one that found nothing.
+  The 502 for a partial search still carries the other queries' `output`, for debugging."
+  [_route-params
+   _query-params
+   {:keys [retriever arguments]} :- [:map {:closed true}
+                                     [:retriever (into [:enum] metabot.tools/retriever-names)]
+                                     [:arguments ::retriever-arguments]]]
+  (api/check-superuser)
+  (let [{:keys [output error failed-queries]} (metabot.tools/run-retriever retriever arguments
+                                                                           (metabot.config/resolve-metabot nil))]
+    (cond
+      error
+      (throw (ex-info output {:status-code   (if (metabot.tools/retriever-caller-error? error) 400 502)
+                              :error-code    (u/qualified-name (:code error))
+                              :error-class   (:class error)
+                              :response/keys #{:error-class}}))
+
+      failed-queries
+      (throw (ex-info "The search failed for some of its queries."
+                      {:status-code    502
+                       :error-code     "search-incomplete"
+                       :failed-queries failed-queries
+                       :output         output
+                       :response/keys  #{:failed-queries :output}})))
+    {:output output}))
 
 (api.macros/defendpoint :post "/mcp/seed-tool-call"
   :- [:map
@@ -588,7 +664,7 @@
   [_route-params
    _query-params
    {:keys [user_id tool_name client_name client_version status error_code error_message duration_ms]}
-   :- [:map
+   :- [:map {:closed true}
        [:user_id        ms/PositiveInt]
        [:tool_name       {:optional true} [:maybe ms/NonBlankString]]
        [:client_name     {:optional true} [:maybe ms/NonBlankString]]
@@ -613,3 +689,32 @@
       :error-code    error_code
       :error-message error_message})
     {:session_id session-id :tool_name tool-name}))
+
+(api.macros/defendpoint :post "/api-keys/seed-usage"
+  :- [:map [:inserted :int]]
+  "Record one completed API-key-authenticated request so the API-key usage E2E page has a visible
+  row, then force an immediate flush of the usage-log and last_used_at batches (both normally
+  flushed on a scheduled interval) so the row is queryable without waiting. Routes through the
+  production `metabase.api-keys.usage/record-api-key-usage!` path (rather than a hand-rolled insert)
+  so the seeded row can't drift from real writes. Intended only for E2E tests."
+  [_route-params
+   _query-params
+   {:keys [api_key_id user_id created_by_id route_template status duration_ms]}
+   :- [:map {:closed true}
+       [:api_key_id     ms/PositiveInt]
+       [:user_id        ms/PositiveInt]
+       [:created_by_id  ms/PositiveInt]
+       [:route_template {:optional true} [:maybe ms/NonBlankString]]
+       [:status         {:optional true} [:maybe :int]]
+       [:duration_ms    {:optional true} [:maybe ms/IntGreaterThanOrEqualToZero]]]]
+  (api-keys.usage/record-api-key-usage!
+   {:api-key-id          api_key_id
+    :metabase-user-id    user_id
+    :api-key-creator-id  created_by_id
+    :request-method      :get
+    :headers             {"user-agent" "curl/8.0.1"}}
+   {:status (or status 200)}
+   {:route-template (or route_template "/api/testing/api-keys/seed-usage")
+    :duration-ms    (or duration_ms 42)})
+  (api-keys.usage/flush-pending-writes!)
+  {:inserted 1})

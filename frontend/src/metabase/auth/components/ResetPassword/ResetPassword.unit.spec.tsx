@@ -15,10 +15,17 @@ import { ResetPassword } from "./ResetPassword";
 
 interface SetupOpts {
   isTokenValid?: boolean;
+  isPasswordResetRequired?: boolean;
 }
 
-const setup = ({ isTokenValid = true }: SetupOpts = {}) => {
-  setupPasswordResetTokenEndpoint({ valid: isTokenValid });
+const setup = ({
+  isTokenValid = true,
+  isPasswordResetRequired = false,
+}: SetupOpts = {}) => {
+  setupPasswordResetTokenEndpoint({
+    valid: isTokenValid,
+    password_reset_required: isPasswordResetRequired,
+  });
   setupResetPasswordEndpoint();
   setupPasswordCheckEndpoint();
   setupCurrentUserEndpoint(createMockUser());
@@ -26,9 +33,9 @@ const setup = ({ isTokenValid = true }: SetupOpts = {}) => {
 
   return renderWithProviders(
     <>
-      <Route path="/" component={TestHome} />
-      <Route path="/another-page" component={AnotherPage} />
-      <Route path="/auth/reset_password/:token" component={ResetPassword} />
+      <Route path="/" element={<TestHome />} />
+      <Route path="/another-page" element={<AnotherPage />} />
+      <Route path="/auth/reset_password/:token" element={<ResetPassword />} />
     </>,
     {
       withRouter: true,
@@ -44,6 +51,22 @@ describe("ResetPassword", () => {
   it("should show a form when token validations succeeds", async () => {
     setup({ isTokenValid: true });
     expect(await screen.findByText("New password")).toBeInTheDocument();
+  });
+
+  it("should say an administrator required the reset when they did", async () => {
+    setup({ isPasswordResetRequired: true });
+    expect(await screen.findByText("New password")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /An administrator has required you to set a new password/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("should not mention an administrator for an ordinary reset", async () => {
+    setup();
+    expect(await screen.findByText("New password")).toBeInTheDocument();
+    expect(screen.queryByText(/An administrator/)).not.toBeInTheDocument();
   });
 
   it("should show an error message when token validation fails", async () => {
@@ -83,10 +106,12 @@ describe("ResetPassword", () => {
     });
 
     it("should allow a custom redirect to be specified", async () => {
-      const { history } = setup({ isTokenValid: true });
+      const { router } = setup({ isTokenValid: true });
 
       act(() => {
-        history?.replace(`/auth/reset_password/token?redirect=/another-page`);
+        router?.navigate(`/auth/reset_password/token?redirect=/another-page`, {
+          replace: true,
+        });
       });
 
       await fillAndSubmit();

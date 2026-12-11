@@ -36,7 +36,6 @@ import {
 } from "@uiw/react-codemirror";
 import { useMemo } from "react";
 
-import { monospaceFontFamily } from "metabase/styled-components/theme";
 import { metabaseSyntaxHighlighting } from "metabase/ui/syntax";
 import { isMac } from "metabase/utils/browser";
 import { getCspNonce } from "metabase/utils/csp";
@@ -49,6 +48,7 @@ export type ExtensionOptions = {
   autoFocus?: boolean;
   autoCorrect?: string;
   tabIndex?: number;
+  tabMovesFocus?: boolean;
   extensions?: (Extension | null)[];
 };
 
@@ -84,6 +84,7 @@ function useBaseExtensions({
   autoFocus,
   autoCorrect,
   tabIndex,
+  tabMovesFocus = false,
 }: Omit<ExtensionOptions, "extensions">) {
   return useMemo(
     () => [
@@ -97,7 +98,7 @@ function useBaseExtensions({
         brackets: "()",
       }),
       search(),
-      keyboardShortcuts({ onFormat }),
+      keyboardShortcuts({ onFormat, tabMovesFocus }),
       closeSearchPanelAfterLastReplace(),
       EditorView.lineWrapping,
       highlighting(),
@@ -109,7 +110,7 @@ function useBaseExtensions({
         tabIndex,
       }),
     ],
-    [onFormat, tabIndex, autoFocus, autoCorrect],
+    [onFormat, tabIndex, autoFocus, autoCorrect, tabMovesFocus],
   );
 }
 
@@ -128,7 +129,7 @@ function fonts() {
   const shared = {
     fontSize: "12px",
     lineHeight: "normal",
-    fontFamily: monospaceFontFamily,
+    fontFamily: "var(--mb-default-monospace-font-family)",
   };
 
   return EditorView.theme({
@@ -165,7 +166,13 @@ function closeSearchPanelAfterLastReplace() {
   }));
 }
 
-function keyboardShortcuts({ onFormat }: { onFormat?: () => void }) {
+function keyboardShortcuts({
+  onFormat,
+  tabMovesFocus,
+}: {
+  onFormat?: () => void;
+  tabMovesFocus: boolean;
+}) {
   // Stop Cmd+Enter in CodeMirror from inserting a newline
   // Has to be Prec.highest so that it overwrites after the default Cmd+Enter handler
   return Prec.highest(
@@ -184,7 +191,7 @@ function keyboardShortcuts({ onFormat }: { onFormat?: () => void }) {
       },
       {
         key: "Tab",
-        run: insertIndent,
+        run: (view) => !tabMovesFocus && insertIndent(view),
       },
       {
         key: "Mod-j",

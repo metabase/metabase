@@ -5,9 +5,7 @@ summary: Set up webhooks to send alerts to your app, a third-party service, or w
 
 # Webhooks
 
-Admins and people with [settings access](../permissions/application.md#settings-access) can set up webhooks to send [alerts](../questions/alerts.md) to a particular URL. This means you can set up an alert to send the results of a question to an endpoint of your choice: to your app, a third-party service, or wherever.
-
-Only admins and people with settings access can send alerts to webhooks.
+Only admins and people with [settings access](../permissions/application.md#settings-access) can set up webhooks and send [alerts](../questions/alerts.md) to them.
 
 For now, webhooks are only available for [alerts](../questions/alerts.md); you can't select a webhook as the recipient of a [dashboard subscription](../dashboards/subscriptions.md).
 
@@ -19,8 +17,8 @@ Before people can send alerts to a webhook, an admin or someone with [settings a
 
 To create a webhook:
 
-1. Click the **grid** icon in top right corner and select **Admin**.
-2. In the Admin console, go **Settings > Webhooks**.
+1. Click the **grid** icon in the top right corner and select **Admin**.
+2. In the Admin console, go to **Settings > Webhooks**.
 3. In **Webhooks for alerts**, click **Add a webhook**.
 4. Metabase will show you a short form to fill out:
 
@@ -41,7 +39,7 @@ Metabase will send the "attached" visualization as a base64-encoded PNG in the `
 
 ![The encoded PNG chart](./images/payload-chart.png)
 
-And the data as seen in the table view, which Metabase will send as a `raw_data`.
+And the data as seen in the table view, which Metabase will send as `raw_data`.
 
 ![Results as table view](./images/table-view.png)
 

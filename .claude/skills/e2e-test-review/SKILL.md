@@ -2,6 +2,14 @@
 name: e2e-test-review
 description: Review Cypress E2E spec files for Metabase conventions, common gotchas, and flakiness/performance issues. Use when reviewing pull requests or diffs containing Cypress spec files in e2e/test/scenarios/.
 allowed-tools: Read, Grep, Bash, Glob
+metadata:
+  metareview:
+    title: E2E review
+    kind: agent
+    rule: Cypress specs changed
+    watches: ["e2e/**/*.cy.spec.{js,ts}"]
+    icon: eye
+    color: orange
 ---
 
 # E2E Test Review Skill
@@ -47,12 +55,22 @@ The checklist mirrors the order of the conventions file. Items marked **(lint)**
 - [ ] **No hardcoded numeric IDs anywhere** — including for entities the test creates itself. Capture from the create response or alias the intercept.
 - [ ] Existing navigation helpers used (`H.openOrdersTable`, `H.visitDashboard(id)`, etc.) instead of raw `cy.visit()` chains
 
+### Shared helper changes
+
+When a diff changes a shared helper, inspect its callers rather than reviewing the helper in isolation:
+
+- [ ] Default behavior changes are justified for every caller; otherwise the new behavior is explicit and opt-in.
+- [ ] Repeated calls with identical and different arguments are safe.
+- [ ] Mandatory network waits account for cache hits, request deduplication, unchanged query arguments, and conditional fetches where no request occurs.
+- [ ] Intercepts and aliases cannot accumulate, collide, or resolve against the wrong request.
+- [ ] Verification covers both an affected caller and a representative caller using unchanged defaults.
+
 ### Selectors
 
 - [ ] Prefers a11y queries (`findByRole`, `findByLabelText`) over `findByText`
 - [ ] `findByText` only when an a11y query doesn't fit
 - [ ] `findByTestId` for `data-testid` attributes (never raw `cy.get("[data-testid='...']")`)
-- [ ] No CSS class names — especially generated ones from styled-components/Mantine (`.css-1abc2d`)
+- [ ] No CSS class names — especially generated ones from CSS modules/Mantine (`.m_87cf2631`)
 - [ ] No ad-hoc CSS attribute selectors in specs or new helpers (the visualization helpers in `e2e/support/helpers/e2e-visual-tests-helpers.js` are the **only** intentional exception — see "What NOT to flag")
 - [ ] No XPath
 - [ ] **Positional selectors** (`.eq()`, `.first()`, `.last()`, `:nth-child`) only when the order is the assertion itself, or guarded by a length assertion immediately before. **(lint catches `.last()` and `.eq(<negative)`; the rest is on the reviewer)**
@@ -129,7 +147,7 @@ Quick scan for common issues. **(lint)** marks patterns ESLint already catches i
 | Pattern                                                      | Issue                                                                                                                          |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
 | `cy.wait(2000)`                                              | Numeric wait — use intercept alias or `.should("be.visible")`                                                                  |
-| `cy.get(".css-1abc2d")`                                      | Generated CSS class — use a11y query / `findByText` / `findByTestId`                                                           |
+| `cy.get(".m_87cf2631")`                                      | Generated CSS class — use a11y query / `findByText` / `findByTestId`                                                           |
 | `cy.get("[data-testid='foo']")`                              | Always use `cy.findByTestId('foo')` instead                                                                                    |
 | `cy.get("path[fill='#abc']")` in a spec                      | Ad-hoc chart selector — use `e2e-visual-tests-helpers` or add a new helper there                                               |
 | `cy.get("li:nth-child(3)")`                                  | Positional in a CSS selector — anchor on text or role                                                                          |

@@ -11,16 +11,14 @@ import {
 } from "metabase/admin/databases/components/DatabaseInfoSection";
 import {
   skipToken,
+  useListEnginesQuery,
   useListTransformsQuery,
   useListUserAttributesQuery,
 } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
-import { useSetting } from "metabase/common/hooks";
-import { useToast } from "metabase/common/hooks/use-toast";
-import { hasDbRoutingEnabled } from "metabase/common/utils/database";
+import { Link } from "metabase/common/components/Link";
+import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
-import { Link } from "metabase/router";
-import { getUserIsAdmin } from "metabase/selectors/user";
 import {
   Alert,
   Box,
@@ -34,14 +32,16 @@ import {
   Tooltip,
   UnstyledButton,
 } from "metabase/ui";
-import { useUpdateRouterDatabaseMutation } from "metabase-enterprise/api";
 import { renderUserAttributesForSelect } from "metabase-enterprise/sandboxes/utils";
 import * as Urls from "metabase-enterprise/urls";
 import type { Database } from "metabase-types/api";
 import { isEngineKey } from "metabase-types/guards";
 
+import { AnonymousAccessChoiceModal } from "../AnonymousAccessChoiceModal";
+import { AnonymousReachList } from "../AnonymousReachList";
 import { DestinationDatabasesList } from "../DestinationDatabasesList";
 
+import { useDatabaseRoutingPanel } from "./useDatabaseRoutingPanel";
 import { getDisabledFeatureMessage, getSelectErrorMessage } from "./utils";
 
 export const DatabaseRoutingSection = ({
@@ -49,12 +49,9 @@ export const DatabaseRoutingSection = ({
 }: {
   database: Database;
 }) => {
-  const [sendToast] = useToast();
-
-  const engines = useSetting("engines");
+  const { data: engines = {} } = useListEnginesQuery();
 
   const isAdmin = useSelector(getUserIsAdmin);
-  const userAttribute = database.router_user_attribute ?? undefined;
   const dbSupportsRouting = database.features?.includes("database-routing");
   const engineKey = isEngineKey(database.engine) ? database.engine : undefined;
   const engine = engineKey ? engines[engineKey] : undefined;
@@ -65,8 +62,27 @@ export const DatabaseRoutingSection = ({
   const shouldHideSection =
     database.is_attached_dwh || database.is_sample || !dbSupportsRouting;
 
-  const [tempEnabled, setTempEnabled] = useState(false);
-  const enabled = tempEnabled || hasDbRoutingEnabled(database);
+  const {
+    enabled,
+    anonymousReach,
+    panelReachFraming,
+    userAttribute,
+    isRoutingStored,
+    error,
+    anonymousAccessGranted,
+    canChangeAnonymousAccess,
+    isRevokeHeldForReachability,
+    hasStoppedServingAnonymousVisitors,
+    openQuestion,
+    cancelUndoesEnable,
+    toggleRouting,
+    chooseUserAttribute,
+    changeAnonymousAccess,
+    chooseGrant,
+    cancelGrantChoice,
+    confirmRevoke,
+    dismissRevoke,
+  } = useDatabaseRoutingPanel(database, { skip: !!shouldHideSection });
 
   const [isExpanded, setIsExpanded] = useState(false);
   useEffect(
@@ -78,7 +94,6 @@ export const DatabaseRoutingSection = ({
     [enabled],
   );
 
-  const [updateRouterDatabase, { error }] = useUpdateRouterDatabaseMutation();
   const userAttrsReq = useListUserAttributesQuery(
     shouldHideSection ? skipToken : undefined,
   );
@@ -101,31 +116,29 @@ export const DatabaseRoutingSection = ({
       !userAttrsReq.isLoading && userAttributeOptions.length === 0,
   });
 
-  const handleUserAttributeChange = async (attribute: string) => {
-    await updateRouterDatabase({ id: database.id, user_attribute: attribute });
-
-    if (!hasDbRoutingEnabled(database)) {
-      sendToast({ message: t`Database routing enabled` });
-    } else {
-      sendToast({ message: t`Database routing updated` });
-    }
+  const handleToggle = async (nextEnabled: boolean) => {
+    setIsExpanded(nextEnabled);
+    await toggleRouting(nextEnabled);
   };
 
-  const handleToggle = async (enabled: boolean) => {
-    setIsExpanded(enabled);
-    setTempEnabled(enabled);
-    if (!enabled) {
-      await updateRouterDatabase({ id: database.id, user_attribute: null });
-
-      if (hasDbRoutingEnabled(database)) {
-        sendToast({ message: t`Database routing disabled` });
-      }
+  const handleGrantChoiceCancel = () => {
+    if (cancelUndoesEnable) {
+      setIsExpanded(false);
     }
+    cancelGrantChoice();
   };
 
   if (shouldHideSection) {
     return null;
   }
+
+  const reachList = panelReachFraming ? (
+    <AnonymousReachList
+      reach={anonymousReach}
+      framing={panelReachFraming}
+      variant="panel"
+    />
+  ) : null;
 
   return (
     <DatabaseInfoSection
@@ -133,6 +146,14 @@ export const DatabaseRoutingSection = ({
       description={dbRoutingInfo}
       data-testid="database-routing-section"
     >
+      <AnonymousAccessChoiceModal
+        question={openQuestion}
+        reach={anonymousReach}
+        onChooseGrant={chooseGrant}
+        onCancelGrantChoice={handleGrantChoiceCancel}
+        onConfirmRevoke={confirmRevoke}
+        onDismissRevoke={dismissRevoke}
+      />
       <Flex justify="space-between" align="center">
         <Stack>
           <Label htmlFor="database-routing-toggle">
@@ -144,7 +165,7 @@ export const DatabaseRoutingSection = ({
             </Error>
           ) : null}
         </Stack>
-        <Flex gap="md">
+        <Flex gap="lg">
           <Tooltip label={disabledFeatMsg} disabled={!disabledFeatMsg}>
             <Box data-testid="database-routing-toggle-wrapper">
               <Switch
@@ -156,7 +177,7 @@ export const DatabaseRoutingSection = ({
             </Box>
           </Tooltip>
           {disabledFeatMsg == null && (
-            <UnstyledButton onClick={() => setIsExpanded(!isExpanded)} px="xs">
+            <UnstyledButton onClick={() => setIsExpanded(!isExpanded)} px="xxs">
               <Icon name={isExpanded ? "chevronup" : "chevrondown"} />
             </UnstyledButton>
           )}
@@ -167,10 +188,10 @@ export const DatabaseRoutingSection = ({
         <>
           <DatabaseInfoSectionDivider />
           <Alert
+            size="compact"
             variant="light"
-            color="info"
             icon={<Icon name="info" />}
-            mb="md"
+            mb="lg"
           >
             {disabledFeatMsg}
           </Alert>
@@ -181,17 +202,22 @@ export const DatabaseRoutingSection = ({
         <>
           <DatabaseInfoSectionDivider />
 
-          {hasDbRoutingEnabled(database) && (
+          {hasStoppedServingAnonymousVisitors && (
             <Alert
+              size="compact"
               variant="light"
-              color="info"
-              icon={<Icon name="info" />}
-              mb="md"
+              color="warning"
+              icon={<Icon name="warning" />}
+              title={t`This database has stopped serving anonymous visitors`}
+              mb="lg"
             >
-              {t`In guest embeds, database queries will always be routed to the router database.`}
+              <Stack gap="md">
+                <Text>{t`To start serving them again, allow anonymous access below.`}</Text>
+                {reachList}
+              </Stack>
             </Alert>
           )}
-          <Stack mb="xl" gap="sm">
+          <Stack mb="xxl" gap="sm">
             <Flex justify="space-between" align="center" gap="sm">
               <Box>
                 <Label htmlFor="db-routing-user-attribute">
@@ -200,7 +226,11 @@ export const DatabaseRoutingSection = ({
                     *
                   </Text>
                 </Label>
-                <Text c="text-secondary" mt="xs" style={{ textWrap: "pretty" }}>
+                <Text
+                  c="text-secondary"
+                  mt="xxs"
+                  style={{ textWrap: "pretty" }}
+                >
                   {t`This attribute determines which destination database the person queries.`}
                 </Text>
               </Box>
@@ -216,7 +246,7 @@ export const DatabaseRoutingSection = ({
                   data={userAttributeOptions}
                   disabled={!isAdmin || !!disabledFeatMsg}
                   value={userAttribute}
-                  onChange={handleUserAttributeChange}
+                  onChange={chooseUserAttribute}
                   renderOption={renderUserAttributesForSelect}
                 />
               </Tooltip>
@@ -224,11 +254,50 @@ export const DatabaseRoutingSection = ({
             {errMsg && <Error>{errMsg}</Error>}
           </Stack>
 
+          <Stack mb="xxl" gap="sm">
+            <Flex justify="space-between" align="center" gap="sm">
+              <Box>
+                <Label htmlFor="db-routing-anonymous-access">
+                  {t`Allow anonymous access`}
+                </Label>
+                <Text
+                  c="text-secondary"
+                  mt="xxs"
+                  style={{ textWrap: "pretty" }}
+                >
+                  {t`Anonymous visitors have no user attribute, so they can't be routed to a destination database. Allow their queries to run against this database instead.`}
+                </Text>
+              </Box>
+              <Tooltip
+                label={t`Please choose a user attribute first`}
+                disabled={canChangeAnonymousAccess}
+                withArrow
+              >
+                <Box>
+                  <Switch
+                    id="db-routing-anonymous-access"
+                    checked={anonymousAccessGranted}
+                    disabled={
+                      !isAdmin ||
+                      !!disabledFeatMsg ||
+                      !canChangeAnonymousAccess ||
+                      isRevokeHeldForReachability
+                    }
+                    onChange={(e) =>
+                      changeAnonymousAccess(e.currentTarget.checked)
+                    }
+                  />
+                </Box>
+              </Tooltip>
+            </Flex>
+            {!hasStoppedServingAnonymousVisitors && reachList}
+          </Stack>
+
           <Flex justify="space-between" align="center" mih="2.5rem">
             <Text fw="bold">{t`Destination databases`}</Text>
             {isAdmin && (
               <>
-                {hasDbRoutingEnabled(database) ? (
+                {isRoutingStored ? (
                   <Button
                     component={Link}
                     to={Urls.createDestinationDatabase(database.id)}

@@ -9,6 +9,8 @@
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
+(set! *warn-on-reflection* true)
+
 (use-fixtures :once (fixtures/initialize :test-users))
 
 (defn- make-advisory
@@ -19,7 +21,7 @@
           :title             (str "Advisory " advisory-id)
           :description       "Test advisory"
           :remediation       "Upgrade"
-          :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+          :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
           :matching_query    nil
           :published_at      #t "2026-03-24T00:00:00Z"
           :updated_at        #t "2026-03-24T00:00:00Z"}
@@ -74,7 +76,7 @@
           "title"             (str "Advisory " advisory-id)
           "description"       "Test advisory"
           "remediation"       "Upgrade"
-          "affected_versions" [{"min" "0.1.0" "fixed" "99.99.99"}]
+          "affected_versions" [{"min" "0.1.0" "fixed" "1.999.0"}]
           "matching_query"    nil
           "published_at"      "2026-03-24T00:00:00Z"
           "updated_at"        "2026-03-24T00:00:00Z"
@@ -125,6 +127,22 @@
             (is (= [{:version "0.58.11" :url "https://downloads.example.com/metabase.jar"}]
                    (:download_jar_urls row)))))))))
 
+(deftest fetch-advisory-with-unknown-entry-fields-test
+  (testing "fields the store adds to version ranges and download JARs don't stop advisory sync"
+    (let [advisory (make-json-advisory "SC-DL-002"
+                                       "affected_versions" [{"min" "0.58.0" "fixed" "0.58.11" "cve" "CVE-2026-0001"}]
+                                       "download_jar_urls" [{"version" "0.58.11"
+                                                             "url"     "https://downloads.example.com/metabase.jar"
+                                                             "sha256"  "abc123"}])]
+      (mt/with-model-cleanup [:model/SecurityAdvisory]
+        (with-redefs [http/get                                                    (constantly (fake-store-response [advisory]))
+                      premium-features/premium-embedding-token                    (constantly "fake-token")
+                      premium-features/site-uuid-for-premium-features-token-checks (constantly "fake-uuid")]
+          (fetch/sync-advisories!)
+          (is (=? {:affected_versions [{:min "0.58.0" :fixed "0.58.11"}]
+                   :download_jar_urls [{:version "0.58.11" :url "https://downloads.example.com/metabase.jar"}]}
+                  (t2/select-one :model/SecurityAdvisory :advisory_id "SC-DL-002"))))))))
+
 (deftest sync-advisories-stores-updated-at-test
   (mt/with-model-cleanup [:model/SecurityAdvisory]
     (mt/with-dynamic-fn-redefs [fetch/fetch-advisories-from-store
@@ -162,8 +180,8 @@
             (with-redefs [http/get                                                    (constantly (fake-store-response [advisory]))
                           premium-features/premium-embedding-token                    (constantly "fake-token")
                           premium-features/site-uuid-for-premium-features-token-checks (constantly "fake-uuid")]
-              ;; sync should not throw — error is caught per-advisory
-              (fetch/sync-advisories!)
+              (is (thrown-with-msg? Exception #"[Mm]atching query"
+                                    (fetch/sync-advisories!)))
               (testing "advisory was NOT inserted"
                 (is (nil? (t2/select-one :model/SecurityAdvisory :advisory_id (str "SC-BAD-" label))))))))))))
 
@@ -182,16 +200,28 @@
             (is (some? (t2/select-one :model/SecurityAdvisory :advisory_id (str "SC-OK-" label))))))))))
 
 (deftest sync-advisories-handles-fetch-error-test
-  (testing "network error doesn't throw"
+  (testing "network error is rethrown so the sync is reported as failed"
     (mt/with-dynamic-fn-redefs [fetch/fetch-advisories-from-store (fn [] (throw (Exception. "connection refused")))]
-      (is (nil? (fetch/sync-advisories!))))))
+      (is (thrown-with-msg? Exception #"connection refused"
+                            (fetch/sync-advisories!))))))
+
+(deftest sync-advisories-throws-on-non-2xx-test
+  (testing "non-2xx response from the store throws instead of looking like an empty fetch"
+    (with-redefs [http/get                                                    (constantly {:status 502 :body "Bad Gateway"})
+                  premium-features/premium-embedding-token                    (constantly "fake-token")
+                  premium-features/site-uuid-for-premium-features-token-checks (constantly "fake-uuid")]
+      (is (thrown-with-msg? Exception #"Advisory fetch failed with status 502"
+                            (fetch/sync-advisories!))))))
 
 (deftest sync-advisories-handles-upsert-error-test
   (testing "error on one advisory doesn't block others"
     (mt/with-model-cleanup [:model/SecurityAdvisory]
       (mt/with-dynamic-fn-redefs [fetch/fetch-advisories-from-store
-                                  (constantly [(make-advisory "SC-FETCH-BAD" :severity "not-a-valid-severity!!!")
+                                  (constantly [(make-advisory "SC-FETCH-BAD" :title nil)
                                                (make-advisory "SC-FETCH-GOOD")])]
-        (fetch/sync-advisories!)
+        (is (thrown-with-msg? Exception #"Failed to upsert 1/2 advisories"
+                              (fetch/sync-advisories!)))
+        (testing "bad advisory was not inserted"
+          (is (nil? (t2/select-one :model/SecurityAdvisory :advisory_id "SC-FETCH-BAD"))))
         (testing "good advisory was still inserted"
           (is (some? (t2/select-one :model/SecurityAdvisory :advisory_id "SC-FETCH-GOOD"))))))))

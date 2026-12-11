@@ -1,6 +1,9 @@
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import { mockSettings } from "__support__/settings";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { PLUGIN_LANDING_PAGE } from "metabase/plugins";
 import { Route } from "metabase/router";
+import { createMockTokenFeatures } from "metabase-types/api/mocks";
 
 import { LandingPageRedirect } from "./LandingPageRedirect";
 
@@ -16,8 +19,8 @@ describe("LandingPageRedirect", () => {
   const setup = () =>
     renderWithProviders(
       <>
-        <Route path="/" component={LandingPageRedirect} />
-        <Route path="/custom" component={() => <div>custom page</div>} />
+        <Route path="/" element={<LandingPageRedirect />} />
+        <Route path="/custom" element={<div>custom page</div>} />
       </>,
       { withRouter: true, initialRoute: "/" },
     );
@@ -32,12 +35,10 @@ describe("LandingPageRedirect", () => {
     jest
       .spyOn(PLUGIN_LANDING_PAGE, "getLandingPage")
       .mockReturnValue("/custom");
-    const { history } = setup();
+    const { router } = setup();
 
-    await waitFor(() =>
-      expect(history?.getCurrentLocation().pathname).toBe("/custom"),
-    );
-    expect(history?.getCurrentLocation().state).toEqual({
+    await waitFor(() => expect(router?.location.pathname).toBe("/custom"));
+    expect(router?.location.state).toEqual({
       preserveNavbarState: true,
     });
     expect(screen.getByText("custom page")).toBeInTheDocument();
@@ -45,10 +46,19 @@ describe("LandingPageRedirect", () => {
 
   it("prefixes a landing page that is missing a leading slash", async () => {
     jest.spyOn(PLUGIN_LANDING_PAGE, "getLandingPage").mockReturnValue("custom");
-    const { history } = setup();
+    const { router } = setup();
 
-    await waitFor(() =>
-      expect(history?.getCurrentLocation().pathname).toBe("/custom"),
-    );
+    await waitFor(() => expect(router?.location.pathname).toBe("/custom"));
+  });
+
+  it("redirects to the landing-page setting with the whitelabel feature", async () => {
+    mockSettings({
+      "landing-page": "/custom",
+      "token-features": createMockTokenFeatures({ whitelabel: true }),
+    });
+    setupEnterpriseOnlyPlugin("whitelabel");
+    const { router } = setup();
+
+    await waitFor(() => expect(router?.location.pathname).toBe("/custom"));
   });
 });

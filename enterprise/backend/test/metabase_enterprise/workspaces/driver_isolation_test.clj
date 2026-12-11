@@ -25,14 +25,29 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.driver :as driver]
+   [metabase.driver.postgres :as postgres]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
    [metabase.test :as mt]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
+
+(defn- init!
+  "[[driver/init-workspace-isolation!]]. Postgres init refuses a cluster where PUBLIC can create objects in any
+  database, the default in a cluster created before Postgres 15 or upgraded from one. Redshift init refuses a cluster
+  where PUBLIC can create objects in any database or any schema of one, and `public` allows it by default in every
+  database. The shared test clusters are not these tests' to change: metabase.driver.postgres.workspace-test and
+  metabase.driver.redshift-test cover those checks."
+  [driver database workspace]
+  (mt/with-dynamic-fn-redefs [postgres/check-no-public-create-anywhere! (constantly nil)]
+    (if (= :redshift driver)
+      (with-redefs-fn {(requiring-resolve 'metabase.driver.redshift/check-no-public-create-in-cluster!) (constantly nil)}
+        #(driver/init-workspace-isolation! driver database workspace))
+      (driver/init-workspace-isolation! driver database workspace))))
 
 (defn- find-sql-exception
   "Find a `java.sql.SQLException` reachable from `t`, or nil. Walks the cause
@@ -316,6 +331,19 @@
   []
   (subs (str (random-uuid)) 0 8))
 
+(defn- with-isolation-details
+  "Merge [[driver/workspace-isolation-details]] into `workspace`. Details are pure
+   computation, so tests build the full workspace map before the `try` — the
+   `finally` destroy then always has real identifiers to clean up with, even when
+   init never ran or only partially succeeded."
+  [driver database workspace]
+  (merge workspace (driver/workspace-isolation-details driver database workspace)))
+
+(defn- workspace-user-spec
+  "JDBC spec that connects as the workspace's isolated user."
+  [driver details workspace]
+  (sql-jdbc.conn/connection-details->spec driver (merge details (:database_details workspace))))
+
 (deftest ^:synchronized workspace-isolation-perms-test
   ;; BigQuery isn't a JDBC driver (its workspace isolation goes through GCP IAM
   ;; rather than SQL ACLs), so it's covered by `workspace-isolation-perms-bigquery-test`
@@ -338,27 +366,16 @@
             src          (qualify driver in-schema src-name)
             workspace    {:id   (Long/parseLong run-id 16)
                           :name (str "wsd-permstest-" run-id)}
-            ;; Pre-init synthetic ws-details for cleanup. Every driver's destroy impl
-            ;; derives its actual identifiers from `workspace :id` (via the `driver.u`
-            ;; namespace-/user-name helpers), so this skeleton is enough to drive an
-            ;; idempotent destroy even if init never ran or only partially succeeded.
-            ;; We swap in the real init-result once we have it, but the atom always
-            ;; holds *something* destroy can be called with.
-            ws-state     (atom (merge workspace
-                                      {:schema           (driver.u/workspace-isolation-namespace-name workspace)
-                                       :database_details {:user (driver.u/workspace-isolation-user-name workspace)}}))]
+            workspace    (with-isolation-details driver database workspace)]
         (try
           (maybe-create-input-namespace! admin-spec driver database in-schema)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " src " (id INT, v VARCHAR(8))" (create-table-tail driver))])
           (jdbc/execute! admin-spec [(str "INSERT INTO " src " VALUES (1, 'a')")])
-          (let [init-result     (driver/init-workspace-isolation! driver database workspace)
-                ws-with-details (merge workspace init-result)
-                _               (reset! ws-state ws-with-details)
-                user-details    (merge details (:database_details ws-with-details))
-                user-spec       (sql-jdbc.conn/connection-details->spec driver user-details)
-                out-schema      (:schema ws-with-details)
+          (init! driver database workspace)
+          (let [user-spec       (workspace-user-spec driver details workspace)
+                out-schema      (:schema workspace)
                 out             (qualify driver out-schema out-name)]
-            (driver/grant-workspace-read-access! driver database ws-with-details
+            (driver/grant-workspace-read-access! driver database workspace
                                                  [in-schema])
             (testing "workspace user can SELECT from a granted input table"
               (is (= [{:id 1 :v "a"}]
@@ -418,7 +435,7 @@
               ;; must not change the workspace user's perms — they still SELECT and
               ;; still cannot INSERT. Catches both noisy re-grant failures and silent
               ;; privilege escalation in re-grant code paths.
-              (driver/grant-workspace-read-access! driver database ws-with-details
+              (driver/grant-workspace-read-access! driver database workspace
                                                    [in-schema])
               (is (= [{:id 1 :v "a"}]
                      (jdbc/query user-spec [(str "SELECT id, v FROM " src " ORDER BY id")])))
@@ -450,14 +467,14 @@
               ;; assert that the cleanup actually happened. Drivers' destroy impls are
               ;; idempotent (`IF EXISTS` everywhere), so the `finally` calling destroy
               ;; a second time is a no-op.
-              (driver/destroy-workspace-isolation! driver database ws-with-details)
+              (driver/destroy-workspace-isolation! driver database workspace)
               (verify-jdbc-destroy! driver admin-spec user-spec out-schema)))
           (finally
             ;; Always attempt destroy first — drivers' impls are idempotent (`IF EXISTS`
             ;; everywhere) so this is safe whether init succeeded fully, partially, or
             ;; not at all. Catch+log so a destroy failure doesn't shadow the real
             ;; test failure.
-            (try (driver/destroy-workspace-isolation! driver database @ws-state)
+            (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during test cleanup"
                               driver)))
@@ -512,14 +529,8 @@
                           :name (str "wsd-A-" ws-a-id)}
             ws-b         {:id   (Long/parseLong ws-b-id 16)
                           :name (str "wsd-B-" ws-b-id)}
-            ;; Pre-init synthetic ws-details for cleanup — same idempotent-destroy
-            ;; rationale as in the single-workspace test.
-            ws-a-state   (atom (merge ws-a
-                                      {:schema           (driver.u/workspace-isolation-namespace-name ws-a)
-                                       :database_details {:user (driver.u/workspace-isolation-user-name ws-a)}}))
-            ws-b-state   (atom (merge ws-b
-                                      {:schema           (driver.u/workspace-isolation-namespace-name ws-b)
-                                       :database_details {:user (driver.u/workspace-isolation-user-name ws-b)}}))]
+            ws-a         (with-isolation-details driver database ws-a)
+            ws-b         (with-isolation-details driver database ws-b)]
         (try
           (maybe-create-input-namespace! admin-spec driver database in-schema-a)
           (maybe-create-input-namespace! admin-spec driver database in-schema-b)
@@ -531,23 +542,19 @@
                                           " (id INT, v VARCHAR(8))" (create-table-tail driver))])
           (jdbc/execute! admin-spec [(str "INSERT INTO " (qualify driver in-schema-b src-b-name)
                                           " VALUES (1, 'b')")])
-          (let [init-a       (driver/init-workspace-isolation! driver database ws-a)
-                init-b       (driver/init-workspace-isolation! driver database ws-b)
-                ws-a-full    (merge ws-a init-a)
-                ws-b-full    (merge ws-b init-b)
-                _            (reset! ws-a-state ws-a-full)
-                _            (reset! ws-b-state ws-b-full)
-                user-a-spec  (sql-jdbc.conn/connection-details->spec driver (merge details (:database_details ws-a-full)))
-                user-b-spec  (sql-jdbc.conn/connection-details->spec driver (merge details (:database_details ws-b-full)))
-                out-a-schema (:schema ws-a-full)
-                out-b-schema (:schema ws-b-full)
+          (init! driver database ws-a)
+          (init! driver database ws-b)
+          (let [user-a-spec  (workspace-user-spec driver details ws-a)
+                user-b-spec  (workspace-user-spec driver details ws-b)
+                out-a-schema (:schema ws-a)
+                out-b-schema (:schema ws-b)
                 b-secret-fq  (qualify driver out-b-schema b-secret)
                 sneaky-fq    (qualify driver out-b-schema sneaky-name)]
             ;; Each workspace is granted access only to its own input namespace —
             ;; A's grant must not let A read src-b in B's namespace, and vice-versa.
-            (driver/grant-workspace-read-access! driver database ws-a-full
+            (driver/grant-workspace-read-access! driver database ws-a
                                                  [in-schema-a])
-            (driver/grant-workspace-read-access! driver database ws-b-full
+            (driver/grant-workspace-read-access! driver database ws-b
                                                  [in-schema-b])
             ;; B populates its own output schema with a table A should never reach.
             (jdbc/execute! user-b-spec [(str "CREATE TABLE " b-secret-fq
@@ -603,11 +610,11 @@
                     (format "A unexpectedly enumerates B's table %s.%s in catalog. visible=%s"
                             out-b-schema b-secret visible)))))
           (finally
-            (try (driver/destroy-workspace-isolation! driver database @ws-a-state)
+            (try (driver/destroy-workspace-isolation! driver database ws-a)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for ws-A on %s during cross-workspace test cleanup"
                               driver)))
-            (try (driver/destroy-workspace-isolation! driver database @ws-b-state)
+            (try (driver/destroy-workspace-isolation! driver database ws-b)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for ws-B on %s during cross-workspace test cleanup"
                               driver)))
@@ -618,11 +625,12 @@
   ;; The output-namespace name init creates is *deterministic* from `workspace.id`
   ;; (see `driver.u/workspace-isolation-namespace-name`), not random — so init can
   ;; land on an already-existing namespace (e.g., from a partial prior init that
-  ;; was never cleaned up, or from another process). All current driver impls use
-  ;; `CREATE SCHEMA IF NOT EXISTS` (or equivalent), so init silently succeeds when
+  ;; was never cleaned up, or from another process). The drivers this test runs on
+  ;; use `CREATE SCHEMA IF NOT EXISTS` (or equivalent), so init silently succeeds when
   ;; the namespace exists. This test pins that behavior: init must not crash on
   ;; collision and the standard read-only-input + full-output contract must still
-  ;; hold afterward.
+  ;; hold afterward. Postgres refuses an existing output schema with a 409, which
+  ;; `metabase.driver.postgres.workspace-test` pins, so this test leaves it out.
   ;;
   ;; KNOWN LIMITATION: pre-existing data in the colliding namespace is *not*
   ;; cleared by init. If an attacker who can predict the namespace name (the
@@ -630,7 +638,15 @@
   ;; with data before init runs, the workspace user inherits read access to that
   ;; data. Whether to refuse-on-collision or clear-on-collision is a design
   ;; decision tracked separately; this test does not assert one way or the other.
-  (mt/test-drivers (filter #(isa? driver/hierarchy % :sql-jdbc) (mt/normal-drivers-with-feature :workspace))
+  ;; The test skips MySQL: its init refuses an existing database with a 409, which
+  ;; `metabase.driver.mysql.workspace-test` covers.
+  ;; ClickHouse refuses the collision: `init-workspace-isolation-refuses-existing-objects-test`.
+  ;; SQL Server also refuses an existing schema with a 409
+  ;; (`metabase.driver.sqlserver-test/init-workspace-isolation-refuses-existing-objects-test`).
+  ;; Redshift refuses the existing namespace with a 409: metabase.driver.redshift-test covers that.
+  (mt/test-drivers (->> (mt/normal-drivers-with-feature :workspace)
+                        (filter #(isa? driver/hierarchy % :sql-jdbc))
+                        (remove #{:mysql :postgres :clickhouse :sqlserver :redshift}))
     (testing "init-workspace-isolation! is robust when its target output namespace already exists"
       (let [driver       driver/*driver*
             database     (mt/db)
@@ -643,10 +659,8 @@
             src          (qualify driver in-schema src-name)
             workspace    {:id   (Long/parseLong run-id 16)
                           :name (str "wsd-collision-" run-id)}
-            out-schema   (driver.u/workspace-isolation-namespace-name workspace)
-            ws-state     (atom (merge workspace
-                                      {:schema           out-schema
-                                       :database_details {:user (driver.u/workspace-isolation-user-name workspace)}}))]
+            workspace    (with-isolation-details driver database workspace)
+            out-schema   (:schema workspace)]
         (try
           (maybe-create-input-namespace! admin-spec driver database in-schema)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " src " (id INT, v VARCHAR(8))" (create-table-tail driver))])
@@ -654,15 +668,15 @@
           ;; Pre-create the output namespace at exactly the name init will target,
           ;; before init runs.
           (maybe-create-input-namespace! admin-spec driver database out-schema)
-          (let [init-result     (driver/init-workspace-isolation! driver database workspace)
-                ws-with-details (merge workspace init-result)
-                _               (reset! ws-state ws-with-details)
-                user-spec       (sql-jdbc.conn/connection-details->spec driver (merge details (:database_details ws-with-details)))
+          (init! driver database workspace)
+          (let [user-spec       (workspace-user-spec driver details workspace)
                 out             (qualify driver out-schema out-name)]
-            (driver/grant-workspace-read-access! driver database ws-with-details
+            (driver/grant-workspace-read-access! driver database workspace
                                                  [in-schema])
             (testing "init succeeded against the pre-existing namespace"
-              (is (some? init-result)))
+              ;; init returns nil under the new contract; getting here without a
+              ;; throw is the success signal. Sanity-check the details it ran with.
+              (is (some? (:schema workspace))))
             (testing "workspace user has full read+write access to its output namespace post-collision"
               (jdbc/execute! user-spec [(str "CREATE TABLE " out " (id INT, v VARCHAR(8))" (create-table-tail driver))])
               (jdbc/execute! user-spec [(str "INSERT INTO " out " VALUES (1, 'a')")])
@@ -676,7 +690,7 @@
                                   (str "INSERT INTO " src " VALUES (2, 'b')")
                                   :insert-input-after-collision)))
           (finally
-            (try (driver/destroy-workspace-isolation! driver database @ws-state)
+            (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during collision test cleanup"
                               driver)))
@@ -711,21 +725,17 @@
             src-b        (qualify driver in-schema src-b-name)
             workspace    {:id   (Long/parseLong run-id 16)
                           :name (str "wsd-grantaccum-" run-id)}
-            ws-state     (atom (merge workspace
-                                      {:schema           (driver.u/workspace-isolation-namespace-name workspace)
-                                       :database_details {:user (driver.u/workspace-isolation-user-name workspace)}}))]
+            workspace    (with-isolation-details driver database workspace)]
         (try
           (maybe-create-input-namespace! admin-spec driver database in-schema)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " src-a " (id INT, v VARCHAR(8))" (create-table-tail driver))])
           (jdbc/execute! admin-spec [(str "INSERT INTO " src-a " VALUES (1, 'a')")])
           (jdbc/execute! admin-spec [(str "CREATE TABLE " src-b " (id INT, v VARCHAR(8))" (create-table-tail driver))])
           (jdbc/execute! admin-spec [(str "INSERT INTO " src-b " VALUES (1, 'b')")])
-          (let [init-result     (driver/init-workspace-isolation! driver database workspace)
-                ws-with-details (merge workspace init-result)
-                _               (reset! ws-state ws-with-details)
-                user-spec       (sql-jdbc.conn/connection-details->spec driver (merge details (:database_details ws-with-details)))]
+          (init! driver database workspace)
+          (let [user-spec       (workspace-user-spec driver details workspace)]
             ;; First grant: only A.
-            (driver/grant-workspace-read-access! driver database ws-with-details
+            (driver/grant-workspace-read-access! driver database workspace
                                                  [in-schema])
             (testing "after first grant, A is readable and B is not"
               (is (= [{:id 1 :v "a"}]
@@ -741,7 +751,7 @@
                                     :select-b-before-grant)))
             ;; Second grant: only B. The additive contract means A's grant must
             ;; still be in effect afterward.
-            (driver/grant-workspace-read-access! driver database ws-with-details
+            (driver/grant-workspace-read-access! driver database workspace
                                                  [in-schema])
             (testing "after second grant, both A and B are readable (A's grant accumulated)"
               (is (= [{:id 1 :v "a"}]
@@ -749,11 +759,298 @@
               (is (= [{:id 1 :v "b"}]
                      (jdbc/query user-spec [(str "SELECT id, v FROM " src-b)])))))
           (finally
-            (try (driver/destroy-workspace-isolation! driver database @ws-state)
+            (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during grant-accumulation test cleanup"
                               driver)))
             (maybe-drop-input-namespace! admin-spec driver database in-schema [src-a-name src-b-name])))))))
+
+(defn- permission-error?
+  "True when `sqle` is the engine's error for a missing privilege, as opposed to any other SQL error such as a
+  missing table."
+  [driver ^java.sql.SQLException sqle]
+  (case driver
+    (:postgres :redshift) (= "42501" (.getSQLState sqle))
+    :sqlserver            (= 229 (.getErrorCode sqle))
+    :clickhouse           (= 497 (.getErrorCode sqle))))
+
+(defn- expect-select-denied!
+  "Assert that the query `sql`, run with `jdbc/query` as `user-spec`, fails with the engine's permission error.
+  [[expect-sql-denied!]] runs statements with `jdbc/execute!`, which throws on any SELECT on some drivers, so it proves
+  nothing about a read."
+  [driver user-spec sql label]
+  (testing (format "%s is denied" label)
+    (try
+      (jdbc/query user-spec [sql])
+      (is false (format "%s unexpectedly succeeded" label))
+      (catch Throwable t
+        (let [sqle (find-sql-exception t)]
+          (is (and (some? sqle) (permission-error? driver sqle))
+              (format "expected a permission error for %s; got %s: %s" label (class (or sqle t))
+                      (ex-message (or sqle t)))))))))
+
+(deftest ^:synchronized revoke-read-access-test
+  ;; MySQL has no revoke: its workspaces read only the bound database, so `input_schemas` is always empty there
+  (mt/test-drivers (disj (set (filter #(isa? driver/hierarchy % :sql-jdbc) (mt/normal-drivers-with-feature :workspace)))
+                         :mysql)
+    (testing "revoke-workspace-read-access! takes back the read access grant gave on a schema, and only on that one"
+      (let [driver     driver/*driver*
+            database   (mt/db)
+            details    (:details database)
+            admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+            run-id     (random-suffix)
+            schema-a   (str "mb_iso_in_a_" run-id)
+            schema-b   (str "mb_iso_in_b_" run-id)
+            src-a      (qualify driver schema-a "src")
+            src-b      (qualify driver schema-b "src")
+            later-b    (qualify driver schema-b "later")
+            workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                                :name (str "wsd-revoke-" run-id)})
+            out-table  (qualify driver (:schema workspace) "out")
+            user-spec  (workspace-user-spec driver details workspace)
+            revoke!    #(driver/revoke-workspace-read-access! driver database workspace %)]
+        (try
+          (doseq [[schema src v] [[schema-a src-a "a"] [schema-b src-b "b"]]]
+            (maybe-create-input-namespace! admin-spec driver database schema)
+            (jdbc/execute! admin-spec [(str "CREATE TABLE " src " (id INT, v VARCHAR(8))" (create-table-tail driver))])
+            (jdbc/execute! admin-spec [(str "INSERT INTO " src " VALUES (1, '" v "')")]))
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace [schema-a schema-b])
+          (is (= [{:id 1 :v "b"}] (jdbc/query user-spec [(str "SELECT id, v FROM " src-b)])))
+          (revoke! [schema-b])
+          (testing "after revoking B, A is still readable and B is not"
+            (is (= [{:id 1 :v "a"}] (jdbc/query user-spec [(str "SELECT id, v FROM " src-a)])))
+            (expect-select-denied! driver user-spec (str "SELECT id, v FROM " src-b) :select-b-after-revoke))
+          (testing "a table created in B after the revoke is not readable either"
+            (jdbc/execute! admin-spec [(str "CREATE TABLE " later-b " (id INT)" (create-table-tail driver))])
+            (expect-select-denied! driver user-spec (str "SELECT id FROM " later-b) :select-later-b-after-revoke))
+          (testing "the workspace user still writes and reads its output schema"
+            (jdbc/execute! user-spec [(str "CREATE TABLE " out-table " (id INT)" (create-table-tail driver))])
+            (jdbc/execute! user-spec [(str "INSERT INTO " out-table " VALUES (7)")])
+            (is (= [{:id 7}] (jdbc/query user-spec [(str "SELECT id FROM " out-table)]))))
+          (testing "revoking B again, or a schema that does not exist, does not throw"
+            (revoke! [schema-b])
+            (revoke! [(str "mb_iso_gone_" run-id)])
+            (expect-select-denied! driver user-spec (str "SELECT id, v FROM " src-b) :select-b-after-second-revoke))
+          (testing "granting B again makes it readable again"
+            (driver/grant-workspace-read-access! driver database workspace [schema-b])
+            (is (= [{:id 1 :v "b"}] (jdbc/query user-spec [(str "SELECT id, v FROM " src-b)]))))
+          (finally
+            (try (driver/destroy-workspace-isolation! driver database workspace)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+            (maybe-drop-input-namespace! admin-spec driver database schema-a ["src"])
+            (maybe-drop-input-namespace! admin-spec driver database schema-b ["src" "later"])))))))
+
+(deftest ^:synchronized revoke-read-access-removes-default-privileges-test
+  (mt/test-drivers (filter #{:postgres} (mt/normal-drivers-with-feature :workspace))
+    (testing "in a schema where PUBLIC holds USAGE, a table created after the revoke is not readable"
+      (let [driver     driver/*driver*
+            database   (mt/db)
+            details    (:details database)
+            admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+            run-id     (random-suffix)
+            schema-b   (str "mb_iso_in_pub_t2_" run-id)
+            workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                                :name (str "wsd-revoke-default-" run-id)})
+            user-spec  (workspace-user-spec driver details workspace)]
+        (try
+          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (jdbc/execute! admin-spec [(format "GRANT USAGE ON SCHEMA \"%s\" TO PUBLIC" schema-b)])
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace [schema-b])
+          (testing "before the revoke, a table created after the grant is readable"
+            (jdbc/execute! admin-spec [(str "CREATE TABLE " (qualify driver schema-b "early") " (id INT)")])
+            (is (= [] (jdbc/query user-spec [(str "SELECT id FROM " (qualify driver schema-b "early"))]))))
+          (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+          (jdbc/execute! admin-spec [(str "CREATE TABLE " (qualify driver schema-b "later") " (id INT)")])
+          (expect-select-denied! driver user-spec (str "SELECT id FROM " (qualify driver schema-b "later"))
+                                 :select-later-after-revoke)
+          (finally
+            (try (driver/destroy-workspace-isolation! driver database workspace)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+            (maybe-drop-input-namespace! admin-spec driver database schema-b [])))))))
+
+(deftest ^:synchronized revoke-read-access-leaves-no-table-readable-test
+  (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
+    (testing "a revoke that returns leaves no table in the schema readable, even one granted at table level"
+      (let [driver     driver/*driver*
+            database   (mt/db)
+            details    (:details database)
+            admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+            run-id     (random-suffix)
+            schema-b   (str "mb_iso_in_b_t2_" run-id)
+            t-b        (qualify driver schema-b "t")
+            t2-b       (qualify driver schema-b "t2")
+            workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                                :name (str "wsd-revoke-table-" run-id)})
+            user       (-> workspace :database_details :user)
+            user-spec  (workspace-user-spec driver details workspace)]
+        (try
+          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (doseq [t [t-b t2-b]]
+            (jdbc/execute! admin-spec [(str "CREATE TABLE " t " (id INT)")])
+            (jdbc/execute! admin-spec [(str "INSERT INTO " t " VALUES (1)")]))
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace [schema-b])
+          (jdbc/execute! admin-spec [(format "GRANT SELECT ON %s TO [%s]" t2-b user)])
+          (testing "before the revoke, B.t2 is readable"
+            (is (= [{:id 1}] (jdbc/query user-spec [(str "SELECT id FROM " t2-b)]))))
+          (let [thrown (try
+                         (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+                         nil
+                         (catch clojure.lang.ExceptionInfo e e))]
+            (testing "the admin login made both grants, so the revoke returns"
+              (is (nil? thrown) (some-> thrown ex-message)))
+            (expect-select-denied! driver user-spec (str "SELECT id FROM " t-b) :select-t-after-revoke)
+            (expect-select-denied! driver user-spec (str "SELECT id FROM " t2-b) :select-t2-after-revoke))
+          (finally
+            (try (driver/destroy-workspace-isolation! driver database workspace)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+            (maybe-drop-input-namespace! admin-spec driver database schema-b ["t" "t2"])))))))
+
+(deftest ^:synchronized revoke-read-access-leaves-no-database-wide-read-test
+  (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
+    (testing "a revoke refuses (412) while CONTROL granted on the whole database still reads the schema"
+      (let [driver     driver/*driver*
+            database   (mt/db)
+            details    (:details database)
+            admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+            run-id     (random-suffix)
+            schema-b   (str "mb_iso_in_b_g2_" run-id)
+            t-b        (qualify driver schema-b "t")
+            workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                                :name (str "wsd-revoke-dbwide-" run-id)})
+            user       (-> workspace :database_details :user)]
+        (try
+          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
+          (jdbc/execute! admin-spec [(str "INSERT INTO " t-b " VALUES (1)")])
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace [schema-b])
+          (jdbc/execute! admin-spec [(format "GRANT CONTROL TO [%s]" user)])
+          (let [thrown (try
+                         (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+                         nil
+                         (catch clojure.lang.ExceptionInfo e e))]
+            (testing "CONTROL on the database is reported, not revoked: 412"
+              (is (= 412 (:status-code (ex-data thrown))))))
+          (finally
+            (try (driver/destroy-workspace-isolation! driver database workspace)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+            (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))))
+
+(deftest ^:synchronized revoke-read-access-leaves-no-read-through-impersonation-test
+  (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
+    (testing "a revoke refuses (412) while IMPERSONATE granted on a user that reads the schema remains"
+      (let [driver     driver/*driver*
+            database   (mt/db)
+            details    (:details database)
+            admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+            run-id     (random-suffix)
+            schema-b   (str "mb_iso_in_b_g2i_" run-id)
+            t-b        (qualify driver schema-b "t")
+            workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                                :name (str "wsd-revoke-imp-" run-id)})
+            user       (-> workspace :database_details :user)
+            user-spec  (workspace-user-spec driver details workspace)
+            ;; one session for EXECUTE AS, the read and REVERT
+            read-as    (fn [other]
+                         (jdbc/with-db-transaction [conn user-spec]
+                           (jdbc/execute! conn [(format "EXECUTE AS USER = '%s'" other)])
+                           (try
+                             (jdbc/query conn [(str "SELECT id FROM " t-b)])
+                             (finally (jdbc/execute! conn ["REVERT"])))))]
+        (try
+          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
+          (jdbc/execute! admin-spec [(str "INSERT INTO " t-b " VALUES (1)")])
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace [schema-b])
+          (jdbc/execute! admin-spec [(format "GRANT IMPERSONATE ON USER::dbo TO [%s]" user)])
+          (testing "premise: through dbo, the workspace user reads B"
+            (is (= [{:id 1}] (read-as "dbo"))))
+          (let [thrown (try
+                         (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+                         nil
+                         (catch clojure.lang.ExceptionInfo e e))]
+            (testing "IMPERSONATE on a user is reported, not revoked: 412"
+              (is (= 412 (:status-code (ex-data thrown))))))
+          (finally
+            (try (jdbc/execute! admin-spec [(format "REVOKE IMPERSONATE ON USER::dbo FROM [%s]" user)])
+                 (catch Throwable _ nil))
+            (try (driver/destroy-workspace-isolation! driver database workspace)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+            (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))))
+
+(defn- do-with-role-reading-b!
+  "Calls `(f env)` on SQL Server with a provisioned workspace granted schema B, which holds a table
+  `t` of one row, and a database role that may SELECT on B and of which the workspace user is not a member. `env` holds
+  `:driver :database :workspace :admin-spec :user-spec :user :role :schema-b :t-b`. Tears everything down afterwards."
+  [f]
+  (let [driver     driver/*driver*
+        database   (mt/db)
+        details    (:details database)
+        admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+        run-id     (random-suffix)
+        schema-b   (str "mb_iso_in_b_g2r_" run-id)
+        role       (str "mb_iso_role_g2r_" run-id)
+        t-b        (qualify driver schema-b "t")
+        workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                            :name (str "wsd-revoke-role-" run-id)})
+        user       (-> workspace :database_details :user)]
+    (try
+      (maybe-create-input-namespace! admin-spec driver database schema-b)
+      (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
+      (jdbc/execute! admin-spec [(str "INSERT INTO " t-b " VALUES (1)")])
+      (jdbc/execute! admin-spec [(format "CREATE ROLE [%s]" role)])
+      (jdbc/execute! admin-spec [(format "GRANT SELECT ON SCHEMA::[%s] TO [%s]" schema-b role)])
+      (init! driver database workspace)
+      (driver/grant-workspace-read-access! driver database workspace [schema-b])
+      (f {:driver     driver
+          :database   database
+          :workspace  workspace
+          :admin-spec admin-spec
+          :user-spec  (workspace-user-spec driver details workspace)
+          :user       user
+          :role       role
+          :schema-b   schema-b
+          :t-b        t-b})
+      (finally
+        (doseq [sql [(format "IF IS_ROLEMEMBER('%s', '%s') = 1 ALTER ROLE [%s] DROP MEMBER [%s]" role user role user)
+                     (format "DROP ROLE IF EXISTS [%s]" role)]]
+          (try (jdbc/execute! admin-spec [sql]) (catch Throwable _ nil)))
+        (try (driver/destroy-workspace-isolation! driver database workspace)
+             (catch Throwable t
+               (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+        (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))
+
+(deftest ^:synchronized revoke-refusal-names-a-runnable-statement-for-control-on-a-role-test
+  (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
+    (testing "the 412 for CONTROL on a role names a statement that, run as the message says, takes the permission away"
+      (do-with-role-reading-b!
+       (fn [{:keys [driver database workspace admin-spec user role schema-b]}]
+         (jdbc/execute! admin-spec [(format "GRANT CONTROL ON ROLE::[%s] TO [%s]" role user)])
+         (let [e        (try
+                          (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+                          nil
+                          (catch clojure.lang.ExceptionInfo e e))
+               ;; "... as [dbo]: <statement>. To finish the remove, ..."
+               statement (some->> (ex-message e) (re-find #"as \[dbo\]: (REVOKE [^.]*?)\. To finish") second)]
+           (testing "premise: CONTROL on the role is reported with 412"
+             (is (= 412 (:status-code (ex-data e))))
+             (is (some? statement) (ex-message e)))
+           (when statement
+             (testing "the named statement runs"
+               (is (nil? (try (jdbc/execute! admin-spec [statement]) nil
+                              (catch java.sql.SQLException sqle (ex-message sqle))))
+                   statement))
+             (testing "and once it has run, the revoke returns"
+               (is (nil? (driver/revoke-workspace-read-access! driver database workspace [schema-b])))))))))))
 
 ;; --- cross-database isolation -----------------------------------------------
 ;; Workspace tests above all live within a single `(mt/db)` database. SQL Server
@@ -823,9 +1120,7 @@
             secret-tbl   (str "secret_" run-id)
             workspace    {:id   (Long/parseLong run-id 16)
                           :name (str "wsd-crossdb-" run-id)}
-            ws-state     (atom (merge workspace
-                                      {:schema           (driver.u/workspace-isolation-namespace-name workspace)
-                                       :database_details {:user (driver.u/workspace-isolation-user-name workspace)}}))
+            workspace    (with-isolation-details driver database workspace)
             second-db-created? (atom false)]
         (try
           (maybe-create-input-namespace! admin-spec driver database in-schema)
@@ -836,18 +1131,16 @@
           (reset! second-db-created? true)
           (doseq [sql (create-table-in-second-db-sqls driver other-db secret-tbl)]
             (jdbc/execute! admin-spec [sql]))
-          (let [init-result     (driver/init-workspace-isolation! driver database workspace)
-                ws-with-details (merge workspace init-result)
-                _               (reset! ws-state ws-with-details)
-                user-spec       (sql-jdbc.conn/connection-details->spec driver (merge details (:database_details ws-with-details)))]
-            (driver/grant-workspace-read-access! driver database ws-with-details
+          (init! driver database workspace)
+          (let [user-spec       (workspace-user-spec driver details workspace)]
+            (driver/grant-workspace-read-access! driver database workspace
                                                  [in-schema])
             (testing "workspace user denied SELECT against a fully-qualified table in another database"
               (expect-sql-denied! user-spec
                                   (str "SELECT id, secret FROM " (second-db-qualified driver other-db secret-tbl))
                                   :select-other-database)))
           (finally
-            (try (driver/destroy-workspace-isolation! driver database @ws-state)
+            (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during cross-database test cleanup"
                               driver)))
@@ -924,37 +1217,33 @@
             src          (qualify driver in-schema src-name)
             workspace    {:id   (Long/parseLong run-id 16)
                           :name (str "wsd-public-" run-id)}
-            ws-fragment  (driver.u/workspace-isolation-namespace-name workspace)
-            ws-state     (atom (merge workspace
-                                      {:schema           ws-fragment
-                                       :database_details {:user (driver.u/workspace-isolation-user-name workspace)}}))]
+            workspace    (with-isolation-details driver database workspace)
+            ws-fragment  (:schema workspace)]
         (try
           (maybe-create-input-namespace! admin-spec driver database in-schema)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " src " (id INT, v VARCHAR(8))" (create-table-tail driver))])
-          (let [init-result     (driver/init-workspace-isolation! driver database workspace)
-                ws-with-details (merge workspace init-result)]
-            (reset! ws-state ws-with-details)
-            (driver/grant-workspace-read-access! driver database ws-with-details
-                                                 [in-schema])
-            (testing "no leakage to default principal after init+grant"
-              ;; Search both the workspace-namespace name and the workspace-user
-              ;; name fragment, since per-driver grants can land on either.
-              (let [user-fragment (driver.u/workspace-isolation-user-name workspace)
-                    leaks         (atom #{})]
-                (doseq [fragment [ws-fragment user-fragment]]
-                  (when-let [pre-sql (public-grant-pre-query-sql driver)]
-                    (try (jdbc/query admin-spec [pre-sql]) (catch Throwable _ nil)))
-                  (let [rows (try (jdbc/query admin-spec [(public-grant-probe-sql driver fragment)])
-                                  (catch Throwable t
-                                    (log/warnf t "public-grant probe failed on %s; skipping" driver)
-                                    nil))]
-                    (when (seq rows)
-                      (swap! leaks into (map :resource rows)))))
-                (is (empty? @leaks)
-                    (format "PUBLIC / anonymous principal unexpectedly has grants on workspace resources: %s"
-                            @leaks)))))
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace
+                                               [in-schema])
+          (testing "no leakage to default principal after init+grant"
+            ;; Search both the workspace-namespace name and the workspace-user
+            ;; name fragment, since per-driver grants can land on either.
+            (let [user-fragment (get-in workspace [:database_details :user])
+                  leaks         (atom #{})]
+              (doseq [fragment [ws-fragment user-fragment]]
+                (when-let [pre-sql (public-grant-pre-query-sql driver)]
+                  (try (jdbc/query admin-spec [pre-sql]) (catch Throwable _ nil)))
+                (let [rows (try (jdbc/query admin-spec [(public-grant-probe-sql driver fragment)])
+                                (catch Throwable t
+                                  (log/warnf t "public-grant probe failed on %s; skipping" driver)
+                                  nil))]
+                  (when (seq rows)
+                    (swap! leaks into (map :resource rows)))))
+              (is (empty? @leaks)
+                  (format "PUBLIC / anonymous principal unexpectedly has grants on workspace resources: %s"
+                          @leaks))))
           (finally
-            (try (driver/destroy-workspace-isolation! driver database @ws-state)
+            (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during public-grant test cleanup"
                               driver)))
@@ -1023,70 +1312,91 @@
                         :name (str "wsd-pwleak-b-" run-id)}
             b-ns       (driver.u/workspace-isolation-namespace-name ws-b)
             generated  (atom [])
-            gen-orig   driver.u/random-workspace-password
-            ws-a-state (atom (merge ws-a
-                                    {:schema           (driver.u/workspace-isolation-namespace-name ws-a)
-                                     :database_details {:user (driver.u/workspace-isolation-user-name ws-a)}}))]
+            gen-orig   (dynamic-redefs/original-fn #'driver.u/random-workspace-password)
+            ;; Details are pure computation, so build the full ws map before the
+            ;; `try` — the `finally` destroy always has real identifiers to work
+            ;; with even if init never ran or only partially succeeded.
+            ws-a       (with-isolation-details driver database ws-a)]
         (try
-          (let [init-a    (driver/init-workspace-isolation! driver database ws-a)
-                ws-a-full (merge ws-a init-a)]
-            (reset! ws-a-state ws-a-full)
-            ;; MySQL: the workspace user's JDBC handshake needs access to the
-            ;; bound DB (see [[reuse-bound-db-as-input?]]), which comes from a
-            ;; read grant.
-            (when (reuse-bound-db-as-input? driver)
-              (driver/grant-workspace-read-access! driver database ws-a-full
-                                                   [(-> database :details :db)]))
-            ;; The ticket's failure shape is a caller that CAN create schemas but
-            ;; CANNOT create users: postgres/redshift check CREATE at the database
-            ;; level, so grant it to user A — execution then reaches the
-            ;; password-bearing CREATE USER, which fails with permission denied.
-            ;; Elsewhere, pre-create ws-b's namespace so the leading
-            ;; `CREATE ... IF NOT EXISTS` can skip instead of failing. That only
-            ;; helps engines that check existence before privileges (SQL Server's
-            ;; guarded EXEC); MySQL and ClickHouse check privileges regardless,
-            ;; so on those the batch dies on the namespace statement and never
-            ;; reaches CREATE USER — the leak assertion still covers whatever
-            ;; exception surfaces, it just can't prove the echo path there.
-            (when (#{:postgres :redshift} driver)
-              (jdbc/execute! admin-spec [(format "GRANT CREATE ON DATABASE \"%s\" TO \"%s\""
-                                                 (or (:dbname details) (:db details))
-                                                 (driver.u/workspace-isolation-user-name ws-a))]))
-            (jdbc/execute! admin-spec [(create-input-namespace-sql driver b-ns)])
-            (mt/with-temp [:model/Database low-priv-db {:engine  driver
-                                                        :details (merge details (:database_details ws-a-full))}]
-              (let [thrown (with-redefs [driver.u/random-workspace-password
-                                         (fn []
-                                           (let [pw (gen-orig)]
-                                             (swap! generated conj pw)
-                                             pw))]
-                             (try
-                               (driver/init-workspace-isolation! driver low-priv-db ws-b)
-                               nil
-                               (catch Throwable t t)))]
-                (sql-jdbc.conn/invalidate-pool-for-db! low-priv-db)
-                (is (some? thrown)
-                    "init-workspace-isolation! over a low-privilege connection should have thrown")
-                (is (seq @generated)
-                    "the instrumented password generator should have been called")
-                (when thrown
-                  (let [text (throwable-log-text thrown)]
-                    ;; ws-a's password is also live here — it authenticates the
-                    ;; low-priv pool, and connection failures can stash details
-                    ;; maps in ex-data.
-                    (doseq [pw (cons (get-in ws-a-full [:database_details :password]) @generated)
-                            :when (some? pw)]
-                      (is (not (str/includes? text pw))
-                          (str "workspace password leaked into exception text:\n" text)))
-                    ;; pgjdbc (and redshift's fork of it) echoes the aborted
-                    ;; statement in the batch exception message; requiring the
-                    ;; redaction marker proves this test reached the CREATE USER
-                    ;; echo rather than failing earlier and passing vacuously.
-                    ;; Only these two drivers get the database-level CREATE
-                    ;; grant that lets execution reach CREATE USER.
-                    (when (#{:postgres :redshift} driver)
-                      (is (str/includes? text "****")
-                          (str "expected redacted CREATE USER echo in exception text:\n" text))))))))
+          (init! driver database ws-a)
+          ;; MySQL: the workspace user's JDBC handshake needs access to the
+          ;; bound DB (see [[reuse-bound-db-as-input?]]), which comes from a
+          ;; read grant.
+          (when (reuse-bound-db-as-input? driver)
+            (driver/grant-workspace-read-access! driver database ws-a
+                                                 [(-> database :details :db)]))
+          ;; The ticket's failure shape is a caller that CAN create schemas but
+          ;; CANNOT create users: postgres/redshift check CREATE at the database
+          ;; level, so grant it to user A — execution then reaches the
+          ;; password-bearing CREATE USER, which fails with permission denied.
+          ;; Postgres and Redshift refuse an output schema that already exists
+          ;; (409), so the test does not pre-create one there.
+          ;; Elsewhere, pre-create ws-b's namespace so the leading
+          ;; `CREATE ... IF NOT EXISTS` can skip instead of failing. SQL Server
+          ;; runs no such statement: init first looks for an existing login, user
+          ;; and schema (a 409 if the low-privilege login can see ws-b's schema),
+          ;; then its batch starts with the password-bearing CREATE LOGIN, which
+          ;; that login cannot run. MySQL runs no `IF NOT EXISTS`, so the pre-created
+          ;; namespace does not matter there: its init first checks that the
+          ;; login can see and end other users' sessions, which the
+          ;; low-privilege login cannot, so init fails with a 412 before any
+          ;; DDL. ClickHouse runs plain CREATEs, after reading `system.users`
+          ;; before any DDL; the low-privilege login cannot read it, so init
+          ;; fails there and never reaches CREATE USER either. The leak
+          ;; assertion still covers whatever exception surfaces, it just can't
+          ;; prove the echo path on those engines.
+          (when (#{:postgres :redshift} driver)
+            (jdbc/execute! admin-spec [(format "GRANT CREATE ON DATABASE \"%s\" TO \"%s\""
+                                               (or (:dbname details) (:db details))
+                                               (driver.u/workspace-isolation-user-name ws-a))]))
+          (when-not (#{:postgres :redshift} driver)
+            (jdbc/execute! admin-spec [(create-input-namespace-sql driver b-ns)]))
+          (mt/with-temp [:model/Database low-priv-db {:engine  driver
+                                                      :details (merge details (:database_details ws-a))}]
+            ;; The password is generated by `workspace-isolation-details`, so
+            ;; compute ws-b's details inside the instrumented redef.
+            (let [thrown (mt/with-dynamic-fn-redefs [driver.u/random-workspace-password
+                                                     (fn []
+                                                       (let [pw (gen-orig)]
+                                                         (swap! generated conj pw)
+                                                         pw))]
+                           (try
+                             ;; past Postgres's CREATEROLE precondition and Redshift's superuser precondition, so
+                             ;; that CREATE USER itself runs and fails
+                             (mt/with-dynamic-fn-redefs [postgres/check-admin-login-privileges! (constantly nil)]
+                               (with-redefs-fn (if (= :redshift driver)
+                                                 {(requiring-resolve 'metabase.driver.redshift/check-superuser!)
+                                                  (constantly nil)}
+                                                 {})
+                                 #(init!
+                                   driver low-priv-db
+                                   (with-isolation-details driver low-priv-db ws-b))))
+                             nil
+                             (catch Throwable t t)))]
+              (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id low-priv-db))
+              (is (some? thrown)
+                  "init-workspace-isolation! over a low-privilege connection should have thrown")
+              (is (seq @generated)
+                  "the instrumented password generator should have been called")
+              (when thrown
+                (let [text (throwable-log-text thrown)]
+                  ;; ws-a's password is also live here — it authenticates the
+                  ;; low-priv pool, and connection failures can stash details
+                  ;; maps in ex-data.
+                  (doseq [pw (cons (get-in ws-a [:database_details :password]) @generated)
+                          :when (some? pw)]
+                    (is (not (str/includes? text pw))
+                        (str "workspace password leaked into exception text:\n" text)))
+                  ;; init unwraps the JDBC batch envelope (which echoed the
+                  ;; aborted CREATE USER statement) and rethrows the scrubbed
+                  ;; server error. Requiring the create-role permission error
+                  ;; proves this test reached CREATE USER rather than failing
+                  ;; earlier and passing vacuously. Only these two drivers get
+                  ;; the database-level CREATE grant that lets execution reach
+                  ;; CREATE USER.
+                  (when (#{:postgres :redshift} driver)
+                    (is (re-find #"(?i)permission denied|must be superuser|not authorized|privilege" text)
+                        (str "expected the CREATE USER permission error in exception text:\n" text)))))))
           (finally
             ;; If init for ws-b unexpectedly succeeded (isolation regression),
             ;; a user with a live password exists — tear it down too. Also
@@ -1108,7 +1418,66 @@
                                                       (or (:dbname details) (:db details))
                                                       (driver.u/workspace-isolation-user-name ws-a))])
                    (catch Throwable _ nil)))
-            (try (driver/destroy-workspace-isolation! driver database @ws-a-state)
+            (try (driver/destroy-workspace-isolation! driver database ws-a)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during password-leak test cleanup"
                               driver)))))))))
+
+(deftest ^:synchronized reinit-refuses-the-surviving-user-test
+  ;; Identifiers are deterministic, so a second init for the same workspace id finds the user the first one made. That
+  ;; user may belong to another parent restored from the same backup, so init refuses it with a 409 that tells the
+  ;; caller not to clean up, and leaves it as it was. A user that survived a failed teardown is removed by running
+  ;; destroy again, not by re-provisioning over it.
+  (mt/test-drivers (filter #{:postgres} (mt/normal-drivers-with-feature :workspace))
+    (testing "re-running init for the same workspace id refuses the existing user and leaves it unchanged"
+      (let [driver    driver/*driver*
+            database  (mt/db)
+            details   (:details database)
+            run-id    (random-suffix)
+            workspace {:id   (Long/parseLong run-id 16)
+                       :name (str "wsd-repw-" run-id)}
+            ;; same deterministic identifiers, two different random passwords
+            first-ws  (with-isolation-details driver database workspace)
+            second-ws (with-isolation-details driver database workspace)]
+        (try
+          (init! driver database first-ws)
+          (let [e (is (thrown? clojure.lang.ExceptionInfo (init! driver database second-ws)))]
+            (is (= {:status-code 409, :workspace/cleanup? false}
+                   (select-keys (ex-data e) [:status-code :workspace/cleanup?]))))
+          (testing "the credentials persisted by the first init still authenticate"
+            (is (= [{:one 1}]
+                   (jdbc/query (workspace-user-spec driver details first-ws)
+                               ["SELECT 1 AS one"]))))
+          (finally
+            (try (driver/destroy-workspace-isolation! driver database first-ws)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during re-init test cleanup"
+                              driver)))))))))
+
+(deftest ^:synchronized grant-failure-is-not-a-batch-envelope-test
+  ;; Every SQL-JDBC grant-workspace-read-access! impl batches its statements
+  ;; and rethrows the per-statement exception via `driver.u/batch-exception`,
+  ;; so a failed grant reads as the plain server error instead of "Batch entry
+  ;; N ... Call getNextException to see other errors in the batch."
+  (mt/test-drivers (filter #(isa? driver/hierarchy % :sql-jdbc) (mt/normal-drivers-with-feature :workspace))
+    (testing "a failed grant! surfaces the underlying server error, not a JDBC batch envelope"
+      (let [schema    (case driver/*driver*
+                        :postgres "public"
+                        :h2       "PUBLIC"
+                        "nonexistent_input_schema")
+            workspace {:id               (rand-int Integer/MAX_VALUE)
+                       :name             "ws-grant-envelope"
+                       :database_details {:user "mb_no_such_user_x1"
+                                          :role "mb_no_such_role_x1"}}
+            thrown    (try
+                        (driver/grant-workspace-read-access! driver/*driver* (mt/db) workspace [schema])
+                        nil
+                        (catch Throwable t t))]
+        (is (some? thrown)
+            "granting to a nonexistent user should have thrown")
+        (when thrown
+          (let [sql-ex (find-sql-exception thrown)]
+            (when sql-ex
+              (is (not (re-find #"Batch entry|getNextException" (str (ex-message sql-ex))))
+                  (str "the JDBC batch envelope wording should not leak into the message:\n"
+                       (ex-message sql-ex))))))))))

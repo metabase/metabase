@@ -8,8 +8,6 @@ redirect_from:
 
 # Alerts
 
-Set up an alert to send the results of questions to people via email or Slack, or to a webhook.
-
 Alerts are for questions only. If you instead want to get the results of a dashboard sent to you, check out [dashboard subscriptions](../dashboards/subscriptions.md).
 
 ## Prerequisite for alerts
@@ -35,14 +33,14 @@ To create an alert:
    - [When a question returns a result](#results-alerts) - for any question.
    - [When a time series crosses a goal line](#goal-line-alerts) - for a line, bar, or area chart displaying a time series.
    - [When a progress bar reaches or goes below its goal](#progress-bar-alerts) - for progress bars.
-5. Select when you want Metabase to check the results: by the minute, hourly, daily, weekly, monthly, or on a custom schedule that you set using the Quartz [cron syntax](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/crontrigger.html).
+5. Select when you want Metabase to check the results: by the minute, hourly, daily, weekly, monthly, or on a custom schedule that you set using the Quartz [cron syntax](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/crontrigger.html). Scheduled times are in your Metabase's [report timezone](../configuring-metabase/localization.md#set-default-instance-report-timezone), or in the server's timezone if no report timezone is set.
 6. Select the alert's destination: [email](../configuring-metabase/email.md), [Slack](../configuring-metabase/slack.md), or to a [webhook](../configuring-metabase/webhooks.md) (only admins and people with [settings access](../permissions/application.md#settings-access) can create and send to webhooks).
 7. Configure any other options (like [only sending the alert once](#send-a-one-time-alert)).
 8. Click **Done**.
 
 ## Send a one-time alert
 
-When setting up an alert, if you select the option to **Only send the alert once**, Metabase will send that alert once, then delete itself, never to alert anyone ever again. These "disposable" alerts are handy for things like letting you know when you reach a one-time milestone.
+When setting up an alert, if you select the option to **Only send the alert once**, Metabase will send that alert once, then delete the alert, never to alert anyone ever again. These "disposable" alerts are handy for things like letting you know when you reach a one-time milestone.
 
 ## Testing alerts
 
@@ -73,7 +71,7 @@ To create an alert when a time series crosses a goal line:
 3. In the **Display** tab, turn on the **Show goal** setting.
 4. Choose a value for your goal (and optionally a label) and click Done.
 5. Save the question.
-6. Click the **three dots** icon in top and select "Create alert"
+6. Click the **three dots** icon in the top right and select "Create alert"
 
    You can choose:
 
@@ -93,7 +91,7 @@ If you want to set up an alert when a single number reaches a goal, you can use 
 2. Choose the Progress Bar chart type.
 3. In Visualization settings, select a goal value.
 4. Save your question.
-5. Create an alert by clicking the **three dots** in top right.
+5. Create an alert by clicking the **three dots** in the top right.
 
 You'll see the options for when you want to get alerts about this progress bar:
 
@@ -116,7 +114,7 @@ Admins:
 - Admins can add or remove recipients on any alert, even ones that they didn't create themselves.
 - Admins can bulk manage alerts per person from the [People menu in Admin settings](../people-and-groups/managing.md#unsubscribe-from-all-subscriptions-and-alerts).
 
-- Admins can bulk manage all alerts in the instance in [Admin > Tools > Alert management](../installation-and-operation/alert-management.md).
+- Admins can bulk manage all alerts in the instance in [Monitor > Alerts management](../monitor/alerts-management.md).
 
 Metabase will email you when:
 
@@ -158,9 +156,21 @@ See [Sending alerts and subscriptions to private Slack channels](../configuring-
 
 See [Remove Metabase branding from exports](./exporting-results.md#remove-metabase-branding-from-exports).
 
+## Tables in alerts show the first 20 rows
+
+When an alert is for a question that displays a table (not a pivot table), the alert shows the first 20 rows of the table, followed by a note like "Showing 20 of 1,250 rows." On self-hosted Metabases, admins can change how many rows the table shows with the [`MB_ATTACHMENT_TABLE_ROW_LIMIT`](../configuring-metabase/environment-variables.md#mb_attachment_table_row_limit) environment variable, up to 100 rows.
+
+## Email alerts include the results as a CSV file
+
+Email alerts attach the question's results as a CSV file, as long as the person who created the alert has [permission to download results](../permissions/data.md#download-results-permissions). The CSV file includes up to 1,048,575 rows by default, but if the results take up more than 10 MB, Metabase leaves the CSV file out of the email. On self-hosted Metabases, admins can change this limit with the [`MB_ATTACHMENT_ROW_LIMIT`](../configuring-metabase/environment-variables.md#mb_attachment_row_limit) environment variable.
+
 ## Alerts in embedded questions exclude links
 
 Since people viewing embedded questions likely don't have direct access to your Metabase, Metabase omits links to Metabase items in alerts sent from embedded questions. That way people don't get broken links in their email.
+
+## Custom visualizations fall back to the default chart
+
+Nobody's signed in when Metabase renders an alert, so a question that uses a [custom visualization](./visualizations/custom.md) falls back to the default visualization for its results.
 
 ## Further reading
 
@@ -168,3 +178,4 @@ Since people viewing embedded questions likely don't have direct access to your 
 - [Setting up email](../configuring-metabase/email.md)
 - [Setting up Slack](../configuring-metabase/slack.md)
 - [Usage analytics](../usage-and-performance-tools/usage-analytics.md)
+- [Custom visualizations](./visualizations/custom.md)

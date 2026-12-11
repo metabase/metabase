@@ -1,56 +1,54 @@
-import type { ReactNode } from "react";
 import { useEffect } from "react";
 
 import { useGetCollectionQuery } from "metabase/api";
-import { useDispatch } from "metabase/redux";
-import { replace } from "metabase/router";
+import { NotFound } from "metabase/common/components/ErrorPages";
+import { Outlet, useNavigate, useParams } from "metabase/router";
 import { extractCollectionId } from "metabase/urls";
 import { isNotNull } from "metabase/utils/types";
 
 import { CollectionContent } from "../CollectionContent";
 
-export interface CollectionLandingProps {
-  params: CollectionLandingParams;
-  children?: ReactNode;
-}
-
-export interface CollectionLandingParams {
+export type CollectionLandingParams = {
   slug: string;
-}
+};
 
-const CollectionLanding = ({
-  params: { slug },
-  children,
-}: CollectionLandingProps) => {
-  const dispatch = useDispatch();
+const CollectionLanding = () => {
+  const { slug } = useParams<CollectionLandingParams>();
+  const navigate = useNavigate();
   const { data: trashCollection } = useGetCollectionQuery({ id: "trash" });
 
   const collectionId = extractCollectionId(slug);
+  const isTrashSlug = slug === "trash";
 
   useEffect(
     function redirectIfTrashCollection() {
       // redirect /collection/trash and /collection/<trash-collection-id> to /trash
-      const isTrashSlug = slug === "trash";
       const isTrashCollectionId =
         collectionId &&
         trashCollection?.id &&
         trashCollection.id === collectionId;
 
       if (isTrashSlug || isTrashCollectionId) {
-        dispatch(replace("/trash"));
+        navigate("/trash", { replace: true });
       }
     },
-    [dispatch, slug, trashCollection?.id, collectionId],
+    [isTrashSlug, trashCollection?.id, collectionId, navigate],
   );
 
-  if (!isNotNull(collectionId)) {
+  // `/collection/trash` is on its way to `/trash`.
+  if (isTrashSlug) {
     return null;
+  }
+
+  // A value that is not a collection ID would otherwise leave the page blank (metabase#78725).
+  if (!isNotNull(collectionId)) {
+    return <NotFound />;
   }
 
   return (
     <>
       <CollectionContent collectionId={collectionId} />
-      {children}
+      <Outlet />
     </>
   );
 };

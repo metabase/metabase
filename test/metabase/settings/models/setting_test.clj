@@ -7,8 +7,9 @@
    [medley.core :as m]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.setting :as mdb.setting]
+   [metabase.cloud-migration.models.cloud-migration :as cloud-migration]
    [metabase.config.core :as config]
-   [metabase.models.serialization :as serdes]
    [metabase.settings.models.setting :as setting :refer [defsetting]]
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
@@ -22,6 +23,12 @@
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)))
+
+(set! *warn-on-reflection* true)
+
+;; side-effect require: registers the DML build guard exercised by
+;; [[migrate-settings!-repairs-past-the-read-only-mode-guard-test]]
+(comment cloud-migration/keep-me)
 
 (use-fixtures :once (fixtures/initialize :db))
 
@@ -234,7 +241,7 @@
   (testing "We will fail instead of implicitly initializing a setting if the db is not ready"
     (mt/discard-setting-changes [:test-setting-custom-init]
       (clear-setting-if-leak!)
-      (binding [mdb.connection/*application-db* {:status (atom @#'mdb.connection/initial-db-status)}]
+      (mdb.connection/with-application-db {:status (atom @#'mdb.connection/initial-db-status)}
         (is (= false (mdb/db-is-set-up?)))
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
@@ -575,7 +582,16 @@
            (fetch-csv-setting-value! "A,B,C"))))
   (testing "should also work if there are quoted values that include commas in them"
     (is  (= ["A" "B" "C1,C2" "ddd"]
-            (fetch-csv-setting-value! "A,B,\"C1,C2\",ddd")))))
+            (fetch-csv-setting-value! "A,B,\"C1,C2\",ddd"))))
+  (testing "ignores spaces around entries, and blank entries, as an env var or a stored string can have them"
+    (is (= ["A" "B" "C"]
+           (fetch-csv-setting-value! " A , B,, C ,"))))
+  (testing "reads only the first line"
+    (is (= ["A" "B"]
+           (fetch-csv-setting-value! "A,B\nC"))))
+  (testing "reads an empty string as nil, and only blank entries as an empty list"
+    (is (nil? (fetch-csv-setting-value! "")))
+    (is (= [] (fetch-csv-setting-value! ",")))))
 
 (defn- set-and-fetch-csv-setting-value! [v]
   (test-csv-setting! v)
@@ -589,12 +605,15 @@
   (testing "should be a able to set a CSV setting with a value that includes commas"
     (is (= {:db-value "A,B,C,\"D1,D2\"", :parsed-value ["A" "B" "C" "D1,D2"]}
            (set-and-fetch-csv-setting-value! ["A" "B" "C" "D1,D2"]))))
-  (testing "should be able to set a CSV setting with a value that includes spaces"
-    (is (= {:db-value "A,B,C, D ", :parsed-value ["A" "B" "C" " D "]}
-           (set-and-fetch-csv-setting-value! ["A" "B" "C" " D "]))))
-  (testing "should be a able to set a CSV setting when the string is already CSV-encoded"
-    (is (= {:db-value "A,B,C", :parsed-value ["A" "B" "C"]}
-           (set-and-fetch-csv-setting-value! "A,B,C"))))
+  (testing "stores entries without surrounding spaces, and drops blank ones"
+    (is (= {:db-value "A,B,C,D", :parsed-value ["A" "B" "C" "D"]}
+           (set-and-fetch-csv-setting-value! ["A" "B" "" "C" " D "]))))
+  (testing "stores numbers and booleans in a list as text"
+    (is (= {:db-value "1,true,A", :parsed-value ["1" "true" "A"]}
+           (set-and-fetch-csv-setting-value! [1 true "A"]))))
+  (testing "keeps spaces and newlines inside an entry"
+    (is (= {:db-value "A,\"B\nC\",D E", :parsed-value ["A" "B\nC" "D E"]}
+           (set-and-fetch-csv-setting-value! ["A" "B\nC" "D E"]))))
   (testing "should be able to set nil CSV setting"
     (is (= {:db-value nil, :parsed-value nil}
            (set-and-fetch-csv-setting-value! nil))))
@@ -602,6 +621,46 @@
     (test-csv-setting-with-default! nil)
     (is (= ["A" "B" "C"]
            (test-csv-setting-with-default)))))
+
+(deftest csv-setting-string-value-test
+  (testing "stores a CSV string in the same form as a list"
+    (is (= {:db-value "A,B,\"C1,C2\"", :parsed-value ["A" "B" "C1,C2"]}
+           (set-and-fetch-csv-setting-value! " A , B,,\"C1,C2\""))))
+  (testing "drops spaces inside quotes too, as the stored form has no quotes to keep them"
+    (is (= {:db-value "A,E", :parsed-value ["A" "E"]}
+           (set-and-fetch-csv-setting-value! "A,\" E \""))))
+  (testing "accepts a string that ends in blank lines"
+    (doseq [trailing ["A,B\n\n" "A,B\r\n \r\n"]]
+      (testing (pr-str trailing)
+        (is (= {:db-value "A,B", :parsed-value ["A" "B"]}
+               (set-and-fetch-csv-setting-value! trailing)))))))
+
+(deftest csv-setting-invalid-string-test
+  (testing "rejects a CSV string that does not parse, or spans several lines, and keeps the stored value"
+    (test-csv-setting! "C,D")
+    (doseq [[bad message] [["A,\"B"  "Invalid comma-separated value."]
+                           ["A\nB"   "Put comma-separated values on one line."]]]
+      (testing (pr-str bad)
+        (is (= [message {:status-code 400}]
+               (try
+                 (test-csv-setting! bad)
+                 nil
+                 (catch clojure.lang.ExceptionInfo e
+                   [(ex-message e) (ex-data e)]))))
+        (is (= ["C" "D"] (test-csv-setting)))))))
+
+(deftest csv-setting-empty-value-test
+  (testing "stores nothing for a value with no entries, so the default applies"
+    (try
+      (doseq [empty-value ["" " " " , " [] [" "]]]
+        (testing (pr-str empty-value)
+          (is (= {:db-value nil, :parsed-value nil}
+                 (set-and-fetch-csv-setting-value! empty-value)))
+          (test-csv-setting-with-default! ["X"])
+          (test-csv-setting-with-default! empty-value)
+          (is (= ["A" "B" "C"] (test-csv-setting-with-default)))))
+      (finally
+        (test-csv-setting-with-default! nil)))))
 
 (deftest csv-setting-user-facing-value-test
   (testing "`user-facing-value` should be `nil` for CSV Settings with default values"
@@ -611,43 +670,122 @@
 
 ;;; ----------------------------------------------- Encrypted Settings -----------------------------------------------
 
-(defn- actual-value-in-db [setting-key]
-  (-> (mdb/query {:select [:value]
-                  :from   [:setting]
+(defn- raw-setting-value-with-aad
+  "The setting's `value_with_aad` exactly as it sits in the DB, bypassing the model's decrypting read."
+  [setting-key]
+  (-> (mdb/query {:select [:value_with_aad]
+                  :from   [(t2/table-name :model/Setting)]
                   :where  [:= :key (name setting-key)]})
-      first :value))
+      first :value_with_aad))
+
+(defn- aad-opts
+  "Encryption opts binding a value to `setting-key`, as the Setting model stores one."
+  [setting-key & {:as more}]
+  (merge {:aad (mdb.setting/setting-aad (name setting-key))} more))
+
+(defn- decrypt-setting-value
+  "Decrypt `raw`, a `value_with_aad`, under the AAD of `setting-key`."
+  [setting-key raw]
+  (encryption/decrypt raw (aad-opts setting-key)))
 
 (deftest encrypted-settings-test
   (testing "If encryption is *enabled*, make sure Settings get saved as encrypted!"
-    (encryption-test/with-secret-key "ABCDEFGH12345678"
-      (toucan-name! "Sad Can")
-      (is (u/base64-string? (actual-value-in-db :toucan-name)))
-      (testing "make sure it can be decrypted as well..."
-        (is (= "Sad Can"
-               (toucan-name)))))
-    (testing "But if encryption is not enabled, of course Settings shouldn't get saved as encrypted."
-      (encryption-test/with-secret-key nil
+    ;; Setting an encryption key without running encrypt-db leaves the other encrypted settings in the shared app DB
+    ;; stored plaintext, and restoring the whole-table settings cache strictly decrypts every one of them. Use an
+    ;; isolated app DB so this test's key only meets settings it wrote itself -- and write without a key first: every
+    ;; write under a key leaves ciphertext behind (the last-updated marker included) that nothing can read once the
+    ;; key is gone.
+    (mt/with-temp-empty-app-db [_conn :h2]
+      (mdb/setup-db! :create-sample-content? false)
+      (testing "If encryption is not enabled, of course Settings shouldn't get saved as encrypted."
+        (encryption-test/with-secret-key nil
+          (toucan-name! "Sad Can")
+          (is (= "Sad Can"
+                 (raw-setting-value-with-aad :toucan-name)))))
+      (encryption-test/with-secret-key "ABCDEFGH12345678"
+        ;; every row so far is plaintext, which a strict read under a key rejects -- so do what `enable-encryption`
+        ;; does before the first write restores the settings cache over them
+        (mdb/encrypt-db (mdb/db-type) (mdb/data-source) nil)
         (toucan-name! "Sad Can")
+        (is (u/base64-string? (raw-setting-value-with-aad :toucan-name)))
+        (testing "the ciphertext is bound to the setting it belongs to: it decrypts under that name and no other"
+          (is (= "Sad Can"
+                 (decrypt-setting-value :toucan-name (raw-setting-value-with-aad :toucan-name))))
+          (is (thrown? Throwable (encryption/decrypt (raw-setting-value-with-aad :toucan-name))))
+          (is (thrown? Throwable (decrypt-setting-value :site-name (raw-setting-value-with-aad :toucan-name)))))
+        (testing "make sure it can be decrypted as well..."
+          (is (= "Sad Can"
+                 (toucan-name))))))))
+
+(deftest decrypt-error-names-setting-test
+  (testing "a Setting row that fails the decrypting read names the setting in the message (and never the value)"
+    (encryption-test/with-secret-key "0123456789abcdef"
+      (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                    #"Error reading setting \"toucan-name\": Expected an encrypted value"
+                                    (#'setting/read-setting-value {:key "toucan-name" :value_with_aad "plaintext-sekret"})))]
+        (is (not (re-find #"sekret" (ex-message e))))
+        (is (= "toucan-name" (:setting-key (ex-data e))))))))
+
+(deftest setting-value-aad-test
+  (let [read-value #'setting/read-setting-value]
+    (encryption-test/with-secret-key "ABCDEFGH12345678"
+      (testing "a value round trips through the AAD naming its setting"
         (is (= "Sad Can"
-               (actual-value-in-db :toucan-name)))))))
+               (:value (read-value {:key "test-setting-1"
+                                    :value_with_aad (encryption/encrypt "Sad Can" (aad-opts :test-setting-1))})))))
+      (testing "a value moved to another setting's row is rejected, and the message never carries the value"
+        (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                      #"Error reading setting \"test-setting-2\""
+                                      (read-value {:key "test-setting-2"
+                                                   :value_with_aad (encryption/encrypt "Sad Can" (aad-opts :test-setting-1))})))]
+          (is (not (re-find #"Sad Can" (ex-message e))))))
+      (testing "a plaintext value is rejected while a key is set"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"Expected an encrypted value"
+                              (read-value {:key "test-setting-1" :value_with_aad "Sad Can"}))))
+      (testing "a row written only by a version predating `value_with_aad` reads as no value at all"
+        (is (= {:key "test-setting-1" :value nil :value_with_aad nil}
+               (read-value {:key "test-setting-1" :value "Sad Can" :value_with_aad nil}))))
+      (testing "a key with no `defsetting` reads as no value at all, without so much as a decrypt"
+        (is (= {:key "no-such-setting" :value nil :value_with_aad "not even ciphertext"}
+               (read-value {:key "no-such-setting" :value_with_aad "not even ciphertext"})))))
+    (testing "a key with no `defsetting` cannot be written: how it is stored is the setting's to decide"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown setting: no-such-setting"
+                            (#'setting/write-setting-value {:key "no-such-setting" :value "Sad Can"}))))))
+
+(deftest settings-last-updated-row-written-only-by-cache-test
+  (testing "settings-last-updated row cannot be written through the model"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You cannot update `settings-last-updated` yourself"
+                          (t2/insert! :model/Setting :key setting.cache/settings-last-updated-key :value "2020-01-01")))
+    (setting.cache/update-settings-last-updated!)
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You cannot update `settings-last-updated` yourself"
+                          (t2/update! :model/Setting :key setting.cache/settings-last-updated-key {:value "2020-01-01"})))
+    (testing "nor through the setting framework"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You cannot update `settings-last-updated` yourself"
+                            (setting/set-value-of-type! :string :settings-last-updated "2020-01-01"))))))
 
 (deftest previously-encrypted-settings-test
   (testing "Make sure settings that were encrypted don't cause `user-facing-info` to blow up if encyrption key changed"
-    (mt/discard-setting-changes [test-json-setting]
+    (mt/with-temp-empty-app-db [_conn :h2]
+      (mdb/setup-db! :create-sample-content? false)
+      ;; No `discard-setting-changes`: restoring the setting means writing it back without the key it was written
+      ;; under, and a write restores the whole settings cache over the row it cannot read. The temp app DB is thrown
+      ;; away either way.
       (encryption-test/with-secret-key "0B9cD6++AME+A7/oR7Y2xvPRHX3cHA2z7w+LbObd/9Y="
         (test-json-setting! {:abc 123})
         (is (not= "{\"abc\":123}"
-                  (actual-value-in-db :test-json-setting))))
+                  (raw-setting-value-with-aad :test-json-setting))))
       (testing (str "If fetching the Setting fails (e.g. because key changed) `user-facing-info` should return `nil` "
                     "rather than failing entirely")
         (encryption-test/with-secret-key nil
-          (is (= {:key            :test-json-setting
-                  :value          nil
-                  :is_env_setting false
-                  :env_name       "MB_TEST_JSON_SETTING"
-                  :description    "Test setting - this only shows up in dev (4)"
-                  :default        nil}
-                 (#'setting/user-facing-info (setting/resolve-setting :test-json-setting)))))))))
+          (binding [config/*disable-setting-cache* true]
+            (is (= {:key            :test-json-setting
+                    :value          nil
+                    :is_env_setting false
+                    :env_name       "MB_TEST_JSON_SETTING"
+                    :description    "Test setting - this only shows up in dev (4)"
+                    :default        nil}
+                   (#'setting/user-facing-info (setting/resolve-setting :test-json-setting))))))))))
 
 ;;; ----------------------------------------------- TIMESTAMP SETTINGS -----------------------------------------------
 
@@ -686,7 +824,7 @@
     (testing "make sure uncached setting still saves to the DB"
       (uncached-setting! "ABCDEF")
       (is (= "ABCDEF"
-             (actual-value-in-db "uncached-setting"))))
+             (raw-setting-value-with-aad "uncached-setting"))))
     (testing "make sure that fetching the Setting always fetches the latest value from the DB"
       (uncached-setting! "ABCDEF")
       (t2/update! :model/Setting {:key "uncached-setting"}
@@ -734,6 +872,27 @@
     (test-sensitive-setting! "**********56")
     (is (= "123456"
            (test-sensitive-setting)))))
+
+(defsetting test-sensitive-multi-line-setting
+  (deferred-tru "This is a sample sensitive multi-line Setting.")
+  :sensitive? true)
+
+(deftest sensitive-settings-multi-line-test
+  (testing "`user-facing-value` should obfuscate multi-line sensitive settings"
+    (test-sensitive-multi-line-setting! "ABC1\n3")
+    (is (=  "**********\n3"
+            (setting/user-facing-value "test-sensitive-multi-line-setting"))))
+  (testing "Attempting to set a sensitive setting to a multi-line obfuscated value should be ignored"
+    (test-sensitive-multi-line-setting! "1234\n6")
+    (test-sensitive-multi-line-setting! "**********\n6")
+    (is (= "1234\n6"
+           (test-sensitive-multi-line-setting)))))
+
+(deftest obfuscated-value-spanning-a-line-break-test
+  (testing "obfuscated-value? works for values ending in a newline"
+    (let [key-file "{\n  \"type\": \"service_account\"\n}\n"]
+      (is (= "**********}\n" (setting/obfuscate-value key-file)))
+      (is (setting/obfuscated-value? (setting/obfuscate-value key-file))))))
 
 ;;; ------------------------------------------------- CACHE SYNCING --------------------------------------------------
 
@@ -854,12 +1013,16 @@
               database-local-value    [2 nil]
               do-with-site-wide-value [(fn [thunk]
                                          (testing "\nsite-wide value set in application DB"
-                                           ;; Set the setting directly instead of using
-                                           ;; [[mt/with-temporary-setting-values]] because that blows up when the
-                                           ;; Setting is Database-local-only
+                                           ;; Write the row to the table directly, because the model refuses a
+                                           ;; site-wide row for a Database-local-only Setting
                                            (t2/delete! :model/Setting :key (name setting-name))
                                            (when site-wide-value
-                                             (t2/insert! :model/Setting :key (name setting-name), :value (str site-wide-value)))
+                                             (t2/insert! (t2/table-name :model/Setting)
+                                                         :key            (name setting-name)
+                                                         :value          (str site-wide-value)
+                                                         :value_with_aad (encryption/maybe-encrypt
+                                                                          (str site-wide-value)
+                                                                          {:aad (mdb.setting/setting-aad (name setting-name))})))
                                            (setting.cache/restore-cache!)
                                            (try
                                              (thunk)
@@ -930,7 +1093,12 @@
     (is (thrown-with-msg?
          clojure.lang.ExceptionInfo
          #"Site-wide values are not allowed for Setting :test-database-local-only-setting"
-         (test-database-local-only-setting! 2))))
+         (test-database-local-only-setting! 2)))
+    (testing "through the model"
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo
+           #"Site-wide values are not allowed for Setting :test-database-local-only-setting"
+           (t2/insert! :model/Setting :key "test-database-local-only-setting" :value "2")))))
   (testing "Default values should be allowed for Database-local-only Settings"
     (binding [setting/*database-local-values* {}]
       (is (= "DEFAULT"
@@ -1061,21 +1229,21 @@
     (is (some? test-driver-feature-only-setting))))
 
 (deftest validate-settable-for-db-test
-  (testing "validate-settable-for-db! validates database feature requirements"
+  (testing "validate-settable-for-db validates database feature requirements"
     (let [database                       {:id 1, :engine :h2}
           setting-with-driver-feature    :test-driver-feature-only-setting
           setting-without-driver-feature :test-database-local-allowed-setting
           driver-supports-everything?    (constantly true)
           driver-supports-nothing?       (constantly false)]
       (testing "should succeed when driver supports required feature"
-        (is (nil? (setting/validate-settable-for-db! setting-with-driver-feature database driver-supports-everything?))))
+        (is (nil? (setting/validate-settable-for-db setting-with-driver-feature database driver-supports-everything?))))
       (testing "should throw when driver does not support required feature"
         (is (thrown-with-msg?
              ExceptionInfo
              #"Setting test-driver-feature-only-setting requires driver feature :actions, but the database does not support it"
-             (setting/validate-settable-for-db! setting-with-driver-feature database driver-supports-nothing?))))
+             (setting/validate-settable-for-db setting-with-driver-feature database driver-supports-nothing?))))
       (testing "should succeed for settings without driver-feature requirement"
-        (is (nil? (setting/validate-settable-for-db! setting-without-driver-feature database driver-supports-nothing?)))))))
+        (is (nil? (setting/validate-settable-for-db setting-without-driver-feature database driver-supports-nothing?)))))))
 
 ;;; ------------------------------------------------ Database-enabled Settings ----------------------------------------
 
@@ -1107,24 +1275,24 @@
     (is (some? test-enabled-for-db-setting))))
 
 (deftest validate-settable-for-db-enabled-test
-  (testing "validate-settable-for-db! validates database-specific enablement"
+  (testing "validate-settable-for-db validates database-specific enablement"
     (let [regular-database {:id 1 :engine :h2}
           routed-database  {:id 2 :engine :h2 :router_database_id 3}]
       (testing "should succeed when database passes enabled-for-db? predicate"
-        (is (nil? (setting/validate-settable-for-db! :test-enabled-for-db-setting
-                                                     regular-database
-                                                     (constantly true)))))
+        (is (nil? (setting/validate-settable-for-db :test-enabled-for-db-setting
+                                                    regular-database
+                                                    (constantly true)))))
       (testing "should throw when database fails enabled-for-db? predicate"
         (is (thrown-with-msg?
              ExceptionInfo
              #"Setting test-enabled-for-db-setting is not enabled for this database"
-             (setting/validate-settable-for-db! :test-enabled-for-db-setting
-                                                routed-database
-                                                (constantly true)))))
+             (setting/validate-settable-for-db :test-enabled-for-db-setting
+                                               routed-database
+                                               (constantly true)))))
       (testing "should succeed for settings without enabled-for-db? requirement"
-        (is (nil? (setting/validate-settable-for-db! :test-database-local-allowed-setting
-                                                     routed-database
-                                                     (constantly true))))))))
+        (is (nil? (setting/validate-settable-for-db :test-database-local-allowed-setting
+                                                    routed-database
+                                                    (constantly true))))))))
 
 (defsetting ^:private test-warn-vs-error-setting
   (deferred-tru "test Setting for warnings vs errors")
@@ -1159,22 +1327,14 @@
       (with-database db-with-both
         (testing "configured value is not returned"
           (is (= "default-value" (test-warn-vs-error-setting))))))
-    (testing "validate-settable-for-db! should only throw for error reasons"
+    (testing "validate-settable-for-db should only throw for error reasons"
       (testing "should not throw for warnings"
-        (is (nil? (setting/validate-settable-for-db! :test-warn-vs-error-setting db-with-warning every-feature))))
+        (is (nil? (setting/validate-settable-for-db :test-warn-vs-error-setting db-with-warning every-feature))))
       (testing "should throw for errors"
         (is (thrown-with-msg?
              ExceptionInfo
              #"Setting test-warn-vs-error-setting is not enabled for this database"
-             (setting/validate-settable-for-db! :test-warn-vs-error-setting db-with-error every-feature)))))))
-
-(deftest identity-hash-test
-  (testing "Settings are hashed based on the key"
-    (mt/with-temporary-setting-values [test-setting-1 "123"
-                                       test-setting-2 "123"]
-      (is (= "5f7f150c"
-             (serdes/raw-hash ["test-setting-1"])
-             (serdes/identity-hash (t2/select-one :model/Setting :key "test-setting-1")))))))
+             (setting/validate-settable-for-db :test-warn-vs-error-setting db-with-error every-feature)))))))
 
 (deftest enabled?-test
   (testing "Settings can be disabled"
@@ -1223,6 +1383,22 @@
            :feature    :test-feature
            :encryption :when-encryption-key-set)))))
 
+(deftest validate-settable-ex-data-test
+  (testing "Settings that can't be written report a status code, so the API doesn't surface them as a 500"
+    (testing "premium feature not available"
+      (mt/with-premium-features #{}
+        (is (= {:status-code 402
+                :status      "error-premium-feature-not-available"
+                :setting     "test-feature-setting"
+                :feature     :test-feature}
+               (try (test-feature-setting! "custom")
+                    (catch ExceptionInfo e (dissoc (ex-data e) :response/keys)))))))
+    (testing ":enabled? returns false"
+      (is (= {:status-code 400
+              :setting     "test-enabled-setting-default"}
+             (try (test-enabled-setting-default! "custom")
+                  (catch ExceptionInfo e (ex-data e))))))))
+
 ;;; ------------------------------------------------- Misc tests -------------------------------------------------------
 
 (defsetting ^:private test-no-default-setting
@@ -1266,6 +1442,10 @@
         (catch Exception e
           (is (= "Setting name 'retired-setting' is retired; use a different name instead"
                  (ex-message e))))))))
+
+(deftest ^:parallel llm-max-tokens-is-retired-test
+  (testing "the removed llm-max-tokens setting's name cannot be reused by a new setting"
+    (is (contains? @#'setting/retired-setting-names "llm-max-tokens"))))
 
 (deftest duplicated-setting-name
   (testing "can re-register a setting in the same ns (redefining or reloading ns)"
@@ -1596,6 +1776,38 @@
   (testing "Validation is a no-op if the CSV is valid"
     (is (nil? (get-parse-exception :csv "1, 2")))))
 
+(defsetting test-csv-custom-getter-setting
+  "Test setting - this only shows up in dev (CSV with a custom getter)"
+  :visibility :internal
+  :type       :csv
+  :encryption :no
+  :getter     (constantly []))
+
+(deftest csv-setting-ignored-lines-warning-test
+  (letfn [(warnings-about [env-var]
+            (mt/with-log-messages-for-level [messages [metabase.settings.models.setting :warn]]
+              (try
+                (setting/validate-settings-formatting!)
+                ;; A first line that fails validation throws after the warnings are logged, and only they matter here.
+                (catch Exception _))
+              (into [] (comp (map :message) (filter #(str/includes? % env-var))) (messages))))
+          (warnings [raw-value]
+            (mt/with-temp-env-var-value! [mb-test-csv-validation-setting raw-value]
+              (warnings-about "MB_TEST_CSV_VALIDATION_SETTING")))]
+    (testing "warns that only the first line of a multi-line env var is read"
+      (doseq [raw-value ["1,2\n3" "1,2\n\"3" "1,2\n\n3"]]
+        (testing (pr-str raw-value)
+          (is (= [(str "Only the first line of MB_TEST_CSV_VALIDATION_SETTING is used. "
+                       "Put comma-separated values on one line.")]
+                 (warnings raw-value))))))
+    (testing "says nothing about a setting with a custom getter, which may read every line"
+      (mt/with-temp-env-var-value! [mb-test-csv-custom-getter-setting "1\n2"]
+        (is (= [] (warnings-about "MB_TEST_CSV_CUSTOM_GETTER_SETTING")))))
+    (testing "says nothing about one line, blank lines after it, or a first line that fails validation instead"
+      (doseq [raw-value ["1,2" "1,2\n\n" "1,\"2"]]
+        (testing (pr-str raw-value)
+          (is (= [] (warnings raw-value))))))))
+
 (deftest invalid-csv-setting-eof-test
   (testing "Validation will throw an exception if a setting has invalid CSV via an environment variable"
     (let [ex (get-parse-exception :csv "1,2,2,\",,")]
@@ -1705,34 +1917,66 @@
 (deftest validation-completeness-test
   (let [formats-to-check (disj (set (keys (methods setting/get-value-of-type))) :string)]
     (testing "Every settings format has its redaction predicate defined"
-      (doseq [format formats-to-check]
-        (testing (format "We have defined a redaction multimethod for the %s format" format)
-          (is (some? (format (methods setting/may-contain-raw-token?)))))))
+      (doseq [fmt formats-to-check]
+        (testing (format "We have defined a redaction multimethod for the %s format" fmt)
+          (is (some? (fmt (methods setting/may-contain-raw-token?)))))))
     (testing "Every settings format has tests for its validation"
-      (doseq [format formats-to-check]
+      (doseq [fmt formats-to-check]
         ;; We operate on trust that tests are added along with this var
-        (testing (format "We have defined a setting for the %s validation tests" format)
-          (is (var? (resolve (ns-validation-setting-symbol format)))))))))
+        (testing (format "We have defined a setting for the %s validation tests" fmt)
+          (is (var? (resolve (ns-validation-setting-symbol fmt)))))))))
 
-(deftest migrate-encrypted-settings!-works
-  (testing "It works when a secret key is set"
+(deftest migrate-settings!-test
+  (testing "rows a version predating `value_with_aad` wrote get it filled in from `value` on startup"
+    (mt/with-temp-empty-app-db [_conn :h2]
+      (mdb/setup-db! :create-sample-content? false)
+      (encryption-test/with-secret-key "ABCDEFGH12345678"
+        (t2/delete! (t2/table-name :model/Setting) :key "toucan-name")
+        (t2/delete! (t2/table-name :model/Setting) :key "test-never-encrypted-setting")
+        ;; `value` only, as that version writes it: encrypted for a setting that encrypts, plaintext for one that does not
+        (t2/insert! (t2/table-name :model/Setting) [{:key "toucan-name", :value (encryption/encrypt "Lenny")}
+                                                    {:key "test-never-encrypted-setting", :value "foobar"}])
+        (mdb.setting/migrate-settings!)
+        (testing "an encrypted row's value is stored under its AAD"
+          (is (= "Lenny" (decrypt-setting-value :toucan-name (raw-setting-value-with-aad :toucan-name)))))
+        (testing "a plaintext row's value is too -- every setting's is, whatever its :encryption says"
+          (is (= "foobar" (decrypt-setting-value :test-never-encrypted-setting
+                                                 (raw-setting-value-with-aad :test-never-encrypted-setting)))))
+        (testing "and the values are readable again"
+          (setting.cache/restore-cache!)
+          (is (= "Lenny" (toucan-name))))
+        (testing "a row that already has a stored value is left byte-identical, whatever `value` says beside it"
+          (toucan-name! "Sad Can")
+          (let [before (raw-setting-value-with-aad :toucan-name)]
+            (t2/update! (t2/table-name :model/Setting) :key "toucan-name" {:value (encryption/encrypt "Bird Can")})
+            (mdb.setting/migrate-settings!)
+            (is (= before (raw-setting-value-with-aad :toucan-name)))
+            (is (= "Sad Can" (decrypt-setting-value :toucan-name (raw-setting-value-with-aad :toucan-name))))))))))
+
+(deftest migrate-settings!-writes-past-the-read-only-mode-guard-test
+  ;; The cloud-migration guard on Toucan DML (registered when `metabase.cloud-migration.models.cloud-migration`
+  ;; loads -- required above so this holds in a targeted run too) reads `read-only-mode` through the model before
+  ;; every update, and the model's read is strict. The backfill's writes must not go through it: here that row holds a
+  ;; plaintext value under a key, which the strict read rejects, and the backfill still has to get its other rows done.
+  (mt/with-temp-empty-app-db [_conn :h2]
+    (mdb/setup-db! :create-sample-content? false)
     (encryption-test/with-secret-key "ABCDEFGH12345678"
-      (t2/delete! :model/Setting :key "test-never-encrypted-setting")
-      (t2/insert! :setting {:key "test-never-encrypted-setting" :value (encryption/maybe-encrypt "foobar")})
-      ;; Sanity check: the value is encrypted
-      (is (not= "foobar" (actual-value-in-db :test-never-encrypted-setting)))
-      (setting/migrate-encrypted-settings!)
-      (is (= "foobar" (actual-value-in-db :test-never-encrypted-setting)))
-      (setting/migrate-encrypted-settings!)
-      (is (= "foobar" (actual-value-in-db :test-never-encrypted-setting)))))
-  (testing "It doesn't do anything when the secret key is not set"
-    (encryption-test/with-secret-key "ABCDEFGH12345678"
-      (t2/delete! :model/Setting :key "test-never-encrypted-setting")
-      (t2/insert! :setting {:key "test-never-encrypted-setting" :value (encryption/maybe-encrypt "foobar")}))
-    (encryption-test/with-secret-key nil
-      (is (not= "foobar" (actual-value-in-db :test-never-encrypted-setting)))
-      (setting/migrate-encrypted-settings!)
-      (is (not= "foobar" (actual-value-in-db :test-never-encrypted-setting))))))
+      (mdb/encrypt-db (mdb/db-type) (mdb/data-source) nil)
+      (t2/insert! (t2/table-name :model/Setting) [{:key "read-only-mode", :value "false", :value_with_aad "false"}
+                                                  {:key "toucan-name", :value (encryption/encrypt "Lenny")}])
+      (mdb.setting/migrate-settings!)
+      (is (= "Lenny" (decrypt-setting-value :toucan-name (raw-setting-value-with-aad :toucan-name)))))))
+
+(deftest setter-none-does-not-imply-encryption-test
+  (testing "`:setter :none` does not imply encryption -- it is decided by type or stated explicitly, like any setting"
+    (testing "a :setter :none setting of a plaintext type is not encrypted"
+      (is (= :no (:encryption (setting/resolve-setting :version)))))
+    (testing "a :setter :none setting that is secret or integrity-critical states it explicitly"
+      (is (= :when-encryption-key-set (:encryption (setting/resolve-setting :setup-token)))))
+    (testing "a :setter :none string setting must state `:encryption`, rather than defaulting to encrypted"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"`:encryption` is a required option"
+                            (#'setting/extract-encryption-or-default
+                             {:name :test-unstated-setter-none-setting :type :string :setter :none}))))))
 
 (deftest boolean-settings-default-to-never-encrypted
   (testing "Boolean settings default to never encrypted"
@@ -1806,6 +2050,27 @@
 (deftest deprecated-name-neither-set-test
   (is (nil? (setting/env-var-value :test-setting-with-deprecated-name)))
   (is (= [] (deprecated-env-var-warnings))))
+
+(deftest env-var-source-names-the-variable-actually-set-test
+  (testing "the value comes back with the name of the variable that supplied it, so a message about the value can
+           point at the variable the operator set rather than at one they did not"
+    (mt/with-temp-env-var-value! [mb-test-setting-with-deprecated-name "PRIMARY"]
+      (is (= ["MB_TEST_SETTING_WITH_DEPRECATED_NAME" "PRIMARY"]
+             (setting/env-var-source :test-setting-with-deprecated-name))))
+    (mt/with-temp-env-var-value! [mb-old-test-setting-name "LEGACY"]
+      (is (= ["MB_OLD_TEST_SETTING_NAME" "LEGACY"]
+             (setting/env-var-source :test-setting-with-deprecated-name))))
+    (testing "the primary wins when both are set"
+      (mt/with-temp-env-var-value! [mb-test-setting-with-deprecated-name "PRIMARY"
+                                    mb-old-test-setting-name             "LEGACY"]
+        (is (= ["MB_TEST_SETTING_WITH_DEPRECATED_NAME" "PRIMARY"]
+               (setting/env-var-source :test-setting-with-deprecated-name)))))
+    (testing "an empty primary means explicitly unset, and blocks the deprecated fallback"
+      (mt/with-temp-env-var-value! [mb-test-setting-with-deprecated-name ""
+                                    mb-old-test-setting-name             "LEGACY"]
+        (is (nil? (setting/env-var-source :test-setting-with-deprecated-name)))))
+    (testing "nil when neither is set"
+      (is (nil? (setting/env-var-source :test-setting-with-deprecated-name))))))
 
 (deftest deprecated-name-empty-primary-blocks-fallback-test
   (mt/with-temp-env-var-value! [mb-test-setting-with-deprecated-name ""
@@ -1888,3 +2153,16 @@
     (mt/with-temporary-setting-values [test-setting-1 "DB_VALUE"]
       (mt/with-temp-env-var-value! [mb-test-setting-1 "ENV_VALUE"]
         (is (= :env (setting/get-raw-value-source :test-setting-1)))))))
+
+(deftest set-value-stored-outside-cache-test
+  (testing "Setting a value that is already stored, but missing from the cache, keeps it"
+    (test-setting-1! nil)
+    (try
+      (t2/insert! (t2/table-name :model/Setting) :key "test-setting-1" :value "ABC")
+      (test-setting-1! "ABC")
+      (is (= "ABC" (t2/select-one-fn :value :model/Setting :key "test-setting-1")))
+      (test-setting-1! "DEF")
+      (is (= "DEF" (t2/select-one-fn :value :model/Setting :key "test-setting-1")))
+      (finally
+        (t2/delete! (t2/table-name :model/Setting) :key "test-setting-1")
+        (setting.cache/restore-cache!)))))

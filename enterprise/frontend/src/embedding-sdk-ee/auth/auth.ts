@@ -1,14 +1,14 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 // This file contains plugins that are needed to make the sdk bundle work.
 
 import type { AsyncThunkAction } from "@reduxjs/toolkit";
 
 import { EMBEDDING_SDK_PACKAGE_UNKNOWN_VERSION } from "build-configs/embedding-sdk/constants/versions";
 import {
-  connectToInstanceAuthSso,
-  jwtDefaultRefreshTokenFunction,
-  openSamlLoginPopup,
-  validateSession,
-} from "embedding/auth-common";
+  recordSdkInitMarks,
+  recordSdkPageMark,
+  recordSdkSsoLogin,
+} from "embedding-sdk-bundle/analytics/sdk-first-component-performance/event";
 import { getIsLocalhost } from "embedding-sdk-bundle/lib/get-is-localhost";
 import {
   PLUGIN_EMBEDDING_SDK_AUTH,
@@ -25,14 +25,22 @@ import type {
 import * as MetabaseError from "embedding-sdk-shared/errors";
 import { getSdkPackageVersion } from "embedding-sdk-shared/lib/get-build-info";
 import { getWindow } from "embedding-sdk-shared/lib/get-window";
+import { withSdkTimingMarks } from "embedding-sdk-shared/lib/with-sdk-timing-marks";
 import type { MetabaseAuthConfig } from "embedding-sdk-shared/types/auth-config";
 import type { SdkAuthState } from "embedding-sdk-shared/types/auth-state";
 import { SDK_AUTH_STATE_KEY } from "embedding-sdk-shared/types/auth-state";
-import { requestSessionTokenFromEmbedJs } from "metabase/embedding/embedding-iframe-sdk/utils";
 import {
-  sessionTokenHeaders,
-  setApiKeyHeader,
-} from "metabase/embedding/lib/embedding-request-auth";
+  connectToInstanceAuthSso,
+  jwtDefaultRefreshTokenFunction,
+  openSamlLoginPopup,
+  validateSession,
+} from "embedding/auth-common";
+import { PLUGIN_API } from "metabase/api/client";
+import {
+  currentUserApi,
+  loadCurrentUser,
+  refetchCurrentUser,
+} from "metabase/current-user";
 import {
   EMBEDDING_SDK_IFRAME_EMBEDDING_CONFIG,
   isEmbeddingEajs,
@@ -40,12 +48,12 @@ import {
 } from "metabase/embedding-sdk/config";
 import { samlTokenStorage } from "metabase/embedding-sdk/lib/saml-token-storage";
 import type { MetabaseEmbeddingSessionToken } from "metabase/embedding-sdk/types/refresh-token";
-import { PLUGIN_API, PLUGIN_EMBEDDING_SDK } from "metabase/plugins";
-import { loadSettings, refreshSiteSettings } from "metabase/redux/settings";
-import { refreshCurrentUser } from "metabase/redux/user";
+import { requestSessionTokenFromEmbedJs } from "metabase/embedding/embedding-iframe-sdk/utils";
+import { getSessionTokenHeaders } from "metabase/embedding/lib/auth/get-session-token-headers";
+import { setApiKeyHeader } from "metabase/embedding/lib/auth/set-api-key-header";
 import { createAsyncThunk } from "metabase/redux/utils";
+import { refetchSiteSettings, settingsApi } from "metabase/settings";
 import MetabaseSettings from "metabase/utils/settings";
-import type { Settings } from "metabase-types/api";
 
 const GET_OR_REFRESH_SESSION = "sdk/token/GET_OR_REFRESH_SESSION";
 
@@ -74,7 +82,7 @@ PLUGIN_EMBEDDING_SDK_AUTH.initAuth = async (
   // applies to the very request that triggered the refresh.
   const sessionTokenHandler = async () => {
     const session = await dispatch(getOrRefreshSession(authConfig)).unwrap();
-    return session?.id ? sessionTokenHeaders(session.id) : undefined;
+    return session?.id ? getSessionTokenHeaders(session.id) : undefined;
   };
 
   // Check if we can use the auth pre-fetched by the bootstrap chunk
@@ -103,16 +111,40 @@ PLUGIN_EMBEDDING_SDK_AUTH.initAuth = async (
           metabaseInstanceUrl: authConfig.metabaseInstanceUrl,
         }),
       );
-      dispatch(refreshCurrentUser.fulfilled(authState.user, "", undefined));
-      // Unjustified type cast. FIXME
-      dispatch(loadSettings(authState.siteSettings as Settings));
-      // Unjustified type cast. FIXME
-      MetabaseSettings.setAll(authState.siteSettings as Settings);
+      dispatch(
+        currentUserApi.util.upsertQueryData(
+          "getCurrentUser",
+          undefined,
+          authState.user,
+        ),
+      );
+      dispatch(
+        settingsApi.util.upsertQueryData(
+          "getSessionProperties",
+          undefined,
+          authState.siteSettings,
+        ),
+      );
+      // Add subscriptions so that the user and settings entries don't get deleted from the cache.
+      // RTK will delete entries with no subscribers if they are invalidated.
+      dispatch(loadCurrentUser());
+      dispatch(settingsApi.endpoints.getSessionProperties.initiate());
+      MetabaseSettings.setAll(authState.siteSettings);
 
       // The session handler emits the X-Metabase-Session header on every API
       // call, renewing the token when it expires.
-      PLUGIN_EMBEDDING_SDK.onBeforeRequestHandlers.getOrRefreshSessionHandler =
+      PLUGIN_API.onBeforeRequestHandlers.getOrRefreshSessionHandler =
         sessionTokenHandler;
+
+      // Auth was done in the bootstrap, so we use the values from the auth state.
+      recordSdkPageMark("init_end", authState.completedAtMs);
+      if (authState.initMarks) {
+        recordSdkInitMarks(authState.initMarks);
+      }
+      recordSdkSsoLogin({
+        method: "jwt",
+        isJwtProviderUriPassed: authState.isJwtProviderUriPassed === true,
+      });
 
       return;
     }
@@ -142,7 +174,7 @@ PLUGIN_EMBEDDING_SDK_AUTH.initAuth = async (
     // request and refreshes the token when it expires; later API calls pick it
     // up because the handler runs in the request pipeline. Call it once eagerly
     // to verify the session is valid before the app renders.
-    PLUGIN_EMBEDDING_SDK.onBeforeRequestHandlers.getOrRefreshSessionHandler =
+    PLUGIN_API.onBeforeRequestHandlers.getOrRefreshSessionHandler =
       sessionTokenHandler;
     try {
       // verify that the session is actually valid before proceeding
@@ -154,25 +186,29 @@ PLUGIN_EMBEDDING_SDK_AUTH.initAuth = async (
       if ((e as Error).name === "MetabaseError") {
         throw e;
       }
-      // Unjustified type cast. FIXME
+      // `instanceof Error` is unreliable here (see the TODO above)
       throw MetabaseError.REFRESH_TOKEN_BACKEND_ERROR(e as Error);
     }
   }
 
   // Fetch user and site settings
   const [user, siteSettings] = await Promise.all([
-    dispatch(refreshCurrentUser()),
-    dispatch(refreshSiteSettings()),
+    withSdkTimingMarks(recordSdkPageMark, "current_user", () =>
+      dispatch(refetchCurrentUser()),
+    ),
+    withSdkTimingMarks(recordSdkPageMark, "session_properties", () =>
+      dispatch(refetchSiteSettings()),
+    ),
   ]);
 
-  if (!user.payload) {
+  if (!user.data) {
     if (EMBEDDING_SDK_IFRAME_EMBEDDING_CONFIG.useExistingUserSession) {
       throw MetabaseError.EXISTING_USER_SESSION_FAILED();
     }
 
     throw MetabaseError.USER_FETCH_FAILED();
   }
-  if (!siteSettings.payload) {
+  if (!siteSettings.data) {
     throw MetabaseError.USER_FETCH_FAILED();
   }
 };
@@ -244,6 +280,9 @@ export const getOrRefreshSession = createAsyncThunk(
   },
 );
 
+PLUGIN_EMBEDDING_SDK_AUTH.getOrRefreshSession = (config, store) =>
+  store.dispatch(getOrRefreshSession(config)).unwrap();
+
 const getRefreshToken = async ({
   metabaseInstanceUrl,
   preferredAuthMethod,
@@ -257,24 +296,43 @@ const getRefreshToken = async ({
 
   const urlResponseJson = shouldSkipSsoDiscovery
     ? { method: "jwt", url: jwtProviderUri }
-    : await connectToInstanceAuthSso(metabaseInstanceUrl, {
-        preferredAuthMethod,
-        headers: getSdkRequestHeaders(),
-      });
+    : await withSdkTimingMarks(recordSdkPageMark, "sso_discovery", () =>
+        connectToInstanceAuthSso(metabaseInstanceUrl, {
+          preferredAuthMethod,
+          headers: getSdkRequestHeaders(),
+        }),
+      );
 
-  const { method, url: responseUrl, hash } = urlResponseJson || {};
+  const {
+    method,
+    url: responseUrl,
+    hash,
+    "saml-popup-url": samlPopupUrl,
+  } = urlResponseJson || {};
+
   if (method === "saml") {
-    const token = await openSamlLoginPopup(responseUrl);
-    samlTokenStorage.set(token);
+    recordSdkSsoLogin({ method: "saml" });
+    const sessionToken = await openSamlLoginPopup(
+      responseUrl,
+      metabaseInstanceUrl,
+      samlPopupUrl,
+    );
 
-    return token;
+    samlTokenStorage.set(sessionToken);
+
+    return sessionToken;
   }
   if (method === "jwt" && responseUrl) {
+    recordSdkSsoLogin({
+      method: "jwt",
+      isJwtProviderUriPassed: shouldSkipSsoDiscovery,
+    });
     return jwtDefaultRefreshTokenFunction(
       responseUrl,
       metabaseInstanceUrl,
       getSdkRequestHeaders(hash),
       customGetRequestToken,
+      recordSdkPageMark,
     );
   }
   throw MetabaseError.INVALID_AUTH_METHOD({ method });

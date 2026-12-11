@@ -1,4 +1,3 @@
-import cx from "classnames";
 import { t } from "ttag";
 
 import { EntityIcon } from "metabase/common/components/EntityIcon";
@@ -6,12 +5,13 @@ import {
   ActionIcon,
   Badge,
   Center,
+  Flex,
   Icon,
   Stack,
   Text,
   Tooltip,
 } from "metabase/ui";
-import visualizations from "metabase/visualizations";
+import { visualizations } from "metabase/viz-core";
 import type { VisualizationDisplay } from "metabase-types/api";
 
 import ChartTypeOptionS from "./ChartTypeOption.module.css";
@@ -34,21 +34,22 @@ export const ChartTypeOption = ({
 
   const displayName = visualization?.getUiName() ?? visualizationType;
   const iconName = visualization?.iconName;
-  const hasCustomIcon = !!visualization?.iconUrl;
 
   return (
     <Center pos="relative" data-testid="chart-type-option">
       <Stack
         align="center"
-        gap="xs"
+        gap="xxs"
         role="option"
         aria-selected={isSelected}
         data-testid={`${displayName}-container`}
       >
         <ActionIcon
-          w="3.125rem"
-          h="3.125rem"
+          variant="light"
+          size="lg"
           radius="xl"
+          aria-pressed={isSelected}
+          selected={isSelected}
           onClick={() => {
             if (isSelected) {
               onOpenSettings?.();
@@ -56,46 +57,30 @@ export const ChartTypeOption = ({
               onSelectVisualization(visualizationType);
             }
           }}
-          color="core-brand"
-          data-is-selected={isSelected}
-          variant={isSelected ? "filled" : "outline"}
-          className={cx(
-            ChartTypeOptionS.BorderedButton,
-            ChartTypeOptionS.VisualizationButton,
-          )}
+          className={ChartTypeOptionS.VisualizationButton}
           data-testid={`${displayName}-button`}
         >
           <EntityIcon
             name={iconName ?? "unknown"}
             iconUrl={visualization?.iconUrl}
             alt={displayName}
-            color={isSelected ? "core-white" : "core-brand"}
-            size={20}
-            style={
-              hasCustomIcon && isSelected
-                ? { filter: "brightness(0) invert(1)" }
-                : undefined
-            }
+            color="inherit"
           />
         </ActionIcon>
 
         {isSelected && onOpenSettings && (
-          <ActionIcon
+          <Flex
             pos="absolute"
             top="-0.5rem"
             right="-0.6rem"
-            radius="xl"
-            color="text-disabled"
-            variant="viewHeader"
-            bg="background_page-primary"
-            className={cx(
-              ChartTypeOptionS.BorderedButton,
-              ChartTypeOptionS.SettingsButton,
-            )}
-            onClick={() => onOpenSettings?.()}
+            bg="background_surface-primary"
+            bdrs="xl"
+            className={ChartTypeOptionS.SettingsButton}
           >
-            <Icon name="gear" size={16} />
-          </ActionIcon>
+            <ActionIcon radius="xl" onClick={() => onOpenSettings?.()}>
+              <Icon name="gear" size={16} />
+            </ActionIcon>
+          </Flex>
         )}
 
         <Text

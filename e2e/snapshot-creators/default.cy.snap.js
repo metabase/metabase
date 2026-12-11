@@ -110,7 +110,7 @@ describe("snapshots", () => {
     // interactive is not enabled in the snapshots as it requires a premium feature
     // updateSetting("enable-embedding-interactive", true);
     updateSetting("enable-embedding-sdk", true);
-    updateSetting("enable-embedding-static", true).then(() => {
+    updateSetting("enable-embedding-modular", true).then(() => {
       updateSetting("embedding-secret-key", METABASE_SECRET_KEY);
     });
     // dismiss the license token missing banner, not necessary to render it in every test
@@ -314,7 +314,7 @@ describe("snapshots", () => {
   }) {
     [ACCOUNTS_ID, ANALYTIC_EVENTS_ID, FEEDBACK_ID, INVOICES_ID].forEach(
       (id) => {
-        cy.request("PUT", `/api/table/${id}`, { visibility_type: "hidden" });
+        cy.request("PUT", `/api/table/${id}`, { data_layer: "hidden" });
       },
     );
   }

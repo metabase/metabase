@@ -7,7 +7,7 @@
 (def ^:private chunks
   "A representative chunk for each uiMessageChunkSchema union member."
   [{:type "text-start" :id "t1"}
-   {:type "text-delta" :id "t1" :delta "Hi" :providerMetadata {:openai {:x 1}}}
+   {:type "text-delta" :id "t1" :delta "Hi" :providerMetadata {:openai {:itemId "rs_1"}}}
    {:type "text-end" :id "t1"}
    {:type "error" :errorText "boom"}
    {:type "tool-input-start" :toolCallId "tc1" :toolName "search" :dynamic false}
@@ -47,7 +47,7 @@
    {:type "tool-search" :toolCallId "tc1" :state "approval-responded" :input {:q "x"}
     :approval {:id "ap1" :approved true :reason "ok"}}
    {:type "tool-search" :toolCallId "tc1" :state "output-available" :input {:q "x"}
-    :output {:rows []} :preliminary false}
+    :output {:output "No rows."} :preliminary false}
    {:type "tool-search" :toolCallId "tc1" :state "output-error" :input {:q "x"}
     :rawInput "{\"q\"" :errorText "failed"}
    {:type "tool-search" :toolCallId "tc1" :state "output-denied" :input {:q "x"}
@@ -67,9 +67,9 @@
   (is (nil? (mr/explain [:sequential ::schema.v2/ui-message-part] ui-message-parts))))
 
 (deftest ^:parallel aisdk-runtime-validator-equivalence-test
-  (testing "at-rest parts are open maps: the upstream validator strips undeclared keys rather than rejecting"
-    (is (mr/validate ::schema.v2/ui-message-part
-                     {:type "text" :text "hi" :somethingExtra 1})))
+  (testing "at-rest parts are closed maps: only the keys persistence writes are accepted"
+    (is (not (mr/validate ::schema.v2/ui-message-part
+                          {:type "text" :text "hi" :somethingExtra 1}))))
   (testing "wire chunks are closed maps: the upstream validator rejects undeclared keys"
     (is (not (mr/validate ::schema.v2/ui-message-chunk
                           {:type "text-start" :id "t1" :somethingExtra 1}))))
@@ -84,6 +84,48 @@
                           {:type "tool-search" :toolCallId "tc1" :state "input-available"
                            :input {} :approval {:id "a1"}})))))
 
+(deftest ^:parallel output-error-stores-the-failure-class-and-code-test
+  (let [tool-part    {:type "tool-search" :toolCallId "tc1" :state "output-error" :input {:q "x"}
+                      :errorText "failed"}
+        dynamic-part {:type "dynamic-tool" :toolName "mcp_tool" :toolCallId "tc1" :state "output-error"
+                      :input {:q "x"} :errorText "failed"}]
+    (testing "both output-error parts accept the class and the code of the failure"
+      (doseq [part        [tool-part dynamic-part]
+              error-class ["validation" "recoverable" "unrecoverable"]]
+        (testing (str (:type part) " " error-class)
+          (is (nil? (mr/explain ::schema.v2/ui-message-part
+                                (assoc part
+                                       :errorClass error-class
+                                       :errorCode  "metabase.metabot.tools.recoverable.common/not-found")))))))
+    (testing "a class outside the three classes is rejected"
+      (is (not (mr/validate ::schema.v2/ui-message-part (assoc tool-part :errorClass "fatal" :errorCode "x")))))
+    (testing "a code that history cannot replay is rejected"
+      (doseq [part [tool-part dynamic-part]]
+        (testing (str (:type part) " with an empty code")
+          (is (not (mr/validate ::schema.v2/ui-message-part
+                                (assoc part :errorClass "recoverable" :errorCode "")))))
+        (testing (str (:type part) " with a whitespace-only code")
+          (is (not (mr/validate ::schema.v2/ui-message-part
+                                (assoc part :errorClass "recoverable" :errorCode " ")))))
+        (testing (str (:type part) " with a code that is not a string")
+          (doseq [code [42 {:a 1} nil]]
+            (is (some? (mr/explain ::schema.v2/ui-message-part
+                                   (assoc part :errorClass "recoverable" :errorCode code))))))))
+    (testing "the other states reject the two keys"
+      (is (not (mr/validate ::schema.v2/ui-message-part
+                            {:type "tool-search" :toolCallId "tc1" :state "output-available"
+                             :output {:output "No rows."} :errorClass "recoverable"})))
+      (is (not (mr/validate ::schema.v2/ui-message-part
+                            {:type "tool-search" :toolCallId "tc1" :state "input-available"
+                             :input {} :errorCode "x"}))))))
+
+(deftest ^:parallel text-origin-test
+  (testing "a stored text part can record that the agent loop added it"
+    (is (nil? (mr/explain ::schema.v2/message-data [{:type "text" :text "hi" :state "done" :origin "agent-loop"}]))))
+  (testing "no other origin is valid"
+    (doseq [origin ["llm" "model" "agent"]]
+      (is (not (mr/validate ::schema.v2/message-data [{:type "text" :text "hi" :state "done" :origin origin}]))))))
+
 (deftest ^:parallel tool-approval-shape-test
   (testing "approval-requested approvals carry only an id"
     (let [part {:type "tool-search" :toolCallId "tc1" :state "approval-requested"
@@ -97,7 +139,7 @@
       (is (not (mr/validate ::schema.v2/ui-message-part (update part :approval dissoc :approved))))))
   (testing "output-available approvals must be approved"
     (let [part {:type "tool-search" :toolCallId "tc1" :state "output-available"
-                :input {:q "x"} :output {:rows []} :approval {:id "ap1" :approved true}}]
+                :input {:q "x"} :output {:output "No rows."} :approval {:id "ap1" :approved true}}]
       (is (mr/validate ::schema.v2/ui-message-part part))
       (is (not (mr/validate ::schema.v2/ui-message-part (assoc-in part [:approval :approved] false))))))
   (testing "output-denied approvals must be denied"
@@ -112,4 +154,4 @@
                          :role  "assistant"
                          :parts [{:type "text" :text "Hello"}
                                  {:type "tool-search" :toolCallId "tc1" :state "output-available"
-                                  :input {:q "x"} :output {:rows []}}]}))))
+                                  :input {:q "x"} :output {:output "No rows."}}]}))))

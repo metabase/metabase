@@ -10,17 +10,27 @@
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.audit-app.core :as audit]
+   [metabase.permissions-rest.db :as permissions-rest.db]
    [metabase.permissions-rest.schema :as permissions-rest.schema]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.models.data-permissions :as data-permissions]
    [metabase.permissions.schema :as permissions.schema]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [toucan2.core :as t2]))
+   [toucan2.realize :as t2.realize]))
 
 (set! *warn-on-reflection* true)
+
+(mr/def ::opts
+  [:map {:closed true}
+   [:group-id  {:optional true} [:maybe pos-int?]]
+   [:group-ids {:optional true} [:maybe [:sequential pos-int?]]]
+   [:db-id     {:optional true} [:maybe pos-int?]]
+   [:audit?    {:optional true} [:maybe :boolean]]
+   [:perm-type {:optional true} [:maybe ::permissions.schema/data-permission-type]]])
 
 ;; See also: [[permissions.schema/data-permissions]]
 (def ^:private ->api-keys
@@ -69,11 +79,14 @@
   (when-not (ellide? type value)
     [(->api-keys type) ((->api-vals type) value)]))
 
+(mr/def ::schema->table-id->perm-value
+  [:map-of :string [:map-of nat-int? ::permissions.schema/data-permission-value]])
+
 (mu/defn- api-table-perms
   "Helper to transform 'leaf' values with table-level schemas in the data permissions graph into an API-style data permissions value.
    Coalesces permissions at the schema level if all table-level permissions within a schema are identical."
   [type :- ::permissions.schema/data-permission-type
-   schema->table-id->api-val]
+   schema->table-id->api-val :- ::schema->table-id->perm-value]
   (let [transform-val         (fn [perm-val] ((->api-vals type) perm-val))
         coalesce-or-transform (fn [table-id->perm]
                                 (let [unique-perms (set (vals table-id->perm))]
@@ -129,10 +142,7 @@
   For every db in the incoming graph, adds on admin permissions."
   [api-graph {:keys [db-id group-ids group-id audit?]}]
   (let [admin-group-id (u/the-id (perms/admin-group))
-        db-ids         (if db-id [db-id] (t2/select-pks-vec :model/Database
-                                                            {:where [:and
-                                                                     (when-not audit? [:not= :id audit/audit-db-id])
-                                                                     [:= :router_database_id nil]]}))]
+        db-ids         (if db-id [db-id] (permissions-rest.db/non-destination-database-ids (when-not audit? audit/audit-db-id)))]
     ;; Don't add admin perms when we're fetching the perms for a specific non-admin group or set of groups
     (if (or (= group-id admin-group-id)
             (contains? (set group-ids) admin-group-id)
@@ -150,10 +160,7 @@
   This is not stored in the data-permissions table, so we add it to the graph for the API."
   [api-graph {:keys [db-id group-ids group-id audit?]}]
   (let [data-analyst-group-id (u/the-id (perms/data-analyst-group))
-        db-ids                (if db-id [db-id] (t2/select-pks-vec :model/Database
-                                                                   {:where [:and
-                                                                            (when-not audit? [:not= :id audit/audit-db-id])
-                                                                            [:= :router_database_id nil]]}))]
+        db-ids                (if db-id [db-id] (permissions-rest.db/non-destination-database-ids (when-not audit? audit/audit-db-id)))]
     ;; Don't add data analyst perms when we're fetching perms for a specific non-data-analyst group
     (if (or (= group-id data-analyst-group-id)
             (contains? (set group-ids) data-analyst-group-id)
@@ -206,25 +213,24 @@
   "Reducible of the raw `data_permissions` rows for the given `opts`. Using a reducible (rather than realizing the full
   result set) keeps the row data out of memory -- we reduce each row into the graph as it streams from the app DB.
   Ordered by `(group_id, db_id)` so that all rows for a given (group, db) arrive contiguously, which lets
-  [[reduce-into-graph]] finalize and compact each (group, db) perm-map without buffering the whole graph."
+  [[reduce-into-graph]] finalize and compact each (group, db) perm-map without buffering the whole graph.
+
+  Rows are fetched with a raw query rather than a model select, and realized one at a time: key access on unrealized
+  result-set rows goes through toucan2's deferred-row machinery on every lookup, which benchmarked ~15x slower than
+  realizing each row once and reading plain map keys. The raw query skips the model transforms, so `:type` and
+  `:value` arrive as strings and are keywordized here."
   [{:keys [group-id group-ids db-id perm-type audit?]}]
-  (t2/reducible-select [:model/DataPermissions
-                        [:perm_type :type]
-                        [:group_id :group-id]
-                        [:perm_value :value]
-                        [:db_id :db-id]
-                        [:schema_name :schema]
-                        [:table_id :table-id]]
-                       {:where    [:and
-                                   (when perm-type [:= :perm_type (u/qualified-name perm-type)])
-                                   (when db-id [:= :db_id db-id])
-                                   (when group-id [:= :group_id group-id])
-                                   (when group-ids [:in :group_id group-ids])
-                                   (when-not audit? [:not= :db_id audit/audit-db-id])
-                                   [:not-in :db_id {:select [:id]
-                                                    :from   [:metabase_database]
-                                                    :where  [:not= :router_database_id nil]}]]
-                        :order-by [:group_id :db_id]}))
+  (eduction
+   (map (fn [row]
+          (-> (t2.realize/realize row)
+              (update :type keyword)
+              (update :value keyword))))
+   (permissions-rest.db/data-permissions-reducible
+    {:perm-type             perm-type
+     :db-id                 db-id
+     :group-id              group-id
+     :group-ids             group-ids
+     :excluded-database-id  (when-not audit? audit/audit-db-id)})))
 
 (defn- add-perm
   "Reducing step that accumulates one `data_permissions` row's value into its (group, db) `perm-map`, at either a
@@ -241,8 +247,8 @@
 
   `reducible` MUST be ordered by `(group_id, db_id)` so each (group, db)'s rows arrive contiguously: we accumulate one
   raw perm-map at a time and commit it as soon as its group ends, so the full raw table-level graph -- which can be on
-  the order of a gigabyte -- is never materialized. (The rows are transient, cursor-backed instances, so they can't be
-  buffered and grouped after the fact, e.g. via `partition-by`.)"
+  the order of a gigabyte -- is never materialized. (Buffering and grouping after the fact, e.g. via `partition-by`,
+  would materialize the whole result set.)"
   [reducible finalize]
   (let [commit (fn [graph path perm-map]
                  (if (nil? path)
@@ -265,8 +271,11 @@
   "Returns a tree representation of all data permissions. Can be optionally filtered by group ID, database ID,
   and/or permission type. This is intended to power the permissions editor in the admin panel, and should not be used
   for permission enforcement, as it will read much more data than necessary."
-  [& {:as opts}]
+  [& {:as opts} :- [:maybe ::opts]]
   (reduce-into-graph (data-perms-reducible opts) collapse-uniform-view-data))
+
+(defn- maybe-hide-tenant-groups [groups]
+  (apply dissoc groups (perms/hidden-tenant-group-ids (keys groups))))
 
 (mu/defn api-graph :- ::permissions-rest.schema/data-permissions-graph
   "Converts the backend representation of the data permissions graph to the representation we send over the API. Mainly
@@ -274,17 +283,13 @@
   - Converts DB key names to API key names
   - Converts DB value names to API value names
   - Nesting: see [[rename-perm]] to see which keys in `graph` affect which paths in the api permission-graph
-  - Adds sandboxed entries, and impersonations to graph"
+  - Adds sandboxed entries, and impersonations to graph
+  - Hides tenant-group entries when the Tenants feature is disabled, mirroring the visibility rules used by the
+    permissions group listing endpoints."
   ([]
    (api-graph {}))
 
-  ([& {:as opts}
-    :- [:map
-        [:group-id  {:optional true} [:maybe pos-int?]]
-        [:group-ids {:optional true} [:maybe [:sequential pos-int?]]]
-        [:db-id     {:optional true} [:maybe pos-int?]]
-        [:audit?    {:optional true} [:maybe :boolean]]
-        [:perm-type {:optional true} [:maybe ::permissions.schema/data-permission-type]]]]
+  ([& {:as opts} :- [:maybe ::opts]]
    {:revision (perms/latest-permissions-revision-id)
     :groups (-> (reduce-into-graph (data-perms-reducible opts)
                                    (fn [perm-map]
@@ -295,17 +300,18 @@
                 (add-sandboxes-to-permissions-graph opts)
                 (add-impersonations-to-permissions-graph opts)
                 (add-admin-perms-to-permissions-graph opts)
-                (add-data-analyst-perms-to-permissions-graph opts))}))
+                (add-data-analyst-perms-to-permissions-graph opts)
+                (maybe-hide-tenant-groups))}))
 
 ;;; ---------------------------------------- Updating permissions -----------------------------------------------------
 
-(defenterprise delete-gtaps-if-needed-after-permissions-change!
+(defenterprise delete-sandboxes-for-permissions-change!
   "Delete GTAPs (sandboxes) that are no longer needed after the permissions graph is updated. This is EE-specific --
   OSS impl is a no-op, since sandboxes are an EE-only feature."
   metabase-enterprise.sandbox.models.permissions.delete-sandboxes
   [_])
 
-(defenterprise delete-impersonations-if-needed-after-permissions-change!
+(defenterprise delete-connection-impersonations-for-permissions-change!
   "Delete connection impersonation policies that are no longer needed after the permissions graph is updated. This is
   EE-specific -- OSS impl is a no-op, since connection impersonation is an EE-only feature."
   metabase-enterprise.impersonation.models
@@ -380,52 +386,35 @@
 
 (defn- add-implications:db-level
   [desired group-id db-id perm-type db-value]
-  (cond-> desired
-    (and (= perm-type :perms/create-queries) (not= db-value :no))
-    (update [group-id db-id :perms/view-data]
-            #(merge % {nil {:perm_value :unrestricted :schema_name nil}}))
-
-    (and (= perm-type :perms/view-data) (= db-value :blocked))
-    (-> (update [group-id db-id :perms/create-queries]
-                #(merge % {nil {:perm_value :no :schema_name nil}}))
-        (update [group-id db-id :perms/download-results]
-                #(merge % {nil {:perm_value :no :schema_name nil}})))
-
-    (and (= perm-type :perms/view-data) (not= db-value :unrestricted))
-    (update [group-id db-id :perms/transforms]
-            #(merge % {nil {:perm_value :no :schema_name nil}}))
-
-    (and (= perm-type :perms/create-queries) (not= db-value :query-builder-and-native))
-    (update [group-id db-id :perms/transforms]
-            #(merge % {nil {:perm_value :no :schema_name nil}}))))
+  (reduce (fn [desired {:keys [applies? implied-type implied-value]}]
+            (cond-> desired
+              (applies? db-value)
+              (update [group-id db-id implied-type]
+                      #(merge % {nil {:perm_value implied-value :schema_name nil}}))))
+          desired
+          (perms/permission-implications perm-type false)))
 
 (defn- add-implications:table-level
   [desired group-id db-id perm-type table-entries]
-  (cond-> desired
-    (= perm-type :perms/create-queries)
-    (update [group-id db-id :perms/view-data]
-            #(merge %
-                    (into {}
-                          (keep (fn [[tid {:keys [perm_value schema_name]}]]
-                                  (when (not= perm_value :no)
-                                    [tid {:perm_value :unrestricted :schema_name schema_name}])))
-                          table-entries)))
+  (reduce (fn [desired {:keys [applies? implied-type implied-value database-wide?]}]
+            (cond
+              (not database-wide?)
+              (update desired [group-id db-id implied-type]
+                      #(merge %
+                              (into {}
+                                    (keep (fn [[tid {:keys [perm_value schema_name]}]]
+                                            (when (applies? perm_value)
+                                              [tid {:perm_value implied-value :schema_name schema_name}])))
+                                    table-entries)))
 
-    (= perm-type :perms/view-data)
-    (-> (update [group-id db-id :perms/create-queries]
-                #(merge %
-                        (into {}
-                              (keep (fn [[tid {:keys [perm_value schema_name]}]]
-                                      (when (= perm_value :blocked)
-                                        [tid {:perm_value :no :schema_name schema_name}])))
-                              table-entries)))
-        (update [group-id db-id :perms/download-results]
-                #(merge %
-                        (into {}
-                              (keep (fn [[tid {:keys [perm_value schema_name]}]]
-                                      (when (= perm_value :blocked)
-                                        [tid {:perm_value :no :schema_name schema_name}])))
-                              table-entries))))))
+              (some (comp applies? :perm_value) (vals table-entries))
+              (update desired [group-id db-id implied-type]
+                      #(merge % {nil {:perm_value implied-value :schema_name nil}}))
+
+              :else
+              desired))
+          desired
+          (perms/permission-implications perm-type true)))
 
 (defn- add-implications
   "Given a desired-state map and entries just added for a perm-type, merges in implied permission changes.
@@ -462,7 +451,7 @@
   "Expands a db-level permission value to table-level entries for all tables in the db.
    :query-builder-and-native becomes :query-builder per table since it can only be db-level."
   [perm-value all-tables]
-  (let [table-value (if (= perm-value :query-builder-and-native) :query-builder perm-value)]
+  (let [table-value (perms/table-level-value perm-value)]
     (into {}
           (map (fn [{:keys [id schema]}]
                  [id {:perm_value table-value :schema_name schema}]))
@@ -535,16 +524,33 @@
   (= (into #{} (map row-signature) current-rows)
      (into #{} (map row-signature) desired-rows)))
 
+(defn- active-table-values
+  "The value of each of `active-tables` in `rows`, from its own row or else from the database-level row."
+  [rows active-tables]
+  (let [db-value        (some #(when-not (:table_id %) (:perm_value %)) rows)
+        table-id->value (into {} (keep (fn [{:keys [table_id perm_value]}] (when table_id [table_id perm_value]))) rows)]
+    (into {} (map (fn [{:keys [id]}] [id (get table-id->value id db-value)])) active-tables)))
+
+(defn- keeps-active-table-values?
+  "Whether `current-rows` hold rows of inactive tables and `desired-rows` change no value of the active tables."
+  [current-rows desired-rows all-tables]
+  (let [inactive-ids  (into #{} (comp (remove :active) (map :id)) all-tables)
+        active-tables (filter :active all-tables)]
+    (and (some (comp inactive-ids :table_id) current-rows)
+         (= (active-table-values current-rows active-tables)
+            (active-table-values desired-rows active-tables)))))
+
 (defn- compute-diff
   "Given the desired state, current permissions index, and tables-by-db,
-   returns {:to-delete [id ...] :to-insert [row-map ...]}."
+   returns {:to-delete [id ...] :to-insert [row-map ...]}, keeping the rows of a tuple whose active tables keep their values."
   [desired-state current-perms-index tables-by-db]
   (reduce-kv
    (fn [acc [group-id db-id perm-type] desired-entries]
      (let [current-rows (get current-perms-index [group-id db-id perm-type] [])
            all-tables   (get tables-by-db db-id [])
            desired-rows (finalize-tuple group-id db-id perm-type desired-entries current-rows all-tables)]
-       (if (rows-match? current-rows desired-rows)
+       (if (or (rows-match? current-rows desired-rows)
+               (keeps-active-table-values? current-rows desired-rows all-tables))
          acc
          (-> acc
              (update :to-delete into (keep :id) current-rows)
@@ -573,6 +579,39 @@
                                (:name (perms/data-analyst-group)))
                           {:status-code 400})))))))
 
+(defn- check-transforms-permissions!
+  [graph current-perms]
+  (doseq [[group-id db-updates] graph
+          [db-id db-changes] db-updates
+          :when (= (:transforms db-changes) :yes)]
+    (let [create-queries (if (contains? db-changes :create-queries)
+                           (:create-queries db-changes)
+                           (some (fn [{:keys [table_id perm_value]}]
+                                   (when (nil? table_id) perm_value))
+                                 (get current-perms [group-id db-id :perms/create-queries])))]
+      (when (not= create-queries :query-builder-and-native)
+        (throw (ex-info (tru "Transforms permission requires \"Query builder and native\" data access for the database.")
+                        {:status-code 400}))))))
+
+(defenterprise check-native-access-without-sandboxes!
+  "Throw a 400 if a group in `native-group-db-ids`, a set of `[group-id db-id]` pairs being granted native query
+  access, would also have a sandbox on that database once `graph` is applied. OSS impl is a no-op, since sandboxes are
+  an EE-only feature."
+  metabase-enterprise.sandbox.models.permissions.delete-sandboxes
+  [_graph _native-group-db-ids])
+
+(defn- check-native-access-compatible-with-sandboxes!
+  "Native queries bypass sandboxing, so a group can't be granted native access to a database it has a sandbox on.
+  Sandboxing a Table for a group that already has native access is fine: creating the sandbox revokes it."
+  [graph]
+  (check-native-access-without-sandboxes!
+   graph
+   (into #{}
+         (for [[group-id db-updates] graph
+               [db-id db-changes]    db-updates
+               :when                 (= :query-builder-and-native (:create-queries db-changes))]
+           [group-id db-id]))))
+
 (defn check-audit-db-permissions
   "Check that the changes coming in does not attempt to change audit database permission. Admins should
   change these permissions implicitly via collection permissions."
@@ -588,25 +627,33 @@
 (mu/defn update-data-perms-graph!*
   "Takes an API-style perms graph and sets the permissions in the database accordingly.
    Uses bulk operations to minimize database round-trips."
-  ([graph]
+  ([graph :- [:map-of
+              ::permissions-rest.schema/group-id
+              [:maybe [:map-of ::permissions-rest.schema/id ::permissions-rest.schema/db-perms]]]]
    (let [affected-group-ids  (keys graph)
          affected-db-ids     (into #{} (mapcat keys) (vals graph))
          all-tables          (when (seq affected-db-ids)
-                               (t2/select [:model/Table :id :db_id :schema]
-                                          :db_id [:in affected-db-ids]))
+                               (permissions-rest.db/tables-for-databases affected-db-ids))
          tables-by-db-schema (group-by (juxt :db_id :schema) all-tables)
          tables-by-db        (group-by :db_id all-tables)
          current-perms       (or (perms/index-database-permissions affected-group-ids affected-db-ids) {})
          desired-state       (compute-desired-state graph tables-by-db-schema)
          {:keys [to-delete to-insert]} (compute-diff desired-state current-perms tables-by-db)]
      (validate-blocked-permissions! graph)
+     (check-transforms-permissions! graph current-perms)
+     (check-native-access-compatible-with-sandboxes! graph)
      (when (seq to-delete)
-       (perms/batch-delete-permissions! to-delete))
+       (data-permissions/delete-data-permissions! to-delete))
      (when (seq to-insert)
-       (perms/batch-insert-permissions! to-insert))))
+       (data-permissions/create-data-permissions! to-insert))))
 
   ;; The following arity is provided solely for convenience for tests/REPL usage
-  ([ks :- [:vector :any] new-value]
+  ([ks        :- [:vector [:or :int :string :keyword]]
+    new-value :- [:or
+                  ::permissions.schema/data-permission-value
+                  [:map-of ::permissions.schema/data-permission-type ::permissions.schema/data-permission-value]
+                  [:ref ::permissions-rest.schema/schemas]
+                  [:ref ::permissions-rest.schema/db-perms]]]
    (-> (api-graph)
        :groups
        (assoc-in ks new-value)
@@ -622,11 +669,16 @@
          (check-data-analyst-locked-permissions group-updates)
          (check-audit-db-permissions group-updates)
          (update-data-perms-graph!* group-updates)
-         (delete-impersonations-if-needed-after-permissions-change! group-updates)
-         (delete-gtaps-if-needed-after-permissions-change! group-updates)))))
+         (delete-connection-impersonations-for-permissions-change! group-updates)
+         (delete-sandboxes-for-permissions-change! group-updates)))))
 
   ;; The following arity is provided solely for convenience for tests/REPL usage
-  ([ks :- [:vector :any] new-value]
+  ([ks        :- [:vector [:or :int :string :keyword]]
+    new-value :- [:or
+                  ::permissions.schema/data-permission-value
+                  [:map-of ::permissions.schema/data-permission-type ::permissions.schema/data-permission-value]
+                  [:ref ::permissions-rest.schema/schemas]
+                  [:ref ::permissions-rest.schema/db-perms]]]
    (-> (api-graph)
        (assoc-in (cons :groups ks) new-value)
        update-data-perms-graph!)))

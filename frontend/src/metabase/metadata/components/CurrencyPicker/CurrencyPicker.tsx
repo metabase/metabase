@@ -30,6 +30,7 @@ export const CurrencyPicker = ({
   return (
     <Select
       comboboxProps={{
+        keepMounted: false,
         middlewares: {
           flip: true,
           size: {
@@ -49,24 +50,17 @@ export const CurrencyPicker = ({
           <SelectItem selected={selected}>
             <Icon name={selected ? "check" : "empty"} />
 
-            <Flex align="center" flex="1" gap="xs" justify="space-between">
+            <Flex align="center" flex="1" gap="xxs" justify="space-between">
               <span>{item.option.label}</span>
 
-              <Text
-                c="text-disabled"
-                className={S.symbol}
-                flex="0 0 auto"
-                lh="1rem"
-              >
-                {SYMBOLS[item.option.value]}
-              </Text>
+              <span className={S.symbol}>{SYMBOLS[item.option.value]}</span>
             </Flex>
           </SelectItem>
         );
       }}
       rightSection={
-        <Flex align="center" gap="xs" pos="relative">
-          <Text c="text-disabled" pos="absolute" px="sm" right="100%">
+        <Flex align="center" gap="xxs" pos="relative">
+          <Text c="text-secondary" pos="absolute" px="sm" right="100%">
             {SYMBOLS[value]}
           </Text>
 

@@ -1,156 +1,90 @@
+import { useState } from "react";
 import { t } from "ttag";
 
-import { DatabaseConnectionHealthInfo } from "metabase/admin/databases/components/DatabaseConnectionHealthInfo";
-import { Label } from "metabase/admin/databases/components/DatabaseFeatureComponents";
 import {
-  DatabaseInfoSection,
-  DatabaseInfoSectionDivider,
-} from "metabase/admin/databases/components/DatabaseInfoSection";
-import { useUpdateDatabaseMutation } from "metabase/api";
-import { useConfirmation } from "metabase/common/hooks/use-confirmation";
-import { useToast } from "metabase/common/hooks/use-toast";
-import {
-  hasAdminConnectionDetails,
-  hasDbRoutingEnabled,
-  hasFeature,
-  hasWorkspacesEnabled,
-  isDbModifiable,
-} from "metabase/common/utils/database";
-import type { WorkspaceDatabaseSectionProps } from "metabase/plugins/oss/workspaces";
-import { Link } from "metabase/router";
-import {
-  Alert,
-  Box,
-  Button,
-  FixedSizeIcon,
-  Group,
-  Stack,
-  Switch,
-} from "metabase/ui";
-import * as Urls from "metabase/urls";
+  Description,
+  Error,
+  Label,
+} from "metabase/admin/databases/components/DatabaseFeatureComponents";
+import { DatabaseInfoSection } from "metabase/admin/databases/components/DatabaseInfoSection";
+import { getErrorMessage } from "metabase/api/utils/errors";
+import { hasDbRoutingEnabled } from "metabase/common/utils/database";
+import type { WorkspaceDatabaseSectionProps } from "metabase/plugins";
+import { Alert, Box, Flex, Icon, Switch } from "metabase/ui";
 
+const WORKSPACES_SETTING = "database-enable-workspaces";
+const DRIVER_FEATURE_MISSING = "driver-feature-missing";
+
+/**
+ * The Workspaces section of a database's admin page. Renders nothing when the token lacks workspaces (the
+ * setting is absent from `settingsAvailable`) or the database's driver does not support them.
+ */
 export function WorkspaceDatabaseSection({
   database,
+  settingsAvailable,
+  updateDatabase,
 }: WorkspaceDatabaseSectionProps) {
-  const [updateDatabase] = useUpdateDatabaseMutation();
-  const { modalContent, show: showConfirmation } = useConfirmation();
-  const [sendToast] = useToast();
+  const [error, setError] = useState<string | null>(null);
 
-  const isEnabled = hasWorkspacesEnabled(database);
-  const hasAdminConnection = hasAdminConnectionDetails(database);
-  const isDbRoutingEnabled = hasDbRoutingEnabled(database);
-
-  if (!isDbModifiable(database) || !hasFeature(database, "workspace")) {
+  const availability = settingsAvailable?.[WORKSPACES_SETTING];
+  if (database.is_attached_dwh || availability === undefined) {
     return null;
   }
 
-  const handleToggle = async (value: boolean) => {
-    const { error } = await updateDatabase({
-      id: database.id,
-      settings: { "database-enable-workspaces": value },
-    });
-    if (error) {
-      sendToast({
-        message: t`Failed to enable Workspaces`,
-        toastColor: "feedback-negative",
-        icon: "warning",
-      });
-    }
-  };
+  const disabledReason = availability.enabled
+    ? undefined
+    : availability.reasons[0];
+  if (disabledReason?.key === DRIVER_FEATURE_MISSING) {
+    return null;
+  }
 
-  const handleRemove = () => {
-    showConfirmation({
-      title: t`Remove connection?`,
-      message: t`Any features that depend on it will stop working.`,
-      confirmButtonText: t`Remove`,
-      onConfirm: async () => {
-        const { error } = await updateDatabase({
-          id: database.id,
-          admin_details: null,
-        });
-        if (error) {
-          sendToast({
-            message: t`Failed to remove connection`,
-            toastColor: "feedback-negative",
-          });
-        }
-      },
-    });
+  const isEnabled = database.settings?.[WORKSPACES_SETTING] ?? false;
+  const isRoutingEnabled = hasDbRoutingEnabled(database);
+  const isSwitchDisabled =
+    disabledReason !== undefined || (!isEnabled && isRoutingEnabled);
+
+  const handleToggle = async (enabled: boolean) => {
+    setError(null);
+    try {
+      await updateDatabase({
+        id: database.id,
+        settings: { [WORKSPACES_SETTING]: enabled },
+      });
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
   };
 
   return (
     <DatabaseInfoSection
       name={t`Workspaces`}
-      description={t`Workspaces isolate transformed tables into a separate schema so you can build and test changes before syncing them back to production.`}
+      description={t`Allow isolated workspaces on this database. They're created externally via the API, and each one gets its own schema and warehouse user.`}
       data-testid="workspace-database-section"
     >
-      <Group justify="space-between">
-        <Box>
-          <Label htmlFor="workspace-enable-toggle">{t`Enable workspaces`}</Label>
-        </Box>
+      <Flex align="center" justify="space-between" mb="xxs">
+        <Label htmlFor="workspaces-toggle">{t`Enable workspaces`}</Label>
         <Switch
-          id="workspace-enable-toggle"
+          id="workspaces-toggle"
           checked={isEnabled}
-          disabled={isDbRoutingEnabled}
+          disabled={isSwitchDisabled}
           onChange={(event) => handleToggle(event.currentTarget.checked)}
         />
-      </Group>
+      </Flex>
+      <Box maw="22.5rem">
+        {error && <Error>{error}</Error>}
+        {disabledReason && <Description>{disabledReason.message}</Description>}
+      </Box>
 
-      {isDbRoutingEnabled && (
-        <>
-          <DatabaseInfoSectionDivider />
-          <Alert
-            variant="light"
-            color="info"
-            icon={<FixedSizeIcon name="info" />}
-            mb="md"
-          >
-            {t`Workspaces can't be enabled when database routing is enabled.`}
-          </Alert>
-        </>
+      {isRoutingEnabled && (
+        <Alert
+          size="compact"
+          variant="light"
+          icon={<Icon name="info" />}
+          mt="md"
+        >
+          {t`Workspaces can't be enabled when database routing is enabled.`}
+        </Alert>
       )}
-
-      {isEnabled && (
-        <>
-          <DatabaseInfoSectionDivider />
-          <Stack gap={hasAdminConnection ? "md" : 0}>
-            <Box fw="bold" lh="lg">{t`Admin database connection`}</Box>
-            <Group justify="space-between">
-              {hasAdminConnection ? (
-                <DatabaseConnectionHealthInfo
-                  databaseId={database.id}
-                  connectionType="admin"
-                />
-              ) : (
-                <Box c="text-secondary">
-                  {t`Used to create isolated schemas and temporary users for workspaces.`}
-                </Box>
-              )}
-              <Group>
-                <Button
-                  component={isDbRoutingEnabled ? undefined : Link}
-                  to={Urls.editDatabaseAdminConnection(database.id)}
-                  disabled={isDbRoutingEnabled}
-                >
-                  {hasAdminConnection
-                    ? t`Edit connection details`
-                    : t`Add admin connection`}
-                </Button>
-                {hasAdminConnection && (
-                  <Button
-                    variant="filled"
-                    color="feedback-negative"
-                    onClick={handleRemove}
-                  >
-                    {t`Remove admin connection`}
-                  </Button>
-                )}
-              </Group>
-            </Group>
-          </Stack>
-        </>
-      )}
-      {modalContent}
     </DatabaseInfoSection>
   );
 }

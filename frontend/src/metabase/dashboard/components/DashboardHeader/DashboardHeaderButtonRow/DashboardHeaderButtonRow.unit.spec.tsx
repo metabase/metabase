@@ -1,15 +1,16 @@
 import userEvent from "@testing-library/user-event";
 
 import { setupBookmarksEndpoints } from "__support__/server-mocks";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
+import {
+  createMockDashboardState,
+  createMockStoreDashboard,
+} from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, screen, within } from "__support__/ui";
 import type { DashboardActionKey } from "metabase/dashboard/components/DashboardHeader/DashboardHeaderButtonRow/types";
 import { DASHBOARD_APP_ACTIONS } from "metabase/dashboard/containers/DashboardApp/DashboardApp";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
-import {
-  createMockDashboardState,
-  createMockStoreDashboard,
-} from "metabase/redux/store/mocks";
 import { Route } from "metabase/router";
 import type { IconName } from "metabase-types/api";
 import {
@@ -71,6 +72,10 @@ const DASHBOARD_EXPECTED_DATA_MAP: Record<
     icon: "share",
     tooltip: "Share",
   },
+  [DASHBOARD_ACTION.DASHBOARD_SUBSCRIPTIONS_BUTTON]: {
+    icon: "subscription",
+    tooltip: "Subscriptions",
+  },
   [DASHBOARD_ACTION.REFRESH_WIDGET]: {
     icon: "clock",
     tooltip: "Auto-refresh",
@@ -87,6 +92,10 @@ const DASHBOARD_EXPECTED_DATA_MAP: Record<
   [DASHBOARD_ACTION.DASHBOARD_INFO]: {
     icon: "info",
     tooltip: "More info",
+  },
+  [DASHBOARD_ACTION.AUTO_REFRESH_INDICATOR]: {
+    icon: "clock",
+    tooltip: "Auto-refresh",
   },
   [DASHBOARD_ACTION.DASHBOARD_ACTION_MENU]: {
     icon: "ellipsis",
@@ -111,6 +120,11 @@ const setup = ({
   isPublic,
   isAnalyticsDashboard,
   isAdmin = false,
+  hasEmailSetup = true,
+  hasSlackSetup = true,
+  refreshPeriod = null,
+  canWrite = true,
+  isArchived = false,
 }: Partial<{
   isEditing: boolean;
   hasModelActionsEnabled: boolean;
@@ -118,8 +132,17 @@ const setup = ({
   isPublic: boolean;
   isAnalyticsDashboard: boolean;
   isAdmin: boolean;
+  hasEmailSetup: boolean;
+  hasSlackSetup: boolean;
+  refreshPeriod: number | null;
+  canWrite: boolean;
+  isArchived: boolean;
 }>) => {
   setupBookmarksEndpoints([]);
+  setupNotificationChannelsEndpoints({
+    email: { configured: hasEmailSetup },
+    slack: { configured: hasSlackSetup },
+  });
 
   const MOCK_DATABASE = createMockDatabase({
     settings: {
@@ -130,6 +153,8 @@ const setup = ({
   const MOCK_DASHCARD = createMockDashboardCard();
   const MOCK_DASHBOARD = createMockDashboard({
     dashcards: [MOCK_DASHCARD],
+    can_write: canWrite,
+    archived: isArchived,
   });
   const MOCK_STORE_DASHBOARD = createMockStoreDashboard({
     ...MOCK_DASHBOARD,
@@ -152,9 +177,9 @@ const setup = ({
   return renderWithProviders(
     <Route
       path="*"
-      component={() => (
+      element={
         <MockDashboardContext
-          refreshPeriod={null}
+          refreshPeriod={refreshPeriod}
           onRefreshPeriodChange={jest.fn()}
           setRefreshElapsedHook={jest.fn()}
           isFullscreen={isFullscreen}
@@ -169,7 +194,7 @@ const setup = ({
             isAnalyticsDashboard={isAnalyticsDashboard}
           />
         </MockDashboardContext>
-      )}
+      }
     ></Route>,
     {
       storeInitialState: {
@@ -301,7 +326,7 @@ describe("DashboardHeaderButtonRow", () => {
         expectedButtons: [
           DASHBOARD_ACTION.EDIT_DASHBOARD,
           DASHBOARD_ACTION.DASHBOARD_SHARING,
-          DASHBOARD_ACTION.REFRESH_WIDGET,
+          DASHBOARD_ACTION.DASHBOARD_SUBSCRIPTIONS_BUTTON,
           DASHBOARD_ACTION.DASHBOARD_HEADER_ACTION_DIVIDER,
           DASHBOARD_ACTION.DASHBOARD_BOOKMARK,
           DASHBOARD_ACTION.DASHBOARD_INFO,
@@ -335,6 +360,97 @@ describe("DashboardHeaderButtonRow", () => {
       await expectButtonsToExistInHeader({
         expectedButtons: [DASHBOARD_ACTION.FULLSCREEN_TOGGLE],
       });
+    });
+
+    it("should not show the auto-refresh indicator when auto-refresh is off", () => {
+      setup({ isEditing: false, isAdmin: true, refreshPeriod: null });
+
+      const buttons = screen.getAllByTestId("dashboard-header-row-button");
+      const buttonKeys = buttons.map((button) =>
+        button.getAttribute("data-element-id"),
+      );
+      expect(buttonKeys).not.toContain(DASHBOARD_ACTION.AUTO_REFRESH_INDICATOR);
+    });
+
+    it("should show the auto-refresh indicator to the left of the overflow menu when auto-refresh is on", async () => {
+      setup({ isEditing: false, isAdmin: true, refreshPeriod: 60 });
+
+      await expectButtonsToStrictMatchHeader({
+        expectedButtons: [
+          DASHBOARD_ACTION.EDIT_DASHBOARD,
+          DASHBOARD_ACTION.DASHBOARD_SHARING,
+          DASHBOARD_ACTION.DASHBOARD_SUBSCRIPTIONS_BUTTON,
+          DASHBOARD_ACTION.DASHBOARD_HEADER_ACTION_DIVIDER,
+          DASHBOARD_ACTION.DASHBOARD_BOOKMARK,
+          DASHBOARD_ACTION.DASHBOARD_INFO,
+          DASHBOARD_ACTION.AUTO_REFRESH_INDICATOR,
+          DASHBOARD_ACTION.DASHBOARD_ACTION_MENU,
+        ],
+        checkLength: true,
+      });
+    });
+
+    it("should show the auto-refresh indicator in fullscreen when auto-refresh is on", async () => {
+      setup({ isEditing: false, isFullscreen: true, refreshPeriod: 60 });
+
+      await expectButtonsToExistInHeader({
+        expectedButtons: [DASHBOARD_ACTION.AUTO_REFRESH_INDICATOR],
+      });
+    });
+  });
+
+  describe("when the user can write to the dashboard", () => {
+    it("should offer to edit its settings from the dashboard menu", async () => {
+      setup({ isEditing: false, canWrite: true });
+
+      await userEvent.click(
+        screen.getByRole("button", { name: /Move, trash, and more/ }),
+      );
+
+      expect(await screen.findByText("Enter fullscreen")).toBeInTheDocument();
+      expect(screen.getByText("Edit settings")).toBeInTheDocument();
+    });
+  });
+
+  describe("when the user cannot write to the dashboard", () => {
+    it("should only offer to duplicate it from the dashboard menu (metabase#15280)", async () => {
+      setup({ isEditing: false, canWrite: false });
+
+      await userEvent.click(
+        screen.getByRole("button", { name: /Move, trash, and more/ }),
+      );
+
+      expect(await screen.findByText("Duplicate")).toBeInTheDocument();
+      expect(screen.getByText("Enter fullscreen")).toBeInTheDocument();
+      expect(screen.queryByText("Edit settings")).not.toBeInTheDocument();
+      expect(screen.queryByText("Move")).not.toBeInTheDocument();
+      expect(screen.queryByText("Move to trash")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("when the dashboard is archived", () => {
+    it("should hide the edit, sharing, auto-refresh, bookmark and overflow buttons", () => {
+      setup({
+        isEditing: false,
+        isAdmin: true,
+        refreshPeriod: 60,
+        isArchived: true,
+      });
+
+      expect(screen.getByLabelText("info icon")).toBeInTheDocument();
+      [
+        "pencil icon",
+        "share icon",
+        "subscription icon",
+        "clock icon",
+        "bookmark icon",
+        "ellipsis icon",
+      ].forEach((iconLabel) => {
+        expect(screen.queryByLabelText(iconLabel)).not.toBeInTheDocument();
+      });
+      expect(
+        screen.queryByTestId("sharing-menu-button"),
+      ).not.toBeInTheDocument();
     });
   });
 

@@ -2,13 +2,14 @@
   "Schemas and functions shared by different `metabase.sync.sync-metadata.fields.*` namespaces."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.sync.interface :as i]
+   [metabase.sync.schema :as sync.schema]
    [metabase.sync.util :as sync-util]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
 (set! *warn-on-reflection* true)
 
@@ -18,13 +19,13 @@
 
 (mr/def ::TableMetadataFieldWithID
   [:merge
-   i/TableMetadataField
+   ::sync.schema/table-metadata-field
    [:map
     [:id                             ::lib.schema.id/field]
     [:nested-fields {:optional true} [:set [:ref ::TableMetadataFieldWithID]]]]])
 
 (def TableMetadataFieldWithID
-  "Schema for `TableMetadataField` with an included ID of the corresponding Metabase Field object.
+  "Schema for `::sync.schema/table-metadata-field` with an included ID of the corresponding Metabase Field object.
   `our-metadata` is always returned in this format. (The ID is needed in certain places so we know which Fields to
   retire, and the parent ID of any nested-fields.)"
   [:ref ::TableMetadataFieldWithID])
@@ -37,14 +38,15 @@
     [:nested-fields {:optional true} [:set [:ref ::TableMetadataFieldWithOptionalID]]]]])
 
 (def TableMetadataFieldWithOptionalID
-  "Schema for either `i/TableMetadataField` (`db-metadata`) or `TableMetadataFieldWithID` (`our-metadata`)."
+  "Schema for either `::sync.schema/table-metadata-field` (`db-metadata`) or `TableMetadataFieldWithID`
+  (`our-metadata`)."
   [:ref ::TableMetadataFieldWithOptionalID])
 
 (mu/defn field-metadata-name-for-logging :- :string
-  "Return a 'name for logging' for a map that conforms to the `TableMetadataField` schema.
+  "Return a 'name for logging' for a map that conforms to the `::sync.schema/table-metadata-field` schema.
 
       (field-metadata-name-for-logging table field-metadata) ; -> \"Table 'venues' Field 'name'\""
-  [table :- i/TableInstance field-metadata :- TableMetadataFieldWithOptionalID]
+  [table :- ::warehouse-schema.schema/table field-metadata :- TableMetadataFieldWithOptionalID]
   (format "%s %s '%s'" (sync-util/name-for-logging table) "Field" (:name field-metadata)))
 
 (defn canonical-name
@@ -55,7 +57,7 @@
 
 (mu/defn semantic-type :- [:maybe ms/FieldSemanticOrRelationType]
   "Determine a the appropriate `semantic-type` for a Field with `field-metadata`."
-  [field-metadata :- [:maybe i/TableMetadataField]]
+  [field-metadata :- [:maybe ::sync.schema/table-metadata-field]]
   (and field-metadata
        (or (:semantic-type field-metadata)
            (when (:pk? field-metadata) :type/PK))))

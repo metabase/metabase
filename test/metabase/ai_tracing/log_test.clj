@@ -4,7 +4,6 @@
    ;; needed to install a recording logger factory for the MDC-routing probe; no util.log equivalent
    ^{:clj-kondo/ignore [:discouraged-namespace]}
    [clojure.tools.logging]
-   ^{:clj-kondo/ignore [:discouraged-namespace]}
    [clojure.tools.logging.impl]
    [metabase.ai-tracing.core :as ait]
    [metabase.ai-tracing.log :as ait.log]
@@ -133,7 +132,6 @@
         (is (= :ok (ait/with-eval-session nil (ait/with-llm-call {} :ok))))
         (is (= [] (entries messages)))))))
 
-#_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
 (defn- recording-logger-factory
   "A tools.logging factory that records the Log4j2 ThreadContext present at each write."
   [sink]

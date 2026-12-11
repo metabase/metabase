@@ -2,7 +2,6 @@
   (:require
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.test :refer [are deftest is testing]]
-   [clojure.walk :as walk]
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -27,10 +26,7 @@
 (deftest ^:parallel describe-query-test
   (let [query (-> (lib.tu/venues-query)
                   (lib/aggregate (lib/sum (meta/field-metadata :venues :price))))
-        ;; wrong arity: there's a bug in our Kondo config, see
-        ;; https://metaboat.slack.com/archives/C04DN5VRQM6/p1679022185079739?thread_ts=1679022025.317059&cid=C04DN5VRQM6
-        query (-> #_{:clj-kondo/ignore [:invalid-arity]}
-               (lib/filter query (lib/= (meta/field-metadata :venues :name) "Toucannery"))
+        query (-> (lib/filter query (lib/= (meta/field-metadata :venues :name) "Toucannery"))
                   (lib/breakout (meta/field-metadata :venues :category-id))
                   (lib/order-by (meta/field-metadata :venues :id))
                   (lib/limit 100))]
@@ -81,18 +77,19 @@
                                          :fields [[:field (meta/id :venues :id) nil]]
                                          :filters [[:= [:expression "math"] 2]]}}))))
   (testing "filling in works for nested join queries"
-    (let [clause (as-> (lib/expression (lib.tu/venues-query) "CC" (lib/+ 1 1)) $q
-                   (lib/join-clause $q [(lib/= (meta/field-metadata :venues :id)
-                                               (lib/expression-ref $q "CC"))]))
-          query (lib/join (lib.tu/venues-query) clause)
-          ;; Make a legacy query but don't put types in :field and :expression
-          converted-query (lib.convert/->mbql5
-                           (walk/postwalk
-                            (fn [node]
-                              (if (map? node)
-                                (dissoc node :base-type :effective-type)
-                                node))
-                            (lib.convert/->legacy-MBQL query)))]
+    ;; A legacy query without types in :field and :expression
+    (let [converted-query (lib.convert/->mbql5
+                           {:database (meta/id)
+                            :type     :query
+                            :query    {:source-table (meta/id :venues)
+                                       :joins        [{:fields       :all
+                                                       :strategy     :left-join
+                                                       :alias        "Venues_2"
+                                                       :condition    [:=
+                                                                      [:field (meta/id :venues :id) {:join-alias "Venues_2"}]
+                                                                      [:expression "CC"]]
+                                                       :source-query {:source-table (meta/id :venues)
+                                                                      :expressions  {"CC" [:+ 1 1]}}}]}})]
       (is (=? {:stages [{:joins [{:conditions [[:= {}
                                                 [:field {:base-type :type/BigInteger} (meta/id :venues :id)]
                                                 [:expression
@@ -195,7 +192,6 @@
 
 (deftest ^:parallel can-run-test
   (mu/disable-enforcement
-    #_{:clj-kondo/ignore [:equals-true]}
     (are [can-run? card-type query]
          (if (= card-type :question)
            (= can-run? (lib.query/can-run query card-type) (lib.query/can-preview query))
@@ -204,6 +200,7 @@
       false :question (assoc (lib.tu/venues-query) :database nil) ; database unknown - no permissions
       true  :question (lib/native-query meta/metadata-provider "SELECT")
       false :question (lib/native-query meta/metadata-provider "")
+      false :metric   (lib/native-query meta/metadata-provider "SELECT")
       false :metric   (lib.tu/venues-query)
       true  :metric   (-> (lib.tu/venues-query)
                           (lib/aggregate (lib/count)))
@@ -226,9 +223,12 @@
                           (lib/aggregate (lib/count))
                           (lib/breakout (meta/field-metadata :people :created-at))
                           (lib/breakout (meta/field-metadata :people :birth-date)))
-      false :metric   (-> (lib/query meta/metadata-provider (meta/table-metadata :people))
+      true  :metric   (-> (lib/query meta/metadata-provider (meta/table-metadata :people))
                           (lib/aggregate (lib/count))
                           (lib/breakout (meta/field-metadata :people :name)))
+      true  :metric   (-> (lib/query meta/metadata-provider (meta/table-metadata :people))
+                          (lib/aggregate (lib/count))
+                          (lib/breakout (meta/field-metadata :people :id)))
       false  :metric  (-> (lib.tu/venues-query)
                           (lib/aggregate (lib/count))
                           (lib/append-stage)
@@ -236,13 +236,13 @@
 
 (deftest ^:parallel can-save?-test
   (mu/disable-enforcement
-    #_{:clj-kondo/ignore [:equals-true]}
     (are [can-save? card-type query]
          (= can-save? (lib.query/can-save? query card-type))
       true  :question (lib.tu/venues-query)
       false :question (assoc (lib.tu/venues-query) :database nil)           ; database unknown - no permissions
       true  :question (lib/native-query meta/metadata-provider "SELECT")
       false :question (lib/native-query meta/metadata-provider "")
+      false :metric   (lib/native-query meta/metadata-provider "SELECT")
       false :metric   (lib.tu/venues-query)
       true  :metric   (-> (lib.tu/venues-query)
                           (lib/aggregate (lib/count)))
@@ -262,9 +262,12 @@
                           (lib/aggregate (lib/count))
                           (lib/breakout (meta/field-metadata :people :created-at))
                           (lib/breakout (meta/field-metadata :people :birth-date)))
-      false :metric   (-> (lib/query meta/metadata-provider (meta/table-metadata :people))
+      true  :metric   (-> (lib/query meta/metadata-provider (meta/table-metadata :people))
                           (lib/aggregate (lib/count))
                           (lib/breakout (meta/field-metadata :people :id)))
+      true  :metric   (-> (lib/query meta/metadata-provider (meta/table-metadata :people))
+                          (lib/aggregate (lib/count))
+                          (lib/breakout (meta/field-metadata :people :name)))
       false  :metric  (-> (lib.tu/venues-query)
                           (lib/aggregate (lib/count))
                           (lib/append-stage)
@@ -526,8 +529,7 @@
                        (lib/aggregate (lib/sum (meta/field-metadata :venues :price)))
                        (lib/breakout (meta/field-metadata :venues :category-id))
                        (lib/breakout (meta/field-metadata :venues :latitude))
-                       (lib/breakout (meta/field-metadata :venues :longitude))
-                       lib.convert/->legacy-MBQL)}
+                       (lib/breakout (meta/field-metadata :venues :longitude)))}
         base-mp (lib.tu/mock-metadata-provider
                  meta/metadata-provider
                  {:cards [(assoc base-card :id question-id           :type :question)
@@ -542,8 +544,7 @@
                       :source-card-id model-id
                       :dataset-query
                       (-> (lib/query base-mp (lib.metadata/card base-mp model-id))
-                          (lib/aggregate (lib/count))
-                          lib.convert/->legacy-MBQL)
+                          (lib/aggregate (lib/count)))
                       :type :metric}]})]
     (is (=? {:lib/type :mbql/query
              :database (meta/id)
@@ -616,7 +617,7 @@
            :database 1
            :stages   [{:lib/type      :mbql.stage/native
                        :native        "SELECT * FROM table WHERE {{checkin_date}};"
-                       :template-tags [{:dimension    [:field {} 2]
+                       :template-tags [{:field-id 2
                                         :display-name "Checkin Date"
                                         :name         "checkin_date"
                                         :type         :dimension
@@ -629,7 +630,7 @@
                                             :display-name "Checkin Date"
                                             :type         :dimension
                                             :widget-type  :date/all-options
-                                            :dimension    [:field 2 nil]}}}))))
+                                            :field-id     2}}}))))
 
 #?(:clj
    (deftest ^:synchronized query-from-legacy-error-containment-test
@@ -641,7 +642,18 @@
            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Error creating query from legacy query"
                                  (lib/query meta/metadata-provider legacy)))))
        (testing "a fatal Error thrown while converting a legacy query propagates unwrapped"
+         ;; ->mbql5 is a multimethod, which with-dynamic-fn-redefs refuses; plain with-redefs is required
          #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
          (with-redefs [lib.convert/->mbql5 (fn [& _] (throw (Error. "boom")))]
            (is (thrown? Error
                         (lib/query meta/metadata-provider legacy))))))))
+
+(deftest ^:parallel with-parameters-test
+  (let [query      (lib/native-query meta/metadata-provider "SELECT * FROM venues WHERE id = {{id}}")
+        parameters [{:id "id" :type :number :target [:variable [:template-tag "id"]] :value 1}]]
+    (testing "the query carries the given parameters"
+      (is (= parameters (:parameters (lib/with-parameters query parameters)))))
+    (testing "new parameters replace the old ones"
+      (is (= [] (:parameters (lib/with-parameters (lib/with-parameters query parameters) [])))))
+    (testing "nil removes them"
+      (is (not (contains? (lib/with-parameters (lib/with-parameters query parameters) nil) :parameters))))))

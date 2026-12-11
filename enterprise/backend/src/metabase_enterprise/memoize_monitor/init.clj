@@ -8,24 +8,18 @@
 
   - `:metabase-memoize/cache-size`             -- number of entries
 
-  This lives in enterprise because the monitored caches span both OSS and enterprise modules
-  ([[metabase-enterprise.serialization.dump]]); an OSS namespace cannot depend on enterprise code. OSS-only builds get
-  no memoize-cache telemetry.
+  It is an enterprise feature, so OSS-only builds get no memoize-cache telemetry.
 
   Only caches built with [[clojure.core.memoize]] (`memo`, `ttl`, and
   [[metabase.app-db.core/memoize-for-application-db]], which is built on `memo`) can be measured, because their
   backing cache is reachable through the memoized function's metadata."
   (:require
-   [metabase-enterprise.serialization.dump :as serialization.dump]
    [metabase.analytics-interface.core :as analytics.interface]
    [metabase.analytics.core :as analytics]
-   [metabase.audit-app.impl :as audit-app.impl]
-   [metabase.collections.models.collection :as collection]
    [metabase.driver.util :as driver.u]
    [metabase.models.interface :as mi]
-   [metabase.util.log :as log]
-   [metabase.warehouse-schema.models.field :as schema.field]
-   [metabase.warehouses.models.database :as database])
+   [metabase.serialization.core :as serialization]
+   [metabase.util.log :as log])
   (:import
    (clojure.core.memoize PluggableMemoization)))
 
@@ -34,16 +28,10 @@
 (def ^:private monitored-cache-vars
   "The vars holding the memoization caches whose sizes we export. Each must hold a [[clojure.core.memoize]]-backed
   function (see the namespace docstring)."
-  [#'schema.field/field-id->table-id
-   #'database/table-id->database-id
-   #'database/db-id->router-db-id
-   #'audit-app.impl/memoized-select-audit-entity*
-   #'driver.u/memoized-supports?*
+  [#'driver.u/memoized-supports?*
    #'driver.u/memoized-features*
    #'mi/cached-encrypted-json-out
-   #'collection/can-access-root-collection?
-   #'collection/visible-collection-ids*
-   #'serialization.dump/serialization-sorted-map])
+   #'serialization/serialization-sorted-map])
 
 (defn- cache-object
   "The backing cache of a [[clojure.core.memoize]]-memoized function `f`, or `nil` if it isn't reachable. The returned
@@ -63,7 +51,8 @@
         {:cache      (str (symbol cache-var))
          :entries    entries}))
     (catch Exception e
-      (log/warn e "Error measuring memoization cache size" {:cache (str (symbol cache-var))}))))
+      (log/warn "Error measuring memoization cache size" {:cache (str (symbol cache-var))
+                                                          :error (ex-message e)}))))
 
 (defn- all-cache-stats
   []

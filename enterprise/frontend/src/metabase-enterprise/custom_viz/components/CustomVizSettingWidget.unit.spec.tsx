@@ -1,14 +1,23 @@
+import { render, screen, waitFor } from "@testing-library/react";
 import type { WidgetMount } from "custom-viz";
 import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 
-import { render, screen, waitFor } from "__support__/ui";
+import type { CustomVizSettingWidgetProps } from "metabase/viz-core";
+import { createMockCustomVizPluginRuntime } from "metabase-types/api/mocks";
 
-import { wrapPluginWidget } from "../widget-mount";
+import { type PluginWidgetProps, wrapPluginWidget } from "../widget-mount";
 
 import { CustomVizSettingWidget } from "./CustomVizSettingWidget";
 
-type TestWidgetProps = { title?: string; value?: number };
+type TestWidgetProps = PluginWidgetProps & { title?: string };
+
+const WIDGET_PROPS: CustomVizSettingWidgetProps = {
+  id: "custom:demo-viz:setting",
+  value: 1,
+  onChange: jest.fn(),
+  onChangeSettings: jest.fn(),
+};
 
 function TestWidget({ title }: TestWidgetProps) {
   return (
@@ -49,7 +58,11 @@ function prepareWidget(pluginId = 1) {
     widgetContainer = container;
     return pluginMount(container, initialProps);
   };
-  const mount = wrapPluginWidget(widgetMount, pluginId);
+  const mount = wrapPluginWidget(
+    widgetMount,
+    createMockCustomVizPluginRuntime({ id: pluginId }),
+    "custom:demo-viz:",
+  );
   return {
     mount,
     getMountCalls: () => mountCalls,
@@ -59,15 +72,18 @@ function prepareWidget(pluginId = 1) {
 
 function setup({
   pluginId = 1,
-  widgetProps = { title: "Setting 1" },
+  widgetProps,
 }: {
-  widgetProps?: TestWidgetProps;
+  widgetProps?: Partial<CustomVizSettingWidgetProps>;
   pluginId?: number;
 }) {
   const { mount, getMountCalls, getWidgetContainer } = prepareWidget(pluginId);
 
   const { rerender, unmount } = render(
-    <CustomVizSettingWidget mount={mount} widgetProps={widgetProps} />,
+    <CustomVizSettingWidget
+      mount={mount}
+      widgetProps={{ ...WIDGET_PROPS, title: "Setting 1", ...widgetProps }}
+    />,
   );
 
   return {
@@ -95,7 +111,7 @@ describe("CustomVizSettingWidget", () => {
     rerender(
       <CustomVizSettingWidget
         mount={mount}
-        widgetProps={{ title: "Settings 2" }}
+        widgetProps={{ ...WIDGET_PROPS, title: "Settings 2" }}
       />,
     );
 
@@ -125,17 +141,5 @@ describe("CustomVizSettingWidget", () => {
     await waitFor(() => {
       expect(getWidgetContainer()).toHaveAttribute("data-plugin-sandbox", "11");
     });
-  });
-
-  it("mounts the plugin inside a host-controlled wrapper the plugin cannot tag", async () => {
-    const { getWidgetContainer } = setup({ pluginId: 11 });
-
-    await waitFor(() => {
-      expect(getWidgetContainer()).toHaveAttribute("data-plugin-sandbox", "11");
-    });
-
-    const wrapper = getWidgetContainer()?.parentElement;
-    expect(wrapper).not.toBeNull();
-    expect(wrapper).not.toHaveAttribute("data-plugin-sandbox");
   });
 });

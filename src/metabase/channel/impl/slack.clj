@@ -3,8 +3,8 @@
    [clojure.string :as str]
    [metabase.appearance.core :as appearance]
    [metabase.channel.core :as channel]
-   [metabase.channel.impl.util :as impl.util]
    [metabase.channel.render.core :as channel.render]
+   [metabase.channel.render.markdown :as markdown]
    [metabase.channel.shared :as channel.shared]
    [metabase.channel.slack :as slack]
    [metabase.channel.urls :as urls]
@@ -13,8 +13,7 @@
    [metabase.system.core :as system]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]
-   [metabase.util.markdown :as markdown]))
+   [metabase.util.malli :as mu]))
 
 (defn- notification-recipient->channel
   "Returns the Slack channel target for a raw-value notification recipient.
@@ -57,7 +56,7 @@
      (format "*%s*\n%s" (:name parameter) (shared.params/value-string parameter (system/site-locale)))
      attachment-text-length-limit)
     (catch Throwable e
-      (log/errorf e "Error rendering filter %s; skipping it" (:name parameter)))))
+      (log/errorf "Error rendering filter %s; skipping it: %s" (:id parameter) (ex-message e)))))
 
 (defn- parameter-fields
   [parameters]
@@ -77,7 +76,7 @@
 
 (defn- text->markdown-section
   [text]
-  (let [mrkdwn (markdown/process-markdown text :slack)]
+  (let [mrkdwn (markdown/process-markdown text :slack (system/site-url))]
     (when (not (str/blank? mrkdwn))
       {:type "section"
        :text {:type "mrkdwn"
@@ -104,19 +103,23 @@
   ([part]
    (part->sections! {} part))
   ([all-params part]
+   (part->sections! all-params part nil))
+  ([all-params part timezone]
    (let [part (channel.shared/maybe-realize-data-rows part)]
      (case (:type part)
        :card
        (binding [urls/*dashcard-parameters* all-params]
-         (let [{:keys [card dashcard result]}         part
-               {card-id :id card-name :name :as card} card
-               title                                  (or (-> dashcard :visualization_settings :card.title)
-                                                          card-name)
-               rendered-info                          (channel.render/render-pulse-card :inline (channel.render/defaulted-timezone card) card dashcard result)
-               title-link                             (if dashcard
-                                                        (urls/dashcard-url dashcard)
-                                                        (when-not (= :table-editable (:display card))
-                                                          (urls/card-url card-id)))]
+         (let [{:keys [card dashcard result goal-values]} part
+               {card-id :id card-name :name :as card}     card
+               title                                      (or (-> dashcard :visualization_settings :card.title)
+                                                              card-name)
+               rendered-info                              (channel.render/render-pulse-card
+                                                           :inline (or timezone (channel.render/defaulted-timezone card)) card dashcard result
+                                                           {:channel.render/goal-values goal-values})
+               title-link                                 (if dashcard
+                                                            (urls/dashcard-url dashcard)
+                                                            (when-not (= :table-editable (:display card))
+                                                              (urls/card-url card-id)))]
            (conj (maybe-append-params-block
                   [{:type "section"
                     :text {:type     "mrkdwn"
@@ -161,9 +164,8 @@
     (try
       (slack/upload-file-to-channel! (:bytes pdf) (:filename pdf) channel (:comment pdf))
       (catch Throwable e
-        (log/error e "Error sharing dashboard subscription PDF to Slack; posting summary without the PDF")
-        ;; A DM already delivers the caption as the message that opens the conversation, so don't re-post it.
-        (when (and (:comment pdf) (not (::slack/caption-already-posted? (ex-data e))))
+        (log/errorf "Error sharing dashboard subscription PDF to Slack; posting summary without the PDF: %s" (ex-message e))
+        (when (:comment pdf)
           (slack/post-chat-message! {:channel channel :text (:comment pdf)}))))))
 
 ;; ------------------------------------------------------------------------------------------------;;
@@ -213,7 +215,7 @@
                          :text {:type "plain_text"
                                 :text (truncate (str "🔔 " (-> payload :card :name)) header-text-limit)
                                 :emoji true}}]
-                       (part->sections! (:card_part payload)))]
+                       (part->sections! {} (:card_part payload) (:timezone payload)))]
     (doall (for [channel (map notification-recipient->channel recipients)]
              {:channel channel
               :blocks  blocks}))))
@@ -276,13 +278,13 @@
                      (or "dashboard")
                      (str ".pdf"))})
     (catch Throwable e
-      (log/error e "Error rendering dashboard subscription PDF for Slack; skipping PDF attachment")
+      (log/errorf "Error rendering dashboard subscription PDF for Slack; skipping PDF attachment: %s" (ex-message e))
       nil)))
 
 (mu/defmethod channel/render-notification [:channel/slack :notification/dashboard] :- [:sequential SlackMessage]
   [_channel-type {:keys [payload creator creator_id]} {:keys [recipients include_pdf]}]
   (let [all-params       (:parameters payload)
-        top-level-params (impl.util/remove-inline-parameters all-params (:dashboard_parts payload))
+        top-level-params (:top_level_parameters payload)
         dashboard        (:dashboard payload)
         pdf              (some-> (when include_pdf
                                    (dashboard-pdf dashboard creator_id all-params (:dashboard_parts payload)))
@@ -299,7 +301,7 @@
                                            (try
                                              (part->sections! all-params part)
                                              (catch Throwable e
-                                               (log/error e "Error rendering dashboard subscription part for Slack; substituting error placeholder")
+                                               (log/errorf "Error rendering dashboard subscription part for Slack; substituting error placeholder: %s" (ex-message e))
                                                [(text->markdown-section (str (tru "An error occurred while displaying this card.")))])))
                                          (:dashboard_parts payload))]
                                 flatten

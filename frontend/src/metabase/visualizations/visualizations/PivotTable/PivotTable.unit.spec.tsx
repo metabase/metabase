@@ -1,14 +1,19 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { thaw } from "icepick";
 import type { ComponentProps } from "react";
 import { useState } from "react";
 
 import { createMockMetadata } from "__support__/metadata";
+import { createMockPivotData } from "__support__/pivot";
 import { renderWithProviders } from "__support__/ui";
+import { mockGetBoundingClientRect } from "__support__/utils";
 import * as domUtils from "metabase/utils/dom";
 import { QuestionChartSettings } from "metabase/visualizations/components/ChartSettings";
+import Visualization from "metabase/visualizations/components/Visualization";
 import { registerVisualizations } from "metabase/visualizations/register";
+import { loadVisualizationComponents } from "metabase/viz-core";
+import * as Lib from "metabase-lib";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type { VisualizationSettings } from "metabase-types/api";
 import {
@@ -21,18 +26,23 @@ import {
   ORDERS,
   ORDERS_ID,
   PRODUCTS,
-  SAMPLE_DB_ID,
+  REVIEWS,
   createOrdersCreatedAtDatasetColumn,
   createProductsCategoryDatasetColumn,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
+import { PIVOT_TABLE_BODY_LABEL } from "./constants";
 import {
   PIVOT_TABLE_MOCK_DATA,
   PivotTableTestWrapper,
 } from "./pivot-table-test-mocks";
 
 registerVisualizations();
+
+// Chart components are loaded on demand. Register them up front so each test
+// renders in one pass and can be run on its own.
+beforeAll(() => loadVisualizationComponents(["pivot"]));
 
 const metadata = createMockMetadata({
   databases: [createSampleDatabase()],
@@ -59,22 +69,30 @@ function setupPivotSettings() {
     const [question, setQuestion] = useState(
       new Question(
         createMockCard({
-          dataset_query: {
-            type: "query",
-            query: {
-              "source-table": ORDERS_ID,
-              aggregation: [["count"]],
-              breakout: [
-                ["field", ORDERS.CREATED_AT, { "temporal-unit": "year" }],
-                [
-                  "field",
-                  PRODUCTS.CREATED_AT,
-                  { "source-field": ORDERS.PRODUCT_ID },
-                ],
+          dataset_query: Lib.toJsQuery(
+            Lib.createTestQuery(SAMPLE_PROVIDER, {
+              stages: [
+                {
+                  source: { type: "table", id: ORDERS_ID },
+                  aggregations: [
+                    { type: "operator", operator: "count", args: [] },
+                  ],
+                  breakouts: [
+                    {
+                      type: "column",
+                      fieldId: ORDERS.CREATED_AT,
+                      unit: "year",
+                    },
+                    {
+                      type: "column",
+                      fieldId: PRODUCTS.CREATED_AT,
+                      sourceFieldId: ORDERS.PRODUCT_ID,
+                    },
+                  ],
+                },
               ],
-            },
-            database: SAMPLE_DB_ID,
-          },
+            }),
+          ),
           display: "pivot",
           visualization_settings: {},
         }),
@@ -85,7 +103,7 @@ function setupPivotSettings() {
     const onChange = (update: VisualizationSettings) => {
       setQuestion((q) => {
         const newQuestion = q.updateSettings(update);
-        return new Question(thaw(newQuestion.card()), metadata);
+        return new Question(newQuestion.card(), metadata);
       });
     };
 
@@ -164,6 +182,13 @@ describe("Visualizations > PivotTable > PivotTable", () => {
       "offsetWidth",
       originalOffsetWidth,
     );
+  });
+
+  it("should keep the theme's px font size that the column widths are measured with", async () => {
+    setupPivotTable();
+    expect(await screen.findByTestId("pivot-table")).toHaveStyle({
+      fontSize: "12px",
+    });
   });
 
   TEST_CASES.forEach((testCase) => {
@@ -270,6 +295,56 @@ describe("Visualizations > PivotTable > PivotTable", () => {
     });
   });
 
+  describe("body cell click (#79023)", () => {
+    // The click payload must identify the aggregation column so drills like
+    // "See these X" can lift the aggregation's inner filter (e.g. CountIf's
+    // `[Source] = "Invite"`). Without `column` set, and without each `data`
+    // entry carrying its resolved `col`, the underlying-records drill can't
+    // find the aggregation ref and drops the inner filter.
+    it("resolves the aggregation column and enriches the data/dimensions arrays", async () => {
+      const onVisualizationClick = jest.fn();
+      setupPivotTable({ onVisualizationClick });
+
+      // The value 111 is the aggregation-1 cell for the first breakout row (foo1/bar1/baz1).
+      await userEvent.click(await screen.findByText("111"));
+
+      expect(onVisualizationClick).toHaveBeenCalledTimes(1);
+      const clicked = onVisualizationClick.mock.calls[0][0];
+
+      expect(clicked.column).toMatchObject({
+        name: "aggregation-1",
+        source: "aggregation",
+      });
+      expect(clicked.value).toBe(111);
+
+      // Each `data` entry must have `col` resolved from its `colIdx` — the split
+      // if/else in getCellClickHandler is what enables this for value-cell clicks
+      // that carry both a top-level `colIdx` and a pre-built `data` array.
+      expect(clicked.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            col: expect.objectContaining({ name: "aggregation-1" }),
+            value: 111,
+          }),
+          expect.objectContaining({
+            col: expect.objectContaining({ name: "field-123" }),
+            value: "foo1",
+          }),
+        ]),
+      );
+
+      // Breakout dimensions must carry column metadata so the drill can filter by them.
+      expect(clicked.dimensions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            column: expect.objectContaining({ name: "field-123" }),
+            value: "foo1",
+          }),
+        ]),
+      );
+    });
+  });
+
   describe("scrollbar alignment", () => {
     it("should reduce top header width by scrollbar size when body has vertical scrollbar", () => {
       const scrollBarSize = 15;
@@ -309,5 +384,135 @@ describe("Visualizations > PivotTable > Chart Settings", () => {
     );
     await userEvent.click(await screen.findByText("Count"));
     expect(await screen.findByText("Category Updated")).toBeInTheDocument();
+  });
+});
+
+describe("Visualizations > PivotTable > Visualization", () => {
+  mockGetBoundingClientRect({ width: 600, height: 400 });
+
+  const ratingColumn = createMockColumn({
+    name: "RATING",
+    display_name: "Rating",
+    base_type: "type/Integer",
+    effective_type: "type/Integer",
+    source: "breakout",
+    field_ref: ["field", REVIEWS.RATING, null],
+  });
+  const createdAtColumn = createMockColumn({
+    name: "CREATED_AT",
+    display_name: "Created At: Month",
+    base_type: "type/DateTime",
+    effective_type: "type/DateTime",
+    source: "breakout",
+    unit: "month",
+    field_ref: ["field", REVIEWS.CREATED_AT, { "temporal-unit": "month" }],
+  });
+  const countColumn = createMockColumn({
+    name: "count",
+    display_name: "Count",
+    base_type: "type/BigInteger",
+    effective_type: "type/BigInteger",
+    source: "aggregation",
+    field_ref: ["aggregation", 0],
+  });
+  // Many months, so the row totals are far to the right
+  const months = Array.from(
+    { length: 48 },
+    (_value, index) =>
+      `${2022 + Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}-01T00:00:00Z`,
+  );
+
+  type SetupOpts = { isDashboard: boolean };
+
+  function setupWideTable({ isDashboard }: SetupOpts) {
+    const pivotOptions = { pivot_rows: [0], pivot_cols: [1] };
+    const data = createMockPivotData({
+      breakouts: [ratingColumn, createdAtColumn],
+      aggregations: [countColumn],
+      rows: months.flatMap((month, index) => [
+        [1, month, index + 1],
+        [2, month, index + 2],
+      ]),
+      ...pivotOptions,
+    });
+    renderWithProviders(
+      <Visualization
+        isDashboard={isDashboard}
+        rawSeries={[
+          {
+            card: createMockCard({
+              display: "pivot",
+              visualization_settings: {
+                "pivot_table.column_split": {
+                  rows: ["RATING"],
+                  columns: ["CREATED_AT"],
+                  values: ["count"],
+                },
+              },
+            }),
+            data: createMockDatasetData(data),
+          },
+        ]}
+      />,
+    );
+  }
+
+  it.each([{ isDashboard: true }, { isDashboard: false }])(
+    "scrolls horizontally to the row totals when the columns overflow (isDashboard: $isDashboard)",
+    async ({ isDashboard }) => {
+      setupWideTable({ isDashboard });
+
+      const body = await screen.findByLabelText(PIVOT_TABLE_BODY_LABEL);
+      const topHeader = screen.getByLabelText("pivot-table-top-header");
+      expect(within(topHeader).getByText("January 2022")).toBeInTheDocument();
+      expect(
+        within(topHeader).queryByText("Row totals"),
+      ).not.toBeInTheDocument();
+
+      body.scrollLeft = 10000;
+      fireEvent.scroll(body);
+
+      expect(
+        await within(topHeader).findByText("Row totals"),
+      ).toBeInTheDocument();
+      expect(
+        within(topHeader).queryByText("January 2022"),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("shows an error for the results of a native query", async () => {
+    renderWithProviders(
+      <Visualization
+        rawSeries={[
+          {
+            card: createMockCard({
+              display: "pivot",
+              dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+                query: "select 1",
+              }),
+            }),
+            data: createMockDatasetData({
+              cols: [
+                createMockColumn({
+                  name: "1",
+                  display_name: "1",
+                  base_type: "type/Integer",
+                  source: "native",
+                }),
+              ],
+              rows: [[1]],
+            }),
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      await screen.findByText(
+        "Pivot tables are only supported for questions built in the query builder.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("pivot-table")).not.toBeInTheDocument();
   });
 });

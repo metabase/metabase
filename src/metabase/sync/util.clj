@@ -7,14 +7,16 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
-   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.interface :as qp.i]
-   [metabase.sync.interface :as i]
+   [metabase.query-processor.pipeline :as qp.pipeline]
+   [metabase.sync.db :as sync.db]
    [metabase.task-history.core :as task-history]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
@@ -25,7 +27,6 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.memory :as u.mem]
    [metabase.warehouses.models.database :as database]
-   [toucan2.core :as t2]
    [toucan2.realize :as t2.realize])
   (:import
    (java.time.temporal Temporal)))
@@ -43,7 +44,7 @@
    (when (and (premium-features/any-transforms-enabled?) (:name table))
      (str/starts-with? (u/lower-case-en (:name table)) transform-temp-table-prefix))))
 
-(derive ::event :metabase/event)
+(events/derive! ::event :metabase/event)
 
 (def ^:private sync-event-topics
   #{:event/sync-begin
@@ -58,14 +59,14 @@
     :event/sync-metadata-end})
 
 (doseq [topic sync-event-topics]
-  (derive topic ::event))
+  (events/derive! topic ::event))
 
 (def ^:private Topic
   [:and
    events/Topic
    [:fn
     {:error/message "Sync event deriving from :metabase.sync.util/event"}
-    #(isa? % ::event)]])
+    #(events/isa? % ::event)]])
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          SYNC OPERATION "MIDDLEWARE"                                           |
@@ -109,46 +110,48 @@
      :sync database-id
      #(sync-db! database-id))"
   {:style/indent [:form]}
-  [operation database-or-id f]
+  [operation database f]
   (fn []
-    (when-not (contains? (@operation->db-ids operation) (u/the-id database-or-id))
+    (when-not (contains? (@operation->db-ids operation) (u/the-id database))
       (try
         ;; mark this database as currently syncing so we can prevent duplicate sync attempts (#2337)
-        (swap! operation->db-ids update operation #(conj (or % #{}) (u/the-id database-or-id)))
+        (swap! operation->db-ids update operation #(conj (or % #{}) (u/the-id database)))
         (log/debug "Sync operations in flight:" (m/filter-vals seq @operation->db-ids))
         ;; do our work
         (f)
         ;; always take the ID out of the set when we are through
         (finally
-          (swap! operation->db-ids update operation #(disj % (u/the-id database-or-id))))))))
+          (swap! operation->db-ids update operation #(disj % (u/the-id database))))))))
 
 (mu/defn- with-sync-events
   "Publish events related to beginning and ending a sync-like process, e.g. `:sync-database` or `:cache-values`, for a
   `database-id`. `f` is executed between the logging of the two events."
   {:style/indent [:form]}
   ;; we can do everyone a favor and infer the name of the individual begin and sync events
-  ([event-name-prefix database-or-id f]
+  ([event-name-prefix :- :keyword
+    database    :- ::lib.schema.metadata/database
+    f                 :- fn?]
    (letfn [(event-keyword [prefix suffix]
              (keyword (or (namespace event-name-prefix) "event")
                       (str (name prefix) suffix)))]
      (with-sync-events
       (event-keyword event-name-prefix "-begin")
       (event-keyword event-name-prefix "-end")
-      database-or-id
+      database
       f)))
 
   ([begin-event-name :- Topic
     end-event-name   :- Topic
-    database-or-id
-    f]
+    database   :- ::lib.schema.metadata/database
+    f                :- fn?]
    (fn []
      (let [start-time    (System/nanoTime)
            tracking-hash (str (random-uuid))]
-       (events/publish-event! begin-event-name {:database_id (u/the-id database-or-id), :custom_id tracking-hash})
+       (events/publish-event! begin-event-name {:database_id (u/the-id database), :custom_id tracking-hash})
        (let [return        (f)
              total-time-ms (int (/ (- (System/nanoTime) start-time)
                                    1000000.0))]
-         (events/publish-event! end-event-name {:database_id  (u/the-id database-or-id)
+         (events/publish-event! end-event-name {:database_id  (u/the-id database)
                                                 :custom_id    tracking-hash
                                                 :running_time total-time-ms})
          return)))))
@@ -216,6 +219,7 @@
                javax.net.ssl.SSLHandshakeException]]
   (register-transient-exception klass))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *log-exceptions-and-continue?*
   "Whether to log exceptions during a sync step and proceed with the rest of the sync process. This is the default
   behavior. You can disable this for debugging or test purposes."
@@ -230,6 +234,29 @@
   (or (isa? transient-exception-hierarchy (class e) ::transient-exception)
       (some-> (ex-cause e) recur)))
 
+(defn- customer-environment-sql-exception?
+  [^java.sql.SQLException e]
+  (let [state (.getSQLState e)]
+    (or (some-> state (str/starts-with? "28"))                      ; invalid authorization specification
+        (= state "42501")                                           ; insufficient privilege
+        (and (= state "42000")                                      ; MySQL: access denied to a db, table, or column
+             (contains? #{1044 1142 1143} (.getErrorCode e)))
+        (some-> (ex-message e) (str/includes? "user mapping not found")))))  ; Postgres FDW
+
+(defn- customer-environment-exception*?
+  [e]
+  (or (and (instance? java.sql.SQLException e)
+           (customer-environment-sql-exception? e))
+      ;; checked on every exception: a JDBC driver may put the AWS SDK's message in its own SQLException
+      (some-> (ex-message e) (str/includes? "not authorized to perform:"))))  ; AWS IAM denial (Athena, Glue)
+
+(defn customer-environment-exception?
+  "True if `e` (or any of its causes) is a failure the customer has to fix in their own environment -- the connecting
+  user lacks a login, a grant, a user mapping, or an IAM permission -- rather than a Metabase bug. Like
+  [[transient-exception?]] failures, these are still logged, but not at ERROR."
+  [e]
+  (boolean (some customer-environment-exception*? (u/full-exception-chain e))))
+
 (defn do-with-error-handling
   "Internal implementation of [[with-error-handling]]; use that instead of calling this directly."
   ([f]
@@ -241,9 +268,18 @@
      (catch Throwable e
        (if (and *log-exceptions-and-continue?* (not (transient-exception? e)))
          (do
-           (log/warn e message)
+           (log/warn message (ex-message e))
            e)
          (throw e))))))
+
+(defn rethrow-fatal
+  "Throw `result` when it is a Throwable with an Error or an interrupt in its chain, which no sync step retries past,
+  and return it otherwise."
+  [result]
+  (if (and (instance? Throwable result)
+           (some #(or (instance? Error %) (instance? InterruptedException %)) (u/full-exception-chain result)))
+    (throw result)
+    result))
 
 (defmacro with-error-handling
   "Execute `body` in a way that catches and logs any Exceptions thrown, and returns the exception itself if they do so.
@@ -262,7 +298,7 @@
        (catch Throwable e
          (if *log-exceptions-and-continue?*
            (do
-             (log/warn e message)
+             (log/warn message (ex-message e))
              {:throwable e})
            (throw e)))))
 
@@ -285,7 +321,7 @@
   wrapped in the surrounding machinery (task-history, events, logging, duplicate-op prevention).
   Performs no eligibility gating itself — the public wrappers decide whether to call it."
   [operation :- :keyword                ; something like `:sync-metadata` or `:refingerprint`
-   database  :- (ms/InstanceOf :model/Database)
+   database  :- ::lib.schema.metadata/database
    message   :- ms/NonBlankString
    f         :- fn?]
   (if-let [busy (external-busy)]
@@ -305,7 +341,7 @@
                          (with-db-logging-disabled
                           (sync-in-context database
                                            (partial do-with-error-handling (format "Error in sync step %s" message) f))))))
-              result (sync-fn)]
+              result (database-routing/with-anonymous-router-access (sync-fn))]
           (when (instance? Throwable result)
             (analytics/inc! :metabase-sync/failures {:driver (name (:engine database))}))
           result)))))
@@ -316,10 +352,10 @@
   [[metabase.warehouses.models.database/should-auto-sync?]]) — i.e. it is suppressed when the
   `disable-auto-sync` setting is on."
   [operation :- :keyword
-   database  :- (ms/InstanceOf :model/Database)
+   database  :- ::lib.schema.metadata/database
    message   :- ms/NonBlankString
    f         :- fn?]
-  (when (database/should-auto-sync? database)
+  (when (database/should-auto-sync? (u/the-id database))
     (do-sync-operation* operation database message f)))
 
 (mu/defn do-explicit-sync-operation
@@ -328,10 +364,10 @@
   syncable at all (see [[metabase.warehouses.models.database/should-sync?]]), ignoring the
   `disable-auto-sync` setting, which suppresses only automatically-triggered syncs."
   [operation :- :keyword
-   database  :- (ms/InstanceOf :model/Database)
+   database  :- ::lib.schema.metadata/database
    message   :- ms/NonBlankString
    f         :- fn?]
-  (when (database/should-sync? database)
+  (when (database/should-sync? (u/the-id database))
     (do-sync-operation* operation database message f)))
 
 (defmacro sync-operation
@@ -421,103 +457,56 @@
 ;; is complete (excluding analysis). This powers a UX that displays the progress of the initial sync to the admin who
 ;; added the database, and enables individual tables when they become usable for queries.
 
-(defn set-initial-table-sync-complete!
-  "Marks initial sync as complete for this table so that it becomes usable in the UI, if not already set"
-  [table]
-  (when (not= (:initial_sync_status table) "complete")
-    (t2/update! :model/Table (u/the-id table) {:initial_sync_status "complete"})))
-
-(def ^:private sync-tables-kv-args
-  {:active          true
-   ;; TODO (Ngoc 2025-11-13) replace this with `metabase_table.data_layer = hidden` see the docstring of
-   ;; [[metabase.warehouse-schema.models.table/data-layer-types]]
-   :visibility_type nil})
-
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *batch-size*
   "Size of table update partition."
   20000)
 
-(defn set-initial-table-sync-complete-for-db!
-  "Marks initial sync for all tables in `db` as complete so that it becomes usable in the UI, if not already
-  set."
-  [database-or-id]
-  (let [where-clause {:where (into [:and]
-                                   (map (partial into [:=]))
-                                   (merge sync-tables-kv-args
-                                          {:db_id (u/the-id database-or-id)}))}
-        ids (t2/select-fn-vec :id :model/Table where-clause)]
-    (reduce (fn [acc ids']
-              (+ acc (t2/update! :model/Table :id [:in ids'] {:initial_sync_status "complete"})))
-            0
-            (partition-all *batch-size* ids))))
-
 (defn set-initial-database-sync-complete!
   "Marks initial sync as complete for this database so that this is reflected in the UI, if not already set"
   [database]
-  (when (not= (:initial_sync_status database) "complete")
-    (t2/update! :model/Database (u/the-id database) {:initial_sync_status "complete"})))
+  (when (not= (sync.db/database-initial-sync-status (u/the-id database)) "complete")
+    (database/update-databases! [{:id (u/the-id database) :initial_sync_status "complete"
+                                  :initial_sync_error  nil}])))
 
 (defn set-initial-database-sync-aborted!
-  "Marks initial sync as aborted for this database so that an error can be displayed on the UI"
-  [database]
-  (when (not= (:initial_sync_status database) "complete")
-    (t2/update! :model/Database (u/the-id database) {:initial_sync_status "aborted"})))
+  "Marks initial sync as aborted for this database, recording the message of `error` (the Throwable that aborted it)
+  so that the cause can be displayed on the UI"
+  [database error]
+  (when (not= (sync.db/database-initial-sync-status (u/the-id database)) "complete")
+    (database/update-databases! [{:id (u/the-id database) :initial_sync_status "aborted"
+                                  :initial_sync_error  (ex-message error)}])))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          OTHER SYNC UTILITY FUNCTIONS                                          |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(def sync-tables-clause
-  "Returns a clause that can be used inside a HoneySQL :where clause to select all the Tables that should be synced"
-  (into [:and] (for [[k v] sync-tables-kv-args]
-                 [:= k v])))
-
 (mu/defn reducible-sync-tables
-  "Returns a reducible of all the Tables that should go through the sync processes for `database-or-id`.
+  "Returns a reducible of all the Tables that should go through the sync processes for `database`.
 
   Returns tables ordered by `[schema name]` so results match the order expected by [[metabase.driver/describe-fks]]."
-  [database-or-id                       :- [:or
-                                            ::lib.schema.id/database
-                                            [:map
-                                             [:id ::lib.schema.id/database]]]
-   & {:keys [schema-names table-names]} :- ::driver/describe-fks.options]
+  [database                       :- ::lib.schema.metadata/database
+   & {:keys [schema-names table-names]} :- [:maybe ::driver/describe-fks.options]]
   (eduction (map t2.realize/realize)
-            (t2/reducible-select :model/Table
-                                 :db_id (u/the-id database-or-id)
-                                 {:where [:and sync-tables-clause
-                                          (when (seq schema-names) [:in :schema schema-names])
-                                          (when (seq table-names) [:in :name table-names])]
-                                  :order-by [[:schema :asc]
-                                             [:name :asc]]})))
+            (sync.db/sync-tables-reducible (u/the-id database) schema-names table-names)))
 
 (defn sync-tables-count
-  "The count of all tables that should be synced for `database-or-id`."
-  [database-or-id]
-  (t2/count :model/Table :db_id (u/the-id database-or-id) {:where sync-tables-clause}))
+  "The count of all tables that should be synced for `database`."
+  [database]
+  (sync.db/sync-tables-count (u/the-id database)))
 
 (defn refingerprint-reducible-sync-tables
-  "A reducible collection of all the Tables that should go through the sync processes for `database-or-id`, in the
+  "A reducible collection of all the Tables that should go through the sync processes for `database`, in the
    order they should be refingerprinted (by earliest last_analyzed timestamp)."
-  [database-or-id]
+  [database]
   (eduction (map t2.realize/realize)
-            (t2/reducible-select :model/Table
-                                 {:select    [:t.*]
-                                  :from      [[(t2/table-name :model/Table) :t]]
-                                  :left-join [[{:select   [:table_id
-                                                           [[:min :last_analyzed] :earliest_last_analyzed]]
-                                                :from     [(t2/table-name :model/Field)]
-                                                :group-by [:table_id]} :sub]
-                                              [:= :t.id :sub.table_id]]
-                                  :where     [:and sync-tables-clause [:= :t.db_id (u/the-id database-or-id)]]
-                                  :order-by  [[:sub.earliest_last_analyzed :asc]]})))
+            (sync.db/sync-tables-by-earliest-analyzed-reducible (u/the-id database))))
 
 (defn sync-schemas
-  "Returns all the Schemas that have their metadata sync'd for `database-or-id`.
+  "Returns all the Schemas that have their metadata sync'd for `database`.
   Assumes the database supports schemas."
-  [database-or-id]
-  (vec (map :schema (t2/query {:select-distinct [:schema]
-                               :from            [:metabase_table]
-                               :where           [:and sync-tables-clause [:= :db_id (u/the-id database-or-id)]]}))))
+  [database]
+  (vec (map :schema (sync.db/sync-table-schemas (u/the-id database)))))
 
 (defmulti name-for-logging
   "Return an appropriate string for logging an object in sync logging messages. Should be something like
@@ -527,9 +516,10 @@
   This function is used all over the sync code to make sure we have easy access to consistently formatted descriptions
   of various objects."
   {:arglists '([instance])}
-  mi/model)
+  (fn [instance]
+    (or (:lib/type instance) (mi/model instance))))
 
-(defmethod name-for-logging :model/Database
+(defmethod name-for-logging :metadata/database
   [{database-name :name, id :id, engine :engine}]
   (format "%s Database %s ''%s''" (name engine) (str (or id "")) database-name))
 
@@ -561,13 +551,60 @@
 
 (def ^:private TimedSyncMetadata
   "Metadata common to both sync steps and an entire sync/analyze operation run"
-  [:map
+  [:map {:closed true}
    [:start-time                  (ms/InstanceOfClass Temporal)]
    [:end-time   {:optional true} (ms/InstanceOfClass Temporal)]])
+
+(def ^:private StepStats
+  "Step-specific stats a `sync-fn` may add to its `StepRunMetadata`, across all of the sync/analyze steps."
+  [:map {:closed true}
+   [:added-indexes          {:optional true} :int]
+   [:cloud                  {:optional true} :boolean]
+   [:created                {:optional true} :int]
+   [:default-schema         {:optional true} [:maybe :string]]
+   [:deleted                {:optional true} :int]
+   [:errors                 {:optional true} :int]
+   [:failed-fingerprints    {:optional true} :int]
+   [:fields-classified      {:optional true} :int]
+   [:fields-failed          {:optional true} :int]
+   [:fields-labeled         {:optional true} :int]
+   [:fields-scanned         {:optional true} :int]
+   [:fields-scored          {:optional true} :int]
+   [:fingerprints-attempted {:optional true} :int]
+   [:flavor                 {:optional true} :string]
+   [:no-data-fingerprints   {:optional true} :int]
+   [:probed                 {:optional true} :int]
+   [:queries                {:optional true} :int]
+   [:removed-indexes        {:optional true} :int]
+   [:semantic-version       {:optional true} [:or
+                                              [:sequential :int]
+                                              [:map {:closed true} [:major :int] [:minor :int]]]]
+   [:single-node            {:optional true} :boolean]
+   [:tables-classified      {:optional true} :int]
+   [:throwable              {:optional true} [:maybe (ms/InstanceOfClass Throwable)]]
+   [:timezone-id            {:optional true} [:maybe :string]]
+   [:too-large              {:optional true} :int]
+   [:total-failed           {:optional true} :int]
+   [:total-fields           {:optional true} :int]
+   [:total-fks              {:optional true} :int]
+   [:total-indexes          {:optional true} :int]
+   [:total-tables           {:optional true} :int]
+   [:updated                {:optional true} :int]
+   [:updated-fields         {:optional true} :int]
+   [:updated-fingerprints   {:optional true} :int]
+   [:updated-fks            {:optional true} :int]
+   [:updated-tables         {:optional true} :int]
+   [:version                {:optional true} :string]
+   [:nested-field-tables    {:optional true} :int]
+   ;; added by [[do-with-call-stats]]: the queries the step ran in the warehouse
+   [:query-call-ms          {:optional true} :int]
+   [:query-calls            {:optional true} :int]
+   [:query-rows             {:optional true} :int]])
 
 (mr/def ::StepRunMetadata
   [:merge
    TimedSyncMetadata
+   StepStats
    [:map
     [:log-summary-fn [:maybe [:=> [:cat [:ref ::StepRunMetadata]] :string]]]]])
 
@@ -602,8 +639,8 @@
   "Defines a step. `:sync-fn` runs the step, returns a map that contains step specific metadata. `log-summary-fn`
   takes that metadata and turns it into a string for logging. `:essential?` marks a step whose failure leaves the
   database unusable (e.g. field sync), so initial sync should be reported as failed rather than complete."
-  [:map
-   [:sync-fn        [:=> [:cat StepRunMetadata] i/DatabaseInstance]]
+  [:map {:closed true}
+   [:sync-fn        [:=> [:cat StepRunMetadata] ::lib.schema.metadata/database]]
    [:step-name      :string]
    [:log-summary-fn [:maybe LogSummaryFunction]]
    [:essential?     :boolean]])
@@ -621,9 +658,53 @@
                       (comp str log-summary-fn))
     :essential? (boolean essential?)}))
 
+(defn- counting-execute
+  "Wrap `execute`, a [[qp.pipeline/*execute*]], so that each warehouse query it runs adds itself to `counters`: one
+  query, the rows the warehouse returned, and the time from the start of the query to the end of the reduction of its
+  rows. Each query also adds itself to the Prometheus metrics of the step named `step-name`."
+  [step-name counters execute]
+  (fn [driver query respond]
+    (let [timer (u/start-timer)
+          rows  (volatile! 0)]
+      (try
+        (execute driver query
+                 (fn [metadata reducible-rows]
+                   (respond metadata (eduction (map (fn [row] (vswap! rows inc) row)) reducible-rows))))
+        (finally
+          (let [ms     (u/since-ms timer)
+                labels {:driver (name driver) :step step-name}]
+            (swap! counters #(merge-with + % {:query-calls   1
+                                              :query-rows    @rows
+                                              :query-call-ms ms}))
+            (analytics/inc! :metabase-sync/step-query-rows labels @rows)
+            (analytics/observe! :metabase-sync/step-query-duration-ms labels ms)))))))
+
+(defn- do-with-call-stats
+  "Call `thunk`, the body of a sync step, and add to the stats it returns the counters of the warehouse queries it ran
+  through the query processor, as whole numbers. A step that ran none gets no keys:
+
+  - `:query-calls`, `:query-rows`, `:query-call-ms`: the queries, the rows they returned, and their time. These are
+    the reads of sample rows and of distinct values. A time is the time of the call as Metabase sees it: to get a
+    connection, the round trips, and the work of the warehouse.
+
+  The catalog reads of a step are tracing spans of their own (`sync.catalog.*`). The counters also become attributes
+  of the tracing span of the step, `:sync/query-calls` and so on, and Prometheus metrics by driver and `step-name`
+  (`metabase-sync/step-query-duration-ms`, whose count is the number of queries, and
+  `metabase-sync/step-query-rows`)."
+  [step-name thunk]
+  (let [counters (atom {})
+        result   (binding [qp.pipeline/*execute* (counting-execute step-name counters qp.pipeline/*execute*)]
+                   (thunk))
+        stats    (update-vals @counters #(long (Math/round (double %))))]
+    (tracing/add-span-attrs! :sync (update-keys stats #(keyword "sync" (name %))))
+    (cond-> result
+      (and (seq stats)
+           (or (nil? result) (map? result)))
+      (merge stats))))
+
 (mu/defn- run-step-with-metadata :- StepNameWithMetadata
   "Runs `step` on `database` returning metadata from the run"
-  [database :- i/DatabaseInstance
+  [database :- ::lib.schema.metadata/database
    {:keys [step-name sync-fn log-summary-fn] :as _step} :- StepDefinition]
   (let [start-time (t/zoned-date-time)
         results    (tracing/with-span :sync (str "sync.step." step-name) {:db/id (u/the-id database) :sync/step step-name}
@@ -640,7 +721,7 @@
                                                 (if (instance? Throwable result)
                                                   (throw result)
                                                   (assoc update-map :task_details (dissoc result :start-time :end-time :log-summary-fn))))}
-                            (apply sync-fn database args))))))
+                            (do-with-call-stats step-name #(apply sync-fn database args)))))))
         end-time   (t/zoned-date-time)]
     [step-name (assoc results
                       :start-time start-time
@@ -651,7 +732,7 @@
   "The logging logic from `log-sync-summary`. Separated for testing purposes as the `log/debug` macro won't invoke
   this function unless the logging level is at debug (or higher)."
   [operation :- :string
-   database :- i/DatabaseInstance
+   database :- ::lib.schema.metadata/database
    {:keys [start-time end-time steps]} :- SyncOperationMetadata]
   (str
    (apply format
@@ -681,7 +762,7 @@
 (mu/defn- log-sync-summary
   "Log a sync/analyze summary message with info from each step"
   [operation :- :string
-   database :- i/DatabaseInstance
+   database :- ::lib.schema.metadata/database
    sync-metadata :- SyncOperationMetadata]
   ;; Note this needs to either stay nested in the `debug` macro call or be guarded by an log/enabled?
   ;; call. Constructing the log below requires some work, no need to incur that cost debug logging isn't enabled
@@ -703,7 +784,7 @@
 (mu/defn run-sync-operation
   "Run `sync-steps` and log a summary message"
   [operation :- :string
-   database :- i/DatabaseInstance
+   database :- ::lib.schema.metadata/database
    sync-steps :- [:maybe [:sequential StepDefinition]]]
   (task-history/with-task-history {:task  operation
                                    :db_id (u/the-id database)}

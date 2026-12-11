@@ -5,6 +5,7 @@ import type {
   Group,
   GroupId,
   GroupListQuery,
+  ListInviteGroupIdsRequest,
   ListUserMembershipsResponse,
   Membership,
   PermissionsGraph,
@@ -49,6 +50,8 @@ export const permissionApi = Api.injectEndpoints({
         url: "/api/permissions/graph",
         body,
       }),
+      invalidatesTags: (_, error) =>
+        invalidateTags(error, [listTag("group-table-access-policy")]),
     }),
     listPermissionsGroups: builder.query<
       GroupListQuery[],
@@ -60,6 +63,13 @@ export const permissionApi = Api.injectEndpoints({
         params,
       }),
       providesTags: (groups = []) => providePermissionsGroupListTags(groups),
+    }),
+    listInviteGroupIds: builder.query<GroupId[], ListInviteGroupIdsRequest>({
+      query: (params) => ({
+        method: "GET",
+        url: "/api/permissions/invite-group-ids",
+        params,
+      }),
     }),
     getPermissionsGroup: builder.query<Group, GroupId>({
       query: (id) => ({
@@ -172,6 +182,7 @@ export const {
   useGetDatabasePermissionsGraphQuery,
   useUpdatePermissionsGraphMutation,
   useListPermissionsGroupsQuery,
+  useListInviteGroupIdsQuery,
   useGetPermissionsGroupQuery,
   useCreatePermissionsGroupMutation,
   useUpdatePermissionsGroupMutation,

@@ -1,17 +1,7 @@
 import { t } from "ttag";
 
-import {
-  ActionIcon,
-  Button,
-  CopyButton,
-  Group,
-  Icon,
-  Modal,
-  Stack,
-  Text,
-  TextInput,
-  Tooltip,
-} from "metabase/ui";
+import { CopyTextInput } from "metabase/common/components/CopyTextInput";
+import { Button, Modal, Stack, Text } from "metabase/ui";
 
 import S from "./SecretKeyModal.module.css";
 
@@ -29,33 +19,16 @@ export const SecretKeyModal = ({
     title={t`Copy and save this API key`}
     data-testid="secret-key-modal"
   >
-    <Stack gap="lg">
+    <Stack gap="xl">
       <Text c="text-secondary">{t`Store this key somewhere safe. For security reasons, we can't show it to you again.`}</Text>
-      <TextInput
+      <CopyTextInput
         aria-label={t`The API key`}
         value={secretKey}
-        readOnly
         classNames={{ input: S.keyInput }}
-        rightSectionPointerEvents="all"
-        rightSection={
-          <CopyButton value={secretKey} timeout={2000}>
-            {({ copied, copy }) => (
-              <Tooltip label={t`Copied!`} opened={copied}>
-                <ActionIcon
-                  variant="subtle"
-                  aria-label={t`Copy`}
-                  onClick={copy}
-                >
-                  <Icon name="copy" />
-                </ActionIcon>
-              </Tooltip>
-            )}
-          </CopyButton>
-        }
       />
-      <Group justify="flex-end">
-        <Button onClick={onClose} variant="filled">{t`Done`}</Button>
-      </Group>
     </Stack>
+    <Modal.Footer>
+      <Button onClick={onClose} variant="filled">{t`Done`}</Button>
+    </Modal.Footer>
   </Modal>
 );

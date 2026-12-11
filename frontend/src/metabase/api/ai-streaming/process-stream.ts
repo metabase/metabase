@@ -1,5 +1,7 @@
 import { P, isMatching, match } from "ts-pattern";
 
+import { isReducedMotionPreferred } from "metabase/utils/dom";
+
 import {
   type KnownDataPart,
   dataEventSchema,
@@ -8,10 +10,14 @@ import {
   toolOutputAvailableSchema,
   toolOutputErrorSchema,
 } from "./schemas";
+import { smoothStreamEvents } from "./smooth-stream";
 import { parseSSEStream } from "./sse-stream";
 import type {
   FinishReason,
   MessageMetadata,
+  ReasoningDeltaEvent,
+  ReasoningEndEvent,
+  ReasoningStartEvent,
   StartEvent,
   ToolInputAvailableEvent,
   ToolInputStartEvent,
@@ -35,7 +41,10 @@ export type StreamedError = { errorText: string };
 
 export type AIStreamingConfig = {
   onStart?: (event: StartEvent) => void;
-  onTextPart?: (delta: string) => void;
+  onTextPart?: (delta: string, blockId: string) => void;
+  onReasoningStart?: (event: ReasoningStartEvent) => void;
+  onReasoningDelta?: (event: ReasoningDeltaEvent) => void;
+  onReasoningEnd?: (event: ReasoningEndEvent) => void;
   // callback is only called if this version of the client is aware of the received data part type
   onDataPart?: (part: KnownDataPart) => void;
   onToolInputStart?: (event: ToolInputStartEvent) => void;
@@ -44,6 +53,9 @@ export type AIStreamingConfig = {
   onToolErrorPart?: (event: ToolOutputErrorEvent) => void;
   onError?: (error: StreamedError) => void;
   onMessageMetadata?: (metadata: MessageMetadata) => void;
+  // Returns true while the user can see the reasoning of this stream.
+  // The pacer paces reasoning only then. See `smoothStreamEvents`.
+  shouldPaceReasoning?: () => boolean;
 };
 
 export interface ProcessedChatResponse {
@@ -81,11 +93,21 @@ export async function processChatResponse(
     data: [],
   };
 
+  const events = parseSSEStream(stream);
+  const paced = isReducedMotionPreferred()
+    ? events
+    : smoothStreamEvents(events, {
+        shouldPaceReasoning: config.shouldPaceReasoning,
+      });
+
   try {
-    for await (const event of parseSSEStream(stream)) {
+    for await (const event of paced) {
       match(event)
         .with({ type: "start" }, (e) => config.onStart?.(e))
-        .with({ type: "text-delta" }, (e) => config.onTextPart?.(e.delta))
+        .with({ type: "text-delta" }, (e) => config.onTextPart?.(e.delta, e.id))
+        .with({ type: "reasoning-start" }, (e) => config.onReasoningStart?.(e))
+        .with({ type: "reasoning-delta" }, (e) => config.onReasoningDelta?.(e))
+        .with({ type: "reasoning-end" }, (e) => config.onReasoningEnd?.(e))
         .with({ type: "tool-input-start" }, (e) => config.onToolInputStart?.(e))
         .with({ type: "tool-input-available" }, (e) => {
           toolInputAvailableSchema.validateSync(e, { strict: true });
@@ -151,7 +173,6 @@ export async function processChatResponse(
           //   text:       text-start, text-end
           //   tool:       tool-input-delta, tool-input-error, tool-approval-request,
           //               tool-output-denied
-          //   reasoning:  reasoning-start, reasoning-delta, reasoning-end
           //   sources:    source-url, source-document
           //   files:      file
         });

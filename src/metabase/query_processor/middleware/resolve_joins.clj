@@ -3,7 +3,6 @@
   options, and adds information to the query about what joins should be done and how they should be performed."
   (:refer-clojure :exclude [every? mapv empty?])
   (:require
-   [clojure.string :as str]
    [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
@@ -14,10 +13,8 @@
    [metabase.util.performance :refer [every? mapv empty?]]))
 
 (mu/defn- merge-defaults :- ::lib.schema.join/join
-  [join]
+  [join :- ::lib.schema.join/join]
   (merge {:strategy lib.schema.join/default-strategy}
-         (when (str/starts-with? (:alias join) lib/legacy-default-join-alias)
-           {:qp/keep-default-join-alias true})
          join))
 
 (defn- join-field-refs [cols]

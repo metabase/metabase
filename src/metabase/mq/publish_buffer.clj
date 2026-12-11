@@ -7,24 +7,28 @@
    [metabase.mq.queue.outbox :as q.outbox]
    [metabase.mq.queue.registry :as q.registry]
    [metabase.mq.transport :as transport]
+   [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
    (java.util.concurrent Executors ScheduledExecutorService ThreadFactory TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *publish-buffer-ms*
   "Time window in ms to buffer rapid-fire publishes. 0 = immediate publish.
    Resets on every new message (sliding window)."
   100)
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *publish-buffer-max-ms*
   "Maximum time in ms since the first message before a flush is forced. 0 = no max."
   5000)
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *publish-buffer*
   "Accumulation buffer for rapid-fire publishes.
-   channel → {:messages [...] :deadline-ms long :created-ms long}"
+   channel → {:messages [...], :deadline <[[u/deadline-in]] deadline>, :created <[[u/start-timer]] timer>}"
   (atom {}))
 
 (defn- max-batch-size [channel]
@@ -49,18 +53,17 @@
         (transport/publish! channel (vec chunk)))
       (let [[_ new] (swap-vals! *publish-buffer*
                                 (fn [buf]
-                                  (let [now (System/currentTimeMillis)]
-                                    (update buf channel
-                                            (fn [entry]
-                                              (-> (or entry {:messages [] :deadline-ms 0 :created-ms now})
-                                                  (update :messages into messages)
-                                                  (assoc :deadline-ms (+ now *publish-buffer-ms*))))))))]
+                                  (update buf channel
+                                          (fn [entry]
+                                            (-> (or entry {:messages [], :created (u/start-timer)})
+                                                (update :messages into messages)
+                                                (assoc :deadline (u/deadline-in *publish-buffer-ms*)))))))]
         (when (>= (count (get-in new [channel :messages])) max-size)
           ;; Buffer reached the per-channel max-batch limit. Trip its deadline so the next
           ;; background flush tick drains it. Other channels' deadlines are left untouched.
           ;; The publisher does not flush synchronously — that would block on a backend write.
           (swap! *publish-buffer*
-                 (fn [buf] (cond-> buf (contains? buf channel) (assoc-in [channel :deadline-ms] 1)))))))))
+                 (fn [buf] (cond-> buf (contains? buf channel) (assoc-in [channel :deadline] (u/deadline-in 0))))))))))
 
 (defn- handoff-to-outbox!
   "A flush of `messages` on `channel` couldn't reach the backend. Hand the batch to the durable outbox for further attempts."
@@ -68,29 +71,28 @@
   (try
     (q.outbox/insert-batch! channel (payload/encode messages))
     (analytics/inc! :metabase-mq/batches-retried {:channel (name channel) :reason "publish-outbox-handoff"})
-    (log/warnf e "Backend publish failed for %s; handed %d message(s) to the durable outbox for recovery"
-               channel (count messages))
+    (log/warnf "Backend publish failed for %s; handed %d message(s) to the durable outbox for recovery: %s"
+               channel (count messages) (ex-message e))
     (catch Exception oe
       (analytics/inc! :metabase-mq/batches-dropped {:channel (name channel) :reason "outbox-handoff-failed"})
-      (log/errorf oe "Backend publish AND outbox handoff both failed for %s; dropping %d message(s). Publish error: %s"
-                  channel (count messages) (ex-message e)))))
+      (log/errorf "Backend publish AND outbox handoff both failed for %s; dropping %d message(s). Publish error: %s; outbox error: %s"
+                  channel (count messages) (ex-message e) (ex-message oe)))))
 
 (defn- flush-accumulation!
   "Drains accumulation entries past their deadline (or all of them when `force?`) and publishes each.
-   An entry is due once its sliding `:deadline-ms` arrives or it has sat for `*publish-buffer-max-ms*`
+   An entry is due once its sliding `:deadline` arrives or it has sat for `*publish-buffer-max-ms*`
    since its first message."
   [force?]
   (doseq [channel (keys @*publish-buffer*)]
     (let [drained (atom nil)]
       (swap! *publish-buffer*
              (fn [buf]
-               (if-let [{:keys [deadline-ms created-ms] :as entry} (get buf channel)]
-                 (let [now (System/currentTimeMillis)]
-                   (if (or force?
-                           (and (pos? deadline-ms) (>= now deadline-ms))
-                           (and (pos? *publish-buffer-max-ms*) (>= now (+ created-ms *publish-buffer-max-ms*))))
-                     (do (reset! drained entry) (dissoc buf channel))
-                     buf))
+               (if-let [{:keys [deadline created] :as entry} (get buf channel)]
+                 (if (or force?
+                         (u/deadline-passed? deadline)
+                         (and (pos? *publish-buffer-max-ms*) (>= (u/since-ms created) *publish-buffer-max-ms*)))
+                   (do (reset! drained entry) (dissoc buf channel))
+                   buf)
                  buf)))
       (when-let [{:keys [messages]} @drained]
         (try (transport/publish! channel messages)
@@ -119,7 +121,7 @@
   (try
     (flush-publish-buffer!)
     (catch Throwable t
-      (log/error t "Unexpected error in publish-buffer flush; flusher continues"))))
+      (log/errorf "Unexpected error in publish-buffer flush; flusher continues: %s" (ex-message t)))))
 
 (defn start-publish-buffer-flush!
   "Starts a daemon thread that flushes the publish buffer every 100ms. Idempotent.

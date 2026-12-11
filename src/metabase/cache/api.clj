@@ -2,73 +2,17 @@
   (:require
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.cache.db :as cache.db]
    [metabase.cache.models.cache-config :as cache-config]
+   [metabase.cache.schema :as cache.schema]
    [metabase.config.core :as config]
-   [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.request.core :as request]
-   [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru trun]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
-
-;; Data shape
-
-;;; TODO (Cam 10/3/25) -- move these schemas into a `.schemas` namespace to follow module shape guidelines
-
-(mr/def ::cache-strategy.base.oss
-  [:map
-   [:type [:enum :nocache :ttl]]])
-
-(mr/def ::cache-strategy.base.ee
-  [:map
-   [:type [:enum :nocache :ttl :duration :schedule]]])
-
-(mr/def ::cache-strategy.nocache
-  [:map ; not closed due to a way it's used in tests for clarity
-   [:type [:= :nocache]]])
-
-(mr/def ::cache-strategy.ttl
-  [:map {:closed true}
-   [:type            [:= :ttl]]
-   [:multiplier      ms/PositiveInt]
-   [:min_duration_ms ms/IntGreaterThanOrEqualToZero]])
-
-(mr/def ::cache-strategy.oss
-  "Schema for a caching strategy (OSS)"
-  [:and
-   ::cache-strategy.base.oss
-   [:multi {:dispatch :type}
-    [:nocache ::cache-strategy.nocache]
-    [:ttl     ::cache-strategy.ttl]]])
-
-(mr/def ::cache-strategy.ee.duration
-  [:map {:closed true}
-   [:type                  [:= :duration]]
-   [:duration              ms/PositiveInt]
-   ;; TODO (Cam 10/3/25) -- change these to keywords and let API coercion convert them for us automatically.
-   [:unit                  [:enum "hours" "minutes" "seconds" "days"]]
-   [:refresh_automatically {:optional true} [:maybe :boolean]]])
-
-(mr/def ::cache-strategy.ee.schedule
-  [:map {:closed true}
-   [:type                  [:= :schedule]]
-   [:schedule              u.cron/CronScheduleString]
-   [:refresh_automatically {:optional true} [:maybe :boolean]]])
-
-;;; This is basically the same schema as `:metabase-enterprise.cache.strategies/cache-strategy` except it doesn't have
-;;; the optional `:invalidated-at` keys
-(mr/def ::cache-strategy.ee
-  "Schema for a caching strategy in EE when we have an premium token with `:cache-granular-controls`."
-  [:and
-   ::cache-strategy.base.ee
-   [:multi {:dispatch :type}
-    [:nocache     ::cache-strategy.nocache]
-    [:ttl         ::cache-strategy.ttl]
-    [:duration    ::cache-strategy.ee.duration]
-    [:schedule    ::cache-strategy.ee.schedule]]])
 
 (mr/def ::cache-strategy
   (if config/ee-available?
@@ -77,9 +21,9 @@
                   (if (premium-features/has-feature? :cache-granular-controls)
                     :ee
                     :oss))}
-     [:ee  ::cache-strategy.ee]
-     [:oss ::cache-strategy.oss]]
-    ::cache-strategy.oss))
+     [:ee  ::cache.schema/cache-strategy.ee]
+     [:oss ::cache.schema/cache-strategy.oss]]
+    ::cache.schema/cache-strategy.oss))
 
 (defn- assert-valid-models [model ids premium?]
   (cond
@@ -92,16 +36,15 @@
     (throw (premium-features/ee-feature-error (tru "Granular Caching")))
 
     :else
-    (api/check-404 (t2/select-one (case model
-                                    "database"  :model/Database
-                                    "dashboard" :model/Dashboard
-                                    "question"  :model/Card)
-                                  :id [:in ids]))))
+    (api/check-404 (case model
+                     "database"  (cache.db/database-with-ids ids)
+                     "dashboard" (cache.db/dashboard-with-ids ids)
+                     "question"  (cache.db/card-with-ids ids)))))
 
 (mr/def ::cache-config-item
   [:map
-   [:model    cache-config/CachingModel]
-   [:model_id ms/IntGreaterThanOrEqualToZero]
+   [:model    ::cache.schema/cache-config.model]
+   [:model_id ::cache.schema/cache-config.model-id]
    [:strategy [:map [:type :keyword]]]
    [:name       {:optional true} [:maybe :string]]
    [:collection {:optional true} [:maybe [:map
@@ -127,16 +70,10 @@
              [:count   :int]
              [:message :string]]]])
 
-(defn- check-cache-access [model id]
-  (if (or (nil? id)
-          ;; sometimes its a sequence and we're going to check for settings access anyway
-          (not (number? id))
-          (zero? id))
-    ;; if you're not accessing a concrete entity, you have to be an admin
-    (api/check-superuser)
-    ;; Use CacheConfig's can-write? which checks collection permissions directly,
-    ;; bypassing the remote-sync content lock on Dashboards/Cards.
-    (api/check-403 (mi/can-write? (t2/instance :model/CacheConfig {:model model :model_id id})))))
+(defn- target-config
+  "An unsaved CacheConfig for the `model` target with `model-id`, to ask permission questions about its target."
+  [model model-id]
+  (t2/instance :model/CacheConfig {:model model :model_id model-id}))
 
 (api.macros/defendpoint :get "/" :- ::cache-config-list-response
   "Return cache configuration. Supports pagination via `limit` and `offset` query parameters,
@@ -144,8 +81,8 @@
   [_route-params
    {:keys [model collection id] :as params}
    :- [:merge
-       [:map
-        [:model      {:default ["root"]} (mu/with (ms/QueryVectorOf cache-config/CachingModel)
+       [:map {:closed true}
+        [:model      {:default ["root"]} (mu/with (ms/QueryVectorOf ::cache.schema/cache-config.model)
                                                   {:description "Type of model"})]
         [:collection {:optional true} (mu/with [:maybe ms/PositiveInt]
                                                {:description "Collection id to filter results. Returns everything if not supplied."})]
@@ -155,7 +92,9 @@
   (when (and (not (premium-features/enable-cache-granular-controls?))
              (not= model ["root"]))
     (throw (premium-features/ee-feature-error (tru "Granular Caching"))))
-  (check-cache-access (first model) id)
+  (if id
+    (api/write-check (target-config (first model) id))
+    (api/check-superuser))
   (let [sort-params (select-keys params [:sort_column :sort_direction])
         limit       (request/limit)
         offset      (request/offset)
@@ -171,25 +110,36 @@
   "Store cache configuration."
   [_route-params
    _query-params
-   {:keys [model model_id] :as config} :- [:map
-                                           [:model    cache-config/CachingModel]
-                                           [:model_id ms/IntGreaterThanOrEqualToZero]
+   {:keys [model model_id] :as config} :- [:map {:closed true}
+                                           [:model    ::cache.schema/cache-config.model]
+                                           [:model_id ::cache.schema/cache-config.model-id]
                                            [:strategy ::cache-strategy]]]
   (assert-valid-models model [model_id] (premium-features/enable-cache-granular-controls?))
-  (check-cache-access model model_id)
-  {:id (cache-config/store! api/*current-user-id* config)})
+  (if-let [existing (first (cache.db/cache-configs-for model [model_id]))]
+    (api/update-check existing (cache-config/config->row config))
+    (api/create-check :model/CacheConfig (cache-config/config->row config)))
+  {:id (cache-config/save-cache-config! config)})
 
 (api.macros/defendpoint :delete "/" :- :nil
   "Delete cache configurations."
   [_route-params
    _query-params
-   {:keys [model model_id]} :- [:map
-                                [:model    cache-config/CachingModel]
-                                [:model_id (ms/QueryVectorOf ms/IntGreaterThanOrEqualToZero)]]]
+   {:keys [model model_id]} :- [:map {:closed true}
+                                [:model    ::cache.schema/cache-config.model]
+                                [:model_id (ms/QueryVectorOf ::cache.schema/cache-config.model-id)]]]
   (assert-valid-models model model_id (premium-features/enable-cache-granular-controls?))
-  (doseq [id model_id] (check-cache-access model id))
-  (cache-config/delete! api/*current-user-id* model model_id)
+  (doseq [config (t2/hydrate (mapv #(target-config model %) model_id) :can_write)]
+    (api/write-check config))
+  (cache-config/delete-cache-configs! (cache-config/cache-config-ids-for-targets model model_id)
+                                      {:context {:details {}}})
   nil)
+
+(defn- write-check-all
+  "Throws unless the current user can write every row of `rows`, in the order of `ids`, with a 404 for an id without a row."
+  [rows ids]
+  (let [id->row (into {} (map (juxt :id identity)) (t2/hydrate rows :can_write))]
+    (doseq [id ids]
+      (api/write-check (get id->row id)))))
 
 (api.macros/defendpoint :post "/invalidate" :- ::cache-invalidate-response
   "Invalidate cache entries.
@@ -201,7 +151,7 @@
   touching all nested configurations, or you want your invalidation to trickle down to every card."
   [_route-params
    {:keys [include database dashboard question]}
-   :- [:map
+   :- [:map {:closed true}
        [:include   {:optional true} [:maybe {:description "All cache configuration overrides should invalidate cache too"}
                                      [:= :overrides]]]
        [:database  {:optional true} [:maybe {:description "A list of database ids"}
@@ -218,9 +168,9 @@
   (when (every? empty? [database dashboard question])
     (throw (ex-info (tru "At least one of `database`, `dashboard`, or `question` is required.")
                     {:status-code 400})))
-  (doseq [db-id database] (api/write-check :model/Database db-id))
-  (doseq [dashboard-id dashboard] (api/write-check :model/Dashboard dashboard-id))
-  (doseq [question-id question] (api/write-check :model/Card question-id))
+  (write-check-all (cache.db/databases (vec database)) database)
+  (write-check-all (cache.db/dashboards (vec dashboard)) dashboard)
+  (write-check-all (cache.db/cards (vec question)) question)
   (let [cnt (cache-config/invalidate! {:databases       database
                                        :dashboards      dashboard
                                        :questions       question

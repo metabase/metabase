@@ -15,6 +15,7 @@
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -83,7 +84,7 @@
                                      :provider "password"
                                      :purpose  "mfa-challenge"
                                      :jti      (str (random-uuid))
-                                     :exp      (- (quot (System/currentTimeMillis) 1000) 10)}
+                                     :exp      (- (u/now-epoch-seconds) 10)}
                                     (session.settings/mfa-challenge-signing-key)
                                     {:alg :hs256})]
         (mt/client :post 401 "session/mfa/verify"
@@ -141,7 +142,7 @@
       ;; the first verify consumed the current time step; use the +1 step (inside the ±1
       ;; validation window, strictly greater than the consumed step) so replay protection passes
       (let [challenge (mt/client :post 200 "session" (mt/user->credentials :rasta))
-            code      (totp/code-for-unix-time secret (+ (quot (System/currentTimeMillis) 1000) 30))
+            code      (totp/code-for-unix-time secret (+ (u/now-epoch-seconds) 30))
             response  (mt/client-real-response :post 200 "session/mfa/verify"
                                                {:challenge_token (:challenge_token challenge)
                                                 :code      code})]
@@ -150,13 +151,13 @@
 (deftest deactivated-user-cannot-verify-test
   (with-enrolled-rasta! [secret]
     (let [resp (mt/client :post 200 "session" (mt/user->credentials :rasta))]
-      (t2/update! :model/User (mt/user->id :rasta) {:is_active false})
+      (t2/update! :model/User :id (mt/user->id :rasta) {:is_active false})
       (try
         (testing "a challenge token does not outlive the account: deactivated mid-challenge gets the same 401 as a bad token"
           (mt/client :post 401 "session/mfa/verify"
                      {:challenge_token (:challenge_token resp) :code (totp/generate-code secret)}))
         (finally
-          (t2/update! :model/User (mt/user->id :rasta) {:is_active true}))))))
+          (t2/update! :model/User :id (mt/user->id :rasta) {:is_active true}))))))
 
 (deftest successful-verify-does-not-count-toward-throttle-test
   (with-enrolled-rasta! [secret]
@@ -211,27 +212,53 @@
       (testing "an unused recovery code re-auths; the whole old set is then invalid"
         (let [resp (mt/client session-key :post 200 "ee/mfa/recovery-codes" {:code c1})]
           (is (= 10 (count (:recovery_codes resp))))
-          (is (false? (verification/verify-attempt! user-id c1 nil))
+          (is (false? (boolean (verification/verify-attempt! user-id c1 nil)))
               "the re-auth code was consumed with the rest of the old set"))))))
 
 (deftest password-reset-issues-no-session-test
   (mt/with-premium-features #{:multi-factor-auth}
-    (mt/with-temporary-setting-values [mfa-enforcement :optional]
-      (mt/with-temp [:model/User {user-id :id, email :email} {:password (str "Old-" (random-uuid))}]
-        (try
-          (t2/insert! :model/AuthIdentity {:user_id     user-id
-                                           :provider    "totp"
-                                           :confirmed_at (t/instant)
-                                           :credentials  {:secret (totp/generate-secret)}})
+    (doseq [[label enforcement deadline] [["enrolled and :optional"              :optional nil]
+                                          ["enrolled and :required, no deadline" :required nil]
+                                          ["enrolled and :required, deadline past"
+                                           :required (t/minus (t/offset-date-time) (t/days 12))]
+                                          ["enrolled and :required, deadline in the future"
+                                           :required (t/plus  (t/offset-date-time) (t/days 12))]]]
+      (mt/with-temporary-setting-values [mfa-enforcement          enforcement
+                                         mfa-requirement-deadline deadline]
+        (mt/with-model-cleanup [:model/AuthIdentity]
+          (mt/with-temp [:model/User {user-id :id, email :email} {}]
+            (t2/insert! :model/AuthIdentity {:user_id      user-id
+                                             :provider     "totp"
+                                             :confirmed_at (t/instant)
+                                             :credentials  {:secret (totp/generate-secret)}})
+            (let [new-password (str "New-" (random-uuid))
+                  resp         (mt/client :post 200 "session/reset_password"
+                                          {:token    (auth-identity/create-password-reset! user-id)
+                                           :password new-password})]
+              (testing label
+                (testing "the password change succeeds but no session is issued — the user logs in through the gate"
+                  (is (true? (:success resp)))
+                  (is (nil? (:session_id resp))))
+                (testing "the new password works through the normal, gated login"
+                  (let [login (mt/client :post 200 "session" {:username email :password new-password})]
+                    (is (true? (:mfa_required login)))))))))))))
+
+(deftest password-reset-when-required-and-unenrolled-issues-no-session-test
+  (mt/with-premium-features #{:multi-factor-auth}
+    (doseq [[label enforcement deadline] [["unenrolled and :required, no deadline" :required nil]
+                                          ["unenrolled and :required, deadline past"
+                                           :required (t/minus (t/offset-date-time) (t/days 12))]]]
+      (mt/with-temporary-setting-values [mfa-enforcement          enforcement
+                                         mfa-requirement-deadline deadline]
+        (mt/with-temp [:model/User {user-id :id, email :email} {}]
           (let [new-password (str "New-" (random-uuid))
                 resp         (mt/client :post 200 "session/reset_password"
                                         {:token    (auth-identity/create-password-reset! user-id)
                                          :password new-password})]
-            (testing "the password change succeeds but no session is issued — the user logs in through the gate"
-              (is (true? (:success resp)))
-              (is (nil? (:session_id resp))))
-            (testing "the new password works through the normal, gated login"
-              (let [login (mt/client :post 200 "session" {:username email :password new-password})]
-                (is (true? (:mfa_required login))))))
-          (finally
-            (t2/delete! :model/AuthIdentity :user_id user-id :provider "totp")))))))
+            (testing label
+              (testing "the password change succeeds but no session is issued — the user logs in through the gate"
+                (is (true? (:success resp)))
+                (is (nil? (:session_id resp))))
+              (testing "the new password works through the normal, gated login"
+                (let [login (mt/client :post 200 "session" {:username email :password new-password})]
+                  (is (true? (:mfa_enrollment login))))))))))))

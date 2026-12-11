@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import type { ComponentType, Dispatch, SetStateAction } from "react";
 import { t } from "ttag";
 import type { AnySchema } from "yup";
@@ -12,6 +13,8 @@ import type {
   CacheableModel,
   CardId,
 } from "metabase-types/api";
+
+import { definePluginSlot } from "../slot";
 
 // Types
 
@@ -62,6 +65,8 @@ export type SidebarCacheFormProps = {
   overlayProps?: ModalOverlayProps;
   onClose: () => void;
   onBack: () => void;
+  /** When false, the form is not a sub-page with a title to go back by */
+  withBackButton?: boolean;
 } & StackProps;
 
 export type PreemptiveCachingSwitchProps = {
@@ -83,6 +88,7 @@ export const defaultMinDurationMs = 1000;
 /** Rather than a constant defined in the module scope, this is a function. This way, ttag.t runs *after* the locale is set */
 export const getPositiveIntegerSchema = () =>
   Yup.number()
+    .typeError(t`Enter a positive number.`)
     .positive(t`Enter a positive number.`)
     .integer(t`Enter an integer.`);
 
@@ -147,13 +153,13 @@ export const getPerformanceTabMetadata = () =>
   // Unjustified type cast. FIXME
   [
     {
-      name: t`Database caching`,
+      getName: () => t`Database caching`,
       path: "/admin/performance/databases",
       key: "performance-databases",
       tabId: PerformanceTabId.Databases,
     },
     {
-      name: t`Model persistence`,
+      getName: () => t`Model persistence`,
       path: "/admin/performance/models",
       key: "performance-models",
       tabId: PerformanceTabId.Models,
@@ -164,10 +170,8 @@ export const getPerformanceTabMetadata = () =>
 
 const getDefaultPluginCaching = () => ({
   isGranularCachingEnabled: () => false,
-  // Unjustified type cast. FIXME
-  StrategyFormLauncherPanel: PluginPlaceholder as any,
-  // Unjustified type cast. FIXME
-  GranularControlsExplanation: PluginPlaceholder as any,
+  // The placeholder renders nothing and accepts the EE page component's (empty) props
+  DatabaseCachingEditor: PluginPlaceholder as ComponentType,
   SidebarCacheSection:
     // Unjustified type cast. FIXME
     PluginPlaceholder as ComponentType<SidebarCacheSectionProps>,
@@ -192,11 +196,4 @@ const getDefaultPluginCaching = () => ({
     PluginPlaceholder as ComponentType<MetricCachingModalProps>,
 });
 
-export const PLUGIN_CACHING = getDefaultPluginCaching();
-
-/**
- * @internal Do not call directly. Use the main reinitialize function from metabase/plugins instead.
- */
-export function reinitialize() {
-  Object.assign(PLUGIN_CACHING, getDefaultPluginCaching());
-}
+export const PLUGIN_CACHING = definePluginSlot(getDefaultPluginCaching);

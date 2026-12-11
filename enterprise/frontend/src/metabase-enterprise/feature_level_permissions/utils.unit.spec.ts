@@ -1,6 +1,13 @@
 import { PLUGIN_TRANSFORMS } from "metabase/plugins";
+import {
+  createMockUser,
+  createMockUserPermissions,
+} from "metabase-types/api/mocks";
 
-import { getDataColumns } from "./utils";
+import {
+  databaseManagementPermissionAllowedPathGetter,
+  getDataColumns,
+} from "./utils";
 
 describe("getDataColumns", () => {
   const originalIsEnabled = PLUGIN_TRANSFORMS.isEnabled;
@@ -65,6 +72,46 @@ describe("getDataColumns", () => {
     });
   });
 
+  describe("tenant groups", () => {
+    const DOWNLOAD_COLUMN = {
+      name: "Download results",
+      hint: "Downloads of native queries are only allowed if a group has download permissions for the entire database.",
+    };
+
+    it("offers tenant groups no table metadata, database or transform columns at the database level", () => {
+      PLUGIN_TRANSFORMS.isEnabled = true;
+
+      expect(
+        getDataColumns({
+          subject: "schemas",
+          groupType: "external",
+          isExternal: true,
+          showTransformPermissions: true,
+        }),
+      ).toStrictEqual([DOWNLOAD_COLUMN]);
+    });
+
+    it("offers tenant groups no table metadata column at the schema level", () => {
+      expect(
+        getDataColumns({
+          subject: "tables",
+          groupType: "external",
+          isExternal: true,
+        }),
+      ).toStrictEqual([DOWNLOAD_COLUMN]);
+    });
+
+    it("offers tenant groups no table metadata column at the table level", () => {
+      expect(
+        getDataColumns({
+          subject: "fields",
+          groupType: "external",
+          isExternal: true,
+        }),
+      ).toStrictEqual([DOWNLOAD_COLUMN]);
+    });
+  });
+
   describe("tables subject (schema level)", () => {
     it("returns 2 columns without Transforms regardless of PLUGIN_TRANSFORMS.isEnabled", () => {
       const expectedColumns = [
@@ -107,5 +154,33 @@ describe("getDataColumns", () => {
         expectedColumns,
       );
     });
+  });
+});
+
+describe("databaseManagementPermissionAllowedPathGetter", () => {
+  it("grants the databases admin path when the user has database management permission", () => {
+    const user = createMockUser({
+      is_superuser: false,
+      permissions: createMockUserPermissions({ can_access_db_details: true }),
+    });
+
+    expect(databaseManagementPermissionAllowedPathGetter(user)).toEqual([
+      "databases",
+    ]);
+  });
+
+  it("grants no path when the user lacks database management permission", () => {
+    const user = createMockUser({
+      is_superuser: false,
+      permissions: createMockUserPermissions({ can_access_db_details: false }),
+    });
+
+    expect(databaseManagementPermissionAllowedPathGetter(user)).toEqual([]);
+  });
+
+  it("grants no path when there is no user", () => {
+    expect(databaseManagementPermissionAllowedPathGetter(undefined)).toEqual(
+      [],
+    );
   });
 });

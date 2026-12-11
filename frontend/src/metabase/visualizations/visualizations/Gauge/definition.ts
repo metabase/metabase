@@ -3,16 +3,17 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import { color as colorHex } from "metabase/ui/colors";
-import { columnSettings } from "metabase/visualizations/lib/settings/column";
-import { segmentIsValid } from "metabase/visualizations/lib/utils";
 import {
+  type VisualizationDefinition,
+  columnSettings,
   getDefaultSize,
   getMinSize,
-} from "metabase/visualizations/shared/utils/sizes";
-import type { VisualizationDefinition } from "metabase/visualizations/types";
+  resolveGoalSegments,
+} from "metabase/viz-core";
 import { isDate, isNumeric } from "metabase-lib/v1/types/utils/isa";
 
-import { isGaugeSegmentsArray } from "./types";
+import { DEFAULT_GAUGE_RANGE } from "./constants";
+import { getSegmentsRange } from "./utils";
 
 export const GAUGE_CHART_DEFINITION: VisualizationDefinition = {
   getUiName: () => t`Gauge`,
@@ -47,23 +48,18 @@ export const GAUGE_CHART_DEFINITION: VisualizationDefinition = {
     }),
     "gauge.range": {
       // currently not exposed in settings, just computed from gauge.segments
-      getDefault(_series, vizSettings) {
-        const gaugeSegments = vizSettings["gauge.segments"];
-        const segments = isGaugeSegmentsArray(gaugeSegments)
-          ? gaugeSegments.filter((segment) => segmentIsValid(segment))
-          : [];
-        const values = [
-          ...segments.map((segment) => segment.max),
-          ...segments.map((segment) => segment.min),
-        ];
-        return values.length > 0
-          ? [Math.min(...values), Math.max(...values)]
-          : [0, 1];
+      getDefault(series, vizSettings) {
+        const segments = resolveGoalSegments(
+          series[0].data,
+          {}, // dynamic goals resolve in the chart, not here
+          vizSettings["gauge.segments"],
+        );
+        return getSegmentsRange(segments) ?? DEFAULT_GAUGE_RANGE;
       },
       readDependencies: ["gauge.segments"],
     },
     "gauge.segments": {
-      getSection: () => t`Ranges`,
+      getSection: getGaugeGoalSettingsSection,
       getDefault(series) {
         let value = 100;
         try {
@@ -73,9 +69,9 @@ export const GAUGE_CHART_DEFINITION: VisualizationDefinition = {
             value = defaultValue;
           }
         } catch (error) {}
-        const errorColor = Color(colorHex("error")).hex();
-        const warningColor = Color(colorHex("warning")).hex();
-        const successColor = Color(colorHex("success")).hex();
+        const errorColor = Color(colorHex("feedback-negative")).hex();
+        const warningColor = Color(colorHex("feedback-warning")).hex();
+        const successColor = Color(colorHex("feedback-positive")).hex();
         return [
           { min: 0, max: value / 2, color: errorColor, label: "" },
           { min: value / 2, max: value, color: warningColor, label: "" },
@@ -84,10 +80,19 @@ export const GAUGE_CHART_DEFINITION: VisualizationDefinition = {
       },
       widget: "segmentsEditor",
       persistDefault: true,
-      getWrapperStyle: () => ({
-        marginLeft: 0,
-        marginRight: 0,
-      }),
+      getProps: ([{ card, data }], settings) => {
+        const column = data.cols[0];
+
+        return {
+          data,
+          display: card.display,
+          formatOptions: column && settings.column?.(column),
+        };
+      },
     },
   },
 };
+
+export function getGaugeGoalSettingsSection() {
+  return t`Ranges`;
+}

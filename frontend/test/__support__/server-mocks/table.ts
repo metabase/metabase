@@ -3,6 +3,12 @@ import fetchMock from "fetch-mock";
 import type { ForeignKey, Table, TableId } from "metabase-types/api";
 
 import { setupFieldEndpoints } from "./field";
+import type { MockResponse } from "./types";
+import { getRouteRequestBodies, parseObjectRequestBody } from "./util";
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 export function setupTableEndpoints(
   table: Table,
@@ -14,6 +20,11 @@ export function setupTableEndpoints(
     `path:/api/table/${table.id}`,
     {},
     { name: `table-${table.id}-put` },
+  );
+  fetchMock.put(
+    `path:/api/table/${table.id}/fields/order`,
+    {},
+    { name: `table-${table.id}-fields-order` },
   );
   fetchMock.post(
     `path:/api/table/${table.id}/rescan_values`,
@@ -34,6 +45,20 @@ export function setupTableEndpoints(
   table.fields?.forEach((field) => setupFieldEndpoints({ ...field, table }));
 }
 
+export function setupGetTableEndpoint(
+  table: Table,
+  {
+    delay,
+    response = table,
+  }: {
+    delay?: number;
+    /** What the endpoint answers, such as a function that reads a store. */
+    response?: MockResponse<Table>;
+  } = {},
+) {
+  fetchMock.get(`path:/api/table/${table.id}`, response, { delay });
+}
+
 export function setupTableQueryMetadataEndpoint(table: Table) {
   fetchMock.get(`path:/api/table/${table.id}/query_metadata`, table);
 }
@@ -46,6 +71,65 @@ export function setupTableQueryMetadataEndpointError(
     status: 500,
     body: message,
   });
+}
+
+export function setupTableQueryMetadataNotFoundEndpoint(tableId: TableId) {
+  fetchMock.get(`path:/api/table/${tableId}/query_metadata`, {
+    status: 404,
+    body: "Not found.",
+  });
+}
+
+/**
+ * Serves the metadata of each table from a store that only the PUT handler
+ * changes, the way the backend stores an update: PUT merges the request body
+ * into the stored table.
+ *
+ * Register it before `setupTableEndpoints` and the helpers that call it:
+ * fetch-mock answers with the first route that matches.
+ */
+export function setupTableStoreEndpoints(tables: Table[]) {
+  const tablesById = new Map(
+    tables.map((table): [TableId, Table] => [table.id, structuredClone(table)]),
+  );
+  const getStoredTable = (tableId: TableId) => {
+    const table = tablesById.get(tableId);
+    if (table == null) {
+      throw new Error(`Table ${tableId} is not in the store`);
+    }
+    return table;
+  };
+  const getUpdateRouteName = (tableId: TableId) => `table-store-${tableId}-put`;
+
+  tablesById.forEach((table) => {
+    fetchMock.get(
+      `path:/api/table/${table.id}/query_metadata`,
+      () => structuredClone(getStoredTable(table.id)),
+      { name: `table-store-${table.id}-query-metadata` },
+    );
+    fetchMock.put(
+      `path:/api/table/${table.id}`,
+      (call) => {
+        const storedTable = getStoredTable(table.id);
+        Object.assign(storedTable, parseObjectRequestBody(call));
+        return structuredClone(storedTable);
+      },
+      { name: getUpdateRouteName(table.id) },
+    );
+  });
+
+  return {
+    /** A copy of the stored table. */
+    getTable: (tableId: TableId) => structuredClone(getStoredTable(tableId)),
+    /**
+     * The stored tables themselves, for other handlers of the same fake
+     * backend to read and change.
+     */
+    getStoredTables: () => [...tablesById.values()],
+    /** The PUT bodies for the table, in the order they arrived. */
+    getUpdateRequests: (tableId: TableId) =>
+      getRouteRequestBodies(getUpdateRouteName(tableId)),
+  };
 }
 
 export function setupTablesEndpoints(tables: Table[]) {
@@ -62,17 +146,15 @@ export function setupTableSearchEndpoint(tables: Table[]) {
     name,
     response: (call) => {
       const url = new URL(call.url);
-      const term = url.searchParams.get("term");
-
-      // Convert wildcard pattern to regex (support * as wildcard)
-      const searchPattern = term?.toLowerCase().replace(/\*/g, ".*"); // Convert \* back to .* for wildcard matching
-
-      const regex = new RegExp(searchPattern ?? "");
+      const term = url.searchParams.get("term") ?? "";
+      const searchPattern = term.split("*").map(escapeRegExp).join(".*");
+      const namePattern = new RegExp(`^${searchPattern}`, "i");
+      const displayNamePattern = new RegExp(`(?:^| )${searchPattern}`, "i");
 
       return tables.filter(
         (table) =>
-          regex.test(table.name.toLowerCase()) ||
-          regex.test(table.display_name?.toLowerCase() ?? ""),
+          namePattern.test(table.name) ||
+          displayNamePattern.test(table.display_name ?? ""),
       );
     },
   });

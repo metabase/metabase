@@ -1,36 +1,29 @@
 import type { CompletionContext } from "@codemirror/autocomplete";
 
 import type * as Lib from "metabase-lib";
-import type Metadata from "metabase-lib/v1/metadata/Metadata";
+import type { Database } from "metabase-types/api";
 
 import { getSupportedClauses } from "../clause";
 import { tokenAtPos } from "../position";
 import { GROUP } from "../pratt";
-import { getDatabase } from "../utils";
 
 import {
   expressionClauseCompletion,
   fuzzyMatcher,
   isFieldReference,
-  isIdentifier,
+  isPotentialFunctionPrefix,
 } from "./util";
 
 export type Options = {
-  query: Lib.Query;
   expressionMode: Lib.ExpressionMode;
-  metadata: Metadata;
+  database: Pick<Database, "features"> | undefined;
 };
 
-export function suggestAggregations({
-  expressionMode,
-  query,
-  metadata,
-}: Options) {
+export function suggestAggregations({ expressionMode, database }: Options) {
   if (expressionMode !== "aggregation") {
     return null;
   }
 
-  const database = getDatabase(query, metadata);
   const aggregations = getSupportedClauses({ expressionMode, database }).map(
     (agg) => expressionClauseCompletion(agg, { type: "aggregation" }),
   );
@@ -40,7 +33,11 @@ export function suggestAggregations({
   return function (context: CompletionContext) {
     const source = context.state.doc.toString();
     const token = tokenAtPos(source, context.pos);
-    if (!token || !isIdentifier(token) || isFieldReference(token)) {
+    if (
+      !token ||
+      !isPotentialFunctionPrefix(token) ||
+      isFieldReference(token)
+    ) {
       // Cursor is inside a field reference tag
       return null;
     }

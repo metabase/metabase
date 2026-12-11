@@ -1,5 +1,6 @@
 ---
 title: Google Sign-In
+summary: Let people log in to Metabase with their Google account, and create accounts automatically on first sign-in.
 redirect_from:
   - /docs/latest/administration-guide/10-single-sign-on
   - /docs/latest/people-and-groups/google-and-ldap
@@ -9,7 +10,7 @@ redirect_from:
 
 Enabling [Google Sign-In](https://developers.google.com/identity/sign-in/web/sign-in) for single sign-on (SSO) lets your team log in with a click instead of using email and password. SSO can also be used to let people create Metabase accounts without asking an admin to add each person manually. You can find SSO options under **Settings** > **Admin** > **Authentication**.
 
-If you'd like to have people authenticate with [SAML][saml-docs] or [JWT][jwt-docs], Metabase's [Pro and Enterprise](https://www.metabase.com/pricing/) let you do just that.
+If you'd like to have people authenticate with [SAML][saml-docs] or [JWT][jwt-docs], Metabase's [Pro and Enterprise](https://www.metabase.com/pricing) let you do just that.
 
 ## Enabling Google Sign-In
 
@@ -20,7 +21,7 @@ Google Sign-In is a good option for SSO if:
 
 ## Get your Client ID from the Google developer console
 
-To let your team start signing in with Google, you’ll first need to create an application through Google’s [developer console](https://console.developers.google.com/projectselector2/apis/library).
+To let your team start signing in with Google, you’ll first need to create an application through Google’s [developer console](https://console.cloud.google.com/projectselector2/apis/library).
 
 Next, you'll have to create authorization credentials and [get a Google API Client ID](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid):
 
@@ -38,11 +39,15 @@ Once you have your Google API `Client ID` (ending in `.apps.googleusercontent.co
 4. On the **Sign in with Google** card, click **Set up**.
 5. In the **Client ID** field, paste your Google API Client ID.
 
+On self-hosted Metabases, you can also set the client ID with the [`MB_GOOGLE_AUTH_CLIENT_ID`](../configuring-metabase/environment-variables.md#mb_google_auth_client_id) environment variable or, on Pro and Enterprise plans, in the [config file](../configuring-metabase/config-file.md).
+
 ## Creating Metabase accounts with Google Sign-in
 
-> On [paid plans](https://www.metabase.com/pricing/), you're [charged for each active account](../cloud/how-billing-works.md#what-counts-as-a-user-account).
+> On [paid plans](https://www.metabase.com/pricing), you're [charged for each active account](https://www.metabase.com/how-billing-works#what-counts-as-a-user-account).
 
 If people's Google account email addresses are from a specific domain, and you want to allow them to sign up on their own, you can enter that domain in the **Domain** field.
+
+On self-hosted Metabases, you can also set the domain with the [`MB_GOOGLE_AUTH_AUTO_CREATE_ACCOUNTS_DOMAIN`](../configuring-metabase/environment-variables.md#mb_google_auth_auto_create_accounts_domain) environment variable or, on Pro and Enterprise plans, in the [config file](../configuring-metabase/config-file.md).
 
 Once set up, existing Metabase users signed in to a Google account that matches the email they used to set up their Metabase account will be able to sign in with just a click.
 

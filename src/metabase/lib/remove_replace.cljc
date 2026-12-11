@@ -6,6 +6,7 @@
    [metabase.lib.common :as lib.common]
    [metabase.lib.equality :as lib.equality]
    [metabase.lib.expression :as lib.expression]
+   [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.join :as lib.join]
    [metabase.lib.join.util :as lib.join.util]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
@@ -15,7 +16,9 @@
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.join :as lib.schema.join]
    [metabase.lib.schema.mbql-clause :as lib.schema.mbql-clause]
+   [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.lib.schema.util :as lib.schema.util]
+   [metabase.lib.temporal-bucket :as lib.temporal-bucket]
    [metabase.lib.util :as lib.util]
    [metabase.lib.util.unique-name-generator :as lib.util.unique-name-generator]
    [metabase.util :as u]
@@ -23,7 +26,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :as perf :refer [every? mapv run! some empty? not-empty get-in #?(:clj for)]]))
+   [metabase.util.performance :refer [every? mapv run! some empty? not-empty get-in #?(:clj for)]]))
 
 (defn- stage-paths
   [query stage-number]
@@ -97,8 +100,8 @@
           (if-let [new-column (some-> old-matching-column :lib/source-uuid source-uuid->new-column)]
             (assoc &match 2 ((some-fn :lib/source-column-alias :name) new-column))
             (do
-              (log/warnf "Failed to match downstream ref %s against visible columns, ref is on stage %d at %s"
-                         &match stage-number &parents)
+              (log/warnf "Failed to match downstream ref against visible columns, ref is on stage %d at %s"
+                         stage-number &parents)
               &match)))))))
 
 (defn update-stale-references
@@ -135,41 +138,31 @@
 
 (defn- remove-replace-location
   [query stage-number unmodified-query-for-stage location target-clause remove-replace-fn]
-  ;; We may see missing idents during the remove/replace process, so disable the assertions.
-  (let [result (lib.util/update-query-stage query stage-number
-                                            remove-replace-fn location target-clause)
-        target-uuid (lib.options/uuid target-clause)]
-    (if (not= query result)
+  (let [target-uuid  (lib.options/uuid target-clause)
+        ;; For expressions and aggregations, remove the clauses that use the target first. Otherwise, calculating this
+        ;; stage's columns throws, because those clauses refer to a target that is gone.
+        without-refs (match/match-one location
+                       [:expressions]
+                       (remove-local-references query stage-number unmodified-query-for-stage
+                                                :expression {} (lib.util/expression-name target-clause))
+
+                       [:aggregation]
+                       (remove-local-references query stage-number unmodified-query-for-stage
+                                                :aggregation {} target-uuid)
+
+                       _
+                       query)
+        result       (lib.util/update-query-stage without-refs stage-number
+                                                  remove-replace-fn location target-clause)]
+    (if (not= without-refs result)
       (match/match-one location
-        [:expressions]
-        (-> result
-            (remove-local-references
-             stage-number
-             unmodified-query-for-stage
-             :expression
-             {}
-             (lib.util/expression-name target-clause))
-            (remove-stage-references stage-number unmodified-query-for-stage target-uuid)
-            (update-stale-references stage-number unmodified-query-for-stage))
-
-        [:aggregation]
-        (-> result
-            (remove-local-references
-             stage-number
-             unmodified-query-for-stage
-             :aggregation
-             {}
-             target-uuid)
-            (remove-stage-references stage-number unmodified-query-for-stage target-uuid)
-            (update-stale-references stage-number unmodified-query-for-stage))
-
-        (:or [:breakout] [:fields] [:joins _ :fields])
+        (:or [:expressions] [:aggregation] [:breakout] [:fields] [:joins _ :fields])
         (-> (remove-stage-references result stage-number unmodified-query-for-stage target-uuid)
             (update-stale-references stage-number unmodified-query-for-stage))
 
         _
         result)
-      result)))
+      query)))
 
 (defn- remove-local-references [query stage-number unmodified-query-for-stage target-op target-opts target-ref-id]
   (let [stage (lib.util/query-stage query stage-number)
@@ -249,15 +242,15 @@
       query)))
 
 (mu/defn- remove-replace* :- :map
-  [query             :- :map
+  [query             :- ::lib.schema/query
    stage-number      :- :int
    target-clause     :- ::lib.schema.mbql-clause/clause
    remove-or-replace :- [:enum :remove :replace]
    replacement       :- [:maybe [:or
                                  ::lib.schema.mbql-clause/clause
                                  ;; a metadata or `:lib/external-op` or something
-                                 [:map
-                                  [:lib/type qualified-keyword?]]]]]
+                                 ::lib.metadata.calculation/displayable
+                                 :metabase.lib.schema.common/external-op]]]
   {:pre [(vector? target-clause)]}
   (mu/disable-enforcement
     (let [target-clause (lib.common/->op-arg target-clause)
@@ -311,8 +304,10 @@
 (mu/defn remove-clause :- ::lib.schema/query
   "Removes the `target-clause` from the stage specified by `stage-number` of `query`.
   If `stage-number` is not specified, the last stage is used."
-  ([query :- ::lib.schema/query
-    target-clause]
+  ([query         :- ::lib.schema/query
+    target-clause :- [:or
+                      ::lib.schema.mbql-clause/clause
+                      ::lib.schema.join/join]]
    (remove-clause query -1 target-clause))
 
   ([query         :- ::lib.schema/query
@@ -330,16 +325,30 @@
   [reference]
   (lib.options/update-options reference assoc :lib/uuid (str (random-uuid))))
 
-(defn- local-replace-expression-references [stage target-ref-id replacement-ref]
+(defn- with-bucketing-of
+  "Return `a-ref` with exactly the temporal unit and binning of `source-ref`."
+  [a-ref source-ref]
+  (let [{:keys [temporal-unit binning]} (lib.options/options source-ref)]
+    (cond-> a-ref
+      ;; `with-temporal-bucket` with a nil unit restores `:lib/original-effective-type`, which is wrong for a ref
+      ;; that never had a unit.
+      (or temporal-unit (lib.temporal-bucket/raw-temporal-bucket a-ref))
+      (lib.temporal-bucket/with-temporal-bucket temporal-unit)
+
+      true
+      (lib.options/update-options u/assoc-dissoc :binning binning))))
+
+(defn- local-replace-expression-references [stage target-ref-id replacement-ref keep-bucketing?]
   (let [replace-embedded-refs (fn replace-refs [stage]
                                 (match/replace stage
                                   [:expression _ (id :guard (= id target-ref-id))]
                                   (-> replacement-ref
+                                      (cond-> keep-bucketing? (with-bucketing-of &match))
                                       fresh-ref)))]
     (replace-embedded-refs stage)))
 
 (defn- local-replace-expression
-  [stage target replacement]
+  [stage target replacement keep-bucketing?]
   (let [replacement-name (or (lib.util/expression-name replacement)
                              (-> replacement lib.options/options :name))
         top-level-replacement (-> replacement
@@ -349,14 +358,18 @@
         target-name (lib.util/expression-name target)
         replacement-type (-> replacement lib.options/options :effective-type)
         replacement-ref [:expression {:effective-type replacement-type} replacement-name]]
-    (local-replace-expression-references replaced target-name replacement-ref)))
+    (local-replace-expression-references replaced target-name replacement-ref keep-bucketing?)))
 
 (defn- local-replace
-  [stage target replacement]
-  (->> (if (lib.util/expression-name target)
-         (local-replace-expression stage target replacement)
-         (perf/postwalk #(if (= % target) replacement %) stage))
-       (perf/postwalk #(if (= % (lib.options/uuid target)) (lib.options/uuid replacement) %))))
+  "Replace `target` with `replacement` in `stage`. References to a replaced expression keep their bucketing when
+  `keep-bucketing?` is true."
+  [stage target replacement keep-bucketing?]
+  (let [target-uuid      (lib.options/uuid target)
+        replacement-uuid (lib.options/uuid replacement)]
+    (-> (if (lib.util/expression-name target)
+          (local-replace-expression stage target replacement keep-bucketing?)
+          (match/replace-all stage #{target} replacement))
+        (match/replace-all #{target-uuid} replacement-uuid))))
 
 (defn- returned-columns-at-stage
   [query stage-number]
@@ -370,11 +383,33 @@
     (->> (map vector cols replaced-cols)
          (filter #(not= (first %) (second %))))))
 
+(def ^:private truncation-unit-order
+  (zipmap lib.schema.temporal-bucketing/ordered-datetime-truncation-units (range)))
+
+(defn- drop-unit-if-finer-than-inherited
+  "Drop the truncation unit of `a-ref` when it is finer than the unit the previous stage truncated its column to."
+  [a-ref]
+  (let [{:keys [temporal-unit inherited-temporal-unit]} (lib.options/options a-ref)
+        order           (truncation-unit-order temporal-unit)
+        inherited-order (truncation-unit-order inherited-temporal-unit)]
+    (cond-> a-ref
+      (and order inherited-order (< order inherited-order))
+      (lib.temporal-bucket/with-temporal-bucket nil))))
+
 (defn- next-stage-replacement
-  [query next-stage-number [col replaced-col]]
-  (let [target-ref-id (:lib/desired-column-alias col)
-        replaced-ref (lib.ref/ref (assoc replaced-col :lib/source :source/previous-stage))]
-    (mapv (fn [target-ref] [target-ref (fresh-ref replaced-ref)])
+  "Replacements for the references in stage `next-stage-number` to `col`, a column that stage `stage-number` returned
+  before the change and returns as `replaced-col` after it. A reference keeps its own bucketing when the column keeps
+  its type, unless its truncation unit is finer than the column's new one, in which case that unit is dropped."
+  [query stage-number next-stage-number [col replaced-col]]
+  (let [target-ref-id   (:lib/desired-column-alias col)
+        replaced-ref    (lib.ref/ref (lib.field.util/update-keys-for-col-from-previous-stage replaced-col))
+        keep-bucketing? (= (lib.metadata.calculation/type-of query stage-number col)
+                           (lib.metadata.calculation/type-of query stage-number replaced-col))]
+    (mapv (fn [target-ref]
+            [target-ref (-> replaced-ref
+                            (cond-> keep-bucketing? (with-bucketing-of target-ref))
+                            drop-unit-if-finer-than-inherited
+                            fresh-ref)])
           (match/match-many (lib.util/query-stage query next-stage-number)
             [:field _ (id :guard (= id target-ref-id))] &match))))
 
@@ -414,14 +449,16 @@
   (let [unmodified-query query
         replacement (->> replacement
                          (with-default-name target)
-                         (typed-expression query stage-number))]
-    (loop [query (lib.util/update-query-stage query stage-number local-replace target replacement)
+                         (typed-expression query stage-number))
+        keep-bucketing? (= (lib.metadata.calculation/type-of query stage-number target)
+                           (-> replacement lib.options/options :effective-type))]
+    (loop [query (lib.util/update-query-stage query stage-number local-replace target replacement keep-bucketing?)
            stage-number stage-number]
       (if-let [next-stage-number (lib.util/next-stage-number query stage-number)]
         (let [next-replacements (->> (replaced-columns unmodified-query stage-number query)
-                                     (mapcat #(next-stage-replacement query next-stage-number %)))]
+                                     (mapcat #(next-stage-replacement query stage-number next-stage-number %)))]
           (recur (reduce (fn [query [target replacement]]
-                           (lib.util/update-query-stage query next-stage-number local-replace target replacement))
+                           (lib.util/update-query-stage query next-stage-number local-replace target replacement false))
                          query
                          next-replacements)
                  next-stage-number))
@@ -457,12 +494,12 @@
   (let [a-conds (match/replace new-join-conditions
                   {:join-alias (ja :guard (= ja new-join-alias))}
                   (dissoc &match :join-alias :effective-type)
-                  {:effective-type (_ :guard identity)}
+                  {:effective-type &truthy}
                   (dissoc &match :effective-type))
         b-conds (match/replace join-conditions-b
                   {:join-alias (ja :guard (= ja join-alias-b))}
                   (dissoc &match :join-alias :effective-type)
-                  {:effective-type (_ :guard identity)}
+                  {:effective-type &truthy}
                   (dissoc &match :effective-type))]
     (not (lib.equality/= a-conds b-conds))))
 
@@ -527,7 +564,11 @@
 
   If you want to drop the old clause and replace it, that's [[remove-clause]] plus adding the new one
   with [[lib.expression/expression]] and similar."
-  ([query target-clause new-clause]
+  ([query         :- ::lib.schema/query
+    target-clause :- [:or
+                      ::lib.schema.mbql-clause/clause
+                      ::lib.schema.join/join]
+    new-clause    :- [:maybe ::lib.metadata.calculation/displayable]]
    (replace-clause query -1 target-clause new-clause))
 
   ([query         :- ::lib.schema/query
@@ -537,7 +578,7 @@
                       ::lib.schema.join/join]
     ;; replacement can be basically anything, an MBQL clause or literal allowed in MBQL, or `nil` (to remove it), or a
     ;; join, or a metadata that can get turned into a clause.
-    new-clause    :- :any]
+    new-clause    :- [:maybe ::lib.metadata.calculation/displayable]]
    (cond
      (and (map? target-clause) (= (:lib/type target-clause) :mbql/join))
      (replace-join query stage-number target-clause new-clause)
@@ -592,7 +633,9 @@
   If the specified join cannot be found, then `query` is returned as is.
   If renaming the join to `new-name` would clash with an existing join, a
   suffix is appended to `new-name` to make it unique."
-  ([query join-spec new-name]
+  ([query        :- ::lib.schema/query
+    join-spec    :- [:or ::lib.schema.join/join ::lib.schema.join/alias :int]
+    new-name     :- ::lib.schema.join/alias]
    (rename-join query -1 join-spec new-name))
 
   ([query        :- ::lib.schema/query
@@ -674,7 +717,8 @@
   If `stage-number` is not provided, the last stage is used.
   If the specified join cannot be found, then `query` is returned as is.
   Top level clauses containing references to the removed join are removed too."
-  ([query join-spec]
+  ([query     :- ::lib.schema/query
+    join-spec :- [:or ::lib.schema.join/join :string :int]]
    (remove-join query -1 join-spec))
 
   ([query        :- ::lib.schema/query
@@ -700,13 +744,15 @@
   If `stage-number` is not provided, the last stage is used.
   If the specified join cannot be found, then `query` is returned as is.
   Top level clauses containing references to the removed join are removed too."
-  ([query join-spec new-join]
+  ([query     :- ::lib.schema/query
+    join-spec :- [:or ::lib.schema.join/join :string :int]
+    new-join  :- [:maybe [:ref ::lib.join.util/join-with-optional-alias]]]
    (replace-join query -1 join-spec new-join))
 
   ([query        :- ::lib.schema/query
     stage-number :- :int
     join-spec    :- [:or ::lib.schema.join/join :string :int]
-    new-join]
+    new-join     :- [:maybe [:ref ::lib.join.util/join-with-optional-alias]]]
    (if (nil? new-join)
      (remove-join query stage-number join-spec)
      (update-joins query stage-number join-spec
@@ -781,7 +827,7 @@
   ([query :- ::lib.schema/query]
    (normalize-fields-clauses query nil))
   ([query            :- ::lib.schema/query
-    removed-location :- [:maybe [:sequential :any]]]
+    removed-location :- [:maybe [:sequential [:or :keyword :int]]]]
    (reduce #(normalize-fields-for-stage %1 %2 removed-location)
            query
            (range (count (:stages query))))))

@@ -1,5 +1,6 @@
 ---
 title: Dashboard subscriptions
+summary: Email or Slack a dashboard's results on a schedule, even to people without a Metabase account.
 redirect_from:
   - /docs/latest/users-guide/dashboard-subscriptions
   - /docs/latest/enterprise-guide/dashboards-subscriptions
@@ -9,7 +10,7 @@ redirect_from:
 
 Dashboard subscriptions allow you to send the results of questions on a dashboard to people via email or Slack - even to people who lack an account in your Metabase.
 
-If your Metabase has email or Slack set up, all you need to do is create a dashboard, add subscribers to it, and tell Metabase how often you'd like the send out an update. You can set up as many subscriptions to a dashboard as you like, and if you make any changes to the dashboard, Metabase will update the subscriptions the next time they're delivered.
+If your Metabase has email or Slack set up, all you need to do is create a dashboard, add subscribers to it, and tell Metabase how often you'd like to send out an update. You can set up as many subscriptions to a dashboard as you like, and if you make any changes to the dashboard, Metabase will update the subscriptions the next time they're delivered.
 
 ## Enabling dashboard subscriptions
 
@@ -43,7 +44,6 @@ For Slack subscriptions, you can set up a subscription for a channel (like #gene
 
 You can also send subscriptions to private channels, but that requires additional configuration, see [Sending alerts and subscriptions to private Slack channels](../configuring-metabase/slack.md#sending-alerts-and-subscriptions-to-private-slack-channels).
 
-
 If you rename the subscribed channel in Slack, you'll need to update the subscription to point to the new Slack channel name.
 
 ### Frequency and timing
@@ -55,7 +55,7 @@ You can tell Metabase how often it should send the dashboard:
 - Weekly
 - Monthly
 
-You'll need to specify what time of day to send the dashboard, and, for weekly and monthly subscriptions, the day when to send the subscription.
+You'll need to specify what time of day to send the dashboard, and, for weekly and monthly subscriptions, the day when to send the subscription. Metabase sends subscriptions at the time you pick in your Metabase's [report timezone](../configuring-metabase/localization.md#set-default-instance-report-timezone), or in the server's timezone if no report timezone is set.
 
 ### Test subscription
 
@@ -134,7 +134,7 @@ You can view a list of all alerts and dashboard subscriptions that people have s
 
 {% include plans-blockquote.html feature="Dashboard subscription filter customization" %}
 
-You can customize which filter values to apply to each dashboard subscription. That way you can send  an email (or Slack message) with the dashboard results to different groups of people, with different dashboard filters applied for each group. You only need to maintain one dashboard, which you can use to send results relevant to each subscriber. For example, send a dashboard filtered for "Marketing" department and "This week" date weekly to a marketing lead, and send the dashboard filtered for all departments and "This quarter" to the CEO.
+You can customize which filter values to apply to each dashboard subscription. That way you can send an email (or Slack message) with the dashboard results to different groups of people, with different dashboard filters applied for each group. You only need to maintain one dashboard, which you can use to send results relevant to each subscriber. For example, send a dashboard filtered for "Marketing" department and "This week" date weekly to a marketing lead, and send the dashboard filtered for all departments and "This quarter" to the CEO.
 
 ### Setting filter values
 
@@ -154,9 +154,19 @@ See [Notification permissions](../permissions/notifications.md).
 
 See [Remove Metabase branding from exports](../questions/exporting-results.md#remove-metabase-branding-from-exports).
 
+## Tables in subscriptions show the first 20 rows
+
+When a dashboard card displays a table (not a pivot table), the subscription shows the first 20 rows of the table, followed by a note like "Showing 20 of 1,250 rows." On self-hosted Metabases, admins can change how many rows the table shows with the [`MB_ATTACHMENT_TABLE_ROW_LIMIT`](../configuring-metabase/environment-variables.md#mb_attachment_table_row_limit) environment variable, up to 100 rows.
+
+To send all of the results, [attach the results as a file](#email-attachments) (email subscriptions only). File attachments have their own [row limit](#questions-to-attach).
+
 ## Subscriptions in embedded dashboards exclude links
 
-Since people viewing embedded dashboards likely don't have direct access to your Metabase, Metabase will omit the links to Metabase items in subscriptions sent from embedded dashboards. That way people don't get broken links in their email. See [embedded dashboards](../embedding/components.md).
+Since people viewing embedded dashboards likely don't have direct access to your Metabase, Metabase will omit the links to Metabase items in subscriptions sent from embedded dashboards. That way people don't get broken links in their email. See [Embed a dashboard](../embedding/dashboard.md).
+
+## Custom visualizations fall back to the default chart
+
+Nobody's signed in when Metabase renders a subscription, so a card that uses a [custom visualization](../questions/visualizations/custom.md) falls back to the default visualization for its results.
 
 ## Further reading
 
@@ -164,3 +174,4 @@ Since people viewing embedded dashboards likely don't have direct access to your
 - [Setting up email](../configuring-metabase/email.md)
 - [Setting up Slack](../configuring-metabase/slack.md)
 - [Usage analytics](../usage-and-performance-tools/usage-analytics.md)
+- [Custom visualizations](../questions/visualizations/custom.md)

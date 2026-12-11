@@ -1,27 +1,23 @@
-import type { ReactNode } from "react";
-
-import type { State } from "metabase/redux/store";
-import type { RouteComponent } from "metabase/router";
-import type { Database } from "metabase-types/api";
+import type {
+  Database,
+  DatabaseData,
+  DatabaseId,
+  DatabaseLocalSettingAvailability,
+} from "metabase-types/api";
 
 import { PluginPlaceholder } from "../components/PluginPlaceholder";
+import { definePluginSlot } from "../slot";
 
 export type WorkspaceDatabaseSectionProps = {
   database: Database;
+  settingsAvailable?: Record<string, DatabaseLocalSettingAvailability>;
+  updateDatabase: (
+    database: { id: DatabaseId } & Partial<DatabaseData>,
+  ) => Promise<void>;
 };
 
 const getDefaultWorkspaces = () => ({
-  canManageWorkspaces: (_state: State): boolean => false,
-  getDataStudioRoutes: (): ReactNode => null,
-  getWorkspaceDatabaseRoutes: (_IsAdmin: RouteComponent): ReactNode => null,
   WorkspaceDatabaseSection: PluginPlaceholder<WorkspaceDatabaseSectionProps>,
 });
 
-export const PLUGIN_WORKSPACES = getDefaultWorkspaces();
-
-/**
- * @internal Do not call directly. Use the main reinitialize function from metabase/plugins instead.
- */
-export function reinitialize() {
-  Object.assign(PLUGIN_WORKSPACES, getDefaultWorkspaces());
-}
+export const PLUGIN_WORKSPACES = definePluginSlot(getDefaultWorkspaces);

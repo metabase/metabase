@@ -1,22 +1,24 @@
-import type { ComponentType } from "react";
-
-import { getDataStudioSegmentRoutes } from "metabase/data-studio/segments/routes";
 import { Route } from "metabase/router";
 
-import { LibraryPage } from "./LibraryPage";
-import { LibrarySectionLayout } from "./LibrarySectionLayout";
 import { getDataStudioMetricRoutes } from "./metrics/routes";
-import { getDataStudioSnippetRoutes } from "./snippets/routes";
+import { LibrarySectionLayout } from "./pages/LibrarySectionLayout";
 import { getDataStudioTableRoutes } from "./tables/routes";
 
-export const getDataStudioLibraryRoutes = (IsAdmin: ComponentType) => {
+/**
+ * The section layout stays eager: it frames every page under it, so it is on
+ * screen before any of them arrive.
+ */
+const libraryPage = () =>
+  import(
+    /* webpackChunkName: "data-studio-library" */ "./pages/LibraryPage"
+  ).then(({ LibraryPage }) => ({ Component: LibraryPage }));
+
+export const getDataStudioLibraryRoutes = () => {
   return (
-    <Route path="library" component={LibrarySectionLayout}>
-      <Route index component={LibraryPage} />
-      {getDataStudioTableRoutes(IsAdmin)}
+    <Route path="library" element={<LibrarySectionLayout />}>
+      <Route index lazy={libraryPage} />
+      {getDataStudioTableRoutes()}
       {getDataStudioMetricRoutes()}
-      {getDataStudioSegmentRoutes()}
-      {getDataStudioSnippetRoutes()}
     </Route>
   );
 };

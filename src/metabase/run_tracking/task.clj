@@ -18,9 +18,12 @@
 ;; populated before a trigger can fire locally.
 (defonce ^:private reapers (atom {}))
 
-(task/defjob ^{:doc "Reap orphaned (stale-heartbeat) runs for a registered run model."
-               org.quartz.DisallowConcurrentExecution true}
-  RunTrackingReaper [ctx]
+(task/defjob RunTrackingReaper
+  "Reap orphaned (stale-heartbeat) runs for a registered run model, in each remote sync worktree."
+  {:saved-class    "metabase.run_tracking.task.RunTrackingReaper"
+   :concurrent?    false
+   :worktree-scope :each}
+  [ctx]
   (let [job-key (.. ^JobExecutionContext ctx getJobDetail getKey getName)
         {:keys [reap-fn label]} (@reapers job-key)]
     (when-let [reaped (and reap-fn (not-empty (reap-fn)))]
@@ -46,17 +49,17 @@
       (task/schedule-task! job trigger))))
 
 (defn start-heartbeat!
-  "Call `heartbeat-fn` now and then every `interval-minutes`, on a dedicated daemon (virtual) thread.
-  Returns a future; cancel it to stop the heartbeat. Call from a `task/init!` method."
+  "Call `heartbeat-fn` in each remote sync worktree now and then every `interval-minutes`, on a dedicated daemon
+  (virtual) thread. Returns a future; cancel it to stop the heartbeat. Call from a `task/init!` method."
   [heartbeat-fn interval-minutes]
   (u.jvm/in-virtual-thread*
    (try
      (loop []
        (try
-         (heartbeat-fn)
+         (task/run-in-each-worktree heartbeat-fn)
          (catch InterruptedException e (throw e))
          (catch Throwable t
-           (log/error t "Error sending run-tracking heartbeat")))
+           (log/errorf "Error sending run-tracking heartbeat: %s" (ex-message t))))
        (Thread/sleep (long (u/minutes->ms interval-minutes)))
        (recur))
      (catch InterruptedException _ nil))))

@@ -1,48 +1,53 @@
 import fetchMock from "fetch-mock";
-import type { LocationDescriptorObject } from "history";
 
+import {
+  createMockMetadata,
+  createMockMetadataFromState,
+} from "__support__/metadata";
+import {
+  createMockLocation,
+  createMockQueryBuilderState,
+  createMockState,
+} from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { databaseApi, snippetApi } from "metabase/api";
+import { cardApi, databaseApi, snippetApi } from "metabase/api";
 import * as rtkEndpointUtils from "metabase/api/utils/run-rtk-endpoint";
 import * as CardLib from "metabase/common/utils/card";
 import * as questionActions from "metabase/questions/actions";
 import { setErrorPage } from "metabase/redux/app";
-import * as metadataActions from "metabase/redux/metadata";
 import * as sharedQB from "metabase/redux/query-builder";
-import { createMockState } from "metabase/redux/store/mocks";
-import { getMetadata } from "metabase/selectors/metadata";
+import type { PendingMetabotCard } from "metabase/redux/store";
+import * as tableActions from "metabase/redux/tables";
+import type { Location } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { defer } from "metabase/utils/promise";
-import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import type { JsMetadata } from "metabase-lib";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import type NativeQuery from "metabase-lib/v1/queries/NativeQuery";
 import type {
   Card,
   DatabaseId,
-  NativeDatasetQuery,
+  Segment,
   TableId,
-  TemplateTag,
+  TestTemplateTag,
   UnsavedCard,
   User,
 } from "metabase-types/api";
 import {
+  createMockCard,
   createMockSegment,
+  createMockUnsavedCard,
   createMockUser,
   createMockUserPermissions,
 } from "metabase-types/api/mocks";
 import {
   ORDERS_ID,
   SAMPLE_DB_ID,
-  createAdHocCard,
-  createAdHocNativeCard,
-  createNativeModelCard,
   createSampleDatabase,
-  createSavedNativeCard,
-  createSavedStructuredCard,
-  createStructuredModelCard,
 } from "metabase-types/api/mocks/presets";
 
+import * as qbActions from "../../store/actions";
 import * as querying from "../querying";
 
 import * as cardActions from "./card";
@@ -53,9 +58,11 @@ type TestCard = (Card & DisplayLock) | (UnsavedCard & DisplayLock);
 
 type BaseSetupOpts = {
   user?: User | null;
-  location: LocationDescriptorObject;
+  location: Location;
   params: Record<string, unknown>;
   hasDataPermissions?: boolean;
+  pendingMetabotCard?: PendingMetabotCard | null;
+  isSegmentLoaded?: boolean;
 };
 
 const SEGMENT = createMockSegment();
@@ -65,32 +72,47 @@ async function baseSetup({
   location,
   params,
   hasDataPermissions = true,
+  pendingMetabotCard = null,
+  isSegmentLoaded = true,
 }: BaseSetupOpts) {
   jest.useFakeTimers();
-  const state = createMockState({
-    entities: createMockEntitiesState({
-      databases: hasDataPermissions ? [createSampleDatabase()] : [],
-      segments: [SEGMENT],
-    }),
-    currentUser:
-      user === undefined
-        ? createMockUser({
-            permissions: createMockUserPermissions({
-              can_create_queries: hasDataPermissions,
-            }),
-          })
-        : user,
-  });
+  const createState = (segments: Segment[]) =>
+    createMockState({
+      qb: createMockQueryBuilderState({ pendingMetabotCard }),
+      entities: createMockEntitiesState({
+        databases: hasDataPermissions ? [createSampleDatabase()] : [],
+        segments,
+      }),
+      currentUser:
+        user === undefined
+          ? createMockUser({
+              permissions: createMockUserPermissions({
+                can_create_queries: hasDataPermissions,
+              }),
+            })
+          : user,
+    });
 
-  const metadata = getMetadata(state);
+  let state = createState(isSegmentLoaded ? [SEGMENT] : []);
   const getState = () => state;
+
+  const fetchTableMetadataThunk = async () => undefined;
+  jest
+    .spyOn(tableActions, "fetchTableMetadata")
+    .mockReturnValue(fetchTableMetadataThunk);
 
   // Pass actions through verbatim so callers that capture the result of
   // `dispatch(thunk)` (e.g. RTK Query's `endpoint.initiate(...)`) can still
   // call methods on it in tests where the snippet endpoint is mocked.
-  const dispatch = jest.fn((action) => action);
+  const dispatch = jest.fn((action) => {
+    if (action === fetchTableMetadataThunk) {
+      state = createState([SEGMENT]);
+    }
+    return action;
+  });
   await initializeQB(location, params)(dispatch, getState);
-  jest.runAllTimers();
+  jest.runOnlyPendingTimers();
+  const metadata = createMockMetadataFromState(state);
 
   const actions = dispatch.mock.calls.find(
     (call) => call[0]?.type === sharedQB.INITIALIZE_QB,
@@ -103,15 +125,14 @@ async function baseSetup({
 
 function getLocationForCard(
   card: TestCard,
-  extra: LocationDescriptorObject = {},
-): LocationDescriptorObject {
+  extra: Partial<Location> = {},
+): Location {
   const isSaved = "id" in card;
-  return {
+  return createMockLocation({
     pathname: isSaved ? Urls.card(card) : Urls.serializedQuestion(card),
     hash: !isSaved ? CardLib.serializeCardForUrl(card) : "",
-    query: {},
     ...extra,
-  };
+  });
 }
 
 function getQueryParamsForCard(
@@ -131,7 +152,7 @@ function getQueryParamsForCard(
 
 type SetupOpts = Omit<BaseSetupOpts, "location" | "params"> & {
   card: TestCard;
-  location?: LocationDescriptorObject;
+  location?: Location;
   params?: Record<string, unknown>;
 };
 
@@ -153,7 +174,7 @@ async function setup({
   return baseSetup({ location, params, ...opts });
 }
 
-const SNIPPET: TemplateTag = {
+const SNIPPET: TestTemplateTag = {
   id: "id",
   "snippet-id": 1,
   "display-name": "foo",
@@ -162,16 +183,54 @@ const SNIPPET: TemplateTag = {
   type: "snippet",
 };
 
-const NATIVE_QUESTION_WITH_SNIPPET: NativeDatasetQuery = {
-  type: "native",
-  database: 1,
-  native: {
-    query: "select * from orders {{ foo }}",
-    "template-tags": {
-      foo: SNIPPET,
-    },
+const NATIVE_QUESTION_WITH_SNIPPET = Lib.createTestJsNativeQuery(
+  SAMPLE_PROVIDER,
+  {
+    query: "select * from orders {{snippet: foo}}",
+    templateTags: { "snippet: foo": SNIPPET },
   },
-};
+);
+
+function createAdHocCard(opts?: Partial<UnsavedCard>): UnsavedCard {
+  return createMockUnsavedCard({
+    dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+    ...opts,
+  });
+}
+
+function createAdHocNativeCard(opts?: Partial<UnsavedCard>): UnsavedCard {
+  return createMockUnsavedCard({
+    dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+      query: "select * from orders",
+    }),
+    ...opts,
+  });
+}
+
+function createSavedStructuredCard(opts?: Partial<Card>): Card {
+  return createMockCard({
+    dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+    ...opts,
+  });
+}
+
+function createSavedNativeCard(opts?: Partial<Card>): Card {
+  return createMockCard({
+    query_type: "native",
+    dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+      query: "select * from orders",
+    }),
+    ...opts,
+  });
+}
+
+function createStructuredModelCard(opts?: Partial<Card>): Card {
+  return createSavedStructuredCard({ type: "model", ...opts });
+}
+
+function createNativeModelCard(opts?: Partial<Card>): Card {
+  return createSavedNativeCard({ type: "model", ...opts });
+}
 
 // Silence `console.warn` / `console.error` at module load so that describe-body
 // invocations of `setErrorPage(...)` (which logs via `console.error`) don't
@@ -256,7 +315,7 @@ describe("QB Actions > initializeQB", () => {
 
       describe(questionType, () => {
         it("resets QB state before doing anything", async () => {
-          const resetQBSpy = jest.spyOn(sharedQB, "resetQB");
+          const resetQBSpy = jest.spyOn(qbActions, "resetQB");
           await setup({ card });
           expect(resetQBSpy).toHaveBeenCalledTimes(1);
         });
@@ -308,12 +367,12 @@ describe("QB Actions > initializeQB", () => {
           expect(result.objectId).toBe(123);
         });
 
-        it("passes object ID from location query params correctly", async () => {
+        it("passes object ID from the search string correctly", async () => {
           const location = getLocationForCard(card, {
-            query: { objectId: 123 },
+            search: "?objectId=123",
           });
           const { result } = await setup({ card, location });
-          expect(result.objectId).toBe(123);
+          expect(result.objectId).toBe("123");
         });
 
         it("sets original card id on the card", async () => {
@@ -352,12 +411,12 @@ describe("QB Actions > initializeQB", () => {
           expect(result.objectId).toBe(123);
         });
 
-        it("passes object ID from location query params correctly", async () => {
+        it("passes object ID from the search string correctly", async () => {
           const location = getLocationForCard(card, {
-            query: { objectId: 123 },
+            search: "?objectId=123",
           });
           const { result } = await setup({ card: card, location });
-          expect(result.objectId).toBe(123);
+          expect(result.objectId).toBe("123");
         });
 
         describe("newb modal", () => {
@@ -411,7 +470,7 @@ describe("QB Actions > initializeQB", () => {
         it("throws not found error when opening question with /model URL", async () => {
           const { dispatch } = await setup({
             card: card,
-            location: { pathname: `/model/${card}` },
+            location: createMockLocation({ pathname: `/model/${card}` }),
           });
 
           expect(dispatch).toHaveBeenCalledWith(
@@ -538,6 +597,86 @@ describe("QB Actions > initializeQB", () => {
       const runQuestionQuerySpy = jest.spyOn(querying, "runQuestionQuery");
       await setup({ card });
       expect(runQuestionQuerySpy).not.toHaveBeenCalled();
+    });
+
+    describe("opened by Metabot", () => {
+      const location = getLocationForCard(card);
+      const url = `${location.pathname}${location.hash}`;
+      const addedBaselines = (dispatch: jest.Mock) =>
+        dispatch.mock.calls
+          .map(([action]) => action)
+          .filter(
+            (action) => action?.type === sharedQB.ADD_METABOT_CARD_BASELINE,
+          );
+
+      it("records the question it loaded as Metabot's", async () => {
+        const { dispatch, result } = await setup({
+          card,
+          location,
+          pendingMetabotCard: { url },
+        });
+
+        expect(addedBaselines(dispatch)).toEqual([
+          sharedQB.addMetabotCardBaseline({
+            dataset_query: result.card.dataset_query,
+            display: result.card.display,
+            visualization_settings: result.card.visualization_settings,
+            parameters: [],
+          }),
+        ]);
+      });
+
+      it("clears the pending card before anything else", async () => {
+        const { dispatch } = await setup({
+          card,
+          location,
+          pendingMetabotCard: { url },
+        });
+
+        const types = dispatch.mock.calls.map(([action]) => action?.type);
+        expect(types[0]).toBe(sharedQB.SET_PENDING_METABOT_CARD);
+        expect(dispatch).toHaveBeenCalledWith(
+          sharedQB.setPendingMetabotCard(null),
+        );
+      });
+
+      it("records nothing when Metabot was opening another question", async () => {
+        const { dispatch } = await setup({
+          card,
+          location,
+          pendingMetabotCard: { url: "/question#another-card" },
+        });
+
+        expect(addedBaselines(dispatch)).toEqual([]);
+        expect(dispatch).toHaveBeenCalledWith(
+          sharedQB.setPendingMetabotCard(null),
+        );
+      });
+
+      it("records nothing when Metabot did not open it", async () => {
+        const { dispatch } = await setup({ card, location });
+
+        expect(addedBaselines(dispatch)).toEqual([]);
+      });
+    });
+  });
+
+  describe("unsaved structured questions opened by Metabot", () => {
+    const { card } = TEST_CASE.UNSAVED_STRUCTURED_QUESTION;
+
+    it("records nothing", async () => {
+      const location = getLocationForCard(card);
+      const { dispatch } = await setup({
+        card,
+        location,
+        pendingMetabotCard: { url: `${location.pathname}${location.hash}` },
+      });
+
+      expect(
+        dispatch.mock.calls.filter(
+          ([action]) => action?.type === sharedQB.ADD_METABOT_CARD_BASELINE,
+        ),
+      ).toEqual([]);
     });
   });
 
@@ -672,14 +811,88 @@ describe("QB Actions > initializeQB", () => {
             },
           });
           const formattedQuestion = new Question(result.card, metadata);
-          // Unjustified type cast. FIXME
-          const query = formattedQuestion.legacyNativeQuery() as NativeQuery;
 
-          expect(query.queryText().toLowerCase()).toBe(
-            "select * from orders {{snippet: bar}}",
-          );
+          expect(
+            Lib.rawNativeQuery(formattedQuestion.query()).toLowerCase(),
+          ).toBe("select * from orders {{snippet: bar}}");
         });
       });
+    });
+  });
+
+  describe("native questions with card references", () => {
+    const REFERENCED_CARD = createMockCard({ id: 10, name: "Bob's Café" });
+
+    function setupCardReference({ tagName }: { tagName: string }) {
+      const actualRunRtkEndpoint = rtkEndpointUtils.runRtkEndpoint;
+      jest
+        .spyOn(rtkEndpointUtils, "runRtkEndpoint")
+        .mockImplementation((request, dispatch, endpoint, options) =>
+          endpoint === cardApi.endpoints.getCard
+            ? Promise.resolve(REFERENCED_CARD)
+            : actualRunRtkEndpoint(request, dispatch, endpoint, options),
+        );
+
+      return setup({
+        card: createSavedNativeCard({
+          dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+            query: `SELECT * FROM {{${tagName}}}`,
+            templateTags: {
+              [tagName]: {
+                name: tagName,
+                "display-name": tagName,
+                type: "card",
+                "card-id": REFERENCED_CARD.id,
+              },
+            },
+          }),
+        }),
+      });
+    }
+
+    function getQueryText(card: Card, metadata: JsMetadata) {
+      return Lib.rawNativeQuery(new Question(card, metadata).query());
+    }
+
+    function isDirty(
+      { card, originalCard }: { card: Card; originalCard: Card },
+      metadata: JsMetadata,
+    ) {
+      return new Question(card, metadata).isDirtyComparedTo(
+        new Question(originalCard, metadata),
+      );
+    }
+
+    it("fetches the card that the tag references", async () => {
+      await setupCardReference({ tagName: "#10-bobs-cafe" });
+
+      expect(rtkEndpointUtils.runRtkEndpoint).toHaveBeenCalledWith(
+        { id: REFERENCED_CARD.id, ignore_error: true },
+        expect.anything(),
+        cardApi.endpoints.getCard,
+      );
+    });
+
+    it("keeps a card reference unchanged when its tag name matches the name the frontend generates", async () => {
+      const { result, metadata } = await setupCardReference({
+        tagName: "#10-bobs-cafe",
+      });
+
+      expect(getQueryText(result.card, metadata)).toBe(
+        "SELECT * FROM {{#10-bobs-cafe}}",
+      );
+      expect(isDirty(result, metadata)).toBe(false);
+    });
+
+    it("renames a card reference whose tag name does not match the name the frontend generates", async () => {
+      const { result, metadata } = await setupCardReference({
+        tagName: "#10-foo",
+      });
+
+      expect(getQueryText(result.card, metadata)).toBe(
+        "SELECT * FROM {{#10-bobs-cafe}}",
+      );
+      expect(isDirty(result, metadata)).toBe(true);
     });
   });
 
@@ -734,13 +947,13 @@ describe("QB Actions > initializeQB", () => {
 
       // Second init runs to completion, superseding the first
       await startInitializeDB(secondCard, dispatch, getState);
-      jest.runAllTimers();
+      jest.runOnlyPendingTimers();
 
       // Unblock the first init; it should bail out once it sees the version
       // has been superseded.
       resolveFirstLoad(firstCard);
       await firstInit;
-      jest.runAllTimers();
+      jest.runOnlyPendingTimers();
 
       const initActions = dispatch.mock.calls.filter(
         (call) => call[0]?.type === sharedQB.INITIALIZE_QB,
@@ -785,11 +998,11 @@ describe("QB Actions > initializeQB", () => {
       await Promise.resolve();
 
       await startInitializeDB(secondCard, dispatch, getState);
-      jest.runAllTimers();
+      jest.runOnlyPendingTimers();
 
       resolveFirstLoad(firstCard);
       await firstInit;
-      jest.runAllTimers();
+      jest.runOnlyPendingTimers();
 
       const archiveError = setErrorPage(
         expect.objectContaining({ data: { error_code: "archived" } }),
@@ -851,10 +1064,10 @@ describe("QB Actions > initializeQB", () => {
         hash = "#?" + hash;
       }
 
-      const location: LocationDescriptorObject = {
+      const location = createMockLocation({
         pathname: "/question",
         hash,
-      };
+      });
 
       const params = {
         db: db ? String(db) : undefined,
@@ -888,6 +1101,7 @@ describe("QB Actions > initializeQB", () => {
 
     it("constructs a card based on provided 'db' param", async () => {
       const expectedCard = Question.create({
+        metadata: createMockMetadata(),
         DEPRECATED_RAW_MBQL_databaseId: SAMPLE_DB_ID,
       }).card();
 
@@ -896,23 +1110,27 @@ describe("QB Actions > initializeQB", () => {
       const query = question.query();
 
       expect(
-        Lib.areLegacyQueriesEqual(
+        Lib.areQueriesEqual(
           result.card.dataset_query,
           expectedCard.dataset_query,
         ),
       ).toBe(true);
-      expect(Lib.sourceTableOrCardId(query)).toBe(null);
+      expect(Lib.primarySourceTableId(query)).toBe(null);
       expect(result.originalCard).toBeUndefined();
     });
 
     it("constructs a card based on provided 'db' and 'table' params", async () => {
       const { result, metadata } = await setupOrdersTable();
-      const expectedCard = checkNotNull(
-        metadata.table(ORDERS_ID)?.question().card(),
-      );
+      const expectedCard = Question.create({
+        DEPRECATED_RAW_MBQL_databaseId: SAMPLE_DB_ID,
+        DEPRECATED_RAW_MBQL_tableId: ORDERS_ID,
+        metadata,
+      })
+        .setDefaultDisplay()
+        .card();
 
       expect(
-        Lib.areLegacyQueriesEqual(
+        Lib.areQueriesEqual(
           result.card.dataset_query,
           expectedCard.dataset_query,
         ),
@@ -922,6 +1140,18 @@ describe("QB Actions > initializeQB", () => {
 
     it("applies 'segment' param correctly", async () => {
       const { query } = await setupOrdersTable({ segment: SEGMENT.id });
+      const stageIndex = -1;
+      const [filter] = Lib.filters(query, stageIndex);
+      const filterInfo = Lib.displayInfo(query, stageIndex, filter);
+
+      expect(filterInfo.displayName).toEqual(SEGMENT.name);
+    });
+
+    it("applies 'segment' param when segment is not loaded yet", async () => {
+      const { query } = await setupOrdersTable({
+        segment: SEGMENT.id,
+        isSegmentLoaded: false,
+      });
       const stageIndex = -1;
       const [filter] = Lib.filters(query, stageIndex);
       const filterInfo = Lib.displayInfo(query, stageIndex, filter);
@@ -968,22 +1198,22 @@ describe("QB Actions > initializeQB", () => {
       opts: Omit<BaseSetupOpts, "location" | "params"> = {},
     ) {
       const slug = `${tableId}-orders`;
-      const location: LocationDescriptorObject = {
-        pathname: `/table/${slug}`,
-        hash: "",
-        query: {},
-      };
+      const location = createMockLocation({ pathname: `/table/${slug}` });
       return baseSetup({ location, params: { slug }, ...opts });
     }
 
     it("builds the table's default ad-hoc question from the slug", async () => {
       const { result, metadata } = await setupTableRoute(ORDERS_ID);
-      const expectedCard = checkNotNull(
-        metadata.table(ORDERS_ID)?.question().card(),
-      );
+      const expectedCard = Question.create({
+        DEPRECATED_RAW_MBQL_databaseId: SAMPLE_DB_ID,
+        DEPRECATED_RAW_MBQL_tableId: ORDERS_ID,
+        metadata,
+      })
+        .setDefaultDisplay()
+        .card();
 
       expect(
-        Lib.areLegacyQueriesEqual(
+        Lib.areQueriesEqual(
           result.card.dataset_query,
           expectedCard.dataset_query,
         ),
@@ -1001,17 +1231,6 @@ describe("QB Actions > initializeQB", () => {
       const { result } = await setupTableRoute(ORDERS_ID);
       expect(result.card.id).toBeUndefined();
       expect(result.card.displayIsLocked).toBeFalsy();
-    });
-
-    it("fetches database metadata for schema breadcrumbs (metabase#75393)", async () => {
-      const fetchDatabaseMetadataSpy = jest.spyOn(
-        metadataActions,
-        "fetchDatabaseMetadata",
-      );
-
-      await setupTableRoute(ORDERS_ID);
-
-      expect(fetchDatabaseMetadataSpy).toHaveBeenCalledWith(SAMPLE_DB_ID);
     });
 
     it("shows a not-found error for an unknown table", async () => {

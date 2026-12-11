@@ -1,8 +1,10 @@
 import { fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import { testDataset } from "__support__/testDataset";
-import { render, screen } from "__support__/ui";
+import { render, renderWithProviders, screen } from "__support__/ui";
 import { DetailsTable } from "metabase/visualizations/components/ObjectDetail/ObjectDetailsTable";
+import { registerJsxFormatting } from "metabase/visualizations/lib/register-jsx-formatting";
 import { TYPE } from "metabase-lib/v1/types/constants";
 import {
   createMockColumn,
@@ -93,6 +95,24 @@ const objectDetailImageCard = {
   }),
 };
 
+const objectDetailDescriptionCard = {
+  data: createMockDatasetData({
+    cols: [
+      createMockColumn({
+        name: "name",
+        display_name: "Name",
+        description: "The name of the user who owns an account",
+      }),
+      createMockColumn({
+        name: "email",
+        display_name: "Email",
+        description: null,
+      }),
+    ],
+    rows: [["Hudson Borer", "borer-hudson@yahoo.com"]],
+  }),
+};
+
 describe("ObjectDetailsTable", () => {
   it("renders an object details table", () => {
     render(
@@ -172,6 +192,74 @@ describe("ObjectDetailsTable", () => {
       expect(
         screen.getByAltText(String(objectDetailImageCard.data.rows[1][2])),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("column descriptions", () => {
+    const setupDescriptionCard = () =>
+      render(
+        <DetailsTable
+          columns={objectDetailDescriptionCard.data.cols}
+          zoomedRow={objectDetailDescriptionCard.data.rows[0]}
+          onVisualizationClick={() => null}
+          visualizationIsClickable={() => false}
+          settings={{
+            column: () => null,
+          }}
+          isDashboard={false}
+        />,
+      );
+
+    it("should show the column description on hovering its info icon (#68682)", async () => {
+      setupDescriptionCard();
+
+      await userEvent.hover(screen.getByRole("img", { name: "info icon" }));
+
+      expect(await screen.findByTestId("icon-tooltip")).toHaveTextContent(
+        "The name of the user who owns an account",
+      );
+    });
+
+    it("should not render an info icon for columns without a description (#68682)", () => {
+      setupDescriptionCard();
+
+      expect(screen.getAllByRole("img", { name: "info icon" })).toHaveLength(1);
+    });
+  });
+
+  describe("link cells (metabase#87195)", () => {
+    beforeAll(() => {
+      registerJsxFormatting();
+    });
+
+    const linkColumn = createMockColumn({
+      name: "ID",
+      display_name: "ID",
+      base_type: TYPE.Integer,
+      semantic_type: TYPE.PK,
+      effective_type: TYPE.Integer,
+    });
+
+    it("should open same-site link instead of running cell click actions", async () => {
+      const onVisualizationClick = jest.fn();
+      const { router } = renderWithProviders(
+        <DetailsTable
+          columns={[linkColumn]}
+          zoomedRow={[42]}
+          onVisualizationClick={onVisualizationClick}
+          visualizationIsClickable={() => true}
+          settings={{
+            column: () => ({ view_as: "link", link_url: "/question/{{ID}}" }),
+          }}
+          isDashboard={false}
+        />,
+        { withRouter: true },
+      );
+
+      await userEvent.click(screen.getByRole("link", { name: "42" }));
+
+      expect(router?.location.pathname).toBe("/question/42");
+      expect(onVisualizationClick).not.toHaveBeenCalled();
     });
   });
 

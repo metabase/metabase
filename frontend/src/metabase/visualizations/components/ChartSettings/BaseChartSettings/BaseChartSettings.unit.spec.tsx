@@ -2,7 +2,7 @@ import { addLocale, useLocale } from "ttag";
 
 import { fireEvent, renderWithProviders, screen } from "__support__/ui";
 import { registerVisualizations } from "metabase/visualizations/register";
-import type { Widget } from "metabase/visualizations/types";
+import type { Widget } from "metabase/viz-core";
 import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
 
 import { BaseChartSettings } from "./BaseChartSettings";
@@ -104,6 +104,63 @@ describe("ChartSettings", () => {
       "aria-selected",
       "false",
     );
+    expect(screen.getByRole("tab", { name: "Bar" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("should switch to the section of a new initial setting", () => {
+    const widgets = [widget({ section: "Foo" }), widget({ section: "Bar" })];
+    const { rerender } = setup({ widgets, initial: { section: "Foo" } });
+
+    rerender(
+      <BaseChartSettings
+        {...DEFAULT_PROPS}
+        widgets={widgets}
+        initial={{ section: "Bar" }}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: "Bar" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("should switch back to the section of a new initial setting after switching sections", () => {
+    const widgets = [widget({ section: "Foo" }), widget({ section: "Bar" })];
+    const { rerender } = setup({ widgets, initial: { section: "Foo" } });
+
+    fireEvent.click(screen.getByText("Bar"));
+    rerender(
+      <BaseChartSettings
+        {...DEFAULT_PROPS}
+        widgets={widgets}
+        initial={{ section: "Foo" }}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: "Foo" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("should keep the current section when the initial setting stays the same", () => {
+    const widgets = [widget({ section: "Foo" }), widget({ section: "Bar" })];
+    const initial = { section: "Foo" };
+    const { rerender } = setup({ widgets, initial });
+
+    fireEvent.click(screen.getByText("Bar"));
+    rerender(
+      <BaseChartSettings
+        {...DEFAULT_PROPS}
+        widgets={widgets}
+        initial={initial}
+      />,
+    );
+
     expect(screen.getByRole("tab", { name: "Bar" })).toHaveAttribute(
       "aria-selected",
       "true",

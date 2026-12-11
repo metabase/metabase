@@ -4,21 +4,24 @@
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.query-processor.middleware.process-userland-query-test]}}}}}}
   (:require
    [buddy.core.codecs :as codecs]
+   [buddy.core.hash :as buddy-hash]
    [clojure.core.async :as a]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.driver :as driver]
    [metabase.events.core :as events]
-   [metabase.lib.core :as lib]
+   [metabase.queries.models.query-execution :as query-execution]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.middleware.process-userland-query :as process-userland-query]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.reducible :as qp.reducible]
+   ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.util :as qp.util]
    [metabase.test :as mt]
-   [methodical.core :as methodical]))
+   [methodical.core :as methodical]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -27,8 +30,10 @@
     (let [original-hash (qp.util/query-hash query)
           result        (promise)]
       (mt/with-temporary-setting-values [synchronous-batch-updates true]
+        (process-userland-query/flush-execution-metadata!)
         ;; save-execution-metadata!* is invoked from the QP pipeline transducer, which runs on a thread
         ;; that doesn't inherit *local-redefs* — use with-redefs so worker threads see the replacement.
+        ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
         #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
         (with-redefs [process-userland-query/save-execution-metadata!*
                       (fn [query-executions]
@@ -64,13 +69,11 @@
   [query]
   (qp.store/with-metadata-provider (mt/id)
     (let [query    (qp/userland-query query)
-          ;; this is needed for field usage processing
-          metadata {:preprocessed_query (lib/query (qp.store/metadata-provider) (mt/mbql-query venues))}
           rows     []
           qp       (process-userland-query/process-userland-query-middleware
                     (fn [query rff]
                       (binding [qp.pipeline/*execute* (fn [_driver _query respond]
-                                                        (respond metadata rows))]
+                                                        (respond {} rows))]
                         (qp.pipeline/*run* query rff))))]
       (binding [driver/*driver* :h2]
         (qp query qp.reducible/default-rff)))))
@@ -104,6 +107,7 @@
                :card_id         nil
                :action_id       nil
                :is_sandboxed    false
+               :sandbox_details nil
                :is_impersonated false
                :is_db_routed    false
                :parameters      nil
@@ -115,6 +119,105 @@
                :parameterized   false}
               (qe))
           "QueryExecution should be saved"))))
+
+(deftest metabot-link-test
+  (testing "a query that Metabot ran is saved with what it belongs to (BOT-2381)"
+    (let [query (assoc (mt/mbql-query venues)
+                       :info {:context                 :metabot
+                              :metabot-conversation-id "0d3a6f0e-5f0b-4a53-8f2e-2f3c9b0f6f11"
+                              :metabot-message-id      42
+                              :metabot-tool-call-id    "call-7"
+                              :metabot-rerun?          false})]
+      (with-query-execution! [qe query]
+        (testing "the response does not hold the link"
+          (is (not-any? #{:metabot_conversation_id :metabot_message_id :metabot_tool_call_id :metabot_rerun}
+                        (keys (process-userland-query query)))))
+        (is (=? {:context                 :metabot
+                 :metabot_conversation_id "0d3a6f0e-5f0b-4a53-8f2e-2f3c9b0f6f11"
+                 :metabot_message_id      42
+                 :metabot_tool_call_id    "call-7"
+                 :metabot_rerun           false}
+                (qe))))))
+  (testing "any other query is saved with no link"
+    (let [query (mt/mbql-query venues)]
+      (with-query-execution! [qe query]
+        (process-userland-query query)
+        (is (=? {:metabot_conversation_id nil
+                 :metabot_message_id      nil
+                 :metabot_tool_call_id    nil}
+                (qe)))))))
+
+(deftest metabot-link-is-saved-test
+  (testing "the batch save writes the link of a Metabot run to the app DB (BOT-2381)"
+    (mt/with-model-cleanup [:model/QueryExecution]
+      (let [marker (str "metabot-link-test-" (random-uuid))]
+        (#'process-userland-query/save-execution-metadata!*
+         [{:hash                    (buddy-hash/sha256 marker)
+           :started_at              (t/offset-date-time)
+           :running_time            1
+           :result_rows             0
+           :native                  false
+           :context                 :metabot
+           :cache_hit               true
+           :error                   marker
+           :metabot_conversation_id "0d3a6f0e-5f0b-4a53-8f2e-2f3c9b0f6f11"
+           :metabot_message_id      42
+           :metabot_tool_call_id    "call-7"
+           :metabot_rerun           true}])
+        (is (=? [{:metabot_conversation_id "0d3a6f0e-5f0b-4a53-8f2e-2f3c9b0f6f11"
+                  :metabot_message_id      42
+                  :metabot_tool_call_id    "call-7"
+                  :metabot_rerun           true}]
+                (t2/select :model/QueryExecution :error marker)))))))
+
+(deftest oversized-row-does-not-destroy-batch-test
+  (testing "a row the app DB rejects (here: an oversized embedding_client) does not take the rest of the batch with it"
+    (mt/with-model-cleanup [:model/QueryExecution]
+      (let [marker (str "oversized-row-batch-test-" (random-uuid))
+            ;; hash must be a real 32-byte digest: the column is BINARY(32) on H2/MySQL (only Postgres' bytea is unbounded)
+            row    (fn [i client]
+                     {:hash             (buddy-hash/sha256 (str marker "-" i))
+                      :started_at       (t/offset-date-time)
+                      :running_time     1
+                      :result_rows      0
+                      :native           false
+                      :context          :ad-hoc
+                      :cache_hit        true
+                      :error            (str marker "-" i)
+                      :embedding_client client})
+            rows   [(row 1 "embedding-sdk-react")
+                    (row 2 (apply str (repeat 255 "c")))
+                    (row 3 "embedding-sdk-react")]]
+        (#'process-userland-query/save-execution-metadata!* rows)
+        (is (= [(str marker "-1") (str marker "-3")]
+               (t2/select-fn-vec :error :model/QueryExecution
+                                 :error [:like (str marker "%")]
+                                 {:order-by [[:id :asc]]})))))
+    (testing "inside a caller's transaction (the synchronous path of grouper/submit!) the good rows are still saved,
+              and the rejected statement does not abort that transaction"
+      (let [marker (str "oversized-row-batch-test-" (random-uuid))]
+        (t2/with-transaction [_conn nil {:rollback-only true}]
+          (#'process-userland-query/save-execution-metadata!*
+           [{:hash (buddy-hash/sha256 (str marker "-1")) :started_at (t/offset-date-time) :running_time 1
+             :result_rows 0 :native false :context :ad-hoc :cache_hit true :error (str marker "-1")
+             :embedding_client (apply str (repeat 255 "c"))}
+            {:hash (buddy-hash/sha256 (str marker "-2")) :started_at (t/offset-date-time) :running_time 1
+             :result_rows 0 :native false :context :ad-hoc :cache_hit true :error (str marker "-2")
+             :embedding_client "embedding-sdk-react"}])
+          (is (= [(str marker "-2")]
+                 (t2/select-fn-vec :error :model/QueryExecution :error [:like (str marker "%")])))
+          (is (pos? (t2/count :model/User))))))))
+
+(deftest unavailable-app-db-does-not-retry-rows-test
+  (testing "when the batch fails for a reason other than a rejected row (e.g. the app DB is down), do not retry each
+            row: every retry would fail too, and could wait for a connection"
+    (let [calls (atom 0)]
+      (mt/with-dynamic-fn-redefs [query-execution/create-query-executions!
+                                  (fn [_rows]
+                                    (swap! calls inc)
+                                    (throw (java.sql.SQLTransientConnectionException. "pool checkout timed out")))]
+        (#'process-userland-query/insert-query-executions-resiliently! [{:error "1"} {:error "2"} {:error "3"}])
+        (is (= 1 @calls))))))
 
 (deftest failure-test
   (let [query (mt/mbql-query venues)]
@@ -208,44 +311,42 @@
       (is (zero? @*viewlog-call-count*)))))
 
 (deftest cancel-test
-  (let [saved-query-execution? (atom false)]
-    (mt/with-dynamic-fn-redefs [process-userland-query/save-execution-metadata! (fn [info]
-                                                                                  (reset! saved-query-execution? info))]
+  (let [saved-execution-count (atom 0)
+        reduce-started        (promise)
+        release-reduce        (promise)
+        worker-finished       (promise)]
+    (mt/with-dynamic-fn-redefs
+      [process-userland-query/save-execution-metadata!
+       (fn [_info]
+         (swap! saved-execution-count inc))]
       (mt/with-open-channels [canceled-chan (a/promise-chan)]
-        (let [status (atom ::not-started)]
-          (binding [qp.pipeline/*canceled-chan* canceled-chan
-                    qp.pipeline/*reduce*        (fn [_rff _metadata rows]
-                                                  (reset! status ::started)
-                                                  (Thread/sleep 1000)
-                                                  (reset! status ::done)
-                                                  (qp.pipeline/*result* rows))]
-            (future
-              (let [futur (future
-                            (process-userland-query (mt/mbql-query venues)))]
-                (is (not= ::done
-                          @status))
-                (Thread/sleep 100)
-                (future-cancel futur)))))
-        (testing "canceled-chan should get get a :cancel message"
-          (let [[val port] (a/alts!! [canceled-chan (a/timeout 500)])]
-            (is (= 'canceled-chan
-                   (if (= port canceled-chan) 'canceled-chan 'timeout))
-                "port")
-            (is (= ::qp.pipeline/cancel
-                   val)
-                "val")))
-        (testing "No QueryExecution should get saved when a query is canceled"
-          (is (not @saved-query-execution?)))))))
-
-(deftest query-result-should-not-contains-preprocessed-query-test
-  (let [query (mt/mbql-query venues {:limit 1})]
-    (doseq [userland-query? [true false]]
-      (testing (format "executing %suserland query shouldn't return the preprocessed query"
-                       (if userland-query? "" "non "))
-        (is (true? (-> (if userland-query?
-                         (qp/userland-query query)
-                         query)
-                       qp/process-query
-                       :data
-                       (contains? :preprocessed_query)
-                       not)))))))
+        ;; The interrupt must land inside `*run*`'s `try` for it to publish `::cancel`.
+        ;; Synchronize on entry to `*reduce*`; canceling during earlier query setup bypasses
+        ;; that handler and makes this test race.
+        (binding [qp.pipeline/*canceled-chan* canceled-chan
+                  qp.pipeline/*reduce*        (fn [_rff _metadata _rows]
+                                                (deliver reduce-started true)
+                                                ;; Keep `*run*` active until the cancellation interrupt arrives.
+                                                @release-reduce)]
+          (let [query-future (future
+                               (try
+                                 (process-userland-query (mt/mbql-query venues))
+                                 (finally
+                                   (deliver worker-finished true))))]
+            (try
+              (is (true? (deref reduce-started 10000 ::timed-out))
+                  "query should reach *reduce* before the 10-second timeout")
+              (future-cancel query-future)
+              (testing "canceled-chan receives ::cancel"
+                (is (= ::qp.pipeline/cancel
+                       (first (a/alts!! [canceled-chan (a/timeout 2000)])))))
+              ;; Wait for the middleware to unwind before checking side effects outside
+              ;; the cancellation handler.
+              (is (true? (deref worker-finished 10000 ::timed-out))
+                  "query worker should exit after cancellation")
+              (testing "cancellation does not save a QueryExecution"
+                (is (zero? @saved-execution-count)))
+              (finally
+                (future-cancel query-future)
+                ;; Release the worker if cancellation fails to interrupt the deref.
+                (deliver release-reduce nil)))))))))

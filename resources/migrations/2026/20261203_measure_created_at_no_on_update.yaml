@@ -1,0 +1,16 @@
+## On MariaDB before 10.10, measure.created_at, the first TIMESTAMP column of the table and created without a default,
+## got an implicit DEFAULT and ON UPDATE CURRENT_TIMESTAMP, so every update of a Measure reset its creation time.
+
+databaseChangeLog:
+  - changeSet:
+      id: baian0
+      author: metabase
+      comment: Remove ON UPDATE from measure.created_at on mysql, mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - dbms:
+            type: mysql,mariadb
+      changes:
+        - sql:
+            sql: ALTER TABLE `measure` MODIFY `created_at` timestamp(6) NOT NULL DEFAULT current_timestamp(6) COMMENT 'Timestamp when this measure was created';
+      rollback: []

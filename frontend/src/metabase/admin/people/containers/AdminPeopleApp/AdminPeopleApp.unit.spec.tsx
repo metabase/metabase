@@ -1,14 +1,12 @@
-import { renderWithProviders, screen, within } from "__support__/ui";
-import { UpsellTenants } from "metabase/admin/upsells/UpsellTenants";
-import { createTenantsRouteGuard } from "metabase/admin/utils";
 import {
   createMockAdminAppState,
   createMockAdminState,
-  createMockLocation,
-  createMockRoutingState,
   createMockSettingsState,
   createMockState,
-} from "metabase/redux/store/mocks";
+} from "__support__/state";
+import { renderWithProviders, screen, within } from "__support__/ui";
+import { UpsellTenants } from "metabase/admin/upsells/UpsellTenants";
+import { createTenantsRouteGuard } from "metabase/admin/utils";
 import { Route } from "metabase/router";
 import type { EmbeddingHomepageStatus } from "metabase-types/api";
 import {
@@ -59,7 +57,9 @@ const setup = async (inputSetupOpts?: Partial<SetupOpts>) => {
   });
 
   renderWithProviders(
-    <Route path="/" component={() => <AdminPeopleApp>empty</AdminPeopleApp>} />,
+    <Route path="/" element={<AdminPeopleApp />}>
+      <Route index element={<>empty</>} />
+    </Route>,
     {
       storeInitialState: state,
       withRouter: true,
@@ -67,23 +67,25 @@ const setup = async (inputSetupOpts?: Partial<SetupOpts>) => {
   );
 };
 
-const setupTenantRoute = async (initialRoute: string) => {
+const setupTenantRoute = async (
+  initialRoute: string,
+  {
+    setupEmbeddingAutoenabled = true,
+  }: { setupEmbeddingAutoenabled?: boolean } = {},
+) => {
   const state = createMockState({
     admin: createMockAdminState({
       app: createMockAdminAppState({
-        paths: [{ key: "people", name: "People", path: "/admin/people" }],
+        paths: [
+          { key: "people", getName: () => "People", path: "/admin/people" },
+        ],
       }),
     }),
     currentUser: createMockUser({
       is_superuser: true,
     }),
-    routing: createMockRoutingState({
-      locationBeforeTransitions: createMockLocation({
-        pathname: initialRoute,
-      }),
-    }),
     settings: createMockSettingsState({
-      "setup-embedding-autoenabled": true,
+      "setup-embedding-autoenabled": setupEmbeddingAutoenabled,
       "use-tenants": false,
       "token-features": createMockTokenFeatures({
         tenants: false,
@@ -91,12 +93,15 @@ const setupTenantRoute = async (initialRoute: string) => {
     }),
   });
 
-  renderWithProviders(
-    <Route path="/admin/people" component={AdminPeopleApp}>
-      <Route path="tenants" component={createTenantsRouteGuard()}>
-        <Route path="groups" component={UpsellTenants} />
-        <Route path="people" component={UpsellTenants} />
-        <Route index component={UpsellTenants} />
+  const TenantsRouteGuard = createTenantsRouteGuard();
+
+  const { router } = renderWithProviders(
+    <Route path="/admin/people" element={<AdminPeopleApp />}>
+      <Route index element={<>internal people</>} />
+      <Route path="tenants" element={<TenantsRouteGuard />}>
+        <Route path="groups" element={<UpsellTenants />} />
+        <Route path="people" element={<UpsellTenants />} />
+        <Route index element={<UpsellTenants />} />
       </Route>
     </Route>,
     {
@@ -105,6 +110,8 @@ const setupTenantRoute = async (initialRoute: string) => {
       withRouter: true,
     },
   );
+
+  return { router };
 };
 
 describe("AdminPeopleApp", () => {
@@ -155,16 +162,35 @@ describe("AdminPeopleApp", () => {
       await setupTenantRoute("/admin/people/tenants");
 
       expect(
-        await screen.findByText("Manage customer-facing analytics at scale"),
+        await screen.findByText("Use a multi-tenant user strategy"),
       ).toBeInTheDocument();
     });
+
+    it.each([
+      "/admin/people/tenants",
+      "/admin/people/tenants/groups",
+      "/admin/people/tenants/people",
+    ])(
+      "should send %s back to the internal people page without the tenants feature",
+      async (initialRoute) => {
+        const { router } = await setupTenantRoute(initialRoute, {
+          setupEmbeddingAutoenabled: false,
+        });
+
+        expect(await screen.findByText("internal people")).toBeInTheDocument();
+        expect(router?.location.pathname).toBe("/admin/people");
+        expect(
+          screen.queryByText("Use a multi-tenant user strategy"),
+        ).not.toBeInTheDocument();
+      },
+    );
   });
 
   describe("nudge to pro", () => {
     const nudgeText = /tired of manually managing people/i;
 
-    it("should be visible when user is admin, has 50 active users, and SSO is not available", () => {
-      setup();
+    it("should be visible when user is admin, has 50 active users, and SSO is not available", async () => {
+      await setup();
       expect(screen.getByText(nudgeText)).toBeInTheDocument();
       const link = screen.getByRole("link", { name: /try metabase pro/i });
       expect(link).toBeInTheDocument();
@@ -174,18 +200,18 @@ describe("AdminPeopleApp", () => {
       );
     });
 
-    it("should not be visible with less than 50 users", () => {
-      setup({ activeUsersCount: 10 });
+    it("should not be visible with less than 50 users", async () => {
+      await setup({ activeUsersCount: 10 });
       expect(screen.queryByText(nudgeText)).not.toBeInTheDocument();
     });
 
-    it("should not be visible when user is not admin", () => {
-      setup({ isSuperUser: false });
+    it("should not be visible when user is not admin", async () => {
+      await setup({ isSuperUser: false });
       expect(screen.queryByText(nudgeText)).not.toBeInTheDocument();
     });
 
-    it("should not be visible when SSO is already available", () => {
-      setup({ ssoEnabled: true });
+    it("should not be visible when SSO is already available", async () => {
+      await setup({ ssoEnabled: true });
       expect(screen.queryByText(nudgeText)).not.toBeInTheDocument();
     });
   });

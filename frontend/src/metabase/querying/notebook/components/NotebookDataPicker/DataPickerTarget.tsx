@@ -56,6 +56,7 @@ export const DataPickerTarget = forwardRef(function DataPickerTarget(
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
     const isCtrlOrMetaClick =
       (event.ctrlKey || event.metaKey) && event.button === 0;
+
     if (isCtrlOrMetaClick) {
       openDataSourceInNewTab();
     } else {
@@ -65,6 +66,7 @@ export const DataPickerTarget = forwardRef(function DataPickerTarget(
 
   const handleAuxClick = (event: MouseEvent<HTMLButtonElement>) => {
     const isMiddleClick = event.button === 1;
+
     if (isMiddleClick) {
       openDataSourceInNewTab();
     } else {
@@ -83,7 +85,7 @@ export const DataPickerTarget = forwardRef(function DataPickerTarget(
       onClick={handleClick}
       onAuxClick={handleAuxClick}
     >
-      <Flex align="center" gap="xs">
+      <Flex align="center" gap="xxs">
         {tableInfo && (
           <Icon name={getTableIcon(tableInfo)} style={{ flexShrink: 0 }} />
         )}

@@ -1,6 +1,6 @@
 import fetchMock from "fetch-mock";
 
-import { screen, waitFor } from "__support__/ui";
+import { screen, waitFor, within } from "__support__/ui";
 import * as Urls from "metabase/urls";
 
 import { setup } from "./setup";
@@ -18,17 +18,37 @@ describe("DataStudioLayout", () => {
 
   describe("sidebar rendering", () => {
     it("should render the sidebar with navigation tabs", async () => {
-      setup({ remoteSyncBranch: "main" });
+      setup();
 
       await waitFor(() => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
       });
 
-      expect(screen.getByText("Tables")).toBeInTheDocument();
+      expect(screen.getByText("Connected data")).toBeInTheDocument();
+    });
+
+    it("should render the library tabs", async () => {
+      setup();
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      for (const label of [
+        "Semantic layer",
+        "SQL snippets",
+        "Data actions",
+        "Glossary",
+      ]) {
+        expect(within(nav).getByText(label)).toBeInTheDocument();
+      }
+      expect(
+        within(nav).getByRole("link", { name: /SQL snippets/ }),
+      ).toHaveAttribute("href", "/data-studio/snippets");
+      expect(
+        within(nav).getByRole("link", { name: /Data actions/ }),
+      ).toHaveAttribute("href", "/data-studio/actions");
     });
 
     it("should render content area", async () => {
-      setup({ remoteSyncBranch: null });
+      setup();
 
       await waitFor(() => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
@@ -38,44 +58,31 @@ describe("DataStudioLayout", () => {
     });
   });
 
-  describe("workspaces tab", () => {
-    it("does not render the Workspaces tab on OSS", async () => {
-      setup({ remoteSyncBranch: "main" });
-
-      expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(screen.queryByLabelText("Workspaces")).not.toBeInTheDocument();
-    });
-  });
-
-  describe("transforms nav tabs", () => {
-    it("shows Transforms but not Jobs or Runs when setup is incomplete", async () => {
+  describe("transforms nav tab", () => {
+    it("shows Data transformation when setup is incomplete", async () => {
       setup({ transformsSetupComplete: false, transformsEnabled: false });
 
       expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(screen.getByLabelText("Transforms")).toBeInTheDocument();
-      expect(screen.queryByLabelText("Jobs")).not.toBeInTheDocument();
-      expect(screen.queryByLabelText("Runs")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
-    it("hides Transforms, Jobs, and Runs when setup is complete but transforms are disabled", async () => {
+    it("hides Data transformation when setup is complete but transforms are disabled", async () => {
       setup({ transformsSetupComplete: true, transformsEnabled: false });
 
       expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(screen.queryByLabelText("Transforms")).not.toBeInTheDocument();
-      expect(screen.queryByLabelText("Jobs")).not.toBeInTheDocument();
-      expect(screen.queryByLabelText("Runs")).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Data transformation"),
+      ).not.toBeInTheDocument();
     });
 
-    it("shows Transforms, Jobs, and Runs when setup is complete and transforms are enabled", async () => {
+    it("shows Data transformation when transforms are enabled", async () => {
       setup({ transformsSetupComplete: true, transformsEnabled: true });
 
       expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(screen.getByLabelText("Transforms")).toBeInTheDocument();
-      expect(screen.getByLabelText("Jobs")).toBeInTheDocument();
-      expect(screen.getByLabelText("Runs")).toBeInTheDocument();
+      expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
-    it("shows Transforms for non-admins when setup is incomplete", async () => {
+    it("shows Data transformation for non-admins when setup is incomplete", async () => {
       setup({
         isAdmin: false,
         transformsSetupComplete: false,
@@ -83,11 +90,11 @@ describe("DataStudioLayout", () => {
       });
 
       expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(screen.getByLabelText("Transforms")).toBeInTheDocument();
+      expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
       expect(screen.queryByLabelText("Jobs")).not.toBeInTheDocument();
     });
 
-    it("hides transform tabs for non-admins without access when setup is complete", async () => {
+    it("hides the transform nav tab for non-admins without access when setup is complete", async () => {
       setup({
         isAdmin: false,
         canAccessTransforms: false,
@@ -96,12 +103,12 @@ describe("DataStudioLayout", () => {
       });
 
       expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(screen.queryByLabelText("Transforms")).not.toBeInTheDocument();
-      expect(screen.queryByLabelText("Jobs")).not.toBeInTheDocument();
-      expect(screen.queryByLabelText("Runs")).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Data transformation"),
+      ).not.toBeInTheDocument();
     });
 
-    it("shows Jobs and Runs for non-admins with transform access when enabled", async () => {
+    it("shows Data transformation for non-admins with transform access when enabled", async () => {
       setup({
         isAdmin: false,
         canAccessTransforms: true,
@@ -110,9 +117,28 @@ describe("DataStudioLayout", () => {
       });
 
       expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(screen.getByLabelText("Transforms")).toBeInTheDocument();
-      expect(screen.getByLabelText("Jobs")).toBeInTheDocument();
-      expect(screen.getByLabelText("Runs")).toBeInTheDocument();
+      expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
+    });
+  });
+  describe("upsell gems", () => {
+    it("marks Remote sync as gated but not Data transformation in OSS", async () => {
+      setup();
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      const remoteSyncTab = within(nav).getByRole("link", {
+        name: /Git integration/,
+      });
+      expect(
+        within(remoteSyncTab).getByTestId("upsell-gem"),
+      ).toBeInTheDocument();
+
+      const transformsTab = within(nav).getByRole("link", {
+        name: /Data transformation/,
+      });
+      expect(transformsTab).toHaveAttribute("href", Urls.transformList());
+      expect(
+        within(transformsTab).queryByTestId("upsell-gem"),
+      ).not.toBeInTheDocument();
     });
   });
 
@@ -141,6 +167,27 @@ describe("DataStudioLayout", () => {
 
       expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
       expect(screen.queryByLabelText("Settings")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("data apps tab", () => {
+    it("shows Data apps as an upsell for admins", async () => {
+      setup();
+
+      const dataAppsTab = await screen.findByRole("link", {
+        name: "Data apps",
+      });
+      expect(dataAppsTab).toHaveAttribute("href", Urls.dataStudioDataApps());
+      expect(within(dataAppsTab).getByTestId("upsell-gem")).toBeInTheDocument();
+    });
+
+    it("hides Data apps from non-admins", async () => {
+      setup({ isAdmin: false });
+
+      expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "Data apps" }),
+      ).not.toBeInTheDocument();
     });
   });
 });

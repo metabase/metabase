@@ -1,6 +1,6 @@
 (ns metabase.driver.sql.query-processor
   "The Query Processor is responsible for translating the Metabase Query Language into HoneySQL SQL forms."
-  (:refer-clojure :exclude [some mapv every? select-keys empty? not-empty])
+  (:refer-clojure :exclude [some mapv every? get-in select-keys empty? not-empty])
   (:require
    [clojure.string :as str]
    [honey.sql :as sql]
@@ -12,7 +12,14 @@
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
    [metabase.driver.sql.query-processor.deprecated :as sql.qp.deprecated]
+   [metabase.driver.sql.query-processor.format :as sql.qp.format]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.lib.options :as lib.options]
+   [metabase.lib.schema :as lib.schema]
+   [metabase.lib.util :as lib.util]
+   [metabase.query-processor.timezone :as qp.timezone]
+   [metabase.query-processor.util.add-alias-info :as add]
    [metabase.query-processor.util.persisted-cache :as qp.persisted]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -20,14 +27,21 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :as perf :refer [empty? every? mapv not-empty select-keys some]]
+   [metabase.util.performance :as perf :refer [empty? every? get-in mapv not-empty select-keys some]]
+   [potemkin :as p]
    [toucan2.pipeline :as t2.pipeline])
   (:import
    (java.time LocalDate LocalDateTime LocalTime OffsetDateTime OffsetTime ZonedDateTime)
    (java.util UUID)))
 
 (set! *warn-on-reflection* true)
+
+(p/import-vars
+ [sql.qp.format
+  format-honeysql
+  quote-style])
 
 (def source-query-alias
   "Alias to use for source queries, e.g.:
@@ -36,6 +50,9 @@
     FROM ( SELECT * FROM some_table ) __mb_source"
   "__mb_source")
 
+;; TODO (Cam 2026-08-11) "Inner query" is MBQL 4 terminology, since we're using MBQL 5 now, rename this to `stage` and
+;; rename all the `inner-query` function args & local variables to `stage` as well
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *inner-query*
   "The INNER query currently being processed, for situations where we need to refer back to it."
   nil)
@@ -126,14 +143,6 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                            Interface (Multimethods)                                            |
 ;;; +----------------------------------------------------------------------------------------------------------------+
-
-#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
-(defmulti honey-sql-version
-  "DEPRECATED: Prior to between 0.46.0 and 0.49.0, drivers could use either Honey SQL 1 or Honey SQL 2. In 0.49.0+, all
-  drivers must use Honey SQL 2."
-  {:arglists '(^Long [driver]), :added "0.46.0", :deprecated "0.49.0"}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
 
 (defn inline-num
   "Wrap number `n` in `:inline` when targeting Honey SQL 2."
@@ -336,31 +345,41 @@
 
 (sql/register-fn! ::compiled #'format-compiled)
 
-(defmulti mbql-clause-with-opts
-  "Returns an MBQL clause in the desired MBQL format of the driver."
-  {:added "0.61.0" :arglists '([driver tag opts & args])}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
-
-(defmethod mbql-clause-with-opts :sql
-  [_driver tag opts & args]
-  (cond-> (into [tag] args) opts (conj opts)))
-
-(defn mbql-clause
-  "Wrapper around `mbql-clause-with-opts` for clauses that don't have or need options."
-  [driver tag & args]
-  (apply mbql-clause-with-opts driver tag nil args))
-
 (defmulti current-datetime-honeysql-form
   "HoneySQL form that should be used to get the current `datetime` (or equivalent). Defaults to `:%now`. Should ideally
-  include the database type info on the form (ex: via [[h2x/with-type-info]])."
+  include the database type info on the form (ex: via [[h2x/with-type-info]]).
+
+  While [[qp.timezone/with-pinned-now]] pins the clock, returns instead a literal of the pinned moment, typed like the
+  driver's own form: the wall-clock time in the results timezone when that form is untyped or typed `timestamp` or
+  `datetime`, and otherwise an instant."
   {:added "0.34.2" :arglists '([driver])}
-  driver/dispatch-on-initialized-driver
+  (fn [driver]
+    (if (qp.timezone/pinned-now)
+      ::pinned-now
+      (driver/dispatch-on-initialized-driver driver)))
   :hierarchy #'driver/hierarchy)
 
 (defmethod current-datetime-honeysql-form :sql
   [_driver]
   :%now)
+
+(defn- zoned-type?
+  "Whether a current-time form of database type `database-type` holds an instant rather than a wall-clock time. Counts
+  an untyped form as a wall-clock time, which is right for Redshift's `GETDATE()`."
+  [database-type]
+  (boolean (and database-type
+                (not (contains? #{"timestamp" "datetime"} (u/lower-case-en database-type))))))
+
+(defmethod current-datetime-honeysql-form ::pinned-now
+  [driver]
+  (let [clock-form    ((get-method current-datetime-honeysql-form (driver/dispatch-on-initialized-driver driver))
+                       driver)
+        database-type (h2x/database-type clock-form)
+        now           (qp.timezone/now)]
+    (cond-> [:raw (inline-value driver (if (zoned-type? database-type)
+                                         (t/offset-date-time now)
+                                         (t/local-date-time now)))]
+      database-type (h2x/with-database-type-info database-type))))
 
 ;; TODO - rename this to `temporal-bucket` or something that better describes what it actually does
 (defmulti date
@@ -383,7 +402,7 @@
 (defmethod date [:sql :week-of-year]
   [driver _ expr]
   ;; Some DBs truncate when doing integer division, therefore force float arithmetic
-  (->honeysql driver (mbql-clause driver :ceil (compiled (h2x// (date driver :day-of-year (date driver :week expr)) 7.0)))))
+  (->honeysql driver [:ceil {} (compiled (h2x// (date driver :day-of-year (date driver :week expr)) 7.0))]))
 
 (defmethod date [:sql :month-of-year]    [_driver _ expr] (h2x/month expr))
 (defmethod date [:sql :quarter-of-year]  [_driver _ expr] (h2x/quarter expr))
@@ -445,7 +464,7 @@
                                              (days-till-start-of-first-full-week driver honeysql-expr))
         total-full-week-days               (h2x/- (date driver :day-of-year honeysql-expr)
                                                   days-till-start-of-first-full-week)
-        total-full-weeks                   (->honeysql driver (mbql-clause driver :ceil (compiled (h2x// total-full-week-days 7.0))))]
+        total-full-weeks                   (->honeysql driver [:ceil {} (compiled (h2x// total-full-week-days 7.0))])]
     (->integer driver (h2x/+ 1 total-full-weeks))))
 
 ;; ISO8501 consider the first week of the year is the week that contains the 1st Thursday and week starts on Monday.
@@ -487,6 +506,15 @@
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
 
+(defn check-interval-unit
+  "Return `unit` when it is a supported temporal interval unit, otherwise throw an invalid-query error."
+  [unit]
+  (when-not (contains? driver-api/datetime-interval-units unit)
+    (throw (ex-info (tru "Invalid temporal unit: {0}" (pr-str unit))
+                    {:type driver-api/qp.error-type.invalid-query
+                     :unit unit})))
+  unit)
+
 (mu/defn adjust-start-of-week
   "Truncate to the day the week starts on.
 
@@ -494,8 +522,8 @@
 
     (truncate-fn expr) => truncated-expr"
   [driver      :- :keyword
-   truncate-fn :- [:=> [:cat :any] :any]
-   expr]
+   truncate-fn :- ifn?
+   expr        :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
   (let [offset (driver.common/start-of-week-offset driver)]
     (if (not= offset 0)
       (add-interval-honeysql-form driver
@@ -514,16 +542,19 @@
   This assumes `day-of-week` as returned by the driver is already between `1` and `7` (adjust it if it's not). It
   adjusts as needed to match `start-of-week` by the [[driver.common/start-of-week-offset]], which comes
   from [[driver/db-start-of-week]]."
-  ([driver day-of-week-honeysql-expr]
+  ([driver                    :- :keyword
+    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
    (adjust-day-of-week driver day-of-week-honeysql-expr (driver.common/start-of-week-offset driver)))
 
-  ([driver day-of-week-honeysql-expr offset]
+  ([driver                    :- :keyword
+    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]
+    offset                    :- :int]
    (adjust-day-of-week driver day-of-week-honeysql-expr offset h2x/mod))
 
-  ([driver
-    day-of-week-honeysql-expr
+  ([driver                    :- :keyword
+    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]
     offset :- :int
-    mod-fn :- [:=> [:cat any? any?] any?]]
+    mod-fn :- ifn?]
    (cond
      (inline? offset) (recur driver day-of-week-honeysql-expr (second offset) mod-fn)
      (zero? offset)   day-of-week-honeysql-expr
@@ -535,22 +566,6 @@
                         (-> (h2x/+ (mod-fn shifted (inline-num 7)) (inline-num 1))
                             (h2x/with-database-type-info (or (h2x/database-type day-of-week-honeysql-expr)
                                                              "integer")))))))
-
-(defmulti quote-style
-  "Return the dialect that should be used by Honey SQL 2 when building a SQL statement. Defaults to `:ansi`, but other
-  valid options are `:mysql`, `:sqlserver`, `:oracle`, and `:h2` (added in
-  [[metabase.util.honey-sql-2]]; like `:ansi`, but uppercases the result). Check [[honey.sql/dialects]] for all
-  available dialects, or register a custom one with [[honey.sql/register-dialect!]].
-
-    (honey.sql/format ... :quoting (quote-style driver), :allow-dashed-names? true)
-
-  (The name of this method reflects Honey SQL 1 terminology, where \"dialect\" was called \"quote style\". To avoid
-  needless churn, I haven't changed it yet. -- Cam)"
-  {:added "0.32.0" :arglists '([driver])}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
-
-(defmethod quote-style :sql [_] :ansi)
 
 (defmulti unix-timestamp->honeysql
   "Return a HoneySQL form appropriate for converting a Unix timestamp integer field or value to an proper SQL Timestamp.
@@ -731,13 +746,26 @@
   [_driver this]
   this)
 
+(defmethod ->honeysql [:sql clojure.lang.IPersistentMap]
+  [driver _this]
+  (throw (ex-info "Unexpected ->honeysql call on a map"
+                  {:driver driver, :type driver-api/qp.error-type.invalid-query})))
+
 (defmethod ->honeysql [:sql Number]
   [_driver n]
   (inline-num n))
 
+(defn check-value-literal
+  "Throw an invalid-query error unless `value` is a scalar literal usable in a `:value` clause for `driver`."
+  [driver value]
+  (when (coll? value)
+    (throw (ex-info "Unexpected collection in a :value clause"
+                    {:driver driver, :type driver-api/qp.error-type.invalid-query}))))
+
 (defmethod ->honeysql [:sql :value]
-  [driver [_ value {base-type :base_type effective-type :effective_type}]]
+  [driver [_ {:keys [base-type effective-type]} value]]
   (when (some? value)
+    (check-value-literal driver value)
     (condp #(isa? %2 %1) (or effective-type base-type)
       ;; When we are dealing with a uuid type we should try to convert to a real UUID
       ;; If that fails,, we will add a fallback cast to "text"
@@ -751,33 +779,20 @@
                    :else                  value)
       (->honeysql driver value))))
 
-(defn- literal-text-value?*
-  [[_ value {base-type :base_type effective-type :effective_type} :as clause]]
+(defn- literal-text-value?
+  [[_ {:keys [base-type effective-type]} value :as clause]]
   (and (driver-api/is-clause? :value clause)
        (string? value)
        ;; If no type info is provided (nil opts), assume it's text since it's a string.
-       ;; This handles cases like [:value "some string" nil] from expression definitions.
+       ;; This handles cases like [:value nil "some string"] from expression definitions.
        (or (nil? base-type)
            (isa? (or effective-type base-type)
                  :type/Text))))
 
-(defn- literal-text-value?
-  [clause]
-  (literal-text-value?*
-   (driver-api/match-one clause
-     [tag (opts :guard :lib/uuid) value] ;; mbql5
-     [tag value {:base_type (:base-type opts) :effective_type (:effective-type opts)}]
-     _ clause)))
-
-(defmulti expression-by-name
-  "Gets an expression from a query or stage (`*inner-query`) by name."
-  {:added "0.61.0" :arglists '([driver inner-query expression-name])}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
-
-(defmethod expression-by-name :sql
-  [_driver inner-query expression-name]
-  (driver-api/expression-with-name inner-query expression-name))
+(defn expression-by-name
+  "Get the expression clause named `expression-name` from `inner-query` (an MBQL 5 stage)."
+  [inner-query expression-name]
+  (m/find-first #(= expression-name (lib.util/expression-name %)) (:expressions inner-query)))
 
 (defn apply-temporal-bucketing
   "Apply temporal bucketing for the `:temporal-unit` in the options of a `:field` clause; return a new HoneySQL form that
@@ -786,16 +801,16 @@
   (date driver temporal-unit honeysql-form))
 
 (defmethod ->honeysql [:sql :expression]
-  [driver [_ expression-name opts :as _clause]]
+  [driver [_ opts expression-name :as _clause]]
   (let [source-table (get opts driver-api/qp.add.source-table)
         source-alias (get opts driver-api/qp.add.source-alias)
-        expression-definition (expression-by-name driver *inner-query* expression-name)]
+        expression-definition (expression-by-name *inner-query* expression-name)]
     (cond->>
      (->honeysql driver (cond (= source-table driver-api/qp.add.source)
                               (apply h2x/identifier :field source-query-alias source-alias)
 
                               (literal-text-value? expression-definition)
-                              (mbql-clause driver ::expression-literal-text-value expression-definition)
+                              [::expression-literal-text-value {} expression-definition]
 
                               ;; Handle raw string literals (not wrapped in :value) - needed for
                               ;; expression definitions that are just string literals, e.g. from
@@ -803,8 +818,7 @@
                               ;; the string becomes a parameter placeholder without type info,
                               ;; which some databases (like H2) can't handle.
                               (string? expression-definition)
-                              (mbql-clause driver ::expression-literal-text-value
-                                           (mbql-clause-with-opts driver :value {:base_type :type/Text} expression-definition))
+                              [::expression-literal-text-value {} [:value {:base-type :type/Text} expression-definition]]
 
                               :else
                               expression-definition))
@@ -866,10 +880,10 @@
 
                :else honeysql-form)
       (when-not (= <> honeysql-form)
-        (log/tracef "Applied casting\n=>\n%s" (u/pprint-to-str <>))))))
+        (log/trace "Applied casting")))))
 
 (defmethod ->honeysql [:sql :datetime]
-  [driver [_ value {:keys [mode]}]]
+  [driver [_ {:keys [mode]} value]]
   (let [honeysql-form (->honeysql driver value)
         coercion-strategy (case (or mode :iso)
                             ;; String
@@ -929,7 +943,7 @@
   `AS`).
 
     (field-source-table-aliases [:field 1 nil]) ; -> [\"public\" \"venues\"]"
-  [[_ id-or-name opts]]
+  [[_ opts id-or-name] :- :mbql.clause/field]
   (let [source-table (or (get opts driver-api/qp.add.source-table)
                          (when (integer? id-or-name)
                            (:table-id (driver-api/field (driver-api/metadata-provider) id-or-name))))]
@@ -946,7 +960,7 @@
   "Get alias that should be use to refer to a `:field` clause when compiling (e.g. left-hand side of an `AS`).
 
     (field-source-alias [:field 1 nil]) ; -> \"price\""
-  [[_field id-or-name opts]]
+  [[_field opts id-or-name]]
   (or (get opts driver-api/qp.add.source-alias)
       (when (string? id-or-name)
         id-or-name)
@@ -954,13 +968,13 @@
         (:name (driver-api/field (driver-api/metadata-provider) id-or-name)))))
 
 (defn- field-nfc-path
-  [[_field _id-or-name opts]]
+  [[_field opts _id-or-name]]
   ;; ignore nfc paths for fields that don't come from a source table
   (when (pos-int? (get opts driver-api/qp.add.source-table))
     (get opts driver-api/qp.add.nfc-path)))
 
 (defmethod ->honeysql [:sql ::nfc-path]
-  [_driver [_ _nfc-path]]
+  [_driver [_ _opts _nfc-path]]
   nil)
 
 (defn- parent-id->ancestor-names
@@ -976,7 +990,7 @@
         (recur (:parent-id parent) (cons (:name parent) path))))))
 
 (defmethod ->honeysql [:sql :field]
-  [driver [_ id-or-name options :as field-clause]]
+  [driver [_ options id-or-name :as field-clause]]
   (try
     (let [source-table-aliases (field-source-table-aliases field-clause)
           source-nfc-path      (field-nfc-path field-clause)
@@ -989,8 +1003,11 @@
                                    (driver-api/field (driver-api/metadata-provider) id-or-name))
           ;; For fields with parent-id (struct-type nested fields), include parent field names
           ;; in the identifier so e.g. `result.tag_name` is rendered instead of just `tag_name`.
-          parent-names           (when-let [parent-id (:parent-id field-metadata)]
-                                   (parent-id->ancestor-names parent-id))
+          ;; A join or an earlier stage already selects the nested field as a column, so there the alias is enough.
+          source-table           (driver-api/qp.add.source-table options)
+          parent-names           (when-not (or (string? source-table)
+                                               (= source-table driver-api/qp.add.source))
+                                   (some-> (:parent-id field-metadata) parent-id->ancestor-names))
           allow-casting?         (and (or (:qp/native-sandbox-column.force-coercion-strategy options)
                                           (and field-metadata
                                                (or (pos-int? (driver-api/qp.add.source-table options))
@@ -1000,7 +1017,7 @@
           ;; preserve metadata attached to the original field clause, for example BigQuery temporal type information.
           identifier             (-> (apply h2x/identifier :field
                                             (concat source-table-aliases
-                                                    (->honeysql driver (mbql-clause driver ::nfc-path source-nfc-path))
+                                                    (->honeysql driver [::nfc-path {} source-nfc-path])
                                                     parent-names
                                                     [source-alias]))
                                      (with-meta (meta field-clause)))
@@ -1041,64 +1058,50 @@
           (or database-type effective-temporal-type) maybe-add-type-info
           (:temporal-unit options) (apply-temporal-bucketing driver options)
           (:binning options)       (apply-binning options))
-        (log/trace (binding [*print-meta* true]
-                     (format "Compiled field clause\n%s\n=>\n%s"
-                             (u/pprint-to-str field-clause) (u/pprint-to-str <>))))))
+        (log/trace "Compiled field clause")))
     (catch Throwable e
       (throw (ex-info (tru "Error compiling :field clause: {0}" (ex-message e))
                       {:clause field-clause}
                       e)))))
 
 (defmethod ->honeysql [:sql :count]
-  [driver [_ field]]
+  [driver [_ _opts field]]
   (if field
     [:count (->honeysql driver field)]
     :%count.*))
 
-(defmethod ->honeysql [:sql :avg]    [driver [_ field]] [:avg        (->honeysql driver field)])
-(defmethod ->honeysql [:sql :median] [driver [_ field]] [:median     (->honeysql driver field)])
-(defmethod ->honeysql [:sql :stddev] [driver [_ field]] [:stddev_pop (->honeysql driver field)])
-(defmethod ->honeysql [:sql :var]    [driver [_ field]] [:var_pop    (->honeysql driver field)])
-(defmethod ->honeysql [:sql :sum]    [driver [_ field]] [:sum        (->honeysql driver field)])
-(defmethod ->honeysql [:sql :min]    [driver [_ field]] [:min        (->honeysql driver field)])
-(defmethod ->honeysql [:sql :max]    [driver [_ field]] [:max        (->honeysql driver field)])
+(defmethod ->honeysql [:sql :avg]    [driver [_ _opts field]] [:avg        (->honeysql driver field)])
+(defmethod ->honeysql [:sql :median] [driver [_ _opts field]] [:median     (->honeysql driver field)])
+(defmethod ->honeysql [:sql :stddev] [driver [_ _opts field]] [:stddev_pop (->honeysql driver field)])
+(defmethod ->honeysql [:sql :var]    [driver [_ _opts field]] [:var_pop    (->honeysql driver field)])
+(defmethod ->honeysql [:sql :sum]    [driver [_ _opts field]] [:sum        (->honeysql driver field)])
+(defmethod ->honeysql [:sql :min]    [driver [_ _opts field]] [:min        (->honeysql driver field)])
+(defmethod ->honeysql [:sql :max]    [driver [_ _opts field]] [:max        (->honeysql driver field)])
 
 (defmethod ->honeysql [:sql :percentile]
-  [driver [_ field p]]
+  [driver [_ _opts field p]]
   (let [field (->honeysql driver field)
         p     (->honeysql driver p)]
     [::h2x/percentile-cont field p]))
 
 (defmethod ->honeysql [:sql :distinct]
-  [driver [_ field]]
+  [driver [_ _opts field]]
   (let [field (->honeysql driver field)]
     [::h2x/distinct-count field]))
 
-(defmethod ->honeysql [:sql :floor] [driver [_ mbql-expr]] [:floor (->honeysql driver mbql-expr)])
-(defmethod ->honeysql [:sql :ceil]  [driver [_ mbql-expr]] [:ceil  (->honeysql driver mbql-expr)])
-(defmethod ->honeysql [:sql :round] [driver [_ mbql-expr]] [:round (->honeysql driver mbql-expr)])
-(defmethod ->honeysql [:sql :abs]   [driver [_ mbql-expr]] [:abs (->honeysql driver mbql-expr)])
-(defmethod ->honeysql [:sql :log]   [driver [_ mbql-expr]] [:log (inline-num 10) (->honeysql driver mbql-expr)])
-(defmethod ->honeysql [:sql :exp]   [driver [_ mbql-expr]] [:exp (->honeysql driver mbql-expr)])
-(defmethod ->honeysql [:sql :sqrt]  [driver [_ mbql-expr]] [:sqrt (->honeysql driver mbql-expr)])
+(defmethod ->honeysql [:sql :floor] [driver [_ _opts mbql-expr]] [:floor (->honeysql driver mbql-expr)])
+(defmethod ->honeysql [:sql :ceil]  [driver [_ _opts mbql-expr]] [:ceil  (->honeysql driver mbql-expr)])
+(defmethod ->honeysql [:sql :round] [driver [_ _opts mbql-expr]] [:round (->honeysql driver mbql-expr)])
+(defmethod ->honeysql [:sql :abs]   [driver [_ _opts mbql-expr]] [:abs (->honeysql driver mbql-expr)])
+(defmethod ->honeysql [:sql :log]   [driver [_ _opts mbql-expr]] [:log (inline-num 10) (->honeysql driver mbql-expr)])
+(defmethod ->honeysql [:sql :exp]   [driver [_ _opts mbql-expr]] [:exp (->honeysql driver mbql-expr)])
+(defmethod ->honeysql [:sql :sqrt]  [driver [_ _opts mbql-expr]] [:sqrt (->honeysql driver mbql-expr)])
 
 (defmethod ->honeysql [:sql :power]
-  [driver [_power mbql-expr power]]
+  [driver [_power _opts mbql-expr power]]
   [:power
    (->honeysql driver mbql-expr)
    (->honeysql driver power)])
-
-(defn- aggregation?
-  [expr]
-  (and (vector? expr)
-       (> (count expr) 1)
-       (= (first expr) :aggregation)
-       (int? (second expr))))
-
-(defn- unwrap-aggregation-option
-  [agg]
-  (cond-> agg
-    (and (vector? agg) (= (first agg) :aggregation-options)) second))
 
 (defn- contains-clause?
   [clause-pred form]
@@ -1106,19 +1109,17 @@
                 (or (clause-pred (first form))
                     (m/find-first (partial contains-clause? clause-pred) (rest form))))))
 
-(defmulti over-order-by->honeysql
-  "Returns the HoneySQL for an order by clause in the over clause of a window function."
-  {:added "0.61.0" :arglists '([driver aggregations order-by])}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
+(defn- agg-by-id [aggs agg-uuid]
+  (m/find-first #(= (lib.options/uuid %) agg-uuid) aggs))
 
-(defmethod over-order-by->honeysql :sql
-  [driver aggregations [direction expr]]
-  (if (aggregation? expr)
-    (let [[_aggregation index] expr
-          agg (unwrap-aggregation-option (aggregations index))]
-      (when-not (contains-clause? #{:cum-count :cum-sum :offset} agg)
-        [(->honeysql driver agg) direction]))
+(defn over-order-by->honeysql
+  "Returns the HoneySQL for an order by clause in the over clause of a window function."
+  [driver aggregations [direction _opts expr]]
+  (if (lib.util/clause-of-type? expr :aggregation)
+    (let [[_op _opts agg-uuid] expr
+          aggregation (agg-by-id aggregations agg-uuid)]
+      (when-not (contains-clause? #{:cum-count :cum-sum :offset} aggregation)
+        [(->honeysql driver aggregation) direction]))
     [(->honeysql driver expr) direction]))
 
 (defn- over-order-bys
@@ -1131,25 +1132,15 @@
                   (over-order-by->honeysql driver aggregations order-by)))
           order-bys)))
 
-(defn- remapped-order-by? [order-by]
+(defn- remapped-order-by?
+  [[_dir _opts [_ opts _name]]]
   (driver-api/qp.util.transformations.nest-breakouts.externally-remapped-field
-   (driver-api/match-one order-by
-     [_dir (_opts :guard :lib/uuid) [_ (opts :guard :lib/uuid) _name]] opts ;; mbql5
-     [_dir [_ _name opts]] opts)))
+   opts))
 
-(defn- remapped-breakout? [breakout]
+(defn- remapped-breakout?
+  [[_ opts _name]]
   (driver-api/qp.util.transformations.nest-breakouts.externally-remapped-field
-   (driver-api/match-one breakout
-     [_ (opts :guard :lib/uuid) _name] opts ;; mbql5
-     [_ _name opts] opts)))
-
-(defmulti breakout-options-index
-  "Returns the index of options in a breakout clause."
-  {:added "0.61.0", :arglists '([driver])}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
-
-(defmethod breakout-options-index :sql [_driver] 2)
+   opts))
 
 (defn- window-aggregation-over-expr-for-query-with-breakouts
   "Order by the first breakout, then partition by all the other ones. See #42003 and
@@ -1157,8 +1148,7 @@
   [driver inner-query]
   (let [breakouts            (into [] (remove remapped-breakout?) (:breakout inner-query))
         group-bys            (:group-by (apply-top-level-clause driver :breakout {} inner-query))
-        opts-idx             (breakout-options-index driver)
-        finest-temp-breakout (driver-api/finest-temporal-breakout-index breakouts opts-idx)
+        finest-temp-breakout (driver-api/finest-temporal-breakout-index breakouts 1)
         partition-exprs      (when (> (count breakouts) 1)
                                (if finest-temp-breakout
                                  (m/remove-nth finest-temp-breakout group-bys)
@@ -1179,7 +1169,7 @@
   (when-let [order-bys (not-empty (:order-by (apply-top-level-clause driver :order-by {} inner-query)))]
     {:order-by (vec order-bys)}))
 
-(defn- window-aggregation-over-rows
+(defn window-aggregation-over-rows
   "Generate an OVER (...) window function expression for stuff like `:offset` (`lag` and `lead`)."
   ([driver expr]
    (window-aggregation-over-rows driver expr nil))
@@ -1245,10 +1235,10 @@
 ;;;
 ;;; if the database supports ordering by SELECT expression position
 (defmethod ->honeysql [:sql :cum-count]
-  [driver [_cum-count expr-or-nil]]
+  [driver [_cum-count _opts expr-or-nil]]
   ;; a cumulative count with no breakouts doesn't really mean anything, just compile it as a normal count.
   (if (empty? (:breakout *inner-query*))
-    (->honeysql driver (mbql-clause driver :count expr-or-nil))
+    (->honeysql driver [:count {} expr-or-nil])
     (cumulative-aggregation-over-rows
      driver
      [:sum (if expr-or-nil
@@ -1267,10 +1257,10 @@
 ;;;
 ;;; if the database supports ordering by SELECT expression position
 (defmethod ->honeysql [:sql :cum-sum]
-  [driver [_cum-sum expr]]
+  [driver [_cum-sum _opts expr]]
   ;; a cumulative sum with no breakouts doesn't really mean anything, just compile it as a normal sum.
   (if (empty? (:breakout *inner-query*))
-    (->honeysql driver (mbql-clause driver :sum expr))
+    (->honeysql driver [:sum {} expr])
     (cumulative-aggregation-over-rows
      driver
      [:sum [:sum (->honeysql driver expr)]])))
@@ -1290,26 +1280,21 @@
 (defn- interval? [expr]
   (driver-api/is-clause? :interval expr))
 
-(defn- normalize-interval [interval]
-  (driver-api/match-one interval
-    [tag (_opts :guard :lib/uuid) amount unit] [tag amount unit] ;; mbql5
-    _ interval))
-
 (defmethod ->honeysql [:sql :+]
-  [driver [_ & args]]
+  [driver [_ _opts & args]]
   (if (some interval? args)
     (if-let [[field intervals] (u/pick-first (complement interval?) args)]
-      (reduce (fn [hsql-form [_ amount unit]]
-                (add-interval-honeysql-form driver hsql-form amount unit))
+      (reduce (fn [hsql-form [_ _opts amount unit]]
+                (add-interval-honeysql-form driver hsql-form amount (check-interval-unit unit)))
               (->honeysql driver field)
-              (map normalize-interval intervals))
+              intervals)
       (throw (ex-info "Summing intervals is not supported" {:args args})))
     (into [:+]
           (map (partial ->honeysql driver))
           args)))
 
 (defmethod ->honeysql [:sql :-]
-  [driver [_ & [first-arg & other-args :as args]]]
+  [driver [_ _opts & [first-arg & other-args :as args]]]
   (cond (interval? first-arg)
         (throw (ex-info (tru "Interval as first argrument to subtraction is not allowed.")
                         {:type driver-api/qp.error-type.invalid-query
@@ -1320,17 +1305,17 @@
                         {:type driver-api/qp.error-type.invalid-query
                          :args args})))
   (if (interval? (first other-args))
-    (reduce (fn [hsql-form [_ amount unit]]
+    (reduce (fn [hsql-form [_ _opts amount unit]]
               ;; We are adding negative amount. Inspired by `->honeysql [:sql :datetime-subtract]`.
-              (add-interval-honeysql-form driver hsql-form (- amount) unit))
+              (add-interval-honeysql-form driver hsql-form (- amount) (check-interval-unit unit)))
             (->honeysql driver first-arg)
-            (map normalize-interval other-args))
+            other-args)
     (into [:-]
           (map (partial ->honeysql driver))
           args)))
 
 (defmethod ->honeysql [:sql :*]
-  [driver [_ & args]]
+  [driver [_ _opts & args]]
   (into [:*]
         (map (partial ->honeysql driver))
         args))
@@ -1360,7 +1345,7 @@
       denominator)))
 
 (defmethod ->honeysql [:sql :/]
-  [driver [_ & mbql-exprs]]
+  [driver [_ _opts & mbql-exprs]]
   (let [[numerator & denominators] (for [mbql-expr mbql-exprs]
                                      (coerce-float driver (->honeysql driver mbql-expr)))]
     (into [:/ numerator]
@@ -1368,101 +1353,103 @@
           denominators)))
 
 (defmethod ->honeysql [:sql :integer]
-  [driver [_ value]]
+  [driver [_ _opts value]]
   (coerce-integer driver (->honeysql driver value)))
 
 (defmethod ->honeysql [:sql :float]
-  [driver [_ value]]
+  [driver [_ _opts value]]
   (coerce-float driver (->honeysql driver value)))
 
 (defmethod ->honeysql [:sql :sum-where]
-  [driver [_ arg pred]]
-  (->honeysql driver (mbql-clause driver :sum (mbql-clause driver :case [[pred arg]] {:default 0.0}))))
+  [driver [_ _opts arg pred]]
+  (->honeysql driver [:sum {} [:case {} [[pred arg]] {:default 0.0}]]))
 
 (defmethod ->honeysql [:sql :count-where]
-  [driver [_ pred]]
-  (->honeysql driver (mbql-clause driver :sum-where 1 pred)))
+  [driver [_ _opts pred]]
+  (->honeysql driver [:sum-where {} 1 pred]))
 
 (defmethod ->honeysql [:sql :share]
-  [driver [_ pred]]
-  [:/ (->honeysql driver (mbql-clause driver :count-where pred)) :%count.*])
+  [driver [_ _opts pred]]
+  [:/ (->honeysql driver [:count-where {} pred]) :%count.*])
 
 (defmethod ->honeysql [:sql :distinct-where]
-  [driver [_ arg pred]]
+  [driver [_ _opts arg pred]]
   [::h2x/distinct-count
-   (->honeysql driver (mbql-clause driver :case [[pred arg]]))])
+   (->honeysql driver [:case {} [[pred arg]]])])
 
 (defmethod ->honeysql [:sql :trim]
-  [driver [_ arg]]
+  [driver [_ _opts arg]]
   [:trim (->honeysql driver arg)])
 
 (defmethod ->honeysql [:sql :ltrim]
-  [driver [_ arg]]
+  [driver [_ _opts arg]]
   [:ltrim (->honeysql driver arg)])
 
 (defmethod ->honeysql [:sql :rtrim]
-  [driver [_ arg]]
+  [driver [_ _opts arg]]
   [:rtrim (->honeysql driver arg)])
 
 (defmethod ->honeysql [:sql :upper]
-  [driver [_ arg]]
+  [driver [_ _opts arg]]
   [:upper (->honeysql driver arg)])
 
 (defmethod ->honeysql [:sql :lower]
-  [driver [_ arg]]
+  [driver [_ _opts arg]]
   [:lower (->honeysql driver arg)])
 
 (defmethod ->honeysql [:sql :coalesce]
-  [driver [_ & args]]
+  [driver [_ _opts & args]]
   (into [:coalesce] (map (partial ->honeysql driver)) args))
 
 (defmethod ->honeysql [:sql :replace]
-  [driver [_ arg pattern replacement]]
+  [driver [_ _opts arg pattern replacement]]
   [:replace (->honeysql driver arg) (->honeysql driver pattern) (->honeysql driver replacement)])
 
 (defmethod ->honeysql [:sql :concat]
-  [driver [_ & args]]
+  [driver [_ _opts & args]]
   (into [:concat] (map (partial ->honeysql driver)) args))
 
 (defmethod ->honeysql [:sql :substring]
-  [driver [_ arg start length]]
+  [driver [_ _opts arg start length]]
   (if length
     [:substring (->honeysql driver arg) (->honeysql driver start) (->honeysql driver length)]
     [:substring (->honeysql driver arg) (->honeysql driver start)]))
 
 (defmethod ->honeysql [:sql :length]
-  [driver [_ arg]]
+  [driver [_ _opts arg]]
   [:length (->honeysql driver arg)])
 
 (defmethod ->honeysql [:sql :case]
-  [driver [_ cases options]]
-  (into [:case]
-        (comp cat
-              (map (partial ->honeysql driver)))
-        (concat cases
-                (when (some? (:default options))
-                  [[:else (:default options)]]))))
+  [driver [_ _opts cases opts-or-default]]
+  (let [options (if (map? opts-or-default) opts-or-default {:default opts-or-default})]
+    (into [:case]
+          (comp cat
+                (map (partial ->honeysql driver)))
+          (concat cases
+                  (when (some? (:default options))
+                    [[:else (:default options)]])))))
 
 ;; actual handling of the name is done in the top-level clause handler for aggregations
 (defmethod ->honeysql [:sql :aggregation-options]
-  [driver [_ ag]]
+  [driver [_ _opts ag]]
   (->honeysql driver ag))
 
 ;;  aggregation REFERENCE e.g. the ["aggregation" 0] fields we allow in order-by
 (defmethod ->honeysql [:sql :aggregation]
-  [driver [_ index]]
-  (match/match-one (nth (:aggregation *inner-query*) index)
-    [:aggregation-options ag {driver-api/qp.add.desired-alias desired-alias}]
+  [driver [_ _opts _agg-uuid :as clause]]
+  (driver-api/match-one clause
+    [:aggregation {driver-api/qp.add.desired-alias desired-alias} _agg-uuid]
     (->honeysql driver (h2x/identifier :field-alias desired-alias))
 
-    [:aggregation-options ag {driver-api/qp.add.source-alias source-alias}]
+    [:aggregation {driver-api/qp.add.source-alias source-alias} _agg-uuid]
     (->honeysql driver (h2x/identifier :field-alias source-alias))
 
-    [:aggregation-options ag {:name name}]
-    (->honeysql driver (h2x/identifier :field-alias name))
+    [:aggregation {:lib/source-name source-name} _agg-uuid]
+    (->honeysql driver (h2x/identifier :field-alias source-name))
 
-    [:aggregation-options ag _]
-    (&recur ag)
+    [:aggregation _opts agg-uuid]
+    (let [agg (agg-by-id (:aggregation *inner-query*) agg-uuid)]
+      (&recur agg))
 
     ;; For some arcane reason we name the results of a distinct aggregation "count", everything else is named the
     ;; same as the aggregation
@@ -1472,8 +1459,8 @@
     [#{:+ :- :* :/} & _]
     (->honeysql driver &match)
 
-    [:offset {:name name} _expr _n]
-    (->honeysql driver (h2x/identifier :field-alias name))
+    [:offset {:lib/source-name source-name} _expr _n]
+    (->honeysql driver (h2x/identifier :field-alias source-name))
 
     ;; for everything else just use the name of the aggregation as an identifier, e.g. `:sum`
     ;;
@@ -1483,42 +1470,42 @@
     (->honeysql driver (h2x/identifier :field-alias ag-type))))
 
 (mu/defmethod ->honeysql [:sql :absolute-datetime] :- some?
-  [driver [_ timestamp unit]]
+  [driver [_ _opts timestamp unit]]
   (date driver unit (->honeysql driver timestamp)))
 
 (mu/defmethod ->honeysql [:sql :time] :- some?
-  [driver [_ value unit]]
+  [driver [_ _opts value unit]]
   (date driver unit (->honeysql driver value)))
 
 (defmethod ->honeysql [:sql :date]
-  [driver [_ value]]
+  [driver [_ _opts value]]
   (->date driver (->honeysql driver value)))
 
 (defmethod ->honeysql [:sql :text]
-  [driver [_ value]]
-  (->honeysql driver (mbql-clause driver ::cast-to-text value)))
+  [driver [_ _opts value]]
+  (->honeysql driver [::cast-to-text {} value]))
 
 (defmethod ->honeysql [:sql :today]
   [driver [_]]
-  (->honeysql driver (mbql-clause driver :date (mbql-clause driver :now))))
+  (->honeysql driver [:date {} [:now {}]]))
 
 (mu/defmethod ->honeysql [:sql :relative-datetime] :- some?
-  [driver [_ amount unit]]
+  [driver [_ _opts amount unit]]
   (date driver unit (if (zero? amount)
                       (current-datetime-honeysql-form driver)
                       (add-interval-honeysql-form driver (current-datetime-honeysql-form driver) amount unit))))
 
 (defmethod ->honeysql [:sql :temporal-extract]
-  [driver [_ mbql-expr unit]]
+  [driver [_ _opts mbql-expr unit]]
   (date driver unit (->honeysql driver mbql-expr)))
 
 (defmethod ->honeysql [:sql :datetime-add]
-  [driver [_ arg amount unit]]
-  (add-interval-honeysql-form driver (->honeysql driver arg) amount unit))
+  [driver [_ _opts arg amount unit]]
+  (add-interval-honeysql-form driver (->honeysql driver arg) amount (check-interval-unit unit)))
 
 (defmethod ->honeysql [:sql :datetime-subtract]
-  [driver [_ arg amount unit]]
-  (add-interval-honeysql-form driver (->honeysql driver arg) (- amount) unit))
+  [driver [_ _opts arg amount unit]]
+  (add-interval-honeysql-form driver (->honeysql driver arg) (- amount) (check-interval-unit unit)))
 
 (defn datetime-diff-check-args
   "This util function is used by SQL implementations of ->honeysql for the `:datetime-diff` clause.
@@ -1534,7 +1521,7 @@
                      :type  driver-api/qp.error-type.invalid-query}))))
 
 (defmethod ->honeysql [:sql :datetime-diff]
-  [driver [_ x y unit]]
+  [driver [_ _opts x y unit]]
   (let [x (->honeysql driver x)
         y (->honeysql driver y)]
     (datetime-diff-check-args x y (partial re-find #"(?i)^(timestamp|date)"))
@@ -1552,12 +1539,8 @@
 
   Optional third parameter `unique-name-fn` is no longer used as of 0.42.0."
   ([driver                                                :- :keyword
-    clause :- vector?]
-   (let [[clause-type id-or-name opts] (driver-api/match-one clause
-                                         [clause-type (opts :guard :lib/uuid) id-or-name] ;; mbql5
-                                         [clause-type id-or-name opts]
-                                         _ clause)
-         desired-alias (or (get opts driver-api/qp.add.desired-alias)
+    [clause-type opts id-or-name] :- vector?]
+   (let [desired-alias (or (get opts driver-api/qp.add.desired-alias)
                            ;; fallback behavior for anyone using SQL QP functions directly without including the stuff
                            ;; from [[metabase.query-processor.util.add-alias-info]]. We should probably disallow this
                            ;; going forward because it is liable to break
@@ -1568,7 +1551,9 @@
                              (:name (driver-api/field (driver-api/metadata-provider) id-or-name))))]
      (->honeysql driver (h2x/identifier :field-alias desired-alias))))
 
-  ([driver field-clause _unique-name-fn]
+  ([driver         :- :keyword
+    field-clause    :- vector?
+    _unique-name-fn :- [:maybe ifn?]]
    (sql.qp.deprecated/log-deprecation-warning
     driver
     "metabase.driver.sql.query-processor/field-clause->alias with 3 args"
@@ -1621,10 +1606,10 @@
     ;; -> SELECT CASE WHEN ... > ... THEN 1 ELSE 0 END AS \"x\""
   [driver clause & _unique-name-fn]
   (let [{cast-type ::add-cast
-         wrap-in-case? ::wrap-in-case} (driver-api/field-options clause)
+         wrap-in-case? ::wrap-in-case} (lib/options clause)
         maybe-cast    #(cond-> %
-                         wrap-in-case? (as-> <> (vector ::wrap-in-case <>))
-                         cast-type     (as-> <> (vector ::cast <> cast-type)))
+                         wrap-in-case? (as-> <> [::wrap-in-case {} <>])
+                         cast-type     (as-> <> [::cast {} <> cast-type]))
         honeysql-form (->honeysql driver (maybe-cast clause))
         field-alias   (field-clause->alias driver clause)]
     (if field-alias
@@ -1657,11 +1642,8 @@
    (rewrite-fields-to-force-using-column-aliases form {:is-breakout false}))
   ([form {is-breakout :is-breakout}]
    (match/replace form
-     [:field (opts :guard :lib/uuid) id-or-name] ;; mbql5
-     [:field (force-using-column-alias-opts opts is-breakout) id-or-name]
-
-     [:field id-or-name opts]
-     [:field id-or-name (force-using-column-alias-opts opts is-breakout)])))
+     [:field opts id-or-name]
+     [:field (force-using-column-alias-opts opts is-breakout) id-or-name])))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                Clause Handlers                                                 |
@@ -1669,21 +1651,23 @@
 
 ;;; -------------------------------------------------- aggregation ---------------------------------------------------
 
-(defmulti aggregation-name
-  "Returns the name of an aggregation clause."
-  {:added "0.61.0" :arglists '([driver inner-query ag-clause])}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
-
-(defmethod aggregation-name :sql
-  [_driver inner-query ag-clause]
-  (driver-api/aggregation-name inner-query ag-clause))
+(defn- aggregation-name
+  [_inner-query ag-clause]
+  (or (::add/desired-alias (lib/options ag-clause))
+      (:name (lib/options ag-clause))
+      ;; TODO (Cam 2026-08-11) this won't work because [[lib/column-name]] takes a top-level query, not
+      ;; an "inner-query" (stage), so I'm commenting it out for now. Fortunately things must still be working even
+      ;; without this fallback.
+      ;;
+      ;; Once we update this code to take query + stage-number we should use [[driver-api/mbql-5-aggregation-name]]
+      ;; directly since it has basically the same logic
+      #_(lib/column-name inner-query ag-clause)))
 
 (defmethod apply-top-level-clause [:sql :aggregation]
   [driver _top-level-clause honeysql-form {aggregations :aggregation, :as inner-query}]
   (let [honeysql-ags (vec (for [ag   aggregations
                                 :let [ag-expr  (->honeysql driver ag)
-                                      ag-name  (aggregation-name driver inner-query ag)
+                                      ag-name  (aggregation-name inner-query ag)
                                       ag-alias (->honeysql driver (h2x/identifier
                                                                    :field-alias
                                                                    (driver/escape-alias driver ag-name)))]]
@@ -1734,14 +1718,6 @@
      [:lower field])
    pattern])
 
-(def ^:private StringValueOrFieldOrExpression
-  [:or
-   [:and driver-api/mbql.schema.value
-    [:fn {:error/message "string value"} #(string? (second %))]]
-   driver-api/mbql.schema.FieldOrExpressionDef
-   ;; mbql5
-   [:ref :metabase.lib.schema.expression/string]])
-
 (defmulti escape-like-pattern
   "Handle escaping a literal string into a `LIKE` clause pattern which will match literally.
 
@@ -1778,37 +1754,32 @@
   [_driver like-rhs-honeysql]
   [:escape like-rhs-honeysql [:inline "\\"]])
 
-(defmulti clause-value-idx
-  "Returns the index of the value in a value clause."
-  {:added "0.61.0" :arglists '([driver])}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
-
-(defmethod clause-value-idx :sql [_driver] 1)
-
 (mu/defn- generate-pattern
   "Generate pattern to match against in like clause. Lowercasing for case insensitive matching also happens here."
-  [driver
-   pre
-   [type _ :as arg] :- StringValueOrFieldOrExpression
-   post
-   {:keys [case-sensitive] :or {case-sensitive true} :as _options}]
+  [driver :- :keyword
+   pre    :- [:maybe :string]
+   ;; a `:value` clause is valid whatever its type: [[metabase.query-processor.middleware.wrap-value-literals]] gives
+   ;; a wrapped literal the type of the column it is compared to, which is not always a string type
+   [type _ :as arg] :- [:or
+                        [:ref :metabase.lib.schema.expression/string]
+                        [:ref :mbql.clause/value]]
+   post   :- [:maybe :string]
+   {:keys [case-sensitive] :or {case-sensitive true} :as _options}
+   :- [:merge :metabase.lib.schema.common/options :metabase.lib.schema.filter/string-filter-options]]
   (if (= :value type)
-    (->> (update arg (clause-value-idx driver) #(cond-> (str pre (escape-like-pattern driver %) post)
-                                                  (not case-sensitive) u/lower-case-en))
+    (->> (update arg 2 #(cond-> (str pre (escape-like-pattern driver %) post)
+                          (not case-sensitive) u/lower-case-en))
          (->honeysql driver)
          (transform-literal-like-pattern-honeysql driver))
-    (let [expr (->honeysql driver (apply mbql-clause driver (into [:concat] (remove nil?) [pre arg post])))]
+    (let [expr (->honeysql driver (into [:concat {}] (remove nil?) [pre arg post]))]
       (if case-sensitive
         expr
         [:lower expr]))))
 
 (defn- uuid-field?
   [x]
-  (let [[opts field-id] (driver-api/match-one x
-                          [:field (opts :guard :lib/uuid) field-id] [opts field-id]  ;; mbql5
-                          [:field field-id opts] [opts field-id])]
-    (and (driver-api/mbql-clause? x)
+  (and (driver-api/is-clause? :field x)
+       (let [[_ opts field-id] x]
          (isa? (or (:effective-type opts)
                    (when (pos-int? field-id)
                      (let [{:keys [base-type effective-type]}
@@ -1817,9 +1788,25 @@
                    (:base-type opts))
                :type/UUID))))
 
+(mr/def ::compilable-expression
+  "An argument [[->honeysql]] compiles in a filter: an MBQL 5 expression, a UUID, or a driver's own clause (tagged with a
+  namespaced keyword, e.g. `:metabase.driver.sqlserver/cast`) wrapping one."
+  [:or
+   :metabase.lib.schema.expression/expression
+   uuid?
+   [:tuple [:= ::compiled] [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
+   [:and
+    vector?
+    [:cat
+     qualified-keyword?
+     [:? [:or [:= {} {}] :metabase.lib.schema.common/options]]
+     [:* [:schema [:or :string [:ref ::compilable-expression]]]]]]])
+
 (mu/defn- maybe-cast-uuid-for-equality
   "For := and :!=. Comparing UUID fields against non-uuid values requires casting."
-  [driver field arg]
+  [driver :- :keyword
+   field  :- ::compilable-expression
+   arg    :- ::compilable-expression]
   (if (and (uuid-field? field)
            ;; If the arg is a uuid we are happy especially for joins (#46558)
            (not (uuid-field? arg))
@@ -1828,30 +1815,31 @@
            (not (uuid? (->honeysql driver arg)))
            ;; Check for inlined values
            (not (= (:database-type (h2x/type-info (->honeysql driver arg))) "uuid")))
-    (mbql-clause driver ::cast-to-text field)
+    [::cast-to-text {} field]
     field))
 
 (mu/defn maybe-cast-uuid-for-text-compare
   "For :contains, :starts-with, and :ends-with.
    Comparing UUID fields against with these operations requires casting as the right side will have `%` for `LIKE` operations."
-  [driver field]
+  [_driver :- :keyword
+   field   :- ::compilable-expression]
   (if (uuid-field? field)
-    (mbql-clause driver ::cast-to-text field)
+    [::cast-to-text {} field]
     field))
 
 (defmethod ->honeysql [:sql ::cast]
-  [driver [_ expr database-type]]
+  [driver [_ _opts expr database-type]]
   (h2x/maybe-cast database-type (->honeysql driver expr)))
 
 (defmethod ->honeysql [:sql ::cast-to-text]
-  [driver [_ expr]]
+  [driver [_ _opts expr]]
   ;; Oracle does not support text type,
   ;; sqlserver limits varchar to 30 in casts,
   ;; athena cannot cast uuid to bounded varchars
-  (->honeysql driver (mbql-clause driver ::cast expr "text")))
+  (->honeysql driver [::cast {} expr "text"]))
 
 (defmethod ->honeysql [:sql ::expression-literal-text-value]
-  [driver [_ value]]
+  [driver [_ _opts value]]
   ;; When compiling with driver/*compile-with-inline-parameters* bound to false, a literal string expression will
   ;; usually get replaced with a parameter placeholder like ?. For some databases, this causes a problem as the
   ;; database engine cannot determine the type of the value in an expression like `SELECT ? AS "FOO"`. Drivers that
@@ -1863,17 +1851,17 @@
   (->honeysql driver value))
 
 (defmethod ->honeysql [:sql :starts-with]
-  [driver [_ field arg options]]
+  [driver [_ options field arg]]
   (like-clause (->honeysql driver (maybe-cast-uuid-for-text-compare driver field))
                (generate-pattern driver nil arg "%" options) options))
 
 (defmethod ->honeysql [:sql :contains]
-  [driver [_ field arg options]]
+  [driver [_ options field arg]]
   (like-clause (->honeysql driver (maybe-cast-uuid-for-text-compare driver field))
                (generate-pattern driver "%" arg "%" options) options))
 
 (defmethod ->honeysql [:sql :ends-with]
-  [driver [_ field arg options]]
+  [driver [_ options field arg]]
   (like-clause (->honeysql driver (maybe-cast-uuid-for-text-compare driver field))
                (generate-pattern driver "%" arg nil options) options))
 
@@ -1895,40 +1883,38 @@
     (select-keys (driver-api/field (driver-api/metadata-provider) field-id)
                  [:effective-type])))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *parent-honeysql-col-type-info*
-  "To be bound in `->honeysql <driver> <op>` where op is on of {:>, :>=, :<, :<=, :=, :between}`. Its value should be
-  `{:base-type keyword? :database-type string?}`. The value is used in `->honeysql <driver> :relative-datetime`,
-  the :snowflake implementation at the time of writing, and later in the [[metabase.query-processor.util.relative-datetime/maybe-cacheable-relative-datetime-honeysql]]
-  to determine (1) format of server-side generated sql temporal string and (2) the database type it should be cast to."
+  "To be bound in `->honeysql <driver> <op>` where op is on of {:>, :>=, :<, :<=, :=, :between}`. It carries the
+  compiled LHS's full HoneySQL type-info (see [[metabase.util.honey-sql-2/type-info]]) merged with `:base-type` and
+  `:effective-type` from the MBQL field clause. Driver-specific keys (e.g. Postgres's `::target-timezone` on a
+  `convertTimezone` output) round-trip through this map."
   nil)
 
+(defn- parent-honeysql-col-type-info
+  [field field-honeysql]
+  (merge (h2x/type-info field-honeysql)
+         (parent-honeysql-col-effective-type-map field)
+         (parent-honeysql-col-base-type-map field)))
+
 (defmethod ->honeysql [:sql :between]
-  [driver [_ field min-val max-val]]
+  [driver [_ _opts field min-val max-val]]
   (let [field-honeysql (->honeysql driver field)]
-    (binding [*parent-honeysql-col-type-info* (merge (when-let [database-type (h2x/database-type field-honeysql)]
-                                                       {:database-type database-type})
-                                                     (parent-honeysql-col-effective-type-map field)
-                                                     (parent-honeysql-col-base-type-map field))]
+    (binding [*parent-honeysql-col-type-info* (parent-honeysql-col-type-info field field-honeysql)]
       [:between field-honeysql (->honeysql driver min-val) (->honeysql driver max-val)])))
 
 (doseq [operator [:> :>= :< :<=]]
   (defmethod ->honeysql [:sql operator] ; [:> :>= :< :<=] -- For grep.
-    [driver [_ field value]]
+    [driver [_ _opts field value]]
     (let [field-honeysql (->honeysql driver field)]
-      (binding [*parent-honeysql-col-type-info* (merge (when-let [database-type (h2x/database-type field-honeysql)]
-                                                         {:database-type database-type})
-                                                       (parent-honeysql-col-effective-type-map field)
-                                                       (parent-honeysql-col-base-type-map field))]
+      (binding [*parent-honeysql-col-type-info* (parent-honeysql-col-type-info field field-honeysql)]
         [operator field-honeysql (->honeysql driver value)]))))
 
 (defmethod ->honeysql [:sql :=]
-  [driver [_ field value]]
+  [driver [_ _opts field value]]
   (assert (some? field))
   (let [field-honeysql (->honeysql driver (maybe-cast-uuid-for-equality driver field value))]
-    (binding [*parent-honeysql-col-type-info* (merge (when-let [database-type (h2x/database-type field-honeysql)]
-                                                       {:database-type database-type})
-                                                     (parent-honeysql-col-effective-type-map field)
-                                                     (parent-honeysql-col-base-type-map field))]
+    (binding [*parent-honeysql-col-type-info* (parent-honeysql-col-type-info field field-honeysql)]
       [:= field-honeysql (->honeysql driver value)])))
 
 (defn- correct-null-behaviour
@@ -1947,24 +1933,23 @@
   "Extract value literal from `:value` form or returns form as is if not a `:value` form."
   [maybe-value-form]
   (driver-api/match-one maybe-value-form
-    [:value (opts :guard :lib/uuid) x & _] x ;; mbql5
-    [:value x & _] x
+    [:value _opts x & _] x
     _              maybe-value-form))
 
 (defmethod ->honeysql [:sql :!=]
-  [driver [_ field value]]
+  [driver [_ _opts field value]]
   (if (nil? (unwrap-value-literal value))
     [:not= (->honeysql driver (maybe-cast-uuid-for-equality driver field value)) (->honeysql driver value)]
     (correct-null-behaviour driver [:not= (maybe-cast-uuid-for-equality driver field value) value])))
 
 (defmethod ->honeysql [:sql :and]
-  [driver [_tag & subclauses]]
+  [driver [_tag _opts & subclauses]]
   (into [:and]
         (map (partial ->honeysql driver))
         subclauses))
 
 (defmethod ->honeysql [:sql :or]
-  [driver [_tag & subclauses]]
+  [driver [_tag _opts & subclauses]]
   (into [:or]
         (map (partial ->honeysql driver))
         subclauses))
@@ -1973,7 +1958,7 @@
   (comp #{:contains :starts-with :ends-with} first))
 
 (defmethod ->honeysql [:sql :not]
-  [driver [_tag subclause]]
+  [driver [_tag _opts subclause]]
   (if (clause-needs-null-behaviour-correction? subclause)
     (correct-null-behaviour driver [:not subclause])
     [:not (->honeysql driver subclause)]))
@@ -1981,6 +1966,16 @@
 (defmethod apply-top-level-clause [:sql :filter]
   [driver _ honeysql-form {clause :filter}]
   (sql.helpers/where honeysql-form (->honeysql driver clause)))
+
+(defn- predicates->honeysql [driver predicates]
+  (let [predicates (map #(->honeysql driver %) predicates)]
+    (if (= 1 (count predicates))
+      (first predicates)
+      (into [:and] predicates))))
+
+(defmethod apply-top-level-clause [:sql :filters]
+  [driver _ honeysql-form {:keys [filters]}]
+  (sql.helpers/where honeysql-form (predicates->honeysql driver filters)))
 
 ;;; -------------------------------------------------- join tables ---------------------------------------------------
 
@@ -1998,18 +1993,6 @@
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
 
-(defmethod join-source :sql
-  [driver {:keys [source-table source-query], :as _join}]
-  (cond
-    (and source-query (:native source-query))
-    (sql-source-query (:native source-query) (:params source-query))
-
-    source-query
-    (mbql->honeysql driver {:query source-query})
-
-    :else
-    (->honeysql driver (driver-api/table (driver-api/metadata-provider) source-table))))
-
 (def HoneySQLJoin
   "Schema for HoneySQL for a single JOIN. Used to validate that our join-handling code generates correct clauses."
   [:tuple
@@ -2023,12 +2006,12 @@
    [:sequential :any]])
 
 (mu/defmethod join->honeysql :sql :- HoneySQLJoin
-  [driver {:keys [condition], :as join} :- driver-api/Join]
+  [driver {:keys [conditions] :as join} :- [:ref :metabase.lib.schema.join/join]]
   (let [join-alias ((some-fn driver-api/qp.add.alias :alias) join)]
     (assert (string? join-alias))
     [[(join-source driver join)
       [(->honeysql driver (h2x/identifier :table-alias join-alias))]]
-     (->honeysql driver condition)]))
+     (predicates->honeysql driver conditions)]))
 
 (defn- apply-joins-honey-sql-2
   "Use Honey SQL 2's `:join-by` so the joins are in the same order they are specified in MBQL (#15342).
@@ -2043,18 +2026,17 @@
 
 (defmethod apply-top-level-clause [:sql :joins]
   [driver _ honeysql-form {:keys [joins]}]
-  #_{:clj-kondo/ignore [:deprecated-var]}
   (let [f apply-joins-honey-sql-2]
     (f driver honeysql-form joins)))
 
 ;;; ---------------------------------------------------- order-by ----------------------------------------------------
 
 (defmethod ->honeysql [:sql :asc]
-  [driver [direction field]]
+  [driver [direction _opts field]]
   [(->honeysql driver field) direction])
 
 (defmethod ->honeysql [:sql :desc]
-  [driver [direction field]]
+  [driver [direction _opts field]]
   [(->honeysql driver field) direction])
 
 (defmethod apply-top-level-clause [:sql :order-by]
@@ -2122,41 +2104,6 @@
   ;; then sort any unknown clauses by name.
   (sort-by (fn [clause] [(get top-level-clause-application-order clause Integer/MAX_VALUE) clause])
            (keys inner-query)))
-
-(defn- format-honeysql-2 [driver dialect honeysql-form]
-  ;; make sure [[driver/*driver*]] is bound, we need it for [[sqlize-value]]
-  (binding [driver/*driver* driver]
-    (sql/format honeysql-form {:dialect      dialect
-                               :quoted       true
-                               :quoted-snake false
-                               :inline       driver/*compile-with-inline-parameters*
-                               ;; Enable :nested when we want to compile just one particular snippet.
-                               :nested (not (map? honeysql-form))})))
-
-(defmulti format-honeysql
-  "Compile `honeysql-form` to a `[sql & args]` vector. Prior to 0.51.0, this was a plain function, but was made a
-  multimethod in 0.51.0 to support drivers that need to always
-  specify [[metabase.driver/*compile-with-inline-parameters*]]."
-  {:arglists '([driver honeysql-form]), :added "0.51.0"}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
-
-(defmethod format-honeysql :sql
-  [driver honeysql-form]
-  (let [dialect (quote-style driver)]
-    (try
-      (format-honeysql-2 driver dialect honeysql-form)
-      (catch Throwable e
-        (try
-          (log/error e (u/format-color :red
-                                       "Invalid HoneySQL form: %s\n%s"
-                                       (ex-message e) (u/pprint-to-str honeysql-form)))
-          (finally
-            (throw (ex-info (tru "Error compiling HoneySQL form: {0}" (ex-message e))
-                            {:dialect dialect
-                             :form    honeysql-form
-                             :type    driver-api/qp.error-type.driver}
-                            e))))))))
 
 (defn- default-select [driver {[from] :from, :as _honeysql-form}]
   (let [table-identifier (if (sequential? from)
@@ -2279,6 +2226,18 @@
        (remove (partial = :source-query)))
       (apply-top-level-clauses driver honeysql-form inner-query))))
 
+(defmulti apply-cte-hoist?
+  "True iff a UNION ALL pivot compiled for `driver` should hoist the shared pre-pivot subquery into a
+  `WITH` binding that every branch references by alias, rather than inlining it once per branch. On
+  by default; drivers whose planner doesn't support the resulting shape override to false."
+  {:added "0.64.0", :arglists '([driver])}
+  driver/dispatch-on-initialized-driver
+  :hierarchy #'driver/hierarchy)
+
+(defmethod apply-cte-hoist? :sql
+  [_driver]
+  true)
+
 (defmulti preprocess
   "Do miscellaneous transformations to the MBQL before compiling the query. These changes are idempotent, so it is safe
   to use this function in your own implementations of [[driver/mbql->native]], if you want to apply changes to the
@@ -2289,43 +2248,189 @@
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
 
+(declare use-stage-ctes?)
+
+(defn- nest-single-row-aggregation?
+  [driver query]
+  (and (use-stage-ctes? driver (:stages query) query)
+       (driver/database-supports? driver
+                                  :stage-ctes/nest-single-row-aggregation
+                                  (driver-api/database (driver-api/metadata-provider)))))
+
 (defmethod preprocess :sql
-  [_driver mbql5-query]
+  [driver mbql5-query]
+  ;; Nest a pivot stage's joins into a prior stage only for drivers that opt into the UA CTE hoist —
+  ;; the nesting exists so [[metabase.driver.sql.pivot/compile-union-all-pivot]] can lift the shared
+  ;; subquery into a `WITH` binding. Drivers that don't hoist would just carry an unnecessary
+  ;; subquery layer on their GS / multi-query paths.
   (-> mbql5-query
       driver-api/nest-breakouts-in-stages-with-window-aggregation
+      (cond-> (apply-cte-hoist? driver) driver-api/nest-pivot-joins)
       driver-api/nest-expressions
+      ;; Put a single-row aggregation in its own stage CTE, see [[driver-api/nest-single-row-aggregation]].
+      (cond-> (nest-single-row-aggregation? driver mbql5-query) driver-api/nest-single-row-aggregation)
       driver-api/add-alias-info
-      driver-api/->legacy-MBQL
-      :query))
+      :stages))
 
-(defmulti compile-mbql
-  "Compiles an MBQL inner query to HoneySQL."
-  {:added "0.61.0" :arglists '([driver mbql])}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
+(defn- desired-col-alias-ident [col]
+  (h2x/identifier :field (:lib/desired-column-alias col)))
 
-(defmethod compile-mbql :sql
-  [driver query]
-  (apply-clauses driver {} query))
+(defn- cte-binding
+  "A `WITH` binding of `hsql` as `cte-name`. Renames the columns if their names are ambiguous."
+  [cte-name hsql columns-metadata]
+  (if (needs-cte-for-duplicate-cols? columns-metadata)
+    [[cte-name {:columns (mapv desired-col-alias-ident columns-metadata)}] hsql]
+    [cte-name hsql]))
+
+(defn- stage-source-form
+  [driver hsql stage]
+  (let [table-alias      (->honeysql driver (h2x/identifier :table-alias source-query-alias))
+        columns-metadata (get-in stage [:lib/stage-metadata :columns])]
+    (cond
+      (nil? hsql)
+      {}
+
+      (needs-cte-for-duplicate-cols? columns-metadata)
+      {:with [(cte-binding source-query-alias hsql columns-metadata)]
+       :from [[table-alias]]}
+
+      :else
+      {:from [[hsql [table-alias]]]})))
+
+(defn- stage->honeysql [driver prev-from stage]
+  (cond
+    (:persisted-info/native stage)
+    (sql-source-query (:persisted-info/native stage) nil)
+
+    (= (:lib/type stage) :mbql.stage/native)
+    (sql-source-query (:native stage) (:params stage))
+
+    :else
+    (binding [*inner-query* stage]
+      (apply-top-level-clauses driver prev-from stage))))
+
+(defn- stages->honeysql-subselects
+  "Compile `stages` to HoneySQL with each stage nested as a subselect in the `FROM` of the next one."
+  [driver stages]
+  (first
+   (reduce
+    (fn [[prev-hsql prev-stage] stage]
+      (let [prev-from (stage-source-form driver prev-hsql prev-stage)]
+        [(stage->honeysql driver prev-from stage) stage]))
+    [nil nil]
+    stages)))
+
+(def ^:private stage-cte-prefix "__mb_stage_")
+
+(defn- cte-stage-source-form
+  "The CTE is aliased as `__mb_source` so field refs can compile the same as with nested subselects."
+  [driver prev-cte-name]
+  {:from [[(->honeysql driver (h2x/identifier :table-alias prev-cte-name))
+           [(->honeysql driver (h2x/identifier :table-alias source-query-alias))]]]})
+
+(defn- stage-cte
+  "Adds the CTE name to the CTE body, e.g. \"SELECT a FROM t\" becomes \"__mb_stage_N AS (SELECT a FROM t)\"."
+  [hsql stage]
+  (cte-binding (::cte-name stage) hsql (get-in stage [:lib/stage-metadata :columns])))
+
+(defn- first-compiled-stage-index
+  "The index of the last stage that reads a persisted model cache, or 0. That stage does not read the stages before
+  it, so they do not have to be compiled."
+  [stages]
+  (or (last (keep-indexed (fn [idx stage] (when (:persisted-info/native stage) idx)) stages))
+      0))
+
+(defn- stages->honeysql-ctes
+  "Compile `stages` to a HoneySQL CTE, putting each stage in a CTE that the next stage selects from."
+  [driver stages]
+  (let [stages    (vec stages)
+        first-idx (first-compiled-stage-index stages)
+        last-idx  (dec (count stages))
+        cte-body  (fn [idx]
+                    (let [prev-from (if (= idx first-idx)
+                                      {}
+                                      (cte-stage-source-form driver (::cte-name (stages (dec idx)))))]
+                      (stage->honeysql driver prev-from (stages idx))))
+        ctes      (mapv #(stage-cte (cte-body %) (stages %)) (range first-idx last-idx))]
+    (update (cte-body last-idx) :with #(into ctes %))))
+
+(defn- stages->honeysql*
+  [driver stages]
+  (if (some ::cte-name stages)
+    (stages->honeysql-ctes driver stages)
+    (stages->honeysql-subselects driver stages)))
+
+(defmethod join-source :sql
+  [driver {:keys [stages]}]
+  (stages->honeysql* driver stages))
+
+(defn- all-stages
+  "Gets all the stages of a query including the join stages."
+  [stages]
+  (mapcat #(cons % (mapcat (comp all-stages :stages) (:joins %))) stages))
+
+(defn- hoist-ctes
+  "Moves the `WITH` clauses of nested queries, e.g. multi-stage join sources, to one `WITH` clause at the top."
+  [hsql]
+  (let [ctes (volatile! [])
+        hsql (match/replace-all hsql
+               {:with with} (do (vswap! ctes into with)
+                                (dissoc &match :with)))]
+    (cond-> hsql
+      (and (map? hsql) (seq @ctes)) (assoc :with @ctes))))
+
+(defn- assign-cte-names
+  "Gives each stage that compiles to a CTE a unique `::cte-name`. These are the stages of a query or join from the one
+  that [[first-compiled-stage-index]] returns, except the last one."
+  [stages]
+  (let [n (volatile! 0)]
+    (letfn [(name-stage [stage]
+              (let [cte-name (str stage-cte-prefix @n)]
+                (vswap! n inc)
+                (assoc stage ::cte-name cte-name)))
+            (name-stages [stages]
+              (let [first-idx (first-compiled-stage-index stages)
+                    last-idx  (dec (count stages))]
+                (-> (subvec stages 0 first-idx)
+                    (into (map name-stage) (subvec stages first-idx last-idx))
+                    (into (subvec stages last-idx)))))]
+      (:stages (perf/postwalk (fn [form]
+                                (cond-> form
+                                  (and (map? form) (vector? (:stages form))) (update :stages name-stages)))
+                              {:stages stages})))))
+
+(defn- native-stage-has-cte?
+  "Whether the raw SQL of `stage` contains `WITH`. A false positive only makes the query use subselects."
+  [stage]
+  (let [sql (or (:persisted-info/native stage)
+                (when (lib/native-stage? stage) (:native stage)))]
+    (boolean (and (string? sql) (re-find #"(?i)\bwith\b" sql)))))
+
+(defn- use-stage-ctes?
+  [driver stages query]
+  (when-let [db (and (driver-api/initialized?) (driver-api/database (driver-api/metadata-provider)))]
+    (and (driver/database-supports? driver :stage-ctes db)
+         ;; A card reference like {{#123}} is compiled into a subquery of the native query, and a native stage with a
+         ;; CTE would be in the body of a stage CTE. Use subselects for both, so we never put a `WITH` inside a query.
+         (not (get-in query [:middleware :card-reference?]))
+         (not-any? native-stage-has-cte? (all-stages stages)))))
+
+(defn- stages->honeysql
+  [driver stages query]
+  (if (use-stage-ctes? driver stages query)
+    (hoist-ctes (stages->honeysql* driver (assign-cte-names stages)))
+    (stages->honeysql* driver stages)))
 
 (mu/defn mbql->honeysql :- [:or :map [:tuple [:= :inline] :map]]
   "Build the HoneySQL form we will compile to SQL and execute."
   [driver :- :keyword
-   query  :- :map]
-  (if (:lib/type query)
-    (binding [driver/*driver* driver]
-      (let [inner-query (preprocess driver query)]
-        (log/tracef "Compiling MBQL query\n%s" (u/pprint-to-str 'magenta inner-query))
-        (u/prog1 (compile-mbql driver inner-query)
-          (log/debugf "\nHoneySQL Form: %s\n%s" (u/emoji "🍯") (u/pprint-to-str 'cyan <>))
-          (driver-api/debug> (list '🍯 <>)))))
-    (let [metadata-provider (driver-api/metadata-provider)
-          database-id       (if (:type query)
-                              (:database query)
-                              (u/the-id (driver-api/database metadata-provider)))
-          inner-query       (or (:query query) query)
-          mbql5-query (driver-api/query-from-legacy-inner-query metadata-provider database-id inner-query)]
-      (recur driver mbql5-query))))
+   query  :- ::lib.schema/query]
+  (binding [driver/*driver* driver]
+    (let [stages (preprocess driver query)]
+      (log/trace "Compiling MBQL query")
+      (u/prog1 (stages->honeysql driver stages query)
+        (log/debug "Compiled HoneySQL form")
+        (driver-api/debug> (list '🍯 <>))))))
 
 ;;;; MBQL -> Native
 
@@ -2334,9 +2439,9 @@
                           [:params [:maybe [:sequential :any]]]]
   "Transpile MBQL query into a native SQL statement. This is the `:sql` driver implementation
   of [[driver/mbql->native]] (actual multimethod definition is in [[metabase.driver.sql]]."
-  [driver      :- :keyword
-   outer-query :- :map]
-  (let [honeysql-form (mbql->honeysql driver outer-query)
+  [driver :- :keyword
+   query  :- ::lib.schema/query]
+  (let [honeysql-form (mbql->honeysql driver query)
         [sql & args]  (format-honeysql driver honeysql-form)]
     {:query sql, :params args}))
 
@@ -2350,15 +2455,16 @@
         ;; MySQL workspace transforms today — the iso namespace lives at the
         ;; AST `:db` position and the canonical `output-table` is bare.
         ;;
-        ;; HoneySQL renders `(keyword ns name)` as ``ns`.`name`` on MySQL — we
-        ;; lean on that here. 3-part `:db.:schema.:name` writes (Snowflake / SQL
-        ;; Server / BigQuery cross-DB) aren't expressible through this single-
-        ;; keyword shape; when those workspaces land they'll either need
-        ;; `output-table` to carry both qualifiers or a different HoneySQL form.
+        ;; 3-part `db.schema.name` writes (Snowflake / SQL Server / BigQuery
+        ;; cross-DB) aren't expressible here; supporting those would need
+        ;; `output-table` to carry both qualifiers.
         target-id (cond
                     (and (not (str/blank? output-db))
                          (str/blank? (namespace (keyword output-table))))
-                    (keyword output-db (clojure.core/name (keyword output-table)))
+                    ;; a dot-joined string, not (keyword output-db name): HoneySQL munges dashes to
+                    ;; underscores in a keyword's namespace, so a catalog named test-data would
+                    ;; target the nonexistent test_data. A string splits on `.`, quoted verbatim.
+                    (str output-db "." (clojure.core/name (keyword output-table)))
                     :else
                     (keyword output-table))]
     [(first (format-honeysql driver
@@ -2372,6 +2478,21 @@
     [(first (format-honeysql driver
                              {:insert-into [(keyword output-table) {:raw sql-query}]}))
      sql-params]))
+
+(defmethod driver/temp-table-name :sql
+  [_driver]
+  (str "mb_test_" (str/replace (str (random-uuid)) "-" "")))
+
+(defmethod driver/compile-create-temp-table :sql
+  [driver {:keys [table query]}]
+  (let [{sql-query :query sql-params :params} query]
+    [(first (format-honeysql driver [:raw ["CREATE TEMPORARY TABLE " [:inline (keyword table)] " AS " sql-query]]))
+     sql-params]))
+
+(defmethod driver/compile-drop-temp-table :sql
+  [driver table]
+  [(first (format-honeysql driver [:raw ["DROP TABLE IF EXISTS " [:inline (keyword table)]]]))
+   []])
 
 (defmethod driver/compile-drop-table :sql
   [driver table]

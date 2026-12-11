@@ -1,29 +1,26 @@
 import cx from "classnames";
 import type { ButtonHTMLAttributes, Ref } from "react";
-import { forwardRef, useCallback, useMemo } from "react";
+import { forwardRef, useCallback } from "react";
 import * as React from "react";
+import { t } from "ttag";
 
-import {
-  SelectButtonContent,
-  SelectButtonIcon,
-  SelectButtonRoot,
-} from "./SelectButton.styled";
+import { Icon, Input, InputBase } from "metabase/ui";
+
+import S from "./SelectButton.module.css";
 
 export interface SelectButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  left?: React.ReactNode;
   className?: string;
   style?: React.CSSProperties;
   children: React.ReactNode;
   hasValue?: boolean;
   disabled?: boolean;
   fullWidth?: boolean;
-  highlighted?: boolean;
   onClick?: () => void;
   onClear?: () => void;
   dataTestId?: string;
   classNames?: {
-    root?: string;
-    icon?: string;
+    input?: string;
+    section?: string;
   };
 }
 
@@ -32,11 +29,9 @@ const SelectButtonInner = forwardRef(function SelectButton(
     className,
     style,
     children,
-    left,
     hasValue = true,
     disabled = false,
     fullWidth = true,
-    highlighted = false,
     onClick,
     onClear,
     dataTestId,
@@ -47,55 +42,51 @@ const SelectButtonInner = forwardRef(function SelectButton(
 ) {
   const handleClear = useCallback(
     (event: React.MouseEvent) => {
-      if (onClear) {
-        // Required not to trigger the usual SelectButton's onClick handler
-        event.stopPropagation();
-        onClear();
-      }
+      // Required not to trigger the usual SelectButton's onClick handler
+      event.stopPropagation();
+      onClear?.();
     },
     [onClear],
   );
 
-  const rightIcon = useMemo(() => {
-    if (hasValue && onClear) {
-      return "close";
-    }
-    return "chevrondown";
-  }, [hasValue, onClear]);
+  const showClear = hasValue && onClear !== undefined && !disabled;
 
   return (
-    <SelectButtonRoot
+    <InputBase
+      component="button"
       type="button"
+      size="md"
+      pointer
       data-testid={`${dataTestId ? `${dataTestId}-` : ""}select-button`}
       ref={ref}
-      className={cx(classNames.root, className)}
-      style={style}
-      hasValue={hasValue}
       disabled={disabled}
-      highlighted={highlighted}
-      fullWidth={fullWidth}
       onClick={onClick}
+      className={cx(S.root, { [S.fullWidth]: fullWidth }, className)}
+      style={style}
+      rightSection={
+        showClear ? (
+          <Input.ClearButton
+            aria-label={t`Clear`}
+            className={S.clear}
+            onClick={handleClear}
+          />
+        ) : (
+          <Icon name="chevrondown" />
+        )
+      }
+      rightSectionPointerEvents="none"
+      classNames={{
+        wrapper: S.wrapper,
+        section: classNames.section,
+        input: cx(S.input, { [S.noValue]: !hasValue }, classNames.input),
+      }}
       {...rest}
     >
-      {React.isValidElement(left) && left}
-      <SelectButtonContent data-testid="select-button-content">
+      <span className={S.content} data-testid="select-button-content">
         {children}
-      </SelectButtonContent>
-      <SelectButtonIcon
-        className={classNames.icon}
-        name={rightIcon}
-        size={12}
-        hasValue={hasValue}
-        highlighted={highlighted}
-        onClick={rightIcon === "close" ? handleClear : undefined}
-        style={{ flexShrink: 0 }}
-      />
-    </SelectButtonRoot>
+      </span>
+    </InputBase>
   );
 });
 
-export const SelectButton = Object.assign(SelectButtonInner, {
-  Root: SelectButtonRoot,
-  Content: SelectButtonContent,
-  Icon: SelectButtonIcon,
-});
+export const SelectButton = SelectButtonInner;

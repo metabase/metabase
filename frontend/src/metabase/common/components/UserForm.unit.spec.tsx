@@ -4,9 +4,9 @@ import fetchMock from "fetch-mock";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupTenantEntpoints } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
-import { createMockState } from "metabase/redux/store/mocks";
-import type { Tenant } from "metabase-types/api";
+import type { GroupId, GroupInfo, Tenant, User } from "metabase-types/api";
 import {
   createMockGroup,
   createMockTenant,
@@ -36,12 +36,18 @@ const USER = createMockUser({
 
 interface SetupOpts {
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
-  initialValues?: typeof USER;
+  initialValues?: Partial<User>;
   external?: boolean;
   tenants?: Tenant[];
   hideNameFields?: boolean;
   hideAttributes?: boolean;
   tokenFeatures?: Parameters<typeof createMockTokenFeatures>[0];
+  groups?: GroupInfo[];
+  inviteTargetAccess?: {
+    groupIds: GroupId[];
+    sectionLabel: string;
+    warningMessage: string;
+  };
 }
 
 const setup = ({
@@ -53,11 +59,11 @@ const setup = ({
   hideNameFields = false,
   hideAttributes = false,
   tokenFeatures = { sandboxes: true, tenants: true },
+  groups = GROUPS,
+  inviteTargetAccess,
 }: SetupOpts = {}) => {
   const onSubmit = jest.fn();
   const onCancel = jest.fn();
-
-  fetchMock.get("path:/api/permissions/group", GROUPS);
 
   setupTenantEntpoints(tenants);
 
@@ -81,6 +87,8 @@ const setup = ({
       external={external}
       hideNameFields={hideNameFields}
       hideAttributes={hideAttributes}
+      groups={groups}
+      inviteTargetAccess={inviteTargetAccess}
     />,
     {
       storeInitialState: state,
@@ -113,8 +121,7 @@ describe("UserForm", () => {
     });
 
     it("should not show validation errors before fields are touched (UXW-3719)", async () => {
-      // Unjustified type cast. FIXME
-      setup({ initialValues: {} as typeof USER });
+      setup({ initialValues: {} });
 
       expect(await screen.findByLabelText(/Email/)).toBeInTheDocument();
       expect(screen.queryByText(/required/i)).not.toBeInTheDocument();
@@ -308,10 +315,8 @@ describe("UserForm", () => {
         await screen.findAllByText("Attribute keys can't have the same name"),
       ).toHaveLength(2);
 
-      await waitFor(async () =>
-        expect(
-          await screen.findByRole("button", { name: "Update" }),
-        ).toBeDisabled(),
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Update" })).toBeDisabled(),
       );
     });
   });
@@ -321,6 +326,95 @@ describe("UserForm", () => {
       createMockTenant({ id: 1, name: "Acme Corp" }),
       createMockTenant({ id: 2, name: "TechStart Inc" }),
     ];
+
+    const ALL_TENANT_USERS = createMockGroup({
+      id: 10,
+      name: "All tenant users",
+      magic_group_type: "all-external-users",
+      is_tenant_group: true,
+    });
+
+    const TENANT_GROUP = createMockGroup({
+      id: 11,
+      name: "Favorites",
+      magic_group_type: null,
+      is_tenant_group: true,
+    });
+
+    const tenantUser = {
+      ...USER,
+      tenant_id: 1,
+      user_group_memberships: [
+        { id: ALL_TENANT_USERS.id, is_group_manager: false },
+      ],
+    };
+
+    const setupTenantUser = (initialValues: Partial<User> = tenantUser) =>
+      setup({
+        enterprisePlugins: ["sandboxes", "tenants"],
+        external: true,
+        tenants: TENANTS,
+        groups: [ALL_TENANT_USERS, TENANT_GROUP],
+        initialValues,
+      });
+
+    it("titles the group picker for tenant groups", async () => {
+      setupTenantUser();
+
+      expect(await screen.findByText("Tenant groups")).toBeInTheDocument();
+      expect(screen.queryByText("Groups")).not.toBeInTheDocument();
+    });
+
+    it("keeps the all tenant users group locked and non-removable", async () => {
+      setupTenantUser();
+
+      expect(
+        within(await screen.findByRole("list")).getByText(
+          ALL_TENANT_USERS.name,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /^Remove / }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("submits a new tenant user with both the all tenant users group and the chosen one", async () => {
+      const { onSubmit } = setupTenantUser({});
+
+      await userEvent.type(
+        await screen.findByLabelText(/Email/),
+        "misty@example.com",
+      );
+      await userEvent.click(
+        await screen.findByRole("textbox", { name: "Tenant" }),
+      );
+      await userEvent.click(await screen.findByText("Acme Corp"));
+
+      await userEvent.click(
+        await screen.findByRole("combobox", { name: "Groups" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("option", { name: TENANT_GROUP.name }),
+      );
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Update" }),
+      );
+
+      await waitFor(() => {
+        expect(onSubmit).toHaveBeenCalledWith(
+          expect.objectContaining({
+            email: "misty@example.com",
+            tenant_id: 1,
+            user_group_memberships: [
+              { id: ALL_TENANT_USERS.id, is_group_manager: false },
+              { id: TENANT_GROUP.id, is_group_manager: false },
+            ],
+          }),
+          expect.anything(),
+        );
+      });
+    });
 
     it("should require tenant_id for tenant users", async () => {
       setup({
@@ -402,6 +496,96 @@ describe("UserForm", () => {
 
       expect(await screen.findByLabelText(/Email/)).toBeInTheDocument();
       expect(screen.queryByText("Attributes")).not.toBeInTheDocument();
+    });
+
+    it("scopes the picker to provided groups without fetching the full list", async () => {
+      setup({
+        initialValues: {},
+        groups: [createMockGroup({ id: 7, name: "scoped" })],
+      });
+
+      await userEvent.click(
+        await screen.findByRole("combobox", { name: "Groups" }),
+      );
+
+      expect(
+        await screen.findByRole("option", { name: "scoped" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("option", { name: "foo" }),
+      ).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.called("path:/api/permissions/group")).toBe(
+        false,
+      );
+    });
+  });
+
+  describe("item access marking (UXW-4533)", () => {
+    const INVITE_TARGET_ACCESS = {
+      groupIds: [4], // bar
+      sectionLabel: "Can view this dashboard",
+      warningMessage: "None of the selected groups can view this dashboard.",
+    };
+
+    it("warns while no selected group grants access, and clears once one is added", async () => {
+      // USER belongs to All Users (1) and foo (3); neither grants access.
+      setup({ inviteTargetAccess: INVITE_TARGET_ACCESS });
+
+      expect(
+        await screen.findByText(INVITE_TARGET_ACCESS.warningMessage),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        await screen.findByRole("combobox", { name: "Groups" }),
+      );
+      await userEvent.click(await screen.findByRole("option", { name: "bar" }));
+
+      expect(
+        screen.queryByText(INVITE_TARGET_ACCESS.warningMessage),
+      ).not.toBeInTheDocument();
+    });
+
+    it("counts the Administrators group's implicit access", async () => {
+      setup({
+        inviteTargetAccess: { ...INVITE_TARGET_ACCESS, groupIds: [] },
+        initialValues: {
+          ...USER,
+          user_group_memberships: [
+            { id: 1, is_group_manager: false },
+            { id: 2, is_group_manager: false },
+          ],
+        },
+      });
+
+      expect(await screen.findByRole("list")).toBeInTheDocument();
+      expect(
+        screen.queryByText(INVITE_TARGET_ACCESS.warningMessage),
+      ).not.toBeInTheDocument();
+    });
+
+    it("places Administrators in the access section implicitly", async () => {
+      setup({ inviteTargetAccess: INVITE_TARGET_ACCESS });
+
+      await userEvent.click(
+        await screen.findByRole("combobox", { name: "Groups" }),
+      );
+      const accessSection = await screen.findByRole("group", {
+        name: INVITE_TARGET_ACCESS.sectionLabel,
+      });
+
+      // Administrators joins bar (the granted group) in the access section.
+      expect(
+        within(accessSection).getByRole("option", { name: "Administrators" }),
+      ).toBeInTheDocument();
+      expect(
+        within(accessSection).getByRole("option", { name: "bar" }),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("group", { name: "Other groups" })).getByRole(
+          "option",
+          { name: "foo" },
+        ),
+      ).toBeInTheDocument();
     });
   });
 

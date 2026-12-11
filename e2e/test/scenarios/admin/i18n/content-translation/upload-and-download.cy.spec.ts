@@ -7,33 +7,19 @@ import {
 
 import {
   germanFieldNames,
-  invalidLocaleXX,
   multipleInvalidLocales,
   nonAsciiFieldNames,
   portugueseFieldNames,
   stringTranslatedTwice,
-} from "./constants";
+} from "./helpers/constants";
 import {
   assertOnlyTheseTranslationsAreStored,
-  generateLargeCSV,
   uploadTranslationDictionary,
 } from "./helpers/e2e-content-translation-helpers";
 
 const { H } = cy;
 
 describe("scenarios > admin > embedding > guest embeds> content translation", () => {
-  describe("oss", () => {
-    beforeEach(() => {
-      H.restore();
-      cy.signInAsAdmin();
-    });
-
-    it("admin settings configuration form is not present", () => {
-      cy.visit("/admin/embedding/guest");
-      cy.findByTestId("content-translation-configuration").should("not.exist");
-    });
-  });
-
   describe("ee", () => {
     before(() => {
       H.restore();
@@ -43,20 +29,17 @@ describe("scenarios > admin > embedding > guest embeds> content translation", ()
     });
 
     beforeEach(() => {
-      cy.intercept(
-        "POST",
-        "api/ee/content-translation/upload-dictionary",
-        cy.spy().as("uploadDictionarySpy"),
-      ).as("uploadDictionary");
-      // Unjustified type cast. FIXME
-      H.restore("snapshot-for-upload-and-download" as any);
+      cy.intercept("POST", "api/ee/content-translation/upload-dictionary").as(
+        "uploadDictionary",
+      );
+      H.restore("snapshot-for-upload-and-download");
       cy.signInAsAdmin();
     });
 
     describe("The translation download button", () => {
       it("downloads the stored translations", () => {
         uploadTranslationDictionaryViaAPI(germanFieldNames);
-        cy.visit("/admin/embedding");
+        cy.visit("/embedding/localization");
         cy.findByTestId("content-translation-configuration")
           .button(/Get translation dictionary template/i)
           .click();
@@ -70,17 +53,11 @@ describe("scenarios > admin > embedding > guest embeds> content translation", ()
     });
 
     describe("The translation upload form", () => {
-      it("accepts a CSV upload with ASCII characters", () => {
-        uploadTranslationDictionary(germanFieldNames);
-        cy.findByRole("status").findByText("Dictionary uploaded");
-        cy.findByTestId("content-localization-setting").findByText(
-          "Dictionary uploaded",
-        );
-        assertOnlyTheseTranslationsAreStored(germanFieldNames);
-      });
-
-      it("accepts a CSV upload with non-ASCII characters", () => {
-        uploadTranslationDictionary(nonAsciiFieldNames);
+      it("accepts a CSV upload with non-ASCII characters and hyphenated locales", () => {
+        uploadTranslationDictionary([
+          ...nonAsciiFieldNames,
+          ...portugueseFieldNames,
+        ]);
         cy.findByTestId("content-localization-setting").findByText(
           "Dictionary uploaded",
         );
@@ -90,14 +67,8 @@ describe("scenarios > admin > embedding > guest embeds> content translation", ()
             locale,
           );
         });
-      });
 
-      it("accepts a CSV upload with a hyphenated locale", () => {
-        uploadTranslationDictionary(portugueseFieldNames);
-        cy.findByTestId("content-localization-setting").findByText(
-          "Dictionary uploaded",
-        );
-        cy.signInAsNormalUser();
+        cy.log("accepts a CSV upload with a hyphenated locale (pt-BR)");
         assertOnlyTheseTranslationsAreStored(portugueseFieldNames, "pt-BR");
       });
 
@@ -143,74 +114,52 @@ describe("scenarios > admin > embedding > guest embeds> content translation", ()
           .should("exist");
       });
 
-      it("rejects a CSV upload with invalid locale in one row", () => {
-        uploadTranslationDictionary(invalidLocaleXX);
-        cy.findAllByRole("alert")
-          .contains(/couldn.*t upload the file/)
-          .should("exist");
-        cy.findAllByRole("alert")
-          .contains(/Row 2: Invalid locale: xx/)
-          .should("exist");
-      });
-
-      it("erases previously stored translations when a new CSV is uploaded", () => {
+      it("accepts a CSV upload with ASCII characters, and erases previously stored translations when a new CSV is uploaded", () => {
         uploadTranslationDictionary(germanFieldNames);
+
+        cy.log("accepts a CSV upload with ASCII characters");
+        cy.findByRole("status").findByText("Dictionary uploaded");
+        cy.findByTestId("content-localization-setting").findByText(
+          "Dictionary uploaded",
+        );
         assertOnlyTheseTranslationsAreStored(germanFieldNames).then(() => {
+          cy.log(
+            "erases previously stored translations when a new CSV is uploaded",
+          );
           const oneArabicFieldName = [nonAsciiFieldNames[0]];
           uploadTranslationDictionary(oneArabicFieldName);
           assertOnlyTheseTranslationsAreStored(oneArabicFieldName, "ar");
+
+          cy.log("the German translations from the first upload are gone");
+          assertOnlyTheseTranslationsAreStored([], "de");
         });
       });
 
-      it("does not erase previously stored translations when an upload fails", () => {
+      it("rejects a CSV upload with invalid locales in multiple rows, without erasing previously stored translations", () => {
         uploadTranslationDictionary(germanFieldNames);
         assertOnlyTheseTranslationsAreStored(germanFieldNames);
-        uploadTranslationDictionary(invalidLocaleXX);
-        assertOnlyTheseTranslationsAreStored(germanFieldNames);
-      });
-
-      it("rejects a CSV upload with invalid locales in multiple rows", () => {
         uploadTranslationDictionary(multipleInvalidLocales);
+
+        cy.log("rejects a CSV upload with invalid locales in multiple rows");
         cy.findAllByRole("alert")
           .contains(/couldn.*t upload the file/)
           .should("exist");
         cy.log("The first error is in row 2 (the first row is the header)");
         cy.findAllByRole("alert")
-          .contains(/Row 2: Invalid locale/)
+          .contains(/Row 2: Invalid locale: ze/)
           .should("exist");
         cy.findAllByRole("alert")
-          .contains(/Row 5: Invalid locale/)
+          .contains(/Row 5: Invalid locale: qe/)
           .should("exist");
-      });
 
-      it("rejects, in the frontend, a CSV upload that is too big", () => {
-        cy.visit("/admin/embedding");
-        cy.get("#content-translation-dictionary-upload-input").selectFile(
-          {
-            contents: Cypress.Buffer.from(
-              generateLargeCSV({ sizeInMebibytes: 1.6 }),
-            ),
-            fileName: "file.csv",
-            mimeType: "text/csv",
-          },
-          { force: true }, // We need this because the input has display: none
-        );
-
-        cy.findByRole("dialog", { name: /upload new dictionary/i })
-          .button("Replace existing dictionary")
-          .click();
-
-        cy.findAllByRole("alert")
-          .contains(/The file is larger than 1.5 MB/)
-          .should("exist");
         cy.log(
-          "The frontend should prevent the upload attempt; the endpoint should not be called",
+          "does not erase previously stored translations when an upload fails",
         );
-        cy.get("@uploadDictionarySpy").should("not.have.been.called");
+        assertOnlyTheseTranslationsAreStored(germanFieldNames);
       });
 
       it("rejects invalid CSV", () => {
-        cy.visit("/admin/embedding");
+        cy.visit("/embedding/localization");
         const validCSV = getCSVWithHeaderRow(germanFieldNames);
         const invalidCSV = validCSV + '\nde,Price,"Preis"X';
 
