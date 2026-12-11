@@ -10,6 +10,7 @@ import {
 import { MeasureTestOverviewPage } from "./pages/MeasureTestOverviewPage";
 import { MeasureTestRunPage } from "./pages/MeasureTestRunPage";
 import { MeasureTestRunsPage } from "./pages/MeasureTestRunsPage";
+import { NewTestFixturePage } from "./pages/NewTestFixturePage";
 import {
   DataModelSegmentTestListPage,
   PublishedTableSegmentTestListPage,
@@ -241,24 +242,34 @@ describe("test fixture routes", () => {
 
   it.each([
     { url: Urls.dataStudioTestFixtures(), path: "test-fixtures" },
-    { url: Urls.newDataStudioTestFixture(), path: "test-fixtures/new" },
     { url: Urls.dataStudioTestFixture(7), path: "test-fixtures/:fixtureId" },
     {
       url: Urls.dataStudioTestFixtureTests(7),
       path: "test-fixtures/:fixtureId/tests",
     },
   ])("has a page for $url", ({ url, path }) => {
-    expect(
-      fixturePagePaths.filter(
-        (pagePath) => matchPath(`/data-studio/${pagePath}`, url) !== null,
-      ),
-    ).toContain(path);
+    expect(getFixturePagesForUrl(url).map((page) => page.path)).toEqual([path]);
   });
 
-  it("loads a component for every fixture page", async () => {
-    const loaders = lazyLoaders(getDataStudioTestFixtureRoutes());
-    expect(loaders).toHaveLength(4);
-    const modules = await Promise.all(loaders.map((load) => load()));
-    modules.forEach((module) => expect(module.Component).toBeDefined());
+  it("has a page for the new fixture URL", () => {
+    expect(
+      getFixturePagesForUrl(Urls.newDataStudioTestFixture()).map(
+        (page) => page.path,
+      ),
+    ).toContain("test-fixtures/new");
+  });
+
+  it.each([
+    { path: "test-fixtures", Page: TestFixtureListPage },
+    { path: "test-fixtures/new", Page: NewTestFixturePage },
+    { path: "test-fixtures/:fixtureId", Page: TestFixturePage },
+    { path: "test-fixtures/:fixtureId/tests", Page: TestFixtureTestsPage },
+  ])("loads $Page.name at $path", async ({ path, Page }) => {
+    const page = fixturePages.find((fixturePage) => fixturePage.path === path);
+    const lazy = page?.lazy;
+
+    expect(typeof lazy === "function" ? await lazy() : undefined).toEqual({
+      Component: Page,
+    });
   });
 });

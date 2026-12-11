@@ -40,8 +40,8 @@ function setup({ fixtures, isRemoteSyncReadOnly = false }: SetupOpts) {
       initialRoute: Urls.dataStudioTestFixtures(),
       storeInitialState: createMockState({
         settings: mockSettings({
-          "remote-sync-enabled": isRemoteSyncReadOnly,
-          "remote-sync-type": isRemoteSyncReadOnly ? "read-only" : null,
+          "git-sync-enabled": isRemoteSyncReadOnly,
+          "git-sync-type": isRemoteSyncReadOnly ? "read-only" : null,
         }),
       }),
     },
