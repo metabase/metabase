@@ -15,6 +15,8 @@ export type NotebookEditor = {
 
 export type NotebookEditorContextValue = {
   activeEditor: NotebookEditor | null;
+  isDirty: boolean;
+  isDiscardPending: boolean;
   openEditor: (
     stepId: NotebookStep["id"],
     target: NotebookEditorTarget,

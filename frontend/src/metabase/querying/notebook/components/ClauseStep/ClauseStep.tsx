@@ -169,13 +169,21 @@ export function ClauseStepDndContext<T>({
 }
 
 type ClauseStepDndItemProps = {
+  className?: string;
   index: number;
   readOnly: boolean;
+  hasSortableAttributes?: boolean;
   children: ReactNode;
 };
 
 export const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
-  { index, readOnly, children }: ClauseStepDndItemProps,
+  {
+    className,
+    index,
+    readOnly,
+    hasSortableAttributes = true,
+    children,
+  }: ClauseStepDndItemProps,
   ref: Ref<HTMLDivElement>,
 ) {
   const { attributes, listeners, setNodeRef, transform, transition } =
@@ -191,7 +199,8 @@ export const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
   return (
     <div
       ref={mergedRef}
-      {...attributes}
+      className={className}
+      {...(hasSortableAttributes ? attributes : undefined)}
       {...listeners}
       style={{
         transition,

@@ -10,6 +10,7 @@ import {
   setupDatabasesEndpoints,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -26,7 +27,9 @@ import {
   typeText,
   waitForCompletions,
 } from "metabase/querying/components/expressions/ExpressionWidget/tests/setup";
+import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
+import * as Lib from "metabase-lib";
 import { SAMPLE_METADATA } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type { DatabaseFeature } from "metabase-types/api";
@@ -50,7 +53,7 @@ async function setup({
   features = COMMON_DATABASE_FEATURES,
   hasDatabaseError = false,
 }: SetupOpts = {}) {
-  const updateQuestion = jest.fn(async () => undefined);
+  const updateQuestion = jest.fn(async (_question: Question) => undefined);
   const database = createSampleDatabase({ features });
   if (hasDatabaseError) {
     setupDatabaseListEndpoint([database]);
@@ -343,6 +346,50 @@ describe("Notebook > custom column editor > list of expressions", () => {
     expect(
       within(panel).getByText("This database doesn't support regexExtract."),
     ).toBeInTheDocument();
+  });
+
+  it("keeps the inserted formula and the open list while the new column is renamed", async () => {
+    const { updateQuestion } = await setup();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open list of expressions" }),
+    );
+    await openSnippetsTab();
+    await userEvent.click(getSnippet("Count characters"));
+    expect(screen.getByRole("button", { name: "Run" })).toBeInTheDocument();
+
+    await userEvent.dblClick(screen.getByText("Untitled"));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Rename Untitled" }),
+      "Name length{Escape}",
+    );
+    expect(screen.getByRole("group", { name: "Untitled" })).toBeInTheDocument();
+
+    await userEvent.dblClick(screen.getByText("Untitled"));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Rename Untitled" }),
+      "Name length{Enter}",
+    );
+    expect(getEditorValue()).toBe("length([Text])");
+    expect(getPanel()).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Name length" }),
+    ).toBeInTheDocument();
+    expect(updateQuestion).not.toHaveBeenCalled();
+
+    const view = getEditorView();
+    act(() => view.dispatch(view.state.replaceSelection("[Title]")));
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Done" }));
+
+    await waitFor(() => expect(updateQuestion).toHaveBeenCalled());
+    const [nextQuestion] = checkNotNull(updateQuestion.mock.lastCall);
+    const query = nextQuestion.query();
+    expect(
+      Lib.expressions(query, -1).map(
+        (expression) => Lib.displayInfo(query, -1, expression).displayName,
+      ),
+    ).toEqual(["Name length"]);
   });
 
   it("opens the details of the function around the cursor from the suggestions", async () => {

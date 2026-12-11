@@ -1,4 +1,4 @@
-import { type JSX, useMemo, useState } from "react";
+import { type JSX, useMemo, useRef, useState } from "react";
 import { useMount, useUnmount } from "react-use";
 import { t } from "ttag";
 
@@ -7,11 +7,20 @@ import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
 import { ClauseStepDndContext, ClauseStepDndItem } from "../ClauseStep";
-import { NotebookCell, NotebookCellAdd } from "../NotebookCell";
+import { NotebookCell } from "../NotebookCell";
 import { useNotebookEditor } from "../NotebookEditorProvider";
 
-import { ExpressionPill } from "./ExpressionPill";
+import { ExpressionAddButton } from "./ExpressionAddButton";
+import { ExpressionPill, type ExpressionPillRename } from "./ExpressionPill";
+import S from "./ExpressionStep.module.css";
 import { InlineExpressionEditor } from "./InlineExpressionEditor";
+import { renameExpression } from "./rename-expression";
+import { useFocusAfterClose } from "./use-focus-after-close";
+
+type DraftCustomName = {
+  session: number;
+  name: string;
+};
 
 export const ExpressionStep = ({
   color,
@@ -24,10 +33,26 @@ export const ExpressionStep = ({
 }: NotebookStepProps): JSX.Element => {
   const { query, stageIndex } = step;
   const tc = useTranslateContent();
-  const { activeEditor, openEditor, closeEditor, runAfterDiscard } =
-    useNotebookEditor();
+  const {
+    activeEditor,
+    isDirty,
+    isDiscardPending,
+    openEditor,
+    closeEditor,
+    runAfterDiscard,
+  } = useNotebookEditor();
   const editor = activeEditor?.stepId === step.id ? activeEditor : null;
   const [draftName, setDraftName] = useState<string>();
+  const [draftCustomName, setDraftCustomName] =
+    useState<DraftCustomName | null>(null);
+  const isNewColumnDrafted = editor?.target.type === "new";
+  const addButtonRef =
+    useFocusAfterClose<HTMLButtonElement>(isNewColumnDrafted);
+  const draftPillRef = useRef<HTMLDivElement>(null);
+  const customName =
+    editor !== null && draftCustomName?.session === editor.session
+      ? draftCustomName.name
+      : undefined;
 
   const expressions = useMemo(
     () => Lib.expressions(query, stageIndex),
@@ -53,14 +78,17 @@ export const ExpressionStep = ({
     updateQuery(Lib.swapClauses(query, stageIndex, sourceClause, targetClause));
   };
 
+  const isEdited = (clause: Lib.ExpressionClause) =>
+    editor?.target.type === "edit" &&
+    Lib.isSameClause(editor.target.clause, clause);
+
   const handleRemove = (clause: Lib.ExpressionClause) => {
-    const remove = () =>
+    const remove = () => {
       updateQuery(Lib.removeClause(query, stageIndex, clause));
-    const isEdited =
-      editor?.target.type === "edit" &&
-      Lib.isSameClause(editor.target.clause, clause);
+      (addButtonRef.current ?? draftPillRef.current)?.focus();
+    };
     const removesEditor =
-      editor != null && (isEdited || expressions.length === 1);
+      editor !== null && (isEdited(clause) || expressions.length === 1);
     if (removesEditor) {
       runAfterDiscard(() => {
         closeEditor();
@@ -71,38 +99,83 @@ export const ExpressionStep = ({
     }
   };
 
+  /**
+   * A rename is refused while any formula editor of the notebook has unapplied changes,
+   * so that the draft is kept and can't refer to the old name. Otherwise an open editor
+   * closes first, in any step, for the same reason.
+   */
+  const getRename = (
+    clause: Lib.ExpressionClause,
+    name: string,
+  ): ExpressionPillRename => ({
+    name,
+    onStart: () => {
+      if (isDirty) {
+        return false;
+      }
+      if (activeEditor !== null) {
+        closeEditor();
+      }
+      return true;
+    },
+    onRename: (name) =>
+      updateQuery(renameExpression(query, stageIndex, clause, name)),
+  });
+
+  const getDraftRename = (session: number): ExpressionPillRename => ({
+    name: customName ?? draftName ?? "",
+    onStart: () => !isDiscardPending,
+    onRename: (name) => setDraftCustomName({ session, name }),
+  });
+
   return (
     <>
       <NotebookCell color={color}>
         <ClauseStepDndContext items={expressions} onReorder={handleReorder}>
-          {expressions.map((clause, index) => (
-            <ClauseStepDndItem key={index} index={index} readOnly={readOnly}>
-              <ExpressionPill
-                color={color}
-                label={tc(
-                  Lib.displayInfo(query, stageIndex, clause).longDisplayName,
-                )}
+          {expressions.map((clause, index) => {
+            const { displayName, longDisplayName } = Lib.displayInfo(
+              query,
+              stageIndex,
+              clause,
+            );
+            return (
+              <ClauseStepDndItem
+                key={index}
+                className={S.item}
+                index={index}
                 readOnly={readOnly}
-                onClick={
-                  readOnly
-                    ? undefined
-                    : () => openEditor(step.id, { type: "edit", clause })
-                }
-                onRemove={readOnly ? undefined : () => handleRemove(clause)}
-              />
-            </ClauseStepDndItem>
-          ))}
+                hasSortableAttributes={false}
+              >
+                <ExpressionPill
+                  name={tc(longDisplayName)}
+                  isSelected={isEdited(clause)}
+                  hasUnappliedChanges={isEdited(clause) && isDirty}
+                  readOnly={readOnly}
+                  rename={readOnly ? undefined : getRename(clause, displayName)}
+                  onOpen={
+                    readOnly
+                      ? undefined
+                      : () => openEditor(step.id, { type: "edit", clause })
+                  }
+                  onRemove={readOnly ? undefined : () => handleRemove(clause)}
+                />
+              </ClauseStepDndItem>
+            );
+          })}
         </ClauseStepDndContext>
         {editor?.target.type === "new" && (
           <ExpressionPill
-            color={color}
-            label={draftName ?? t`Untitled`}
+            ref={draftPillRef}
+            name={customName ?? draftName ?? t`Untitled`}
+            isPlaceholder={customName === undefined && draftName === undefined}
+            isSelected
+            rename={getDraftRename(editor.session)}
             onRemove={() => runAfterDiscard(closeEditor)}
           />
         )}
-        {!readOnly && (
-          <NotebookCellAdd
-            color={color}
+        {!readOnly && !isNewColumnDrafted && (
+          <ExpressionAddButton
+            ref={addButtonRef}
             onClick={() => openEditor(step.id, { type: "new" })}
           />
         )}
@@ -113,6 +186,7 @@ export const ExpressionStep = ({
           query={query}
           stageIndex={stageIndex}
           target={editor.target}
+          customName={customName}
           reportTimezone={reportTimezone}
           draftPreview={draftPreview}
           updateQuery={updateQuery}

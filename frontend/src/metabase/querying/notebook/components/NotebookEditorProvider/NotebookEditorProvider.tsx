@@ -92,9 +92,12 @@ export function NotebookEditorProvider({
     runAfterDiscard,
   });
 
+  const isDiscardPending = pendingAction !== null;
   const value = useMemo(
     () => ({
       activeEditor,
+      isDirty,
+      isDiscardPending,
       openEditor,
       closeEditor,
       setIsDirty,
@@ -103,6 +106,8 @@ export function NotebookEditorProvider({
     }),
     [
       activeEditor,
+      isDirty,
+      isDiscardPending,
       openEditor,
       closeEditor,
       setIsDirty,

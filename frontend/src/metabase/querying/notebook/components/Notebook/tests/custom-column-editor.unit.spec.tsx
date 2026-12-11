@@ -163,7 +163,9 @@ async function openNewColumn() {
 
 async function openNewColumnInStep() {
   await userEvent.click(
-    within(getExpressionStep()).getByRole("img", { name: "add icon" }),
+    within(getExpressionStep()).getByRole("button", {
+      name: "Add a custom column",
+    }),
   );
   return getInput();
 }
@@ -185,8 +187,8 @@ async function run() {
 }
 
 function getRemoveIcon(name: string) {
-  return within(within(getExpressionStep()).getByText(name)).getByRole("img", {
-    name: "close icon",
+  return within(getExpressionStep()).getByRole("button", {
+    name: `Remove ${name}`,
   });
 }
 
@@ -394,10 +396,9 @@ describe("Notebook > custom column editor", () => {
     const input = await openColumn("Tax plus one");
     await typeFormula(input, "[Tax] + 2");
     await userEvent.click(
-      within(within(getExpressionStep()).getByText("Tax plus one")).getByRole(
-        "img",
-        { name: "close icon" },
-      ),
+      within(getExpressionStep()).getByRole("button", {
+        name: "Remove Tax plus one",
+      }),
     );
     await userEvent.click(
       await screen.findByRole("button", { name: "Discard changes" }),
@@ -491,10 +492,9 @@ describe("Notebook > custom column editor", () => {
     expect(getDatasetRequestBodies()[1]).toContain("Subtotal + 5");
 
     await userEvent.click(
-      within(within(getExpressionStep()).getByText("Subtotal + 5")).getByRole(
-        "img",
-        { name: "close icon" },
-      ),
+      within(getExpressionStep()).getByRole("button", {
+        name: "Remove Subtotal + 5",
+      }),
     );
     await userEvent.click(
       await screen.findByRole("button", { name: "Discard changes" }),
@@ -503,6 +503,73 @@ describe("Notebook > custom column editor", () => {
     await waitFor(() => expect(getDatasetRequestBodies()).toHaveLength(3));
     expect(getDatasetRequestBodies()[2]).not.toContain("Subtotal + 5");
     expect(screen.getByTestId("preview-root")).toBeInTheDocument();
+  });
+});
+
+function doubled(name: string) {
+  return {
+    type: "operator" as const,
+    operator: "*" as const,
+    args: [
+      { type: "column" as const, name },
+      { type: "literal" as const, value: 2 },
+    ],
+  };
+}
+
+function setupTwoStages() {
+  return setup({
+    query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [{ name: "Foo", value: doubled("SUBTOTAL") }],
+          aggregations: [{ type: "operator", operator: "count", args: [] }],
+          breakouts: [{ type: "column", name: "Foo" }],
+        },
+        { expressions: [{ name: "Bar", value: doubled("Foo") }] },
+      ],
+    }),
+  });
+}
+
+describe("Notebook > custom column editor > rename across stages", () => {
+  it("should close a clean editor in a later stage when a column it uses is renamed", async () => {
+    setupTwoStages();
+
+    const laterStep = screen.getByTestId("step-expression-1-0");
+    await userEvent.click(within(laterStep).getByText("Bar"));
+    expect(await getInput()).toHaveValue("[Foo] * 2");
+
+    await userEvent.dblClick(
+      within(screen.getByTestId("step-expression-0-0")).getByText("Foo"),
+    );
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Rename Foo" }),
+      " total{Enter}",
+    );
+
+    expect(queryEditor()).not.toBeInTheDocument();
+    await userEvent.click(within(laterStep).getByText("Bar"));
+    expect(await getInput()).toHaveValue("[Foo total] * 2");
+  });
+
+  it("should not rename a column while a later stage has a formula with unapplied changes", async () => {
+    const { onUpdateQuestion } = setupTwoStages();
+
+    const laterStep = screen.getByTestId("step-expression-1-0");
+    await userEvent.click(within(laterStep).getByText("Bar"));
+    const input = await getInput();
+    await typeFormula(input, "[Foo] * 3");
+    await userEvent.dblClick(
+      within(screen.getByTestId("step-expression-0-0")).getByText("Foo"),
+    );
+
+    expect(
+      screen.queryByRole("textbox", { name: "Rename Foo" }),
+    ).not.toBeInTheDocument();
+    expect(input).toHaveValue("[Foo] * 3");
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
   });
 });
 

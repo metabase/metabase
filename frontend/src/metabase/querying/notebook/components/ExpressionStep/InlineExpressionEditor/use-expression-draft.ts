@@ -34,6 +34,7 @@ type UseExpressionDraftOptions = {
   query: Lib.Query;
   stageIndex: number;
   target: NotebookEditorTarget;
+  customName: string | undefined;
   expressionIndex: number | undefined;
   availableColumns: Lib.ColumnMetadata[];
   database: Pick<Database, "features"> | undefined;
@@ -50,6 +51,7 @@ export function useExpressionDraft({
   query,
   stageIndex,
   target,
+  customName,
   expressionIndex,
   availableColumns,
   database,
@@ -153,6 +155,7 @@ export function useExpressionDraft({
         target,
         { clause: expressionClause, formula },
         initialDraft.hasCustomName,
+        customName,
       );
       if (draft == null) {
         return;
@@ -176,7 +179,15 @@ export function useExpressionDraft({
         draftPreview?.show(previewQuery);
       }
     },
-    [compile, query, stageIndex, target, initialDraft, draftPreview],
+    [
+      compile,
+      query,
+      stageIndex,
+      target,
+      customName,
+      initialDraft,
+      draftPreview,
+    ],
   );
 
   const apply = useCallback(async () => {
@@ -203,6 +214,7 @@ export function useExpressionDraft({
       target,
       { clause: expressionClause, formula: lastRun.formula },
       initialDraft.hasCustomName,
+      customName,
     );
     if (draft == null) {
       onClose();
@@ -224,6 +236,7 @@ export function useExpressionDraft({
     lastRun,
     initialDraft,
     target,
+    customName,
     compile,
     query,
     stageIndex,
@@ -253,7 +266,9 @@ export function useExpressionDraft({
 
   return {
     isLoading: initialDraft == null,
-    isDirty: initialDraft != null && source !== initialDraft.source,
+    isDirty:
+      initialDraft != null &&
+      (source !== initialDraft.source || customName !== undefined),
     isApplying,
     source,
     error,

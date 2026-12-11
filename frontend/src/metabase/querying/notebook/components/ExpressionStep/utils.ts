@@ -16,7 +16,8 @@ export type ExpressionDraft = {
 
 /**
  * The query with the drafted custom column, and the name of that column. A new column
- * is named after its formula. An edited column keeps a custom name.
+ * takes the name the user gave it, or is named after its formula. An edited column keeps
+ * a custom name.
  */
 export function getExpressionDraftQuery(
   query: Lib.Query,
@@ -24,10 +25,15 @@ export function getExpressionDraftQuery(
   target: NotebookEditorTarget,
   { clause, formula }: ExpressionDraft,
   hasCustomName: boolean,
+  customName?: string,
 ): { query: Lib.Query; name: string } | undefined {
   const defaultName = getDefaultFormulaName(formula);
   if (target.type === "new") {
-    const name = getUniqueExpressionName(query, stageIndex, defaultName);
+    const name = getUniqueExpressionName(
+      query,
+      stageIndex,
+      customName ?? defaultName,
+    );
     return {
       query: Lib.expression(
         query,
