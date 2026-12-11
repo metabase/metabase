@@ -122,29 +122,40 @@
 (declare walk)
 
 (def ^:private results
-  "The result of each registry key walked so far, per leaf rule, for one state of the registry."
+  "What the walks found so far: `:by-key`, the result of each registry key, per leaf rule, and `:clean-args`, the
+  argument schemas without a failing finding. A schema that gets a different definition drops it all. A schema
+  registered for the first time keeps it, because nothing is kept from a walk that reached an unregistered schema."
   (atom {}))
 
-(defn- registry-state
-  "An object that is replaced whenever a schema is registered."
+(defn- current-results
+  "The cached results, when no schema got a different definition since."
   []
-  (mr/cached ::registry-state ::registry-state #(Object.)))
+  (let [{:keys [state], :as current} @results]
+    (when (identical? state (mr/definitions-state))
+      current)))
+
+(defn- update-results! [f & args]
+  (let [state (mr/definitions-state)]
+    (swap! results (fn [current]
+                     (apply f (if (identical? (:state current) state) current {:state state}) args)))))
 
 (defn- cached-result [cache-key registry-key]
-  (let [{:keys [state by-key]} @results]
-    (when (identical? state (registry-state))
-      (get by-key [cache-key registry-key]))))
+  (get-in (current-results) [:by-key [cache-key registry-key]]))
 
 (defn- cache-result! [cache-key registry-key result]
-  (let [state (registry-state)]
-    (swap! results (fn [{current :state, :keys [by-key]}]
-                     {:state  state
-                      :by-key (assoc (if (identical? current state) by-key {}) [cache-key registry-key] result)}))))
+  (update-results! assoc-in [:by-key [cache-key registry-key]] result))
+
+(defn- unresolved
+  "The result of a schema that does not resolve yet, which stops the walk from caching what it finds from here on."
+  [{:keys [unresolved?]}]
+  (vreset! unresolved? true)
+  {:typed? true})
 
 (defn- walk-registry-key
   "The result of the schema registered as `registry-key`: walked once per walk, and cached across walks unless a
-  cycle cut it short."
-  [schema registry-key trail {:keys [in-progress cycles seen cut-short cache-key], :as state}]
+  cycle cut it short or the walk reached a schema that does not resolve yet. No cycle cuts short the first registry key
+  of a walk that has no result cut short before it, because no other registry key is in progress when it ends."
+  [schema registry-key trail {:keys [in-progress cycles seen cut-short unresolved? cache-key], :as state}]
   (cond
     (external-registry-key? registry-key)
     {:typed? true}
@@ -159,20 +170,22 @@
                        (when (contains? @cut-short registry-key)
                          (vswap! cycles conj registry-key))
                        result)
-                     (do
+                     (let [first-key? (and (empty? @in-progress) (empty? @cut-short))]
                        (vswap! in-progress conj registry-key)
                        (let [result (-> (if-let [dereffed (deref-safe schema)]
                                           (walk dereffed [] state)
-                                          {:typed? true})
+                                          (unresolved state))
                                         (update :passes one-per-schema)
                                         (update :nested one-per-schema))]
                          (vswap! in-progress disj registry-key)
                          (vswap! cycles disj registry-key)
                          (vswap! seen assoc registry-key result)
-                         (if (empty? @cycles)
-                           (when (mr/registered-schema registry-key)
-                             (cache-result! cache-key registry-key result))
-                           (vswap! cut-short conj registry-key))
+                         (cond
+                           (and (seq @cycles) (not first-key?))
+                           (vswap! cut-short conj registry-key)
+
+                           (and (not @unresolved?) (mr/registered-schema registry-key))
+                           (cache-result! cache-key registry-key result))
                          result)))]
       (under result (conj trail registry-key)))))
 
@@ -241,7 +254,7 @@
         (mc/-ref-schema? schema)
         (if-let [dereffed (deref-safe schema)]
           (walk dereffed trail state)
-          {:typed? true})
+          (unresolved state))
 
         (= schema-type :map)
         (walk-map schema trail state)
@@ -268,7 +281,24 @@
 
         :else
         (walk-leaf schema trail state)))
-    {:typed? true}))
+    (unresolved state)))
+
+(defn- walk-from-root
+  "The findings of `schema` as `:found`, and as `:unresolved?` whether the walk reached a schema that does not resolve
+  yet."
+  [schema {rule :any-schema?, key-rule :open-key?, :keys [cache-key skip-entry? guards?]}]
+  (let [state {:in-progress (volatile! #{})
+               :seen        (volatile! {})
+               :cut-short   (volatile! #{})
+               :cycles      (volatile! #{})
+               :unresolved? (volatile! false)
+               :any-schema? (or rule any-schema?)
+               :open-key?   (or key-rule (constantly false))
+               :guards?     (boolean guards?)
+               :cache-key   (or cache-key ::any-schema)
+               :skip-entry? (or skip-entry? (constantly false))}
+        found (one-per-schema (unstripped (walk schema [] state)))]
+    {:found found, :unresolved? @(:unresolved? state)}))
 
 (defn findings
   "Everything reachable from `schema` that lets a value through undeclared, each a map of `:kind` (`:any`,
@@ -279,16 +309,8 @@
   walk."
   ([schema]
    (findings schema {}))
-  ([schema {rule :any-schema?, key-rule :open-key?, :keys [cache-key skip-entry? guards?]}]
-   (one-per-schema (unstripped (walk schema [] {:in-progress (volatile! #{})
-                                                :seen        (volatile! {})
-                                                :cut-short   (volatile! #{})
-                                                :cycles      (volatile! #{})
-                                                :any-schema? (or rule any-schema?)
-                                                :open-key?   (or key-rule (constantly false))
-                                                :guards?     (boolean guards?)
-                                                :cache-key   (or cache-key ::any-schema)
-                                                :skip-entry? (or skip-entry? (constantly false))})))))
+  ([schema options]
+   (:found (walk-from-root schema options))))
 
 (defn forget-results!
   "Drop every cached result, so the next walk sees schemas redefined since."
@@ -313,12 +335,31 @@
     (forget-results!)
     (not-empty (vec (failing (findings schema options))))))
 
+(defn- arity-args
+  "The argument schemas of `arity-schema`, a `[:cat ...]` form."
+  [arity-schema]
+  (if (and (vector? arity-schema) (= (first arity-schema) :cat) (not (map? (second arity-schema))))
+    (subvec arity-schema 1)
+    [arity-schema]))
+
+(defn- failing-arity-findings
+  "The failing findings of `arity-schema`, which walks only the argument schemas that are not yet known to have none."
+  [arity-schema]
+  (let [args  (remove (:clean-args (current-results) #{}) (arity-args arity-schema))
+        walks (mapv #(walk-from-root % {}) args)]
+    (if (some (comp seq failing :found) walks)
+      (failing-findings arity-schema {})
+      (when-let [clean (seq (keep (fn [[arg {:keys [unresolved?]}]] (when-not unresolved? arg))
+                                  (map vector args walks)))]
+        (update-results! update :clean-args (fnil into #{}) clean)
+        nil))))
+
 (defn check-args
   "Throw when an argument schema of `fn-name`, or an argument without one, can reach a schema that accepts a value of
   any shape."
   [fn-name arg-schemas]
   (when *enabled*
-    (when-let [found (not-empty (into [] (mapcat #(failing-findings % {})) arg-schemas))]
+    (when-let [found (not-empty (into [] (mapcat failing-arity-findings) arg-schemas))]
       (throw (ex-info (format (str "The arguments of %s reach schemas that accept anything. Give every argument a"
                                    " schema and give :any a type:\n%s")
                               fn-name
