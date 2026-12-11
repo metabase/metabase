@@ -17,6 +17,7 @@
    [metabase.glossary.models.glossary :as glossary]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.queries.models.card :as card]
@@ -91,6 +92,23 @@
                              :new (cond-> {:name "My Cool Card"}
                                     (= card-type :model) (assoc :model? true))}}
                  (mt/latest-audit-log-entry "card-update" (:id card))))))))))
+
+(deftest card-update-of-curated-dimensions-event-test
+  (testing "an edit of the curated dimension list of a metric names the column and stores none of the list"
+    (mt/with-test-user :rasta
+      (mt/with-temp [:model/Card {metric-id :id, :as metric} {:type          :metric
+                                                              :dataset_query (metrics.tu/count-metric-query :venues)}]
+        (metrics.tu/store-default-dimensions! metric-id)
+        (card/update-cards! [{:id                 metric-id
+                              :curated_dimensions (vec (rest (metrics.tu/curated-dimensions metric-id)))}])
+        (is (= {:name        (:name metric)
+                :description nil
+                :database_id (mt/id)
+                :table_id    (mt/id :venues)
+                :archived    false
+                :model?      false
+                :redacted    ["curated_dimensions"]}
+               (:details (mt/latest-audit-log-entry "card-update" metric-id))))))))
 
 (deftest card-delete-event-test
   (testing :card-delete

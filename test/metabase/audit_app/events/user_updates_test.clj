@@ -5,6 +5,7 @@
    [clojure.test :refer :all]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -36,11 +37,6 @@
   no dimension list has its dimensions only in this response: reading a metric stores nothing."
   [user metric-id]
   (:dimensions (mt/user-http-request user :get 200 (str "metric/" metric-id))))
-
-(defn- stored-metric-dimensions
-  "The dimension list that the metric with `metric-id` stores, or nil when it stores none."
-  [metric-id]
-  (t2/select-one-fn :dimensions :model/Card :id metric-id))
 
 (deftest card-edit-records-update-test
   (mt/with-premium-features #{:audit-app}
@@ -118,18 +114,31 @@
         (testing "a load of a metric that stores no dimension list returns its default list and stores nothing"
           (let [before (max-id)]
             (is (seq (load-as-reader)))
-            (is (nil? (stored-metric-dimensions metric-id)))
+            (is (nil? (metrics.tu/curated-dimensions metric-id)))
             (is (= [] (rows-since before)))
             (is (zero? (revs)))))
-        (testing "a load of a metric that stores a dimension list, with no status to change, writes nothing"
+        (testing "a load of a metric that stores a dimension list writes nothing"
           (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/remove")
                                 {:dimension_ids [(:id (first (load-as-reader)))]})
           (let [before    (max-id)
-                stored    (stored-metric-dimensions metric-id)
+                stored    (metrics.tu/curated-dimensions metric-id)
                 revisions (revs)]
             (is (seq stored))
             (load-as-reader)
-            (is (= stored (stored-metric-dimensions metric-id)))
+            (is (= stored (metrics.tu/curated-dimensions metric-id)))
+            (is (= [] (rows-since before)))
+            (is (= revisions (revs)))))
+        (testing "a load of a metric with a dimension whose column is gone reports it as orphaned and writes nothing
+                  (#89702)"
+          (metrics.tu/orphan-first-dimension! metric-id)
+          (let [before    (max-id)
+                stored    (metrics.tu/curated-dimensions metric-id)
+                revisions (revs)]
+            (is (= "status/orphaned"
+                   (-> (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id) :include-orphaned true)
+                       :dimensions first :status)))
+            (load-as-reader)
+            (is (= stored (metrics.tu/curated-dimensions metric-id)))
             (is (= [] (rows-since before)))
             (is (= revisions (revs)))))))))
 

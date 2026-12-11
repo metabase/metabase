@@ -8,7 +8,6 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.performance :as perf]))
@@ -126,10 +125,10 @@
 
 ;;; ------------------------------------------------- Dimension Reconciliation -------------------------------------------------
 
-(defn- orphaned-status-message
-  "Generate a human-readable status message for an orphaned dimension."
-  [dimension]
-  (i18n/tru "Column ''{0}'' no longer exists in the data source" (:name dimension)))
+(mu/defn orphaned-status-message :- :string
+  "The status message of `dimension` when it is orphaned: its column cannot be found, because it is gone or hidden."
+  [dimension :- [:map [:name :string]]]
+  (i18n/tru "Column ''{0}'' cannot be found in the data source" (:name dimension)))
 
 (defn- find-persisted-by-target
   "Find a persisted dimension by matching its mapping's target to the given target."
@@ -204,136 +203,11 @@
     {:dimensions         (into active-dims orphaned-dims)
      :dimension-mappings active-mappings}))
 
-(mu/defn reconcile-existing-dimensions :- [:map
-                                           [:dimensions [:sequential ::lib-metric.schema/persisted-dimension]]
-                                           [:dimension-mappings [:sequential ::lib-metric.schema/dimension-mapping]]]
-  "Refresh the status of an already-curated dimension set against the currently computed columns,
-   WITHOUT adding new dimensions or overwriting user edits.
-
-   Any persisted dimensions and mappings are authoritative: each persisted dimension is kept as-is, except its
-   `:status` is set to `:status/orphaned` (with a message) when its mapped target no longer appears among the computed
-   columns, and back to `:status/active` if it reappears. Newly added columns are ignored, and mappings are returned
-   unchanged. Contrast with [[reconcile-dimensions-and-mappings]], which seeds a dimension set from
-   the computed columns."
-  [computed-pairs     :- [:sequential ::lib-metric.schema/computed-pair]
-   persisted-dims     :- [:sequential ::lib-metric.schema/persisted-dimension]
-   persisted-mappings :- [:maybe [:sequential ::lib-metric.schema/dimension-mapping]]]
-  (let [computed-targets (into #{} (map (comp field-ref->key :target :mapping))
-                               computed-pairs)
-        target-by-dim-id (into {} (map (juxt :dimension-id :target))
-                               (or persisted-mappings []))
-        active?          #(some->> (:id %)
-                                   (get target-by-dim-id)
-                                   field-ref->key
-                                   (contains? computed-targets))]
-    {:dimensions         (perf/mapv (fn [dim]
-                                      (if (active? dim)
-                                        (-> dim
-                                            (assoc :status :status/active)
-                                            (dissoc :status-message))
-                                        (-> dim
-                                            (assoc :status :status/orphaned)
-                                            (assoc :status-message (orphaned-status-message dim)))))
-                                    persisted-dims)
-     :dimension-mappings (vec persisted-mappings)}))
-
 (mu/defn extract-persisted-dimensions :- [:sequential ::lib-metric.schema/persisted-dimension]
   "Extract dimensions that should be persisted to the database.
    A dimension should be persisted if it has a status (either active or orphaned)."
   [dimensions :- [:sequential ::lib-metric.schema/persisted-dimension]]
   (filterv :status dimensions))
-
-;;; ---------------------------------------------- Dimension CRUD (pure) ----------------------------------------------
-;;; Pure transforms over the persisted dimension/mapping vectors. They never recompute from columns;
-;;; computed pairs are passed in where needed.
-
-(defn addable-pairs
-  "Computed dimension pairs whose target is not already mapped by one of `persisted-mappings` — i.e. the columns
-  available to add to the curated set."
-  [computed-pairs persisted-mappings]
-  (let [mapped-target? (into #{} (map (comp field-ref->key :target)) persisted-mappings)]
-    (into []
-          (remove #(-> % :mapping :target field-ref->key mapped-target?))
-          computed-pairs)))
-
-(defn add-dimensions
-  "Append `pairs` (each `{:dimension ... :mapping ...}`, with `:id`/`:dimension-id` already assigned)
-   to the persisted set, marking each added dimension `:status/active`. Pairs whose dimension `:id`
-   is already present are skipped, so adding is idempotent. Returns
-   `{:dimensions ... :dimension-mappings ...}`."
-  [persisted-dims persisted-mappings pairs]
-  (let [existing-ids (into #{} (map :id) persisted-dims)
-        new-pairs    (remove #(contains? existing-ids (-> % :dimension :id)) pairs)]
-    {:dimensions         (into (vec persisted-dims)
-                               (comp (map :dimension)
-                                     (map #(assoc % :status :status/active)))
-                               new-pairs)
-     :dimension-mappings (into (vec persisted-mappings) (map :mapping) new-pairs)}))
-
-(defn remove-dimensions
-  "Drop the dimensions (and their mappings) whose id is in `ids` from the persisted set.
-   Returns `{:dimensions ... :dimension-mappings ...}`."
-  [persisted-dims persisted-mappings ids]
-  (let [ids (set ids)]
-    {:dimensions         (into [] (remove (comp ids :id))           persisted-dims)
-     :dimension-mappings (into [] (remove (comp ids :dimension-id)) persisted-mappings)}))
-
-(defn- update-dimension*
-  "Applies the `updates` to the dimension. See [[update-dimension]] for the details."
-  [dim {:keys [display-name source-pair] :as updates}]
-  (cond-> dim
-    (some? display-name)             (assoc :display-name display-name)
-    (contains? updates :description) (assoc :description (:description updates))
-    (contains? updates :default-temporal-unit)
-    (assoc :default-temporal-unit (:default-temporal-unit updates))
-    source-pair                      (merge (perf/select-keys (:dimension source-pair)
-                                                              [:name :sources :effective-type
-                                                               :semantic-type :has-field-values :group]))))
-
-(defn- update-dimension-mapping
-  "Applies any repointing to a dimension's mapping."
-  [mapping {{:keys [table-id target]} :mapping :as _source-pair}]
-  (-> mapping
-      (assoc :target target)
-      (u/assoc-dissoc :table-id table-id)))
-
-(defn update-dimension
-  "Update a single persisted dimension by `id`. `updates` may contain:
-   - `:display-name` — set the display name
-   - `:description`  — set the description (key present, even when nil, clears it)
-   - `:default-temporal-unit` — set the temporal bucket used when projecting this dimension
-   - `:source-pair`  — a computed `{:dimension ... :mapping ...}` for a new source column; copies the
-     column-derived fields onto the dimension and repoints its mapping target.
-   Returns `{:dimensions ... :dimension-mappings ...}`."
-  [persisted-dims persisted-mappings id {:keys [source-pair] :as updates}]
-  (let [dims-by-id         (-> (m/index-by :id persisted-dims)
-                               (update id update-dimension* updates))
-        mappings-by-dim-id (cond-> (m/index-by :dimension-id persisted-mappings)
-                             source-pair (update id update-dimension-mapping source-pair))]
-    {:dimensions         (perf/mapv (comp dims-by-id :id)
-                                    persisted-dims)
-     :dimension-mappings (perf/mapv (comp mappings-by-dim-id :dimension-id)
-                                    persisted-mappings)}))
-
-(defn set-default-dimension
-  "Mark the dimension with `id` as the sole default, clearing `:default` from every other dimension.
-   A nil `id` clears the default without setting a new one. Assumes a non-nil `id` exists in
-   `persisted-dims`. Returns the updated dimensions vector."
-  [persisted-dims id]
-  (perf/mapv (fn [dim]
-               (if (and id (= id (:id dim)))
-                 (assoc dim :default true)
-                 (dissoc dim :default)))
-             persisted-dims))
-
-(defn reorder-dimensions
-  "Sort `persisted-dims` into the order given by `ids`. Dimensions not listed in `ids` keep their
-   relative order after the listed ones. Returns the reordered dimensions vector."
-  [persisted-dims ids]
-  (let [position (into {} (map-indexed (fn [i id] [id i])) ids)
-        missing  (count ids)]
-    ;; sort-by is stable, so unlisted dimensions (all sharing the `missing` index) keep their order.
-    (vec (sort-by #(get position (:id %) missing) persisted-dims))))
 
 (def ^:private persisted-dimension-keys
   [:id :name :display-name :semantic-type :effective-type :has-field-values :status :status-message :sources :group

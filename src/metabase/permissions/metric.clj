@@ -130,7 +130,7 @@
    same order with `:dimensions`/`:dimension_mappings` filtered.
 
    Same semantics as [[filter-dimensions-for-user]]: superusers bypass all checks; dimensions
-   without a resolvable field ID are conservatively kept."
+   without a resolvable field ID are kept, unless they are orphaned."
   [metrics]
   (if api/*is-superuser?*
     (vec metrics)
@@ -148,7 +148,9 @@
           allowed?       (fn [dim->field-id dim]
                            (let [fid (get dim->field-id (:id dim))]
                              (if-not fid
-                               true ;; can't resolve field -> keep (conservative)
+                               ;; An orphaned dimension has no column to check, and its column may be one the user
+                               ;; cannot see, so only a superuser gets it. Any other dimension without a Field is kept.
+                               (not= :status/orphaned (:status dim))
                                (let [{:keys [visibility_type table_id]} (get field-info fid)
                                      db-id (get table->db table_id)]
                                  (and
@@ -179,7 +181,7 @@
    3. Sandbox column restrictions (EE)
 
    Superusers bypass all checks. Dimensions without resolvable field IDs are
-   kept (conservative fallback).
+   kept, except orphaned ones: the column of an orphaned dimension cannot be checked.
 
    When filtering many metrics at once, prefer [[filter-dimensions-for-user-batch]] to avoid
    per-metric queries."

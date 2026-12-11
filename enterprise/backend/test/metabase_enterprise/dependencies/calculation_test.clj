@@ -75,26 +75,39 @@
               :table #{checkins-id venues-id users-id}}
              (calculate-deps :card card))))))
 
-(deftest ^:parallel upstream-deps-metric-dimension-mappings-test
-  (testing "a metric v2's dimension mappings contribute their columns' tables as dependencies, even
-            when the base query doesn't reference them"
+(deftest ^:parallel upstream-deps-metric-curated-dimensions-test
+  (testing "the tables that the curated dimensions of a metric map to are dependencies, even when the base query
+            doesn't reference them"
     (let [mp            (mt/metadata-provider)
           venues-id     (mt/id :venues)
           categories-id (mt/id :categories)
           base-query    (-> (lib/query mp (lib.metadata/table mp venues-id))
-                            (lib/aggregate (lib/count)))]
-      (mt/with-temp [:model/Card metric {:type               :metric
-                                         :dataset_query      base-query
-                                         :dimension_mappings [{:type         :table
-                                                               :dimension-id "550e8400-e29b-41d4-a716-446655440000"
-                                                               :table-id     categories-id
-                                                               :target       [:field {} (mt/id :categories :name)]}]}]
+                            (lib/aggregate (lib/count)))
+          dimension     (fn [curated-dimension]
+                          (assoc curated-dimension :id (str (random-uuid)), :name (:column curated-dimension)))]
+      (mt/with-temp [:model/Card curated {:type               :metric
+                                          :dataset_query      base-query
+                                          ;; `CATEGORIES.NAME` is reached through the foreign key `VENUES.CATEGORY_ID`.
+                                          :curated_dimensions [(dimension {:column "PRICE"})
+                                                               (dimension {:column "NAME", :fk "CATEGORY_ID"})]}
+                     :model/Card orphaned {:type               :metric
+                                           :dataset_query      base-query
+                                           :curated_dimensions [(dimension {:column "NO_SUCH_COLUMN"
+                                                                            :fk     "CATEGORY_ID"})]}
+                     :model/Card blank    {:type          :metric
+                                           :dataset_query base-query}]
         (is (= {:card    #{}
                 :measure #{}
                 :segment #{}
                 :table   #{venues-id categories-id}}
-               (calculate-deps :card metric))
-            "the mapped column's table (categories) is a dependency alongside the query's own table (venues)")))))
+               (calculate-deps :card curated))
+            "the mapped column's table (categories) is a dependency alongside the query's own table (venues)")
+        (testing "a dimension whose column is gone maps to no table"
+          (is (= #{venues-id}
+                 (:table (calculate-deps :card orphaned)))))
+        (testing "a metric with no curated dimensions depends on the tables of its query"
+          (is (= #{venues-id}
+                 (:table (calculate-deps :card blank)))))))))
 
 (deftest ^:parallel upstream-deps-card-implicit-join-filter-test
   (let [mp (mt/metadata-provider)

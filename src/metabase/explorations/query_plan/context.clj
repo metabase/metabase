@@ -191,8 +191,10 @@
   once per Card even when it appears in several blocks."
   [blocks]
   (let [card-ids (distinct (mapcat #(map :card_id (:metrics %)) blocks))
+        ;; The planners read only the default dimension off a Card: the other dimensions come from the block.
         cards    (when (seq card-ids)
-                   (explorations.db/metric-cards-by-id card-ids))
+                   (u/index-by :id (metrics/with-default-dimension
+                                     (vals (explorations.db/metric-cards-by-id card-ids)))))
         mp-by-db (memoize (fn [db-id] (lib-be/application-database-metadata-provider db-id)))]
     {:blocks (mapv #(block-context % cards mp-by-db) blocks)}))
 
@@ -348,7 +350,7 @@
   `ExplorationBlock`, reached via the row's `ExplorationPage`, not from
   per-thread metric/dimension tables. The runner calls this per claimed row."
   [{:keys [card_id dimension_id segment_id params page_id]}]
-  (let [card       (explorations.db/card card_id)
+  (let [card       (some-> (explorations.db/card card_id) vector metrics/with-default-dimension first)
         block      (when page_id
                      (explorations.db/block-for-page page_id))
         metric     (some #(when (= card_id (:card_id %)) %) (:metrics block))

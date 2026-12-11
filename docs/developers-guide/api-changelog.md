@@ -36,9 +36,24 @@ summary: Breaking changes to the Metabase API, listed by release.
 - Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, return `null` for the `dimensions`
   and `dimension_mappings` of a Metric that stores no dimension list. Before, these endpoints returned a computed
   list for a Metric created before 0.64. A Metric's list is now stored only when a user edits its dimensions or an
-  import carries one: `GET /api/metric/:id` and the other readers of a Metric no longer store it. A list that one of
-  those readers stored before this release stays stored. Use `GET /api/metric/:id` to get the dimensions of a Metric
-  whether it stores a list or not.
+  import carries one: `GET /api/metric/:id` and the other readers of a Metric no longer store it. Use
+  `GET /api/metric/:id` to get the dimensions of a Metric whether it stores a list or not.
+
+- A Metric now stores the dimension list that a user edited as a list of curated dimensions, each naming its column,
+  in place of `dimensions` and `dimension_mappings`. Endpoints that return a Card do not return the curated list, and
+  return `null` for the `dimensions` and `dimension_mappings` of a Metric whose list was edited or imported in this
+  release or later. A list stored before this release is still returned by these endpoints until it is edited or
+  imported again. `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return `dimensions` and
+  `dimension_mappings` in the same shape as before, computed from the curated list on each request:
+
+  - A dimension shows the display name of its column unless a user or an import gave it one, and the types, group
+    and field values setting that its column has now. Before, these were copies made when the list was stored. A
+    list stored before this release keeps the display names it stored until it is edited or imported again.
+  - With `include-orphaned=true`, a dimension whose column is gone or hidden has its `id`, `name`, `status` and
+    `status_message`, and the display name, description, default temporal unit and default flag that were set for
+    it. Its `effective_type` and `semantic_type` are `null`, it has no `sources` or `group`, and it has no entry in
+    `dimension_mappings`. Only admins get orphaned dimensions.
+  - `GET /api/metric/:id` and `GET /api/metric/:id/dimension` no longer write to the Metric.
 
 - For a Metric that stores no dimension list, `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return its
   default dimensions, computed by one rule whatever the Metric's age: the columns of the Metric's own table and of the

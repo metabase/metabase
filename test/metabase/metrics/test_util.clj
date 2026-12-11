@@ -22,6 +22,7 @@
   [card-id]
   (t2/query-one {:update (t2/table-name :model/Card)
                  :set    {:card_schema        23
+                          :curated_dimensions nil
                           :dimensions         nil
                           :dimension_mappings nil}
                  :where  [:= :id card-id]}))
@@ -31,18 +32,34 @@
   [mp card-id]
   (first (lib.metadata.protocols/metadatas mp {:lib/type :metadata/metric, :id #{card-id}})))
 
-(defn store-default-dimensions!
-  "Store the default dimension list of the metric Card with `card-id`, and return it as
-  `{:dimensions … :dimension_mappings …}`.
+(defn store-curated-dimensions!
+  "Store `curated-dimensions` as the curated dimension list of the metric Card with `card-id`."
+  [card-id curated-dimensions]
+  (t2/update! :model/Card :id card-id {:curated_dimensions curated-dimensions}))
 
-  Reading a metric does not store its list: a metric that stores none has its default list computed when it is read.
-  A test of what happens to a stored list starts here, with the list the first edit of a user would store."
+(defn curated-dimensions
+  "The curated dimension list that the metric Card with `card-id` stores, nil when it stores none."
   [card-id]
-  (let [{:keys [dimensions], dimension-mappings :dimension_mappings, :as dimension-list}
-        (metrics/compute-dimensions :metadata/metric card-id)]
-    (t2/update! :model/Card :id card-id {:dimensions         dimensions
-                                         :dimension_mappings dimension-mappings})
-    dimension-list))
+  (t2/select-one-fn :curated_dimensions :model/Card :id card-id))
+
+(defn orphan-first-dimension!
+  "Name, in the first entry of the curated dimension list of the metric Card with `card-id`, a column that no query
+  has, as after the column was dropped or renamed. Returns the id of that entry."
+  [card-id]
+  (let [[orphan & others] (curated-dimensions card-id)]
+    (store-curated-dimensions! card-id (into [(assoc orphan :column "NO_SUCH_COLUMN")] others))
+    (:id orphan)))
+
+(defn store-default-dimensions!
+  "Store the default dimension list of the metric Card with `card-id` as its curated dimensions, and return the list
+  as its readers see it, `{:dimensions … :dimension_mappings …}`.
+
+  Reading a metric does not store its list: a metric with no curated list has its default list computed when it is
+  read. A test of what happens to a curated list starts here, with the list the first edit of a user would store."
+  [card-id]
+  (let [mp (lib-metric/metadata-provider)]
+    (store-curated-dimensions! card-id (lib-metric/default-curated-dimensions mp (metric-metadata mp card-id)))
+    (metrics/compute-dimensions :metadata/metric card-id)))
 
 (defn every-reachable-dimension-list
   "A dimension for every column `query` can reach: those of its own table and joins, and those reachable through a
@@ -59,8 +76,9 @@
      :dimension-mappings dimension-mappings}))
 
 (defn store-every-reachable-dimension!
-  "Store [[every-reachable-dimension-list]] as the dimension list of the metric Card with `card-id`, and return it as
-  `{:dimensions … :dimension_mappings …}`."
+  "Store [[every-reachable-dimension-list]] as the dimension list of the metric Card with `card-id` in the earlier
+  format, in its `dimensions` and `dimension_mappings` columns, and return it as
+  `{:dimensions … :dimension_mappings …}`. A metric created before v64 stored this list, in this format."
   [card-id]
   (let [{entity-id :entity_id, dataset-query :dataset_query} (t2/select-one :model/Card :id card-id)
         {:keys [dimensions dimension-mappings]} (every-reachable-dimension-list entity-id dataset-query)
@@ -70,15 +88,16 @@
     dimension-list))
 
 (defn metric-with-dimensions
-  "The metric Card with `card-id` with its dimension list as a reader sees it: the list it stores, or its default list
-  when it stores none."
+  "The metric Card with `card-id` with its dimension list as a reader sees it: its curated list resolved against the
+  columns of its query, or its default list when it has none."
   [card-id]
   (first (metrics/with-dimensions [(t2/select-one :model/Card :id card-id)])))
 
 (defn stored-dimension-list
-  "The `dimensions` and `dimension_mappings` columns of the Card with `card-id` as the app DB holds them, both nil
-  when the Card stores no dimension list."
+  "The `curated_dimensions` column of the Card with `card-id` as the app DB holds it, and the `dimensions` and
+  `dimension_mappings` columns that held the list in the earlier format: all nil when the Card stores no dimension
+  list."
   [card-id]
-  (t2/query-one {:select [:dimensions :dimension_mappings]
+  (t2/query-one {:select [:curated_dimensions :dimensions :dimension_mappings]
                  :from   [(t2/table-name :model/Card)]
                  :where  [:= :id card-id]}))

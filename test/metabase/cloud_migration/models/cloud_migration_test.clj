@@ -367,6 +367,7 @@
                  :collection_position
                  :created_at
                  :creator_id
+                 :curated_dimensions
                  :dashboard_id
                  :database_id
                  :dataset_query

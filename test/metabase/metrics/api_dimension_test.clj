@@ -261,23 +261,20 @@
         (is (not (contains? names "Latitude")))))))
 
 (deftest list-dimensions-excludes-orphaned-dimensions-test
-  (testing "GET /api/metric/:id/dimension synchronizes and optionally includes orphaned dimensions"
+  (testing "GET /api/metric/:id/dimension optionally includes orphaned dimensions"
     (with-blank-list-metric [metric]
-      (let [{:keys [dimensions dimension_mappings]} (metrics.tu/metric-with-dimensions (:id metric))
-            orphan-id (:id (first dimensions))
-            mappings  (mapv #(if (= orphan-id (:dimension-id %))
-                               (assoc-in % [:target 2] (mt/id :users :name))
-                               %)
-                            dimension_mappings)]
-        (t2/update! :model/Card :id (:id metric) {:dimensions dimensions, :dimension_mappings mappings})
+      (metrics.tu/store-default-dimensions! (:id metric))
+      (let [orphan-id (metrics.tu/orphan-first-dimension! (:id metric))
+            others    (rest (metrics.tu/curated-dimensions (:id metric)))]
         (let [response (mt/user-http-request :crowberto :get 200
                                              (str "metric/" (:id metric) "/dimension"))]
+          (is (= (mapv :id others) (mapv :id (:added response))))
           (is (not (some #(= orphan-id (:id %)) (:added response)))))
         (let [response (mt/user-http-request :crowberto :get 200
                                              (str "metric/" (:id metric) "/dimension")
                                              :include-orphaned true)
-              orphan   (some #(when (= orphan-id (:id %)) %) (:added response))]
-          (is (= "status/orphaned" (:status orphan))))))))
+              orphan'  (some #(when (= orphan-id (:id %)) %) (:added response))]
+          (is (= "status/orphaned" (:status orphan'))))))))
 
 (deftest remove-dimensions-test
   (testing "POST /api/metric/:id/dimension/remove removes dimensions by id and persists"
@@ -414,7 +411,12 @@
           (mt/user-http-request :crowberto :post 400 path
                                 {:dimensions [(assoc addable :display_name display-name)]}))
         (mt/user-http-request :crowberto :post 400 path
-                              {:dimensions [(assoc addable :description 42)]})))))
+                              {:dimensions [(assoc addable :description 42)]})
+        (testing "and that the id is a UUID, as the endpoints with the id in the path take it"
+          (mt/user-http-request :crowberto :post 400 path
+                                {:dimensions [(assoc addable :id "not-a-uuid")]})
+          (is (not-any? #(= "not-a-uuid" (:id %))
+                        (:dimensions (metrics.tu/metric-with-dimensions (:id metric))))))))))
 
 (deftest add-dimension-through-one-of-multiple-foreign-key-paths-test
   (testing "adding a dimension reached through duplicate foreign key paths preserves the selected path"
@@ -445,16 +447,20 @@
               (mt/user-http-request :crowberto :post 200
                                     (str "metric/" (:id metric) "/dimension/add")
                                     {:dimensions [selected]})
-              (let [stored-mapping (->> (t2/select-one-fn :dimension_mappings
-                                                          :model/Card :id (:id metric))
-                                        (m/find-first #(= (:id selected) (:dimension-id %))))
+              (let [stored        (m/find-first #(= (:id selected) (:id %))
+                                                (metrics.tu/curated-dimensions (:id metric)))
+                    mapping       (->> (metrics.tu/metric-with-dimensions (:id metric))
+                                       :dimension_mappings
+                                       (m/find-first #(= (:id selected) (:dimension-id %))))
                     remaining     (->> (mt/user-http-request :crowberto :get 200
                                                              (str "metric/" (:id metric) "/dimension")
                                                              :with-addable true)
                                        :addable
                                        (mapcat :dimensions)
                                        (filter #(= product-title-id (-> % :sources first :field-id))))]
-                (is (= product-id-field-id (get-in stored-mapping [:target 1 :source-field])))
+                (is (=? {:column "TITLE", :fk "PRODUCT_ID"} stored)
+                    "the stored dimension names the foreign key it was added through")
+                (is (= product-id-field-id (get-in mapping [:target 1 :source-field])))
                 (is (= [user-id-field-id]
                        (mapv source-field remaining)))))))))))
 
@@ -651,7 +657,10 @@
                                                                   :field-id (mt/id :venues :category_id)}})
                               price-id))
                 :expected identity
-                :check-stored (fn [price-id {:keys [dimension_mappings]}]
+                :check-stored (fn [price-id stored {:keys [dimension_mappings]}]
+                                (is (=? {:column "CATEGORY_ID", :name "CATEGORY_ID"}
+                                        (m/find-first #(= price-id (:id %)) stored))
+                                    "the edited dimension names the new column")
                                 (is (= (mt/id :venues :category_id)
                                        (get-in (m/find-first #(= price-id (:dimension-id %)) dimension_mappings)
                                                [:target 2]))
@@ -671,17 +680,65 @@
           (with-blank-list-metric [metric]
             (let [ids (mapv :id (:dimensions (metrics.tu/metric-with-dimensions (:id metric))))]
               (is (>= (count ids) 2))
-              (is (= {:dimensions nil, :dimension_mappings nil}
+              (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
                      (metrics.tu/stored-dimension-list (:id metric)))
                   "nothing is stored before the edit")
               (let [edited (request! (:id metric) ids)
-                    stored (t2/select-one :model/Card :id (:id metric))]
-                (is (= (expected ids) (mapv :id (:dimensions stored)))
+                    stored (metrics.tu/curated-dimensions (:id metric))
+                    after  (metrics.tu/metric-with-dimensions (:id metric))]
+                (is (= (expected ids) (mapv :id stored))
                     "the edit stores every dimension, with the ids the metric had before")
-                (is (= (set (expected ids)) (into #{} (map :dimension-id) (:dimension_mappings stored)))
-                    "and the mapping of each")
+                (is (every? #(and (string? (:column %)) (not-any? int? (vals %))) stored)
+                    "each names its column, and holds no Field id")
+                (is (=? {:dimensions nil, :dimension_mappings nil}
+                        (metrics.tu/stored-dimension-list (:id metric)))
+                    "nothing is stored in the columns of the earlier format")
+                (is (= (expected ids) (mapv :id (:dimensions after))))
+                (is (= (set (expected ids)) (into #{} (map :dimension-id) (:dimension_mappings after)))
+                    "and a reader gets the mapping of each")
                 (when check-stored
-                  (check-stored edited stored))))))))))
+                  (check-stored edited stored after))))))))))
+
+(deftest edit-of-list-in-earlier-format-stores-curated-dimensions-test
+  (testing "an edit of a metric that stores its dimension list in the earlier format, in `dimensions` and
+            `dimension_mappings`, stores the edited list as curated dimensions and clears those two columns"
+    (mt/with-temp [:model/Card metric {:name          "Orders Metric"
+                                       :type          :metric
+                                       :database_id   (mt/id)
+                                       :table_id      (mt/id :orders)
+                                       :dataset_query (orders-metric-query)}]
+      (let [stored  (metrics.tu/store-every-reachable-dimension! (:id metric))
+            ids     (mapv :id (:dimensions stored))
+            removed (first ids)]
+        (is (some #(= "connection" (-> % :group :type)) (:dimensions stored))
+            "the stored list holds columns reachable through a foreign key")
+        (is (=? {:curated_dimensions nil, :dimensions some?, :dimension_mappings some?}
+                (metrics.tu/stored-dimension-list (:id metric))))
+        (testing "an edit that changes nothing leaves the row as it is"
+          (mt/user-http-request :crowberto :post 200 (str "metric/" (:id metric) "/dimension/reorder")
+                                {:dimension_ids ids})
+          (is (=? {:curated_dimensions nil, :dimensions some?, :dimension_mappings some?}
+                  (metrics.tu/stored-dimension-list (:id metric)))))
+        (let [response (mt/user-http-request :crowberto :post 200 (str "metric/" (:id metric) "/dimension/remove")
+                                             {:dimension_ids [removed]})
+              curated  (metrics.tu/curated-dimensions (:id metric))]
+          (is (= (vec (rest ids)) (mapv :id response)))
+          (testing "the other dimensions are stored as curated dimensions, in order and with their ids"
+            (is (= (vec (rest ids)) (mapv :id curated)))
+            (is (some :fk curated))
+            (is (every? #(and (string? (:column %)) (not-any? int? (vals %))) curated)))
+          (testing "the two columns of the earlier format are cleared"
+            (is (=? {:dimensions nil, :dimension_mappings nil}
+                    (metrics.tu/stored-dimension-list (:id metric)))))
+          (testing "a reader gets the same dimensions, each mapped to the column it was mapped to"
+            (let [target-key (fn [mapping] (lib-metric/field-ref->key (:target mapping)))
+                  after      (metrics.tu/metric-with-dimensions (:id metric))]
+              (is (= (vec (rest ids)) (mapv :id (:dimensions after))))
+              (is (= (into {}
+                           (comp (remove #(= removed (:dimension-id %)))
+                                 (map (juxt :dimension-id target-key)))
+                           (:dimension_mappings stored))
+                     (into {} (map (juxt :dimension-id target-key)) (:dimension_mappings after)))))))))))
 
 (deftest edit-that-changes-nothing-stores-nothing-test
   (testing "an edit that leaves the default list as it is stores nothing, so the metric keeps its default list"
@@ -713,7 +770,7 @@
           (with-blank-list-metric [metric]
             (let [ids (mapv :id (:dimensions (metrics.tu/metric-with-dimensions (:id metric))))]
               (request! (:id metric) ids)
-              (is (= {:dimensions nil, :dimension_mappings nil}
+              (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
                      (metrics.tu/stored-dimension-list (:id metric)))))))))))
 
 (deftest reorder-dimensions-partial-list-test
@@ -813,7 +870,7 @@
                               (into #{} (map :field-id)))]
              (is (contains? addable cat-field))))
          (testing "reading the metric stores nothing"
-           (is (= {:dimensions nil, :dimension_mappings nil}
+           (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
                   (metrics.tu/stored-dimension-list metric-id)))))))))
 
 (deftest pre-curation-metric-dashboard-filter-on-joined-column-works-test
