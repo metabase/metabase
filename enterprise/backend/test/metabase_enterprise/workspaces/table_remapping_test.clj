@@ -13,6 +13,7 @@
    [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.connection.workspaces :as driver.conn.w]
    [metabase.driver.util :as driver.u]
    [metabase.events.test-util :as events.tu]
@@ -1217,6 +1218,45 @@
                        :model/Table    _        {:db_id (:id database) :schema default :name "kpi" :active true}]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without its schema"
                                 (rewritten database [[recorded "kpi"]] "SELECT * FROM kpi"))))))))
+
+(deftest a-name-without-a-schema-runs-when-the-warehouse-looks-only-in-the-default-schema-test
+  (when (workspaces.tu/driver-loadable? :clickhouse)
+    (mt/with-temp [:model/Database database {:engine :clickhouse :details {:dbname "appdata"} :default_schema "appdata"}]
+      (let [rewritten (fn [database sql]
+                        (rewritten database [["sales" "orders"] ["appdata" "people"]] sql))
+            refused?  (fn [database]
+                        (try
+                          (rewritten database "SELECT orders.id FROM orders")
+                          false
+                          (catch clojure.lang.ExceptionInfo e
+                            (= qp.error-type/invalid-query (:type (ex-data e))))))]
+        (testing "a copied table of another schema is not what the name means, also when Metabase knows no other table"
+          (is (= "SELECT orders.id FROM orders" (rewritten database "SELECT orders.id FROM orders"))))
+        (testing "the copied tables are still replaced"
+          (is (= "SELECT * FROM \"ws\".\"sales__orders\"" (rewritten database "SELECT * FROM sales.orders")))
+          (is (= "SELECT * FROM \"ws\".\"appdata__people\"" (rewritten database "SELECT * FROM people"))))
+        (testing "the name is refused when it is not certain which schema the connection uses"
+          (are [changes] (refused? (merge database changes))
+            {:default_schema nil}
+            ;; sync has not run since the connection changed
+            {:default_schema "elsewhere"}
+            {:details {:dbname "elsewhere"}}
+            ;; the connection does not use this older spelling
+            {:details {:db "appdata"}}
+            {:details {:dbname "appdata" :additional-options "database=sales"}}))
+        (testing "a transform runs on the write connection"
+          (mt/with-premium-features #{:writable-connection}
+            (let [database (assoc database :write_data_details {:dbname "sales"})]
+              (is (not (refused? database)))
+              (is (driver.conn/with-transform-connection (refused? database))))))
+        (testing "a name that differs only in case from a copied table of the default schema is refused"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without its schema"
+                                (ws.table-remapping/rewrite-sql
+                                 :clickhouse "SELECT * FROM orders"
+                                 (ws.table-remapping/table-replacements
+                                  :clickhouse database
+                                  {{:db "" :schema "appdata" :table "Orders"} {:db "" :schema "ws" :table "a"}
+                                   {:db "" :schema "sales" :table "orders"}   {:db "" :schema "ws" :table "b"}})))))))))
 
 (deftest column-qualifiers-follow-the-copy-however-the-query-names-the-table-test
   (doseq [[engine default] [[:h2 "PUBLIC"] [:postgres "public"]]]

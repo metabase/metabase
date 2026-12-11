@@ -57,6 +57,32 @@
           (is (= "default"
                  (driver.sql/default-schema :clickhouse (driver.u/ensure-lib-database database)))))))))
 
+(deftest unqualified-names-only-in-default-schema-test
+  (mt/test-driver :clickhouse
+    (let [db-name      (:db (:details (mt/db)))
+          base-details (dissoc (:details (mt/db)) :db :dbname)]
+      (doseq [[details schema expected]
+              [[{:dbname db-name}                  db-name   true]
+               [{:dbname (str db-name ", default")} db-name  true]
+               [{}                                 "default" true]
+               [{:dbname db-name :additional-options "ssl=false"} db-name true]
+               [{:dbname db-name}                  "default" false]
+               ;; the older spelling, which never reaches the JDBC URL
+               [{:db db-name}                      db-name   false]
+               ;; options that put the connection in another database
+               [{:dbname "default" :additional-options (str "database=" db-name)} "default" false]
+               [{:dbname "default" :additional-options (str "ssl=false&data%62ase=" db-name)} "default" false]
+               [{:dbname "default" :additional-options (str "http_header_X-ClickHouse-Database=" db-name)}
+                "default" false]]
+              :let [details (merge base-details details)]]
+        (testing (pr-str (select-keys details [:dbname :db :additional-options]) schema)
+          (is (= expected (driver.sql/unqualified-names-only-in-default-schema? :clickhouse details schema)))
+          (testing "agrees with the database that the connection opens"
+            (is (= expected
+                   (= [{:db schema}]
+                      (jdbc/query (sql-jdbc.conn/connection-details->spec :clickhouse details)
+                                  ["SELECT currentDatabase() AS db"]))))))))))
+
 ;; the mt/with-dynamic-redefs macro was renamed to mt/with-dynamic-fn-redefs for 0.53+
 ;; as 0.52 is still tested by CI we will check which macro is defined and use that
 (defmacro with-dynamic-redefs [bindings & body]

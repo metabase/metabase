@@ -25,6 +25,12 @@ summary: Changes to the Metabase driver interface, listed by release.
   PUBLIC, through a server-level permission of its login, through an object it owns, or through a view or routine in a
   schema it keeps, and a permission that lets the user give itself access, such as ALTER on a role.
 
+- `metabase.driver.sql/unqualified-names-only-in-default-schema?` `[driver details default-schema]` -- new multimethod
+  that says whether a table name without a schema, in SQL that runs on a connection opened with `details`, can name only
+  a table of `default-schema`. The default is `false`, and a workspace then refuses native SQL with a name that may be a
+  copied table of another schema. Override it for a warehouse that looks for such a name in one schema only, and return
+  `true` only when the connection is certain to use `default-schema`. ClickHouse does.
+
 - `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
   pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their
   nested field columns. Each JSON value must come back as JSON text. Override it if the driver reads JSON values as

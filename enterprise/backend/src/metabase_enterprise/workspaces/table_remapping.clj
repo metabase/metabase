@@ -55,6 +55,7 @@
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.sql-tools.core :as sql-tools]
@@ -274,6 +275,17 @@
                 (table-spec->sqlglot-key to-spec)]))
         remappings))
 
+(defn- only-in-default-schema?
+  "Whether a table name without a schema, in SQL that runs on `database` in the current connection scope, can name only a
+  table of its default schema. See [[driver.sql/unqualified-names-only-in-default-schema?]]."
+  [driver {:keys [default_schema] :as database}]
+  (and (some? default_schema)
+       (driver.sql/unqualified-names-only-in-default-schema?
+        driver
+        (driver.conn/without-resolution-telemetry
+         (driver.conn/effective-details (driver.u/ensure-lib-database database)))
+        default_schema)))
+
 (defn- unqualified-from-specs
   "The from-specs of `remappings` that a table name without a namespace in front can name in `database`, as
   `{:named [...] :unresolved [...]}`: such a name is certainly a table of `:named`, and may be one of `:unresolved`.
@@ -281,8 +293,8 @@
   A name without a namespace is in the database that the connection opens for a driver without schemas, such as MySQL.
   For any other driver it is in the default schema, but a warehouse can look in other schemas too (the `search_path` of
   Postgres) when the default one has no table of that name. So a copied table of another schema is `:unresolved`,
-  unless Metabase knows an active Table of its name in the default schema. Every copied table is, when the default
-  schema is not known.
+  unless Metabase knows an active Table of its name in the default schema, or the warehouse looks only in the default
+  schema, as ClickHouse does. Every copied table is, when the default schema is not known.
 
   Case decides which table an unquoted name is, and how differs by warehouse: `orders` is never `Orders` on Postgres,
   and always is on SQL Server. So when a copied table of the default schema and another copied table have names that
@@ -298,7 +310,8 @@
                               vals)
           {defaults true others false} (group-by #(boolean (some default? %)) same-name)
           {named true ambiguous false} (group-by #(apply = (map :table %)) defaults)
-          others         (apply concat others)
+          others         (when-not (only-in-default-schema? driver database)
+                           (apply concat others))
           known          (if (and default-schema (seq others))
                            (ws.db/active-table-names-in-schema (:id database) default-schema
                                                                (into [] (comp (map :table) (distinct)) others))

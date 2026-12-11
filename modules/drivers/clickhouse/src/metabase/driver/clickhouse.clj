@@ -174,6 +174,14 @@
              (when (.next rset)
                (.getString rset 1))))))))
 
+(defmethod driver.sql/unqualified-names-only-in-default-schema? :clickhouse
+  [_driver {:keys [dbname additional-options]} default-schema]
+  ;; ClickHouse looks for an unqualified table only in the current database. That is the one in the path of the JDBC
+  ;; URL, unless the additional options set another: the `database` parameter or the `X-ClickHouse-Database` header,
+  ;; either of which can be percent-encoded.
+  (and (= default-schema (or (first-db-name dbname) (:dbname default-connection-details)))
+       (not (re-find #"(?i)database|%" (or additional-options "")))))
+
 (defmethod sql-jdbc.conn/connection-details->spec :clickhouse
   [_ details]
   (let [;; ensure defaults merge on top of nils
