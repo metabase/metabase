@@ -444,6 +444,7 @@
                     :model/MeasureTest
                     :model/Notification
                     :model/NotificationHandler
+                    :model/OAuthClient
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/Pulse
@@ -1660,6 +1661,7 @@
            app-db
            appearance
            events
+           global-system
            lib.schema
            mcp
            metabot.agent-api
@@ -1676,6 +1678,7 @@
    :model-imports #{:model/User}
    :model-exports #{:model/OAuthAccessToken
                     :model/OAuthAuthorizationCode
+                    :model/OAuthClient
                     :model/OAuthClientEvent
                     :model/OAuthRefreshToken}}
 
@@ -4748,6 +4751,18 @@
            premium-features
            util}
    :model-imports #{:model/NativeQuerySnippet}}
+
+  enterprise/oauth-client-management
+  {:team "UX West"
+   :api  #{metabase-enterprise.oauth-client-management.api}
+   :uses #{api
+           events
+           funnysql
+           lib.schema
+           mcp.oauth-server
+           request
+           users
+           util}}
 
   enterprise/permissions
   {:team "Security"

@@ -16,7 +16,8 @@
                         :resolve-token     #'oauth-server/resolve-access-token
                         :full-access-scope oauth-server/full-access-scope
                         :mcp-scopes        (set (mcp/v2-scopes))
-                        :bearer-only-paths mcp.paths/endpoint-paths}
+                        :bearer-only-paths mcp.paths/endpoint-paths
+                        :touch-client      #'oauth-server/touch-client-if-due!}
    :mcp-ui-credentials {:on-surface?        #'mcp/ui-credential-on-surface?
                         :resolve-credential #'mcp/resolve-ui-credential
                         :scope-satisfied?   #'mcp/ui-credential-scope-satisfied?}})

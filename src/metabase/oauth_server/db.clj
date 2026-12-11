@@ -1,6 +1,7 @@
 (ns metabase.oauth-server.db
   "Application database queries for the OAuth server module. Every function here is a direct Toucan 2 call with no
-  additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
+  additional logic, so no other namespace in the module runs a query itself (model definitions still use
+  `toucan2.core`)."
   (:require
    [malli.util :as mut]
    [metabase.app-db.core :as mdb]
@@ -68,12 +69,12 @@
   [user-id :- ::lib.schema.id/user]
   (t2/exists? :model/User :id user-id :type :personal))
 
-(mu/defn oauth-client-exists?
-  "Whether an OAuthClient with `client-id` exists."
+(mu/defn active-oauth-client-exists?
+  "Whether an OAuthClient with `client-id` exists and has not been revoked."
   [client-id :- :string]
   (when-not (string? client-id)
     (throw (ex-info "client-id must be a string" {:client-id client-id})))
-  (t2/exists? :model/OAuthClient :client_id client-id))
+  (t2/exists? :model/OAuthClient :client_id client-id :revoked_at nil))
 
 (mu/defn revoke-access-tokens-for-users!
   "Revoke the unrevoked OAuthAccessTokens of the Users with `user-ids`, returning the number revoked."
@@ -102,6 +103,12 @@
   [row :- (mut/optional-keys ::oauth-server.schema/oauth-client-event.update [:id])]
   (t2/insert! :model/OAuthClientEvent row))
 
+(mu/defn insert-client-events!
+  "Insert the OAuthClientEvent `rows`, at most [[mdb/create-partition-size]] per statement, returning the number
+  inserted."
+  [rows :- [:sequential (mut/optional-keys ::oauth-server.schema/oauth-client-event.update [:id])]]
+  (transduce (map #(t2/insert! :model/OAuthClientEvent (vec %))) + 0 (partition-all mdb/create-partition-size rows)))
+
 (mu/defn oauth-client
   "The OAuthClient with `client-id`, or nil."
   [client-id :- :string]
@@ -116,6 +123,14 @@
                     (map row [:client_id :client_secret_hash :client_name :client_uri :logo_uri :registration_access_token_hash]))
     (throw (ex-info "OAuth client values must be strings" {:row row})))
   (t2/insert! :model/OAuthClient row))
+
+(mu/defn touch-client!
+  "Set `last_used_at` of the OAuthClient with `client-id` to now, returning the number updated."
+  [client-id :- :string]
+  ;; not `t2/update!`: the model's `:hook/timestamped?` would bump `updated_at`
+  (t2/query-one {:update (t2/table-name :model/OAuthClient)
+                 :set    {:last_used_at [:now]}
+                 :where  [:= :client_id client-id]}))
 
 (mu/defn insert-authorization-code!
   "Insert the OAuthAuthorizationCode `row`, returning the number inserted."
@@ -205,3 +220,59 @@
   "The ids of the revoked OAuthRefreshTokens."
   []
   (vec (t2/select-pks-vec :model/OAuthRefreshToken :revoked_at [:not= nil])))
+
+(mu/defn active-clients
+  "The id, `client_id` and `client_name` of the OAuthClients among `client-ids` that have not been revoked."
+  [client-ids :- [:sequential :string]]
+  (mdb/select-batched #(t2/select [:model/OAuthClient :id :client_id :client_name] :client_id [:in %] :revoked_at nil)
+                      client-ids))
+
+(mu/defn clients-revoked-by
+  "The id, `client_id` and `client_name` of the OAuthClients among `client-ids` that `actor-id` revoked."
+  [client-ids :- [:sequential :string]
+   actor-id   :- ::lib.schema.id/user]
+  (mdb/select-batched #(t2/select [:model/OAuthClient :id :client_id :client_name]
+                                  :client_id [:in %] :revoked_by_user_id actor-id)
+                      client-ids))
+
+(mu/defn access-token-holders
+  "The `client_id` and `user_id` of every unrevoked OAuthAccessToken held by one of `client-ids`, one row per token."
+  [client-ids :- [:sequential :string]]
+  (mdb/select-batched #(t2/select [:model/OAuthAccessToken :client_id :user_id] :client_id [:in %] :revoked_at nil)
+                      client-ids))
+
+(mu/defn refresh-token-holders
+  "The `client_id` and `user_id` of every unrevoked OAuthRefreshToken held by one of `client-ids`, one row per token."
+  [client-ids :- [:sequential :string]]
+  (mdb/select-batched #(t2/select [:model/OAuthRefreshToken :client_id :user_id] :client_id [:in %] :revoked_at nil)
+                      client-ids))
+
+(mu/defn mark-clients-revoked!
+  "Stamp `revoked_at` and `revoked_by_user_id` on the unrevoked OAuthClients among `client-ids`, returning the number
+  stamped."
+  [client-ids :- [:sequential :string]
+   actor-id   :- ::lib.schema.id/user]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! :model/OAuthClient {:client_id [:in %], :revoked_at nil}
+                                {:revoked_at         [:now]
+                                 :revoked_by_user_id actor-id})
+                   client-ids))
+
+(mu/defn authorization-code-ids-of-clients :- [:sequential ms/PositiveInt]
+  "The ids of every OAuthAuthorizationCode of `client-ids`."
+  [client-ids :- [:sequential :string]]
+  (mdb/select-batched #(t2/select-pks-vec :model/OAuthAuthorizationCode :client_id [:in %]) client-ids))
+
+(mu/defn revoke-access-tokens-for-clients!
+  "Revoke the unrevoked OAuthAccessTokens of `client-ids`, returning the number revoked."
+  [client-ids :- [:sequential :string]]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! :model/OAuthAccessToken {:client_id [:in %], :revoked_at nil} {:revoked_at [:now]})
+                   client-ids))
+
+(mu/defn revoke-refresh-tokens-for-clients!
+  "Revoke the unrevoked OAuthRefreshTokens of `client-ids`, returning the number revoked."
+  [client-ids :- [:sequential :string]]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! :model/OAuthRefreshToken {:client_id [:in %], :revoked_at nil} {:revoked_at [:now]})
+                   client-ids))

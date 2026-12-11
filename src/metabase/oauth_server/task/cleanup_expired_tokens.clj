@@ -5,6 +5,7 @@
    [clojurewerkz.quartzite.schedule.cron :as cron]
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.oauth-server.db :as oauth-server.db]
+   [metabase.oauth-server.last-use :as last-use]
    [metabase.oauth-server.models.oauth-access-token :as oauth-access-token]
    [metabase.oauth-server.models.oauth-authorization-code :as oauth-authorization-code]
    [metabase.oauth-server.models.oauth-refresh-token :as oauth-refresh-token]
@@ -53,7 +54,8 @@
   (log/debug "Cleaning up expired/revoked OAuth tokens")
   (tracing/with-span :tasks "task.oauth-server.cleanup-expired-tokens.delete" {}
     (let [counts (cleanup-expired-tokens!)]
-      (log/infof "OAuth cleanup deleted %s" counts))))
+      (log/infof "OAuth cleanup deleted %s" counts)))
+  (last-use/prune-client-use-cache!))
 
 (def ^:private job-key     (jobs/key "metabase.task.oauth-server.cleanup-expired-tokens.job"))
 (def ^:private trigger-key (triggers/key "metabase.task.oauth-server.cleanup-expired-tokens.trigger"))

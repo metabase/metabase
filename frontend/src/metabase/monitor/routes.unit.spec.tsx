@@ -133,6 +133,14 @@ jest.mock("metabase-enterprise/monitor/dependency-diagnostics/pages", () => ({
 jest.mock("metabase-enterprise/monitor/content-diagnostics/pages", () => ({
   StaleContentPage: () => <div>{"Stale content page"}</div>,
 }));
+jest.mock(
+  "metabase-enterprise/monitor/oauth-client-management/OAuthClientsPage",
+  () => ({
+    OAuthClientsPage: () => (
+      <div data-testid="oauth-clients-page">{"OAuth clients"}</div>
+    ),
+  }),
+);
 
 jest.mock("metabase/monitor/tools/components/Logs", () => {
   const { Outlet } = jest.requireActual("metabase/router");
@@ -202,6 +210,8 @@ const CONTENT_DIAGNOSTICS_UPSELL_TITLE =
   "Find and clean up stale content without hunting it down";
 const SESSION_MANAGEMENT_UPSELL_DESCRIPTION =
   /See who is signed in to your Metabase. Revoke individual sessions/;
+const OAUTH_CLIENTS_UPSELL_TITLE =
+  "See which programs can act as your users, and cut one off";
 
 type SetupOpts = {
   initialRoute: string;
@@ -264,7 +274,7 @@ describe("monitor routes", () => {
   it("resolves every lazy page", async () => {
     const loaders = lazyLoaders(getMonitorRoutes());
 
-    expect(loaders).toHaveLength(19);
+    expect(loaders).toHaveLength(21);
 
     for (const load of loaders) {
       expect((await load()).Component).toBeDefined();
@@ -413,6 +423,74 @@ describe("monitor routes", () => {
           ).not.toBeInTheDocument();
           expect(
             screen.queryByTestId("sessions-table"),
+          ).not.toBeInTheDocument();
+        },
+      );
+    });
+
+    describe("OAuth clients", () => {
+      /** Initializes the OAuth client management plugin with or without its token feature */
+      const setupOAuthClientManagement = ({
+        hasFeature,
+      }: {
+        hasFeature: boolean;
+      }) => {
+        hasPremiumFeature.mockImplementation(
+          (feature) => hasFeature || feature !== "session-management",
+        );
+        setupEnterpriseOnlyPlugin("monitor_oauth_client_management");
+      };
+
+      it("shows the upsell to an admin whose token lacks the session-management feature", async () => {
+        setupOAuthClientManagement({ hasFeature: false });
+
+        setup({ initialRoute: Urls.monitorOAuthClients() });
+
+        expect(
+          await screen.findByText(OAUTH_CLIENTS_UPSELL_TITLE),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByTestId("oauth-clients-page"),
+        ).not.toBeInTheDocument();
+      });
+
+      it.each([
+        Urls.monitorOAuthClients(),
+        `${Urls.monitorOAuthClients()}/some-id`,
+      ])(
+        "renders the page at %s with the session-management feature",
+        async (initialRoute) => {
+          setupOAuthClientManagement({ hasFeature: true });
+
+          setup({ initialRoute });
+
+          expect(
+            await screen.findByTestId("oauth-clients-page"),
+          ).toBeInTheDocument();
+          expect(
+            screen.queryByText(OAUTH_CLIENTS_UPSELL_TITLE),
+          ).not.toBeInTheDocument();
+        },
+      );
+
+      it.each([{ hasFeature: true }, { hasFeature: false }])(
+        "blocks the OAuth clients route when its guard denies (feature: $hasFeature)",
+        async ({ hasFeature }) => {
+          setupOAuthClientManagement({ hasFeature });
+
+          setup({
+            initialRoute: Urls.monitorOAuthClients(),
+            deny: ["CanAccessSessionManagement"],
+          });
+
+          expect(
+            await screen.findByTestId("unauthorized-marker"),
+          ).toBeInTheDocument();
+          expect(
+            screen.queryByTestId("oauth-clients-page"),
+          ).not.toBeInTheDocument();
+          expect(
+            screen.queryByText(OAUTH_CLIENTS_UPSELL_TITLE),
           ).not.toBeInTheDocument();
         },
       );

@@ -52,12 +52,14 @@
   (update-keys m u/->snake_case_en))
 
 (defn- db-row->client-config
-  "Convert a DB row from :model/OAuthClient to the protocol's ClientConfig shape.
-   Aliases :registration-access-token-hash as :registration-access-token so that
-   the oidc-provider library can find the hash where it expects it."
+  "Convert a DB row from :model/OAuthClient to the protocol's ClientConfig shape, plus `:revoked-at`, which the
+   oidc-provider library ignores. Aliases :registration-access-token-hash as :registration-access-token so that the
+   library can find the hash where it expects it."
   [row]
   (when row
-    (let [m          (select-and-kebab-keys row client-db-columns)
+    ;; read-only here: [[client-config->db-row]] writes `client-db-columns` alone, so the store can neither set nor
+    ;; clear a revocation
+    (let [m          (select-and-kebab-keys row (conj client-db-columns :revoked_at))
           token-hash (:registration-access-token-hash m)]
       (cond-> m
         token-hash (assoc :registration-access-token token-hash)))))

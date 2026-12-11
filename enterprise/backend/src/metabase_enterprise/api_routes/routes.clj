@@ -42,6 +42,7 @@
    [metabase-enterprise.metabot.api]
    [metabase-enterprise.metabot.api.routes]
    [metabase-enterprise.mfa.routes]
+   [metabase-enterprise.oauth-client-management.api]
    [metabase-enterprise.permission-debug.api]
    [metabase-enterprise.remote-sync.api]
    [metabase-enterprise.replacement.api]
@@ -164,6 +165,7 @@
    ;; feature gates setup paths. MFA verification lives under /api/session/mfa/* (OSS mount).
    "/mfa"                          metabase-enterprise.mfa.routes/routes
    "/browser-sandboxing"           metabase-enterprise.browser-sandboxing.api/routes
+   "/oauth-client-management"      (premium-handler metabase-enterprise.oauth-client-management.api/routes :session-management)
    "/permission_debug"             (premium-handler metabase-enterprise.permission-debug.api/routes :advanced-permissions)
    "/test-fixture"                 (premium-handler metabase-enterprise.data-testing.fixture-api/routes :transforms-testing)
    "/test-suite"                   (premium-handler metabase-enterprise.data-testing.suite-api/routes :transforms-testing)
