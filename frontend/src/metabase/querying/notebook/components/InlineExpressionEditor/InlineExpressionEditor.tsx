@@ -64,7 +64,7 @@ export function InlineExpressionEditor({
   const preview = useMemo(
     () =>
       draftPreview != null
-        ? { draftPreview, clauseType: previewClauseType, clauseIndex: null }
+        ? { draftPreview, clauseType: previewClauseType }
         : undefined,
     [draftPreview, previewClauseType],
   );
