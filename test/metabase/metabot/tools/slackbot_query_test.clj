@@ -151,6 +151,29 @@
               (is (str/includes? (:output result) "future tense"))
               (is (not (str/includes? (:output result) "source-table"))))))))))
 
+(deftest slackbot-tool-replaces-test
+  (testing "The visualization carries its query id and the query it replaces, and only a warned query is told to pass `replaces`"
+    (let [fake-query {:lib/type :mbql/query :database 1 :stages [{:source-table 10}]}
+          query      {:lib/type "mbql/query"
+                      :stages   [{:lib/type     "mbql.stage/mbql"
+                                  :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                  :aggregation  [["count" {}]]}]}
+          call-with  (fn [warnings args]
+                       (with-repr-stub!
+                         (fn [_external-query & _]
+                           {:structured-output (cond-> {:query-id "q-2" :query fake-query :result-columns []}
+                                                 warnings (assoc :notebook-warnings warnings))})
+                         #(call (merge {:reasoning "r" :query query} args))))]
+      (testing "a warned query"
+        (let [result (call-with ["The notebook has no control for stages[1].fields."] {})]
+          (is (=? {:query_id "q-2"} (get-in result [:data-parts 0 :data])))
+          (is (str/includes? (:output result) "pass `replaces` `q-2`"))))
+      (testing "a query with no warnings"
+        (is (not (str/includes? (:output (call-with nil {})) "replaces"))))
+      (testing "a rewrite"
+        (is (=? {:query_id "q-2" :replaces "q-1"}
+                (get-in (call-with nil {:replaces "q-1"}) [:data-parts 0 :data])))))))
+
 (deftest slackbot-tool-no-optional-fields-test
   (testing (str "When title/display are absent, the adhoc_viz data part omits them (doesn't\n"
                 "include them with nil values) but the link is still built and returned.")

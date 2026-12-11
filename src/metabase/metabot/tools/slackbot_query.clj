@@ -27,7 +27,10 @@
    [:title {:optional true} [:maybe :string]]
    [:display {:optional true
               :description "Visualization type for displaying the query results in Slack. Required in practice whenever the user asks for a chart or graph, and it must match any requested chart type. Valid values: 'table', 'bar', 'line', 'pie', 'area', 'row', 'scatter', 'funnel'. Use requested chart types like 'line', 'bar', 'area', 'pie', 'scatter', 'funnel', 'row', or 'table' when they fit the query. Omitting this field falls back to Metabase's default table display, so do not omit it for chart or graph requests. Only omit it when you intentionally want a plain table and the user did not request a chart type."}
-    [:maybe [:enum "table" "bar" "line" "pie" "area" "row" "scatter" "funnel"]]]])
+    [:maybe [:enum "table" "bar" "line" "pie" "area" "row" "scatter" "funnel"]]]
+   [:replaces {:optional true
+               :description "The query_id of an earlier query this one rewrites in the same reply. Slack then posts only this query's visualization, not both."}
+    [:maybe :string]]])
 
 (def ^:private tool-description
   "What the model is told this tool is. The `:query` contract is the main tool's; only what happens
@@ -54,18 +57,24 @@
      :scope       scope/agent-notebook-create
      :args        slackbot-query-schema})
 
-  (handle [_ {:keys [query title display]} _ctx]
+  (handle [_ {:keys [query title display replaces]} _ctx]
     (let [structured (:structured-output (tools/with-pipeline-errors
                                            (construct/execute-representations-query query {:preprocess-check? true})))
-          viz        (cond-> {:query (:query structured)
-                              :link  (streaming/query->question-url (:query structured) display)}
-                       title   (assoc :title title)
-                       display (assoc :display display))]
+          query-id   (:query-id structured)
+          warnings   (:notebook-warnings structured)
+          viz        (cond-> {:query    (:query structured)
+                              :link     (streaming/query->question-url (:query structured) display)
+                              :query_id query-id}
+                       title    (assoc :title title)
+                       display  (assoc :display display)
+                       replaces (assoc :replaces replaces))]
       {:output            (construct/notebook-query-output
-                           (str "Query created. The visualization will be posted as a separate "
-                                "follow-up message in the thread with the query results.")
-                           instruction-text
-                           (:notebook-warnings structured))
+                           (str "Query created with query_id `" query-id "`. The visualization will be posted as a "
+                                "separate follow-up message in the thread with the query results.")
+                           (cond-> instruction-text
+                             (seq warnings) (str "\nIf you rewrite this query as the notes below say, pass `replaces` `"
+                                                 query-id "` in that call, so Slack posts only the rewrite."))
+                           warnings)
        :structured-output structured
        :data-parts        [(streaming/adhoc-viz-part viz)]})))
 
