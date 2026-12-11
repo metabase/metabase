@@ -53,16 +53,6 @@
     {:body (json/decode (:body response) true)
      :headers (:headers response)}))
 
-(defn- slack-post-form
-  "POST form to slack."
-  [client endpoint payload]
-  (-> (http/post (str "https://slack.com/api" endpoint)
-                 {:headers     {"Authorization" (str "Bearer " (:token client))}
-                  :content-type "application/x-www-form-urlencoded; charset=utf-8"
-                  :form-params  payload})
-      :body
-      (json/decode true)))
-
 (def ^:private slack-token-error-codes
   "Error codes from Slack that indicate an invalid or revoked token."
   #{"invalid_auth" "account_inactive" "token_revoked" "token_expired" "not_authed"})
