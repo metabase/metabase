@@ -284,6 +284,20 @@
                       :data {:id (:id folder) :name "Deleted folder"}}]
                     (filter #(= "collection" (:model %)) dirty)))))))))
 
+(deftest dirty-lists-snippet-in-snippets-root-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (let [dirty (fn [model id]
+                    (filterv (comp #{[model id]} (juxt :model :id))
+                             (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))))]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (testing "the local changes list a new card in a synced collection"
+            (is (=? [{:name "Synced card" :sync_status "create"}] (dirty "card" (:id card)))))
+          (mt/with-temp [:model/NativeQuerySnippet snippet {:name "Root snippet"}]
+            (testing "the local changes list a new snippet in the root of the snippets namespace"
+              (is (=? [{:name "Root snippet" :sync_status "create"}] (dirty "nativequerysnippet" (:id snippet)))))))))))
+
 (deftest trash-question-used-by-synced-dashboard-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
