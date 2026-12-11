@@ -158,6 +158,25 @@
   [_ _database]
   nil)
 
+(defmulti unqualified-names-only-in-default-schema?
+  "Whether a table name without a schema, in SQL that runs on a connection opened with `details`, can name only a table
+  of `default-schema`, which is the [[default-schema]] that sync stored for the Database.
+
+  Return true only when both of these are certain:
+
+  - The warehouse looks for such a name in one schema, so the name is an error when that schema has no such table. This
+    is not so on a warehouse with a search path, or with a second schema to look in, such as `dbo` on SQL Server.
+  - The connection uses `default-schema`. The stored value can be older than `details`.
+
+  Workspaces refuse SQL with a name that may be a table of another schema. The default, false, keeps that refusal."
+  {:added "0.66.0" :arglists '([driver details default-schema])}
+  (fn [driver _details _default-schema] (driver/dispatch-on-initialized-driver driver))
+  :hierarchy #'driver/hierarchy)
+
+(defmethod unqualified-names-only-in-default-schema? :default
+  [_driver _details _default-schema]
+  false)
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                              Transforms                                                        |
 ;;; +----------------------------------------------------------------------------------------------------------------+

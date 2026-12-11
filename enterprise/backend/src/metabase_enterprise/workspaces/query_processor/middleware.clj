@@ -62,6 +62,7 @@
      - Phase 2: ~150ms per query when remappings exist (SQLGlot via GraalPy roundtrip).
        Amortized against query execution time, which is usually >150ms anyway."
   (:require
+   [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.api.common :as api]
@@ -183,9 +184,9 @@
 (defn- rewrite-compiled-map
   "Rewrite table references in a compiled query map ({:query sql, :params [...]}). Parses the
    complete SQL, replaces production schema/table refs with workspace equivalents, re-emits."
-  [driver compiled-map remappings]
+  [driver compiled-map replacements]
   (let [sql       (:query compiled-map)
-        rewritten (ws.table-remapping/rewrite-sql driver sql remappings)]
+        rewritten (ws.table-remapping/rewrite-sql driver sql replacements)]
     (assoc compiled-map :query rewritten)))
 
 (defn- rewrite-stages
@@ -198,12 +199,12 @@
    `:mbql-5-native-query-execution`, or converted with `[[lib/->legacy-native-query]]` otherwise,
    which rebuilds the legacy top-level `:native` from `(get-in query [:stages -1 :native])`.
    Either way, patching the stage is what reaches the driver."
-  [driver stages remappings]
+  [driver stages replacements]
   (mapv (fn [stage]
           (cond-> stage
             (and (= :mbql.stage/native (:lib/type stage))
                  (string? (:native stage)))
-            (update :native #(ws.table-remapping/rewrite-sql driver % remappings))
+            (update :native #(ws.table-remapping/rewrite-sql driver % replacements))
 
             (seq (:joins stage))
             (update :joins
@@ -211,7 +212,7 @@
                       (mapv (fn [join]
                               (cond-> join
                                 (seq (:stages join))
-                                (update :stages #(rewrite-stages driver % remappings))))
+                                (update :stages #(rewrite-stages driver % replacements))))
                             joins)))))
         stages))
 
@@ -262,7 +263,8 @@
    alike. This is the only place native SQL is rewritten.
 
    **Failure contract: fail closed.** On parse failure (via `rewrite-sql`) throws `ex-info`
-   with `:type qp.error-type/qp`. The query does not execute. There is deliberately no
+   with `:type qp.error-type/qp`. The query does not execute. Nor does one that names a table
+   without its schema when that may be a table with a workspace copy. There is deliberately no
    fallback to the original SQL — a silent pass-through would breach workspace isolation.
 
    Short-circuits when `enabled-for-db?` is false (no remappings) or
@@ -301,14 +303,15 @@
         (if (empty? remappings)
           (qp query rff)
           (let [driver  driver/*driver*
-                rewrite #(rewrite-compiled-map driver % remappings)
+                tables  (ws.table-remapping/table-replacements driver (ws.db/database database) remappings)
+                rewrite #(rewrite-compiled-map driver % tables)
                 query   (cond-> query
                           ;; Stage `:native` is the source of truth for native-origin
                           ;; SQL. `qp.execute/run` hands the native stage to the driver
                           ;; (as is, or converted to legacy `:native`), so this is the
                           ;; patch that actually reaches the warehouse.
                           (:lib/type query)
-                          (update :stages #(rewrite-stages driver % remappings))
+                          (update :stages #(rewrite-stages driver % tables))
 
                           ;; `:qp/compiled` is a compile-time snapshot, not re-derived
                           ;; at execute time. Read by `add-native-form-to-result-metadata`

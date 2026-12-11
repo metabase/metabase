@@ -423,6 +423,22 @@
               (setting/restore-cache!)
               (t2/delete! :model/TableRemapping :database_id db-id))))))))
 
+(deftest boot-names-the-source-database-that-the-config-file-sets-test
+  (testing "remappings stored without their source database get the one that the config file names at this boot"
+    (mt/with-premium-features #{:config-text-file :workspaces}
+      (mt/with-temp [:model/Database {db-id :id db-name :name} {:engine :mysql :details {}}]
+        (t2/insert! :model/TableRemapping {:database_id   db-id
+                                           :from_table_name "t"
+                                           :to_db         "ws"
+                                           :to_table_name "__t"})
+        (with-redefs-fn {#'advanced-config.file/config-from-disk
+                         (constantly {:version 1
+                                      :config  {:databases [{:name    db-name
+                                                             :engine  "mysql"
+                                                             :details {:host "localhost" :dbname "appdata"}}]}})}
+          advanced-config.file/boot-initialize!)
+        (is (= ["appdata"] (t2/select-fn-vec :from_db :model/TableRemapping :database_id db-id)))))))
+
 (deftest config-with-conflicting-schemas-is-refused-test
   (testing "a config whose databases[].settings and :workspace section name different schemas for one database is
             refused before anything is written, so no boot deletes the remap rows"

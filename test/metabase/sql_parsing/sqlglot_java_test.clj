@@ -142,6 +142,15 @@
           (is (= result (protocol/swap-tables graal dialect sql replacements)) "GraalPy")
           (is (= result (protocol/swap-tables java dialect sql replacements)) "Java"))))))
 
+(deftest replace-names-matches-graalpy-test
+  (testing "both parsers rewrite each replace_names case into the same SQL"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [{:keys [name sql dialect replacements expected]} (case-files/expanded-cases "replace_names")]
+        (testing (str name ", dialect " (pr-str dialect))
+          (is (= expected (protocol/replace-names graal dialect sql replacements)) "GraalPy")
+          (is (= expected (protocol/replace-names java dialect sql replacements)) "Java"))))))
+
 (deftest unparsed-commands-matches-graalpy-test
   (testing "both parsers give the same command words for each unparsed_commands case"
     (let [graal (sql-parsing/parser :sqlglot)
