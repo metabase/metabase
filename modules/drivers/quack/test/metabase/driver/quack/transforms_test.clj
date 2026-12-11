@@ -164,3 +164,51 @@
         (is (= [[2]] rows) "the replacement table's data is visible"))
       (driver/execute-raw-queries! :quack details
                                    ["DROP TABLE IF EXISTS tmp_replace_test"]))))
+
+;;; ===========================================================================
+;;; Transform tests: one held connection, always rolled back
+;;; ===========================================================================
+
+(deftest transforms-testing-feature-test
+  (is (true? (driver/database-supports? :quack :transforms/testing fake-db))))
+
+(deftest ^:live test-connection-temp-tables-test
+  (when (reachable?)
+    (let [table (driver/temp-table-name :quack)]
+      (testing "a temp table lives on the held connection, and queries see its names, types and rows"
+        (driver/do-with-test-connection
+         :quack fake-db
+         (fn [conn]
+           (driver/execute-on-connection!
+            :quack conn
+            (driver/compile-create-temp-table
+             :quack {:table table
+                     :query {:query "SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) t(n, s)" :params []}}))
+           (is (= {:columns [{:name "n" :database_type "INTEGER"} {:name "s" :database_type "VARCHAR"}]
+                   :rows    [[1 "a"] [2 "b"]]}
+                  (driver/query-on-connection :quack conn [(str "SELECT n, s FROM " table " ORDER BY n") []]
+                                              {:max-rows 2})))
+           (testing "the next statement on the connection runs after a result cut short by max-rows"
+             (is (= [[3]] (:rows (driver/query-on-connection :quack conn [(str "SELECT count(*)::INTEGER FROM " table) []]
+                                                             {})))))
+           (driver/execute-on-connection! :quack conn (driver/compile-drop-temp-table :quack table)))))
+      (testing "everything the test did is rolled back, and the connection goes back to the pool clean"
+        (driver/do-with-test-connection
+         :quack fake-db
+         (fn [conn] (driver/execute-on-connection! :quack conn ["CREATE TABLE mb_test_rollback_probe AS SELECT 1 AS v" []])))
+        (is (= [[0]] (run-sql "SELECT count(*)::INTEGER FROM duckdb_tables() WHERE table_name = 'mb_test_rollback_probe'")))
+        (is (= [[1]] (run-sql "SELECT 1"))))
+      (testing "a body that throws still rolls back"
+        (is (thrown? Exception
+                     (driver/do-with-test-connection
+                      :quack fake-db
+                      (fn [conn]
+                        (driver/execute-on-connection! :quack conn ["CREATE TABLE mb_test_rollback_probe AS SELECT 1 AS v" []])
+                        (driver/execute-on-connection! :quack conn ["SELECT * FROM no_such_table" []])))))
+        (is (= [[0]] (run-sql "SELECT count(*)::INTEGER FROM duckdb_tables() WHERE table_name = 'mb_test_rollback_probe'"))))
+      (testing "separate parameters are refused"
+        (driver/do-with-test-connection
+         :quack fake-db
+         (fn [conn]
+           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"does not support separate parameters"
+                                 (driver/query-on-connection :quack conn ["SELECT ?" [1]] {})))))))))

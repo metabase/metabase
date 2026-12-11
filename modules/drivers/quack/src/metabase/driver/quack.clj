@@ -335,6 +335,7 @@
                               :datetime-diff                 true
                               :metadata/key-constraints      true
                               :transforms/table              true
+                              :transforms/testing            true
                               :create-or-replace-table       true
                               :rename                        true
                               :atomic-renames                true
@@ -650,6 +651,34 @@
               ;; reduced here).
               (quack.client/execute-sql! cs sql))))))
     [{:rows-affected 0}]))
+
+;;; ---------------------------------------------------------------------------
+;;; Transform tests: one held connection inside a transaction that is always rolled back
+;;; ---------------------------------------------------------------------------
+;; Temp-table names and the CREATE TEMPORARY TABLE / DROP TABLE statements come from :sql. DuckDB has no savepoints,
+;; so, as on Redshift and MotherDuck, a failed statement aborts the transaction for every statement after it.
+
+(defmethod driver/do-with-test-connection :quack
+  [_driver database f]
+  (let [database (if (integer? database) (driver-api/cached-database database) database)]
+    (with-ssh-tunnel-conn-spec (database->details database)
+      (fn [conn-spec]
+        (quack.client/do-with-rolled-back-transaction
+         conn-spec
+         (fn [conn-id] (f {:conn-spec conn-spec, :conn-id conn-id})))))))
+
+(defmethod driver/execute-on-connection! :quack
+  [_driver {:keys [conn-spec conn-id]} [sql params]]
+  (assert-no-parameters! params)
+  (quack.client/exec-on-connection conn-spec conn-id sql)
+  {:rows-affected 0})
+
+(defmethod driver/query-on-connection :quack
+  [_driver {:keys [conn-spec conn-id]} [sql params] {:keys [max-rows]}]
+  (assert-no-parameters! params)
+  (let [{:keys [cols rows]} (quack.client/query-on-connection conn-spec conn-id sql max-rows)]
+    {:columns (mapv (fn [c] {:name (:name c), :database_type (:database-type c)}) cols)
+     :rows    (mapv vec rows)}))
 
 (defmethod driver/table-exists? :quack
   [_driver database {:keys [name schema] :as _table}]

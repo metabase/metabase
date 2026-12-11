@@ -444,6 +444,37 @@
               (catch Throwable _))
          (throw e))))))
 
+(defn do-with-rolled-back-transaction
+  "Call `f` with a held connection id inside `BEGIN`, and always `ROLLBACK` afterwards, whether `f` returns or
+  throws. A failed rollback is logged rather than thrown, and the connection is then discarded instead of pooled, so
+  the next borrower never gets a session still inside this transaction."
+  [conn-spec f]
+  (let [conn-id (borrow-conn! conn-spec)
+        clean?  (volatile! false)]
+    (try
+      (exec-on-connection conn-spec conn-id "BEGIN")
+      (try
+        (f conn-id)
+        (finally
+          (try
+            (exec-on-connection conn-spec conn-id "ROLLBACK")
+            (vreset! clean? true)
+            (catch Throwable e
+              (log/warnf "Failed to roll back the Quack transaction: %s" (ex-message e))))))
+      (finally
+        (if @clean?
+          (return-conn! conn-spec conn-id)
+          (discard-conn! conn-spec conn-id))))))
+
+(defn query-on-connection
+  "Run `sql` on the held `connection-id` and return `{:cols […] :rows […]}` with at most `max-rows` rows (all rows
+  when `max-rows` is nil)."
+  [conn-spec connection-id sql max-rows]
+  (let [first-batch (prepare conn-spec connection-id sql)]
+    {:cols (:cols first-batch)
+     :rows (into [] (if max-rows (take max-rows) identity)
+                 (reducible-rows conn-spec connection-id first-batch))}))
+
 (defmacro with-transaction
   "Run `body` on a held Quack connection inside `BEGIN`/`COMMIT`, rolling back
   on any exception. Binds `conn-id-sym` to the connection-id; each statement
