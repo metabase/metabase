@@ -392,6 +392,30 @@ describe("Notebook > custom filter editor", () => {
     );
   });
 
+  it("should ask before removing a filter whose formula has changes", async () => {
+    const { onUpdateQuestion, getUpdatedQuery } = setup();
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Remove Subtotal + Tax is greater than 100",
+      }),
+    );
+    expect(await screen.findByText(CLOSE_MODAL_TITLE)).toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard changes" }),
+    );
+    expect(getClauseNames(getUpdatedQuery()).filters).toEqual([
+      "Quantity is greater than 2",
+    ]);
+  });
+
   it("should close the editor when its filter is removed", async () => {
     const { getUpdatedQuery } = setup();
 
