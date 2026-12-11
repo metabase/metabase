@@ -93,6 +93,7 @@ async function setup({
 }
 
 const PANEL = { name: "List of expressions" };
+const UNSUPPORTED_TOOLTIP = "Not supported for this database";
 
 function getPanel() {
   return screen.getByRole("complementary", PANEL);
@@ -184,9 +185,17 @@ describe("Notebook > custom column editor > list of expressions", () => {
       screen.getByRole("button", { name: "Open list of expressions" }),
     );
     await openSnippetsTab();
-    expect(getSnippet("Count characters")).toBeEnabled();
+    const supported = getSnippet("Count characters");
+    expect(supported).toBeEnabled();
+    await userEvent.hover(supported);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
     const unsupported = getSnippet("Digits from text");
     expect(unsupported).toBeDisabled();
+    await userEvent.hover(unsupported);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      UNSUPPORTED_TOOLTIP,
+    );
 
     await userEvent.click(unsupported);
     unsupported.focus();
@@ -311,17 +320,25 @@ describe("Notebook > custom column editor > list of expressions", () => {
       screen.getByRole("button", { name: "Open list of expressions" }),
     );
     const panel = getPanel();
-    await userEvent.type(
-      within(panel).getByRole("textbox", {
-        name: "Search the list of expressions",
-      }),
-      "regexextract",
+    const search = within(panel).getByRole("textbox", {
+      name: "Search the list of expressions",
+    });
+    await userEvent.type(search, "coalesce");
+    await userEvent.hover(
+      within(panel).getByRole("link", { name: /^coalesce/ }),
     );
-    await userEvent.click(
-      within(panel).getByRole("link", {
-        name: /^regexExtract.*Not supported by this database/,
-      }),
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    await userEvent.clear(search);
+    await userEvent.type(search, "regexextract");
+    const unsupported = within(panel).getByRole("link", {
+      name: /^regexExtract.*Not supported for this database/,
+    });
+    await userEvent.hover(unsupported);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      UNSUPPORTED_TOOLTIP,
     );
+    await userEvent.click(unsupported);
 
     expect(
       within(panel).getByText("This database doesn't support regexExtract."),

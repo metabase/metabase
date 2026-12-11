@@ -22,7 +22,8 @@
   }
 
   &:disabled {
-    cursor: default;
+    /* the hover goes to the wrapper with the tooltip */
+    pointer-events: none;
 
     .icon,
     .name,

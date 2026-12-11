@@ -4,6 +4,7 @@ import { t } from "ttag";
 import visuallyHidden from "metabase/css/core/visually-hidden.module.css";
 import { Box, Icon, NavLink } from "metabase/ui";
 
+import { UnsupportedTooltip } from "../UnsupportedTooltip";
 import type { FunctionRowItem } from "../utils";
 
 import S from "./FunctionRow.module.css";
@@ -15,7 +16,7 @@ type FunctionRowProps = {
 
 /** Unsupported functions stay clickable, because their details say why they are unsupported. */
 export function FunctionRow({ row, onOpen }: FunctionRowProps) {
-  return (
+  const link = (
     <NavLink
       component="button"
       type="button"
@@ -31,7 +32,7 @@ export function FunctionRow({ row, onOpen }: FunctionRowProps) {
           {row.displayName}
           {!row.isSupported && (
             <Box component="span" className={visuallyHidden.visuallyHidden}>
-              {t`Not supported by this database`}
+              {t`Not supported for this database`}
             </Box>
           )}
           {row.matchedAlias !== undefined && (
@@ -55,4 +56,9 @@ export function FunctionRow({ row, onOpen }: FunctionRowProps) {
       onClick={() => onOpen(row)}
     />
   );
+
+  if (row.isSupported) {
+    return link;
+  }
+  return <UnsupportedTooltip>{link}</UnsupportedTooltip>;
 }

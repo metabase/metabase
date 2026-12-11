@@ -35,6 +35,11 @@
 }
 
 .unsupported {
+  &:hover {
+    /* the hover fill of NavLink has a more specific selector */
+    background-color: transparent !important;
+  }
+
   .section,
   .label,
   .description {
