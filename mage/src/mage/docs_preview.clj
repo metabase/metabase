@@ -90,9 +90,7 @@
     (if (str/blank? out) "(no branch)" out)))
 
 (defn- open-when-ready
-  "Opens the preview in the browser as soon as the dev servers are up, when Astro prints that it's ready. The browser's
-  own request renders the page. Waiting for that render to finish first could take minutes, so the tab would open
-  long after the writer had opened the preview and moved on to another page. Returns the future, to cancel it."
+  "Opens the preview in the browser when both dev servers listen. Returns the future, to cancel it."
   []
   (future
     (if (loop [tries 180]
