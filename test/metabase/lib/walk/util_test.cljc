@@ -1,5 +1,6 @@
 (ns metabase.lib.walk.util-test
   (:require
+   #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [metabase.lib.core :as lib]
@@ -10,6 +11,8 @@
    [metabase.lib.test-util.macros :as lib.tu.macros]
    [metabase.lib.walk.util :as lib.walk.util]
    [metabase.util.malli :as mu]))
+
+#?(:cljs (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
 
 (deftest ^:parallel all-source-table-ids-test
   (testing (str "make sure that `all-table-ids` can properly find all Tables in the query, even in cases where a map "
@@ -508,3 +511,87 @@
     (let [query (native-query-with-tags meta/metadata-provider {"snippet: ghost" (snippet-tag "ghost" 999)})]
       (is (= #{999}
              (:snippet (lib/all-referenced-entity-ids-recursive query)))))))
+
+(defn- replace-card-ids-provider []
+  (lib.tu/mock-metadata-provider
+   meta/metadata-provider
+   {:cards (for [[id card-name] [[1 "Venues"] [2 "Categories"] [3 "Venue count"] [4 "Untouched"]
+                                 [10 "Venues, copied"] [20 "Categories copy"] [30 "Count copy"]]]
+             {:id            id
+              :name          card-name
+              :type          (if (#{3 30} id) :metric :question)
+              :database-id   (meta/id)
+              :dataset-query (cond-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                               (#{3 30} id) (lib/aggregate (lib/count)))})}))
+
+(deftest ^:parallel replace-card-ids-mbql-test
+  (let [mp       (replace-card-ids-provider)
+        query    (-> (lib/query mp (lib.metadata/card mp 1))
+                     (lib/join (lib/join-clause (lib.metadata/card mp 2)
+                                                [(lib/= (meta/field-metadata :venues :category-id)
+                                                        (meta/field-metadata :categories :id))]))
+                     (lib/aggregate (lib.metadata/metric mp 3))
+                     lib/append-stage
+                     (lib/join (lib/join-clause (lib.metadata/card mp 4)
+                                                [(lib/= (meta/field-metadata :venues :id)
+                                                        (meta/field-metadata :venues :id))])))
+        replaced (lib/replace-card-ids query {1 10, 2 20, 3 30})]
+    (testing "the source card of a stage, the source card of a join and the card of a metric are replaced"
+      (is (=? {:stages [{:source-card 10
+                         :joins       [{:stages [{:source-card 20}]}]
+                         :aggregation [[:metric {} 30]]}
+                        {:joins [{:stages [{:source-card 4}]}]}]}
+              replaced)))
+    (testing "every card the query reads is replaced, and a card the map leaves out is kept"
+      (is (= #{4 10 20 30} (lib/all-source-card-ids replaced))))
+    (testing "an empty map changes nothing"
+      (is (= query (lib/replace-card-ids query {}))))))
+
+(deftest ^:parallel replace-card-ids-native-test
+  (let [mp       (replace-card-ids-provider)
+        query    (lib/native-query mp (str "SELECT * FROM {{#1-venues}} v JOIN {{ #4 }} u ON v.ID = u.ID"
+                                           " [[WHERE v.ID IN (SELECT ID FROM {{ #1 }}) AND v.NAME = {{  name}}]]"
+                                           " -- {{#1}} in a comment"))
+        tag-ids  (into {} (map (juxt :name :id)) (lib/template-tags query))
+        replaced (lib/replace-card-ids query {1 10})]
+    (testing "a card tag gets the new card's id in its SQL text, its name and its card id, and keeps its slug"
+      (is (= (str "SELECT * FROM {{#10-venues}} v JOIN {{ #4 }} u ON v.ID = u.ID"
+                  " [[WHERE v.ID IN (SELECT ID FROM {{ #10 }}) AND v.NAME = {{  name}}]]"
+                  " -- {{#1}} in a comment")
+             (lib/raw-native-query replaced)))
+      (is (=? {"#10-venues" {:display-name "#10 Venues", :card-id 10, :id (tag-ids "#1-venues")}
+               "#4"         {:card-id 4, :id (tag-ids "#4")}
+               "#10"        {:display-name "#10", :card-id 10, :id (tag-ids "#1")}
+               "name"       {:id (tag-ids "name")}}
+              (into {} (map (juxt :name identity)) (lib/template-tags replaced)))))
+    (testing "the tags are those the SQL text names"
+      (is (= (set (map :name (lib/template-tags replaced)))
+             (set (map :name (lib/template-tags (lib/with-native-query replaced (lib/raw-native-query replaced))))))))
+    (testing "a stage with no card tag of the map is left as it is"
+      (is (= query (lib/replace-card-ids query {2 20}))))
+    (testing "the new card needs no metadata"
+      (is (str/starts-with? (lib/raw-native-query (lib/replace-card-ids query {1 99})) "SELECT * FROM {{#99-venues}} v")))
+    (testing "two tags that come to name one card under one name become one"
+      (let [query (lib/native-query mp "SELECT * FROM {{#1}} a JOIN {{#2}} b ON a.ID = b.ID")]
+        (is (= ["#10"] (map :name (lib/template-tags (lib/replace-card-ids query {1 10, 2 10})))))))))
+
+(defn- with-tag-display-name
+  [query tag-name display-name]
+  (lib/with-template-tags query (mapv #(cond-> % (= tag-name (:name %)) (assoc :display-name display-name))
+                                      (lib/template-tags query))))
+
+(deftest ^:parallel replace-card-ids-native-round-trip-test
+  (let [mp    (replace-card-ids-provider)
+        query (-> (lib/native-query mp (str "SELECT *\n  FROM {{ #1-venues }} v\n  JOIN {{#2}} c ON v.CATEGORY_ID = c.ID"
+                                            "\n [[ WHERE v.ID = {{ id }} ]] /* {{#1}} */ -- {{ #2 }}"))
+                  (with-tag-display-name "#2" "Categories, by hand"))
+        there (lib/replace-card-ids query {1 10, 2 20})
+        back  (lib/replace-card-ids there {10 1, 20 2})]
+    (testing "a card tag keeps a display name set by hand, and a default one follows the new name"
+      (is (=? {"#10-venues" {:display-name "#10 Venues"}
+               "#20"        {:display-name "Categories, by hand"}}
+              (into {} (map (juxt :name identity)) (lib/template-tags there)))))
+    (testing "replacing the ids and then replacing them back gives the query unchanged"
+      (is (= query back)))
+    (testing "and the same the other way round"
+      (is (= there (lib/replace-card-ids back {1 10, 2 20}))))))
