@@ -6,6 +6,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.collections.curation :as collections.curation]
+   [metabase.collections.schema :as collections.schema]
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
@@ -120,12 +121,13 @@
 
 (mu/defn scored-search-rows
   "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first, with `is_curated`: whether the
-  row is curated when, of the official signals, only [[collections.curation/official-signals]] count.
+  row is curated when, of the official signals, only those in `counted` count.
   The prepared `scorers` map supplies each score's SQL expression."
   [index-table   :- [:or :keyword :string]
    search-ctx    :- search.config/SearchContext
    search-string :- [:maybe :string]
-   scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]]
+   scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]
+   counted       :- ::collections.schema/official-signals]
   ;; On PostgreSQL, bound textless sorts with a SQL LIMIT, which turns the full sort into a top-N heapsort. The JDBC
   ;; `:max-rows` cap only limits the rows returned: the server still sorts every match. A SQL LIMIT can produce a
   ;; slower join plan for keyword searches, so those keep the JDBC cap alone.
@@ -134,7 +136,8 @@
                          (appdb.query/base-filtered-query index-table search-ctx search-string
                                                           [:legacy_input
                                                            [(collections.curation/curated-index-honeysql
-                                                             #(keyword (str "search_index." (name %))))
+                                                             #(keyword (str "search_index." (name %)))
+                                                             counted)
                                                             :is_curated]]))
                  (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit search.config/*db-max-results*))
                :max-rows search.config/*db-max-results*)))

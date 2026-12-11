@@ -1156,3 +1156,48 @@
     (testing "while it isn't, the verified filter keeps verified rows"
       (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
         (is (= [:= :verified true] (verified-clause)))))))
+
+(deftest curated-follows-mark-official-test
+  (mt/with-premium-features #{:semantic-search :remote-sync}
+    (with-open [_ (semantic.tu/open-temp-index!)]
+      (let [card  (first (semantic.tu/mock-documents))
+            doc   (fn [id doc-name signals]
+                    (merge (assoc card
+                                  :id              id
+                                  :name            doc-name
+                                  :searchable_text doc-name
+                                  :embeddable_text doc-name
+                                  :legacy_input    (assoc (:legacy_input card)
+                                                          :id id :name doc-name :curated (:curated signals)))
+                           signals))
+            label {1 "official" 2 "synced" 3 "verified" 4 "plain" 5 "unexplained"}]
+        (is (= {"card" 5}
+               (semantic.tu/upsert-index!
+                [(doc 1 "markofficial official card" {:official_collection true :curated true})
+                 (doc 2 "markofficial synced card" {:is_remote_synced true :curated true})
+                 (doc 3 "markofficial verified card" {:verified true :curated true})
+                 (doc 4 "markofficial plain card" {:curated false})
+                 (doc 5 "markofficial unexplained card" {:curated true})])))
+        (mt/with-dynamic-fn-redefs [semantic.index/filter-read-permitted identity]
+          (let [search         #(semantic.tu/query-index (merge {:search-string          "markofficial"
+                                                                 :vector-search-strategy :brute-force}
+                                                                %))
+                curated-filter #(into #{} (map (comp label :id)) (search {:curated? true}))
+                curated-flags  #(into {} (map (juxt (comp label :id) :curated)) (search {}))]
+            (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git"]
+              (testing "while synced content is official"
+                (mt/with-temporary-setting-values [git-sync-mark-official true]
+                  (testing "the curated filter keeps synced content, and a row that no signal makes curated"
+                    (is (= #{"synced" "unexplained"} (curated-filter))))
+                  (testing "results call synced content curated, and a row that no signal makes curated"
+                    (is (= {"official" false "synced" true "verified" false "plain" false "unexplained" true}
+                           (curated-flags))))))
+              (testing "while it isn't"
+                (mt/with-temporary-setting-values [git-sync-mark-official false]
+                  (testing "the curated filter keeps Official collections, verified items, and a row that no signal
+                           makes curated"
+                    (is (= #{"official" "verified" "unexplained"} (curated-filter))))
+                  (testing "results call Official collections, verified items, and a row that no signal makes curated
+                           curated"
+                    (is (= {"official" true "synced" false "verified" true "plain" false "unexplained" true}
+                           (curated-flags)))))))))))))

@@ -9,6 +9,7 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.search.config :as search.config]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (def ^:private seconds-in-a-day 86400)
@@ -155,7 +156,7 @@
       (and (counted :is_remote_synced) (premium-features/has-feature? :remote-sync))
       (conj :is_remote_synced))))
 
-(defn verified-counts?
+(mu/defn verified-counts? :- :boolean
   "Whether verification is one of the official signals that count."
   []
   (contains? (collections.curation/official-signals) :verified))

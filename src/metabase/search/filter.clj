@@ -112,7 +112,8 @@
     [:= [:inline 0] [:inline 1]]))
 
 (defmethod where-clause* ::curated [_ _k _v]
-  (collections.curation/curated-index-honeysql #(keyword (str "search_index." (name %)))))
+  (collections.curation/curated-index-honeysql #(keyword (str "search_index." (name %)))
+                                               (collections.curation/official-signals)))
 
 (defmethod where-clause* ::date-range [_ k v] (date-range-filter-clause k v))
 

@@ -667,9 +667,9 @@
                             (if (contains? (collections.curation/official-signals) :verified)
                               [:= :verified verified]
                               [:= [:inline 1] [:inline 0]]))]
-    ;; "Verified or curated content" — precomputed flag (collections.curation/curated?), narrowed to the official
-    ;; signals that count now
-    [:curated             (when curated? (collections.curation/curated-index-honeysql identity))]
+    [:curated             (when curated?
+                            (collections.curation/curated-index-honeysql identity
+                                                                         (collections.curation/official-signals)))]
     ;; search.impl sets :models to the applicable models; an empty (but present) set means filters left no
     ;; applicable model (e.g. curated + non-curatable entity-types), so match nothing rather than omitting the
     ;; predicate (= all models)
@@ -988,8 +988,11 @@
         {:keys [ctes query]} (flatten-ctes hybrid-query)
         all-ctes (conj ctes [:hybrid_results query])
         full-query {:with all-ctes
-                    :select [:id :model_id :model :content :verified :legacy_input :semantic_rank :semantic_distance :keyword_rank
-                             [(collections.curation/curated-index-honeysql identity) :is_curated]]
+                    :select [:id :model_id :model :content :verified :legacy_input
+                             :semantic_rank :semantic_distance :keyword_rank
+                             [(collections.curation/curated-index-honeysql identity
+                                                                           (collections.curation/official-signals))
+                              :is_curated]]
                     :from [[:hybrid_results :search_index]]
                     :limit (semantic-settings/semantic-search-results-limit)}]
     (cond-> (scoring/with-scores search-context scorers full-query)

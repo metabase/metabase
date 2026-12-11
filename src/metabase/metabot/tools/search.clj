@@ -49,7 +49,8 @@
               "transform"))
 
 (defn- postprocess-search-result
-  "Transform a single search result to match the appropriate entity-specific schema."
+  "Transform a single search result to match the appropriate entity-specific schema, keeping `:curated` (from the
+  appdb and semantic engines) and `:data_layer` (tables only) where the result carries them."
   [{:keys [verified moderated_status collection curated data_layer can_write scores] :as result}]
   (let [model (:model result)
         counted (collections.curation/official-signals)
@@ -58,9 +59,6 @@
         collection-info (cond-> (select-keys collection [:id :name :authority_level])
                           (not (contains? counted :official_collection))
                           (m/update-existing :authority_level (constantly nil)))
-        ;; Curation signals beyond verified, so the LLM can see *why* content is curated. `:curated` is
-        ;; the query-time curated flag (present on the appdb/semantic engines); `:data_layer` is table-only.
-        ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
         official? (or (= "official" (:authority_level collection-info))
                       (and (contains? counted :is_remote_synced)
                            (true? (:is_remote_synced collection))))

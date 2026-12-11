@@ -12,6 +12,14 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
+(mr/def ::curation-gates
+  "Which curation signals count, as [[metabase.metabot.curation/feature-gates]] gives them."
+  [:map {:closed true}
+   [:verified?      :boolean]
+   [:official?      :boolean]
+   [:remote-synced? :boolean]
+   [:library?       :boolean]])
+
 (mr/def ::role
   [:enum
    {:encode/api-request u/->snake_case_en

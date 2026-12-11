@@ -6,6 +6,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.test-utils :as collections.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -721,7 +722,8 @@
               (is (= [2 9 10] (mapv :id (search.engine/results ctx)))))
             (testing "The database query itself applies the cap"
               (is (= 3 (count (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
-                                                            (scoring/scorers ctx {}))))))
+                                                            (scoring/scorers ctx {})
+                                                            (collections.curation/official-signals))))))
             (testing "The cap does not affect a later query on the same connection"
               (is (= 4 (count (t2/query {:select [:model_id]
                                          :from   [(search.index/active-table)]
@@ -738,7 +740,8 @@
               (binding [search.config/*db-max-results* 0]
                 (is (empty? (search.engine/results ctx)))
                 (is (empty? (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
-                                                          (scoring/scorers ctx {}))))))))))))
+                                                          (scoring/scorers ctx {})
+                                                          (collections.curation/official-signals))))))))))))
 
 (deftest candidate-window-precedes-post-query-permissions-test
   (search.tu/with-temp-index-table

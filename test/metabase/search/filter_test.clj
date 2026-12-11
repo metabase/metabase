@@ -155,7 +155,20 @@
                      [:in :search_index.root_collection_type
                       ["library-metrics" "library-dashboards" "library-data" "library"]]]
                     [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
-                  false]]
+                  false]
+                 [:not
+                  [:coalesce
+                   [:or
+                    [:is :search_index.verified true]
+                    [:is :search_index.official_collection true]
+                    [:is :search_index.is_remote_synced true]
+                    [:and
+                     [:or
+                      [:is [:inline false] true]
+                      [:in :search_index.root_collection_type
+                       ["library-metrics" "library-dashboards" "library-data" "library"]]]
+                     [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
+                   false]]]
                 [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
                 [:or
                  [:= nil :search_index.dashboard_id]
@@ -202,7 +215,20 @@
                      [:in :search_index.root_collection_type
                       ["library-metrics" "library-dashboards" "library-data" "library"]]]
                     [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
-                  false]]]
+                  false]
+                 [:not
+                  [:coalesce
+                   [:or
+                    [:is :search_index.verified true]
+                    [:is :search_index.official_collection true]
+                    [:is :search_index.is_remote_synced true]
+                    [:and
+                     [:or
+                      [:is [:inline false] true]
+                      [:in :search_index.root_collection_type
+                       ["library-metrics" "library-dashboards" "library-data" "library"]]]
+                     [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
+                   false]]]]
                (:curated? (into {} (search.filter/filter-clauses {:models ["card"], :curated? true})))))))))
 
 (deftest ^:parallel personal-collections-where-clause-set-based-test

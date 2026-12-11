@@ -192,3 +192,7 @@
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]
      [:parent_id {:optional true} [:maybe ::lib.schema.id/collection]]]]])
+
+(mr/def ::official-signals
+  "A set of the official signals that count, of `:verified`, `:official_collection` and `:is_remote_synced`."
+  [:set [:enum :verified :official_collection :is_remote_synced]])

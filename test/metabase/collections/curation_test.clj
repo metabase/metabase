@@ -11,7 +11,8 @@
   (testing "official-collection content is curated"
     (is (collections.curation/curated? {:model "card" :official_collection true})))
   (testing "remote-synced collection content is curated while its signal counts"
-    (is (collections.curation/curated? {:model "card" :is_remote_synced true} collections.curation/all-official-signals))
+    (is (collections.curation/curated? {:model "card" :is_remote_synced true}
+                                       collections.curation/all-official-signals))
     (is (collections.curation/curated? {:model "dashboard" :is_remote_synced true}
                                        collections.curation/all-official-signals)))
   (testing "plain content is not curated"
@@ -39,7 +40,7 @@
                                             collections.curation/all-official-signals)))
     (is (not (collections.curation/curated? {:model "table" :is_published 0 :data_layer "final"})))))
 
-(deftest curated?-counts-only-counted-official-signals-test
+(deftest ^:parallel curated?-counts-only-counted-official-signals-test
   (testing "an official signal that doesn't count doesn't curate"
     (is (not (collections.curation/curated? {:model "card" :verified true} #{:is_remote_synced})))
     (is (not (collections.curation/curated? {:model "card" :official_collection true} #{:is_remote_synced})))

@@ -312,7 +312,7 @@
     :verified                {:type :verified, :supported-value? #{true}, :required-feature :content-verification}
     ;; "Verified or curated content", the browse and search curated filters and Metabot's setting. Backed by the
     ;; precomputed `curated` index column (an OR over verified + official + remote-synced + library/published,
-    ;; computed at ingestion), narrowed to the official signals that count now. No :required-feature: the column is
+    ;; computed at ingestion). No :required-feature: the column is
     ;; written at ingestion, and its signals stay set after their features are gone.
     :curated                 {:type :curated, :context-key :curated?, :supported-value? #{true}}
     :display-type            {:type :list, :field "display_type"}}))

@@ -17,11 +17,13 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.walk :as lib.walk]
    [metabase.metabot.db :as metabot.db]
+   [metabase.metabot.schema :as metabot.schema]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.util :as u]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -76,7 +78,7 @@
    :official?      :official_collection
    :remote-synced? :is_remote_synced})
 
-(defn- feature-gates
+(mu/defn feature-gates :- ::metabot.schema/curation-gates
   "Which curation signals count now: each whose feature the licence grants, and of the official signals, only those
   in [[curation/official-signals]]. The signals are read live from the source tables, where a review, an official or
   remote-synced collection, or a Library stays after a downgrade, so each one counts only while its feature is

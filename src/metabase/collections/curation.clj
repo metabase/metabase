@@ -9,7 +9,9 @@
   `metabase.metabot.curation`, since this foundational module shouldn't reference those higher-level models.)"
   (:require
    [metabase.collections.models.collection :as collection]
-   [metabase.remote-sync.core :as remote-sync]))
+   [metabase.collections.schema :as collections.schema]
+   [metabase.remote-sync.core :as remote-sync]
+   [metabase.util.malli :as mu]))
 
 (def library-root-collection-types
   "Collection `type`s (as strings) whose members count as library content."
@@ -32,7 +34,7 @@
   content."
   #{:verified :official_collection :is_remote_synced})
 
-(defn official-signals
+(mu/defn official-signals :- ::collections.schema/official-signals
   "The official signals that count: `#{:is_remote_synced}` while synced content is official, and otherwise
   `#{:verified :official_collection}`."
   []
@@ -40,7 +42,7 @@
     #{:is_remote_synced}
     #{:verified :official_collection}))
 
-(defn curated?
+(mu/defn curated? :- :boolean
   "Whether the given curation-signal map is curated. THIS IS THE AUTHORITATIVE RULE.
   Reads `:model` `:verified` `:official_collection` `:is_remote_synced` `:is_published` `:root_collection_type`
   `:data_layer`.
@@ -63,9 +65,10 @@
   only on reindex / via the migration above. Only cards and dashboards carry `is_remote_synced`.
 
   Of [[all-official-signals]], only those in `counted` count; `counted` defaults to [[official-signals]]."
-  ([signals]
+  ([signals :- :map]
    (curated? signals (official-signals)))
-  ([{:keys [model verified official_collection is_remote_synced is_published root_collection_type data_layer]} counted]
+  ([{:keys [model verified official_collection is_remote_synced is_published root_collection_type data_layer]} :- :map
+    counted :- ::collections.schema/official-signals]
    ;; No feature gate: the index stores this result at ingestion, and a signal stays set after its feature is gone
    ;; (an official or remote-synced collection keeps its flag), so the stored flag can count content that the
    ;; feature-gated checks no longer count.
@@ -108,13 +111,16 @@
   [col signal]
   (if (= signal :is_published) [:inline false] (col signal)))
 
-(defn curated-index-honeysql
-  "HoneySQL that is true for the rows of a search index that are curated when, of the official signals, only
-  [[official-signals]] count. `col` resolves a column key, such as `:curated` or `:model`, to an index column. A row
-  of the `table` model keeps its stored `curated` value."
-  [col]
-  [:and
-   [:= (col :curated) true]
-   [:or
-    [:= (col :model) "table"]
-    (curated-honeysql (partial non-table-index-column col))]])
+(mu/defn curated-index-honeysql :- vector?
+  "HoneySQL that is true for the rows of a search index whose stored `curated` is true, except those that only official
+  signals outside `counted` make curated. `col` resolves a column key, such as `:curated` or `:model`, to an index
+  column. A row of the `table` model keeps its stored `curated` value."
+  [col     :- ifn?
+   counted :- ::collections.schema/official-signals]
+  (let [signal-col (partial non-table-index-column col)]
+    [:and
+     [:= (col :curated) true]
+     [:or
+      [:= (col :model) "table"]
+      (curated-honeysql signal-col counted)
+      [:not (curated-honeysql signal-col all-official-signals)]]]))
