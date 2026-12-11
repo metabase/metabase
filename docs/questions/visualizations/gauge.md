@@ -34,7 +34,7 @@ To build a gauge chart, you'll need:
 
   In this case, the gauge chart will use the metric in the first column ("Sum of quantity"). To change the metric, go to the editor and drag the metric you want to the first position in the Summarize block.
 
-- One or more ranges for the metric, for example "Low", "Medium", "High". Currently, Metabase only supports defining static ranges (you can't set range boundaries based on another query).
+- One or more ranges for the metric, for example "Low", "Medium", "High". A range boundary can be a number, a value from another column of the same query, or a value from another question. See [Gauge chart settings](#gauge-chart-settings).
 
 ![Gauge chart](https://cdn.metabase.com/docs/2f5bb1f46b01a2af7fa5aa5a05b27aeac1ab51b0e45c6c0ce4a669ff7fe8855a/gauge-labeled.png)
 
@@ -43,6 +43,8 @@ To build a gauge chart, you'll need:
 You can set the ranges, their colors, and optional labels in chart settings.
 
 To open the chart settings, click on the **Visualization** icon at the bottom left of the screen.
+
+To take a range boundary from your data instead of typing a number, click the **Pick a dynamic value** icon in the **Min** or **Max** field of the range. Then select a column with **Value from this question**, or pick a metric, a measure, or a saved question with **Value from another question**. Not every question can be a source. See [Sources that can be a goal](./visualization-settings/goal-lines.md#sources-that-can-be-a-goal).
 
 [Format options](./visualization-settings/formatting.md) will apply to both the result of the query and the range boundaries:
 
@@ -59,5 +61,3 @@ Formatting the result as a percentage doesn't show it as a percentage of the gau
 - Metabase doesn't support setting alerts for when a metric moves from one region of the gauge chart to another. Consider using a [progress bar](./progress-bar.md) to create an alert when your metric reaches a certain value.
 
 - Gauge charts don't support breakouts. Depending on your use case, consider using a [bar chart with a goal line](./visualization-settings/goal-lines.md).
-
-- Gauge chart ranges can't be set based on results of another query.
