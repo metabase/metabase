@@ -32,6 +32,29 @@
   }
 }
 
+.describedCard:focus-visible {
+  /* Inset, as the dashboard card clips anything outside it. */
+  outline: 2px solid var(--mb-color-input-focus);
+  outline-offset: -4px;
+  border-radius: 0.5rem;
+}
+
+/* Gives way to the tooltip of anything inside the card. Open tooltips are
+   siblings in the portal container. */
+.cardTooltip:has(~ [role="tooltip"]),
+[role="tooltip"] ~ .cardTooltip {
+  display: none;
+}
+
 .titleIcon {
   flex: 0 0 auto;
+  align-self: center;
+}
+
+/* A browser centers a clamped line before it adds the ellipsis, which then
+   sticks out of the box and gets clipped. This widens the box by the room an
+   ellipsis needs, without moving or widening the text. */
+.ellipsisRoom {
+  margin-inline: -1em;
+  padding-inline: 1em;
 }
