@@ -353,7 +353,8 @@
             task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
                                  (fn [report]
                                    (with-open [repo (remote-sync.settings/repository)]
-                                     (sync/pull! repo branch (tasks/base-version) {:report report}))))]
+                                     (sync/pull! repo branch (tasks/base-version)
+                                                 {:force? true :report report}))))]
         (cond-> {:success true} task (assoc :task_id (:id task))))
       {:success true})))
 
