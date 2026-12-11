@@ -369,7 +369,7 @@ Your Metabase has one main branch, which is what people see by default. To chang
 
 Only admins can use worktrees, but anyone with [write access to your repository](#treat-write-access-to-your-repository-like-admin-access) can create branches and push changes.
 
-![The Worktrees page in Data Studio, with the main branch at the top and a list of worktrees below it. One worktree is marked as your checkout.](./images/worktrees.png)
+![The Worktrees page in Data Studio, with the main branch at the top and a list of worktrees below it. One worktree is marked as your checkout.](https://cdn.metabase.com/docs/445e574a0696ef73e749a3a55501ebbfeec0ce82105ce2d0725d18fbedc37f61/worktrees.png)
 
 Worktrees are only available when your Metabase is set to **Pull and push changes**. To switch to **Pull changes only**, you must delete your worktrees first.
 
@@ -407,7 +407,7 @@ Multiple admins can check out the same worktree. Everyone on a worktree sees the
 3. (Optional) Enter a commit message.
 4. Click **Push**.
 
-![The Push changes dialog, with one added metric listed under Changes, a commit message field, and a Push button.](./images/worktree-push-changes.png)
+![The Push changes dialog, with one added metric listed under Changes, a commit message field, and a Push button.](https://cdn.metabase.com/docs/40a8956e7905c6fffb54484627758e4ca32f52f3b0e46125829ee9686cdf26b0/worktree-push-changes.png)
 
 Metabase commits your changes to the worktree's branch. To merge your changes into the main branch:
 
