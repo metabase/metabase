@@ -818,16 +818,26 @@
   (testing (str "a saved test whose subject's Database is gone, as a concurrent delete leaves it, depends on its "
                 "subject alone")
     (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}
-                   :model/CardTest saved-test    {:card_id      card-id
+                   :model/CardTest rows-test     {:card_id      card-id
                                                   :inputs       [(rows-input {:name "ORDERS"})]
+                                                  :expectations []}
+                   :model/CardTest sql-test      {:card_id      card-id
+                                                  :inputs       [(sql-input {:name "ORDERS"} "SELECT * FROM products")]
                                                   :expectations []}]
-      (let [dependencies-on (fn [database-id]
+      (let [dependencies-on (fn [saved-test database-id]
                               (let [spec       (assoc (data-testing.models/saved-test-spec :model/CardTest)
                                                       :database-id (constantly database-id))
                                     [hydrated] (#'data-testing.deps/hydrate spec [saved-test])]
                                 (#'data-testing.deps/saved-test-dependencies hydrated)))]
-        (testing "premise: on the subject's own Database, the input has an edge to its table"
-          (is (= {:card #{card-id} :table #{(mt/id :orders)} :test-fixture #{}}
-                 (dependencies-on (mt/id)))))
-        (is (= {:card #{card-id} :table #{} :test-fixture #{}}
-               (dependencies-on Integer/MAX_VALUE)))))))
+        (testing "with a rows input"
+          (testing "premise: on the subject's own Database, the input has an edge to its table"
+            (is (= {:card #{card-id} :table #{(mt/id :orders)} :test-fixture #{}}
+                   (dependencies-on rows-test (mt/id)))))
+          (is (= {:card #{card-id} :table #{} :test-fixture #{}}
+                 (dependencies-on rows-test Integer/MAX_VALUE))))
+        (testing "with a SQL input"
+          (testing "premise: on the subject's own Database, the input has edges to its table and to what its SQL reads"
+            (is (= {:card #{card-id} :table #{(mt/id :orders) (mt/id :products)} :test-fixture #{}}
+                   (dependencies-on sql-test (mt/id)))))
+          (is (= {:card #{card-id} :table #{} :test-fixture #{}}
+                 (dependencies-on sql-test Integer/MAX_VALUE))))))))

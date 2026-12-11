@@ -92,11 +92,11 @@
      {test-type #{subject-id}})
    {:test-fixture (into #{} (keep fixture-ids) (data-testing.fixture/fixture-ids inputs))}
    (when metadata-provider
-     (dependencies/merge-dependencies
-      {:table (input-table-ids inputs
-                               (get tables database-id [])
-                               (:default-schema (lib.metadata.protocols/database metadata-provider)))}
-      (sql-input-dependencies inputs metadata-provider)))))
+     (let [database (lib.metadata.protocols/database metadata-provider)]
+       (dependencies/merge-dependencies
+        {:table (input-table-ids inputs (get tables database-id []) (:default-schema database))}
+        (when database
+          (sql-input-dependencies inputs metadata-provider)))))))
 
 (mu/defn- hydrate :- SavedTests
   "The saved tests `saved-tests`, of the model whose saved-test spec is `test-spec`. Each test has in its metadata its
