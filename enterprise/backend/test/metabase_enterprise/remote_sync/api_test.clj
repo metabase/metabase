@@ -140,8 +140,8 @@
             (is (= "main" (remote-sync.settings/git-sync-branch)))
             (is (= [false] @lookups))))))))
 
-(deftest read-only-setup-replaces-library-with-branch-test
-  (testing "read-only setup from branch without Library removes the synced Library and its content"
+(deftest read-only-setup-keeps-library-branch-lacks-test
+  (testing "read-only setup from branch without Library keeps the synced Library and its content"
     (remote-sync.tu/with-repository [url]
       (mt/with-model-cleanup [:model/Card :model/Collection :model/RemoteSyncTask]
         (mt/with-additional-premium-features #{:remote-sync :library}
@@ -160,8 +160,49 @@
                                                                :git-sync-type   "read-only"
                                                                :collections        nil})]
                   (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
-                (is (not (t2/exists? :model/Collection :id (:id library))))
-                (is (not (t2/exists? :model/Card :id (:id card))))))))))))
+                (is (t2/exists? :model/Collection :id (:id library)))
+                (is (t2/exists? :model/Card :id (:id card)))))))))))
+
+(deftest first-read-only-setup-merges-branch-test
+  (doseq [{:keys [description remote-name task names]}
+          [{:description "content of one side is kept, and content alike on both sides is left as it is"
+            :remote-name nil
+            :task        {:status "successful" :outcome {:kind "pulled" :count 1}}
+            :names       {:app-only "App only" :in-both "In both" :differs "Differs" :branch-only "Branch only"}}
+           {:description "content that differs between the sides is a conflict, and the pull applies nothing"
+            :remote-name "Renamed on the branch"
+            :task        {:status "conflict" :conflicts ["Differs"]}
+            :names       {:app-only "App only" :in-both "In both" :differs "Differs" :branch-only nil}}]]
+    (testing (str "a first read-only setup merges the branch into the synced content of the app: " description)
+      (remote-sync.tu/with-repository [url]
+        (mt/with-model-cleanup [:model/Card :model/Collection :model/RemoteSyncTask]
+          (mt/with-additional-premium-features #{:library}
+            (mt/with-temporary-setting-values [git-sync-url nil git-sync-branch nil git-sync-type nil]
+              (collection/create-library-collection!)
+              (let [metrics (t2/select-one :model/Collection :type collection/library-metrics-collection-type)
+                    mp      (mt/metadata-provider)
+                    query   (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))
+                    metric  (fn [card-name]
+                              {:name card-name :type :metric :collection_id (:id metrics) :dataset_query query})]
+                (mt/with-temp [:model/Card in-both (metric "In both")
+                               :model/Card differs (metric "Differs")]
+                  (let [branch-only (mt/with-temp [:model/Card card (metric "Branch only")]
+                                      (remote-sync.tu/push! url nil)
+                                      card)]
+                    (when remote-name
+                      (rename-remotely! url differs remote-name))
+                    (mt/with-temp [:model/Card app-only (metric "App only")]
+                      (testing "the app never synced"
+                        (is (nil? (tasks/base-version))))
+                      (let [{:keys [task_id]} (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                                                    {:git-sync-url url :git-sync-type "read-only"})]
+                        (is (=? task (remote-sync.tu/wait-for-task! task_id))))
+                      (is (= names
+                             {:app-only    (t2/select-one-fn :name :model/Card :id (:id app-only))
+                              :in-both     (t2/select-one-fn :name :model/Card :id (:id in-both))
+                              :differs     (t2/select-one-fn :name :model/Card :id (:id differs))
+                              :branch-only (t2/select-one-fn :name :model/Card
+                                                             :entity_id (:entity_id branch-only))})))))))))))))
 
 (deftest settings-null-url-turns-off-test
   (remote-sync.tu/with-repository [url]
