@@ -24,6 +24,7 @@
    [metabase.sso.core :as sso]
    [metabase.system.core :as system]
    [metabase.tenants.core :as tenants]
+   [metabase.transforms.core :as transforms]
    [metabase.users-rest.db :as users-rest.db]
    [metabase.users.core :as users]
    [metabase.users.models.user :as user]
@@ -300,6 +301,12 @@
             :can_create_queries        can-create-queries
             :can_create_native_queries can-create-native-queries)))
 
+(defn- add-transforms-permissions
+  "Adds `:can_create_transforms` to the current `user`'s permissions: whether their role and transforms permissions
+  allow creating a transform."
+  [user]
+  (assoc-in user [:permissions :can_create_transforms] (transforms/current-user-can-create-transforms?)))
+
 (defenterprise maybe-add-advanced-permissions
   "If `advanced-permissions` is enabled, add to `user` a permissions map."
   metabase-enterprise.advanced-permissions.oss-hooks
@@ -368,7 +375,7 @@
    [:can_access_monitoring     {:optional true} :boolean]
    [:can_access_data_model     {:optional true} :boolean]
    [:can_access_db_details     {:optional true} :boolean]
-   [:can_access_transforms     {:optional true} :boolean]
+   [:can_create_transforms     :boolean]
    [:is_data_analyst           {:optional true} :boolean]
    [:is_group_manager          {:optional true} :boolean]])
 
@@ -422,6 +429,7 @@
       add-has-question-and-dashboard
       add-first-login
       add-query-permissions
+      add-transforms-permissions
       maybe-add-advanced-permissions
       maybe-add-sso-source
       add-custom-homepage-info

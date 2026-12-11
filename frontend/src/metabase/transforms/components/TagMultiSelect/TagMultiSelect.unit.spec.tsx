@@ -4,9 +4,13 @@ import {
   setupCreateTransformTagEndpoint,
   setupListTransformTagsEndpoint,
 } from "__support__/server-mocks";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import type { TransformTag, TransformTagId } from "metabase-types/api";
-import { createMockTransformTag } from "metabase-types/api/mocks";
+import {
+  createMockTransformTag,
+  createMockUser,
+} from "metabase-types/api/mocks";
 
 import { TagMultiSelect } from "./TagMultiSelect";
 
@@ -15,9 +19,16 @@ type SetupOpts = {
   tagIds?: TransformTagId[];
   newTag?: TransformTag;
   readOnly?: boolean;
+  isAdmin?: boolean;
 };
 
-function setup({ tags = [], tagIds = [], newTag, readOnly }: SetupOpts) {
+function setup({
+  tags = [],
+  tagIds = [],
+  newTag,
+  readOnly,
+  isAdmin = true,
+}: SetupOpts) {
   setupListTransformTagsEndpoint(tags);
   if (newTag != null) {
     setupCreateTransformTagEndpoint(newTag);
@@ -26,6 +37,11 @@ function setup({ tags = [], tagIds = [], newTag, readOnly }: SetupOpts) {
   const onChange = jest.fn();
   renderWithProviders(
     <TagMultiSelect tagIds={tagIds} onChange={onChange} readOnly={readOnly} />,
+    {
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: isAdmin }),
+      }),
+    },
   );
 
   const input = screen.getByLabelText("Tags");
@@ -49,6 +65,27 @@ describe("TagMultiSelect", () => {
     expect(
       await screen.findByText("Start typing to create a tag"),
     ).toBeInTheDocument();
+  });
+
+  it("should not offer to create tag for user who cannot create tags", async () => {
+    const tag = createMockTransformTag({ name: "daily" });
+    const { input } = setup({ tags: [tag], isAdmin: false });
+    await userEvent.type(input, "dai");
+    expect(
+      await screen.findByRole("option", { name: /^daily/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /^Create dai/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should not invite user who cannot create tags to create one when there are no tags", async () => {
+    const { input } = setup({ tags: [], isAdmin: false });
+    await userEvent.click(input);
+    expect(await screen.findByText("No tags yet")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Start typing to create a tag"),
+    ).not.toBeInTheDocument();
   });
 
   it("should show a message when there all tags are selected", async () => {

@@ -75,13 +75,9 @@ function setup({
       name: "customer_revenue",
       database: 1,
     },
+    can_write: canWrite,
   });
-  setupDatabasesEndpoints([
-    createMockDatabase({
-      id: 1,
-      transforms_permissions: canWrite ? "write" : "none",
-    }),
-  ]);
+  setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });

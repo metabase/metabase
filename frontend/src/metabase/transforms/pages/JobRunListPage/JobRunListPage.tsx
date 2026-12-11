@@ -61,7 +61,7 @@ export function JobRunListPage() {
   const navigate = useNavigate();
 
   const { data: job } = useGetTransformJobQuery(jobId ?? skipToken);
-  const { readOnly, onNameChange } = useJobHeaderState(jobId);
+  const { onNameChange } = useJobHeaderState(jobId);
 
   const { data, isLoading, error } = useListTransformJobRunsQuery(
     jobId != null
@@ -167,10 +167,12 @@ export function JobRunListPage() {
           <JobHeader
             job={job}
             menu={
-              !readOnly && <JobMoreMenu job={job} onOpenModal={setJobModal} />
+              job.can_write && (
+                <JobMoreMenu job={job} onOpenModal={setJobModal} />
+              )
             }
             tabs={<JobTabs jobId={job.id} />}
-            readOnly={readOnly}
+            readOnly={!job.can_write}
             onNameChange={onNameChange}
           />
         )}

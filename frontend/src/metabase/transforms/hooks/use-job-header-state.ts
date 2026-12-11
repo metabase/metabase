@@ -1,35 +1,12 @@
-import { useMemo } from "react";
 import { t } from "ttag";
 
-import {
-  skipToken,
-  useListTransformJobTransformsQuery,
-  useUpdateTransformJobMutation,
-} from "metabase/api";
+import { useUpdateTransformJobMutation } from "metabase/api";
 import { useMetadataToasts } from "metabase/common/hooks";
 import type { TransformJobId } from "metabase-types/api";
-
-import {
-  canEditTransform,
-  useTransformPermissions,
-} from "./use-transform-permissions";
 
 export function useJobHeaderState(jobId: TransformJobId | undefined) {
   const [updateJob] = useUpdateTransformJobMutation();
   const { sendErrorToast, sendSuccessToast } = useMetadataToasts();
-  const { transformsDatabases } = useTransformPermissions();
-  const { data: transforms } = useListTransformJobTransformsQuery(
-    jobId ?? skipToken,
-  );
-
-  const readOnly = useMemo(() => {
-    if (!transformsDatabases || !transforms) {
-      return true;
-    }
-    return !transforms.every((transform) =>
-      canEditTransform(transform, transformsDatabases),
-    );
-  }, [transforms, transformsDatabases]);
 
   const handleNameChange = async (name: string) => {
     if (jobId === undefined) {
@@ -43,5 +20,5 @@ export function useJobHeaderState(jobId: TransformJobId | undefined) {
     }
   };
 
-  return { readOnly, onNameChange: handleNameChange };
+  return { onNameChange: handleNameChange };
 }

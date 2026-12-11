@@ -7,7 +7,6 @@ import { useParams } from "metabase/router";
 import { getStoreUsers } from "metabase/selectors/store-users";
 import { useSetting } from "metabase/settings";
 import { TransformHeader } from "metabase/transforms/components/TransformHeader";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
 import { useTransformWithPolling } from "metabase/transforms/hooks/use-transform-with-polling";
 import { Card, Center, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -19,7 +18,6 @@ export function TransformInspectorUpsellPage() {
   const { transformId: transformIdParam } = useParams();
   const transformId = Urls.extractEntityId(transformIdParam);
   const { transform, isLoading, error } = useTransformWithPolling(transformId);
-  const { readOnly } = useTransformPermissions({ transform });
   const isHosted = useSetting("is-hosted?");
   const { isStoreUser } = useSelector(getStoreUsers);
   const isAdmin = useSelector(getUserIsAdmin);
@@ -36,7 +34,10 @@ export function TransformInspectorUpsellPage() {
   return (
     <DottedBackground>
       <PageContainer>
-        <TransformHeader transform={transform} readOnly={readOnly} />
+        <TransformHeader
+          transform={transform}
+          readOnly={!transform.can_write}
+        />
         <Stack align="center" py="xl">
           <Card p={0} withBorder maw="48rem" w="100%">
             <PythonTransformsUpsell

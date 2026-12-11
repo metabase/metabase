@@ -41,6 +41,11 @@ summary: Breaking changes to the Metabase API, listed by release.
   collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
   these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
 
+- `GET /api/user/current` no longer returns `permissions.can_access_transforms`. It returns
+  `permissions.can_create_transforms` in every edition: `true` when the user is an admin, or a member of the Data
+  Analysts group who holds the transforms permission on some database while the `advanced-permissions` feature is
+  available.
+
 ## Metabase 0.66.0
 
 - `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`

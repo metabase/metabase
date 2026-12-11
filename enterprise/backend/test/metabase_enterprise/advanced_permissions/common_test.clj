@@ -15,6 +15,7 @@
    [metabase.test :as mt]
    [metabase.test.data.sql :as sql.tx]
    [metabase.test.fixtures :as fixtures]
+   [metabase.transforms.core :as transforms]
    [metabase.upload.impl-test :as upload-test]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
@@ -63,42 +64,39 @@
           (mt/with-all-users-data-perms-graph! {(mt/id) {:details :yes}}
             (is (partial= {:can_access_db_details true}
                           (user-permissions :rasta)))))
-        (testing "can_access_transforms requires the transforms permission, not just view-data"
+        (testing "can_create_transforms is true for a data analyst only with the transforms permission on a database"
           (perms.test-util/with-data-analyst-role! (mt/user->id :rasta)
-            (testing "false when the user has view-data but no transforms permission on any database"
+            (testing "without the transforms permission on any database"
               (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
                                                              :create-queries :query-builder-and-native
                                                              :transforms     :no}}
-                (is (partial= {:can_access_transforms false}
+                (is (partial= {:can_create_transforms false}
                               (user-permissions :rasta)))))
-            (testing "true when the user has the transforms permission on a database"
+            (testing "with the transforms permission on a database"
               (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
                                                              :create-queries :query-builder-and-native
                                                              :transforms     :yes}}
-                (is (partial= {:can_access_transforms true}
+                (is (partial= {:can_create_transforms true}
                               (user-permissions :rasta)))))))
-        (testing "can_access_transforms is true for superusers regardless of the transforms permission"
-          (is (partial= {:can_access_transforms true}
+        (testing "can_create_transforms is true for superusers regardless of the transforms permission"
+          (is (partial= {:can_create_transforms true}
                         (user-permissions :crowberto))))))))
 
-(deftest can-access-transforms-follows-the-advanced-permissions-feature-test
-  (testing "can_access_transforms pauses for a data analyst once advanced-permissions is gone"
+(deftest can-create-transforms-follows-advanced-permissions-feature-test
+  (testing "current-user-can-create-transforms? pauses for a data analyst once advanced-permissions is gone"
     (perms.test-util/with-data-analyst-role! (mt/user->id :rasta)
       (mt/with-restored-data-perms!
         (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
         (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/transforms :yes)
         (mt/with-current-user (mt/user->id :rasta)
           (mt/with-premium-features #{:advanced-permissions}
-            (is (true? (get-in (advanced-permissions.common/with-advanced-permissions {})
-                               [:permissions :can_access_transforms]))))
+            (is (true? (transforms/current-user-can-create-transforms?))))
           (mt/with-premium-features #{}
-            (is (false? (get-in (advanced-permissions.common/with-advanced-permissions {})
-                                [:permissions :can_access_transforms])))))))
+            (is (false? (transforms/current-user-can-create-transforms?)))))))
     (testing "a superuser is unaffected"
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-premium-features #{}
-          (is (true? (get-in (advanced-permissions.common/with-advanced-permissions {})
-                             [:permissions :can_access_transforms]))))))))
+          (is (true? (transforms/current-user-can-create-transforms?))))))))
 
 (deftest current-user-query-permissions-published-table-test
   (testing "GET /api/user/current can_create_queries respects published tables"

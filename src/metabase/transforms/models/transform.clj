@@ -269,6 +269,18 @@
                   (transform-database-permissions? instance nil)
                   (native-transform-write-allowed? instance source-db-id nil))))))
 
+(defn current-user-can-create-transforms?
+  "Whether the current user is a superuser, or an entitled data analyst with the transforms permission on a Database
+  other than the audit one. Ignores whether transforms are enabled or licensed, whether synced content is read-only,
+  and the permissions that a particular transform's source and target need."
+  []
+  (boolean
+   (or api/*is-superuser?*
+       (and (api/entitled-data-analyst?)
+            (perms/user-has-highest-permission-anywhere? (perms/user-info api/*current-user-id*)
+                                                         :perms/transforms
+                                                         :exclude-db-ids [audit/audit-db-id])))))
+
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
 
 (mu/defn- hydrate-permission

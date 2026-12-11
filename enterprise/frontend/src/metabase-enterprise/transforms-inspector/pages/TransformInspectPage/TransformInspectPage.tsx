@@ -4,7 +4,6 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { useLocation, useParams } from "metabase/router";
 import { TransformHeader } from "metabase/transforms/components/TransformHeader";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
 import { useTransformWithPolling } from "metabase/transforms/hooks/use-transform-with-polling";
 import { RunSection } from "metabase/transforms/pages/TransformRunPage/RunSection";
 import { Alert, Center, Icon } from "metabase/ui";
@@ -17,16 +16,7 @@ export const TransformInspectPage = () => {
   const location = useLocation();
   const params = useParams<RouteParams>();
   const transformId = Urls.extractEntityId(params.transformId);
-  const {
-    transform,
-    isLoading: isLoadingTransform,
-    error: transformError,
-  } = useTransformWithPolling(transformId);
-  const { readOnly, isLoadingDatabases, databasesError } =
-    useTransformPermissions({ transform });
-
-  const isLoading = isLoadingTransform || isLoadingDatabases;
-  const error = transformError || databasesError;
+  const { transform, isLoading, error } = useTransformWithPolling(transformId);
 
   if (isLoading || error || !transform) {
     return (
@@ -38,7 +28,7 @@ export const TransformInspectPage = () => {
 
   return (
     <PageContainer data-testid="transform-inspect-content">
-      <TransformHeader transform={transform} readOnly={readOnly} />
+      <TransformHeader transform={transform} readOnly={!transform.can_write} />
       {transform.last_run?.status !== "succeeded" ? (
         <>
           <Alert size="compact" color="core-brand" icon={<Icon name="info" />}>
@@ -47,7 +37,7 @@ export const TransformInspectPage = () => {
           <RunSection
             transform={transform}
             noTitle={true}
-            readOnly={readOnly}
+            readOnly={!transform.can_write}
           />
         </>
       ) : (

@@ -17,7 +17,6 @@ import { useSelector } from "metabase/redux";
 import { useParams } from "metabase/router";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { trackTransformIndexDeleted } from "metabase/transforms/analytics";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
 import { Alert, Center, Icon } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { isNullOrUndefined } from "metabase/utils/types";
@@ -40,13 +39,9 @@ export function TransformIndexesPage() {
   const transformId = Urls.extractEntityId(params.transformId);
   const {
     data: transform,
-    isLoading: isLoadingTransform,
-    error: transformError,
+    isLoading,
+    error,
   } = useGetTransformQuery(transformId ?? skipToken);
-  const { readOnly, isLoadingDatabases, databasesError } =
-    useTransformPermissions({ transform });
-  const isLoading = isLoadingTransform || isLoadingDatabases;
-  const error = transformError || databasesError;
 
   if (transform === undefined || isLoading || !isNullOrUndefined(error)) {
     return (
@@ -58,8 +53,11 @@ export function TransformIndexesPage() {
 
   return (
     <PageContainer data-testid="transforms-indexes-content">
-      <TransformHeader transform={transform} readOnly={readOnly} />
-      <TransformIndexesContent transform={transform} readOnly={readOnly} />
+      <TransformHeader transform={transform} readOnly={!transform.can_write} />
+      <TransformIndexesContent
+        transform={transform}
+        readOnly={!transform.can_write}
+      />
     </PageContainer>
   );
 }

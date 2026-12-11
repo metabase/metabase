@@ -36,7 +36,8 @@
   transform-source-database
   transform-source-type]
  [metabase.transforms.models.transform
-  assoc-permissions]
+  assoc-permissions
+  current-user-can-create-transforms?]
  [metabase.transforms.util
   add-source-readable
   is-temp-transform-table?]

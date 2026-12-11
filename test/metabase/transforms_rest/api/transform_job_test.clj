@@ -693,6 +693,35 @@
                        (is (pos-int? (:job_run_id (mt/user-http-request :lucky :post 202
                                                                         (str "transform-job/" job-id "/run")))))))))))))))))
 
+(deftest job-can-write-agrees-with-job-update-test
+  (testing "GET /api/transform-job/:id and GET /api/transform-job say whether PUT /api/transform-job/:id accepts the user"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-premium-features #{:advanced-permissions :transforms-basic}
+        (mt/with-temp [:model/Transform                {transform-id :id} {:name "Tagged"}
+                       :model/TransformTag             {tag-id :id}       {:name "job write check tag"}
+                       :model/TransformTransformTag    _                  {:transform_id transform-id :tag_id tag-id :position 0}
+                       :model/TransformJob             {tagged-id :id}    {:name "Tagged Job" :schedule "0 0 0 * * ?"}
+                       :model/TransformJobTransformTag _                  {:job_id tagged-id :tag_id tag-id :position 0}
+                       :model/TransformJob             {untagged-id :id}  {:name "Untagged Job" :schedule "0 0 0 * * ?"}]
+          (let [can-write (fn [user job-id]
+                            [(:can_write (mt/user-http-request user :get 200 (str "transform-job/" job-id)))
+                             (:can_write (some #(when (= job-id (:id %)) %)
+                                               (mt/user-http-request user :get 200 "transform-job")))])
+                update!   (fn [user status job-id]
+                            (mt/user-http-request user :put status (str "transform-job/" job-id) {:description "Write check"}))]
+            (testing "a superuser"
+              (is (= [true true] (can-write :crowberto tagged-id)))
+              (update! :crowberto 200 tagged-id))
+            (mt/when-ee-evailable
+             (mt/with-data-analyst-role! (mt/user->id :lucky)
+               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
+                 (testing "an analyst who cannot write a transform the job runs"
+                   (is (= [false false] (can-write :lucky tagged-id)))
+                   (update! :lucky 403 tagged-id))
+                 (testing "an analyst, for a job with no tags"
+                   (is (= [true true] (can-write :lucky untagged-id)))
+                   (update! :lucky 200 untagged-id)))))))))))
+
 (deftest list-jobs-statement-count-test
   (testing "GET /api/transform-job hydrates its permission keys with no statement per job"
     (mt/with-premium-features #{:advanced-permissions :transforms-basic}
@@ -702,7 +731,7 @@
         (mt/with-test-user :crowberto
           (let [count-list (fn []
                              (t2/with-call-count [call-count]
-                               (doall (t2/hydrate (vec (t2/select :model/TransformJob)) :tag_ids :last_run :can_run))
+                               (doall (t2/hydrate (vec (t2/select :model/TransformJob)) :tag_ids :last_run :can_run :can_write))
                                (call-count)))
                 few        (count-list)]
             (mt/with-temp [:model/TransformJob _ {:name "Count 4" :schedule "0 0 0 * * ?"}

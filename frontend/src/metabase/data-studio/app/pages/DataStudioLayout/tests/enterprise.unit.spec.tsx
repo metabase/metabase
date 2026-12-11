@@ -88,12 +88,12 @@ describe("DataStudioLayout", () => {
       expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
-    it("should show Transforms tab for a non-admin with transforms permission", async () => {
+    it("should show Transforms tab for data analyst", async () => {
       setup({
         ...DEFAULT_EE_SETTINGS,
         ...transformsReadySettings,
         isAdmin: false,
-        canAccessTransforms: true,
+        isDataAnalyst: true,
       });
 
       await waitFor(() => {
@@ -103,19 +103,20 @@ describe("DataStudioLayout", () => {
       expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
-    it("should hide Transforms tab for a non-admin without transforms permission", async () => {
+    it("should hide Transforms tab for user who is neither admin nor data analyst", async () => {
       setup({
         ...DEFAULT_EE_SETTINGS,
         ...transformsReadySettings,
         isAdmin: false,
-        canAccessTransforms: false,
       });
 
       await waitFor(() => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
       });
 
-      expect(screen.queryByLabelText("Transforms")).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Data transformation"),
+      ).not.toBeInTheDocument();
     });
   });
 

@@ -23,6 +23,8 @@ import {
   createMockCollectionItem,
   createMockDatabase,
   createMockTokenFeatures,
+  createMockUser,
+  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 import {
   SAMPLE_DB_ID,
@@ -31,14 +33,116 @@ import {
 
 import { CreateTransformMenu } from "./CreateTransformMenu";
 
+const USER = createMockUser({
+  is_superuser: true,
+  permissions: createMockUserPermissions({ can_create_transforms: true }),
+});
+
+type SetupOpts = {
+  canCreateTransforms: boolean;
+  isDataAnalyst?: boolean;
+  isRemoteSyncReadOnly?: boolean;
+};
+
+function setup({
+  canCreateTransforms,
+  isDataAnalyst = true,
+  isRemoteSyncReadOnly = false,
+}: SetupOpts) {
+  setupDatabasesEndpoints([createMockDatabase()]);
+  renderWithProviders(<CreateTransformMenu />, {
+    withRouter: true,
+    storeInitialState: createMockState({
+      currentUser: createMockUser({
+        is_data_analyst: isDataAnalyst,
+        permissions: createMockUserPermissions({
+          can_create_transforms: canCreateTransforms,
+        }),
+      }),
+      settings: mockSettings({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+        "git-sync-enabled": isRemoteSyncReadOnly,
+        "git-sync-type": isRemoteSyncReadOnly ? "read-only" : "read-write",
+      }),
+    }),
+  });
+}
+
 describe("CreateTransformMenu", () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
 
+  it("offers only folders to data analyst who cannot create transforms", async () => {
+    setup({ canCreateTransforms: false });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Create a transform" }),
+    );
+
+    expect(
+      await screen.findByRole("menuitem", { name: /SQL query/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("menuitem", { name: /Query builder/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("menuitem", { name: /Copy of a saved question/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("menuitem", { name: /Transform folder/ }),
+    ).toBeEnabled();
+  });
+
+  it("offers transforms and folders to data analyst who can create transforms", async () => {
+    setup({ canCreateTransforms: true });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Create a transform" }),
+    );
+
+    expect(
+      await screen.findByRole("menuitem", { name: /SQL query/ }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("menuitem", { name: /Transform folder/ }),
+    ).toBeEnabled();
+  });
+
+  it("disables button with read-only tooltip where synced content is read-only", async () => {
+    setup({ canCreateTransforms: true, isRemoteSyncReadOnly: true });
+
+    const button = await screen.findByRole("button", {
+      name: "Create a transform",
+    });
+    expect(button).toBeDisabled();
+    await userEvent.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Transforms can't be created while synced content is read-only here",
+    );
+  });
+
+  it("disables button with permission tooltip for user who is neither admin nor data analyst", async () => {
+    setup({ canCreateTransforms: false, isDataAnalyst: false });
+
+    const button = await screen.findByRole("button", {
+      name: "Create a transform",
+    });
+    expect(button).toBeDisabled();
+    await userEvent.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "You don't have permission to create transforms",
+    );
+  });
+
   it("shows the SQL query item", async () => {
     setupDatabasesEndpoints([createMockDatabase()]);
-    renderWithProviders(<CreateTransformMenu />, { withRouter: true });
+    renderWithProviders(<CreateTransformMenu />, {
+      withRouter: true,
+      storeInitialState: createMockState({ currentUser: USER }),
+    });
 
     await userEvent.click(
       await screen.findByRole("button", { name: "Create a transform" }),
@@ -59,6 +163,7 @@ describe("CreateTransformMenu", () => {
     async ({ hasTransformFeature, showsPython }) => {
       setupDatabasesEndpoints([createMockDatabase()]);
       const state = createMockState({
+        currentUser: USER,
         settings: mockSettings({
           "transforms-enabled": true,
           "token-features": createMockTokenFeatures({
@@ -137,6 +242,7 @@ describe("CreateTransformMenu", () => {
       ],
     });
     const state = createMockState({
+      currentUser: USER,
       settings: mockSettings({
         "transforms-enabled": true,
         "token-features": createMockTokenFeatures({

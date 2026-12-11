@@ -2452,6 +2452,16 @@
           (is (= "You don't have permissions to do that."
                  (mt/user-http-request :rasta :get 403 (format "database/%d/syncable_schemas" (mt/id))))))))))
 
+(deftest get-syncable-schemas-transforms-permission-test
+  (testing "GET /api/database/:id/syncable_schemas accepts the transforms permission only from an entitled data analyst"
+    (with-redefs [driver/syncable-schemas (constantly #{"PUBLIC"})]
+      (mt/with-premium-features #{:advanced-permissions :transforms-basic}
+        (mt/with-data-analyst-role! (mt/user->id :lucky)
+          (mt/with-db-perm-for-group! (perms-group/all-users) (mt/id) :perms/transforms :yes
+            (mt/user-http-request :rasta :get 403 (format "database/%d/syncable_schemas" (mt/id)))
+            (is (= ["PUBLIC"]
+                   (mt/user-http-request :lucky :get 200 (format "database/%d/syncable_schemas" (mt/id)))))))))))
+
 (deftest get-syncable-schemas-checks-permissions-correctly
   (testing "GET /api/database/:id/syncable_schemas"
     (testing "Non-admins can get syncable schemas on the attached DWH"
