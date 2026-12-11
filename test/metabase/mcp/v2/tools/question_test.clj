@@ -484,6 +484,8 @@
                      "SELECT * FROM orders WHERE {{d}} AND f(x -> {{d}})"                            nil
                      "SELECT * FROM orders WHERE {{d}} AND f(flag => {{d}})"                         nil
                      "SELECT * FROM orders WHERE {{d}} = 10"                                         comparison
+                     "SELECT * FROM orders WHERE ({{d}}) <= total"                                   comparison
+                     "SELECT * FROM orders WHERE (( {{d}} )) IN (1, 2)"                              comparison
                      "SELECT * FROM orders WHERE (SELECT COUNT(*) FROM orders WHERE {{d}}) > 0"      nil
                      "SELECT * FROM orders WHERE {{d}} NOT IN (1, 2)"                                comparison
                      "SELECT * FROM orders WHERE {{x}} = {{d}}"                                      comparison

@@ -532,6 +532,12 @@
                    template-tag-use-pattern
                    ;; A lookahead, so that the operator can still match before a later placeholder. It does not skip
                    ;; closing parentheses, which can end a subquery whose result the operator compares.
+                   "(?=\\s*(?:[=<>!] | \\b(?:not\\s+)?(?:in|i?like|between)\\b))"
+                   " | "
+                   ;; Parentheses that wrap only the placeholder, as in `({{d}}) <= total`, end no subquery.
+                   "\\(\\s*(?:\\(\\s*)*+"
+                   template-tag-use-pattern
+                   "(?:\\s*\\))++"
                    "(?=\\s*(?:[=<>!] | \\b(?:not\\s+)?(?:in|i?like|between)\\b))")))
 
 (defn- retained-tag-in
