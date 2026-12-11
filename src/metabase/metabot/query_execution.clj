@@ -206,7 +206,8 @@
 
 (defn- with-stages-on-top
   "The card `query`, as the dashboard runs it, with `stages` appended to read its rows.
-   A native last stage gets the card's saved result metadata, if it has any, and the model metadata in `:info` goes."
+   A native last stage gets the card's saved result metadata, if it has any.
+   The last stage's pivot, which the schema allows only on a query's last stage, and the model metadata in `:info` go."
   [query card stages]
   ;; The appended stages name a native stage's columns through the card's saved metadata. A SQL card saved and never
   ;; run has none, and then only stages that name none of its columns can run.
@@ -216,6 +217,8 @@
         absolute-parameter-stages
         (cond-> native-cols
           (lib/update-query-stage -1 assoc :lib/stage-metadata (lib/->normalized-stage-metadata native-cols)))
+        ;; The stages read the plain rows of the card's breakouts, as a pivot card runs here without its totals
+        (lib/update-query-stage -1 dissoc :pivot)
         (update :stages into stages)
         ;; It describes the card's own columns, which an aggregating stage replaces
         (update :info dissoc :metadata/model-metadata :metadata/own-model-query?))))

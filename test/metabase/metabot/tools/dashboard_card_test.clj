@@ -626,6 +626,21 @@
                                                   {:dashcard_id dashcard-id
                                                    :stages      [{"aggregation" [["count" {}]]}]})))))))))
 
+(deftest stages-on-a-card-with-a-saved-pivot-test
+  (testing "stages run on a card whose query keeps a pivot, which is allowed only on a query's last stage"
+    (let [mp       (mt/metadata-provider)
+          grouped  (-> (venues-count)
+                       (lib/breakout (lib.metadata/field mp (mt/id :venues :price)))
+                       (lib/breakout (lib.metadata/field mp (mt/id :venues :category_id))))
+          [u1 u2]  (map (comp :lib/uuid second) (lib/breakouts grouped))
+          pivoted  (lib/update-query-stage grouped -1 assoc :pivot {:rows [u1], :columns [u2]})]
+      (mt/with-temp [:model/Card          {card-id :id}      {:display :pivot, :dataset_query pivoted}
+                     :model/Dashboard     {dashboard-id :id} {}
+                     :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
+        (is (pos-int? (count-shown (:output (run-card! [{:type "dashboard", :id dashboard-id}]
+                                                       {:dashcard_id dashcard-id
+                                                        :stages      [{"aggregation" [["count" {}]]}]})))))))))
+
 (deftest leaves-user-state-alone-test
   (testing "Metabot's run stores no last-used filter values and adds no recent view of the card"
     (do-with-venues-dashboard
