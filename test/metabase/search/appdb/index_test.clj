@@ -29,7 +29,9 @@
    [metabase.util.connection :as u.conn]
    [metabase.util.json :as json]
    [metabase.warehouses.models.database :as database]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -1182,3 +1184,39 @@
               (binding [search.ingestion/*force-sync* false]
                 (search/init-index! {:force-reset? true})))
             (is (= 1 @calls))))))))
+
+(deftest except-writes-skips-a-batch-it-cannot-write-test
+  (search.tu/with-temp-index-table
+    (let [table     (search.index/active-table)
+          upsert!   specialization/batch-upsert!
+          documents (for [id [1 2]]
+                      (#'search.ingestion/->document {:model "card", :id id, :name (str "Card " id)}))
+          oversized (ex-info "MySQL rejected max_allowed_packet" {})
+          deadlock  (SQLException. "Deadlock" "40001" (if (= :mysql (mdb/db-type)) 1213 40001))
+          canceled  (SQLException. "Canceled" "57014" (case (mdb/db-type) :mysql 3024, :h2 57014, 0))
+          index!    (fn [policy error]
+                      (t2/delete! table)
+                      ;; The specialization is a multimethod, which with-dynamic-fn-redefs cannot proxy.
+                      (with-redefs [search.index/insert-batch-size 1
+                                    specialization/batch-upsert!   (fn [conn t entries]
+                                                                     (if (some #(= "1" (str (:model_id %))) entries)
+                                                                       (throw error)
+                                                                       (upsert! conn t entries)))]
+                        (try
+                          (binding [search.ingestion/*fail-on-error* policy]
+                            (search.index/index-docs! :search/reindexing
+                                                      documents
+                                                      (search.index/rebuild-context table)))
+                          (t2/select-fn-set :model_id table)
+                          (catch Exception e
+                            (ex-message e)))))]
+      (testing "a batch that can never be written is skipped, counted against the active table, and later batches land"
+        (mt/with-prometheus-system! [_ system]
+          (is (= #{"2"} (index! :except-writes oversized)))
+          (is (== 1 (mt/metric-value system :metabase-search/appdb-index-batches-skipped {:table-type :active})))))
+      (testing "a deadlock or lock timeout still aborts, since it can roll back the caller's transaction"
+        (is (= "Deadlock" (index! :except-writes deadlock))))
+      (testing "a canceled statement still aborts, since it may only have been waiting on a lock"
+        (is (= "Canceled" (index! :except-writes canceled))))
+      (testing "a strict rebuild aborts on any failed write"
+        (is (= (ex-message oversized) (index! true oversized)))))))

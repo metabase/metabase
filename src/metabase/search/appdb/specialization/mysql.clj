@@ -124,8 +124,8 @@
            (search.db/mysql-batch-upsert! conn table batch)
            (search.db/mysql-batch-upsert! table batch))
          (catch Exception e
-           ;; Incremental updates can leave out an oversized row and continue with subsequent documents.
-           (if (and (not search.ingestion/*fail-on-error*) (= 1 (count batch)) (packet-too-large? e))
+           ;; Population that may skip writes can leave out an oversized row and continue with subsequent documents.
+           (if (and (search.ingestion/skip-failed-writes?) (= 1 (count batch)) (packet-too-large? e))
              (let [{:keys [model model_id]} (first batch)]
                (log/warnf "Skipping search document %s %s: its index row is larger than max_allowed_packet"
                           model model_id))

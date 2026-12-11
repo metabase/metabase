@@ -39,6 +39,13 @@
   It is for filling a table that is already active, where an abort would only leave it partly filled."
   false)
 
+(defn skip-failed-writes?
+  "Whether population may skip a batch write that fails for good, as [[*fail-on-error*]] describes."
+  []
+  (case *fail-on-error*
+    (nil false :except-writes) true
+    true                       false))
+
 ;; Currently we use a single queue, even if multiple engines are enabled, but may want to revisit this.
 (defonce ^:private ^DelayQueue queue (queue/delay-queue))
 
