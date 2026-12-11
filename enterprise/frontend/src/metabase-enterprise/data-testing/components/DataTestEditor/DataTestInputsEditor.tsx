@@ -1,21 +1,15 @@
 import { t } from "ttag";
 
-import {
-  Box,
-  Button,
-  Card,
-  Divider,
-  Group,
-  Icon,
-  SegmentedControl,
-  Text,
-  TextInput,
-} from "metabase/ui";
+import { Box, Card, Divider, TextInput } from "metabase/ui";
 
 import { DataTestSection } from "../DataTestSection";
 
 import E from "./DataTestEditor.module.css";
-import { DataTestEditorCardHeader } from "./DataTestEditorCardHeader";
+import {
+  DataTestEditorAddMenu,
+  DataTestEditorCardHeader,
+  type DataTestEditorChoice,
+} from "./DataTestEditorCardHeader";
 import { DataTestFixturePicker } from "./DataTestFixturePicker";
 import { DataTestRowsEditor } from "./DataTestRowsEditor";
 import { DataTestSqlEditor } from "./DataTestSqlEditor";
@@ -37,6 +31,7 @@ export function DataTestInputsEditor({
   inputs,
   onChange,
 }: DataTestInputsEditorProps) {
+  const formatChoices = getFormatChoices();
   const updateInput = (key: string, input: DataTestInputDraft) =>
     onChange(inputs.map((current) => (current.key === key ? input : current)));
 
@@ -47,43 +42,56 @@ export function DataTestInputsEditor({
           key={input.key}
           input={input}
           index={index}
+          formatChoices={formatChoices}
           onChange={(newInput) => updateInput(input.key, newInput)}
           onRemove={() =>
             onChange(inputs.filter((current) => current.key !== input.key))
           }
         />
       ))}
-      <Group>
-        <Button
-          variant="subtle"
-          leftSection={<Icon name="add" />}
-          onClick={() => onChange([...inputs, getNewInputDraft()])}
-        >
-          {t`Add input`}
-        </Button>
-      </Group>
+      <DataTestEditorAddMenu
+        label={t`Add input`}
+        choicesLabel={t`Data from`}
+        choices={formatChoices}
+        onAdd={(format) =>
+          onChange([...inputs, { ...getNewInputDraft(), format }])
+        }
+      />
     </DataTestSection>
   );
+}
+
+function getFormatChoices(): DataTestEditorChoice<DataTestInputFormat>[] {
+  return [
+    { value: "rows", label: t`Rows`, icon: "table2" },
+    { value: "sql", label: t`SQL query`, icon: "sql" },
+    { value: "fixture", label: t`Test fixture`, icon: "test_tube" },
+  ];
+}
+
+function getTableText({ schema, tableName }: DataTestInputDraft) {
+  return schema !== "" ? `${schema}.${tableName}` : tableName;
+}
+
+function parseTableText(text: string) {
+  const dotIndex = text.indexOf(".");
+  return dotIndex === -1
+    ? { schema: "", tableName: text }
+    : { schema: text.slice(0, dotIndex), tableName: text.slice(dotIndex + 1) };
 }
 
 type DataTestInputEditorProps = {
   input: DataTestInputDraft;
   index: number;
+  formatChoices: DataTestEditorChoice<DataTestInputFormat>[];
   onChange: (input: DataTestInputDraft) => void;
   onRemove: () => void;
 };
 
-function getFormatOptions(): { value: DataTestInputFormat; label: string }[] {
-  return [
-    { value: "rows", label: t`Rows` },
-    { value: "sql", label: t`SQL` },
-    { value: "fixture", label: t`Test fixture` },
-  ];
-}
-
 function DataTestInputEditor({
   input,
   index,
+  formatChoices,
   onChange,
   onRemove,
 }: DataTestInputEditorProps) {
@@ -94,74 +102,49 @@ function DataTestInputEditor({
     <Card withBorder p={0} aria-label={label} data-testid="data-test-input">
       <DataTestEditorCardHeader
         icon="table2"
-        removeLabel={t`Remove ${label}`}
+        label={label}
+        removeLabel={t`Remove input`}
+        choicesLabel={t`Data from`}
+        choices={formatChoices}
+        value={input.format}
+        onChoose={(format) => onChange({ ...input, format })}
         onRemove={onRemove}
-        actions={
-          <SegmentedControl
-            aria-label={t`Data source of ${label}`}
-            data={getFormatOptions()}
-            value={input.format}
-            onChange={(format) => onChange({ ...input, format })}
-          />
-        }
       >
         <TextInput
-          aria-label={t`Schema`}
-          placeholder={t`schema`}
-          classNames={{ input: E.secondaryInlineInput }}
-          w={`${Math.max(input.schema.length, 6) + 2}ch`}
-          value={input.schema}
-          onChange={(event) =>
-            onChange({ ...input, schema: event.target.value })
-          }
-        />
-        <Text c="text-secondary" px={2}>
-          .
-        </Text>
-        <TextInput
           aria-label={t`Table`}
-          placeholder={t`table`}
+          placeholder={t`schema.table`}
           fw="bold"
           classNames={{ input: E.inlineInput }}
-          flex={1}
-          value={input.tableName}
+          value={getTableText(input)}
           onChange={(event) =>
-            onChange({ ...input, tableName: event.target.value })
+            onChange({ ...input, ...parseTableText(event.target.value) })
           }
         />
       </DataTestEditorCardHeader>
+      <Divider />
       {input.format === "fixture" && (
-        <>
-          <Divider />
-          <Box px="lg" py="md">
-            <DataTestFixturePicker
-              label={t`Test fixture of ${label}`}
-              fixtureId={input.fixtureId}
-              onChange={(fixtureId) => onChange({ ...input, fixtureId })}
-            />
-          </Box>
-        </>
+        <Box px="lg" py="md">
+          <DataTestFixturePicker
+            label={t`Test fixture of ${label}`}
+            fixtureId={input.fixtureId}
+            onChange={(fixtureId) => onChange({ ...input, fixtureId })}
+          />
+        </Box>
       )}
       {input.format === "rows" && (
-        <>
-          <Divider />
-          <DataTestRowsEditor
-            label={t`Rows of ${label}`}
-            rows={input.rows}
-            onChange={(rows) => onChange({ ...input, rows })}
-          />
-        </>
+        <DataTestRowsEditor
+          label={t`Rows of ${label}`}
+          rows={input.rows}
+          onChange={(rows) => onChange({ ...input, rows })}
+        />
       )}
       {input.format === "sql" && (
-        <>
-          <Divider />
-          <DataTestSqlEditor
-            label={t`Query of ${label}`}
-            value={input.sql}
-            placeholder={t`SELECT 1 AS id`}
-            onChange={(sql) => onChange({ ...input, sql })}
-          />
-        </>
+        <DataTestSqlEditor
+          label={t`Query of ${label}`}
+          value={input.sql}
+          placeholder={t`SELECT 1 AS id`}
+          onChange={(sql) => onChange({ ...input, sql })}
+        />
       )}
     </Card>
   );

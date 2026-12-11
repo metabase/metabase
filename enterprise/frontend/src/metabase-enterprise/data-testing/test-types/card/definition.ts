@@ -92,8 +92,8 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   TestDefinition: CardTestDefinition,
   ...cardTestMutations,
   editor: {
-    getNowDescription: () =>
-      t`The query reads this as the current time, so relative dates, such as "last 30 days", count from it. Queries written in SQL, or built on a SQL question, can't use it. SQL in this test's inputs and checks reads the real current time.`,
+    getNowNote: () =>
+      t`Queries written in SQL, or built on a SQL question, can't use it. SQL in this test reads the real time.`,
     hasParameters: false,
     checkKinds: ["rows", "sql", "empty"],
     getInputsDescription: () =>

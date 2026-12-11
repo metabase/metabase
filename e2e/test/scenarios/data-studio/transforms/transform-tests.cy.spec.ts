@@ -76,8 +76,9 @@ describe(
         .findByRole("link", { name: /New test/ })
         .click();
       H.main().findByTestId("data-test-name-input").type("Keeps the duck");
-      H.main().findByLabelText("Schema").type(TARGET_SCHEMA);
-      H.main().findByLabelText("Table").type(SOURCE_TABLE);
+      H.main()
+        .findByLabelText("Table")
+        .type(`${TARGET_SCHEMA}.${SOURCE_TABLE}`);
       fillRows(
         H.main()
           .findAllByTestId("data-test-input")
@@ -152,7 +153,7 @@ function fillRows(
   container.within(() => {
     cy.findByLabelText("Column 1 name").clear().type("name");
     cy.findByLabelText("Column 1 type").clear().type("text{esc}");
-    cy.findByRole("button", { name: "Add column" }).click();
+    cy.findByRole("button", { name: /Add column/ }).click();
     cy.findByLabelText("Column 2 name").type("score");
     cy.findByLabelText("Column 2 type").clear().type("integer{esc}");
     cy.findByRole("button", { name: /Add row/ }).click();

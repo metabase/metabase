@@ -77,8 +77,7 @@ export const measureTestDefinition: DataTestTypeDefinition<MeasureTest> = {
   TestDefinition: MeasureTestDefinition,
   ...measureTestMutations,
   editor: {
-    getNowDescription: () =>
-      t`The measure reads this as the current time, so relative dates, such as "last 30 days", count from it. SQL written in this test reads the real current time.`,
+    getNowNote: () => t`SQL in this test reads the real time.`,
     hasParameters: false,
     checkKinds: ["rows", "sql", "empty"],
     getInputsDescription: () =>

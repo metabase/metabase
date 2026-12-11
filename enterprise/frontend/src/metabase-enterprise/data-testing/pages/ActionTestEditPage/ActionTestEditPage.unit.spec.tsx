@@ -72,6 +72,7 @@ const ACTION = createMockQueryAction({
         id: STATUS_PARAMETER.id,
         title: "Status",
         fieldType: "string",
+        required: false,
       }),
       [HIDDEN_PARAMETER.id]: createMockFieldSettings({
         id: HIDDEN_PARAMETER.id,
@@ -160,34 +161,22 @@ describe("ActionTestEditPage", () => {
     const parameters = await screen.findByRole("region", {
       name: "Parameters",
     });
-    expect(
-      within(parameters).getByRole("switch", { name: "Order ID" }),
-    ).toBeChecked();
-    expect(within(parameters).getByLabelText("Value of Order ID")).toHaveValue(
-      "1",
-    );
-    expect(
-      within(parameters).getByRole("switch", { name: "Status" }),
-    ).not.toBeChecked();
-    expect(within(parameters).getByLabelText("Value of Status")).toBeDisabled();
+    const orderId = within(parameters).getByRole("textbox", {
+      name: "Order ID",
+    });
+    const status = within(parameters).getByRole("textbox", {
+      name: "Status (optional)",
+    });
+    expect(orderId).toHaveValue("1");
+    expect(status).toHaveValue("");
+    expect(status).toHaveAttribute("placeholder", "Default");
     expect(
       within(parameters).queryByText("Updated by"),
     ).not.toBeInTheDocument();
 
-    await userEvent.click(
-      within(parameters).getByRole("switch", { name: "Status" }),
-    );
-    await userEvent.type(
-      within(parameters).getByLabelText("Value of Status"),
-      "refunded",
-    );
-    await userEvent.clear(
-      within(parameters).getByLabelText("Value of Order ID"),
-    );
-    await userEvent.type(
-      within(parameters).getByLabelText("Value of Order ID"),
-      "7",
-    );
+    await userEvent.clear(orderId);
+    await userEvent.type(orderId, "7");
+    await userEvent.type(status, "refunded");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Test page")).toBeInTheDocument();
@@ -216,15 +205,12 @@ describe("ActionTestEditPage", () => {
     );
     await userEvent.type(screen.getByLabelText("Table"), "orders");
     const parameters = screen.getByRole("region", { name: "Parameters" });
-    await userEvent.click(
-      within(parameters).getByRole("switch", { name: "Order ID" }),
-    );
     await userEvent.type(
-      within(parameters).getByLabelText("Value of Order ID"),
+      within(parameters).getByRole("textbox", { name: "Order ID" }),
       "7",
     );
     await userEvent.type(
-      await screen.findByRole("textbox", { name: "Query of Output" }),
+      await screen.findByRole("textbox", { name: "Query of Check 1" }),
       "SELECT * FROM orders WHERE id <> 7 AND status = 'refunded'",
     );
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -249,7 +235,7 @@ describe("ActionTestEditPage", () => {
           expectations: [
             {
               type: "empty",
-              name: "Output",
+              name: "Check 1",
               sql: "SELECT * FROM orders WHERE id <> 7 AND status = 'refunded'",
             },
           ],
@@ -264,13 +250,19 @@ describe("ActionTestEditPage", () => {
     });
 
     const check = await screen.findByTestId("data-test-check");
-    expect(within(check).queryByRole("radio")).not.toBeInTheDocument();
+    await userEvent.click(
+      within(check).getByRole("button", { name: "Options of Check 1" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", { name: /Remove check/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Check type")).not.toBeInTheDocument();
     expect(
       within(check).getByText("This query must return no rows"),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("switch", { name: "Use a fixed current time" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Order ID" })).not.toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Order ID" })).toHaveValue("");
   });
 });

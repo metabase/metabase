@@ -93,7 +93,7 @@ export type DataTestDeleteMutation = readonly [
 export type DataTestCheckKind = "rows" | "sql" | "empty";
 
 export type DataTestEditorOptions = {
-  getNowDescription: (() => string) | null;
+  getNowNote: (() => string) | null;
   hasParameters: boolean;
   checkKinds: readonly DataTestCheckKind[];
   getInputsDescription: () => string;

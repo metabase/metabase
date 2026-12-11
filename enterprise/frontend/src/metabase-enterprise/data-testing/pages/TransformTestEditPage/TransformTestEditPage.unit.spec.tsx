@@ -259,7 +259,7 @@ describe("TransformTestEditPage", () => {
           expectations: [
             {
               type: "equals",
-              name: "Output",
+              name: "Check 1",
               format: "rows",
               columns: [{ name: "id", cast_type: "integer" }],
               rows: [{ id: 1 }],
@@ -284,19 +284,17 @@ describe("TransformTestEditPage", () => {
       "From SQL",
     );
     await userEvent.type(screen.getByLabelText("Table"), "orders");
-    await userEvent.click(screen.getByRole("radio", { name: "SQL" }));
+    await chooseFromMenu("Options of orders", /SQL query/);
     await userEvent.type(
       await screen.findByRole("textbox", { name: "Query of orders" }),
       "SELECT 1 AS id",
     );
-    await userEvent.click(screen.getByLabelText("Kind of Output"));
-    await userEvent.click(
-      await screen.findByRole("option", {
-        name: "Must hold exactly the rows of a query",
-      }),
+    await chooseFromMenu(
+      "Options of Check 1",
+      /Must hold exactly the rows of a query/,
     );
     await userEvent.type(
-      await screen.findByRole("textbox", { name: "Query of Output" }),
+      await screen.findByRole("textbox", { name: "Query of Check 1" }),
       "SELECT 2 AS id",
     );
     await userEvent.click(getSaveButton());
@@ -316,7 +314,7 @@ describe("TransformTestEditPage", () => {
           expectations: [
             {
               type: "equals",
-              name: "Output",
+              name: "Check 1",
               format: "sql",
               sql: "SELECT 2 AS id",
             },
@@ -324,6 +322,39 @@ describe("TransformTestEditPage", () => {
         },
       }),
     ).toBe(true);
+  });
+
+  it("adds a check of the kind picked from the menu and removes it from its menu", async () => {
+    setup({ initialRoute: NEW_TEST_URL });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Add check/ }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", {
+        name: /This query must return no rows/,
+      }),
+    );
+
+    const checks = screen.getAllByTestId("data-test-check");
+    expect(checks).toHaveLength(2);
+    const newCheck = checks[1];
+    expect(
+      within(newCheck).getByRole("textbox", { name: "Query of Check 2" }),
+    ).toBeInTheDocument();
+    expect(
+      within(newCheck).getByText("This query must return no rows"),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      within(newCheck).getByRole("button", { name: "Options of Check 2" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Remove check/ }),
+    );
+
+    expect(screen.getAllByTestId("data-test-check")).toHaveLength(1);
+    expect(screen.queryByText("Check 2")).not.toBeInTheDocument();
   });
 
   it("explains why a test can't be saved yet", async () => {
@@ -349,7 +380,7 @@ describe("TransformTestEditPage", () => {
       "Paid",
     );
     await userEvent.type(screen.getByLabelText("Table"), "orders");
-    await userEvent.click(screen.getByRole("radio", { name: "Test fixture" }));
+    await chooseFromMenu("Options of orders", /Test fixture/);
     await userEvent.click(screen.getByLabelText("Test fixture of orders"));
     await userEvent.click(
       await screen.findByRole("option", { name: "Orders" }),
@@ -418,8 +449,8 @@ describe("TransformTestEditPage", () => {
     expect(screen.getByTestId("data-test-description-input")).toHaveValue(
       "Only paid orders count",
     );
-    expect(screen.getByLabelText("Schema")).toHaveValue("public");
-    expect(screen.getByText("In the UTC timezone.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Table")).toHaveValue("public.orders");
+    expect(screen.getByText(/In the UTC timezone\./)).toBeInTheDocument();
 
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Refunds are dropped");
@@ -502,7 +533,7 @@ describe("TransformTestEditPage", () => {
     setup({ initialRoute: NEW_TEST_URL, hasFixturesError: true });
 
     await userEvent.type(await screen.findByLabelText("Table"), "orders");
-    await userEvent.click(screen.getByRole("radio", { name: "Test fixture" }));
+    await chooseFromMenu("Options of orders", /Test fixture/);
 
     expect(
       await screen.findByText("Couldn't load the test fixtures"),
@@ -585,3 +616,10 @@ describe("TransformTestEditPage", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+async function chooseFromMenu(buttonName: string, itemName: string | RegExp) {
+  await userEvent.click(screen.getByRole("button", { name: buttonName }));
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: itemName }),
+  );
+}

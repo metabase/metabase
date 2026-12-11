@@ -94,7 +94,7 @@ describe("data test drafts", () => {
 
     expect(draft.inputs).toHaveLength(1);
     expect(draft.checks).toEqual([
-      expect.objectContaining({ name: "Output", kind: "rows" }),
+      expect.objectContaining({ name: "Check 1", kind: "rows" }),
     ]);
     expect(getDataTestDraft(undefined, ACTION_OPTIONS).checks).toEqual([
       expect.objectContaining({ kind: "empty" }),

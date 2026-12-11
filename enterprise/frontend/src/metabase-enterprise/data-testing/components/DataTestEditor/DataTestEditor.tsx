@@ -109,17 +109,6 @@ export function DataTestEditor<K extends DataTestType>({
         {saveError !== undefined && (
           <DataTestSaveError message={saveError} onClose={clearSaveError} />
         )}
-        {editor.getNowDescription !== null && (
-          <DataTestSection
-            label={t`Current time`}
-            description={editor.getNowDescription()}
-          >
-            <DataTestNowField
-              now={draft.now}
-              onChange={(now) => updateDraft({ now })}
-            />
-          </DataTestSection>
-        )}
         {editor.hasParameters &&
           renderParameters?.({
             parameters: draft.parameters,
@@ -135,6 +124,18 @@ export function DataTestEditor<K extends DataTestType>({
           checks={draft.checks}
           onChange={(checks) => updateDraft({ checks })}
         />
+        {editor.getNowNote !== null && (
+          <DataTestSection
+            label={t`Current time`}
+            description={t`Fix the current time so relative dates, such as "last 30 days", give the same result on every run.`}
+          >
+            <DataTestNowField
+              now={draft.now}
+              note={editor.getNowNote()}
+              onChange={(now) => updateDraft({ now })}
+            />
+          </DataTestSection>
+        )}
       </Stack>
       <LeaveRouteConfirmModal isEnabled={isDirty && !isSaving && !isSaved} />
     </>

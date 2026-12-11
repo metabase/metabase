@@ -121,7 +121,7 @@ export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   TestDefinition: ActionTestDefinition,
   ...actionTestMutations,
   editor: {
-    getNowDescription: null,
+    getNowNote: null,
     hasParameters: true,
     checkKinds: ["empty"],
     getInputsDescription: () =>

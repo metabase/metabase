@@ -8,9 +8,7 @@ import {
   Group,
   Icon,
   ScrollArea,
-  Text,
   TextInput,
-  Tooltip,
 } from "metabase/ui";
 import type { DataTestColumn, DataTestRowValue } from "metabase-types/api";
 
@@ -57,18 +55,7 @@ export function DataTestRowsEditor({
                   onRemove={() => onChange(removeRowsColumn(rows, columnIndex))}
                 />
               ))}
-              <Box component="th" className={S.actionCell}>
-                <Tooltip label={t`Add column`}>
-                  <ActionIcon
-                    aria-label={t`Add column`}
-                    variant="subtle"
-                    c="text-secondary"
-                    onClick={() => onChange(addRowsColumn(rows))}
-                  >
-                    <Icon name="add" />
-                  </ActionIcon>
-                </Tooltip>
-              </Box>
+              <Box component="th" className={S.actionCell} />
             </tr>
           </thead>
           <tbody>
@@ -101,7 +88,7 @@ export function DataTestRowsEditor({
           </tbody>
         </Box>
       </ScrollArea>
-      <Group px="sm" py="xs" gap="md">
+      <Group px="sm" py="xs" gap="xs">
         <Button
           size="sm"
           variant="subtle"
@@ -110,11 +97,14 @@ export function DataTestRowsEditor({
         >
           {t`Add row`}
         </Button>
-        {rows.rows.length === 0 && (
-          <Text c="text-secondary" fz="sm">
-            {t`No rows yet.`}
-          </Text>
-        )}
+        <Button
+          size="sm"
+          variant="subtle"
+          leftSection={<Icon name="add" />}
+          onClick={() => onChange(addRowsColumn(rows))}
+        >
+          {t`Add column`}
+        </Button>
       </Group>
     </Box>
   );

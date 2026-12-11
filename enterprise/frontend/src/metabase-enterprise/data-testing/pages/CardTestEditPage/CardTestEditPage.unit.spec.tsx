@@ -154,7 +154,7 @@ describe("CardTestEditPage", () => {
           expectations: [
             {
               type: "equals",
-              name: "Output",
+              name: "Check 1",
               format: "rows",
               columns: [{ name: "id", cast_type: "integer" }],
               rows: [],

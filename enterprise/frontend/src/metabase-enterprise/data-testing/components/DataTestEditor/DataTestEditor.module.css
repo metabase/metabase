@@ -20,3 +20,7 @@
   composes: inlineInput;
   color: var(--mb-color-text-secondary);
 }
+
+.inlineInput.inlineInput:placeholder-shown {
+  border-color: var(--mb-color-border-neutral);
+}

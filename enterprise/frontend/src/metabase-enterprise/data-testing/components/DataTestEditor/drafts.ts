@@ -139,7 +139,7 @@ export function getNewCheckDraft(
 ): DataTestCheckDraft {
   return {
     key: getKey("check-"),
-    name: index === 0 ? t`Output` : t`Check ${index + 1}`,
+    name: t`Check ${index + 1}`,
     kind: options.checkKinds[0] ?? "empty",
     rows: getEmptyRowsDraft(options.getDefaultCheckColumns()),
     sql: "",
@@ -271,7 +271,7 @@ export function getDataTestValues(
     description: description !== "" ? description : null,
     inputs: draft.inputs.map(getInputValue),
     expectations: draft.checks.map(getCheckValue),
-    ...(options.getNowDescription !== null ? { now: draft.now } : {}),
+    ...(options.getNowNote !== null ? { now: draft.now } : {}),
     ...(options.hasParameters ? { parameters: draft.parameters } : {}),
   };
 }

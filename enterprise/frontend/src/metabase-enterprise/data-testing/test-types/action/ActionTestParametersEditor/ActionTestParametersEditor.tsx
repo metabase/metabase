@@ -3,7 +3,7 @@ import _ from "underscore";
 
 import { getOrGenerateFieldSettings } from "metabase/actions/hooks/use-action-form/utils";
 import { sortActionParams } from "metabase/actions/utils";
-import { Card, Group, Stack, Switch, Text, TextInput } from "metabase/ui";
+import { Card, Stack, Text, TextInput } from "metabase/ui";
 import type {
   ActionTestParameterValue,
   ActionTestParameters,
@@ -27,6 +27,7 @@ type ParameterEntry = {
   readonly key: string;
   readonly name: string;
   readonly isNumber: boolean;
+  readonly isOptional: boolean;
 };
 
 export function ActionTestParametersEditor({
@@ -36,45 +37,49 @@ export function ActionTestParametersEditor({
 }: ActionTestParametersEditorProps) {
   const entries = getParameterEntries(action, parameters);
 
-  const handleToggle = (key: string, isSet: boolean) =>
-    onChange(isSet ? { ...parameters, [key]: null } : _.omit(parameters, key));
-
   const handleValueChange = (entry: ParameterEntry, text: string) =>
-    onChange({ ...parameters, [entry.key]: parseParameterValue(entry, text) });
+    onChange(
+      text === ""
+        ? _.omit(parameters, entry.key)
+        : { ...parameters, [entry.key]: parseParameterValue(entry, text) },
+    );
 
   return (
     <DataTestSection
       label={t`Parameters`}
-      description={t`The action runs with these values. A parameter left out takes its default.`}
+      description={t`The action runs with these values. Leave one empty to use its default. To add a parameter, add it to the action's query.`}
     >
-      <Card withBorder px="lg" py="sm">
+      <Card withBorder px="lg" py="md">
         {entries.length > 0 ? (
-          <Stack gap="xs">
-            {entries.map((entry) => {
-              const isSet = Object.hasOwn(parameters, entry.key);
-              return (
-                <Group key={entry.key} gap="md" wrap="nowrap">
-                  <Switch
-                    w={240}
-                    label={entry.name}
-                    checked={isSet}
-                    onChange={(event) =>
-                      handleToggle(entry.key, event.currentTarget.checked)
-                    }
-                  />
-                  <TextInput
-                    w={320}
-                    aria-label={t`Value of ${entry.name}`}
-                    placeholder={isSet ? "null" : t`Default`}
-                    disabled={!isSet}
-                    value={getCellText(parameters[entry.key] ?? null)}
-                    onChange={(event) =>
-                      handleValueChange(entry, event.target.value)
-                    }
-                  />
-                </Group>
-              );
-            })}
+          <Stack gap="md">
+            {entries.map((entry) => (
+              <TextInput
+                key={entry.key}
+                w={320}
+                label={
+                  entry.isOptional ? (
+                    <>
+                      {entry.name}{" "}
+                      <Text
+                        component="span"
+                        c="text-secondary"
+                        fz="sm"
+                        lh="inherit"
+                      >
+                        {t`(optional)`}
+                      </Text>
+                    </>
+                  ) : (
+                    entry.name
+                  )
+                }
+                placeholder={t`Default`}
+                value={getCellText(parameters[entry.key] ?? null)}
+                onChange={(event) =>
+                  handleValueChange(entry, event.target.value)
+                }
+              />
+            ))}
           </Stack>
         ) : (
           <Text c="text-secondary">{t`This action takes no parameters.`}</Text>
@@ -103,10 +108,13 @@ function getParameterEntries(
     key: getParameterKey(parameter, parameters),
     name: fieldSettings[parameter.id]?.title || parameter.name,
     isNumber: fieldSettings[parameter.id]?.fieldType === "number",
+    isOptional:
+      fieldSettings[parameter.id]?.required === false ||
+      parameter.required === false,
   }));
   const unknownEntries = Object.keys(parameters)
     .filter((key) => !knownKeys.has(key))
-    .map((key) => ({ key, name: key, isNumber: false }));
+    .map((key) => ({ key, name: key, isNumber: false, isOptional: true }));
 
   return [...knownEntries, ...unknownEntries];
 }
@@ -124,8 +132,5 @@ function parseParameterValue(
   entry: ParameterEntry,
   text: string,
 ): ActionTestParameterValue {
-  if (text === "") {
-    return null;
-  }
   return (entry.isNumber ? parseNumberText(text) : undefined) ?? text;
 }

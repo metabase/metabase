@@ -161,7 +161,7 @@ describe.each(TABLE_ITEM_FIXTURES)("$kind test editor", (fixture) => {
             expectations: [
               {
                 type: "equals",
-                name: "Output",
+                name: "Check 1",
                 format: "rows",
                 columns: DEFAULT_CHECK_COLUMNS[fixture.kind],
                 rows: [],
