@@ -531,6 +531,9 @@
   When `:alias?` in `replacements` is false, no replaced table is given an alias. `public.orders.id` becomes
   `<replacement>.id`, and so does `orders.id` when a replaced table of that name has no alias in the statement.
 
+  On Oracle, a table read with a `PARTITION (...)` or `SUBPARTITION (...)` clause is given no alias in either mode,
+  and the qualifiers that name it become `<replacement>`.
+
   A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written, or becomes `<replacement>` when it names
   a table given no alias.
 

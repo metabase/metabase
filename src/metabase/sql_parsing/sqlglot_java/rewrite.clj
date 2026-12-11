@@ -394,6 +394,17 @@
     (or (instance? Expressions$From parent) (instance? Expressions$Join parent)
         (instance? Expressions$Subquery parent))))
 
+(defn- partition-clause?
+  "Whether what the parser holds as the alias of `table` is Oracle's `PARTITION (...)` or `SUBPARTITION (...)` clause,
+  which SQLGlot reads as an alias with a column list. Port of `_partition_clause`."
+  [table dialect]
+  (let [alias (ast/arg table "alias")]
+    (boolean (and (= dialect "oracle")
+                  alias
+                  (seq (ast/arg alias "columns"))
+                  (not (ast/quoted? (ast/this alias)))
+                  (#{"partition" "subpartition"} (ast/lower (ast/node-name alias)))))))
+
 (defn- swapped-name
   "The name that `node`, a table reference or a column whose qualifier names a table, takes under `replacement`, as
   SQL in `dialect`. `node` keeps the table's name under `table-arg`. Port of `_swapped_name`."
@@ -507,11 +518,14 @@
                                :when replacement]
                            [table replacement]))
         table-name  #(ast/lower (ast/node-name %))
-        unaliased   (filterv (fn [[table _]] (nil? (ast/arg table "alias"))) replaced)
+        partition?  #(partition-clause? % dialect)
+        unaliased   (filterv (fn [[table _]] (or (nil? (ast/arg table "alias")) (partition? table))) replaced)
         ;; The table names, lower-cased, of the references that are given no alias. An alias on another reference of
         ;; that name would take over the qualifiers that name this one.
         renamed     (into #{}
-                          (comp (remove #(and aliasing? (query-source? (first %)))) (map (comp table-name first)))
+                          (comp (remove (fn [[table _]]
+                                          (and aliasing? (query-source? table) (not (partition? table)))))
+                                (map (comp table-name first)))
                           unaliased)
         ;; What else a qualifier with a renamed name could name: an alias, a CTE, or a table that is not replaced.
         other-names (delay
@@ -595,6 +609,8 @@
     name is then called renamed. In that statement, no other unaliased reference to a table of that name takes an
     alias, and each column qualifier that names it becomes the replacement's name, unquoted even for a reserved word.
     When `alias?` is false, a replaced reference in FROM or a JOIN that has no alias is treated the same way.
+  - On Oracle, a replaced reference with a `PARTITION (...)` or `SUBPARTITION (...)` clause and no alias is also
+    given no alias, and its table name is renamed.
 
   A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
   A renamed name there becomes the replacement's name, as a column qualifier does.
