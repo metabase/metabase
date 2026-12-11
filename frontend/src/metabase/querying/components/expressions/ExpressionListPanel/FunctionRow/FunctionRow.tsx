@@ -14,7 +14,7 @@ type FunctionRowProps = {
   onOpen: (row: FunctionRowItem) => void;
 };
 
-/** Unsupported functions stay clickable, because their details say why they are unsupported. */
+/** Unsupported functions stay clickable so users can read their reference details. */
 export function FunctionRow({ row, onOpen }: FunctionRowProps) {
   const link = (
     <NavLink
