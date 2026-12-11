@@ -47,6 +47,8 @@ export interface AggregationPickerProps {
   clauseIndex?: number;
   operators: Lib.AggregationOperator[];
   allowCustomExpressions?: boolean;
+  /** Opens the host's own expression editor, in place of the one in the picker. */
+  onOpenExpressionEditor?: (clauseName?: Lib.DefinedClauseName) => void;
   allowMetrics?: boolean;
   onClose?: () => void;
   onQueryChange: (query: Lib.Query) => void;
@@ -99,6 +101,7 @@ export function AggregationPicker({
   onClose,
   onQueryChange,
   onBack,
+  onOpenExpressionEditor,
   readOnly,
 }: AggregationPickerProps) {
   const tc = useTranslateContent();
@@ -269,6 +272,10 @@ export function AggregationPicker({
 
   const handleExpressionSelect = useCallback(
     (clause?: Lib.DefinedClauseName) => {
+      if (onOpenExpressionEditor !== undefined) {
+        onOpenExpressionEditor(clause);
+        return;
+      }
       if (clause) {
         setInitialExpressionClause(clause);
       }
@@ -276,7 +283,7 @@ export function AggregationPicker({
         openExpressionEditor();
       });
     },
-    [openExpressionEditor],
+    [openExpressionEditor, onOpenExpressionEditor],
   );
 
   const handleResetOperator = useCallback(() => {
@@ -350,12 +357,10 @@ export function AggregationPicker({
   const handleSectionChange = useCallback(
     (section: Section) => {
       if (section.key === "custom-expression") {
-        startTransition(() => {
-          openExpressionEditor();
-        });
+        handleExpressionSelect();
       }
     },
-    [openExpressionEditor],
+    [handleExpressionSelect],
   );
 
   const handleClauseChange = useCallback(

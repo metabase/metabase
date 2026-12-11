@@ -35,6 +35,7 @@ interface NotebookCellItemProps {
   rightContainerStyle?: React.CSSProperties;
   children?: React.ReactNode;
   onClick?: React.MouseEventHandler;
+  onDoubleClick?: React.MouseEventHandler;
   "data-testid"?: string;
   ref?: React.Ref<HTMLDivElement>;
   className?: string;

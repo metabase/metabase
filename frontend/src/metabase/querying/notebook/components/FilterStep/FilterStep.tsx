@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { useUnmount } from "react-use";
 import { t } from "ttag";
 
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
@@ -12,8 +11,8 @@ import { memoize } from "metabase/utils/memoize";
 import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
-import { ClauseStep } from "../ClauseStep";
-import { useNotebookEditor } from "../NotebookEditorProvider";
+import { ClauseStep, InlineClauseItem } from "../ClauseStep";
+import { useStepEditor } from "../NotebookEditorProvider";
 
 import { CustomFilterEditor } from "./CustomFilterEditor";
 
@@ -30,16 +29,8 @@ export function FilterStep({
   const { stageIndex } = step;
   const tc = useTranslateContent();
   const { locale } = useLocale();
-  const { activeEditor, openEditor, closeEditor, runAfterDiscard } =
-    useNotebookEditor();
-  const editor = activeEditor?.stepId === step.id ? activeEditor : null;
-  const editedFilter = editor?.target.type === "edit" ? editor.target : null;
-
-  useUnmount(() => {
-    if (editor != null) {
-      closeEditor();
-    }
-  });
+  const stepEditor = useStepEditor(step.id);
+  const { editor } = stepEditor;
 
   const filters = useMemo(
     () => Lib.filters(query, stageIndex),
@@ -85,24 +76,14 @@ export function FilterStep({
     updateQuery(nextQuery);
   };
 
-  const handleRemoveFilter = (clause: Lib.FilterClause) => {
-    const remove = () =>
-      updateQuery(Lib.removeClause(query, stageIndex, clause));
-    const isEdited =
-      editedFilter !== null && Lib.isSameClause(editedFilter.clause, clause);
-    if (isEdited) {
-      runAfterDiscard(() => {
-        closeEditor();
-        remove();
-      });
-    } else {
-      remove();
-    }
-  };
+  const handleRemoveFilter = (clause: Lib.FilterClause) =>
+    stepEditor.removeClause(clause, () =>
+      updateQuery(Lib.removeClause(query, stageIndex, clause)),
+    );
 
-  const getInlineEditAction = (filter: Lib.FilterClause) =>
+  const getInlineItem = (filter: Lib.FilterClause) =>
     isCustomExpressionFilter(query, stageIndex, filter)
-      ? () => openEditor(step.id, { type: "edit", clause: filter })
+      ? { onOpen: () => stepEditor.openClause(filter) }
       : undefined;
 
   return (
@@ -123,19 +104,38 @@ export function FilterStep({
             onAddFilter={handleAddFilter}
             onUpdateFilter={handleUpdateFilter}
             onClose={onClose}
+            onOpenExpressionEditor={(clauseName) => {
+              onClose();
+              if (filter !== undefined) {
+                stepEditor.openClause(filter);
+              } else {
+                stepEditor.openDraft(clauseName);
+              }
+            }}
             readOnly={readOnly}
           />
         )}
-        getInlineEditAction={getInlineEditAction}
+        getInlineItem={getInlineItem}
+        extraItems={
+          stepEditor.isDraftOpen && (
+            <InlineClauseItem
+              color={color}
+              name={t`New filter`}
+              readOnly={false}
+              hasRemoveButton
+              onRemove={stepEditor.closeDraft}
+            />
+          )
+        }
         onReorder={handleReorderFilter}
         onRemove={handleRemoveFilter}
       />
-      {editor !== null && editedFilter !== null && (
+      {editor !== null && (
         <CustomFilterEditor
           key={editor.session}
           query={query}
           stageIndex={stageIndex}
-          filter={editedFilter.clause}
+          target={editor.target}
           reportTimezone={reportTimezone}
           draftPreview={draftPreview}
           updateQuery={updateQuery}
@@ -156,6 +156,7 @@ interface FilterPopoverProps {
     nextFilter: Lib.Filterable,
   ) => void;
   onClose?: () => void;
+  onOpenExpressionEditor: (clauseName?: Lib.DefinedClauseName) => void;
   readOnly?: boolean;
 }
 
@@ -167,6 +168,7 @@ function FilterPopover({
   onAddFilter,
   onUpdateFilter,
   onClose,
+  onOpenExpressionEditor,
   readOnly,
 }: FilterPopoverProps) {
   return (
@@ -183,6 +185,7 @@ function FilterPopover({
         }
       }}
       onClose={onClose}
+      onOpenExpressionEditor={onOpenExpressionEditor}
       readOnly={readOnly}
     />
   );

@@ -45,6 +45,8 @@ export type FilterPickerProps = {
   readOnly?: boolean;
   /** Edits a custom filter in the formula editor, in place of the expression widget. */
   withFormulaEditor?: boolean;
+  /** Opens the host's own expression editor, in place of the one in the picker. */
+  onOpenExpressionEditor?: (clauseName?: Lib.DefinedClauseName) => void;
 } & Pick<
   FilterColumnPickerProps,
   "withColumnItemIcon" | "withColumnGroupIcon" | "withCustomExpression"
@@ -64,6 +66,7 @@ export function FilterPicker({
   withCustomExpression,
   readOnly,
   withFormulaEditor = false,
+  onOpenExpressionEditor,
 }: FilterPickerProps) {
   const [filter, setFilter] = useState(initialFilter);
   const [column, setColumn] = useState(
@@ -118,6 +121,10 @@ export function FilterPicker({
   }, [withFormulaEditor]);
 
   const handleExpressionSelect = (clause?: Lib.DefinedClauseName) => {
+    if (onOpenExpressionEditor !== undefined) {
+      onOpenExpressionEditor(clause);
+      return;
+    }
     setInitialExpressionClause(clause ?? null);
     startTransition(() => {
       openExpressionEditor();

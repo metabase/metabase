@@ -20,6 +20,7 @@ export type InlineExpressionEditorProps = {
   expressionMode: Lib.ExpressionMode;
   expressionIndex?: number;
   clause: Lib.Expressionable | undefined;
+  initialClauseName?: Lib.DefinedClauseName;
   isClauseRemoved: boolean;
   availableColumns: Lib.ColumnMetadata[];
   availableMetrics?: Lib.MetricMetadata[];
@@ -40,6 +41,7 @@ export function InlineExpressionEditor({
   expressionMode,
   expressionIndex,
   clause,
+  initialClauseName,
   isClauseRemoved,
   availableColumns,
   availableMetrics,
@@ -109,6 +111,7 @@ export function InlineExpressionEditor({
       availableMetrics={availableMetrics}
       database={database}
       reportTimezone={reportTimezone}
+      initialClauseName={initialClauseName}
       expressionListContainer={hasExpressionList ? sidePanelContainer : null}
       onCancel={closeEditor}
       onEscape={() => runAfterDiscard(closeEditor)}

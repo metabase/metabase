@@ -6,6 +6,7 @@ import {
   setupDatabasesEndpoints,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -87,6 +88,14 @@ function createQuery() {
               },
               { type: "literal", value: 2 },
             ],
+          },
+          {
+            name: "Total sum",
+            value: {
+              type: "operator",
+              operator: "sum",
+              args: [{ type: "column", name: "TOTAL" }],
+            },
           },
         ],
         breakouts: [{ type: "column", name: "CREATED_AT", unit: "month" }],
@@ -396,5 +405,84 @@ describe("Notebook > custom summary editor", () => {
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+});
+
+describe("Notebook > new custom filter and summary", () => {
+  it("should add a custom filter from the step once on Done, and drop a removed draft", async () => {
+    const { query, onUpdateQuestion, getUpdatedQuery } = setup();
+
+    await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    const [draftRemoveIcon] = within(getFilterStep())
+      .getAllByLabelText("close icon")
+      .slice(-1);
+    await userEvent.click(draftRemoveIcon);
+    expect(queryEditor()).not.toBeInTheDocument();
+
+    await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    expect(within(getFilterStep()).getByText("New filter")).toBeInTheDocument();
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await typeFormula(input, "[Discount] > 0");
+    await userEvent.click(await run());
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+    const originalNames = getClauseNames(query);
+    expect(getClauseNames(getUpdatedQuery())).toEqual({
+      ...originalNames,
+      filters: [...originalNames.filters, "Discount is greater than 0"],
+    });
+  });
+});
+
+describe("Notebook > rename a summary", () => {
+  it("should rename a custom summary on double-click, and keep the name after a formula edit", async () => {
+    const { query, getUpdatedQuery } = setup();
+
+    await userEvent.dblClick(
+      within(getSummarizeStep()).getByText("Average order"),
+    );
+    const nameInput = await screen.findByLabelText("Rename Average order");
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Order average{Enter}");
+
+    const originalNames = getClauseNames(query);
+    expect(getClauseNames(getUpdatedQuery())).toEqual({
+      ...originalNames,
+      aggregations: [
+        "Count",
+        "Order average",
+        ...originalNames.aggregations.slice(2),
+      ],
+    });
+
+    const input = await openClause(getSummarizeStep(), "Order average");
+    await typeFormula(input, "Sum([Subtotal]) / Count()");
+    await userEvent.click(await run());
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(getClauseNames(getUpdatedQuery()).aggregations[1]).toBe(
+      "Order average",
+    );
+  });
+
+  it("should rename a named standard summary on F2", async () => {
+    const { query, getUpdatedQuery } = setup();
+
+    const pill = within(getSummarizeStep()).getByRole("button", {
+      name: /Total sum/,
+    });
+    act(() => pill.focus());
+    await userEvent.keyboard("{F2}");
+    const nameInput = await screen.findByLabelText("Rename Total sum");
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Revenue{Enter}");
+
+    const originalNames = getClauseNames(query);
+    expect(getClauseNames(getUpdatedQuery())).toEqual({
+      ...originalNames,
+      aggregations: [...originalNames.aggregations.slice(0, 3), "Revenue"],
+    });
   });
 });

@@ -8,7 +8,6 @@ import {
   createMockState,
 } from "__support__/state";
 import {
-  act,
   getIcon,
   queryIcon,
   renderWithProviders,
@@ -277,7 +276,7 @@ function getPredicateColumnName(
     : undefined;
 }
 
-async function enterCustomExpression({
+async function addCustomExpression({
   formula,
   name,
 }: {
@@ -285,16 +284,14 @@ async function enterCustomExpression({
   name: string;
 }) {
   const input = await screen.findByTestId("custom-expression-query-editor");
-  await waitFor(() => expect(input).toHaveProperty("readOnly", false));
-  await userEvent.clear(input);
   await userEvent.type(input, formula);
-  await act(async () => {
-    input.blur();
-  });
-
-  const nameInput = screen.getByTestId("expression-name");
-  await userEvent.clear(nameInput);
-  await userEvent.type(nameInput, name);
+  await userEvent.dblClick(screen.getByText("New summary"));
+  await userEvent.type(
+    await screen.findByLabelText("Rename New summary"),
+    `${name}{Enter}`,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Done" }));
 }
 
 describe("AggregateStep", () => {
@@ -495,11 +492,10 @@ describe("AggregateStep", () => {
 
     await userEvent.click(screen.getByText("Pick a function or metric"));
     await userEvent.click(await screen.findByText("Custom Expression"));
-    await enterCustomExpression({
+    await addCustomExpression({
       formula: "countIf(in([[ID], 1, 2))",
       name: "CountIfIn",
     });
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
     expect(await screen.findByText("CountIfIn")).toBeInTheDocument();
     expect(getRecentAggregation()).toMatchObject({
