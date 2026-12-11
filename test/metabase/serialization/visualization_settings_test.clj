@@ -234,3 +234,32 @@
       (is (= no-goals (goals-of (export-one goal-stubs (unknown-goals 1))))))
     (testing "and imports as no goal rather than an id from another instance"
       (is (= no-goals (goals-of (import-one goal-stubs (unknown-goals card-eid))))))))
+
+(deftest ^:parallel pivot-column-names-like-mbql-tags-test
+  (testing "pivot column names that are also MBQL clause tags, like `metric`, round-trip as names (#84710)"
+    (doseq [column-name ["metric" "field" "segment" "measure" "dimension"]
+            :let [settings {:pivot_table.column_split {:rows    [column-name "CATEGORY"]
+                                                       :columns [column-name]
+                                                       :values  ["sum"]}}]]
+      (testing column-name
+        (is (= settings (export-one {} settings)))
+        (is (= settings (import-one {} settings)))))))
+
+(deftest ^:parallel graph-column-names-like-mbql-tags-test
+  (testing "chart column names that are also MBQL clause tags round-trip as names (#84710)"
+    (let [settings {:graph.dimensions ["metric" "CATEGORY"]
+                    :graph.metrics    ["field"]}]
+      (is (= settings (export-one {} settings)))
+      (is (= settings (import-one {} (export-one {} settings)))))))
+
+(deftest ^:parallel pivot-field-refs-test
+  (testing "the field refs older pivot settings hold are still exported and imported"
+    (let [exported {:pivot_table.column_split {:rows    [[:field ["A" "B" "C" "D"] nil]]
+                                               :columns [[:field ["A" "B" "C" "E"] nil]]}}]
+      (is (= exported
+             (export-one {:field (fn [id] (if (= 54 id) ["A" "B" "C" "D"] ["A" "B" "C" "E"]))}
+                         {:pivot_table.column_split {:rows    [["field" 54 nil]]
+                                                     :columns [["field" 55 nil]]}})))
+      (is (= {:pivot_table.column_split {:rows    [[:field 3 nil]]
+                                         :columns [[:field 3 nil]]}}
+             (import-one {:field (constantly 3)} exported))))))
