@@ -862,6 +862,40 @@ describe("Notebook > custom column preview > refresh", () => {
     expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
   });
 
+  it("should keep a preview that was opened again after a hide open when the draft is discarded", async () => {
+    const responses = createPreviewResponses();
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+    const getPreviewButton = () =>
+      within(screen.getByTestId("step-expression-0-0")).getByTestId(
+        "step-preview-button",
+      );
+
+    await userEvent.click(getPreviewButton());
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await responses.respond(1, createOrdersPreviewDataset(101));
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    await userEvent.click(
+      within(screen.getByTestId("preview-root")).getByLabelText("close icon"),
+    );
+    await userEvent.click(getPreviewButton());
+    await responses.respond(2, createOrdersPreviewDataset(201));
+    await waitFor(() => expect(getShownIds()).toEqual(["201", "202", "203"]));
+    await userEvent.click(await getFormulaInput());
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("custom-expression-query-editor"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("preview-root")).toBeInTheDocument();
+  });
+
   it("should reuse a pending request when the draft changes back to the same formula", async () => {
     const responses = createPreviewResponses();
     setup({ query: createOrdersQuery(), getDataset: responses.getDataset });

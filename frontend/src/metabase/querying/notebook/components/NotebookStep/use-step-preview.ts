@@ -44,14 +44,14 @@ function reducer(
 ): StepPreviewState {
   switch (action.type) {
     case "open":
-      return { ...state, isOpen: true };
     case "hide": {
-      // a hidden preview shows the same Run again, and a discard keeps it hidden
+      // a discard keeps the visibility that the user chose last; a Run opens on its own
       const { draft } = state;
+      const isOpen = action.type === "open";
       return {
         ...state,
-        isOpen: false,
-        draft: draft !== null ? { ...draft, wasOpen: false } : null,
+        isOpen,
+        draft: draft !== null ? { ...draft, wasOpen: isOpen } : null,
       };
     }
     case "close":
