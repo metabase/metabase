@@ -114,7 +114,7 @@ const CHIP_MENU_WIDTH = 300;
 // see PrototypeIcon for why it isn't emitted.
 const WARNING_ICON_MASK = `url("data:image/svg+xml;utf8,${encodeURIComponent(warningSmallIcon)}")`;
 
-const DIMENSION_TYPES: readonly DimensionType[] = [
+export const DIMENSION_TYPES: readonly DimensionType[] = [
   "time",
   "country",
   "state",
@@ -936,7 +936,7 @@ const COLUMN_SOURCE_SEPARATOR = " → ";
  * A column's name for a menu: the name alone, and what it comes from ("Product", for
  * "Product → Category") apart, as the item's description.
  */
-function toColumnLabel(columnName: string) {
+export function toColumnLabel(columnName: string) {
   const index = columnName.lastIndexOf(COLUMN_SOURCE_SEPARATOR);
   return index < 0
     ? { label: columnName }

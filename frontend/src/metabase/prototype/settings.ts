@@ -9,12 +9,13 @@ export const PROTOTYPE_VERSION: SegmentedPrototypeSetting = {
   key: "prototype-version",
   label: "Version",
   description:
-    "Version A: the prototype as presented on 9 December. Version B: changes from the feedback. Card filters: Version B with the card's filters in its panel, and a compact panel where each part shows only once it has something, with colored \"+\" buttons to add them. Filters tab: Version B, as the base for a card's filters in a tab of its panel.",
+    'Version A: the prototype as presented on 9 December. Version B: changes from the feedback. Card filters: Version B with the card\'s filters in its panel, and a compact panel where each part shows only once it has something, with colored "+" buttons to add them. Filters tab: Version B with the card\'s filters in a "Filters" tab of its panel. Drop confirmation: Version B, where dropping something from the "Add" panel on a card first asks what the merged card is grouped by.',
   options: [
     { value: "a", label: "Version A" },
     { value: "b", label: "Version B" },
     { value: "c", label: "Card filters" },
     { value: "d", label: "Filters tab" },
+    { value: "e", label: "Drop confirmation" },
   ],
   defaultValue: "a",
 };

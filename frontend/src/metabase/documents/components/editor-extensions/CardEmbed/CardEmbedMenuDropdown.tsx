@@ -73,7 +73,9 @@ export const CardEmbedMenuDropdown = ({
   // "Edit Query"
   const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
   const hasCardPanel =
-    (prototypeVersion === "b" || prototypeVersion === "d") &&
+    (prototypeVersion === "b" ||
+      prototypeVersion === "d" ||
+      prototypeVersion === "e") &&
     handleEditCard != null;
 
   if (menuView === "downloads" && question && dataset) {

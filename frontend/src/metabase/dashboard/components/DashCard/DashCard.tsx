@@ -67,6 +67,8 @@ import { useClickToEdit } from "../../visualizations/use-click-to-edit";
 import { CardStyleBar, editCardQuery, isAdhocCard } from "../CardQuerySidebar";
 import { useDashboardMode } from "../DashboardMode";
 import { useDashCardQuestionDrop } from "../QuestionDrag/DashCardDropTarget";
+import { DropConfirmation } from "../QuestionDrag/DropConfirmation";
+import { useIsConfirmingDrop } from "../QuestionDrag/PendingDrop";
 
 import S from "./DashCard.module.css";
 import {
@@ -428,6 +430,8 @@ function DashCardInner({
     !isVisualizerDashboardCard(dashcard);
   const isBuildingQuery =
     sidebar.name === "cardQuery" && sidebar.props.dashcardId === dashcard.id;
+  // PROTOTYPE ("Drop confirmation"): a card that waits for a drop's confirmation takes no other
+  const isConfirmingDrop = useIsConfirmingDrop(dashcard.id);
   // a question dragged from the "Add" side panel onto the card becomes one of
   // its series
   const {
@@ -438,7 +442,11 @@ function DashCardInner({
   } = useDashCardQuestionDrop({
     dashcardId: dashcard.id,
     isEnabled:
-      isEditingDashboardLayout && !isLoading && !hasError && canBuildQuery,
+      isEditingDashboardLayout &&
+      !isLoading &&
+      !hasError &&
+      canBuildQuery &&
+      !isConfirmingDrop,
     usedCardIds: getUsedCardIds(dashcard),
   });
   const rootRef = useMergedRef(cardRootRef, setQuestionDropRef);
@@ -654,6 +662,7 @@ function DashCardInner({
               onEditVisualization={handleEditVisualization}
             />
           )}
+          <DropConfirmation dashcardId={dashcard.id} />
           <DashCardVisualization
             dashcard={dashcard}
             question={question}

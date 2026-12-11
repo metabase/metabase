@@ -346,7 +346,9 @@ export const CardEmbedComponent = memo(
     // chart with such series gets its copy when it is shown.
     const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
     const hasCardPanel =
-      (prototypeVersion === "b" || prototypeVersion === "d") &&
+      (prototypeVersion === "b" ||
+        prototypeVersion === "d" ||
+        prototypeVersion === "e") &&
       !isExternalDocument;
     const standaloneCard = useStandaloneCardOfQuestion(
       hasCardPanel ? id : undefined,

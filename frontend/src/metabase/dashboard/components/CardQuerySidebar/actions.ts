@@ -510,76 +510,72 @@ function addQuestion(draft: CardDraft, card: Card, getState: GetState) {
       };
 }
 
+type AddedSeries = {
+  dashcardId: DashCardId;
+  draft: CardDraft;
+  sourceId: SourceId;
+  measureId?: number;
+};
+
 /**
  * Adds a series to a card from a pick in the series picker. `sourceId` is a table's id, or a
  * `card__` id for a metric, a model or a question. A measure is the id of its table and
  * `measureId`.
  */
 export const addCardSeries =
-  ({
-    dashcardId,
-    draft,
-    sourceId,
-    measureId,
-  }: {
-    dashcardId: DashCardId;
-    draft: CardDraft;
-    sourceId: SourceId;
-    measureId?: number;
-  }) =>
-  async (dispatch: Dispatch, getState: GetState) => {
-    const source: PickedSource | null =
-      measureId != null
-        ? { kind: "measure", tableId: sourceId, measureId }
-        : await resolveSource(sourceId, dispatch, getState);
-    if (source == null) {
-      return;
+  (added: AddedSeries) => async (dispatch: Dispatch, getState: GetState) => {
+    const draft = await buildDraftWithSeries(added, dispatch, getState);
+    if (draft != null) {
+      dispatch(applyCardDraft({ dashcardId: added.dashcardId, draft }));
     }
-    // several series can be added in a row: each goes on top of the ones added while it loaded
-    const getDraft = () => getRememberedCardDraft(dashcardId) ?? draft;
-    if (source.kind === "question") {
-      dispatch(
-        applyCardDraft({
-          dashcardId,
-          draft: addQuestion(getDraft(), source.card, getState),
-        }),
-      );
-      return;
-    }
-    const tableSeries = await buildTableSeries(
-      source.tableId,
-      dispatch,
-      getState,
-    );
-    if (tableSeries == null) {
-      return;
-    }
-    const series =
-      source.kind === "metric"
+  };
+
+/** The card's draft with the picked series added; `null` when there is nothing to add. */
+async function buildDraftWithSeries(
+  { dashcardId, draft, sourceId, measureId }: AddedSeries,
+  dispatch: Dispatch,
+  getState: GetState,
+): Promise<CardDraft | null> {
+  const source: PickedSource | null =
+    measureId != null
+      ? { kind: "measure", tableId: sourceId, measureId }
+      : await resolveSource(sourceId, dispatch, getState);
+  if (source == null) {
+    return null;
+  }
+  // several series can be added in a row: each goes on top of the ones added while it loaded
+  const getDraft = () => getRememberedCardDraft(dashcardId) ?? draft;
+  if (source.kind === "question") {
+    return addQuestion(getDraft(), source.card, getState);
+  }
+  const tableSeries = await buildTableSeries(
+    source.tableId,
+    dispatch,
+    getState,
+  );
+  if (tableSeries == null) {
+    return null;
+  }
+  const series =
+    source.kind === "metric"
+      ? {
+          ...tableSeries,
+          value: findMetricValue(tableSeries.base, source.card.id),
+        }
+      : source.kind === "measure"
         ? {
             ...tableSeries,
-            value: findMetricValue(tableSeries.base, source.card.id),
+            value: findMeasureValue(tableSeries.base, source.measureId),
           }
-        : source.kind === "measure"
-          ? {
-              ...tableSeries,
-              value: findMeasureValue(tableSeries.base, source.measureId),
-            }
-          : tableSeries;
-    dispatch(
-      applyCardDraft({
-        dashcardId,
-        draft:
-          source.kind === "metric"
-            ? addMetricSeries(
-                getDraft(),
-                series,
-                getMetricDefaultGrouping(source.card, series),
-              )
-            : addSeries(getDraft(), series),
-      }),
-    );
-  };
+        : tableSeries;
+  return source.kind === "metric"
+    ? addMetricSeries(
+        getDraft(),
+        series,
+        getMetricDefaultGrouping(source.card, series),
+      )
+    : addSeries(getDraft(), series);
+}
 
 /** The draft of a card on the dashboard: the one being edited, or read back from the card. */
 function getDashCardDraft(dashcardId: DashCardId, getState: GetState) {
@@ -656,28 +652,43 @@ export const addQuestionPartToDashboard =
  * as a series. The "Add" panel stays open and the card isn't selected, so more can be dragged.
  */
 export const addDroppedCardSeries =
-  ({
-    dashcardId,
-    item,
-  }: {
-    dashcardId: DashCardId;
-    item:
-      | { kind: "question"; cardId: CardId }
-      | { kind: "measure"; measureId: number; tableId: TableId };
-  }) =>
+  (dropped: DroppedSeries) =>
+  async (dispatch: Dispatch, getState: GetState) => {
+    // run directly, to get the draft back
+    const draft = await getDroppedCardSeriesDraft(dropped)(dispatch, getState);
+    if (draft != null) {
+      dispatch(applyCardDraft({ dashcardId: dropped.dashcardId, draft }));
+    }
+  };
+
+type DroppedSeries = {
+  dashcardId: DashCardId;
+  item:
+    | { kind: "question"; cardId: CardId }
+    | { kind: "measure"; measureId: number; tableId: TableId };
+};
+
+/**
+ * PROTOTYPE ("Drop confirmation"): what a card would become with the dropped question, metric or
+ * measure as a series, without changing the card yet. `null` when there is nothing to add.
+ */
+export const getDroppedCardSeriesDraft =
+  ({ dashcardId, item }: DroppedSeries) =>
   async (dispatch: Dispatch, getState: GetState) => {
     const draft = getDashCardDraft(dashcardId, getState);
     if (draft == null) {
-      return;
+      return null;
     }
-    await dispatch(
-      addCardSeries({
+    return buildDraftWithSeries(
+      {
         dashcardId,
         draft,
         ...(item.kind === "measure"
           ? { sourceId: item.tableId, measureId: item.measureId }
           : { sourceId: getQuestionVirtualTableId(item.cardId) }),
-      }),
+      },
+      dispatch,
+      getState,
     );
   };
 

@@ -6,6 +6,7 @@ import {
 } from "@dnd-kit/core";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch } from "metabase/redux";
 import { Box } from "metabase/ui";
 import { GRID_MARGINS, GRID_WIDTH } from "metabase/utils/dashboard_grid";
@@ -16,9 +17,13 @@ import {
   addDroppedCardSeries,
   addMeasureCard,
   addQuestionPartToDashboard,
+  applyCardDraft,
+  getDroppedCardSeriesDraft,
 } from "../CardQuerySidebar/actions";
+import { getGroupingChoices } from "../CardQuerySidebar/card-draft";
 
 import { canCombineWithDashCard } from "./DashCardDropTarget";
+import { usePendingDrop } from "./PendingDrop";
 import S from "./QuestionDrag.module.css";
 import {
   DASHBOARD_GRID_DROP_ID,
@@ -149,6 +154,31 @@ export function QuestionGridDropZone({
   >(null);
   const pointerRef = usePointer();
   const dispatch = useDispatch();
+  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const { setPendingDrop } = usePendingDrop();
+  // a confirmation that was left open goes away with the end of editing
+  useEffect(() => {
+    if (!isEnabled) {
+      setPendingDrop(null);
+    }
+  }, [isEnabled, setPendingDrop]);
+
+  // PROTOTYPE ("Drop confirmation"): the card doesn't change yet. It first asks what the merged
+  // card is grouped by, unless its series have no column to group by.
+  const confirmDrop = async (
+    dropped: Parameters<typeof getDroppedCardSeriesDraft>[0],
+  ) => {
+    const draft = await dispatch(getDroppedCardSeriesDraft(dropped));
+    if (draft == null) {
+      return;
+    }
+    const { dashcardId } = dropped;
+    if (getGroupingChoices(draft).length > 0) {
+      setPendingDrop({ dashcardId, draft });
+    } else {
+      dispatch(applyCardDraft({ dashcardId, draft }));
+    }
+  };
 
   const [marginX, marginY] = GRID_MARGINS.desktop;
   const cellWidth = (width - marginX * (GRID_WIDTH - 1)) / GRID_WIDTH;
@@ -232,7 +262,12 @@ export function QuestionGridDropZone({
         return;
       }
       // it becomes a series of the card, in the card's side panel
-      dispatch(addDroppedCardSeries({ dashcardId: target.dashcardId, item }));
+      const dropped = { dashcardId: target.dashcardId, item };
+      if (version === "e") {
+        confirmDrop(dropped);
+      } else {
+        dispatch(addDroppedCardSeries(dropped));
+      }
       return;
     }
     const pointer = pointerRef.current;

@@ -13,6 +13,7 @@ import { PrototypeIcon, getPrototypeIconName } from "metabase/prototype";
 import { Box, Icon } from "metabase/ui";
 import { getIconForVisualizationType } from "metabase/viz-core";
 
+import { PendingDropProvider } from "./PendingDrop";
 import S from "./QuestionDrag.module.css";
 import { type DraggedItem, getDraggedItem } from "./types";
 
@@ -44,7 +45,7 @@ export function QuestionDndProvider({ children }: { children: ReactNode }) {
       onDragEnd={() => setItem(null)}
       onDragCancel={() => setItem(null)}
     >
-      {children}
+      <PendingDropProvider>{children}</PendingDropProvider>
       {/* in the body, so the sidebar's clipping doesn't cut the preview off */}
       {createPortal(
         <DragOverlay dropAnimation={null}>

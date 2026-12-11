@@ -990,6 +990,44 @@ export function addBreakout(
   };
 }
 
+/**
+ * PROTOTYPE ("Drop confirmation"): the grouping on the chart's x-axis, which is the card's first
+ * grouping, as its key among [[getGroupingChoices]]. `null` for a card with no grouping.
+ */
+export function getXAxisChoiceKey(draft: CardDraft) {
+  const [first] = draft.breakouts;
+  const reference = first == null ? null : findReference(draft, first);
+  return reference == null
+    ? null
+    : getColumnName(reference.series.base, reference.column);
+}
+
+/**
+ * PROTOTYPE ("Drop confirmation"): puts a grouping picked on one series on the chart's x-axis,
+ * matched against every other series. It takes the place of the card's first grouping; a later
+ * grouping by the same column goes away, as the card would be grouped by it twice.
+ */
+export function setXAxis(
+  draft: CardDraft,
+  reference: BuiltSeries,
+  column: Lib.ColumnMetadata,
+): CardDraft {
+  const name = getColumnName(reference.base, column);
+  const isPickedColumn = (breakout: BreakoutDraft) => {
+    const used = breakout.columns[reference.id];
+    return used != null && getColumnName(reference.base, used) === name;
+  };
+  const [, ...others] = draft.breakouts;
+  const picked = addBreakout({ ...draft, breakouts: [] }, reference, column);
+  return {
+    ...draft,
+    breakouts: [
+      ...picked.breakouts,
+      ...others.filter((breakout) => !isPickedColumn(breakout)),
+    ],
+  };
+}
+
 export function removeBreakout(
   draft: CardDraft,
   breakoutId: string,
