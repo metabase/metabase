@@ -6,11 +6,14 @@ import {
 } from "__support__/server-mocks";
 import type {
   ConversationMessage,
+  LlmCallTiming,
   MessageTiming,
   ToolCallTiming,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
 
 import {
+  getLlmCallRowKey,
+  getLlmCallsByRowKey,
   getTimelinePassRow,
   getTimelineRowKey,
   getTimelineRows,
@@ -39,9 +42,14 @@ const user = message("u1", {
 const text = (id: string) => createMockMetabotTextPart({ id });
 const toolCall = (id: string) => createMockMetabotToolCallPart({ id });
 
-function toolCallTiming(call_id: string, created_at: string): ToolCallTiming {
+function toolCallTiming(
+  call_id: string,
+  created_at: string,
+  llm_call_id: number | null = null,
+): ToolCallTiming {
   return {
     call_id,
+    llm_call_id,
     tool_name: "search",
     status: "ok",
     created_at,
@@ -49,6 +57,29 @@ function toolCallTiming(call_id: string, created_at: string): ToolCallTiming {
     duration_ms: 100,
     error_class: null,
     trace_id: null,
+  };
+}
+
+function llmCallTiming(
+  id: number,
+  iteration: number | null,
+  opts: Partial<LlmCallTiming> = {},
+): LlmCallTiming {
+  return {
+    id,
+    iteration,
+    attempt: 1,
+    provider: "anthropic",
+    model: "anthropic/claude-sonnet-5-5",
+    status: "ok",
+    started_at: `2026-01-01T00:00:0${id}Z`,
+    duration_ms: 500,
+    error_class: null,
+    retry_delay_ms: null,
+    trace_id: null,
+    tokens: 100,
+    cached_tokens: 50,
+    ...opts,
   };
 }
 
@@ -257,5 +288,215 @@ describe("getTimelinePassRow", () => {
       hasLineAbove: false,
       hasLineBelow: false,
     });
+  });
+});
+
+describe("LLM call rows", () => {
+  const llmKey = (id: number) => getLlmCallRowKey("a1", id);
+  const partKey = (partId?: string) => getTimelineRowKey("a1", partId);
+
+  interface ReplySetupOpts {
+    parts: NonNullable<Parameters<typeof message>[1]>["parts"];
+    timing: Partial<MessageTiming>;
+  }
+
+  function setupReply({ parts, timing }: ReplySetupOpts) {
+    const reply = message("a1", { parts });
+    const messages = [user, reply];
+    const timings = [messageTiming(timing)];
+    const rows = getTimelineRows(messages, { messages, timings });
+    const callsByRowKey = getLlmCallsByRowKey(messages, { timings });
+    const getCallIds = (rowKey: string) =>
+      callsByRowKey.get(rowKey)?.map(({ id }) => id);
+    return { rows, keys: [...rows.keys()], getCallIds };
+  }
+
+  it("puts each attempt before the step whose tool calls it asked for, and the last one before the final text", () => {
+    const { keys, rows, getCallIds } = setupReply({
+      parts: [
+        toolCall("call-1"),
+        text("text-1"),
+        toolCall("call-2"),
+        text("text-2"),
+      ],
+      timing: {
+        llm_calls: [
+          llmCallTiming(1, 1),
+          llmCallTiming(2, 2),
+          llmCallTiming(3, 3),
+        ],
+        tool_calls: [
+          toolCallTiming("call-1", FIRST_CALL_TIME, 1),
+          toolCallTiming("call-2", SECOND_CALL_TIME, 2),
+        ],
+      },
+    });
+
+    expect(keys).toEqual([
+      "u1",
+      llmKey(1),
+      partKey("call-1"),
+      llmKey(2),
+      partKey("text-1"),
+      partKey("call-2"),
+      llmKey(3),
+      partKey("text-2"),
+      partKey(),
+    ]);
+    expect(getCallIds(partKey("call-1"))).toEqual([1]);
+    expect(getCallIds(partKey("text-1"))).toEqual([2]);
+    expect(getCallIds(partKey("text-2"))).toEqual([3]);
+    expect(rows.get(llmKey(2))).toMatchObject({
+      kind: "llm",
+      time: "2026-01-01T00:00:02Z",
+    });
+  });
+
+  it("puts a failed attempt and its retry before the same step, in their order", () => {
+    const { getCallIds, rows } = setupReply({
+      parts: [toolCall("call-1"), text("text-1")],
+      timing: {
+        llm_calls: [
+          llmCallTiming(1, 1, { status: "error", tokens: null }),
+          llmCallTiming(2, 1, { attempt: 2 }),
+          llmCallTiming(3, 2),
+        ],
+        tool_calls: [toolCallTiming("call-1", FIRST_CALL_TIME, 2)],
+      },
+    });
+
+    expect(getCallIds(partKey("call-1"))).toEqual([1, 2]);
+    expect(getCallIds(partKey("text-1"))).toEqual([3]);
+    expect(rows.get(llmKey(1))?.kind).toBe("llm");
+  });
+
+  it("puts a last attempt that wrote no part before the status row", () => {
+    const { keys, getCallIds } = setupReply({
+      parts: [toolCall("call-1")],
+      timing: {
+        llm_calls: [
+          llmCallTiming(1, 1),
+          llmCallTiming(2, 2, { status: "error" }),
+        ],
+        tool_calls: [toolCallTiming("call-1", FIRST_CALL_TIME, 1)],
+      },
+    });
+
+    expect(getCallIds(partKey())).toEqual([2]);
+    expect(keys.slice(-2)).toEqual([llmKey(2), partKey()]);
+  });
+
+  it("starts a step at a tool call that another LLM call asked for, with no text before it", () => {
+    const { keys } = setupReply({
+      parts: [
+        toolCall("call-1"),
+        toolCall("call-2"),
+        toolCall("call-3"),
+        text("text-1"),
+      ],
+      timing: {
+        llm_calls: [
+          llmCallTiming(1, 1),
+          llmCallTiming(2, 2),
+          llmCallTiming(3, 3),
+        ],
+        tool_calls: [
+          toolCallTiming("call-1", FIRST_CALL_TIME, 1),
+          toolCallTiming("call-2", SECOND_CALL_TIME, 2),
+          toolCallTiming("call-3", SECOND_CALL_TIME, 2),
+        ],
+      },
+    });
+
+    expect(keys).toEqual([
+      "u1",
+      llmKey(1),
+      partKey("call-1"),
+      llmKey(2),
+      partKey("call-2"),
+      partKey("call-3"),
+      llmKey(3),
+      partKey("text-1"),
+      partKey(),
+    ]);
+  });
+
+  it("starts a step at a chain of thought, but not at a data part, after a tool call", () => {
+    const { getCallIds } = setupReply({
+      parts: [
+        toolCall("call-1"),
+        createMockMetabotChainOfThoughtPart({ id: "thought-1" }),
+        toolCall("call-2"),
+        text("text-1"),
+      ],
+      timing: {
+        llm_calls: [
+          llmCallTiming(1, 1),
+          llmCallTiming(2, 2),
+          llmCallTiming(3, 3),
+        ],
+        tool_calls: [
+          toolCallTiming("call-1", FIRST_CALL_TIME, 1),
+          toolCallTiming("call-2", SECOND_CALL_TIME, 2),
+        ],
+      },
+    });
+
+    expect(getCallIds(partKey("thought-1"))).toEqual([2]);
+    expect(getCallIds(partKey("text-1"))).toEqual([3]);
+  });
+
+  it("puts the attempts of tool calls with no link by their iteration, before the next linked step", () => {
+    const { getCallIds } = setupReply({
+      parts: [
+        toolCall("call-1"),
+        text("text-1"),
+        toolCall("call-2"),
+        text("text-2"),
+      ],
+      timing: {
+        llm_calls: [
+          llmCallTiming(1, 1),
+          llmCallTiming(2, 2),
+          llmCallTiming(3, 3),
+        ],
+        tool_calls: [
+          toolCallTiming("call-1", FIRST_CALL_TIME, null),
+          toolCallTiming("call-2", SECOND_CALL_TIME, 2),
+        ],
+      },
+    });
+
+    expect(getCallIds(partKey("text-1"))).toEqual([1, 2]);
+    expect(getCallIds(partKey("text-2"))).toEqual([3]);
+  });
+
+  it("joins the LLM call rows to the line", () => {
+    const { rows } = setupReply({
+      parts: [text("text-1")],
+      timing: {
+        llm_calls: [llmCallTiming(1, 1)],
+      },
+    });
+
+    expect(rows.get("u1")).toMatchObject({ hasLineBelow: true });
+    expect(rows.get(llmKey(1))).toMatchObject({
+      hasLineAbove: true,
+      hasLineBelow: true,
+    });
+    expect(rows.get(partKey("text-1"))).toMatchObject({
+      hasLineAbove: true,
+      hasLineBelow: false,
+    });
+  });
+
+  it("has no LLM call rows for a reply with no recorded calls", () => {
+    const { keys, getCallIds } = setupReply({
+      parts: [text("text-1")],
+      timing: {},
+    });
+
+    expect(keys).toEqual(["u1", partKey("text-1"), partKey()]);
+    expect(getCallIds(partKey("text-1"))).toBeUndefined();
   });
 });

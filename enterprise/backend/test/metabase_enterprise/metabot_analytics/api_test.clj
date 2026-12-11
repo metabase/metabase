@@ -547,7 +547,7 @@
                                                  (format "ee/metabot-analytics/conversations/%s" conversation-id))]
       (try
         (insert-conversation! {:conversation-id conversation-id :user-id user-id :created-at (day 1)})
-        (thunk {:user-id user-id :day day :insert! insert! :fetch fetch})
+        (thunk {:conversation-id conversation-id :user-id user-id :day day :insert! insert! :fetch fetch})
         (finally
           (delete-conversations! [conversation-id]))))))
 
@@ -704,15 +704,52 @@
             (is (= 10500 duration_ms))
             (is (=? [{:message_id  "reply-1"
                       :duration_ms 10500
-                      :llm_calls   [{:attempt 1 :status "error" :duration_ms 1000 :error_class "ExceptionInfo"
-                                     :retry_delay_ms 500 :trace_id nil}
-                                    {:attempt 2 :status "ok" :duration_ms 4250 :model "m" :provider "anthropic"
+                      :llm_calls   [{:id failed :attempt 1 :status "error" :duration_ms 1000
+                                     :error_class "ExceptionInfo" :retry_delay_ms 500 :trace_id nil}
+                                    {:id ok :attempt 2 :status "ok" :duration_ms 4250 :model "m" :provider "anthropic"
                                      :trace_id "0af7651916cd43dd8448eb211c80319c"}]
-                      :tool_calls  [{:call_id "call-1" :tool_name "search" :status "ok" :wait_ms 100
+                      :tool_calls  [{:call_id "call-1" :llm_call_id ok :tool_name "search" :status "ok" :wait_ms 100
                                      :duration_ms 2000 :trace_id "4bf92f3577b34da6a3ce929d0e0e4736"}
-                                    {:call_id "call-2" :tool_name "run_query" :status "skipped" :wait_ms nil
-                                     :duration_ms nil :trace_id nil}]}]
+                                    {:call_id "call-2" :llm_call_id ok :tool_name "run_query" :status "skipped"
+                                     :wait_ms nil :duration_ms nil :trace_id nil}]}]
                     timings))))))))
+
+(deftest get-conversation-detail-llm-call-tokens-test
+  (testing "each LLM call attempt has the tokens of its usage row, split as the conversation's token sums"
+    (with-detail-conversation!
+      (fn [{:keys [conversation-id insert! fetch]}]
+        (let [at        #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              usage!    (fn [row]
+                          (t2/insert-returning-pk! :model/AiUsageLog
+                                                   (merge {:conversation_id conversation-id
+                                                           :source          "agent"
+                                                           :model           "anthropic/claude-sonnet-4-6"
+                                                           :total_tokens    (+ (:prompt_tokens row)
+                                                                               (:completion_tokens row))}
+                                                          row)))
+              reply-id  (insert! {:created-at (at "01") :finished-at (at "09") :role "assistant"
+                                  :profile-id "internal" :total-tokens 1 :external-id "reply-1"
+                                  :data [{:type "text" :text "a"}]})
+              cached    (usage! {:prompt_tokens 1500 :completion_tokens 220 :cache_read_tokens 1200})
+              pre-cache (usage! {:prompt_tokens 300 :completion_tokens 40})
+              call      (fn [attempt status usage-log-id]
+                          {:message_id reply-id :iteration 1 :attempt attempt :provider "anthropic"
+                           :model "anthropic/claude-sonnet-4-6" :status status :usage_log_id usage-log-id
+                           :started_at (at (format "0%d" attempt)) :finished_at (at (format "0%d" (inc attempt)))})]
+          (t2/insert! :model/MetabotLlmCall [(call 1 "error" nil) (call 2 "ok" cached) (call 3 "ok" pre-cache)])
+          (let [{:keys [timings uncached_tokens cache_read_tokens]} (fetch)
+                llm-calls (-> timings first :llm_calls)]
+            (testing "an attempt with no usage row has no tokens"
+              (is (=? {:attempt 1 :tokens nil :cached_tokens nil} (first llm-calls))))
+            (testing "tokens are the input tokens minus the cache reads plus the output tokens"
+              (is (=? {:attempt 2 :tokens 520 :cached_tokens 1200} (second llm-calls))))
+            (testing "a usage row from before the cache columns has no cached tokens"
+              (is (=? {:attempt 3 :tokens 340 :cached_tokens nil} (nth llm-calls 2))))
+            (testing "the attempts add up to the conversation's token sums when every usage row has an attempt"
+              (is (= [860 1200] [uncached_tokens cache_read_tokens]))
+              (is (= [uncached_tokens cache_read_tokens]
+                     [(transduce (keep :tokens) + llm-calls)
+                      (transduce (keep :cached_tokens) + llm-calls)])))))))))
 
 (deftest get-conversation-detail-no-timings-test
   (testing "a reply with no recorded end and no call records has no timing"
