@@ -573,7 +573,8 @@
 (defn- add-metadata [search-results]
   (let [card-ids (into #{}
                        (comp
-                        (filter #(contains? #{"card" "metric" "dataset"} (:model %)))
+                        (filter #(contains? (set search.config/card-models)
+                                            (:model %)))
                         (map :id))
                        search-results)
         card-metadata (search.db/card-result-metadata card-ids)]

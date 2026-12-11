@@ -5,6 +5,9 @@
    [java-time.api :as t]
    [metabase.content-verification.models.moderation-review :as moderation-review]
    [metabase.events.core :as events]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.permissions.core :as perms]
    [metabase.query-processor.util :as qp.util]
    [metabase.test :as mt]
@@ -458,7 +461,9 @@
 
 (deftest product-analysis-shows-in-recents
   (let [analysis {:kind :habit
-                  :base-query {}
+                  :base-query (lib/query meta/metadata-provider
+                                         (lib.metadata/table meta/metadata-provider
+                                                             (meta/id :orders)))
                   :date-range "past1days"
                   :columns.person "hehe"
                   :columns.timestamp "lol"
@@ -473,8 +478,9 @@
           (events/publish-event! :event/card-query
                                  {:card-id (:id dataset)
                                   :user-id (mt/user->id :crowberto)})
-          (let [expected [{:model "card" :id (u/the-id dataset) :name "poppy"}]
-                {:keys [recent_views]} (mt/user-http-request :crowberto
-                                                             :get 200
-                                                             "activity/recent_views")]
-            (is (=? expected recent_views))))))))
+          (is (=? [{:id (u/the-id dataset)
+                    :name "poppy"
+                    :model "product-analysis"}]
+                  (:recent_views (mt/user-http-request :crowberto
+                                                       :get 200
+                                                       "activity/recent_views")))))))))

@@ -71,18 +71,20 @@
   "Set of all valid models to search for. "
   (set (keys model-to-db-model)))
 
+(def card-models
+  "The search models stored as cards."
+  ["card" "dataset" "metric" "product-analysis"])
+
 (def curated-search-models
   "Search models that can carry a curation signal, so the `:curated?` filter restricts to these (and
   keeps them consistent across the appdb and in-place engines). Includes `table`, which is exactly why
   curated content stays visible where the older verified-only filter dropped it (BOT-1536).
   Measures and segments count as curated when their parent table is published into the Library."
-  #{"card"
-    "dashboard"
-    "dataset"
-    "measure"
-    "metric"
-    "segment"
-    "table"})
+  (into #{"dashboard"
+          "measure"
+          "segment"
+          "table"}
+        card-models))
 
 (def models-search-order
   "The order of this list influences the order of the results: items earlier in the
@@ -491,10 +493,6 @@
   Also used by the `/api/search/weights` endpoints so stored/read override keys agree with search."
   [context]
   (get context->normalized-context context context))
-
-(def card-models
-  "The search models stored as cards."
-  ["card" "dataset" "metric"])
 
 (def analytics-card-contexts
   "Normalized search contexts that return questions, models and metrics from the audit app's `analytics` namespace.

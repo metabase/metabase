@@ -217,7 +217,8 @@
                                  [:= :cur_coll.id (search.config/column-with-model-alias model :collection_id)]))
         (sql.helpers/where (if (seq or-clauses) (into [:or] or-clauses) false-clause)))))
 
-(doseq [[model item-type] [["card" "card"] ["dataset" "card"] ["metric" "card"] ["dashboard" "dashboard"]]]
+(doseq [[model item-type] [["card" "card"] ["dataset" "card"] ["metric" "card"]
+                           ["dashboard" "dashboard"] ["product-analysis" "card"]]]
   (defmethod build-optional-filter-query [:curated model]
     [_filter model query curated?]
     (assert (true? curated?) "filter for non-curated content is not supported")

@@ -13,7 +13,9 @@
    [metabase.collections.test-utils :refer [personal-collection with-library-not-synced without-library]]
    [metabase.collections.update :as collections.update]
    [metabase.config.core :as config]
-   [metabase.notification.api.notification-test :as api.notification-test]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]   [metabase.notification.api.notification-test :as api.notification-test]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.collection-permission-graph-revision :as c-perm-revision]
@@ -4607,7 +4609,9 @@
 
 (deftest product-analysis-shows-in-collection
   (let [analysis {:kind :habit
-                  :base-query {}
+                  :base-query (lib/query meta/metadata-provider
+                                         (lib.metadata/table meta/metadata-provider
+                                                             (meta/id :orders)))
                   :date-range "past1days"
                   :columns.person "hehe"
                   :columns.timestamp "lol"
@@ -4626,6 +4630,7 @@
                                               :status              "verified"
                                               :moderator_id        user-id
                                               :most_recent         true}]
-      (is (=? [{:name "poppy"}]
+      (is (=? [{:name "poppy"
+                :model "product-analysis"}]
               (:data (mt/user-http-request :crowberto :get 200
                                            (str "collection/" (u/the-id collection) "/items"))))))))

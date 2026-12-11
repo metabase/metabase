@@ -79,13 +79,15 @@
                         (request/with-limit-and-offset 50 0
                           (:models (collection-items/collection-children collection/root-collection options)))))]
     (testing "the plain listing of the Root Collection"
-      (is (= [:card :collection :dashboard :dataset :document :exploration :metric :pulse :timeline]
+      (is (= [:card :collection :dashboard :dataset :document :exploration :metric
+              :product-analysis :pulse :timeline]
              (list-models (options)))))
     (testing "the pinned items of the Root Collection"
-      (is (= [:card :collection :dashboard :dataset :document :exploration :metric :pulse :timeline]
+      (is (= [:card :collection :dashboard :dataset :document :exploration :metric
+              :product-analysis :pulse :timeline]
              (list-models (options :pinned-state :is_pinned)))))
     (testing "the items of the Root Collection created by a user"
-      (is (= [:card :dashboard :dataset :document :metric]
+      (is (= [:card :dashboard :dataset :document :metric :product-analysis]
              (list-models (options :created-by-id (mt/user->id :crowberto))))))))
 
 (deftest root-collection-items-query-count-test
