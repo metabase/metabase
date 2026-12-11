@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { P, match } from "ts-pattern";
+import { match } from "ts-pattern";
 
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Link } from "metabase/common/components/Link";
@@ -7,11 +7,14 @@ import { UnstyledButton } from "metabase/ui";
 
 import S from "./UpsellCta.module.css";
 
+export type UpsellAction =
+  | { kind: "callback"; onClick: () => void }
+  | { kind: "externalLink"; url: string }
+  | { kind: "internalLink"; to: string };
+
 type UpsellCtaProps = {
-  onClick: (() => void) | undefined;
-  internalLink: string | undefined;
+  upsellAction: UpsellAction;
   buttonText: string;
-  url: string | undefined;
   onClickCapture: () => void;
   size?: "default" | "large";
   className?: string;
@@ -19,11 +22,9 @@ type UpsellCtaProps = {
 };
 
 export function UpsellCta({
-  onClick,
+  upsellAction,
   onClickCapture,
-  internalLink,
   buttonText,
-  url,
   size = "default",
   className,
   style,
@@ -32,59 +33,38 @@ export function UpsellCta({
     [S.Large]: size === "large",
   });
 
-  return match({ onClick, url, internalLink })
-    .with(
-      {
-        onClick: P.nonNullable,
-        url: P.any,
-        internalLink: P.nullish,
-      },
-      (args) => (
-        <UnstyledButton
-          onClick={() => {
-            args.onClick();
-            onClickCapture?.();
-          }}
-          className={finalClassnames}
-          style={style}
-        >
-          {buttonText}
-        </UnstyledButton>
-      ),
-    )
-    .with(
-      {
-        onClick: P.any,
-        url: P.nonNullable,
-        internalLink: P.nullish,
-      },
-      () => (
-        <ExternalLink
-          onClickCapture={onClickCapture}
-          href={url}
-          className={finalClassnames}
-          style={style}
-        >
-          {buttonText}
-        </ExternalLink>
-      ),
-    )
-    .with(
-      {
-        onClick: P.any,
-        url: P.any,
-        internalLink: P.nonNullable,
-      },
-      (args) => (
-        <Link
-          onClickCapture={onClickCapture}
-          to={args.internalLink}
-          className={finalClassnames}
-          style={style}
-        >
-          {buttonText}
-        </Link>
-      ),
-    )
-    .otherwise(() => null);
+  return match(upsellAction)
+    .with({ kind: "callback" }, ({ onClick }) => (
+      <UnstyledButton
+        onClick={() => {
+          onClick();
+          onClickCapture();
+        }}
+        className={finalClassnames}
+        style={style}
+      >
+        {buttonText}
+      </UnstyledButton>
+    ))
+    .with({ kind: "externalLink" }, ({ url }) => (
+      <ExternalLink
+        onClickCapture={onClickCapture}
+        href={url}
+        className={finalClassnames}
+        style={style}
+      >
+        {buttonText}
+      </ExternalLink>
+    ))
+    .with({ kind: "internalLink" }, ({ to }) => (
+      <Link
+        onClickCapture={onClickCapture}
+        to={to}
+        className={finalClassnames}
+        style={style}
+      >
+        {buttonText}
+      </Link>
+    ))
+    .exhaustive();
 }

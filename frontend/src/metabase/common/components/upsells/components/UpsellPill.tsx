@@ -1,9 +1,11 @@
 import { useMount } from "react-use";
+import { match } from "ts-pattern";
 
 import { ExternalLink } from "metabase/common/components/ExternalLink";
+import { Link } from "metabase/common/components/Link";
 import { UnstyledButton } from "metabase/ui";
 
-import { useUpgradeAction } from "./UpgradeModal";
+import type { UpsellAction } from "./UpsellCta";
 import { UpsellGem } from "./UpsellGem";
 import S from "./UpsellPill.module.css";
 import { UpsellWrapper } from "./UpsellWrapper";
@@ -11,55 +13,48 @@ import { trackUpsellClicked, trackUpsellViewed } from "./analytics";
 
 export function UpsellPillInner({
   children,
-  link,
+  upsellAction,
   campaign,
-  source: location,
-  onClick,
+  location,
 }: {
   children: React.ReactNode;
-  link: string;
+  upsellAction: UpsellAction;
   campaign: string;
-  source: string;
-  onClick?: () => void;
+  location: string;
 }) {
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: link,
-    campaign,
-    location,
-  });
-
   useMount(() => {
     trackUpsellViewed({ location, campaign });
   });
 
-  // Use onClick if provided, otherwise use upgrade action
-  const handleClick = onClick ?? upgradeOnClick;
-
-  if (handleClick) {
-    return (
-      <UnstyledButton
-        onClick={handleClick}
-        onClickCapture={() => trackUpsellClicked({ location, campaign })}
-        className={S.UpsellPillComponent}
-        data-testid="upsell-pill"
-      >
-        <UpsellGem />
-        {children}
-      </UnstyledButton>
-    );
-  }
-
-  return (
-    <ExternalLink
-      href={upgradeUrl}
-      onClickCapture={() => trackUpsellClicked({ location, campaign })}
-      data-testid="upsell-pill"
-      className={S.UpsellPillComponent}
-    >
+  const commonProps = {
+    onClickCapture: () => trackUpsellClicked({ location, campaign }),
+    className: S.UpsellPillComponent,
+    "data-testid": "upsell-pill",
+  };
+  const content = (
+    <>
       <UpsellGem />
       {children}
-    </ExternalLink>
+    </>
   );
+
+  return match(upsellAction)
+    .with({ kind: "callback" }, ({ onClick }) => (
+      <UnstyledButton {...commonProps} onClick={onClick}>
+        {content}
+      </UnstyledButton>
+    ))
+    .with({ kind: "externalLink" }, ({ url }) => (
+      <ExternalLink {...commonProps} href={url}>
+        {content}
+      </ExternalLink>
+    ))
+    .with({ kind: "internalLink" }, ({ to }) => (
+      <Link {...commonProps} to={to}>
+        {content}
+      </Link>
+    ))
+    .exhaustive();
 }
 
 export const UpsellPill = UpsellWrapper(UpsellPillInner);

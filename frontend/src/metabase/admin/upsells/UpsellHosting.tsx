@@ -19,7 +19,7 @@ export const UpsellHostingBanner = ({ location }: { location: string }) => {
       title={t`Minimize maintenance`}
       campaign="hosting"
       buttonText={t`Learn more`}
-      internalLink="/admin/settings/cloud"
+      upsellAction={{ kind: "internalLink", to: "/admin/settings/cloud" }}
       location={location}
     >
       {jt`${(

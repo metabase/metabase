@@ -14,6 +14,7 @@ const defaultProps: UpsellCardContentProps = {
   location: "test-location",
   title: "Test Title",
   description: "Test description",
+  upsellAction: { kind: "callback", onClick: jest.fn() },
 };
 
 interface SetupOpts {
@@ -33,25 +34,22 @@ function setup({ isHosted, isAdmin = true, isStoreUser = false }: SetupOpts) {
     is_superuser: isAdmin,
   });
 
-  renderWithProviders(
-    <UpsellCardContent {...defaultProps} upgradeOnClick={jest.fn()} />,
-    {
-      storeInitialState: createMockState({
-        currentUser,
-        settings: mockSettings({
-          "is-hosted?": isHosted,
-          "token-status": {
-            valid: true,
-            status: "",
-            features: [],
-            "store-users": [
-              { email: isStoreUser ? currentUser.email : "store@example.com" },
-            ],
-          },
-        }),
+  renderWithProviders(<UpsellCardContent {...defaultProps} />, {
+    storeInitialState: createMockState({
+      currentUser,
+      settings: mockSettings({
+        "is-hosted?": isHosted,
+        "token-status": {
+          valid: true,
+          status: "",
+          features: [],
+          "store-users": [
+            { email: isStoreUser ? currentUser.email : "store@example.com" },
+          ],
+        },
       }),
-    },
-  );
+    }),
+  });
 }
 
 describe("UpsellCardContent", () => {

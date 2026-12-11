@@ -12,5 +12,5 @@ export function RemoteSyncSettingsPage() {
     return <PLUGIN_REMOTE_SYNC.SettingsPage />;
   }
 
-  return <UpsellRemoteSync source="settings-git-sync" />;
+  return <UpsellRemoteSync location="settings-git-sync" />;
 }

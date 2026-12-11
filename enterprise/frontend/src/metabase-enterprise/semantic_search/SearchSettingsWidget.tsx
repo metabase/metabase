@@ -76,7 +76,7 @@ export function SearchSettingsWidget({
 
         {shouldUpsell && (
           <div>
-            <UpsellSemanticSearchPill source="settings-general" />
+            <UpsellSemanticSearchPill location="settings-general" />
           </div>
         )}
       </Stack>
