@@ -15,6 +15,7 @@ import { ClausePopover } from "./ClausePopover";
 import S from "./ClauseStep.module.css";
 import { ClauseStepDndContext, ClauseStepDndItem } from "./ClauseStepDnd";
 import { InlineClauseItem } from "./InlineClauseItem";
+import { getEditedColor } from "./edited-color";
 
 export { ClauseStepDndContext, ClauseStepDndItem } from "./ClauseStepDnd";
 
@@ -54,6 +55,7 @@ export type ClauseStepProps<T> = {
   getInlineItem?: (item: T, index: number) => InlineItem | undefined;
   /** Pills after the clauses, like the pill of a draft. */
   extraItems?: ReactNode;
+  isItemEdited?: (item: T) => boolean;
   onRemove: (item: T, index: number) => void;
   onReorder: (sourceItem: T, targetItem: T) => void;
   "data-testid"?: string;
@@ -72,6 +74,7 @@ export const ClauseStep = <T,>({
   renderPopover,
   getInlineItem,
   extraItems,
+  isItemEdited,
   onRemove,
   onReorder,
   ...props
@@ -81,28 +84,32 @@ export const ClauseStep = <T,>({
     index,
     onOpen,
     hasPopover,
-  }: RenderItemOpts<T>) => (
-    <ClauseStepDndItem index={index} readOnly={readOnly}>
-      <NotebookCellItem
-        color={color}
-        readOnly={readOnly}
-        onClick={onOpen}
-        hasPopover={hasPopover}
-      >
-        {renderName(item, index)}
-        {hasRemoveButton && (
-          <Icon
-            className={S.closeIcon}
-            name="close"
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemove(item, index);
-            }}
-          />
-        )}
-      </NotebookCellItem>
-    </ClauseStepDndItem>
-  );
+  }: RenderItemOpts<T>) => {
+    const isEdited = isItemEdited?.(item) ?? false;
+    return (
+      <ClauseStepDndItem index={index} readOnly={readOnly}>
+        <NotebookCellItem
+          color={isEdited ? getEditedColor(color) : color}
+          readOnly={readOnly}
+          aria-current={isEdited ? "true" : undefined}
+          onClick={onOpen}
+          hasPopover={hasPopover}
+        >
+          {renderName(item, index)}
+          {hasRemoveButton && (
+            <Icon
+              className={S.closeIcon}
+              name="close"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove(item, index);
+              }}
+            />
+          )}
+        </NotebookCellItem>
+      </ClauseStepDndItem>
+    );
+  };
 
   const renderNewItem = ({ onOpen }: { onOpen?: () => void }) => (
     <NotebookCellAdd

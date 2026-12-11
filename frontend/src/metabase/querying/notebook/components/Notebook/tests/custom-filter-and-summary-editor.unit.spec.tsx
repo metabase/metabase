@@ -227,6 +227,24 @@ describe("Notebook > custom filter editor", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("should mark a standard filter that Custom Expression opens in the inline editor", async () => {
+    setup();
+
+    await userEvent.click(
+      within(getFilterStep()).getByText("Quantity is greater than 2"),
+    );
+    await userEvent.click(await screen.findByLabelText("Back"));
+    await userEvent.click(await screen.findByText(/Custom expression/i));
+
+    expect(
+      await screen.findByTestId("custom-expression-query-editor"),
+    ).toBeInTheDocument();
+    const quantityPill = within(getFilterStep())
+      .getAllByTestId("notebook-cell-item")
+      .find((item) => item.textContent === "Quantity is greater than 2");
+    expect(quantityPill).toHaveAttribute("aria-current", "true");
+  });
+
   it("should keep the popover for a standard filter", async () => {
     setup();
 

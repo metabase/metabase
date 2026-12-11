@@ -121,6 +121,7 @@ export function FilterStep({
           />
         )}
         getInlineItem={getInlineItem}
+        isItemEdited={stepEditor.isEdited}
         extraItems={
           stepEditor.isDraftOpen && (
             <InlineClauseItem

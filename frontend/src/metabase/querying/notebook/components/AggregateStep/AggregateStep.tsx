@@ -159,6 +159,7 @@ export function AggregateStep({
           />
         )}
         getInlineItem={getInlineItem}
+        isItemEdited={stepEditor.isEdited}
         extraItems={
           editor !== null &&
           stepEditor.isDraftOpen && (
