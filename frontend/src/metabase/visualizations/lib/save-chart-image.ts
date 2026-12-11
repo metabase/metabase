@@ -17,6 +17,9 @@ import {
 
 export const SAVING_DOM_IMAGE_CLASS = "saving-dom-image";
 export const SAVING_DOM_IMAGE_HIDDEN_CLASS = "saving-dom-image-hidden";
+// Marks a container that fills the chart and scrolls. The image shows all of
+// its content, not only the part scrolled into view.
+export const SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE = "data-saving-dom-image-scroll";
 
 interface RenderOpts {
   selector: string;
@@ -25,6 +28,46 @@ interface RenderOpts {
 
 type Opts = RenderOpts & {
   fileName: string;
+};
+
+interface ScrollContent {
+  hiddenHeight: number;
+  childHeights: number[];
+}
+
+export const measureScrollContent = (
+  node: HTMLElement,
+): ScrollContent | null => {
+  const container = node.querySelector(
+    `[${SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE}]`,
+  );
+  const hiddenHeight = container
+    ? container.scrollHeight - container.clientHeight
+    : 0;
+  if (container === null || hiddenHeight <= 0) {
+    return null;
+  }
+  return {
+    hiddenHeight,
+    childHeights: Array.from(
+      container.children,
+      (child) => child.getBoundingClientRect().height,
+    ),
+  };
+};
+
+export const showScrollContent = (
+  node: HTMLElement,
+  height: number,
+  { childHeights }: ScrollContent,
+) => {
+  node.style.height = `${height}px`;
+  // A child sized by the container's height would grow with the container.
+  node
+    .querySelectorAll<HTMLElement>(`[${SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE}] > *`)
+    .forEach((child, index) => {
+      child.style.flex = `0 0 ${childHeights[index]}px`;
+    });
 };
 
 const renderChartCanvas = async ({
@@ -37,7 +80,9 @@ const renderChartCanvas = async ({
     return null;
   }
 
-  const contentHeight = node.getBoundingClientRect().height;
+  const scrollContent = measureScrollContent(node);
+  const contentHeight =
+    node.getBoundingClientRect().height + (scrollContent?.hiddenHeight ?? 0);
   const contentWidth = node.getBoundingClientRect().width;
 
   const size = getBrandingSize(contentWidth);
@@ -66,6 +111,9 @@ const renderChartCanvas = async ({
 
         node.style.borderRadius = "0px";
         node.style.border = "none";
+        if (scrollContent !== null) {
+          showScrollContent(node, contentHeight, scrollContent);
+        }
 
         if (includeBranding) {
           const branding = createBrandingElement(size);

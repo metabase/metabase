@@ -1,7 +1,8 @@
 import { useElementSize } from "@mantine/hooks";
 import cx from "classnames";
-import { type ComponentProps, useCallback, useMemo } from "react";
+import { type ComponentProps, useCallback, useMemo, useRef } from "react";
 import { t } from "ttag";
+import _ from "underscore";
 
 import CS from "metabase/css/core/index.css";
 import { useSelector } from "metabase/redux";
@@ -13,8 +14,9 @@ import { getScalarSizeTier } from "metabase/visualizations/components/ScalarValu
 import Visualization from "metabase/visualizations/components/Visualization";
 import { LegendLayout } from "metabase/visualizations/components/legend/LegendLayout";
 import { useBrowserRenderingContext } from "metabase/visualizations/hooks/use-browser-rendering-context";
+import { SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE } from "metabase/visualizations/lib/save-chart-image";
 import type { ClickObject } from "metabase/visualizations/types";
-import type { SmallMultiple } from "metabase/viz-core";
+import { type SmallMultiple, getCardKey } from "metabase/viz-core";
 import type { DatasetColumn, SeriesCard } from "metabase-types/api";
 
 import S from "./SmallMultiplesVisualization.module.css";
@@ -38,24 +40,24 @@ export const SmallMultiplesVisualization = (props: VisualizationProps) => {
     error,
     replacementContent,
   } = props;
-  const charts = useMemo(
+  const smallMultiples = useMemo(
     () =>
       getSmallMultiplesCharts({ rawSeries, settings, enableEntityNavigation }),
     [rawSeries, settings, enableEntityNavigation],
   );
 
-  if (charts === null || error != null || replacementContent != null) {
+  if (smallMultiples === null || error != null || replacementContent != null) {
     return <Visualization {...props} />;
   }
-  return <SmallMultiplesCharts {...props} charts={charts} />;
+  return <SmallMultiplesCharts {...props} smallMultiples={smallMultiples} />;
 };
 
 type SmallMultiplesChartsProps = VisualizationProps & {
-  charts: SmallMultiplesCharts;
+  smallMultiples: SmallMultiplesCharts;
 };
 
 const SmallMultiplesCharts = ({
-  charts: { charts, groupCount, column, rawSeries, series, settings },
+  smallMultiples: { charts, groupCount, column, rawSeries, series, settings },
   className,
   style,
   ...props
@@ -73,6 +75,7 @@ const SmallMultiplesCharts = ({
     isFullscreen,
     getHref,
     onChangeCardAndRun,
+    onUpdateWarnings,
   } = props;
   const { ref, width, height } = useElementSize();
   const fontFamily = useSelector(getFont);
@@ -103,6 +106,22 @@ const SmallMultiplesCharts = ({
 
   const filtersOffset = getScalarSizeTier(width, height).menuOffset;
 
+  const chartCount = charts.length;
+  const warningsByChart = useRef(new Map<number, string[]>());
+  const handleUpdateChartWarnings = useCallback(
+    (chartIndex: number, warnings: string[]) => {
+      warningsByChart.current.set(chartIndex, warnings);
+      onUpdateWarnings?.(
+        _.uniq(
+          [...warningsByChart.current]
+            .filter(([index]) => index < chartCount)
+            .flatMap(([, chartWarnings]) => chartWarnings),
+        ),
+      );
+    },
+    [chartCount, onUpdateWarnings],
+  );
+
   const [{ card }] = rawSeries;
   const handleSelectTitle = useCallback(
     ({ nextCard }: { nextCard: SeriesCard }) => {
@@ -119,6 +138,9 @@ const SmallMultiplesCharts = ({
       style={style}
       gap={0}
       data-testid="small-multiples"
+      // The charts below carry the same key. The image of a card is taken
+      // from the first element with it, which has to be the whole card.
+      data-card-key={getCardKey(card.id)}
     >
       {cardLevelFilters && (
         <Box pos="relative" h={0} flex="0 0 auto">
@@ -162,7 +184,13 @@ const SmallMultiplesCharts = ({
           measureText={renderingContext.measureText}
         >
           <Box flex={1} mih={0} pos="relative">
-            <Stack className={S.charts} pos="absolute" inset={0} gap="md">
+            <Stack
+              className={S.charts}
+              pos="absolute"
+              inset={0}
+              gap="md"
+              {...{ [SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE]: true }}
+            >
               {charts.map((chart, index) => (
                 <SmallMultiplesChart
                   key={index}
@@ -170,7 +198,8 @@ const SmallMultiplesCharts = ({
                   chart={chart}
                   column={column}
                   settings={settings}
-                  isFirst={index === 0}
+                  index={index}
+                  onUpdateChartWarnings={handleUpdateChartWarnings}
                 />
               ))}
               {groupCount > charts.length && (
@@ -189,31 +218,36 @@ const SmallMultiplesCharts = ({
 type SmallMultiplesChartProps = VisualizationProps & {
   chart: SmallMultiple;
   column: DatasetColumn;
-  isFirst: boolean;
+  index: number;
+  onUpdateChartWarnings: (index: number, warnings: string[]) => void;
 };
 
 const SmallMultiplesChart = ({
   chart: { label, value, series },
   column,
-  isFirst,
+  index,
   transformClickObject,
-  onUpdateWarnings,
+  onUpdateChartWarnings,
   onVisualizationRendered,
   ...props
 }: SmallMultiplesChartProps) => {
   const handleTransformClickObject = useCallback(
-    (clicked: ClickObject) =>
-      withGroupDimension(
-        transformClickObject ? transformClickObject(clicked) : clicked,
-        column,
-        value,
-      ),
+    (clicked: ClickObject) => {
+      const groupClicked = withGroupDimension(clicked, column, value);
+      return transformClickObject
+        ? transformClickObject(groupClicked)
+        : groupClicked;
+    },
     [transformClickObject, column, value],
+  );
+  const handleUpdateWarnings = useCallback(
+    (warnings: string[]) => onUpdateChartWarnings(index, warnings),
+    [index, onUpdateChartWarnings],
   );
 
   return (
     <Stack className={S.chart} gap="xs" data-testid="small-multiples-chart">
-      <Text fw="bold" px="md">
+      <Text className={S.label} fw="bold">
         {label}
       </Text>
       <Box flex={1} mih={0} pos="relative">
@@ -232,9 +266,9 @@ const SmallMultiplesChart = ({
           gridSize={undefined}
           gridUnit={undefined}
           transformClickObject={handleTransformClickObject}
-          onUpdateWarnings={isFirst ? onUpdateWarnings : undefined}
+          onUpdateWarnings={handleUpdateWarnings}
           onVisualizationRendered={
-            isFirst ? onVisualizationRendered : undefined
+            index === 0 ? onVisualizationRendered : undefined
           }
         />
       </Box>

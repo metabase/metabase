@@ -1,4 +1,5 @@
 import type {
+  CardDisplayType,
   DatasetColumn,
   RawSeries,
   RowValues,
@@ -14,6 +15,7 @@ import {
   MAX_SMALL_MULTIPLES,
   getSmallMultiples,
   getSmallMultiplesColumn,
+  isSmallMultiplesCard,
 } from "./small-multiples";
 
 const PLAN = createMockColumn({ name: "plan", base_type: "type/Text" });
@@ -27,19 +29,34 @@ const SETTINGS: VisualizationSettings = {
   "graph.metrics": ["people"],
 };
 
+const PRODUCT_ID = createMockColumn({
+  name: "product_id",
+  base_type: "type/Integer",
+  remapped_to: "title",
+});
+const TITLE = createMockColumn({
+  name: "title",
+  base_type: "type/Text",
+  remapped_from: "product_id",
+});
+
 type SetupOpts = {
   rows: RowValues[];
+  untranslatedRows?: RowValues[];
   cols?: DatasetColumn[];
   settings?: VisualizationSettings;
+  display?: CardDisplayType;
 };
 
 const createSeries = ({
   rows,
+  untranslatedRows,
   cols = [PLAN, WEEK, STATE, PEOPLE],
+  display = "bar",
 }: SetupOpts): RawSeries => [
   {
-    card: createMockCard({ display: "bar" }),
-    data: createMockDatasetData({ cols, rows }),
+    card: createMockCard({ display }),
+    data: { ...createMockDatasetData({ cols, rows }), untranslatedRows },
   },
 ];
 
@@ -57,6 +74,26 @@ describe("getSmallMultiplesColumn", () => {
   ])("returns $expected for $settings", ({ settings, expected }) => {
     expect(getSmallMultiplesColumn(settings)).toBe(expected);
   });
+});
+
+describe("isSmallMultiplesCard", () => {
+  it.each<{ display: CardDisplayType; column?: string; expected: boolean }>([
+    { display: "bar", column: "plan", expected: true },
+    { display: "combo", column: "plan", expected: true },
+    { display: "bar", expected: false },
+    { display: "pie", column: "plan", expected: false },
+    { display: "scatter", column: "plan", expected: false },
+  ])(
+    "is $expected for a $display card whose column is $column",
+    ({ display, column, expected }) => {
+      const card = createMockCard({
+        display,
+        visualization_settings: { "small_multiples.column": column },
+      });
+
+      expect(isSmallMultiplesCard(card)).toBe(expected);
+    },
+  );
 });
 
 describe("getSmallMultiples", () => {
@@ -80,6 +117,24 @@ describe("getSmallMultiples", () => {
 
   it("returns nothing when the result has no rows", () => {
     expect(setup({ rows: [] })).toBeNull();
+  });
+
+  it.each<CardDisplayType>(["pie", "scatter", "row", "table"])(
+    "returns nothing for a %s card",
+    (display) => {
+      expect(
+        setup({ rows: [["Pro", "2026-01-05", "new", 3]], display }),
+      ).toBeNull();
+    },
+  );
+
+  it("returns nothing when the column is one of the chart's metrics", () => {
+    const multiples = setup({
+      rows: [["Pro", "2026-01-05", "new", 3]],
+      settings: { ...SETTINGS, "small_multiples.column": "people" },
+    });
+
+    expect(multiples).toBeNull();
   });
 
   it("returns nothing for a card with several series", () => {
@@ -249,5 +304,126 @@ describe("getSmallMultiples", () => {
       `Plan ${MAX_SMALL_MULTIPLES - 1}`,
     );
     expect(multiples?.groupCount).toBe(groupCount);
+  });
+
+  describe("a column shown by the values of another column", () => {
+    it("keeps the name of an x value in the row it adds for that value", () => {
+      const rows = getRows({
+        cols: [PLAN, PRODUCT_ID, PEOPLE, TITLE],
+        settings: {
+          "small_multiples.column": "plan",
+          "graph.dimensions": ["product_id"],
+          "graph.metrics": ["people"],
+        },
+        rows: [
+          ["Pro", 1, 3, "Hat"],
+          ["Pro", 2, 4, "Lamp"],
+          ["Free", 1, 5, "Hat"],
+        ],
+      });
+
+      expect(rows?.[1]).toEqual([
+        ["Free", 1, 5, "Hat"],
+        ["Free", 2, null, "Lamp"],
+      ]);
+    });
+
+    it("labels each chart with the name of its group, and keeps the name in the rows it adds", () => {
+      const multiples = setup({
+        cols: [PRODUCT_ID, WEEK, PEOPLE, TITLE],
+        settings: {
+          "small_multiples.column": "product_id",
+          "graph.dimensions": ["week"],
+          "graph.metrics": ["people"],
+        },
+        rows: [
+          [1, "2026-01-05", 3, "Hat"],
+          [1, "2026-01-12", 4, "Hat"],
+          [2, "2026-01-05", 5, "Lamp"],
+        ],
+      });
+
+      expect(
+        multiples?.charts.map(({ label, value }) => [label, value]),
+      ).toEqual([
+        ["Hat", 1],
+        ["Lamp", 2],
+      ]);
+      expect(multiples?.charts[1].series[0].data.rows).toEqual([
+        [2, "2026-01-05", 5, "Lamp"],
+        [2, "2026-01-12", null, "Lamp"],
+      ]);
+    });
+  });
+
+  describe("a result with translated values", () => {
+    it("splits the untranslated rows as it splits the rows, and adds the same rows to both", () => {
+      const multiples = setup({
+        untranslatedRows: [
+          ["Pro", "2026-01-05", "new", 3],
+          ["Free", "2026-01-05", "new", 5],
+          ["Free", "2026-01-12", "new", 6],
+        ],
+        rows: [
+          ["Profi", "2026-01-05", "neu", 3],
+          ["Gratis", "2026-01-05", "neu", 5],
+          ["Gratis", "2026-01-12", "neu", 6],
+        ],
+      });
+
+      const [pro, free] = multiples?.charts ?? [];
+      expect(pro.series[0].data).toMatchObject({
+        rows: [
+          ["Profi", "2026-01-05", "neu", 3],
+          ["Profi", "2026-01-12", "neu", null],
+        ],
+        untranslatedRows: [
+          ["Pro", "2026-01-05", "new", 3],
+          ["Pro", "2026-01-12", "new", null],
+        ],
+      });
+      expect(free.series[0].data.untranslatedRows).toEqual([
+        ["Free", "2026-01-05", "new", 5],
+        ["Free", "2026-01-12", "new", 6],
+      ]);
+    });
+
+    it("shows the translated group, and keeps the value of the query for a filter", () => {
+      const multiples = setup({
+        untranslatedRows: [["Pro", "2026-01-05", "new", 3]],
+        rows: [["Profi", "2026-01-05", "neu", 3]],
+      });
+
+      expect(multiples?.charts[0]).toMatchObject({
+        label: "Profi",
+        value: "Pro",
+      });
+    });
+
+    it("keeps groups apart when their values translate to the same text", () => {
+      const multiples = setup({
+        untranslatedRows: [
+          ["Pro", "2026-01-05", "new", 3],
+          ["Plus", "2026-01-05", "new", 5],
+        ],
+        rows: [
+          ["Premium", "2026-01-05", "neu", 3],
+          ["Premium", "2026-01-05", "neu", 5],
+        ],
+      });
+
+      expect(multiples?.charts.map(({ value }) => value)).toEqual([
+        "Pro",
+        "Plus",
+      ]);
+    });
+
+    it("adds no untranslated rows to a result that has none", () => {
+      const multiples = setup({ rows: [["Pro", "2026-01-05", "new", 3]] });
+
+      expect(
+        multiples?.charts[0].series[0].data.untranslatedRows,
+      ).toBeUndefined();
+    });
   });
 });

@@ -8,6 +8,11 @@
   min-height: 0;
 }
 
+/* The left edge of the chart's y-axis: the chart's padding, then the plot's. */
+.label {
+  padding-inline: 1.5rem;
+}
+
 .note {
   flex: 0 0 auto;
 }

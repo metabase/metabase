@@ -8,12 +8,9 @@ import {
   getCartesianChartModel,
   getComputedSettingsForSeries,
   getLegendItems,
-  getScatterPlotModel,
   getSmallMultiples,
-  getSmallMultiplesColumn,
   getVisualizationTransformed,
-  getWaterfallChartModel,
-  isCartesianChart,
+  isSmallMultiplesCard,
 } from "metabase/viz-core";
 import type {
   DatasetColumn,
@@ -31,8 +28,7 @@ type MaybeLoadedSeries = SingleSeries | { card: SeriesCard | VirtualCard };
 export const hasSmallMultiples = (
   rawSeries: readonly MaybeLoadedSeries[] | null | undefined,
 ): boolean =>
-  rawSeries?.length === 1 &&
-  getSmallMultiplesColumn(rawSeries[0].card.visualization_settings) !== null;
+  rawSeries?.length === 1 && isSmallMultiplesCard(rawSeries[0].card);
 
 // "Stack series" splits a chart into panels, which a chart of one group
 // can't have, and turns stacking off for the whole chart.
@@ -113,27 +109,6 @@ export const withGroupDimension = (
     : { ...clicked, dimensions: [...dimensions, { column, value }] };
 };
 
-const getChartModel = (
-  rawSeries: RawSeries,
-  settings: ComputedVisualizationSettings,
-  renderingContext: RenderingContext,
-) => {
-  const seriesToRender = extractRemappings(rawSeries);
-  const { display } = rawSeries[0].card;
-  if (display === "waterfall") {
-    return getWaterfallChartModel(
-      seriesToRender,
-      settings,
-      [],
-      renderingContext,
-    );
-  }
-  if (display === "scatter") {
-    return getScatterPlotModel(seriesToRender, settings, [], renderingContext);
-  }
-  return getCartesianChartModel(seriesToRender, settings, [], renderingContext);
-};
-
 type LegendOpts = {
   rawSeries: RawSeries;
   settings: ComputedVisualizationSettings;
@@ -144,7 +119,7 @@ type LegendOpts = {
 
 /**
  * The series of the whole result. Empty when the groups are the series, since
- * each chart's label names its one series, and for a chart that isn't cartesian.
+ * each chart's label names its one series.
  */
 export const getSharedLegendItems = ({
   rawSeries,
@@ -154,12 +129,14 @@ export const getSharedLegendItems = ({
   showAllLegendItems,
 }: LegendOpts): LegendItem[] => {
   const [, breakoutDimension] = settings["graph.dimensions"] ?? [];
-  if (
-    !isCartesianChart(rawSeries[0].card.display) ||
-    breakoutDimension === column.name
-  ) {
+  if (breakoutDimension === column.name) {
     return [];
   }
-  const { seriesModels } = getChartModel(rawSeries, settings, renderingContext);
+  const { seriesModels } = getCartesianChartModel(
+    extractRemappings(rawSeries),
+    settings,
+    [],
+    renderingContext,
+  );
   return getLegendItems(seriesModels, showAllLegendItems);
 };

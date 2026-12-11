@@ -3,7 +3,10 @@ import fetchMock from "fetch-mock";
 
 import { setupLastDownloadFormatEndpoints } from "__support__/server-mocks";
 import { screen, waitForLoaderToBeRemoved } from "__support__/ui";
-import { createMockParameter } from "metabase-types/api/mocks";
+import {
+  createMockColumn,
+  createMockParameter,
+} from "metabase-types/api/mocks";
 import { PRODUCTS } from "metabase-types/api/mocks/presets";
 
 import { type SetupOpts, setup } from "./setup";
@@ -56,8 +59,19 @@ describe("PublicOrEmbeddedQuestion", () => {
   it("should render a chart per group for a question with small multiples", async () => {
     await setupCommon({
       card: {
-        display: "table",
-        visualization_settings: { "small_multiples.column": "NAME" },
+        display: "bar",
+        visualization_settings: {
+          "graph.dimensions": ["NAME"],
+          "graph.metrics": ["COUNT"],
+          "small_multiples.column": "NAME",
+        },
+      },
+      data: {
+        cols: [
+          createMockColumn({ name: "NAME", base_type: "type/Text" }),
+          createMockColumn({ name: "COUNT", base_type: "type/Integer" }),
+        ],
+        rows: [["John W.", 3]],
       },
     });
 

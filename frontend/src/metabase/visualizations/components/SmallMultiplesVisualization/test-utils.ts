@@ -1,5 +1,6 @@
 import type {
   Card,
+  CardDisplayType,
   DatasetColumn,
   RowValues,
   SingleSeries,
@@ -55,16 +56,18 @@ type SeriesOpts = {
   rows?: RowValues[];
   cols?: DatasetColumn[];
   settings?: VisualizationSettings;
+  display?: CardDisplayType;
 };
 
 export const createSmallMultiplesSeries = ({
   rows = STATES_BY_PLAN_ROWS,
   cols = [PLAN_COLUMN, WEEK_COLUMN, STATE_COLUMN, PEOPLE_COLUMN],
   settings = STATES_BY_PLAN_SETTINGS,
+  display = "bar",
 }: SeriesOpts = {}): SingleSeries<Card> => ({
   card: createMockCard({
     name: "States by plan",
-    display: "bar",
+    display,
     visualization_settings: settings,
   }),
   data: createMockDatasetData({ cols, rows }),

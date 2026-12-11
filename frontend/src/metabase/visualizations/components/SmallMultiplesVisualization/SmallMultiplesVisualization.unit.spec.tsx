@@ -3,9 +3,10 @@ import type { ComponentProps } from "react";
 
 import { renderWithProviders, screen, within } from "__support__/ui";
 import type Visualization from "metabase/visualizations/components/Visualization";
+import { SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE } from "metabase/visualizations/lib/save-chart-image";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { ClickObject } from "metabase/visualizations/types";
-import { MAX_SMALL_MULTIPLES } from "metabase/viz-core";
+import { MAX_SMALL_MULTIPLES, getChartSelector } from "metabase/viz-core";
 
 import { SmallMultiplesVisualization } from "./SmallMultiplesVisualization";
 import {
@@ -262,7 +263,7 @@ describe("SmallMultiplesVisualization", () => {
       });
     });
 
-    it("adds the group after the transform the card was given", () => {
+    it("gives the card's transform a click that has the group already", () => {
       const transformClickObject = jest.fn(
         (clicked: ClickObject): ClickObject => ({ ...clicked, value: 30 }),
       );
@@ -271,26 +272,67 @@ describe("SmallMultiplesVisualization", () => {
       const [pro] = getChartsProps();
       const transformed = pro.transformClickObject?.(CLICKED);
 
-      expect(transformClickObject).toHaveBeenCalledWith(CLICKED);
+      expect(transformClickObject).toHaveBeenCalledTimes(1);
+      expect(transformClickObject).toHaveBeenCalledWith({
+        ...CLICKED,
+        dimensions: [
+          { column: WEEK_COLUMN, value: "Week 1" },
+          { column: PLAN_COLUMN, value: "Pro" },
+        ],
+      });
       expect(transformed?.value).toBe(30);
-      expect(transformed?.dimensions).toHaveLength(2);
     });
   });
 
-  it("takes warnings and the rendered event from the first chart only", () => {
+  it("reports the warnings of every chart, each warning once", () => {
     const onUpdateWarnings = jest.fn();
+    setup({ onUpdateWarnings });
+
+    const [pro, free] = getChartsProps();
+    pro.onUpdateWarnings?.(["Truncated"]);
+    free.onUpdateWarnings?.(["Unaggregated", "Truncated"]);
+
+    expect(onUpdateWarnings).toHaveBeenLastCalledWith([
+      "Truncated",
+      "Unaggregated",
+    ]);
+  });
+
+  it("drops a chart's warnings when the chart reports none later", () => {
+    const onUpdateWarnings = jest.fn();
+    setup({ onUpdateWarnings });
+
+    const [pro, free] = getChartsProps();
+    pro.onUpdateWarnings?.(["Truncated"]);
+    free.onUpdateWarnings?.(["Unaggregated"]);
+    pro.onUpdateWarnings?.([]);
+
+    expect(onUpdateWarnings).toHaveBeenLastCalledWith(["Unaggregated"]);
+  });
+
+  it("takes the rendered event from the first chart only", () => {
     const onVisualizationRendered = jest.fn();
 
-    setup({ onUpdateWarnings, onVisualizationRendered });
+    setup({ onVisualizationRendered });
 
     expect(
-      getChartsProps().map((props) => [
-        props.onUpdateWarnings,
-        props.onVisualizationRendered,
-      ]),
-    ).toEqual([
-      [onUpdateWarnings, onVisualizationRendered],
-      [undefined, undefined],
-    ]);
+      getChartsProps().map((props) => props.onVisualizationRendered),
+    ).toEqual([onVisualizationRendered, undefined]);
+  });
+
+  it("gives the image export the whole card, and marks the charts as content that scrolls", () => {
+    const { rawSeries } = setup();
+
+    const exported = document.querySelector(
+      getChartSelector({ cardId: rawSeries[0].card.id }),
+    );
+    const scrollArea = exported?.querySelector(
+      `[${SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE}]`,
+    );
+
+    expect(exported).toBe(screen.getByTestId("small-multiples"));
+    expect(
+      scrollArea?.querySelectorAll("[data-testid='small-multiples-chart']"),
+    ).toHaveLength(2);
   });
 });

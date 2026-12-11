@@ -325,6 +325,7 @@ export {
   MAX_SMALL_MULTIPLES,
   getSmallMultiples,
   getSmallMultiplesColumn,
+  isSmallMultiplesCard,
 } from "./lib/small-multiples";
 export type { SmallMultiple, SmallMultiples } from "./lib/small-multiples";
 export {

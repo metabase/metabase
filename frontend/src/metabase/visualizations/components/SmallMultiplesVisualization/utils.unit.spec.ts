@@ -37,6 +37,10 @@ describe("hasSmallMultiples", () => {
       name: "several cards",
       rawSeries: [createSmallMultiplesSeries(), createSmallMultiplesSeries()],
     },
+    {
+      name: "a card with a display that has no small multiples",
+      rawSeries: [createSmallMultiplesSeries({ display: "pie" })],
+    },
   ])("is false for $name", ({ rawSeries }) => {
     expect(hasSmallMultiples(rawSeries)).toBe(false);
   });

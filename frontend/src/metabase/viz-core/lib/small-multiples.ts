@@ -4,6 +4,7 @@ import type {
   RawSeries,
   RowValue,
   RowValues,
+  SingleSeries,
   VisualizationSettings,
 } from "metabase-types/api";
 
@@ -11,6 +12,13 @@ import { formatBreakoutValue } from "../echarts/cartesian/model/series";
 import type { ComputedVisualizationSettings } from "../types";
 
 export const MAX_SMALL_MULTIPLES = 20;
+
+const SMALL_MULTIPLES_DISPLAYS: ReadonlySet<string> = new Set([
+  "line",
+  "area",
+  "bar",
+  "combo",
+]);
 
 export type SmallMultiple = {
   label: string;
@@ -31,6 +39,12 @@ export const getSmallMultiplesColumn = (
   return typeof column === "string" && column !== "" ? column : null;
 };
 
+export const isSmallMultiplesCard = (
+  card: Pick<SingleSeries["card"], "display" | "visualization_settings">,
+): boolean =>
+  SMALL_MULTIPLES_DISPLAYS.has(card.display) &&
+  getSmallMultiplesColumn(card.visualization_settings) !== null;
+
 const compareAxisValues = (a: RowValue, b: RowValue): number => {
   if (a === null || b === null) {
     return Number(a === null) - Number(b === null);
@@ -45,57 +59,78 @@ const compareAxisValues = (a: RowValue, b: RowValue): number => {
   return left < right ? -1 : 1;
 };
 
-const groupRows = <Key>(
-  rows: RowValues[],
-  getKey: (row: RowValues) => Key,
-): Map<Key, RowValues[]> => {
-  const groups = new Map<Key, RowValues[]>();
-  for (const row of rows) {
-    const key = getKey(row);
+// With content translation on, `row` holds what the chart shows and
+// `stableRow` the values of the query, which the chart keys its series by.
+type Entry = { row: RowValues; stableRow: RowValues };
+
+const groupEntries = (
+  entries: Entry[],
+  index: number,
+): Map<RowValue, Entry[]> => {
+  const groups = new Map<RowValue, Entry[]>();
+  for (const entry of entries) {
+    const key = entry.stableRow[index];
     const group = groups.get(key);
     if (group !== undefined) {
-      group.push(row);
+      group.push(entry);
     } else {
-      groups.set(key, [row]);
+      groups.set(key, [entry]);
     }
   }
   return groups;
 };
 
 const getAxisValues = (
-  rows: RowValues[],
+  entriesByAxisValue: Map<RowValue, Entry[]>,
   column: DatasetColumn,
-  index: number,
 ) => {
-  const values = [...new Set(rows.map((row) => row[index]))];
+  const values = [...entriesByAxisValue.keys()];
   return isDate(column) || isNumeric(column)
     ? values.sort(compareAxisValues)
     : values;
 };
 
 type PaddingOpts = {
-  rows: RowValues[];
+  entries: Entry[];
+  entriesByAxisValue: Map<RowValue, Entry[]>;
   axisValues: RowValue[];
   axisIndex: number;
+  axisIndexes: Set<number>;
   keptIndexes: Set<number>;
 };
 
 // A row for an x value the group lacks has no metric values, so the chart
-// treats it as it treats a missing value in a breakout series.
-const padRows = ({ rows, axisValues, axisIndex, keptIndexes }: PaddingOpts) => {
-  const [template] = rows;
-  const rowsByAxisValue = groupRows(rows, (row) => row[axisIndex]);
-  return axisValues.flatMap(
-    (axisValue) =>
-      rowsByAxisValue.get(axisValue) ?? [
-        template.map((cell, index) => {
-          if (index === axisIndex) {
-            return axisValue;
-          }
-          return keptIndexes.has(index) ? cell : null;
-        }),
-      ],
-  );
+// treats it as it treats a missing value in a breakout series. It takes the
+// x value, and the name it is shown by, from a row of another group.
+const padEntries = ({
+  entries,
+  entriesByAxisValue,
+  axisValues,
+  axisIndex,
+  axisIndexes,
+  keptIndexes,
+}: PaddingOpts): Entry[] => {
+  const [template] = entries;
+  const groupEntriesByAxisValue = groupEntries(entries, axisIndex);
+  const pad = (templateRow: RowValues, axisRow: RowValues) =>
+    templateRow.map((cell, index) => {
+      if (axisIndexes.has(index)) {
+        return axisRow[index];
+      }
+      return keptIndexes.has(index) ? cell : null;
+    });
+
+  return axisValues.flatMap((axisValue) => {
+    const [axisEntry] = entriesByAxisValue.get(axisValue) ?? [];
+    return (
+      groupEntriesByAxisValue.get(axisValue) ?? [
+        {
+          row: pad(template.row, axisEntry.row),
+          stableRow: pad(template.stableRow, axisEntry.stableRow),
+        },
+      ]
+    );
+  });
 };
 
 export const getSmallMultiples = (
@@ -107,42 +142,92 @@ export const getSmallMultiples = (
     return null;
   }
   const [{ card, data }] = rawSeries;
+  const { cols, rows, untranslatedRows } = data;
   const indexOf = (name: string | null | undefined) =>
-    data.cols.findIndex((column) => column.name === name);
+    cols.findIndex((column) => column.name === name);
   const groupIndex = indexOf(columnName);
-  if (groupIndex < 0 || data.rows.length === 0) {
+  const isMetric = settings["graph.metrics"]?.includes(columnName) === true;
+  if (
+    !SMALL_MULTIPLES_DISPLAYS.has(card.display) ||
+    groupIndex < 0 ||
+    isMetric ||
+    rows.length === 0
+  ) {
     return null;
   }
 
+  // A column of display names travels with the column it names.
+  const withDisplayColumns = (indexes: number[]) =>
+    new Set(
+      cols.flatMap((column, index) =>
+        indexes.includes(index) ||
+        (column.remapped_from != null &&
+          indexes.includes(indexOf(column.remapped_from)))
+          ? [index]
+          : [],
+      ),
+    );
   const dimensions = settings["graph.dimensions"] ?? [];
   const axisIndex = indexOf(dimensions[0]);
   const canPad = axisIndex >= 0 && axisIndex !== groupIndex;
-  const axisValues = canPad
-    ? getAxisValues(data.rows, data.cols[axisIndex], axisIndex)
-    : [];
+  const axisIndexes = withDisplayColumns([axisIndex]);
   // A padded row keeps its group's dimension values, so it joins one of the
   // group's series and adds no series of its own.
-  const keptIndexes = new Set([groupIndex, ...dimensions.map(indexOf)]);
+  const keptIndexes = withDisplayColumns([
+    groupIndex,
+    ...dimensions.map(indexOf),
+  ]);
 
-  const rowsByGroup = groupRows(data.rows, (row) => row[groupIndex]);
-  const column = data.cols[groupIndex];
-  const charts = [...rowsByGroup.entries()]
+  const entries = rows.map((row, index) => ({
+    row,
+    stableRow: untranslatedRows?.[index] ?? row,
+  }));
+  const entriesByAxisValue = canPad
+    ? groupEntries(entries, axisIndex)
+    : new Map<RowValue, Entry[]>();
+  const axisValues = canPad
+    ? getAxisValues(entriesByAxisValue, cols[axisIndex])
+    : [];
+
+  const entriesByGroup = groupEntries(entries, groupIndex);
+  const column = cols[groupIndex];
+  const labelIndex = cols.findIndex(
+    (displayColumn) => displayColumn.remapped_from === column.name,
+  );
+  const charts = [...entriesByGroup.entries()]
     .slice(0, MAX_SMALL_MULTIPLES)
-    .map(([value, rows]) => ({
-      label: formatBreakoutValue(value, column),
-      value,
-      series: [
-        {
-          card,
-          data: {
-            ...data,
-            rows: canPad
-              ? padRows({ rows, axisValues, axisIndex, keptIndexes })
-              : rows,
+    .map(([value, groupedEntries]) => {
+      const [{ row }] = groupedEntries;
+      const chartEntries = canPad
+        ? padEntries({
+            entries: groupedEntries,
+            entriesByAxisValue,
+            axisValues,
+            axisIndex,
+            axisIndexes,
+            keptIndexes,
+          })
+        : groupedEntries;
+      return {
+        label:
+          labelIndex >= 0
+            ? formatBreakoutValue(row[labelIndex], cols[labelIndex])
+            : formatBreakoutValue(row[groupIndex], column),
+        value,
+        series: [
+          {
+            card,
+            data: {
+              ...data,
+              rows: chartEntries.map((entry) => entry.row),
+              ...(untranslatedRows && {
+                untranslatedRows: chartEntries.map((entry) => entry.stableRow),
+              }),
+            },
           },
-        },
-      ],
-    }));
+        ],
+      };
+    });
 
-  return { column, charts, groupCount: rowsByGroup.size };
+  return { column, charts, groupCount: entriesByGroup.size };
 };
