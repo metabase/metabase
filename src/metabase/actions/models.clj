@@ -303,10 +303,9 @@
                         (collection/content-writable-collection-ids (map :collection_id (remove model-less-root? rows))
                                                                     {:root-namespace nil, :audit-rules? false})
                         #{})
-        root-writable (delay (and (not (remote-sync/current-worktree-read-only?))
-                                  (contains? (collection/content-writable-collection-ids
-                                              [nil] {:root-namespace collection/data-actions-ns, :audit-rules? false})
-                                             nil)))]
+        root-writable (delay (contains? (collection/content-writable-collection-ids
+                                         [nil] {:root-namespace collection/data-actions-ns, :audit-rules? false})
+                                        nil))]
     (for [action actions]
       (when action
         (assoc action :can_write (boolean (and superuser?

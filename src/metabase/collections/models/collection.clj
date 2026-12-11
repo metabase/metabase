@@ -587,7 +587,8 @@
   [collection-ids {:keys [audit-rules?] :as options}]
   (let [permissions   (perms/collection-permissions-for-user (api/current-user-info) (vec collection-ids)
                                                              (select-keys options [:root-namespace]))
-        sync-writable (remote-sync-writable-collection-ids (keys permissions))
+        sync-writable (cond-> (remote-sync-writable-collection-ids (keys permissions))
+                        (not (remote-sync-writable? {:namespace (:root-namespace options)})) (disj nil))
         audit-id      (when audit-rules? (:audit-collection-id (audit/audit-collection-ids)))]
     (into #{}
           (filter (fn [id]
