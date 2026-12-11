@@ -10,7 +10,7 @@
    [metabase.dependencies.core :as dependencies]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.queries.core :as queries]
@@ -95,7 +95,7 @@
      (dependencies/merge-dependencies
       {:table (input-table-ids inputs
                                (get tables database-id [])
-                               (:default-schema (lib.metadata/database metadata-provider)))}
+                               (:default-schema (lib.metadata.protocols/database metadata-provider)))}
       (sql-input-dependencies inputs metadata-provider)))))
 
 (mu/defn- hydrate :- SavedTests

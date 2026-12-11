@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase-enterprise.data-testing.dependencies :as data-testing.deps]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.action-test :as action-test]
    [metabase-enterprise.data-testing.models.card-test :as card-test]
@@ -812,3 +813,18 @@
             (testing "premise: a test whose subject exists shows the subject"
               (is (=? {:id subject-id} (summary saved-test))))
             (is (nil? (summary (assoc saved-test id-key Integer/MAX_VALUE))))))))))
+
+(deftest missing-database-dependencies-test
+  (testing "a saved test whose subject's Database is gone, as a concurrent delete leaves it, depends on its subject alone"
+    (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}
+                   :model/CardTest saved-test    {:card_id card-id :inputs [(rows-input {:name "ORDERS"})] :expectations []}]
+      (let [dependencies-on (fn [database-id]
+                              (let [spec       (assoc (data-testing.models/saved-test-spec :model/CardTest)
+                                                      :database-id (constantly database-id))
+                                    [hydrated] (#'data-testing.deps/hydrate spec [saved-test])]
+                                (#'data-testing.deps/saved-test-dependencies hydrated)))]
+        (testing "premise: on the subject's own Database, the input has an edge to its table"
+          (is (= {:card #{card-id} :table #{(mt/id :orders)} :test-fixture #{}}
+                 (dependencies-on (mt/id)))))
+        (is (= {:card #{card-id} :table #{} :test-fixture #{}}
+               (dependencies-on Integer/MAX_VALUE)))))))
