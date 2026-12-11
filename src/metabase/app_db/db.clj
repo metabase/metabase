@@ -543,6 +543,8 @@
   (write! conn {:update changelog
                 :set    {:filename [:case
                                     [:= :id "v00.00-000"]              update-file
+                                    ;; the non-public-schema init changeset, which must sort before v00.00-000
+                                    [:= :id "ul4pl3"]                  update-file
                                     [:< :id "v45.00-001"]              legacy-file
                                     [:< :id "v56.0000-00-00T00:00:00"] update-file
                                     :else                              :filename]}

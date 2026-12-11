@@ -8,6 +8,16 @@ databaseChangeLog:
       author: technomancy
       comment: Ensure query execution primary key has a consistent name
       dbms: postgresql
+      preConditions:
+        # the lookup below reads every schema, so it fails when several installs share the database (GDGT-3496)
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 1
+            sql: >-
+              SELECT count(*)
+                FROM pg_catalog.pg_constraint con
+               INNER JOIN pg_catalog.pg_class rel ON rel.oid = con.conrelid
+               WHERE rel.relname = 'query_execution' AND con.contype = 'p'
       changes:
         - sql:
             splitStatements: false
