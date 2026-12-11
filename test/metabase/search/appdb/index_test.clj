@@ -29,9 +29,7 @@
    [metabase.util.connection :as u.conn]
    [metabase.util.json :as json]
    [metabase.warehouses.models.database :as database]
-   [toucan2.core :as t2])
-  (:import
-   (java.sql SQLException)))
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -1192,8 +1190,6 @@
           documents (for [id [1 2]]
                       (#'search.ingestion/->document {:model "card", :id id, :name (str "Card " id)}))
           oversized (ex-info "MySQL rejected max_allowed_packet" {})
-          deadlock  (SQLException. "Deadlock" "40001" (if (= :mysql (mdb/db-type)) 1213 40001))
-          canceled  (SQLException. "Canceled" "57014" (case (mdb/db-type) :mysql 3024, :h2 57014, 0))
           index!    (fn [policy error]
                       (t2/delete! table)
                       ;; The specialization is a multimethod, which with-dynamic-fn-redefs cannot proxy.
@@ -1210,13 +1206,7 @@
                           (t2/select-fn-set :model_id table)
                           (catch Exception e
                             (ex-message e)))))]
-      (testing "a batch that can never be written is skipped, counted against the active table, and later batches land"
-        (mt/with-prometheus-system! [_ system]
-          (is (= #{"2"} (index! :except-writes oversized)))
-          (is (== 1 (mt/metric-value system :metabase-search/appdb-index-batches-skipped {:table-type :active})))))
-      (testing "a deadlock or lock timeout still aborts, since it can roll back the caller's transaction"
-        (is (= "Deadlock" (index! :except-writes deadlock))))
-      (testing "a canceled statement still aborts, since it may only have been waiting on a lock"
-        (is (= "Canceled" (index! :except-writes canceled))))
+      (testing "a failed batch write is skipped, and later batches land"
+        (is (= #{"2"} (index! :except-writes oversized))))
       (testing "a strict rebuild aborts on any failed write"
         (is (= (ex-message oversized) (index! true oversized)))))))

@@ -35,16 +35,9 @@
   True is for a rebuild, which must not activate an index that is missing documents or attribute values.
   A required attribute that fails drops its document instead of leaving the column nil, a failed batch write aborts,
   and the rebuild aborts at the end if more documents failed than [[rebuild-failures-allowed]].
-  The value `:except-writes` is the same, except that a batch write failing for good is skipped.
+  The value `:except-writes` is the same, except that a failed batch write is skipped as in an ordinary update.
   It is for filling a table that is already active, where an abort would only leave it partly filled."
   false)
-
-(defn skip-failed-writes?
-  "Whether population may skip a batch write that fails for good, as [[*fail-on-error*]] describes."
-  []
-  (case *fail-on-error*
-    (nil false :except-writes) true
-    true                       false))
 
 ;; Currently we use a single queue, even if multiple engines are enabled, but may want to revisit this.
 (defonce ^:private ^DelayQueue queue (queue/delay-queue))

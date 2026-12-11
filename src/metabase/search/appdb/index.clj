@@ -5,7 +5,6 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.sql-errors :as sql-errors]
-   [metabase.app-db.transient-error :as transient-error]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
@@ -538,25 +537,13 @@
         (and active (not (exists? conn active)))   (dissoc :active)
         (and pending (not (exists? conn pending))) (dissoc :pending)))))
 
-(defn- skip-failed-write?
-  "Whether population skips the failed batch write `error` instead of throwing it.
-  See [[search.ingestion/*fail-on-error*]]."
-  [error]
-  (and (search.ingestion/skip-failed-writes?)
-       (or (not search.ingestion/*fail-on-error*)
-           ;; A deadlock or lock timeout can roll back the caller's whole transaction on MySQL, ownership fence
-           ;; included, and a canceled statement may have been only waiting on a lock. Skip only a failure the next
-           ;; batch is safe from.
-           (not (or (transient-error/transient-error? (mdb/db-type) error)
-                    (mdb/query-canceled-exception? (mdb/db-type) error))))))
-
 (defn- safe-batch-upsert!
   "Upsert a batch into `table-name`, calling `refresh-table-name!` once if that table is missing.
 
   Returns the table name written, or nil if no table is tracked or the batch is skipped.
   Throws when the tracked table is missing and the refresh names the same table, when the retry hits a missing
   table again, and on interruption.
-  Throws any other failure that [[skip-failed-write?]] does not skip, and logs and skips the rest."
+  Strict rebuild population propagates every failure; otherwise other failures are logged and the batch is skipped."
   [conn table-type table-name refresh-table-name! entries]
   (when table-name
     (let [upsert! (fn [t]
@@ -575,7 +562,7 @@
           (.interrupt (Thread/currentThread))
           (throw ie))
         (catch Exception e
-          (when-not (skip-failed-write? e)
+          (when (true? search.ingestion/*fail-on-error*)
             (throw e))
           ;; If the failure is a legitimately non-existent table, refresh tracking and retry once.
           (if (and (sql-errors/table-not-found? e) (not (exists? conn table-name)))
@@ -610,11 +597,10 @@
   "Create the given search index entries in bulk.
   Commits after each batch.
 
-  A full reindex passes the `reindex-table` captured by [[index-docs!]] and writes only there, with `reindex-role`
-  saying whether that table is the active or the pending one.
-  Incremental and in-place updates pass nil for both and dual-write to the active and pending tables so an
+  A full reindex passes the `reindex-table` captured by [[index-docs!]] and writes only there.
+  Incremental and in-place updates pass nil and dual-write to the active and pending tables so an
   in-progress rebuild stays current."
-  [reindex-table reindex-role documents]
+  [reindex-table documents]
   ;; Protect against tests that nuke the appdb
   (when config/is-test?
     (when-let [table (active-table)]
@@ -634,8 +620,7 @@
                       (search.lease/throw-if-lost!)
                       (let [entries (map document->entry documents)
                             updated (if reindexing?
-                                      (safe-batch-upsert! conn reindex-role reindex-table (constantly reindex-table)
-                                                          entries)
+                                      (safe-batch-upsert! conn :pending reindex-table (constantly reindex-table) entries)
                                       ;; Read both names together. If publication commits after this read, the
                                       ;; table it promotes is already one of the destinations.
                                       (let [{:keys [active pending]} (incremental-write-tables conn)
@@ -687,12 +672,9 @@
            ;; one, otherwise the active table (an initial build populates the freshly activated table directly).
            ;; Resolving it per batch is unsafe: a concurrent TTL resync can transiently blank :pending, which would
            ;; redirect writes to the live active table mid-rebuild and silently drop documents from the new index.
-           reindex-table (or (:table rebuild) (when reindexing? (or (pending-table) (active-table))))
-           ;; An initial build or forced reset fills the active table directly. Read the role once, since refreshing
-           ;; tracking inside a batch's fenced transaction would wait on the lease row that transaction holds.
-           reindex-role  (when reindex-table (if (= reindex-table (active-table)) :active :pending))]
+           reindex-table (or (:table rebuild) (when reindexing? (or (pending-table) (active-table))))]
        (transduce (comp (partition-all insert-batch-size)
-                        (map (partial batch-update! reindex-table reindex-role)))
+                        (map (partial batch-update! reindex-table)))
                   (partial merge-with +)
                   document-reducible)))))
 
