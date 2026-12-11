@@ -1,4 +1,6 @@
-import { dayjs } from "./index";
+import { dayjs, loadDayjsLocale } from "./index";
+
+loadDayjsLocale("fr");
 
 // A datetime string without an offset must behave as a zero-offset datetime in
 // every client timezone, so date arithmetic does not drift into the day before.
@@ -107,30 +109,60 @@ describe("parse zone across daylight saving transitions", () => {
       startOfHour: "2026-03-29T00:00:00.000Z",
       halfHourLater: "2026-03-29T01:00:00.000Z",
       dayLater: "2026-03-30T00:30:00.000Z",
+      dayLaterShown: "2026-03-30 02:30 +02:00",
     },
     {
       value: "2026-03-08T02:30:00-08:00",
       startOfHour: "2026-03-08T10:00:00.000Z",
       halfHourLater: "2026-03-08T11:00:00.000Z",
       dayLater: "2026-03-09T10:30:00.000Z",
+      dayLaterShown: "2026-03-09 02:30 -08:00",
     },
     {
       value: "1986-01-01T00:05:00+05:30",
       startOfHour: "1985-12-31T18:30:00.000Z",
       halfHourLater: "1985-12-31T19:05:00.000Z",
       dayLater: "1986-01-01T18:35:00.000Z",
+      dayLaterShown: "1986-01-02 00:05 +05:30",
     },
   ])(
     "adds to $value and compares it in its own offset",
-    ({ value, startOfHour, halfHourLater, dayLater }) => {
+    ({ value, startOfHour, halfHourLater, dayLater, dayLaterShown }) => {
       const parsed = dayjs.parseZone(value);
 
       expect(parsed.startOf("hour").toISOString()).toBe(startOfHour);
+      expect(parsed.set("minute", 0).toISOString()).toBe(startOfHour);
       expect(parsed.add(30, "minute").toISOString()).toBe(halfHourLater);
       expect(parsed.add(1, "day").toISOString()).toBe(dayLater);
+      expect(parsed.add(1, "day").format("YYYY-MM-DD HH:mm Z")).toBe(
+        dayLaterShown,
+      );
       expect(parsed.add(30, "minute").diff(parsed, "minute")).toBe(30);
       expect(parsed.isSame(parsed, "hour")).toBe(true);
       expect(parsed.isSame(parsed, "day")).toBe(true);
+    },
+  );
+
+  it.each([
+    {
+      value: "2026-03-29T01:30:00+01:00",
+      startOfWeek: "2026-03-22T23:00:00.000Z",
+    },
+    {
+      value: "2026-03-08T02:30:00-08:00",
+      startOfWeek: "2026-03-02T08:00:00.000Z",
+    },
+    {
+      value: "1986-01-01T00:05:00+05:30",
+      startOfWeek: "1985-12-29T18:30:00.000Z",
+    },
+  ])(
+    "keeps the locale of $value in the values derived from it",
+    ({ value, startOfWeek }) => {
+      const parsed = dayjs.parseZone(value).locale("fr");
+
+      expect(parsed.add(1, "day").locale()).toBe("fr");
+      expect(parsed.startOf("week").toISOString()).toBe(startOfWeek);
     },
   );
 

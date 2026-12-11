@@ -101,15 +101,12 @@ const pluginFunc: PluginFunc = (_option, dayjsClass, dayjsFactory) => {
       instant +
       (offset + clientTimezoneOffsetForWallClock(instant, offset)) *
         MS_PER_MINUTE;
-    return dayjsFactory(
-      storedTimestamp,
-      {
-        // @ts-expect-error OptionType has no $offset or x; the utc plugin reads $offset, and this plugin reads $x.pinnedInstant
-        $offset: offset,
-        x: { pinnedInstant: { storedTimestamp, offset, instant } },
-      },
+    return dayjsFactory(storedTimestamp, {
       locale,
-    );
+      // @ts-expect-error OptionType has no $offset or x; the utc plugin reads $offset, and this plugin reads $x.pinnedInstant
+      $offset: offset,
+      x: { pinnedInstant: { storedTimestamp, offset, instant } },
+    });
   };
 
   const inOwnOffset = (operation: (this: Dayjs, ...args: never[]) => Dayjs) =>
@@ -121,11 +118,10 @@ const pluginFunc: PluginFunc = (_option, dayjsClass, dayjsFactory) => {
         return operation.apply(this, forwardedArgs);
       }
       const { instant, offset } = pinnedInstant;
-      const wallClock = dayjsFactory(
-        instant + offset * MS_PER_MINUTE,
-        { utc: true },
-        this.$L,
-      );
+      const wallClock = dayjsFactory(instant + offset * MS_PER_MINUTE, {
+        utc: true,
+        locale: this.$L,
+      });
       const movedWallClock = operation.apply(wallClock, forwardedArgs);
       return pinnedValue(
         movedWallClock.valueOf() - offset * MS_PER_MINUTE,
