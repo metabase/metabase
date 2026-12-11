@@ -54,7 +54,7 @@
                :doc     "../questions/query-builder/expressions.md#aggregations"}
               {:feature :binning
                :label   "Binning numbers and coordinates"
-               :doc     "../questions/query-builder/summarizing-and-grouping.md#grouping-your-metrics"}
+               :doc     "../questions/query-builder/summarizing-and-grouping.md#groupings-breakouts"}
               {:feature :case-sensitivity-string-filter-options
                :label   "Case-sensitive text filters"}]}
 

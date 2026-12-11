@@ -29,14 +29,24 @@ To rearrange the order of the columns, simply click and drag any of the columns 
 
 ## Custom columns
 
-![Add column](https://cdn.metabase.com/docs/0f50e3c2d0af2b4fa3b241eff901d95b634d0ac714c61ad6de4cd8dd603856dd/add-column.png)
+To add a column to a question built with the query builder:
 
-To add a column, you can click the **+** button in the upper right of the table. From here you can:
+1. Click the **+** button in the upper right of the table.
 
-- Extract part of column (like extracting part of a URL or date)
-- Combine columns (like concatenating columns for first name and last name)
+   A formula bar opens above the results.
 
-For more complicated calculations, you can use the editor to [add a custom column](../query-builder/editor.md#custom-columns).
+2. Write a [custom expression](../query-builder/expressions.md), like `[Subtotal] - [Discount]`.
+3. Press Enter, or click the **checkmark** icon. To cancel, press Esc.
+
+   Metabase adds the column to the end of the table.
+
+![Adding a custom column in the formula bar](https://cdn.metabase.com/docs/0e614b82c44c246abb72af7fd2f56a1641ee0ae810a4b84f12433fdc2fb5efbf/add-column.png)
+
+To change a custom column's formula, click the column's heading and pick **Edit formula**.
+
+To extract part of a column, like the month of a date, or to combine text columns, click the column's heading. See [Column heading options](#column-heading-options-for-filtering-and-summarizing).
+
+You can also [add custom columns in the editor](../query-builder/editor.md#custom-columns).
 
 ## Add row numbers to a table
 
@@ -109,6 +119,8 @@ Get a count of unique values.
 You can combine one or more text columns. For example, a first name column with a last name column.
 
 You can tell Metabase how to combine the columns by specifying a separator, like a space, or comma, or the word "Danger".
+
+Custom columns show **Edit formula** instead, so you can change the formula behind the column.
 
 ### Extract day, month...
 
