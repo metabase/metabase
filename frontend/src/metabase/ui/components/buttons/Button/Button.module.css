@@ -180,6 +180,7 @@
   height: auto;
   display: inline-block;
   text-overflow: ellipsis;
+  text-box-trim: none;
 }
 
 :global(.mb-mantine-ButtonGroup-group[data-orientation="horizontal"]) {
