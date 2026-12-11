@@ -230,12 +230,33 @@ function getStageNumber(query: Lib.Query, stageIndex: number): number {
  * the text of the formulas that refer to it, and in turn their names can change. A name the user
  * chose stays, and so does the name of `keptFormula`, a formula of the stage that the user named or
  * edited. Returns the renamed custom columns, with their names in `query`.
+ *
+ * When the renames fail, returns `nextQuery` without renames, so the change of the user stays.
  */
 export async function renameDependentFormulas(
   query: Lib.Query,
   nextQuery: Lib.Query,
   stageIndex: number,
   keptFormula?: FormulaPosition,
+): Promise<{ query: Lib.Query; renamedExpressions: FormulaRename[] }> {
+  try {
+    return await renameStagesFormulas(
+      query,
+      nextQuery,
+      stageIndex,
+      keptFormula,
+    );
+  } catch (error) {
+    console.error(error);
+    return { query: nextQuery, renamedExpressions: [] };
+  }
+}
+
+async function renameStagesFormulas(
+  query: Lib.Query,
+  nextQuery: Lib.Query,
+  stageIndex: number,
+  keptFormula: FormulaPosition | undefined,
 ): Promise<{ query: Lib.Query; renamedExpressions: FormulaRename[] }> {
   const firstStageNumber = getStageNumber(query, stageIndex);
   const stageCount = Math.min(Lib.stageCount(query), Lib.stageCount(nextQuery));

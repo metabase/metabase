@@ -133,16 +133,23 @@ function AggregationPopover({
       return;
     }
     // the formulas of later stages that refer to the renamed aggregation can have names made from their text
-    const { renameDependentFormulas } =
-      await import("metabase/querying/components/FormulaEditor");
-    const result = await renameDependentFormulas(query, nextQuery, stageIndex, {
-      type: "aggregation",
-      index: clauseIndex,
-    });
+    const renamedQuery =
+      await import("metabase/querying/components/FormulaEditor")
+        .then(({ renameDependentFormulas }) =>
+          renameDependentFormulas(query, nextQuery, stageIndex, {
+            type: "aggregation",
+            index: clauseIndex,
+          }),
+        )
+        .then((result) => result.query)
+        .catch((error) => {
+          console.error(error);
+          return nextQuery;
+        });
     if (!isCurrentQuery()) {
       return;
     }
-    onQueryChange(result.query, { isInPlaceColumnChange: true });
+    onQueryChange(renamedQuery, { isInPlaceColumnChange: true });
   };
 
   return (

@@ -1,6 +1,7 @@
 import { format } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import * as ExpressionUtils from "metabase-lib/v1/queries/utils/expression";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import {
@@ -228,6 +229,10 @@ describe("editExpression", () => {
 });
 
 describe("renameFormula", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it("keeps the chosen name and renames the formulas that refer to the custom column", async () => {
     const query = createQuery();
     const [expression] = Lib.expressions(query, -1);
@@ -248,6 +253,35 @@ describe("renameFormula", () => {
       { stageIndex: 0, name: "Total + 1 * 2", nextName: "Base * 2" },
       { stageIndex: 0, name: "Total + 1 * 2 - 1", nextName: "Base * 2 - 1" },
     ]);
+  });
+
+  it("keeps the chosen name when renaming the other formulas fails", async () => {
+    const query = createQuery();
+    const [expression] = Lib.expressions(query, -1);
+    jest
+      .spyOn(ExpressionUtils, "getUniqueExpressionName")
+      .mockImplementation(() => {
+        throw new Error("rename failure");
+      });
+    const consoleError = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+
+    const result = await renameFormula(query, -1, expression, "Base");
+
+    expect(getNames(result.query)).toEqual([
+      "Base",
+      "Total + 1 * 2",
+      "Total + 1 * 2 - 1",
+      "Doubled",
+      "Tax + 1",
+      "Sum(Total + 1)",
+      "Total sum",
+    ]);
+    expect(result.renamedExpressions).toEqual([
+      { stageIndex: 0, name: "Total + 1", nextName: "Base" },
+    ]);
+    expect(consoleError).toHaveBeenCalledWith(new Error("rename failure"));
   });
 
   it("keeps the chosen name of an aggregation and renames the formulas of later stages", async () => {

@@ -15,6 +15,7 @@ import {
   within,
 } from "__support__/ui";
 import type * as Analytics from "metabase/analytics";
+import * as FormulaEditor from "metabase/querying/components/FormulaEditor";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import {
@@ -355,6 +356,64 @@ describe("Notebook Editor > Expression Step", () => {
       ).toEqual(["Base", "Base * 2", "Doubled"]);
     });
     expect(getRecentUpdateOptions()).toEqual({ isInPlaceColumnChange: true });
+  });
+
+  it("should keep a renamed custom column when renaming the other custom columns fails", async () => {
+    jest
+      .spyOn(FormulaEditor, "renameDependentFormulas")
+      .mockRejectedValue(new Error("chunk failure"));
+    const consoleError = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [
+            {
+              name: "Total + 1",
+              value: {
+                type: "operator",
+                operator: "+",
+                args: [
+                  { type: "column", name: "TOTAL" },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            },
+            {
+              name: "Total + 1 * 2",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "Total + 1" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const { getRecentQuery } = setup({ query });
+
+    await userEvent.click(screen.getByText("Total + 1"));
+    const nameField = await screen.findByTestId("expression-name");
+    await userEvent.clear(nameField);
+    await userEvent.type(nameField, "Base{enter}");
+
+    await waitFor(() => {
+      const recentQuery = getRecentQuery();
+      expect(
+        Lib.expressions(recentQuery, 0).map(
+          (expression) =>
+            Lib.displayInfo(recentQuery, 0, expression).displayName,
+        ),
+      ).toEqual(["Base", "Total + 1 * 2"]);
+    });
+    expect(consoleError).toHaveBeenCalledWith(new Error("chunk failure"));
+    jest.restoreAllMocks();
   });
 
   it("should handle removing existing expression", async () => {

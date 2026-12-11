@@ -138,20 +138,27 @@ function ExpressionPopover({
         return;
       }
 
-      const { renameDependentFormulas } =
-        await import("metabase/querying/components/FormulaEditor");
-      const result = await renameDependentFormulas(
-        query,
-        nextQuery,
-        stageIndex,
-        expressionIndex !== undefined
-          ? { type: "expression", index: expressionIndex }
-          : undefined,
-      );
+      const renamedQuery =
+        await import("metabase/querying/components/FormulaEditor")
+          .then(({ renameDependentFormulas }) =>
+            renameDependentFormulas(
+              query,
+              nextQuery,
+              stageIndex,
+              expressionIndex !== undefined
+                ? { type: "expression", index: expressionIndex }
+                : undefined,
+            ),
+          )
+          .then((result) => result.query)
+          .catch((error) => {
+            console.error(error);
+            return nextQuery;
+          });
       if (!isCurrentQuery()) {
         return;
       }
-      updateQuery(result.query, { isInPlaceColumnChange: true });
+      updateQuery(renamedQuery, { isInPlaceColumnChange: true });
     } else {
       const nextQuery = Lib.expression(
         query,
