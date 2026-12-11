@@ -1,8 +1,4 @@
-.section {
-  border-top-color: var(--mb-color-border-neutral);
-  border-bottom-color: var(--mb-color-border-neutral);
-
-  &[data-first-section] {
-    border-bottom-color: var(--mb-color-border-neutral);
-  }
+/* Mantine's default section border is a Mantine gray, which our theme makes transparent. */
+.section[data-with-border] {
+  --border-color: var(--mb-color-border-neutral);
 }
