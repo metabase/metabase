@@ -11,7 +11,8 @@
   align-items: center;
 }
 
-.parts :global(.react-renderer):has(+ :global(.react-renderer)) {
+.parts
+  :global(.react-renderer):has(+ :global(.react-renderer):not([data-hidden])) {
   margin-right: -2px;
 }
 

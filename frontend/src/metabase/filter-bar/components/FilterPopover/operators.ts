@@ -7,10 +7,14 @@ import type { SuggestionGroup } from "./SuggestionList/utils";
 const hasSymbolKey = (operator: FilterOperator) =>
   /^[^a-z]+$/i.test(operator.operator);
 
-const getSearchTerms = (operator: FilterOperator) =>
-  hasSymbolKey(operator)
-    ? [operator.displayName, operator.operator]
-    : [operator.displayName];
+const getMenuLabel = (operator: FilterOperator) =>
+  operator.menuLabel ?? operator.displayName;
+
+const getSearchTerms = (operator: FilterOperator) => [
+  getMenuLabel(operator),
+  ...(operator.menuLabel ? [operator.displayName] : []),
+  ...(hasSymbolKey(operator) ? [operator.operator] : []),
+];
 
 export const findOperators = (
   operators: readonly FilterOperator[],
@@ -31,7 +35,7 @@ const toOperatorGroup = <F>(
         rows: operators.map((operator) => ({
           type: "item",
           key: `operator:${operator.operator}`,
-          label: operator.displayName,
+          label: getMenuLabel(operator),
           hint: hasSymbolKey(operator) ? operator.operator : undefined,
           value: { type: "operator", operator },
         })),
@@ -48,7 +52,9 @@ const findExactOperator = (
     (operator) => hasSymbolKey(operator) && operator.operator === search,
   );
   return (
-    byKey ?? findExact(operators, (operator) => operator.displayName, query)
+    byKey ??
+    findExact(operators, getMenuLabel, query) ??
+    findExact(operators, (operator) => operator.displayName, query)
   );
 };
 

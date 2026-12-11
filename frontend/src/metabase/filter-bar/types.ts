@@ -10,15 +10,26 @@ export type FilterColumn = {
   value: unknown;
   label: string;
   icon: IconName;
+  /** When set, picking the column opens this external editor instead of a draft */
+  editor?: string;
 };
 
-export type ValueKind = "none" | "single" | "range" | "multi";
+/**
+ * - none, single, range, multi: typed in the Bar, optionally helped by the value picker
+ * - picker: entered only in the value picker, which steals focus from the Bar while open
+ */
+export type ValueKind = "none" | "single" | "range" | "multi" | "picker";
 
 export type FilterOperator = {
   operator: string;
+  /** Shown in the pill */
   displayName: string;
+  /** Shown in the operator list instead of displayName, e.g. "Before…" for "before" */
+  menuLabel?: string;
   symbol?: string;
   valueKind: ValueKind;
+  /** Styled like a value in a complete pill, for operators that carry their value, e.g. "is today" */
+  displayAsValue?: boolean;
 };
 
 export type FilterOperatorGroup = readonly FilterOperator[];
@@ -71,6 +82,7 @@ export type ColumnGroup<F> = {
 export type ExternalEditorProps<F> = {
   editor: string;
   filter?: F;
+  column?: FilterColumn;
   onChange: (filter: F) => void;
   onClose: () => void;
 };
@@ -86,6 +98,8 @@ export type ValuePickerProps = {
     values: readonly unknown[];
     shouldCommit: boolean;
   }) => void;
+  /** Takes the draft back to the operator list */
+  onBack: () => void;
 };
 
 export type FilterBarTreeAdapter<F> = {

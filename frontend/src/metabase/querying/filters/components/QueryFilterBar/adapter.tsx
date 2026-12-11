@@ -7,7 +7,12 @@ import type {
   PillContent,
   ValueKind,
 } from "metabase/filter-bar";
+import {
+  getDateFilterValueLabel,
+  isDatePickerValue,
+} from "metabase/querying/filters/utils/dates";
 import * as Lib from "metabase-lib";
+import type { DateFormattingSettings } from "metabase-types/api";
 
 import {
   ExpressionWidget,
@@ -15,12 +20,14 @@ import {
 } from "../../../components/expressions";
 import { FilterPickerBody } from "../FilterPicker/FilterPickerBody";
 
+import { buildBooleanFilterClause, readBooleanParts } from "./booleans";
 import {
   CUSTOM_EXPRESSION_EDITOR_KEY,
   FILTER_PICKER_EDITOR_KEY,
   getColumnGroups,
   toFilterColumn,
 } from "./columns";
+import { buildDateFilterClause, readDateParts } from "./dates";
 import { buildFilterClause, findOperator, getOperators } from "./operators";
 import { toFilterClause } from "./query-to-trees";
 import { renderValuePicker } from "./value-pickers/value-pickers";
@@ -30,25 +37,65 @@ const toFilter = (
   stageIndex: number,
   { column: { value: column }, operator, values }: FilterParts,
 ) => {
-  const clause =
-    Lib.isColumnMetadata(column) &&
-    buildFilterClause(column, operator.operator, values.map(String));
+  if (!Lib.isColumnMetadata(column)) {
+    return null;
+  }
+  const clause = match(column)
+    .when(Lib.isDateOrDateTime, () =>
+      buildDateFilterClause(column, operator.operator, values),
+    )
+    .when(Lib.isBoolean, () =>
+      buildBooleanFilterClause(column, operator.operator),
+    )
+    .otherwise(() =>
+      buildFilterClause(column, operator.operator, values.map(String)),
+    );
   return clause ? toFilterClause(query, stageIndex, clause) : null;
+};
+
+const formatValues = (
+  { values }: FilterParts,
+  dateFormatting: DateFormattingSettings | undefined,
+) => {
+  const [value] = values;
+  return isDatePickerValue(value)
+    ? getDateFilterValueLabel(value, { formattingSettings: dateFormatting })
+    : values.map(String).join(", ");
 };
 
 const hasValueCount = (valueKind: ValueKind, valueCount: number) =>
   match(valueKind)
     .with("none", () => valueCount === 0)
-    .with("single", () => valueCount === 1)
+    .with("single", "picker", () => valueCount === 1)
     .with("range", () => valueCount === 2)
     .with("multi", () => valueCount > 0)
     .exhaustive();
+
+const toPillColumn = (
+  query: Lib.Query,
+  stageIndex: number,
+  columnArg: Lib.ColumnMetadata,
+) => {
+  const columns = Lib.filterableColumns(query, stageIndex);
+  const column =
+    Lib.findMatchingColumn(query, stageIndex, columnArg, columns) ?? columnArg;
+  const { longDisplayName } = Lib.displayInfo(query, stageIndex, column);
+  return { column, filterColumn: toFilterColumn(column, longDisplayName) };
+};
 
 const toParts = (
   query: Lib.Query,
   stageIndex: number,
   filter: Lib.FilterClause,
 ): FilterParts | null => {
+  const typedParts =
+    readDateParts(query, stageIndex, filter) ??
+    readBooleanParts(query, stageIndex, filter);
+  if (typedParts) {
+    const { column, operator, values } = typedParts;
+    const { filterColumn } = toPillColumn(query, stageIndex, column);
+    return { column: filterColumn, operator, values };
+  }
   const { operator, args, options } = Lib.expressionParts(
     query,
     stageIndex,
@@ -58,9 +105,7 @@ const toParts = (
   if (!Lib.isColumnMetadata(columnArg) || options["case-sensitive"]) {
     return null;
   }
-  const columns = Lib.filterableColumns(query, stageIndex);
-  const column =
-    Lib.findMatchingColumn(query, stageIndex, columnArg, columns) ?? columnArg;
+  const { column, filterColumn } = toPillColumn(query, stageIndex, columnArg);
   const columnOperator = findOperator(column, operator);
   const values = valueArgs.filter((arg) => typeof arg !== "object");
   const isSimple =
@@ -70,9 +115,8 @@ const toParts = (
   if (!isSimple) {
     return null;
   }
-  const { longDisplayName } = Lib.displayInfo(query, stageIndex, column);
   return {
-    column: toFilterColumn(column, longDisplayName),
+    column: filterColumn,
     operator: columnOperator,
     values: values.map(String),
   };
@@ -109,7 +153,13 @@ const toPill = (
 const renderExternalEditor = (
   query: Lib.Query,
   stageIndex: number,
-  { editor, filter, onChange, onClose }: ExternalEditorProps<Lib.FilterClause>,
+  {
+    editor,
+    filter,
+    column: filterColumn,
+    onChange,
+    onClose,
+  }: ExternalEditorProps<Lib.FilterClause>,
 ) => {
   const handleChange = (filter: Lib.Filterable) =>
     onChange(toFilterClause(query, stageIndex, filter));
@@ -127,15 +177,17 @@ const renderExternalEditor = (
       />
     ))
     .with(FILTER_PICKER_EDITOR_KEY, () => {
-      const column =
-        filter && Lib.filterParts(query, stageIndex, filter)?.column;
-      return column ? (
+      const column = filter
+        ? Lib.filterParts(query, stageIndex, filter)?.column
+        : filterColumn?.value;
+      return Lib.isColumnMetadata(column) ? (
         <FilterPickerBody
           query={query}
           stageIndex={stageIndex}
           column={column}
           filter={filter}
           onChange={handleChange}
+          onBack={filter ? undefined : onClose}
         />
       ) : null;
     })
@@ -144,6 +196,7 @@ const renderExternalEditor = (
 
 export const createQueryAdapter = (
   sourceQuery: Lib.Query,
+  dateFormatting?: DateFormattingSettings,
 ): FilterBarAdapter<Lib.FilterClause> => {
   const query = Lib.ensureFilterStage(sourceQuery);
   return {
@@ -153,10 +206,10 @@ export const createQueryAdapter = (
         Lib.isColumnMetadata(column) ? getOperators(column) : [],
       toFilter: (parts) => toFilter(query, stageIndex, parts),
       toPill: (filter) => toPill(query, stageIndex, filter),
-      formatValues: ({ values }) => values.map(String).join(", "),
+      formatValues: (parts) => formatValues(parts, dateFormatting),
       renderExternalEditor: (props) =>
         renderExternalEditor(query, stageIndex, props),
-      renderValuePicker: (props) => renderValuePicker(query, props),
+      renderValuePicker: (props) => renderValuePicker(query, stageIndex, props),
     }),
   };
 };

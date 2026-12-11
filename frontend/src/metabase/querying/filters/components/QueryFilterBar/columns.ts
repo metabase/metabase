@@ -7,6 +7,7 @@ import * as Lib from "metabase-lib";
 
 import { getFilterColumnGroups } from "../FilterPicker/FilterColumnPicker";
 
+import { getOperators } from "./operators";
 import { toFilterClause } from "./query-to-trees";
 
 export const CUSTOM_EXPRESSION_EDITOR_KEY = "custom-expression";
@@ -19,6 +20,8 @@ export const toFilterColumn = (
   value: column,
   label,
   icon: getColumnIcon(column),
+  editor:
+    getOperators(column).length === 0 ? FILTER_PICKER_EDITOR_KEY : undefined,
 });
 
 export const getColumnGroups = (

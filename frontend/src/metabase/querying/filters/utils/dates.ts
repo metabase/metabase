@@ -9,6 +9,7 @@ import type {
   DatePickerTruncationUnit,
   DatePickerUnit,
   DatePickerValue,
+  DatePickerValueType,
   ExcludeDatePickerValue,
   MonthYearPickerValue,
   QuarterYearPickerValue,
@@ -20,6 +21,7 @@ import * as Lib from "metabase-lib";
 export {
   formatDate,
   getDateFilterDisplayName,
+  getDateFilterValueLabel,
   type DateFilterDisplayOpts,
 } from "metabase/querying/common/utils/dates";
 
@@ -39,6 +41,21 @@ export function isDatePickerExtractionUnit(
 ): unit is DatePickerExtractionUnit {
   const units: ReadonlyArray<string> = DATE_PICKER_EXTRACTION_UNITS;
   return units.includes(unit);
+}
+
+const DATE_PICKER_VALUE_TYPES: readonly unknown[] = [
+  "specific",
+  "relative",
+  "exclude",
+] satisfies DatePickerValueType[];
+
+export function isDatePickerValue(value: unknown): value is DatePickerValue {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    DATE_PICKER_VALUE_TYPES.includes(value.type)
+  );
 }
 
 export function getDatePickerUnits(

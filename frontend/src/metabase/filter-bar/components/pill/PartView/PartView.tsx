@@ -25,7 +25,7 @@ export const PartView = ({ part, isEditing = false }: PartViewProps) => {
       </PillPart>
     ))
     .with({ type: "operator" }, ({ operator }) => (
-      <OperatorPart operator={operator} />
+      <OperatorPart operator={operator} isEditing={isEditing} />
     ))
     .with({ type: "values" }, ({ parts, targetTree }) => {
       const format = (values: FilterParts) => formatValues(targetTree, values);

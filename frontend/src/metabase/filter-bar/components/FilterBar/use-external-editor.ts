@@ -9,15 +9,16 @@ import type { ExternalEditorView } from "../FilterPopover/types";
 export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
   const [request, setRequest] = useState<ExternalEditorRequest<F> | null>(null);
 
-  const close = (editor: Editor) => {
-    setRequest(null);
-    editor.commands.focus();
-  };
-
-  const dismiss = (editor: Editor) => {
-    if (request) {
-      close(editor);
+  /** Returns whether there was an external editor to close */
+  const close = (editor: Editor, { refocus = true } = {}) => {
+    if (!request) {
+      return false;
     }
+    setRequest(null);
+    if (refocus) {
+      editor.commands.focus();
+    }
+    return true;
   };
 
   const render = (editor: Editor): ExternalEditorView | null =>
@@ -37,7 +38,7 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
 
   return {
     open: setRequest,
-    dismiss,
+    close,
     render,
   };
 };

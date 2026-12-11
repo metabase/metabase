@@ -1,5 +1,7 @@
 import { Editor } from "@tiptap/core";
 
+import { checkNotNull } from "metabase/utils/types";
+
 import { type Token, boolOpToken, pillToken } from "../../model";
 import {
   MOCK_ADAPTER,
@@ -23,7 +25,7 @@ import type {
 import { tokensToContent } from "../document";
 
 import { addListValues, editPill, pickColumn, pickOperator } from "./actions";
-import { getInputRange, readDraft } from "./read";
+import { findPartStep, getInputRange, readDraft } from "./read";
 import type { DraftStep } from "./types";
 
 describe("addListValues", () => {
@@ -51,6 +53,12 @@ const STATUS: FilterColumn = {
   label: "Status",
   icon: "string",
 };
+const TIME: FilterColumn = {
+  value: "time",
+  label: "Time",
+  icon: "clock",
+  editor: "filter-picker",
+};
 
 const IS: FilterOperator = {
   operator: "=",
@@ -76,6 +84,16 @@ const IS_EMPTY: FilterOperator = {
   operator: "is-empty",
   displayName: "is empty",
   valueKind: "none",
+};
+const RELATIVE: FilterOperator = {
+  operator: "relative",
+  displayName: "in",
+  valueKind: "picker",
+};
+const SPECIFIC: FilterOperator = {
+  operator: "specific",
+  displayName: "is",
+  valueKind: "picker",
 };
 
 const mockPill = (filter: MockFilter) =>
@@ -278,6 +296,16 @@ describe("draft actions", () => {
   });
 
   describe("pick column", () => {
+    const TIME_EDITOR_REQUEST = {
+      editor: "filter-picker",
+      column: TIME,
+      pos: 0,
+      targetTree: 0,
+    };
+
+    const getCaretStepRange = (editor: Editor) =>
+      checkNotNull(findPartStep(editor.state.selection.$from)).range;
+
     it("keeps an operator the new column has, with its values", () => {
       const { editor, context, read } = setupPill(
         mockFilter("subtotal", "=", "1", "2"),
@@ -305,6 +333,27 @@ describe("draft actions", () => {
         values: [],
       });
     });
+
+    it("opens the column's external editor in place of the typed draft", () => {
+      const { editor, context, openExternalEditor } = setupEditor();
+      type(editor, "Ti");
+      pickColumn(context, editor, getCaretStepRange(editor), TIME, 0);
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([[]]);
+      expect(openExternalEditor).toHaveBeenCalledTimes(1);
+      expect(openExternalEditor).toHaveBeenCalledWith(TIME_EDITOR_REQUEST);
+    });
+
+    it("keeps the edited pill while the new column's external editor is open", () => {
+      const filter = mockFilter("subtotal", "=", "1");
+      const { editor, context, openExternalEditor } = setupPill(filter);
+      editPill(context, editor, 0, "column");
+      pickColumn(context, editor, getCaretStepRange(editor), TIME, 0);
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
+      expect(openExternalEditor).toHaveBeenCalledTimes(1);
+      expect(openExternalEditor).toHaveBeenCalledWith(TIME_EDITOR_REQUEST);
+    });
   });
 
   describe("pick operator", () => {
@@ -319,6 +368,21 @@ describe("draft actions", () => {
       pickOperator(context, editor, START, operator);
       expect(read()).toMatchObject({ step: "value", values });
     });
+
+    it.each([
+      { operator: RELATIVE, values: ["previous 3 days"] },
+      { operator: SPECIFIC, values: [] },
+    ])(
+      "keeps picked values only for the same picker operator: $values for $operator.operator",
+      ({ operator, values }) => {
+        const { editor, context, read } = setupPill(
+          mockFilter("created-at", "relative", "previous 3 days"),
+        );
+        editPill(context, editor, 0, "operator");
+        pickOperator(context, editor, START, operator);
+        expect(read()).toMatchObject({ step: "value", values });
+      },
+    );
 
     it("commits an operator with no values right away", () => {
       const { editor } = setup(STATUS, IS_EMPTY);

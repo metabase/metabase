@@ -10,6 +10,9 @@ import * as DefaultPicker from "../FilterPicker/DefaultFilterPicker/utils";
 import * as NumberPicker from "../FilterPicker/NumberFilterPicker/utils";
 import * as StringPicker from "../FilterPicker/StringFilterPicker/utils";
 
+import { getBooleanOperatorGroups } from "./booleans";
+import { getDateOperatorGroups } from "./dates";
+
 type OperatorOption = { operator: Lib.ExpressionOperator; displayName: string };
 type ColumnOperator = OperatorOption & {
   symbol?: string;
@@ -31,11 +34,6 @@ const GROUPS: readonly string[][] = [
   ["is-empty", "not-empty"],
   ["is-null", "not-null"],
 ];
-
-const BOOLEAN_VALUES = new Map([
-  ["true", true],
-  ["false", false],
-]);
 
 const NUMBER_SYMBOLS = new Map([
   ["=", "="],
@@ -68,17 +66,7 @@ const toNumberOperator = (option: OperatorOption): ColumnOperator => ({
 });
 
 const getColumnOperators = (column: Lib.ColumnMetadata): ColumnOperator[] => {
-  if (Lib.isBoolean(column)) {
-    return [
-      {
-        operator: "=",
-        displayName: Lib.describeFilterOperator("="),
-        valueKind: "single",
-      },
-      ...DefaultPicker.getAvailableOptions().map(toColumnOperator),
-    ];
-  }
-  if (Lib.isTemporal(column)) {
+  if (Lib.isBoolean(column) || Lib.isTemporal(column)) {
     return [];
   }
   if (Lib.isCoordinate(column)) {
@@ -100,6 +88,12 @@ const getColumnOperators = (column: Lib.ColumnMetadata): ColumnOperator[] => {
 export const getOperators = (
   column: Lib.ColumnMetadata,
 ): FilterOperator[][] => {
+  if (Lib.isDateOrDateTime(column)) {
+    return getDateOperatorGroups();
+  }
+  if (Lib.isBoolean(column)) {
+    return getBooleanOperatorGroups();
+  }
   const operators = getColumnOperators(column);
   return GROUPS.map((group) =>
     operators.filter(({ operator }) => group.includes(operator)),
@@ -109,12 +103,8 @@ export const getOperators = (
 export const findOperator = (column: Lib.ColumnMetadata, key: string) =>
   getColumnOperators(column).find(({ operator }) => operator === key);
 
-const parseValue = (column: Lib.ColumnMetadata, value: string) => {
-  if (Lib.isBoolean(column)) {
-    return BOOLEAN_VALUES.get(value.toLowerCase()) ?? null;
-  }
-  return Lib.isNumeric(column) ? parseNumber(value) : value;
-};
+const parseValue = (column: Lib.ColumnMetadata, value: string) =>
+  Lib.isNumeric(column) ? parseNumber(value) : value;
 
 export const buildFilterClause = (
   column: Lib.ColumnMetadata,
