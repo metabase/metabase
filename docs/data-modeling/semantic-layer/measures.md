@@ -104,4 +104,5 @@ Metrics in the Library sync with it, whether or not their tables are published.
 - [Library](./library.md)
 - [Segments](./segments.md)
 - [Metrics](./metrics.md)
+- [Data tests](../tools/data-tests.md)
 - [SQL snippets](../../questions/native-editor/snippets.md)

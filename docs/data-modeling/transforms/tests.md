@@ -121,4 +121,5 @@ If you use [Remote Sync](../semantic-layer/remote-sync.md), your transform tests
 
 - [Transforms overview](transforms-overview.md)
 - [Transform inspector](inspector.md)
+- [Data tests](../tools/data-tests.md)
 - [Remote Sync](../semantic-layer/remote-sync.md)
