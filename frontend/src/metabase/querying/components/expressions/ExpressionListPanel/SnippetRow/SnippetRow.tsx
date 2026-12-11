@@ -1,6 +1,5 @@
 import { Box, Flex, Icon, UnstyledButton } from "metabase/ui";
 
-import { UnsupportedTooltip } from "../UnsupportedTooltip";
 import type { SnippetRowItem } from "../utils";
 
 import S from "./SnippetRow.module.css";
@@ -10,16 +9,14 @@ type SnippetRowProps = {
   onInsert: (row: SnippetRowItem) => void;
 };
 
-/** A disabled button gets no hover, so the tooltip of an unsupported snippet is on a wrapper. */
 export function SnippetRow({ row, onInsert }: SnippetRowProps) {
-  const button = (
+  return (
     <UnstyledButton
       className={S.root}
       w="100%"
       px="xl"
       py="md"
       data-testid="expression-list-snippet"
-      disabled={!row.isSupported}
       onClick={() => onInsert(row)}
     >
       <Flex component="span" align="center" gap="sm" miw={0}>
@@ -42,14 +39,5 @@ export function SnippetRow({ row, onInsert }: SnippetRowProps) {
         {row.description}
       </Box>
     </UnstyledButton>
-  );
-
-  if (row.isSupported) {
-    return button;
-  }
-  return (
-    <UnsupportedTooltip>
-      <Box>{button}</Box>
-    </UnsupportedTooltip>
   );
 }

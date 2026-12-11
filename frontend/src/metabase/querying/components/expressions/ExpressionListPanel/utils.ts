@@ -35,7 +35,6 @@ export type FunctionRowItem = {
 export type SnippetRowItem = SnippetItem & {
   type: "snippet";
   key: string;
-  isSupported: boolean;
 };
 
 export type ExpressionListRow = FunctionRowItem | SnippetRowItem;
@@ -48,7 +47,7 @@ export type ExpressionListSection = {
 export type ExpressionListDatabase = Pick<Database, "engine" | "features">;
 
 /**
- * Unsupported functions, and the snippets that call one, stay in the list as unsupported.
+ * Unsupported functions stay in the list as unsupported. Snippets that call one are hidden.
  * Functions match by name, with the letters in order, or by alias. Rows also match by description.
  */
 export function getExpressionListSections({
@@ -128,14 +127,11 @@ function getFunctionSections(
 function getSnippetSections(
   database: ExpressionListDatabase,
 ): ExpressionListSection[] {
-  return toSections(getSnippetGroups(), (snippet) => [
-    {
-      ...snippet,
-      type: "snippet",
-      key: snippet.name,
-      isSupported: isSnippetSupported(database, snippet.code),
-    },
-  ]);
+  return toSections(getSnippetGroups(), (snippet) =>
+    isSnippetSupported(database, snippet.code)
+      ? [{ ...snippet, type: "snippet", key: snippet.name }]
+      : [],
+  );
 }
 
 function toSections<T>(

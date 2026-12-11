@@ -78,26 +78,20 @@ describe("getExpressionListSections", () => {
     expect(names).toEqual(["log"]);
   });
 
-  it("keeps a snippet that calls a function the database doesn't support, as unsupported", () => {
+  it("hides a snippet that calls a function the database doesn't support", () => {
     const name = "Digits from text";
 
-    expect(findRow(getRows({ tab: "snippets" }), name)).toMatchObject({
-      isSupported: false,
-    });
+    expect(findRow(getRows({ tab: "snippets" }), name)).toBeUndefined();
     expect(
       findRow(getRows({ tab: "snippets", database: REGEX_DATABASE }), name),
-    ).toMatchObject({ isSupported: true });
+    ).toBeDefined();
   });
 
-  it("finds an unsupported snippet by its name", () => {
-    const rows = getRows({ tab: "snippets", search: "digits" });
-
-    expect(rows).toEqual([
-      expect.objectContaining({
-        name: "Digits from text",
-        isSupported: false,
-      }),
-    ]);
+  it("doesn't find a snippet that the database doesn't support by its name", () => {
+    expect(getRows({ tab: "snippets", search: "digits" })).toEqual([]);
+    expect(
+      getRows({ tab: "snippets", search: "digits", database: REGEX_DATABASE }),
+    ).toEqual([expect.objectContaining({ name: "Digits from text" })]);
   });
 
   it("finds a snippet by a word of its description", () => {
