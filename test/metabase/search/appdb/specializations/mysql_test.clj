@@ -261,6 +261,9 @@
                                 (fn [& _]
                                   (throw (ex-info "MySQL rejected max_allowed_packet" {})))]
       (is (nil? (specialization/batch-upsert! :unused [entry])))
+      (testing "population that may skip writes leaves out the oversized row"
+        (binding [search.ingestion/*fail-on-error* :except-writes]
+          (is (nil? (specialization/batch-upsert! :unused [entry])))))
       (binding [search.ingestion/*fail-on-error* true]
         (is (thrown-with-msg? Exception #"max_allowed_packet"
                               (specialization/batch-upsert! :unused [entry])))))))

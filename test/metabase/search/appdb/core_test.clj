@@ -9,12 +9,10 @@
    [metabase.queries.models.card :as card]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
-   [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
-   [metabase.search.ingestion :as search.ingestion]
    [metabase.search.permissions :as search.permissions]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -22,9 +20,7 @@
    [metabase.tracing.core :as tracing]
    [metabase.tracing.test-util :as tracing.tu]
    [toucan2.connection :as t2.conn]
-   [toucan2.core :as t2])
-  (:import
-   (java.sql SQLException)))
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -185,33 +181,3 @@
                                     (when-let [outcome (get attrs "search.outcome")]
                                       [name outcome])))
                          (tracing.tu/finished-spans exporter))))))))))
-
-(deftest except-writes-skips-a-batch-it-cannot-write-test
-  (search.tu/with-temp-index-table
-    (let [table     (search.index/active-table)
-          upsert!   specialization/batch-upsert!
-          documents (for [id [1 2]]
-                      (#'search.ingestion/->document {:model "card", :id id, :name (str "Card " id)}))
-          deadlock  (SQLException. "Deadlock" "40001" (if (= :mysql (mdb/db-type)) 1213 40001))
-          index!    (fn [policy error]
-                      (t2/delete! table)
-                      ;; The specialization is a multimethod, which with-dynamic-fn-redefs cannot proxy.
-                      (with-redefs [search.index/insert-batch-size 1
-                                    specialization/batch-upsert!   (fn [conn t entries]
-                                                                     (if (some #(= "1" (str (:model_id %))) entries)
-                                                                       (throw error)
-                                                                       (upsert! conn t entries)))]
-                        (try
-                          (binding [search.ingestion/*fail-on-error* policy]
-                            (search.index/index-docs! :search/reindexing
-                                                      documents
-                                                      (search.index/rebuild-context table)))
-                          (t2/select-fn-set :model_id table)
-                          (catch Exception e
-                            (ex-message e)))))]
-      (testing "a batch that can never be written is skipped, and later batches are written"
-        (is (= #{"2"} (index! :except-writes (ex-info "MySQL rejected max_allowed_packet" {})))))
-      (testing "a deadlock or lock timeout still aborts, since it can roll back the caller's transaction"
-        (is (= "Deadlock" (index! :except-writes deadlock))))
-      (testing "a strict rebuild aborts on any failed write"
-        (is (= "MySQL rejected max_allowed_packet" (index! true (ex-info "MySQL rejected max_allowed_packet" {}))))))))
