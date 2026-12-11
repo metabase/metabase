@@ -2,7 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
-import type { CardId, DashboardId } from "metabase-types/api";
+import type { CardId, CollectionItem, DashboardId } from "metabase-types/api";
 
 import {
   type Destination,
@@ -23,12 +23,14 @@ const ORANGE_DASHBOARD = { id: 3, name: "Orange Dashboard" };
 
 type SetupOpts = {
   cardDashboards: CardDashboardsResponse;
+  selectedItem?: Pick<CollectionItem, "id" | "model" | "name">;
   destination?: Destination;
   errorMessage?: string;
 };
 
 const setup = ({
   cardDashboards,
+  selectedItem = { id: CARD_ID, model: "card", name: CARD_NAME },
   destination = { id: ORANGE_DASHBOARD.id, model: "dashboard" },
   errorMessage,
 }: SetupOpts) => {
@@ -41,7 +43,7 @@ const setup = ({
 
   renderWithProviders(
     <QuestionMoveConfirmModal
-      selectedItems={[{ id: CARD_ID, model: "card", name: CARD_NAME }]}
+      selectedItems={[selectedItem]}
       destination={destination}
       onConfirm={onConfirm}
       onClose={onClose}
@@ -79,6 +81,21 @@ describe("QuestionMoveConfirmModal", () => {
 
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("names a product analysis that will be removed from other dashboards", async () => {
+    setup({
+      cardDashboards: [{ card_id: CARD_ID, dashboards: [BLUE_DASHBOARD] }],
+      selectedItem: {
+        id: CARD_ID,
+        model: "product-analysis",
+        name: "Weekly habit",
+      },
+    });
+
+    expect(await screen.findByRole("listitem")).toHaveTextContent(
+      "Weekly habit will be removed from Blue Dashboard",
+    );
   });
 
   it("does not list the destination dashboard among the dashboards the question will be removed from", async () => {

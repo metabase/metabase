@@ -126,13 +126,18 @@ export function isIFrameDashCard(
   return getVirtualCardType(dashcard) === "iframe";
 }
 
+export function isProductAnalysisDashCard(
+  dashcard: BaseDashboardCard,
+): dashcard is QuestionDashboardCard {
+  return isQuestionDashCard(dashcard) && isProductAnalysisCard(dashcard.card);
+}
+
 export function supportsInlineParameters(
   dashcard: BaseDashboardCard,
 ): dashcard is QuestionDashboardCard | VirtualDashboardCard {
-  const isAnalysis =
-    isQuestionDashCard(dashcard) && isProductAnalysisCard(dashcard.card);
   return (
-    (isQuestionDashCard(dashcard) && !isAnalysis) || isHeadingDashCard(dashcard)
+    (isQuestionDashCard(dashcard) && !isProductAnalysisDashCard(dashcard)) ||
+    isHeadingDashCard(dashcard)
   );
 }
 

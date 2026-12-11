@@ -7,6 +7,8 @@ import {
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
+  setupDashboardEndpoints,
+  setupDashboardItemsEndpoint,
   setupDatabasesEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupRootCollectionItemsEndpoint,
@@ -21,7 +23,12 @@ import {
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import type { Bookmark, Collection, CollectionItem } from "metabase-types/api";
+import type {
+  Bookmark,
+  Collection,
+  CollectionItem,
+  Dashboard,
+} from "metabase-types/api";
 import {
   createMockBookmark,
   createMockCard,
@@ -103,6 +110,30 @@ const tableDocument = createMockCollectionItem({
   collection_position: null,
 });
 
+const tableAnalysis = createMockCollectionItem({
+  id: 11,
+  name: "Table analysis",
+  model: "product-analysis",
+  collection_position: null,
+  dashboard_count: 0,
+});
+
+const destinationDashboardId = 12;
+const destinationDashboard = {
+  dashboard: createMockDashboard({
+    id: destinationDashboardId,
+    name: "Destination dashboard",
+    collection_id: null,
+  }),
+  item: createMockCollectionItem({
+    id: destinationDashboardId,
+    model: "dashboard",
+    name: "Destination dashboard",
+    collection_id: null,
+    can_write: true,
+  }),
+};
+
 function TestComponent({
   selected,
   collection,
@@ -172,6 +203,12 @@ function getLastRequestBody(matcher: string) {
   return JSON.parse(call?.options.body as string);
 }
 
+function getCardPutBodies(cardId: number): unknown[] {
+  return fetchMock.callHistory
+    .calls(`path:/api/card/${cardId}`, { method: "PUT" })
+    .map((call): unknown => JSON.parse(String(call.options.body)));
+}
+
 function getMenuItem(name: string) {
   return screen.getByRole("menuitem", { name });
 }
@@ -185,7 +222,9 @@ function getTrackedEvents(
     .filter(({ event }) => event === eventName);
 }
 
-function setupMovePickerEndpoints() {
+function setupMovePickerEndpoints({
+  rootDashboards = [],
+}: { rootDashboards?: { dashboard: Dashboard; item: CollectionItem }[] } = {}) {
   mockGetBoundingClientRect();
   const rootCollection = createMockCollection(ROOT_COLLECTION);
   setupRecentViewsAndSelectionsEndpoints([], ["views", "selections"]);
@@ -206,7 +245,12 @@ function setupMovePickerEndpoints() {
         collection_id: null,
         can_write: true,
       }),
+      ...rootDashboards.map(({ item }) => item),
     ],
+  });
+  rootDashboards.forEach(({ dashboard }) => {
+    setupDashboardEndpoints(dashboard);
+    setupDashboardItemsEndpoint({ dashboard, dashboardItems: [] });
   });
   setupCollectionItemsEndpoint({
     collection: writableCollection,
@@ -742,6 +786,37 @@ describe("CollectionBulkActions", () => {
           result: "success",
         });
       });
+    });
+
+    it("moves a product analysis into a dashboard", async () => {
+      setupMovePickerEndpoints({ rootDashboards: [destinationDashboard] });
+      setupCardEndpoints(
+        createMockCard({
+          id: tableAnalysis.id,
+          name: tableAnalysis.name,
+          type: "product-analysis",
+          collection_id: writableCollection.id,
+        }),
+      );
+      setup({ selected: [tableAnalysis] });
+
+      await userEvent.click(screen.getByRole("button", { name: "Move" }));
+      await waitForLoaderToBeRemoved();
+      await userEvent.click(await screen.findByText("Our analytics"));
+      await userEvent.click(
+        await screen.findByText(destinationDashboard.item.name),
+      );
+      await userEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Move",
+        }),
+      );
+
+      await waitFor(() =>
+        expect(getCardPutBodies(tableAnalysis.id)).toEqual([
+          expect.objectContaining({ dashboard_id: destinationDashboardId }),
+        ]),
+      );
     });
   });
 });

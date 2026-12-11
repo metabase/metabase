@@ -8,6 +8,7 @@ import { AddFilterParameterMenu } from "metabase/dashboard/components/AddFilterP
 import {
   isHeadingDashCard,
   isLinkDashCard,
+  isProductAnalysisDashCard,
   supportsInlineParameters,
 } from "metabase/dashboard/utils";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
@@ -28,7 +29,6 @@ import type {
   DashboardCard,
   VisualizationSettings,
 } from "metabase-types/api";
-import { isProductAnalysisCard } from "metabase-types/guards";
 import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
 import { canEditQuestion } from "../DashCardMenu/utils";
@@ -146,10 +146,7 @@ function DashCardActionsPanelInner({
     );
   }
 
-  const isAnalysis =
-    dashcard != null &&
-    isQuestionDashCard(dashcard) &&
-    isProductAnalysisCard(dashcard.card);
+  const isAnalysis = dashcard != null && isProductAnalysisDashCard(dashcard);
 
   const canAddFilter = useMemo(() => {
     if (!dashcard || !supportsInlineParameters(dashcard)) {

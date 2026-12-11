@@ -4,6 +4,7 @@ import { jt, msgid, ngettext, t } from "ttag";
 import { first } from "underscore";
 
 import { useGetMultipleCardsDashboardsQuery } from "metabase/api";
+import { canSaveToDashboard } from "metabase/common/collections/utils";
 import {
   Button,
   Flex,
@@ -147,7 +148,8 @@ export const QuestionMoveConfirmModal = ({
               <List>
                 {cardsThatAppearInOtherDashboards.map((cd) => {
                   const card = selectedItems.find(
-                    (item) => item.id === cd.card_id && item.model === "card",
+                    (item) =>
+                      item.id === cd.card_id && canSaveToDashboard(item.model),
                   );
 
                   const dashboardNames = cd.dashboards
