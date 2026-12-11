@@ -447,6 +447,8 @@ export class UnconnectedDataSelector extends Component<
       try {
         await fetchQuestion(selectedCardId);
       } catch {
+        // A reopened card whose request failed never gets its type: without
+        // this the picker would wait for it forever
         await this.setStateWithComputedState({ hasCardRequestFailed: true });
       }
 
@@ -657,6 +659,8 @@ export class UnconnectedDataSelector extends Component<
     }
   }
 
+  // Only for a picker that opens with a card already selected: reopening the
+  // "Data" or "Join data" step on a model, question or metric
   async hydrateSavedEntityStep(): Promise<void> {
     const { hasCardRequestFailed } = this.state;
     const cardType = hasCardRequestFailed
@@ -700,7 +704,9 @@ export class UnconnectedDataSelector extends Component<
     }[cardType];
   }
 
-  // Never flash a data types list with a single "Raw Data" option
+  // Where to open when the card's own list isn't allowed. A data types list
+  // with only "Raw Data" (entity type "table") in it would just be an extra
+  // click
   getFallbackStep(): DataSelectorStep {
     return this.props.canSelectTable && !this.hasDataBucketChoice()
       ? DATABASE_STEP
