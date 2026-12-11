@@ -210,6 +210,30 @@
                            [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
    :expected     "SELECT \"copy\".v FROM ws.\"copy\" CROSS JOIN orders CROSS JOIN public.ORDERS AS o CROSS JOIN Public.Orders AS p"}
 
+  {:name         "an UNNEST alias hides a replaced table of that name in the query that declares it"
+   :dialect      "bigquery"
+   :sql          "SELECT id FROM core.kpi WHERE EXISTS(SELECT 1 FROM events AS e, UNNEST(e.kpis) AS kpi WHERE kpi.v > 0)"
+   :replacements {:tables [[{:schema "core" :table "kpi"} {:schema "ws" :table "core__kpi"}]]}
+   :expected     "SELECT id FROM ws.core__kpi WHERE EXISTS(SELECT 1 FROM events AS e CROSS JOIN UNNEST(e.kpis) AS kpi WHERE kpi.v > 0)"}
+
+  {:name         "the query of an INSERT does not see the table that the INSERT writes"
+   :dialect      "postgres"
+   :sql          "INSERT INTO kpi (v) SELECT kpi.v FROM events"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "INSERT INTO ws.public__kpi (v) SELECT kpi.v FROM events"}
+
+  {:name         "the source of a MERGE does not see the table that the MERGE writes"
+   :dialect      "postgres"
+   :sql          "MERGE INTO kpi USING (SELECT kpi.v FROM events) AS s ON TRUE WHEN MATCHED THEN DELETE"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "MERGE INTO ws.public__kpi USING (SELECT kpi.v FROM events) AS s ON TRUE WHEN MATCHED THEN DELETE"}
+
+  {:name         "a qualified lock target follows the replaced table it names"
+   :dialect      "mysql"
+   :sql          "SELECT * FROM analytics.orders FOR UPDATE OF analytics.orders"
+   :replacements {:tables [[{:schema "analytics" :table "orders"} {:schema "ws" :table "analytics__orders"}]]}
+   :expected     "SELECT * FROM ws.analytics__orders FOR UPDATE OF ws.analytics__orders"}
+
   {:name         "a key with an empty schema replaces only a reference without a schema"
    :dialect      "postgres"
    :sql          "SELECT kpi.v, s.v FROM kpi JOIN sales.kpi AS s ON kpi.id = s.id"

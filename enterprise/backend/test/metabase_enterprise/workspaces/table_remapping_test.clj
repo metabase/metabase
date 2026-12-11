@@ -1405,4 +1405,14 @@
         (ws/name-remapping-source-databases!)
         (is (=? [{:level :warn :message #(str/includes? % (str "Database " gone-id))}] (messages))))
       (is (= ["appdata"] (map :db (keys (ws.table-remapping/all-mappings-for-db db-id)))))
-      (is (= [""] (map :db (keys (ws.table-remapping/all-mappings-for-db gone-id))))))))
+      (is (= [""] (map :db (keys (ws.table-remapping/all-mappings-for-db gone-id)))))))
+  (testing "nor does a Database whose details cannot be read"
+    (mt/with-temp [:model/Database {broken-id :id} {:engine :mysql :details {:dbname "broken"}}
+                   :model/Database {db-id :id}     {:engine :mysql :details {:dbname "appdata"}}]
+      (doseq [id [broken-id db-id]]
+        (ws.table-remapping/add-mapping! id {:table "orders"} {:db "appdata_ws" :table "__orders"}))
+      (t2/update! (t2/table-name :model/Database) :toucan/pk broken-id {:details "not the stored form"})
+      (mt/with-log-messages-for-level [messages [metabase-enterprise.workspaces.core :warn]]
+        (ws/name-remapping-source-databases!)
+        (is (=? [{:level :warn :message #(str/includes? % (str "Database " broken-id))}] (messages))))
+      (is (= ["appdata"] (map :db (keys (ws.table-remapping/all-mappings-for-db db-id))))))))

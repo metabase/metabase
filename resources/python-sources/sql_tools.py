@@ -619,17 +619,23 @@ _SCOPES = (exp.Select, exp.Insert, exp.Update, exp.Delete, exp.Merge)
 
 
 def _visible_scopes(node):
-    """Each of `_SCOPES` around `node` whose tables a name at `node` can refer to, innermost first. A CTE, and a derived
-    table that is not lateral, do not see the tables of the query they stand in."""
+    """Each of `_SCOPES` around `node` whose tables a name at `node` can refer to, innermost first. A CTE, a derived
+    table that is not lateral, the query of an INSERT and the source of a MERGE do not see the tables of the query they
+    stand in."""
     hidden = False
     while node.parent is not None:
         child, node = node, node.parent
-        if isinstance(child, exp.CTE) or (
-            isinstance(child, exp.Subquery)
-            and isinstance(node, (exp.From, exp.Join))
-            and node.this is child
-            # not the parentheses of `FROM (a JOIN b ON a.id = b.id)`
-            and isinstance(child.unnest(), exp.Query)
+        if (
+            isinstance(child, exp.CTE)
+            or (
+                isinstance(child, exp.Subquery)
+                and isinstance(node, (exp.From, exp.Join))
+                and node.this is child
+                # not the parentheses of `FROM (a JOIN b ON a.id = b.id)`
+                and isinstance(child.unnest(), exp.Query)
+            )
+            or (isinstance(node, exp.Insert) and node.expression is child)
+            or (isinstance(node, exp.Merge) and node.args.get("using") is child)
         ):
             hidden = True
         if isinstance(node, _SCOPES):
@@ -713,6 +719,9 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
         for table_alias in ast.find_all(exp.TableAlias):
             if table_alias.name and not isinstance(table_alias.parent, exp.CTE):
                 expose(table_alias.parent, folded_name(table_alias, "this"), None)
+            # BigQuery keeps the alias of `UNNEST(e.kpis) AS kpi` as its column.
+            elif not table_alias.name and isinstance(table_alias.parent, exp.Unnest) and table_alias.columns:
+                expose(table_alias.parent, folded_name(table_alias.columns[0], "this"), None)
 
         def rename_fn(node):
             if isinstance(node, exp.Table):
@@ -779,6 +788,13 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
         for lock_target in lock_targets:
             if not lock_target.db:
                 rename_unqualified(lock_target, "this")
+            else:
+                replacement = _find_table_replacement(
+                    table_map, lock_target.catalog or None, lock_target.db, lock_target.name,
+                    _quoted_parts(lock_target, "this"), unquoted_case
+                )
+                if replacement:
+                    _replace_table(lock_target, replacement, "catalog", "db", "this", dialect)
         for column_node in list(ast.find_all(exp.Column)):
             rename_fn(column_node)
         return ast.sql(dialect=dialect)

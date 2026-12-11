@@ -299,16 +299,23 @@
   Database that names it `:dbname` in its details, such as a MySQL one made in the admin form. Store the name, so that
   the remapping stands for that table only, and so that another run of the transform finds it.
 
-  A Database for which this fails, such as one whose driver is not installed, keeps its remappings as they are: that is
-  logged, and does not stop the startup."
+  A Database for which this fails, such as one whose driver is not installed or whose details cannot be read, keeps
+  its remappings as they are: that is logged, and does not stop the startup."
   []
-  (doseq [database (ws.db/databases (vec (ws.db/table-remapping-database-ids)))]
-    (try
-      (let [source-database (:db (engine-namespace-positions database))]
-        (when-not (str/blank? source-database)
-          (table-remapping/set-source-database! (:id database) source-database)))
-      (catch Exception e
-        (log/warnf e "Cannot store the source database of the table remappings of Database %d" (:id database))))))
+  (let [database-ids (vec (ws.db/table-remapping-database-ids))
+        ;; One Database that cannot be loaded fails the batch. Then each is loaded alone, so that only it fails.
+        id->database (try
+                       (u/index-by :id (ws.db/databases database-ids))
+                       (catch Throwable _
+                         nil))]
+    (doseq [database-id database-ids]
+      (try
+        (when-let [database (if id->database (get id->database database-id) (ws.db/database database-id))]
+          (let [source-database (:db (engine-namespace-positions database))]
+            (when-not (str/blank? source-database)
+              (table-remapping/set-source-database! database-id source-database))))
+        (catch Throwable e
+          (log/warnf e "Cannot store the source database of the table remappings of Database %d" database-id))))))
 
 (defenterprise workspace-mode?
   "EE impl: true iff this instance is a workspace (the `workspaces-enabled` setting

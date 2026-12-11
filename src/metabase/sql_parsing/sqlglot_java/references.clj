@@ -16,15 +16,13 @@
   "The T-SQL temp table prefix of the table name that `node` holds under `arg`: \"this\" for a table, \"table\" for a
   column. \"##\" for a global temp table, \"#\" for a local one, \"\" otherwise. sqlglot keeps the prefix as a flag on
   the identifier rather than in its name. Port of `temp_table_prefix`."
-  ([table]
-   (temp-table-prefix table "this"))
-  ([node arg]
-   (let [identifier (ast/arg node arg)]
-     (cond
-       (not (instance? Expressions$Identifier identifier)) ""
-       (ast/arg identifier "global_")                       "##"
-       (ast/arg identifier "temporary")                     "#"
-       :else                                                ""))))
+  [node arg]
+  (let [identifier (ast/arg node arg)]
+    (cond
+      (not (instance? Expressions$Identifier identifier)) ""
+      (ast/arg identifier "global_")                       "##"
+      (ast/arg identifier "temporary")                     "#"
+      :else                                                "")))
 
 (defn table-parts
   "`[catalog schema table]` of a Table node, or nil when it has no name (a table function). Port of `table_parts`."
@@ -33,7 +31,7 @@
     (when (seq table-name)
       [(not-empty (ast/text table "catalog"))
        (not-empty (ast/text table "db"))
-       (str (temp-table-prefix table) table-name)])))
+       (str (temp-table-prefix table "this") table-name)])))
 
 (defn- write-target?
   "Whether the table `node` is the table an INSERT, UPDATE, DELETE or MERGE writes. Port of `write_target`."

@@ -10,7 +10,8 @@
                                      Expressions$Dot Expressions$Final Expressions$From Expressions$Identifier
                                      Expressions$Insert Expressions$Join Expressions$Lock Expressions$Merge
                                      Expressions$Query Expressions$Select Expressions$SetOperation
-                                     Expressions$Subquery Expressions$Table Expressions$TableAlias Expressions$Update)
+                                     Expressions$Subquery Expressions$Table Expressions$TableAlias Expressions$Unnest
+                                     Expressions$Update)
    (com.metabase.sqlglot.optimizer Scope)
    (java.util Collections IdentityHashMap Set)))
 
@@ -88,7 +89,7 @@
             :let  [replacements (vec (for [[source-alias source] (references/real-table-sources scope cte-names)
                                            ;; A temp table has no IDENTITY lineage worth breaking, and its
                                            ;; derived-table alias would lose the prefix qualified columns keep.
-                                           :when (and (empty? (references/temp-table-prefix source))
+                                           :when (and (empty? (references/temp-table-prefix source "this"))
                                                       (.add seen source))]
                                        [source source-alias]))]
             [table table-alias] replacements]
@@ -273,12 +274,17 @@
                                                          (iterate ast/this node)))))))
 
 (defn- visible-scopes
-  "Each of [[scope-classes]] around `node` whose tables a name at `node` can refer to, innermost first. A CTE, and a
-  derived table that is not lateral, do not see the tables of the query they stand in. Port of `_visible_scopes`."
+  "Each of [[scope-classes]] around `node` whose tables a name at `node` can refer to, innermost first. A CTE, a
+  derived table that is not lateral, the query of an INSERT and the source of a MERGE do not see the tables of the
+  query they stand in. Port of `_visible_scopes`."
   [node]
   (loop [node node, hidden? false, scopes []]
     (let [parent  (ast/parent node)
-          hidden? (or hidden? (instance? Expressions$CTE node) (derived-table? node))]
+          hidden? (or hidden?
+                      (instance? Expressions$CTE node)
+                      (derived-table? node)
+                      (and (instance? Expressions$Insert parent) (identical? node (ast/arg parent "expression")))
+                      (and (instance? Expressions$Merge parent) (identical? node (ast/arg parent "using"))))]
       (cond
         (nil? parent)   scopes
         (scope? parent) (recur parent false (cond-> scopes (not hidden?) (conj parent)))
@@ -316,8 +322,14 @@
     (doseq [table-alias (ast/find-all stmt Expressions$TableAlias)
             :let        [alias-name (ast/node-name table-alias)
                          parent     (ast/parent table-alias)]
-            :when       (and (seq alias-name) (not (instance? Expressions$CTE parent)))]
-      (expose! parent (folded-name table-alias "this") nil))
+            :let        [columns (ast/arg table-alias "columns")]]
+      (cond
+        (and (seq alias-name) (not (instance? Expressions$CTE parent)))
+        (expose! parent (folded-name table-alias "this") nil)
+
+        ;; BigQuery keeps the alias of `UNNEST(e.kpis) AS kpi` as its column.
+        (and (empty? alias-name) (instance? Expressions$Unnest parent) (seq columns))
+        (expose! parent (folded-name (first columns) "this") nil)))
     ;; Mutated in place, not through a transform whose copy detaches a node from its parents: a CTE only shadows a
     ;; table for the query that declares it, which is a question about ancestors.
     (doseq [table (remove lock-target? tables)]
@@ -329,7 +341,7 @@
         (when (seq new-schema)
           (set-identifier! table "db" new-schema dialect))
         ;; The parser keeps the prefix of a T-SQL temp table out of its name, and `#orders` is not `orders`.
-        (when (empty? (references/temp-table-prefix table))
+        (when (empty? (references/temp-table-prefix table "this"))
           ;; A CTE name shadows a real table of the same name, so an unqualified reference to one declared in an
           ;; enclosing query names the CTE and is left alone.
           ;; The schema is "" when the reference has none, as in sqlglot, so it only matches a key whose schema is ""
@@ -343,9 +355,13 @@
               (expose! table (folded-name table "this") replacement))
             (when replacement
               (replace-table! table replacement "this" dialect))))))
-    (doseq [lock-target (filter lock-target? tables)
-            :when       (empty? (ast/text lock-target "db"))]
-      (rename-unqualified! lock-target "this"))
+    (doseq [lock-target (filter lock-target? tables)]
+      (if (empty? (ast/text lock-target "db"))
+        (rename-unqualified! lock-target "this")
+        (when-let [replacement (usable (find-table-replacement table-map (not-empty (ast/text lock-target "catalog"))
+                                                               (ast/text lock-target "db") (ast/node-name lock-target)
+                                                               (quoted-parts lock-target "this") unquoted-case))]
+          (replace-table! lock-target replacement "this" dialect))))
     (doseq [column (vec (ast/find-all stmt Expressions$Column))]
       (let [column-name (ast/node-name column)
             table-ref   (ast/text column "table")
@@ -559,7 +575,7 @@
   `{:refusal result}`. `renamed` holds the table names whose references take no alias. `suffix-end` gives, for the
   offset after a table name, the offset after what follows the name and comes before an alias."
   [table replacement renamed ^String sql token-spans inserts dialect suffix-end]
-  (let [spans (when (empty? (references/temp-table-prefix table))
+  (let [spans (when (empty? (references/temp-table-prefix table "this"))
                 (located-parts table ["catalog" "db" "this"] sql token-spans inserts))]
     (if-not spans
       (not-located (str/join "." (remove nil? (references/table-parts table))))

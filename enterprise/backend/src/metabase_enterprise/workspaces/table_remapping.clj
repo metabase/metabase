@@ -266,7 +266,7 @@
 
 (defn build-table-replacements
   "Convert a `{from-spec to-spec}` remappings map into the format expected by
-   `sql-tools/replace-names`. SQLGlot handles quoting internally based on the
+   [[sql-tools/replace-names]]. SQLGlot handles quoting internally based on the
    dialect, so we pass raw identifiers."
   [remappings]
   (into {}
@@ -330,9 +330,9 @@
 
 (mu/defn table-replacements :- ::replacements
   "What [[rewrite-sql]] needs to point the SQL that runs on `database` at the copies in `remappings`, a
-  `{from-spec to-spec}` map of `::table-spec`s (typically of `ws.remapping/remappings-for-db`):
+  `{from-spec to-spec}` map of `::table-spec`s (typically of [[ws.remapping/remappings-for-db]]):
 
-    - `:tables`, the replacement of each table reference, as `sql-tools/replace-names` takes it.
+    - `:tables`, the replacement of each table reference, as [[sql-tools/replace-names]] takes it.
     - `:unresolved`, a map of placeholder to from-specs. SQL that holds the placeholder after the replacement names a
       table without its schema, and it is not known whether that is one of the from-specs.
 
