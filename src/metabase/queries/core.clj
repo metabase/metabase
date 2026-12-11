@@ -11,6 +11,7 @@
    [metabase.queries.models.query]
    [metabase.queries.models.stored-result]
    [metabase.queries.models.stored-result-use]
+   [metabase.queries.sandbox-questions]
    [metabase.query-processor.card]
    [potemkin :as p]))
 
@@ -24,6 +25,7 @@
          metabase.queries.models.query/keep-me
          metabase.queries.models.stored-result/keep-me
          metabase.queries.models.stored-result-use/keep-me
+         metabase.queries.sandbox-questions/keep-me
          metabase.query-processor.card/keep-me)
 
 (p/import-vars
@@ -73,6 +75,9 @@
   starting-card-schema-version
   timeline-events-supported-display?
   visible-metric-cards-where-clause]
+ [metabase.queries.sandbox-questions
+  copy-questions!
+  fresh-copy-differences]
  [metabase.queries.models.card.metadata
   infer-metadata-with-model-overrides
   maybe-async-result-metadata
