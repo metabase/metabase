@@ -23,16 +23,19 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.quoting :as quoting :refer [quote-columns]]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
+   [metabase.driver.sql-jdbc.sync.interface :as sql-jdbc.sync.interface]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.query-processor.like-escape-char-built-in :as like-escape-char-built-in]
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [deferred-tru tru]]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
@@ -43,9 +46,11 @@
   (:import
    (java.io File)
    (java.net MalformedURLException URL URLDecoder)
+   (java.nio.charset StandardCharsets)
    (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData SQLException Statement Types)
    (java.time LocalDateTime OffsetDateTime OffsetTime ZonedDateTime ZoneOffset)
    (java.time.format DateTimeFormatter)
+   (java.util Base64)
    (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
@@ -1865,5 +1870,312 @@
   [(first (sql.qp/format-honeysql driver [:raw ["DROP TEMPORARY TABLE IF EXISTS " [:inline (keyword table)]]]))
    []])
 
+(defn merge-mysql-catalog-info
+  "Pure helper merging MySQL `information_schema` `tables`, `views`, and `partitions` rows onto `tables`."
+  [tables info-table-rows info-view-rows partition-rows]
+  (let [tables-by-name (into {}
+                             (map (fn [{:keys [table_name table_type table_rows data_length index_length update_time create_time]}]
+                                    (let [bytes (when (or (some? data_length) (some? index_length))
+                                                  (+ (long (or data_length 0)) (long (or index_length 0))))
+                                          ts    (driver.s/->offset-datetime (or update_time create_time))]
+                                      [table_name
+                                       (cond-> {}
+                                         (driver.s/normalize-table-type table_type)
+                                         (assoc :table_type (driver.s/normalize-table-type table_type))
+
+                                         (some? bytes)
+                                         (assoc :estimated_bytes bytes)
+
+                                         (some? table_rows)
+                                         (assoc :estimated_row_count (long table_rows))
+
+                                         ts
+                                         (assoc :table_last_altered_at ts))])))
+                             info-table-rows)
+        views-by-name  (into {}
+                             (keep (fn [{:keys [table_name view_definition]}]
+                                     (when-not (str/blank? view_definition)
+                                       [table_name (str/trim view_definition)])))
+                             info-view-rows)
+        parts-by-name  (into {}
+                             (keep (fn [[table-name rows]]
+                                     (let [exprs (->> rows
+                                                      (keep :partition_expression)
+                                                      (map str/trim)
+                                                      (remove str/blank?)
+                                                      distinct)]
+                                       (when (seq exprs)
+                                         [table-name (str/join ", " exprs)]))))
+                             (group-by :table_name partition-rows))]
+    (mapv (fn [{table-name :name :as table}]
+            (let [extra    (get tables-by-name table-name)
+                  view-def (get views-by-name table-name)
+                  part-by  (get parts-by-name table-name)]
+              (cond-> table
+                (:table_type extra)               (assoc :table_type (:table_type extra))
+                (some? (:estimated_bytes extra))  (assoc :estimated_bytes (:estimated_bytes extra))
+                (and (nil? (:estimated_row_count table))
+                     (some? (:estimated_row_count extra)))
+                (assoc :estimated_row_count (:estimated_row_count extra))
+                (:table_last_altered_at extra)    (assoc :table_last_altered_at (:table_last_altered_at extra))
+                view-def                          (assoc :view_definition view-def)
+                part-by                           (assoc :partition_by part-by))))
+          tables)))
+
+(defmethod sql-jdbc.sync.interface/enrich-active-tables :mysql
+  [_driver ^Connection conn tables]
+  (if (empty? tables)
+    tables
+    (let [run-q (fn [sql]
+                  (try
+                    (jdbc/query {:connection conn} [sql])
+                    (catch Throwable e
+                      (log/debugf e "Could not query MySQL catalog metadata: %s" sql)
+                      [])))
+          info-tables (run-q (str "SELECT table_name, table_type, table_rows, data_length, index_length,"
+                                  " update_time, create_time"
+                                  " FROM information_schema.tables"
+                                  " WHERE table_schema = DATABASE()"))
+          info-views  (run-q (str "SELECT table_name, view_definition"
+                                  " FROM information_schema.views"
+                                  " WHERE table_schema = DATABASE()"))
+          part-rows   (run-q (str "SELECT DISTINCT table_name, partition_expression"
+                                  " FROM information_schema.partitions"
+                                  " WHERE table_schema = DATABASE() AND partition_expression IS NOT NULL"))]
+      (merge-mysql-catalog-info tables info-tables info-views part-rows))))
+
+(defmethod driver/describe-table-constraints :mysql
+  [driver database & {:keys [table-names] :as options}]
+  (let [jdbc-constraints (vec ((get-method driver/describe-table-constraints :sql-jdbc) driver database options))
+        table-allow      (when (some? table-names) (set table-names))
+        check-entries    (try
+                           (sql-jdbc.execute/do-with-connection-with-options
+                            driver database nil
+                            (fn [^Connection conn]
+                              (->> (jdbc/query
+                                    {:connection conn}
+                                    [(str "SELECT tc.table_name, tc.constraint_name, tc.enforced, cc.check_clause"
+                                          " FROM information_schema.table_constraints tc"
+                                          " JOIN information_schema.check_constraints cc"
+                                          "   ON cc.constraint_schema = tc.table_schema"
+                                          "  AND cc.constraint_name = tc.constraint_name"
+                                          " WHERE tc.table_schema = DATABASE()"
+                                          "   AND tc.constraint_type = 'CHECK'")])
+                                   (keep (fn [{:keys [table_name constraint_name enforced check_clause]}]
+                                           (when (and (not (str/blank? table_name))
+                                                      (not (str/blank? check_clause))
+                                                      (or (nil? table-allow) (contains? table-allow table_name)))
+                                             (cond-> {:table-schema    nil
+                                                      :table-name      table_name
+                                                      :constraint-type "check"
+                                                      :columns         []
+                                                      :check-clause    (str/trim check_clause)
+                                                      :is-enforced     (if (string? enforced)
+                                                                         (= "YES" (u/upper-case-en (str/trim enforced)))
+                                                                         true)}
+                                               (not (str/blank? constraint_name)) (assoc :name constraint_name)))))
+                                   vec)))
+                           (catch Throwable e
+                             (log/debugf e "Could not read MySQL CHECK constraints from information_schema.check_constraints")
+                             []))]
+    (into jdbc-constraints check-entries)))
+
 (defmethod driver/llm-sql-dialect-resource :mysql [_]
   "metabot/prompts/dialects/mysql.md")
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                     Stage 1B Zero-Data-Scan Engine Internals                                   |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn parse-mysql-enum-or-set-values
+  "Parse MySQL `information_schema.columns.column_type` `enum('a','b','it''s')` or `set(...)` specifications into an
+  ordered vector of unescaped string literals, or `nil` when `column-type` is not an `enum`/`set`."
+  [column-type]
+  (when (string? column-type)
+    (when-let [[_ inner] (re-matches #"(?is)\s*(?:enum|set)\s*\((.*)\)\s*(?:character\s+set.*)?$" column-type)]
+      (let [vals (->> (re-seq #"'(?:''|\\'|\\\\|[^'])*'" inner)
+                      (clojure.core/mapv (fn [lit]
+                                           (-> (subs lit 1 (dec (count lit)))
+                                               (str/replace "''" "'")
+                                               (str/replace "\\'" "'")
+                                               (str/replace "\\\\" "\\")))))]
+        (when (seq vals) vals)))))
+
+(defn- decode-mysql-histogram-scalar
+  [v]
+  (if (and (string? v) (str/starts-with? v "base64:type"))
+    (if-let [[_ b64] (re-matches #"^base64:type\d+:(.*)$" v)]
+      (try
+        (String. (.decode (Base64/getDecoder) ^String b64) StandardCharsets/UTF_8)
+        (catch Throwable _ v))
+      v)
+    v))
+
+(defn parse-mysql-histogram-json
+  "Parse a MySQL 8 `information_schema.column_statistics.histogram` JSON object (`singleton` or `equi-height`) into
+  Stage 1B column-stats keys (`:null-fraction`, `:distinct-count-estimate`, `:most-common-values`, `:min-value`,
+  `:max-value`, `:histogram-bounds`)."
+  [raw-json]
+  (when-let [hist (cond
+                    (map? raw-json) raw-json
+                    (and (string? raw-json) (not (str/blank? raw-json)))
+                    (try (json/decode+kw raw-json) (catch Throwable _ nil))
+                    :else nil)]
+    (let [htype   (:histogram-type hist)
+          null-f  (:null-values hist)
+          buckets (:buckets hist)]
+      (cond
+        (= "singleton" htype)
+        (let [[mcvs _] (reduce (fn [[acc prev-cum] bucket]
+                                 (if (and (sequential? bucket) (>= (count bucket) 2))
+                                   (let [val  (decode-mysql-histogram-scalar (nth bucket 0))
+                                         cum  (double (nth bucket 1))
+                                         freq (max 0.0 (- cum prev-cum))]
+                                     [(conj acc {:value val, :frequency freq}) cum])
+                                   [acc prev-cum]))
+                               [[] 0.0]
+                               buckets)
+              vals-vec (clojure.core/mapv :value mcvs)]
+          (cond-> {}
+            (number? null-f) (assoc :null-fraction (double null-f))
+            (seq mcvs)       (assoc :distinct-count-estimate (double (count mcvs))
+                                    :most-common-values (vec (sort-by #(- (:frequency %)) mcvs))
+                                    :min-value (first vals-vec)
+                                    :max-value (peek vals-vec))))
+
+        (= "equi-height" htype)
+        (let [valid-b (filterv #(and (sequential? %) (>= (count %) 4)) buckets)
+              ndv     (reduce + 0.0 (map #(double (nth % 3)) valid-b))
+              bounds  (when (seq valid-b)
+                        (into [(decode-mysql-histogram-scalar (nth (first valid-b) 0))]
+                              (map #(decode-mysql-histogram-scalar (nth % 1)))
+                              valid-b))]
+          (cond-> {}
+            (number? null-f) (assoc :null-fraction (double null-f))
+            (pos? ndv)       (assoc :distinct-count-estimate ndv)
+            (seq bounds)     (assoc :min-value (first bounds)
+                                    :max-value (peek bounds)
+                                    :histogram-bounds bounds)))
+
+        (number? null-f)
+        {:null-fraction (double null-f)}
+
+        :else nil))))
+
+(defn mysql-column-stats-rows->entries
+  "Pure helper combining MySQL `information_schema.columns`, `statistics`, and MySQL 8 `column_statistics` rows into
+  Stage 1B `::column-stats-entry` maps."
+  [column-rows cardinality-rows histogram-rows]
+  (let [card-map (into {}
+                       (keep (fn [{:keys [table_name column_name cardinality]}]
+                               (when (and (not (str/blank? table_name))
+                                          (not (str/blank? column_name))
+                                          (some? cardinality))
+                                 [[table_name column_name] (double cardinality)])))
+                       cardinality-rows)
+        hist-map (into {}
+                       (keep (fn [{:keys [table_name column_name histogram_json histogram]}]
+                               (when-let [parsed (parse-mysql-histogram-json (or histogram_json histogram))]
+                                 (when (and (not (str/blank? table_name))
+                                            (not (str/blank? column_name)))
+                                   [[table_name column_name] parsed]))))
+                       histogram-rows)
+        col-map  (into {}
+                       (keep (fn [{:keys [table_name column_name column_type column_default]}]
+                               (when (and (not (str/blank? table_name))
+                                          (not (str/blank? column_name)))
+                                 (let [enums (parse-mysql-enum-or-set-values column_type)
+                                       dflt  (when (and (some? column_default)
+                                                        (not (str/blank? (str column_default))))
+                                               (str column_default))]
+                                   (when (or (seq enums) dflt)
+                                     [[table_name column_name]
+                                      (cond-> {}
+                                        (seq enums) (assoc :native-enum-values enums)
+                                        dflt        (assoc :default-expression dflt))])))))
+                       column-rows)
+        all-keys (sort (distinct (concat (keys col-map) (keys card-map) (keys hist-map))))]
+    (->> all-keys
+         (keep (fn [[table-name col-name :as k]]
+                 (let [col-info (get col-map k)
+                       card     (get card-map k)
+                       hist     (get hist-map k)
+                       merged   (merge (when (some? card) {:distinct-count-estimate card})
+                                       col-info
+                                       hist)]
+                   (when (seq merged)
+                     (merge {:table-schema nil
+                             :table-name   table-name
+                             :column-name  col-name}
+                            merged)))))
+         vec)))
+
+(defmethod driver/describe-column-stats :mysql
+  [driver database & {:keys [table-names]}]
+  (let [table-allow (when (seq (remove nil? table-names)) (set (remove nil? table-names)))
+        filter-tbl  (fn [rows]
+                      (if table-allow
+                        (filter #(contains? table-allow (:table_name %)) rows)
+                        rows))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [col-res  (driver.s/collect-capability
+                       "information_schema.columns"
+                       #(jdbc/query
+                         {:connection conn}
+                         [(str "SELECT table_name, column_name, column_type, column_default"
+                               " FROM information_schema.columns"
+                               " WHERE table_schema = DATABASE()")]))
+             card-res (driver.s/collect-capability
+                       "information_schema.statistics"
+                       #(jdbc/query
+                         {:connection conn}
+                         [(str "SELECT table_name, column_name, MAX(cardinality) AS cardinality"
+                               " FROM information_schema.statistics"
+                               " WHERE table_schema = DATABASE() AND seq_in_index = 1 AND cardinality IS NOT NULL"
+                               " GROUP BY table_name, column_name")]))
+             hist-res (driver.s/collect-capability
+                       "information_schema.column_statistics"
+                       #(jdbc/query
+                         {:connection conn}
+                         [(str "SELECT table_name, column_name, CAST(histogram AS CHAR) AS histogram_json"
+                               " FROM information_schema.column_statistics"
+                               " WHERE schema_name = DATABASE()")]))]
+         {:capabilities {"columns_and_enums" (:capability col-res)
+                         "index_cardinality" (:capability card-res)
+                         "column_statistics" (:capability hist-res)}
+          :columns      (mysql-column-stats-rows->entries
+                         (filter-tbl (:rows col-res))
+                         (filter-tbl (:rows card-res))
+                         (filter-tbl (:rows hist-res)))})))))
+
+(defn mysql-io-waits-rows->entries
+  "Pure helper converting MySQL `performance_schema.table_io_waits_summary_by_table` rows into Stage 1B usage entries."
+  [io-rows]
+  (->> io-rows
+       (keep (fn [{:keys [table_name count_read]}]
+               (when-not (str/blank? table_name)
+                 {:table-schema nil
+                  :table-name   table_name
+                  :usage        {:external_read_count_30d (long (or count_read 0))}})))
+       vec))
+
+(defmethod driver/describe-usage-and-lineage :mysql
+  [driver database & {:keys [table-names]}]
+  (let [table-allow (when (seq (remove nil? table-names)) (set (remove nil? table-names)))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [io-res (driver.s/collect-capability
+                     "performance_schema.table_io_waits_summary_by_table"
+                     #(jdbc/query
+                       {:connection conn}
+                       [(str "SELECT object_name AS table_name, count_read"
+                             " FROM performance_schema.table_io_waits_summary_by_table"
+                             " WHERE object_schema = DATABASE()")]))
+             rows   (if table-allow
+                      (filter #(contains? table-allow (:table_name %)) (:rows io-res))
+                      (:rows io-res))]
+         {:capabilities {"table_io_waits" (:capability io-res)}
+          :tables       (mysql-io-waits-rows->entries rows)})))))

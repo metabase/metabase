@@ -112,7 +112,8 @@
   (-> (merge (mt/obj->json->obj (mt/object-defaults :model/Table))
              (select-keys table [:active :created_at :db_id :description :display_name :entity_type
                                  :id :name :rows :schema :updated_at :initial_sync_status
-                                 :is_writable]))
+                                 :is_writable :table_type :estimated_row_count :estimated_bytes
+                                 :view_definition :table_last_altered_at :partition_by :clustering_columns]))
       (update :entity_type #(when % (str "entity/" (name %))))
       (update :schema str)))
 
@@ -1056,7 +1057,11 @@
                    :features      (map u/qualified-name (driver.u/features :h2 (mt/db)))
                    :tables        [(merge
                                     (mt/obj->json->obj (mt/object-defaults :model/Table))
-                                    (t2/select-one [:model/Table :created_at :updated_at :is_writable] :id (mt/id :categories))
+                                    (t2/select-one [:model/Table :created_at :updated_at :is_writable
+                                                    :table_type :estimated_row_count :estimated_bytes
+                                                    :view_definition :table_last_altered_at :partition_by
+                                                    :clustering_columns]
+                                                   :id (mt/id :categories))
                                     {:schema              "PUBLIC"
                                      :name                "CATEGORIES"
                                      :display_name        "Categories"
@@ -1145,7 +1150,7 @@
   (testing "GET /api/database/:id/inventory"
     (mt/with-temp [:model/Database {db-id :id}    {:name "inv"}
                    :model/Table    {table-id :id} {:db_id db-id, :schema "s", :name "visible"}
-                   :model/Table    {hidden-id :id} {:db_id db-id, :schema "s", :name "hidden", :visibility_type "hidden"}
+                   :model/Table    {hidden-id :id} {:db_id db-id, :schema "s", :name "hidden", :data_layer :hidden}
                    :model/Table    _              {:db_id db-id, :schema "s", :name "inactive", :active false}
                    :model/Field    _              {:table_id table-id, :name "id", :base_type :type/Integer, :position 0}
                    :model/Field    _              {:table_id table-id, :name "secret", :base_type :type/Text, :position 1

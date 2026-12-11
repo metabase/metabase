@@ -244,6 +244,67 @@
      ;; once per union branch
      (concat schema-names schema-names))))
 
+(defn merge-redshift-catalog-info
+  "Pure helper merging Redshift `pg_views` definitions and `svv_table_info` layout/storage attributes onto `tables`."
+  [tables view-rows table-info-rows]
+  (let [views-by-key (into {}
+                           (keep (fn [{:keys [schemaname viewname definition]}]
+                                   (when-not (str/blank? definition)
+                                     [[schemaname viewname] (str/trim definition)])))
+                           view-rows)
+        info-by-key  (into {}
+                           (map (fn [{:keys [schema table size distkey sortkey1 tbl_rows]}]
+                                  (let [dk   (when (and (string? distkey)
+                                                        (not (str/blank? distkey))
+                                                        (not (str/starts-with? (str/upper-case distkey) "AUTO")))
+                                               (str/trim distkey))
+                                        sk   (when (and (string? sortkey1)
+                                                        (not (str/blank? sortkey1))
+                                                        (not (str/starts-with? (str/upper-case sortkey1) "AUTO")))
+                                               (str/trim sortkey1))
+                                        cols (->> [dk sk] (remove nil?) distinct vec)]
+                                    [[schema table]
+                                     (cond-> {}
+                                       (and (number? size) (>= (double size) 0))
+                                       (assoc :estimated_bytes (long (* (double size) 1048576.0)))
+
+                                       (and (number? tbl_rows) (pos? (long tbl_rows)))
+                                       (assoc :estimated_row_count (long tbl_rows))
+
+                                       (seq cols)
+                                       (assoc :clustering_columns cols))])))
+                           table-info-rows)]
+    (mapv (fn [{:keys [schema name] :as table}]
+            (let [k [schema name]]
+              (cond-> (merge table (get info-by-key k))
+                (get views-by-key k) (assoc :view_definition (get views-by-key k)))))
+          tables)))
+
+(defn- enrich-redshift-tables
+  [driver database tables]
+  (if (empty? tables)
+    tables
+    (try
+      (sql-jdbc.execute/do-with-connection-with-options
+       driver
+       database
+       nil
+       (fn [^Connection conn]
+         (let [views (try
+                       (jdbc/query {:connection conn}
+                                   [(str "SELECT schemaname, viewname, definition FROM pg_catalog.pg_views"
+                                         " WHERE schemaname !~ '^information_schema|catalog_history|pg_|metabase_cache_'")])
+                       (catch Throwable _ nil))
+               info  (try
+                       (jdbc/query {:connection conn}
+                                   [(str "SELECT \"schema\", \"table\", size, distkey, sortkey1, tbl_rows"
+                                         " FROM svv_table_info")])
+                       (catch Throwable _ nil))]
+           (merge-redshift-catalog-info tables views info))))
+      (catch Throwable e
+        (log/debugf e "Optional Redshift Stage 1A catalog enrichment skipped: %s" (ex-message e))
+        tables))))
+
 (defn- describe-database-tables
   [database]
   (let [[inclusion-patterns
@@ -258,7 +319,7 @@
      ;; filter still arrives here with every schema.
      (comp (filter (comp true? :selectable))
            (filter (comp syncable? :schema))
-           (map #(dissoc % :type :selectable)))
+           (map #(-> % (dissoc :selectable) driver.s/with-normalized-table-type)))
      (sql-jdbc.execute/reducible-query database (get-tables-sql (exactly-named-schemas inclusion-patterns))))))
 
 (defmethod driver/describe-database* :redshift
@@ -270,7 +331,7 @@
   (try
     (u/auto-retry (if driver-api/is-prod? 2 5)
       (try
-        {:tables (into #{} (describe-database-tables database))}
+        {:tables (into #{} (enrich-redshift-tables driver database (into [] (describe-database-tables database))))}
         (catch Throwable e
           ;; during test/REPL runs, wait a second before throwing the exception, that way when we do our retry there is
           ;; a better chance of it succeeding.
@@ -281,6 +342,27 @@
       (throw (ex-info (format "Error in %s describe-database: %s" driver (ex-message e))
                       {}
                       e)))))
+
+;; Redshift primary, unique, and foreign key constraints are informational only (not enforced on writes).
+(defmethod driver/describe-table-constraints :redshift
+  [driver database & {:as options}]
+  (let [tables (into [] (driver-api/reducible-sync-tables database options))]
+    (if (empty? tables)
+      []
+      (try
+        (sql-jdbc.execute/do-with-connection-with-options
+         driver
+         database
+         nil
+         (fn [^Connection conn]
+           (let [metadata (.getMetaData conn)]
+             (into []
+                   (mapcat (fn [{:keys [schema name]}]
+                             (sql-jdbc.sync/jdbc-table-constraints metadata nil schema name false)))
+                   tables))))
+        (catch Throwable e
+          (log/warnf e "Could not describe Redshift table constraints: %s" (ex-message e))
+          nil)))))
 
 (defmethod sql-jdbc.sync/describe-fields-sql :redshift
   ;; The implementation is based on `getColumns` in https://github.com/aws/amazon-redshift-jdbc-driver/blob/master/src/main/java/com/amazon/redshift/jdbc/RedshiftDatabaseMetaData.java
@@ -1721,3 +1803,146 @@
 
 (defmethod driver/llm-sql-dialect-resource :redshift [_]
   "metabot/prompts/dialects/redshift.md")
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                     Stage 1B Zero-Data-Scan Engine Internals                                   |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn redshift-stats-rows->entries
+  "Pure helper converting Redshift `svv_table_info` and `information_schema.columns` rows into Stage 1B `:tables` and
+  `:columns` entries."
+  [table-info-rows column-default-rows]
+  {:tables  (->> table-info-rows
+                 (keep (fn [{:keys [schema table diststyle distkey sortkey1 tbl_rows size skew_rows stats_off unsorted]}]
+                         (when-not (str/blank? table)
+                           {:table-schema (perf/not-empty schema)
+                            :table-name   table
+                            :table-stats  (cond-> {}
+                                            (not (str/blank? diststyle)) (assoc :diststyle (str/trim diststyle))
+                                            (not (str/blank? distkey))   (assoc :distkey (str/trim distkey))
+                                            (not (str/blank? sortkey1))  (assoc :sortkey1 (str/trim sortkey1))
+                                            (some? tbl_rows)             (assoc :tbl_rows (long tbl_rows))
+                                            (some? size)                 (assoc :size_mb (long size))
+                                            (some? skew_rows)            (assoc :skew_rows (double skew_rows))
+                                            (some? stats_off)            (assoc :stats_off (double stats_off))
+                                            (some? unsorted)             (assoc :unsorted (double unsorted)))})))
+                 vec)
+   :columns (->> column-default-rows
+                 (keep (fn [{:keys [table_schema table_name column_name column_default]}]
+                         (when (and (not (str/blank? table_name))
+                                    (not (str/blank? column_name))
+                                    (not (str/blank? column_default)))
+                           {:table-schema       (perf/not-empty table_schema)
+                            :table-name         table_name
+                            :column-name        column_name
+                            :default-expression (str/trim column_default)})))
+                 vec)})
+
+(defmethod driver/describe-column-stats :redshift
+  [driver database & {:keys [schema-names table-names]}]
+  (let [schema-allow (when (seq (remove nil? schema-names)) (set (map u/lower-case-en (remove nil? schema-names))))
+        table-allow  (when (seq (remove nil? table-names)) (set (map u/lower-case-en (remove nil? table-names))))
+        allowed?     (fn [s t]
+                       (and (or (nil? schema-allow) (contains? schema-allow (some-> s u/lower-case-en)))
+                            (or (nil? table-allow) (contains? table-allow (some-> t u/lower-case-en)))))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [tinfo (driver.s/collect-capability
+                    "svv_table_info"
+                    #(jdbc/query
+                      {:connection conn}
+                      [(str "SELECT \"schema\", \"table\", diststyle, distkey, sortkey1, tbl_rows, size,"
+                            " skew_rows, stats_off, unsorted"
+                            " FROM svv_table_info")]))
+             cdefs (driver.s/collect-capability
+                    "information_schema.columns"
+                    #(jdbc/query
+                      {:connection conn}
+                      [(str "SELECT table_schema, table_name, column_name, column_default"
+                            " FROM information_schema.columns"
+                            " WHERE column_default IS NOT NULL"
+                            "   AND table_schema !~ '^information_schema|catalog_history|pg_'")]))
+             {:keys [tables columns]} (redshift-stats-rows->entries
+                                       (filter #(allowed? (:schema %) (:table %)) (:rows tinfo))
+                                       (filter #(allowed? (:table_schema %) (:table_name %)) (:rows cdefs)))]
+         {:capabilities {"table_info"      (:capability tinfo)
+                         "column_defaults" (:capability cdefs)}
+          :tables       tables
+          :columns      columns})))))
+
+(defn redshift-scan-rows->entries
+  "Pure helper converting Redshift `stl_scan` 30-day aggregated scan rows into Stage 1B usage entries."
+  [scan-rows]
+  (->> scan-rows
+       (keep (fn [{:keys [table_schema table_name read_count distinct_users last_queried_at]}]
+               (when-not (str/blank? table_name)
+                 (let [last-q (driver.s/->offset-datetime last_queried_at)]
+                   {:table-schema (perf/not-empty table_schema)
+                    :table-name   table_name
+                    :usage        (cond-> {:external_read_count_30d (long (or read_count 0))}
+                                    (some? distinct_users) (assoc :distinct_query_users_30d (long distinct_users))
+                                    last-q                 (assoc :last_queried_at last-q))}))))
+       vec))
+
+(defmethod driver/describe-usage-and-lineage :redshift
+  [driver database & {:keys [schema-names table-names]}]
+  (let [schema-allow (when (seq (remove nil? schema-names)) (set (map u/lower-case-en (remove nil? schema-names))))
+        table-allow  (when (seq (remove nil? table-names)) (set (map u/lower-case-en (remove nil? table-names))))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [scans (driver.s/collect-capability
+                    "stl_scan"
+                    #(jdbc/query
+                      {:connection conn}
+                      [(str "SELECT n.nspname AS table_schema, c.relname AS table_name,"
+                            " COUNT(DISTINCT s.query) AS read_count,"
+                            " COUNT(DISTINCT s.userid) AS distinct_users,"
+                            " MAX(s.endtime) AS last_queried_at"
+                            " FROM stl_scan s"
+                            " JOIN pg_class c ON c.oid = s.tbl"
+                            " JOIN pg_namespace n ON n.oid = c.relnamespace"
+                            " WHERE s.starttime >= DATEADD(day, -30, GETDATE())"
+                            "   AND n.nspname !~ '^information_schema|catalog_history|pg_'"
+                            " GROUP BY n.nspname, c.relname")]))
+             filtered (filter (fn [{:keys [table_schema table_name]}]
+                                (and (or (nil? schema-allow) (contains? schema-allow (some-> table_schema u/lower-case-en)))
+                                     (or (nil? table-allow) (contains? table-allow (some-> table_name u/lower-case-en)))))
+                              (:rows scans))]
+         {:capabilities {"table_usage" (:capability scans)}
+          :tables       (redshift-scan-rows->entries filtered)})))))
+
+(defn redshift-rls-rows->entries
+  "Pure helper converting Redshift `svv_rls_attached_policy` / `svv_rls_policy` rows into Stage 1B governance entries."
+  [rls-rows]
+  (->> rls-rows
+       (filter #(not (str/blank? (:table_name %))))
+       (group-by (juxt :table_schema :table_name))
+       (map (fn [[[schema table-name] rows]]
+              (let [policies (->> rows (keep :policy_name) (remove str/blank?) distinct sort vec)]
+                {:table-schema (perf/not-empty schema)
+                 :table-name   table-name
+                 :governance   (cond-> {:has_row_access_policy true}
+                                 (seq policies) (assoc :policy_names policies))})))
+       vec))
+
+(defmethod driver/describe-governance :redshift
+  [driver database & {:keys [schema-names table-names]}]
+  (let [schema-allow (when (seq (remove nil? schema-names)) (set (map u/lower-case-en (remove nil? schema-names))))
+        table-allow  (when (seq (remove nil? table-names)) (set (map u/lower-case-en (remove nil? table-names))))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [rls (driver.s/collect-capability
+                  "svv_rls_policy"
+                  #(jdbc/query
+                    {:connection conn}
+                    [(str "SELECT relschema AS table_schema, relname AS table_name, polname AS policy_name"
+                          " FROM svv_rls_attached_policy")]))
+             filtered (filter (fn [{:keys [table_schema table_name]}]
+                                (and (or (nil? schema-allow) (contains? schema-allow (some-> table_schema u/lower-case-en)))
+                                     (or (nil? table-allow) (contains? table-allow (some-> table_name u/lower-case-en)))))
+                              (:rows rls))]
+         {:capabilities {"row_access_policies" (:capability rls)}
+          :tables       (redshift-rls-rows->entries filtered)})))))

@@ -635,6 +635,22 @@
   [& args]
   (apply sql-jdbc.sync/post-filtered-active-tables args))
 
+(defmethod sql-jdbc.sync/enrich-active-tables :sqlite
+  [_driver ^Connection conn tables]
+  (let [views (try
+                (into {}
+                      (keep (fn [{:keys [name sql]}]
+                              (when-not (str/blank? sql)
+                                [name sql])))
+                      (jdbc/query {:connection conn}
+                                  ["SELECT name, sql FROM sqlite_master WHERE type = 'view' AND sql IS NOT NULL"]))
+                (catch Throwable _ {}))]
+    (mapv (fn [{:keys [name] :as table}]
+            (if-let [vdef (get views name)]
+              (assoc table :view_definition vdef)
+              table))
+          tables)))
+
 (defmethod sql.qp/current-datetime-honeysql-form :sqlite
   [_]
   [:datetime (h2x/literal :now)])

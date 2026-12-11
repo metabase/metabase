@@ -156,6 +156,19 @@
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
 
+(defmulti enrich-active-tables
+  "Optional hook allowing SQL JDBC drivers to enrich the sequence of active table maps with Stage 1A catalog metadata
+  (`:view_definition`, `:estimated_bytes`, `:table_last_altered_at`, `:partition_by`, `:clustering_columns`) using
+  system catalog queries on `connection`. Must never scan data rows."
+  {:added "0.68.0"
+   :arglists '([driver ^java.sql.Connection connection tables])}
+  driver/dispatch-on-initialized-driver
+  :hierarchy #'driver/hierarchy)
+
+(defmethod enrich-active-tables :sql-jdbc
+  [_driver _connection tables]
+  tables)
+
 (defmethod alter-table-columns-sql :sql-jdbc
   [driver table-name column-definitions & _opts]
   (with-quoting driver

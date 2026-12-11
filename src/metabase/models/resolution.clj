@@ -55,6 +55,7 @@
     :model/DataPermissions                   metabase.permissions.models.data-permissions
     :model/DataTestRun                       metabase-enterprise.data-testing.models.data-test-run
     :model/Database                          metabase.warehouses.models.database
+    :model/DatabaseInternals                 metabase.warehouse-schema.models.database-internals
     :model/DatabaseRouter                    metabase-enterprise.database-routing.models
     :model/Dependency                        metabase-enterprise.dependencies.models.dependency
     :model/DependencyStatus                  metabase-enterprise.dependencies.models.dependency-status
@@ -72,6 +73,7 @@
     :model/ExplorationThread                 metabase.explorations.models.exploration-thread
     :model/ExplorationThreadTimeline         metabase.explorations.models.exploration-thread-timeline
     :model/Field                             metabase.warehouse-schema.models.field
+    :model/FieldInternals                    metabase.warehouse-schema.models.database-internals
     :model/FieldUserSettings                 metabase.warehouse-schema.models.field-user-settings
     :model/TableUserSettings                 metabase.warehouse-schema.models.table-user-settings
     :model/FieldValues                       metabase.warehouse-schema.models.field-values
@@ -158,6 +160,8 @@
     :model/StoredResultUse                   metabase.queries.models.stored-result-use
     :model/SupportAccessGrantLog metabase-enterprise.support-access-grants.models.support-access-grant-log
     :model/Table                             metabase.warehouse-schema.models.table
+    :model/TableConstraint                   metabase.warehouse-schema.models.table-constraint
+    :model/TableInternals                    metabase.warehouse-schema.models.database-internals
     :model/TableRemapping                    metabase-enterprise.workspaces.models.table-remapping
     :model/TaskHistory                       metabase.task-history.models.task-history
     :model/TaskRun                           metabase.task-history.models.task-run

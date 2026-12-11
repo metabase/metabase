@@ -25,6 +25,24 @@
   (mdb/with-default-worktree-scope
     (analyze/analyze-db! database-id)))
 
+(mu/defn analyze-db-explicit!
+  "Perform explicit user-requested analysis on the data for all Tables in the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (mdb/with-default-worktree-scope
+    (analyze/analyze-db-explicit! database-id)))
+
+(mu/defn analyze-internals-db!
+  "Collect Stage 1B zero-data-scan engine internals for the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (mdb/with-default-worktree-scope
+    (analyze/analyze-internals-db! database-id)))
+
+(mu/defn analyze-internals-db-explicit!
+  "Explicit user-requested Stage 1B zero-data-scan engine internals collection for the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (mdb/with-default-worktree-scope
+    (analyze/analyze-internals-db-explicit! database-id)))
+
 (mu/defn reset-data-sensitivity!
   "Clear every classifier-written `data_sensitivity` in the Database with `database-id` so the next scan recomputes
   them."
@@ -120,7 +138,21 @@
     (sync-metadata.tables/create-table! database table)))
 
 (mu/defn schedule-database-sync!
-  "Request a sync and analysis of the Database with `database-id`."
-  [database-id :- ::lib.schema.id/database]
-  (mdb/with-default-worktree-scope
-    (task.sync-database/schedule-database-sync! database-id)))
+  "Request a sync and optional analysis of the Database with `database-id`."
+  ([database-id :- ::lib.schema.id/database]
+   (mdb/with-default-worktree-scope
+     (task.sync-database/schedule-database-sync! database-id)))
+  ([database-id :- ::lib.schema.id/database
+    options     :- ::sync.schema/sync-database-options]
+   (mdb/with-default-worktree-scope
+     (task.sync-database/schedule-database-sync! database-id options))))
+
+(mu/defn schedule-database-analyze!
+  "Request an asynchronous Stage 1B analysis of the Database with `database-id`."
+  ([database-id :- ::lib.schema.id/database]
+   (mdb/with-default-worktree-scope
+     (task.sync-database/schedule-database-analyze! database-id)))
+  ([database-id :- ::lib.schema.id/database
+    options     :- ::sync.schema/analyze-database-options]
+   (mdb/with-default-worktree-scope
+     (task.sync-database/schedule-database-analyze! database-id options))))

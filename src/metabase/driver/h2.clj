@@ -1,6 +1,7 @@
 (ns metabase.driver.h2
   (:refer-clojure :exclude [some every?])
   (:require
+   [clojure.java.jdbc :as jdbc]
    [clojure.math.combinatorics :as math.combo]
    [clojure.string :as str]
    [java-time.api :as t]
@@ -638,6 +639,66 @@
 (defmethod sql-jdbc.sync/excluded-schemas :h2
   [_]
   #{"INFORMATION_SCHEMA"})
+
+(defmethod sql-jdbc.sync/enrich-active-tables :h2
+  [_driver ^Connection conn tables]
+  (let [views (try
+                (into {}
+                      (keep (fn [{:keys [table_schema table_name view_definition]}]
+                              (when-not (str/blank? view_definition)
+                                [[table_schema table_name] view_definition])))
+                      (jdbc/query {:connection conn}
+                                  ["SELECT TABLE_SCHEMA, TABLE_NAME, VIEW_DEFINITION FROM INFORMATION_SCHEMA.VIEWS"]))
+                (catch Throwable _ {}))]
+    (mapv (fn [{:keys [schema name] :as table}]
+            (let [vdef (get views [schema name])]
+              (cond-> table
+                vdef (assoc :view_definition vdef))))
+          tables)))
+
+(defn- h2-check-constraints
+  [^Connection conn {:keys [schema-names table-names]}]
+  (try
+    (let [rows (jdbc/query
+                {:connection conn}
+                [(str "SELECT tc.TABLE_SCHEMA, tc.TABLE_NAME, tc.CONSTRAINT_NAME, tc.ENFORCED, cc.CHECK_CLAUSE,"
+                      " ccu.COLUMN_NAME"
+                      " FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc"
+                      " JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS cc"
+                      "   ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME"
+                      " LEFT JOIN INFORMATION_SCHEMA.CONSTRAINT_COLUMN_USAGE ccu"
+                      "   ON tc.CONSTRAINT_SCHEMA = ccu.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = ccu.CONSTRAINT_NAME"
+                      "  AND tc.TABLE_SCHEMA = ccu.TABLE_SCHEMA AND tc.TABLE_NAME = ccu.TABLE_NAME"
+                      " WHERE tc.CONSTRAINT_TYPE = 'CHECK' AND tc.TABLE_SCHEMA <> 'INFORMATION_SCHEMA'")])
+          schema-set (when (seq schema-names) (set schema-names))
+          table-set  (when (seq table-names) (set table-names))]
+      (for [[[t-schema t-name c-name clause enforced] group]
+            (group-by (juxt :table_schema :table_name :constraint_name :check_clause :enforced) rows)
+            :when (and (or (nil? schema-set) (contains? schema-set t-schema))
+                       (or (nil? table-set) (contains? table-set t-name))
+                       (not (str/blank? clause))
+                       ;; H2 also represents column NOT NULL checks in CHECK_CONSTRAINTS as `<col> IS NOT NULL`;
+                       ;; nullability is already reported per column on database_is_nullable.
+                       (not (re-matches #"(?i)^\"?[^\"]+\"?\s+IS\s+NOT\s+NULL$" (str/trim clause))))]
+        {:table-schema    t-schema
+         :table-name      t-name
+         :name            c-name
+         :constraint-type "check"
+         :columns         (->> group (keep :column_name) distinct sort vec)
+         :check-clause    clause
+         :is-enforced     (not= "NO" (some-> enforced str str/upper-case))}))
+    (catch Throwable _ nil)))
+
+(defmethod driver/describe-table-constraints :h2
+  [driver database & {:as options}]
+  (let [base   (sql-jdbc.sync/describe-table-constraints driver database options)
+        checks (sql-jdbc.execute/do-with-connection-with-options
+                driver
+                database
+                nil
+                (fn [^Connection conn]
+                  (vec (h2-check-constraints conn options))))]
+    (into (vec base) checks)))
 
 (defmethod sql-jdbc.execute/do-with-connection-with-options :h2
   [driver db-or-id-or-spec {:keys [write?], :as options} f]

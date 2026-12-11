@@ -1014,6 +1014,206 @@
                             :from   [[table-identifier]]}]
       (sql-jdbc/query driver database query))))
 
+(defn parse-snowflake-clustering-key
+  "Parse a Snowflake `INFORMATION_SCHEMA.TABLES.CLUSTERING_KEY` string such as `LINEAR(col_a, TO_DATE(col_b))` into a
+  vector of top-level clustering column or expression strings, or `nil` when blank."
+  [raw]
+  (when (and (string? raw) (not (str/blank? raw)))
+    (let [trimmed  (str/trim raw)
+          unwrapped (if-let [[_ inner] (re-matches #"(?is)(?:LINEAR\s*)?\((.*)\)" trimmed)]
+                      inner
+                      trimmed)
+          parts    (loop [chars (seq unwrapped)
+                          depth 0
+                          in-q? false
+                          cur   (StringBuilder.)
+                          acc   []]
+                     (if-not chars
+                       (conj acc (.toString cur))
+                       (let [ch (first chars)]
+                         (cond
+                           (= ch \")
+                           (recur (next chars) depth (not in-q?) (.append cur ch) acc)
+
+                           (and (not in-q?) (= ch \())
+                           (recur (next chars) (inc depth) in-q? (.append cur ch) acc)
+
+                           (and (not in-q?) (= ch \)))
+                           (recur (next chars) (max 0 (dec depth)) in-q? (.append cur ch) acc)
+
+                           (and (not in-q?) (zero? depth) (= ch \,))
+                           (recur (next chars) depth in-q? (StringBuilder.) (conj acc (.toString cur)))
+
+                           :else
+                           (recur (next chars) depth in-q? (.append cur ch) acc)))))
+          cleaned  (->> parts
+                        (map (fn [part]
+                               (let [s (str/trim part)]
+                                 (if (and (>= (count s) 2)
+                                          (str/starts-with? s "\"")
+                                          (str/ends-with? s "\""))
+                                   (subs s 1 (dec (count s)))
+                                   s))))
+                        (remove str/blank?)
+                        vec)]
+      (not-empty cleaned))))
+
+(defn merge-snowflake-catalog-info
+  "Pure helper merging Snowflake `INFORMATION_SCHEMA.TABLES` and `INFORMATION_SCHEMA.VIEWS` rows onto `tables`."
+  [tables info-table-rows info-view-rows]
+  (let [tables-by-key (into {}
+                            (map (fn [{:keys [table_schema table_name table_type row_count bytes clustering_key last_altered]}]
+                                   [[table_schema table_name]
+                                    (cond-> {}
+                                      (driver.s/normalize-table-type table_type)
+                                      (assoc :table_type (driver.s/normalize-table-type table_type))
+
+                                      (some? bytes)
+                                      (assoc :estimated_bytes (long bytes))
+
+                                      (some? row_count)
+                                      (assoc :estimated_row_count (long row_count))
+
+                                      (parse-snowflake-clustering-key clustering_key)
+                                      (assoc :clustering_columns (parse-snowflake-clustering-key clustering_key))
+
+                                      (driver.s/->offset-datetime last_altered)
+                                      (assoc :table_last_altered_at (driver.s/->offset-datetime last_altered)))]))
+                            info-table-rows)
+        views-by-key  (into {}
+                            (keep (fn [{:keys [table_schema table_name view_definition]}]
+                                    (when-not (str/blank? view_definition)
+                                      [[table_schema table_name] (str/trim view_definition)])))
+                            info-view-rows)]
+    (into #{}
+          (map (fn [{:keys [schema name] :as table}]
+                 (let [k          [schema name]
+                       extra      (get tables-by-key k)
+                       view-def   (get views-by-key k)
+                       merged-row (cond-> table
+                                    (:table_type extra)            (assoc :table_type (:table_type extra))
+                                    (some? (:estimated_bytes extra)) (assoc :estimated_bytes (:estimated_bytes extra))
+                                    (and (nil? (:estimated_row_count table))
+                                         (some? (:estimated_row_count extra)))
+                                    (assoc :estimated_row_count (:estimated_row_count extra))
+                                    (:clustering_columns extra)    (assoc :clustering_columns (:clustering_columns extra))
+                                    (:table_last_altered_at extra) (assoc :table_last_altered_at (:table_last_altered_at extra))
+                                    view-def                       (assoc :view_definition view-def))]
+                   merged-row)))
+          tables)))
+
+(defn- fetch-snowflake-catalog-rows
+  [^Connection conn ^String db-name schemas]
+  (if (or (str/blank? db-name) (empty? schemas))
+    [[] []]
+    (let [quoted-db    (quote-schema db-name)
+          placeholders (str/join ", " (repeat (count schemas) "?"))
+          schema-vec   (vec schemas)
+          table-rows   (try
+                         (jdbc/query {:connection conn}
+                                     (into [(format (str "SELECT table_schema, table_name, table_type, row_count, bytes,"
+                                                         " clustering_key, last_altered"
+                                                         " FROM %s.information_schema.tables"
+                                                         " WHERE table_schema IN (%s)")
+                                                    quoted-db placeholders)]
+                                           schema-vec))
+                         (catch Throwable e
+                           (log/debugf e "Could not read Snowflake INFORMATION_SCHEMA.TABLES for %s" db-name)
+                           []))
+          view-rows    (try
+                         (jdbc/query {:connection conn}
+                                     (into [(format (str "SELECT table_schema, table_name, view_definition"
+                                                         " FROM %s.information_schema.views"
+                                                         " WHERE table_schema IN (%s)")
+                                                    quoted-db placeholders)]
+                                           schema-vec))
+                         (catch Throwable e
+                           (log/debugf e "Could not read Snowflake INFORMATION_SCHEMA.VIEWS for %s" db-name)
+                           []))]
+      [table-rows view-rows])))
+
+(defn- parse-snowflake-rely
+  [v]
+  (cond
+    (boolean? v) v
+    (string? v)  (case (u/lower-case-en (str/trim v))
+                   "true"  true
+                   "false" false
+                   nil)
+    :else        nil))
+
+(defn snowflake-show-keys->constraints
+  "Pure helper converting Snowflake `SHOW PRIMARY KEYS`, `SHOW UNIQUE KEYS`, and `SHOW IMPORTED KEYS` rows into
+  `::sync.schema/table-constraint-entry` maps. Snowflake table constraints are informational (`:is-enforced false`) and
+  carry an optional `:is-rely` optimizer hint."
+  [pk-rows uk-rows fk-rows]
+  (let [key-seq      (fn [row] (long (or (:key_sequence row) 0)))
+        group-uk-pk  (fn [constraint-type rows]
+                       (->> rows
+                            (filter #(and (not (str/blank? (:table_name %)))
+                                          (not (str/blank? (:column_name %)))))
+                            (group-by (juxt :schema_name :table_name :constraint_name))
+                            (map (fn [[[schema table cname] grp]]
+                                   (let [ordered (sort-by key-seq grp)
+                                         rely    (parse-snowflake-rely (:rely (first ordered)))]
+                                     (cond-> {:table-schema    (not-empty schema)
+                                              :table-name      table
+                                              :constraint-type constraint-type
+                                              :columns         (into [] (map :column_name) ordered)
+                                              :is-enforced     false}
+                                       (not (str/blank? cname)) (assoc :name cname)
+                                       (some? rely)             (assoc :is-rely rely)))))))
+        grouped-fks  (->> fk-rows
+                          (filter #(and (not (str/blank? (:fk_table_name %)))
+                                        (not (str/blank? (:fk_column_name %)))
+                                        (not (str/blank? (:pk_table_name %)))
+                                        (not (str/blank? (:pk_column_name %)))))
+                          (group-by (juxt :fk_schema_name :fk_table_name :fk_name))
+                          (map (fn [[[fk-schema fk-table fk-name] grp]]
+                                 (let [ordered   (sort-by key-seq grp)
+                                       first-row (first ordered)
+                                       rely      (parse-snowflake-rely (:rely first-row))]
+                                   (cond-> {:table-schema    (not-empty fk-schema)
+                                            :table-name      fk-table
+                                            :constraint-type "foreign_key"
+                                            :columns         (into [] (map :fk_column_name) ordered)
+                                            :target-schema   (not-empty (:pk_schema_name first-row))
+                                            :target-table    (:pk_table_name first-row)
+                                            :target-columns  (into [] (map :pk_column_name) ordered)
+                                            :is-enforced     false}
+                                     (not (str/blank? fk-name)) (assoc :name fk-name)
+                                     (some? rely)               (assoc :is-rely rely))))))]
+    (vec (concat (group-uk-pk "primary_key" pk-rows)
+                 (group-uk-pk "unique" uk-rows)
+                 grouped-fks))))
+
+(defmethod driver/describe-table-constraints :snowflake
+  [driver database & {:keys [schema-names table-names]}]
+  (let [db-nm        (db-name database)
+        schema-allow (when (some? schema-names) (set schema-names))
+        table-allow  (when (some? table-names) (set table-names))]
+    (when-not (str/blank? db-nm)
+      (sql-jdbc.execute/do-with-connection-with-options
+       driver
+       database
+       nil
+       (fn [^Connection conn]
+         (let [quoted-db (quote-schema db-nm)
+               run-show  (fn [sql]
+                           (try
+                             (jdbc/query {:connection conn} [sql])
+                             (catch Throwable e
+                               (log/debugf e "Could not run Snowflake constraint introspection query: %s" sql)
+                               [])))
+               pk-rows   (run-show (format "SHOW PRIMARY KEYS IN DATABASE %s" quoted-db))
+               uk-rows   (run-show (format "SHOW UNIQUE KEYS IN DATABASE %s" quoted-db))
+               fk-rows   (run-show (format "SHOW IMPORTED KEYS IN DATABASE %s" quoted-db))]
+           (->> (snowflake-show-keys->constraints pk-rows uk-rows fk-rows)
+                (filter (fn [{:keys [table-schema table-name]}]
+                          (and (or (nil? schema-allow) (contains? schema-allow table-schema))
+                               (or (nil? table-allow) (contains? table-allow table-name)))))
+                vec)))))))
+
 (defmethod driver/describe-database* :snowflake
   [driver database]
   (let [db-name          (db-name database)
@@ -1036,20 +1236,23 @@
          ;; for each of the schemas we wanted to sync. Right now we're fetching EVERY table, including ones from schemas
          ;; we aren't interested in.
          (fn [^Connection conn]
-           {:tables (into #{}
-                          (comp (filter (fn [{schema :schema table-name :name}]
-                                          (and (not (contains? excluded-schemas schema))
-                                               (sql-jdbc.describe-database/include-schema-logging-exclusion inclusion-patterns
-                                                                                                            exclusion-patterns
-                                                                                                            schema)
-                                               (sql-jdbc.sync/have-select-privilege? driver conn schema table-name))))
-                                (map #(dissoc % :type)))
-                          ;; The Snowflake JDBC drivers is dumb and broken, it will narrow the results to the current
-                          ;; session schema pass in `nil` for `schema-or-nil` to `getTables()`... `%` seems to fix it.
-                          ;; See [[metabase.driver.snowflake/describe-database-default-schema-test]] and
-                          ;; https://metaboat.slack.com/archives/C04DN5VRQM6/p1706220295862639?thread_ts=1706156558.940489&cid=C04DN5VRQM6
-                          ;; for more info.
-                          (vec (sql-jdbc.sync.interface/db-tables driver (.getMetaData conn) "%" db-name)))}))))))
+           (let [base-tables (into #{}
+                                   (comp (filter (fn [{schema :schema table-name :name}]
+                                                   (and (not (contains? excluded-schemas schema))
+                                                        (sql-jdbc.describe-database/include-schema-logging-exclusion inclusion-patterns
+                                                                                                                     exclusion-patterns
+                                                                                                                     schema)
+                                                        (sql-jdbc.sync/have-select-privilege? driver conn schema table-name))))
+                                         (map driver.s/with-normalized-table-type))
+                                   ;; The Snowflake JDBC drivers is dumb and broken, it will narrow the results to the current
+                                   ;; session schema pass in `nil` for `schema-or-nil` to `getTables()`... `%` seems to fix it.
+                                   ;; See [[metabase.driver.snowflake/describe-database-default-schema-test]] and
+                                   ;; https://metaboat.slack.com/archives/C04DN5VRQM6/p1706220295862639?thread_ts=1706156558.940489&cid=C04DN5VRQM6
+                                   ;; for more info.
+                                   (vec (sql-jdbc.sync.interface/db-tables driver (.getMetaData conn) "%" db-name)))
+                 schemas     (into #{} (keep :schema) base-tables)
+                 [table-rows view-rows] (fetch-snowflake-catalog-rows conn db-name schemas)]
+             {:tables (merge-snowflake-catalog-info base-tables table-rows view-rows)})))))))
 
 (defn- fallback-fields-metadata
   "When JDBC DatabaseMetaData.getColumns() fails (e.g. due to unsupported column types like UUID),
@@ -1574,3 +1777,352 @@
 
 (defmethod driver/llm-sql-dialect-resource :snowflake [_]
   "metabot/prompts/dialects/snowflake.md")
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                     Stage 1B Zero-Data-Scan Engine Internals                                   |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn snowflake-column-stats-rows->entries
+  "Pure helper converting Snowflake `INFORMATION_SCHEMA.COLUMNS` and `INFORMATION_SCHEMA.TABLES` rows into Stage 1B
+  `:columns` and `:tables` entries."
+  [column-rows table-rows]
+  {:columns (->> column-rows
+                 (keep (fn [{:keys [table_schema table_name column_name column_default]}]
+                         (when (and (not (str/blank? table_name))
+                                    (not (str/blank? column_name))
+                                    (not (str/blank? column_default)))
+                           {:table-schema       (not-empty table_schema)
+                            :table-name         table_name
+                            :column-name        column_name
+                            :default-expression (str/trim column_default)})))
+                 vec)
+   :tables  (->> table-rows
+                 (keep (fn [{:keys [table_schema table_name clustering_key auto_clustering_on]}]
+                         (when (and (not (str/blank? table_name))
+                                    (or (not (str/blank? clustering_key))
+                                        (not (str/blank? (str auto_clustering_on)))))
+                           (let [stats (cond-> {}
+                                         (not (str/blank? clustering_key))
+                                         (assoc :clustering_key (str/trim clustering_key))
+
+                                         (not (str/blank? (str auto_clustering_on)))
+                                         (assoc :auto_clustering_on
+                                                (= "YES" (u/upper-case-en (str/trim (str auto_clustering_on))))))]
+                             (when (seq stats)
+                               {:table-schema (not-empty table_schema)
+                                :table-name   table_name
+                                :table-stats  stats})))))
+                 vec)})
+
+(defmethod driver/describe-column-stats :snowflake
+  [driver database & {:keys [schema-names table-names]}]
+  (let [db-nm        (db-name database)
+        non-nil-schs (vec (remove nil? schema-names))
+        table-allow  (when (seq (remove nil? table-names)) (set (remove nil? table-names)))]
+    (when-not (str/blank? db-nm)
+      (sql-jdbc.execute/do-with-connection-with-options
+       driver database nil
+       (fn [^Connection conn]
+         (let [quoted-db    (quote-schema db-nm)
+               sch-clause   (when (seq non-nil-schs)
+                              (str " AND table_schema IN (" (str/join ", " (repeat (count non-nil-schs) "?")) ")"))
+               col-res      (driver.s/collect-capability
+                             "INFORMATION_SCHEMA.COLUMNS"
+                             #(jdbc/query
+                               {:connection conn}
+                               (into [(format (str "SELECT table_schema, table_name, column_name, column_default"
+                                                   " FROM %s.information_schema.columns"
+                                                   " WHERE column_default IS NOT NULL"
+                                                   "%s")
+                                              quoted-db (or sch-clause ""))]
+                                     non-nil-schs)))
+               tbl-res      (driver.s/collect-capability
+                             "INFORMATION_SCHEMA.TABLES"
+                             #(jdbc/query
+                               {:connection conn}
+                               (into [(format (str "SELECT table_schema, table_name, clustering_key, auto_clustering_on"
+                                                   " FROM %s.information_schema.tables"
+                                                   " WHERE clustering_key IS NOT NULL"
+                                                   "%s")
+                                              quoted-db (or sch-clause ""))]
+                                     non-nil-schs)))
+               filter-tbl   (fn [rows]
+                              (if table-allow
+                                (filter #(contains? table-allow (:table_name %)) rows)
+                                rows))
+               {:keys [columns tables]} (snowflake-column-stats-rows->entries
+                                         (filter-tbl (:rows col-res))
+                                         (filter-tbl (:rows tbl-res)))]
+           {:capabilities {"column_defaults"     (:capability col-res)
+                           "clustering_metadata" (:capability tbl-res)}
+            :columns      columns
+            :tables       tables}))))))
+
+(defn- parse-snowflake-json-array
+  [v]
+  (cond
+    (sequential? v) v
+    (string? v)     (when-not (str/blank? v)
+                      (try
+                        (let [decoded (json/decode+kw v)]
+                          (when (sequential? decoded) decoded))
+                        (catch Throwable _ nil)))
+    :else           nil))
+
+(defn- parse-snowflake-object-name
+  "Parse a 3-part Snowflake `DB.SCHEMA.TABLE` objectName string, returning `[schema table]` when `db` matches
+  `target-db` (case-insensitively), or `nil` otherwise."
+  [target-db raw-name]
+  (when (and (string? raw-name) (not (str/blank? raw-name)))
+    (let [parts (->> (str/split raw-name #"\.")
+                     (map #(str/replace (str/trim %) #"^\"+|\"+$" ""))
+                     vec)]
+      (when (and (= 3 (count parts))
+                 (= (u/upper-case-en (or target-db "")) (u/upper-case-en (nth parts 0))))
+        [(nth parts 1) (nth parts 2)]))))
+
+(defn snowflake-usage-and-lineage-rows->entries
+  "Pure helper converting Snowflake `ACCOUNT_USAGE.ACCESS_HISTORY` and optional `QUERY_HISTORY` rows into Stage 1B
+  `:tables` usage and table-to-table lineage entries for `target-db`."
+  [target-db access-history-rows query-history-rows]
+  (let [global-users (some-> (first query-history-rows) :distinct_users)
+        acc-state
+        (reduce
+         (fn [acc {:keys [direct_objects_accessed base_objects_accessed objects_modified user_name query_start_time]}]
+           (let [direct-objs (parse-snowflake-json-array direct_objects_accessed)
+                 base-objs   (parse-snowflake-json-array base_objects_accessed)
+                 mod-objs    (parse-snowflake-json-array objects_modified)
+                 extract-refs (fn [objs]
+                                (->> objs
+                                     (keep (fn [obj]
+                                             (let [oname (or (:objectName obj) (:object_name obj))
+                                                   odom  (u/upper-case-en (str (or (:objectDomain obj) (:object_domain obj) "TABLE")))]
+                                               (when (contains? #{"TABLE" "VIEW" "MATERIALIZED VIEW" "DYNAMIC TABLE" "EXTERNAL TABLE"} odom)
+                                                 (when-let [[sch tbl] (parse-snowflake-object-name target-db oname)]
+                                                   {:key     [sch tbl]
+                                                    :columns (->> (:columns obj)
+                                                                  (keep #(or (:columnName %) (:column_name %)))
+                                                                  (remove str/blank?)
+                                                                  vec)})))))
+                                     vec))
+                 read-refs    (vec (concat (extract-refs direct-objs) (extract-refs base-objs)))
+                 read-keys    (vec (distinct (map :key read-refs)))
+                 write-keys   (vec (distinct (map :key (extract-refs mod-objs))))
+                 ts           (driver.s/->offset-datetime query_start_time)
+                 acc-reads    (reduce
+                               (fn [m {:keys [key columns]}]
+                                 (-> m
+                                     (update-in [key :reads] (fnil inc 0))
+                                     (cond-> (not (str/blank? user_name))
+                                       (update-in [key :users] (fnil conj #{}) user_name))
+                                     (cond-> ts
+                                       (update-in [key :last_ts]
+                                                  (fn [^OffsetDateTime prev]
+                                                    (if (or (nil? prev) (.isAfter ^OffsetDateTime ts prev))
+                                                      ts
+                                                      prev))))
+                                     (update-in [key :cols]
+                                                (fn [cmap]
+                                                  (reduce (fn [cm col] (update cm col (fnil inc 0)))
+                                                          (or cmap {})
+                                                          columns)))))
+                               acc
+                               ;; count at most 1 read per table per query while preserving column frequencies
+                               (vals (reduce (fn [by-k {:keys [key columns]}]
+                                               (update by-k key
+                                                       (fn [prev]
+                                                         {:key     key
+                                                          :columns (into (or (:columns prev) []) (distinct columns))})))
+                                             {}
+                                             read-refs)))]
+             ;; Record table-to-table write lineage when a query reads source table(s) and modifies target table(s)
+             (if (and (seq read-keys) (seq write-keys))
+               (reduce (fn [m wkey]
+                         (reduce (fn [m2 rkey]
+                                   (if (= rkey wkey)
+                                     m2
+                                     (-> m2
+                                         (update-in [wkey :upstream] (fnil conj #{}) (str (first rkey) "." (second rkey)))
+                                         (update-in [rkey :downstream] (fnil conj #{}) (str (first wkey) "." (second wkey))))))
+                                 m
+                                 read-keys))
+                       acc-reads
+                       write-keys)
+               acc-reads)))
+         {}
+         access-history-rows)]
+    (->> acc-state
+         (sort-by first)
+         (clojure.core/mapv
+          (fn [[[schema table-name] {:keys [reads users last_ts cols upstream downstream]}]]
+            (let [user-cnt (cond
+                             (seq users)           (count users)
+                             (some? global-users)  (long global-users)
+                             :else                 nil)]
+              (cond-> {:table-schema (not-empty schema)
+                       :table-name   table-name}
+                (or reads user-cnt last_ts (seq cols))
+                (assoc :usage (cond-> {:external_read_count_30d (long (or reads 0))}
+                                (some? user-cnt) (assoc :distinct_query_users_30d (long user-cnt))
+                                last_ts          (assoc :last_queried_at last_ts)
+                                (seq cols)       (assoc :observed_read_columns cols)))
+
+                (or (seq upstream) (seq downstream))
+                (assoc :lineage {:upstream_tables   (vec (sort upstream))
+                                 :downstream_tables (vec (sort downstream))}))))))))
+
+(defn- with-snowflake-statement-timeout
+  [^Connection conn seconds thunk]
+  (try
+    (with-open [^Statement stmt (.createStatement conn)]
+      (.execute stmt (format "ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = %d" (long seconds))))
+    (catch Throwable _ nil))
+  (try
+    (thunk)
+    (finally
+      (try
+        (with-open [^Statement stmt (.createStatement conn)]
+          (.execute stmt "ALTER SESSION UNSET STATEMENT_TIMEOUT_IN_SECONDS"))
+        (catch Throwable _ nil)))))
+
+(defmethod driver/describe-usage-and-lineage :snowflake
+  [driver database & {:keys [schema-names table-names]}]
+  (let [db-nm        (db-name database)
+        schema-allow (when (seq (remove nil? schema-names)) (set (remove nil? schema-names)))
+        table-allow  (when (seq (remove nil? table-names)) (set (remove nil? table-names)))]
+    (when-not (str/blank? db-nm)
+      (sql-jdbc.execute/do-with-connection-with-options
+       driver database nil
+       (fn [^Connection conn]
+         (with-snowflake-statement-timeout
+           conn 15
+           (fn []
+             (let [access-res (driver.s/collect-capability
+                               "SNOWFLAKE.ACCOUNT_USAGE.ACCESS_HISTORY"
+                               #(jdbc/query
+                                 {:connection conn}
+                                 [(str "SELECT user_name, query_start_time,"
+                                       " TO_VARCHAR(direct_objects_accessed) AS direct_objects_accessed,"
+                                       " TO_VARCHAR(base_objects_accessed) AS base_objects_accessed,"
+                                       " TO_VARCHAR(objects_modified) AS objects_modified"
+                                       " FROM snowflake.account_usage.access_history"
+                                       " WHERE query_start_time >= DATEADD('day', -30, CURRENT_TIMESTAMP())"
+                                       " ORDER BY query_start_time DESC"
+                                       " LIMIT 5000")]))
+                   qhist-res  (driver.s/collect-capability
+                               "SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY"
+                               #(jdbc/query
+                                 {:connection conn}
+                                 [(str "SELECT COUNT(DISTINCT user_name) AS distinct_users"
+                                       " FROM snowflake.account_usage.query_history"
+                                       " WHERE start_time >= DATEADD('day', -30, CURRENT_TIMESTAMP())"
+                                       "   AND UPPER(database_name) = UPPER(?)"
+                                       "   AND execution_status = 'SUCCESS'")
+                                  db-nm]))
+                   entries    (->> (snowflake-usage-and-lineage-rows->entries db-nm (:rows access-res) (:rows qhist-res))
+                                   (filter (fn [{:keys [table-schema table-name]}]
+                                             (and (or (nil? schema-allow) (contains? schema-allow table-schema))
+                                                  (or (nil? table-allow) (contains? table-allow table-name)))))
+                                   vec)]
+               {:capabilities {"access_history" (:capability access-res)
+                               "query_history"  (:capability qhist-res)}
+                :tables       entries}))))))))
+
+(defn snowflake-governance-rows->entries
+  "Pure helper converting Snowflake `ACCOUNT_USAGE.TAG_REFERENCES` and `POLICY_REFERENCES` rows into Stage 1B `:tables`
+  and `:columns` governance entries."
+  [tag-rows policy-rows]
+  (let [tbl-acc (as-> {} acc
+                  (reduce (fn [m {:keys [domain object_schema object_name tag_name tag_value]}]
+                            (if (and (= "TABLE" (some-> domain str str/upper-case))
+                                     (not (str/blank? object_name))
+                                     (not (str/blank? tag_name)))
+                              (update-in m [[object_schema object_name] :tags] (fnil conj [])
+                                         {:key tag_name, :value tag_value})
+                              m))
+                          acc
+                          tag-rows)
+                  (reduce (fn [m {:keys [policy_kind ref_schema_name ref_entity_name policy_name]}]
+                            (if (and (= "ROW_ACCESS_POLICY" (some-> policy_kind str str/upper-case))
+                                     (not (str/blank? ref_entity_name))
+                                     (not (str/blank? policy_name)))
+                              (-> m
+                                  (assoc-in [[ref_schema_name ref_entity_name] :has_row_access_policy] true)
+                                  (update-in [[ref_schema_name ref_entity_name] :policy_names] (fnil conj []) policy_name))
+                              m))
+                          acc
+                          policy-rows))
+        col-acc (as-> {} acc
+                  (reduce (fn [m {:keys [domain object_schema object_name column_name tag_name tag_value]}]
+                            (if (and (= "COLUMN" (some-> domain str str/upper-case))
+                                     (not (str/blank? object_name))
+                                     (not (str/blank? column_name))
+                                     (not (str/blank? tag_name)))
+                              (update-in m [[object_schema object_name column_name] :tags] (fnil conj [])
+                                         {:key tag_name, :value tag_value})
+                              m))
+                          acc
+                          tag-rows)
+                  (reduce (fn [m {:keys [policy_kind ref_schema_name ref_entity_name ref_column_name policy_name]}]
+                            (if (and (= "MASKING_POLICY" (some-> policy_kind str str/upper-case))
+                                     (not (str/blank? ref_entity_name))
+                                     (not (str/blank? ref_column_name))
+                                     (not (str/blank? policy_name)))
+                              (-> m
+                                  (assoc-in [[ref_schema_name ref_entity_name ref_column_name] :is_masked] true)
+                                  (assoc-in [[ref_schema_name ref_entity_name ref_column_name] :policy_name] policy_name))
+                              m))
+                          acc
+                          policy-rows))]
+    {:tables  (->> (sort-by first tbl-acc)
+                   (clojure.core/mapv (fn [[[schema table-name] gov]]
+                                        {:table-schema (not-empty schema)
+                                         :table-name   table-name
+                                         :governance   (cond-> gov
+                                                         (:policy_names gov)
+                                                         (update :policy_names #(vec (sort (distinct %)))))})))
+     :columns (->> (sort-by first col-acc)
+                   (clojure.core/mapv (fn [[[schema table-name col-name] gov]]
+                                        {:table-schema (not-empty schema)
+                                         :table-name   table-name
+                                         :column-name  col-name
+                                         :governance   gov})))}))
+
+(defmethod driver/describe-governance :snowflake
+  [driver database & {:keys [schema-names table-names]}]
+  (let [db-nm        (db-name database)
+        schema-allow (when (seq (remove nil? schema-names)) (set (remove nil? schema-names)))
+        table-allow  (when (seq (remove nil? table-names)) (set (remove nil? table-names)))]
+    (when-not (str/blank? db-nm)
+      (sql-jdbc.execute/do-with-connection-with-options
+       driver database nil
+       (fn [^Connection conn]
+         (with-snowflake-statement-timeout
+           conn 15
+           (fn []
+             (let [tags-res (driver.s/collect-capability
+                             "SNOWFLAKE.ACCOUNT_USAGE.TAG_REFERENCES"
+                             #(jdbc/query
+                               {:connection conn}
+                               [(str "SELECT domain, object_schema, object_name, column_name, tag_name, tag_value"
+                                     " FROM snowflake.account_usage.tag_references"
+                                     " WHERE UPPER(object_database) = UPPER(?)"
+                                     "   AND deleted IS NULL")
+                                db-nm]))
+                   pols-res (driver.s/collect-capability
+                             "SNOWFLAKE.ACCOUNT_USAGE.POLICY_REFERENCES"
+                             #(jdbc/query
+                               {:connection conn}
+                               [(str "SELECT policy_kind, policy_name, ref_schema_name, ref_entity_name, ref_column_name"
+                                     " FROM snowflake.account_usage.policy_references"
+                                     " WHERE UPPER(ref_database_name) = UPPER(?)"
+                                     "   AND UPPER(COALESCE(policy_status, 'ACTIVE')) = 'ACTIVE'")
+                                db-nm]))
+                   {:keys [tables columns]} (snowflake-governance-rows->entries (:rows tags-res) (:rows pols-res))
+                   allow?   (fn [{:keys [table-schema table-name]}]
+                              (and (or (nil? schema-allow) (contains? schema-allow table-schema))
+                                   (or (nil? table-allow) (contains? table-allow table-name))))]
+               {:capabilities {"tag_references"    (:capability tags-res)
+                               "policy_references" (:capability pols-res)}
+                :tables       (vec (filter allow? tables))
+                :columns      (vec (filter allow? columns))}))))))))

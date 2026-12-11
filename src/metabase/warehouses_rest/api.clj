@@ -17,6 +17,7 @@
    [metabase.funnysql.util :as funnysql.util]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -41,6 +42,7 @@
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.table :as schema.table]
+   [metabase.warehouses-rest.catalog :as warehouses-rest.catalog]
    [metabase.warehouses-rest.db :as warehouses-rest.db]
    [metabase.warehouses-rest.inventory :as warehouses-rest.inventory]
    [metabase.warehouses.core :as warehouses]
@@ -566,37 +568,51 @@
    [:columns          {:description "The columns of the representative table."}
     [:sequential
      [:map {:closed true}
-      [:name          :string]
-      [:base_type     :string]
-      [:semantic_type {:optional true} :string]
-      [:pk            {:optional    true
-                       :description (str "True for a primary key declared in the database or marked as an entity key "
-                                         "in Metabase.")}
+      [:name           :string]
+      [:base_type      :string]
+      [:semantic_type  {:optional true} :string]
+      [:pk             {:optional    true
+                        :description (str "True for a primary key declared in the database or marked as an entity key "
+                                          "in Metabase.")}
        :boolean]
       [:database_is_pk {:optional    true
                         :description (str "True only for a primary key declared in the database. Many warehouses do "
                                           "not enforce it.")}
        :boolean]
-      [:fk_target     {:optional true}
+      [:pk_enforced    {:optional    true
+                        :description "Whether the warehouse enforces this primary key, when known from table constraints."}
+       :boolean]
+      [:fk_target      {:optional true}
        [:map {:closed true}
         [:table_id ::lib.schema.id/table]
         [:schema   [:maybe :string]]
         [:table    :string]
         [:field    :string]]]]]]
-   [:estimated_rows   {:optional true, :description "Sum of the row estimates of the tables in one schema."} :int]
-   [:entity_type      {:optional true} :string]
-   [:data_layer       {:optional true} :string]
-   [:data_authority   {:optional true} :string]
-   [:data_source      {:optional true} :string]
-   [:transform_target {:optional true} :boolean]])
+   [:estimated_rows          {:optional true, :description "Sum of the row estimates of the tables in one schema."} :int]
+   [:estimated_bytes         {:optional true, :description "Sum of the byte size estimates of the tables in one schema."} :int]
+   [:table_type              {:optional true, :description "Normalized physical relation type of the representative table."} :string]
+   [:database_require_filter {:optional true, :description "True when queries against the representative table require a partition filter."} :boolean]
+   [:entity_type             {:optional true} :string]
+   [:data_layer              {:optional true} :string]
+   [:data_authority          {:optional true} :string]
+   [:data_source             {:optional true} :string]
+   [:transform_target        {:optional true} :boolean]])
 
 (defn- inventory-tables
   "The Tables of Database `id` that the current user can read, each with the `:fields` the user can see."
   [id include-hidden?]
   (let [tables           (cond->> (mi/readable (warehouses-rest.db/active-tables-for-database id))
-                           (not include-hidden?) (remove :visibility_type)
+                           (not include-hidden?) (remove #(= :hidden (:data_layer %)))
                            true                  vec)
-        fields           (warehouses-rest.db/active-top-level-fields-for-tables (mapv :id tables))
+        table-ids        (mapv :id tables)
+        fields           (warehouses-rest.db/active-top-level-fields-for-tables table-ids)
+        constraints      (warehouses-rest.db/table-constraints-for-tables table-ids)
+        pk-enforced      (into {}
+                               (keep (fn [{:keys [table_id constraint_type is_enforced]}]
+                                       (when (and (= "primary_key" constraint_type)
+                                                  (boolean? is_enforced))
+                                         [table_id is_enforced])))
+                               constraints)
         id->table        (m/index-by :id tables)
         ;; a foreign key to a field the user cannot see has no target here
         id->target       (into {}
@@ -609,7 +625,10 @@
                                fields)
         table-id->fields (group-by :table_id
                                    (for [field fields]
-                                     (m/assoc-some field :fk_target (id->target (:fk_target_field_id field)))))]
+                                     (m/assoc-some field
+                                                   :fk_target   (id->target (:fk_target_field_id field))
+                                                   :pk_enforced (when (:database_is_pk field)
+                                                                  (get pk-enforced (:table_id field))))))]
     (apply-sandbox-column-filter
      (for [table tables]
        (assoc table :fields (get table-id->fields (:id table) []))))))
@@ -641,6 +660,223 @@
                                          (inventory-tables id (boolean include-hidden))
                                          :max-tokens max-tokens
                                          :structure? (boolean include-structure))))
+
+;;; ------------------------------------------ GET /api/database/:id/catalog ------------------------------------------
+
+(mr/def ::catalog-fk-target
+  [:map {:closed true}
+   [:table_id ::lib.schema.id/table]
+   [:schema   [:maybe :string]]
+   [:table    :string]
+   [:column   :string]])
+
+(mr/def ::catalog-constraint
+  [:map {:closed true}
+   [:name            [:maybe :string]]
+   [:constraint_type [:enum "primary_key" "unique" "foreign_key" "check"]]
+   [:columns         [:sequential :string]]
+   [:target_schema   [:maybe :string]]
+   [:target_table    [:maybe :string]]
+   [:target_columns  [:maybe [:sequential :string]]]
+   [:check_clause    [:maybe :string]]
+   [:is_enforced     [:maybe :boolean]]
+   [:is_rely         [:maybe :boolean]]])
+
+(mr/def ::catalog-capability-status
+  [:map {:closed true}
+   [:status      [:enum "available" "unavailable" "unsupported"]]
+   [:source_view [:maybe :string]]
+   [:reason      [:maybe :string]]])
+
+(mr/def ::catalog-governance-tag
+  [:map {:closed true}
+   [:key   :string]
+   [:value [:maybe :string]]])
+
+(mr/def ::catalog-most-common-value
+  [:map {:closed true}
+   [:value     :any]
+   [:frequency number?]])
+
+(mr/def ::catalog-column-stats
+  [:map {:closed true}
+   [:null_fraction           {:optional true} [:maybe number?]]
+   [:distinct_count_estimate {:optional true} [:maybe number?]]
+   [:most_common_values      {:optional true} [:maybe [:sequential ::catalog-most-common-value]]]
+   [:min_value               {:optional true} :any]
+   [:max_value               {:optional true} :any]
+   [:histogram_bounds        {:optional true} [:maybe [:sequential :any]]]
+   [:native_enum_values      {:optional true} [:maybe [:sequential :string]]]
+   [:default_expression      {:optional true} [:maybe :string]]
+   [:compressed_bytes        {:optional true} [:maybe :int]]
+   [:uncompressed_bytes      {:optional true} [:maybe :int]]
+   [:check_definitions       {:optional true} [:maybe [:sequential :string]]]])
+
+(mr/def ::catalog-field-governance
+  [:map {:closed true}
+   [:tags             {:optional true} [:sequential ::catalog-governance-tag]]
+   [:is_masked        {:optional true} [:maybe :boolean]]
+   [:policy_name      {:optional true} [:maybe :string]]
+   [:masking_function {:optional true} [:maybe :string]]
+   [:policy_tags      {:optional true} [:sequential :string]]])
+
+(mr/def ::catalog-observed-join
+  [:map {:closed true}
+   [:target_schema   {:optional true} [:maybe :string]]
+   [:target_table    :string]
+   [:local_columns   {:optional true} [:sequential :string]]
+   [:target_columns  {:optional true} [:sequential :string]]
+   [:query_count_30d {:optional true} [:maybe :int]]])
+
+(mr/def ::catalog-table-usage
+  [:map {:closed true}
+   [:external_read_count_30d  {:optional true} [:maybe :int]]
+   [:distinct_query_users_30d {:optional true} [:maybe :int]]
+   [:last_queried_at          {:optional true} [:maybe :string]]
+   [:last_updated_at          {:optional true} [:maybe :string]]
+   [:live_tuple_estimate      {:optional true} [:maybe :int]]
+   [:last_analyzed_at         {:optional true} [:maybe :string]]
+   [:observed_joins           {:optional true} [:sequential ::catalog-observed-join]]
+   [:observed_filter_columns  {:optional true} [:sequential :string]]
+   [:observed_read_columns    {:optional true} [:map-of [:or :keyword :string] :int]]])
+
+(mr/def ::catalog-table-lineage
+  [:map {:closed true}
+   [:upstream_tables   {:optional true} [:sequential :string]]
+   [:downstream_tables {:optional true} [:sequential :string]]])
+
+(mr/def ::catalog-table-governance
+  [:map {:closed true}
+   [:tags                  {:optional true} [:sequential ::catalog-governance-tag]]
+   [:has_row_access_policy {:optional true} [:maybe :boolean]]
+   [:policy_names          {:optional true} [:sequential :string]]])
+
+(mr/def ::catalog-field
+  [:map {:closed true}
+   [:id                         ::lib.schema.id/field]
+   [:parent_id                  [:maybe ::lib.schema.id/field]]
+   [:name                       :string]
+   [:display_name               [:maybe :string]]
+   [:nfc_path                   [:maybe [:sequential :string]]]
+   [:description                [:maybe :string]]
+   [:database_type              [:maybe :string]]
+   [:base_type                  :string]
+   [:effective_type             [:maybe :string]]
+   [:coercion_strategy          [:maybe :string]]
+   [:semantic_type              [:maybe :string]]
+   [:position                   [:maybe :int]]
+   [:database_position          [:maybe :int]]
+   [:database_is_pk             :boolean]
+   [:database_is_nullable       [:maybe :boolean]]
+   [:database_required          [:maybe :boolean]]
+   [:database_indexed           [:maybe :boolean]]
+   [:database_partitioned       [:maybe :boolean]]
+   [:database_is_auto_increment [:maybe :boolean]]
+   [:database_is_generated      [:maybe :boolean]]
+   [:database_default           [:maybe :string]]
+   [:visibility_type            [:maybe :string]]
+   [:preview_display            [:maybe :boolean]]
+   [:fk_target_field_id         [:maybe ::lib.schema.id/field]]
+   [:fk_target                  [:maybe ::catalog-fk-target]]
+   [:last_analyzed              [:maybe ms/TemporalInstant]]
+   [:fingerprint                [:maybe ::lib.schema.metadata.fingerprint/fingerprint]]
+   [:has_field_values           [:maybe :string]]
+   [:values                     [:maybe ms/FieldValues]]
+   [:column_stats               [:maybe ::catalog-column-stats]]
+   [:governance                 [:maybe ::catalog-field-governance]]])
+
+(mr/def ::catalog-table
+  [:map {:closed true}
+   [:id                      ::lib.schema.id/table]
+   [:schema                  [:maybe :string]]
+   [:name                    :string]
+   [:display_name            [:maybe :string]]
+   [:description             [:maybe :string]]
+   [:entity_type             [:maybe :string]]
+   [:table_type              [:maybe :string]]
+   [:view_definition         [:maybe :string]]
+   [:estimated_row_count     [:maybe :int]]
+   [:estimated_bytes         [:maybe :int]]
+   [:table_last_altered_at   [:maybe ms/TemporalInstant]]
+   [:database_require_filter [:maybe :boolean]]
+   [:partition_by            [:maybe :string]]
+   [:clustering_columns      [:maybe [:sequential :string]]]
+   [:view_count              [:maybe :int]]
+   [:data_layer              [:maybe :string]]
+   [:data_authority          [:maybe :string]]
+   [:data_source             [:maybe :string]]
+   [:transform_target        [:maybe :boolean]]
+   [:is_writable             [:maybe :boolean]]
+   [:table_stats             [:maybe :map]]
+   [:usage                   [:maybe ::catalog-table-usage]]
+   [:lineage                 [:maybe ::catalog-table-lineage]]
+   [:governance              [:maybe ::catalog-table-governance]]
+   [:constraints             [:sequential ::catalog-constraint]]
+   [:fields                  [:sequential ::catalog-field]]])
+
+(mr/def ::catalog
+  [:map {:closed true}
+   [:id                     ::lib.schema.id/database]
+   [:name                   :string]
+   [:engine                 :string]
+   [:timezone               [:maybe :string]]
+   [:initial_sync_status    [:maybe :string]]
+   [:has_fingerprints       {:description "True when at least one returned Field has a stored Stage 1B fingerprint."}
+    :boolean]
+   [:internals_collected_at {:description "Timestamp when Stage 1B warehouse catalog internals were last collected."}
+    [:maybe ms/TemporalInstant]]
+   [:capabilities           {:description "Stage 1B system-catalog capability availability map for this Database."}
+    [:maybe [:map-of [:or :keyword :string] ::catalog-capability-status]]]
+   [:tables                 [:sequential ::catalog-table]]])
+
+(defn- catalog-response
+  "Build the lossless catalog response for Database `db`."
+  [db include-hidden? include-field-values?]
+  (let [tables           (cond->> (mi/readable (warehouses-rest.db/active-tables-for-database (:id db)))
+                           (not include-hidden?) (remove #(= :hidden (:data_layer %)))
+                           true                  vec)
+        table-ids        (mapv :id tables)
+        fields           (warehouses-rest.db/active-catalog-fields-for-tables table-ids)
+        table-id->fields (group-by :table_id fields)
+        tables-w-fields  (apply-sandbox-column-filter
+                          (for [table tables]
+                            (assoc table :fields (get table-id->fields (:id table) []))))
+        surviving-fids   (into []
+                               (comp (mapcat (comp warehouses-rest.catalog/prune-orphaned-nested-fields :fields))
+                                     (map :id)
+                                     (distinct))
+                               tables-w-fields)
+        constraints      (warehouses-rest.db/table-constraints-for-tables table-ids)
+        field-values     (if (and include-field-values? (seq surviving-fids))
+                           (warehouses-rest.db/full-field-values-for-fields surviving-fids)
+                           [])
+        db-internals     (warehouses-rest.db/database-internals-for-database (:id db))
+        table-internals  (if (seq table-ids)
+                           (warehouses-rest.db/table-internals-for-tables table-ids)
+                           [])
+        field-internals  (if (seq surviving-fids)
+                           (warehouses-rest.db/field-internals-for-fields surviving-fids)
+                           [])]
+    (warehouses-rest.catalog/catalog db tables-w-fields constraints field-values
+                                     {:database-internals   db-internals
+                                      :table-internals-rows table-internals
+                                      :field-internals-rows field-internals})))
+
+(api.macros/defendpoint :get "/:id/catalog" :- ::catalog
+  "Complete, unfolded, zero-drop metadata catalog of a `Database` from the Metabase application database.
+
+  Returns every readable active Table (with Stage 1A relation type, view SQL definition, storage/layout metadata, and
+  table constraints) and every visible active Field (including nested Fields with `parent_id` and `nfc_path`, Stage 1B
+  fingerprints, and inline cached FieldValues when the list has at most 200 distinct values). Hidden tables are left
+  out unless `include-hidden=true`."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ::lib.schema.id/database]]
+   {:keys [include-hidden include-field-values]}
+   :- [:map {:closed true}
+       [:include-hidden       {:default false} [:maybe ms/BooleanValue]]
+       [:include-field-values {:default true}  [:maybe ms/BooleanValue]]]]
+  (let [db (warehouses/get-database id)]
+    (catalog-response db (boolean include-hidden) (boolean include-field-values))))
 
 ;;; --------------------------------- GET /api/database/:id/autocomplete_suggestions ---------------------------------
 
@@ -1171,9 +1407,13 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/sync_schema" :- [:map {:closed true} [:status [:= :ok]]]
-  "Trigger a manual update of the schema metadata for this `Database`."
+  "Trigger a manual update of the schema metadata for this `Database`. Pass `scan=schema` to run structural metadata
+  sync only (Stage 1A), or `scan=full` to run metadata sync followed by Stage 1B analysis. When `scan` is omitted,
+  Databases configured with `is_full_sync=false` run metadata sync only."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
+                    [:id ms/PositiveInt]]
+   {:keys [scan]} :- [:map {:closed true}
+                      [:scan {:optional true} [:maybe [:enum "full" "schema"]]]]]
   (let [db (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))]
     (events/publish-event! :event/database-manual-sync {:object db :user-id api/*current-user-id*})
     (if-let [ex (try
@@ -1188,7 +1428,43 @@
       (throw (ex-info (ex-message ex) {:status-code 422}))
       (do
         (analytics/track-event! :snowplow/simple_event {:event "database_manual_sync" :target_id id})
-        (sync/schedule-database-sync! (u/the-id db))
+        (if scan
+          (sync/schedule-database-sync! (u/the-id db) {:scan (keyword scan)})
+          (sync/schedule-database-sync! (u/the-id db)))
+        {:status :ok}))))
+
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *analyze-async*
+  "Boolean indicating whether `POST /api/database/:id/analyze` runs asynchronously. Defaults to `true`. Rebind to
+  `false` in tests to run Stage 1B analysis synchronously."
+  true)
+
+(api.macros/defendpoint :post "/:id/analyze" :- [:map {:closed true} [:status [:= :ok]]]
+  "Trigger an explicit Stage 1B analysis for this `Database` without blocking Stage 1A metadata readers. By default
+  (`scan-rows=true`), collects zero-data-scan engine internals and runs row-sampling fingerprints and classification;
+  pass `scan-rows=false` to collect zero-data-scan engine internals only."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]
+   {:keys [scan-rows]} :- [:map {:closed true}
+                           [:scan-rows {:default true} [:maybe ms/BooleanValue]]]]
+  (let [db         (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))
+        scan-rows? (not (false? scan-rows))]
+    (if-let [ex (try
+                  (binding [driver.settings/*allow-testing-h2-connections* true
+                            driver.settings/*allow-testing-sqlite-connections* true]
+                    (driver.u/can-connect-with-details? (:engine db) (driver.conn/default-details db) :throw-exceptions))
+                  nil
+                  (catch Throwable e
+                    e))]
+      (throw (ex-info (ex-message ex) {:status-code 422}))
+      (do
+        (request/as-admin
+          (database-routing/with-anonymous-router-access
+            (if *analyze-async*
+              (sync/schedule-database-analyze! (u/the-id db) {:scan-rows scan-rows?})
+              (if scan-rows?
+                (sync/analyze-db-explicit! (u/the-id db))
+                (sync/analyze-internals-db-explicit! (u/the-id db))))))
         {:status :ok}))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API

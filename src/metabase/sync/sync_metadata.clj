@@ -13,6 +13,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.fetch-metadata :as fetch-metadata]
+   [metabase.sync.sync-metadata.constraints :as sync-constraints]
    [metabase.sync.sync-metadata.dbms-version :as sync-dbms-ver]
    [metabase.sync.sync-metadata.default-schema :as sync-default-schema]
    [metabase.sync.sync-metadata.fields :as sync-fields]
@@ -54,6 +55,10 @@
   (format "Total number of indexes sync''d %d, %d added and %d removed"
           total-indexes added-indexes removed-indexes))
 
+(defn- sync-constraints-summary [{:keys [total-constraints updated-constraints]}]
+  (format "Total number of table constraints sync''d %d, %d updated"
+          (or total-constraints 0) (or updated-constraints 0)))
+
 (defn- make-sync-steps [db-metadata]
   [(sync-util/create-sync-step "sync-dbms-version" sync-dbms-ver/sync-dbms-version! sync-dbms-version-summary)
    (sync-util/create-sync-step "sync-timezone" sync-tz/sync-timezone! sync-timezone-summary)
@@ -64,6 +69,8 @@
    (sync-util/create-sync-step "sync-fields" sync-fields/sync-fields! sync-fields-summary true)
    ;; Now for each table, sync the FKS. This has to be done after syncing all the fields to make sure target fields exist
    (sync-util/create-sync-step "sync-fks" sync-fks/sync-fks! sync-fks-summary)
+   ;; Sync table-level PK/unique/FK/check constraints if the driver supports them
+   (sync-util/create-sync-step "sync-constraints" sync-constraints/sync-constraints! sync-constraints-summary)
    ;; Sync index info if the database supports it
    (sync-util/create-sync-step "sync-indexes" sync-indexes/maybe-sync-indexes! sync-indexes-summary)
    ;; Sync the metabase metadata table if it exists.
@@ -133,4 +140,5 @@
      (let [remap-table (fetch-metadata/table-remapper database)]
        (sync-fields/sync-fields-for-table! database table remap-table)
        (sync-fks/sync-fks-for-table! database table)
+       (sync-constraints/sync-constraints-for-table! database table)
        (sync-indexes/maybe-sync-indexes-for-table! database table remap-table)))))

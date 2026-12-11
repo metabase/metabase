@@ -29,6 +29,7 @@
    [metabase.driver.sql.query-processor.like-escape-char-built-in :as like-escape-char-built-in]
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -318,6 +319,38 @@
   [database schemas tables]
   (sql-jdbc.execute/reducible-query database (get-tables-sql schemas tables)))
 
+(defn- enrich-postgres-tables
+  [^Connection conn syncable-schemas tables]
+  (if (or (empty? tables) (empty? syncable-schemas))
+    tables
+    (let [placeholders (str/join ", " (repeat (count syncable-schemas) "?"))
+          sql-str      (str "SELECT n.nspname AS schema,"
+                            " c.relname AS name,"
+                            " COALESCE(pv.definition, pmv.definition) AS view_definition,"
+                            " CASE WHEN c.relkind IN ('r', 'p', 'm') THEN pg_catalog.pg_total_relation_size(c.oid) END AS estimated_bytes,"
+                            " CASE WHEN c.relkind = 'p' THEN pg_catalog.pg_get_partkeydef(c.oid) END AS partition_by"
+                            " FROM pg_catalog.pg_class c"
+                            " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+                            " LEFT JOIN pg_catalog.pg_views pv ON pv.schemaname = n.nspname AND pv.viewname = c.relname"
+                            " LEFT JOIN pg_catalog.pg_matviews pmv ON pmv.schemaname = n.nspname AND pmv.matviewname = c.relname"
+                            " WHERE c.relkind IN ('r', 'p', 'v', 'f', 'm')"
+                            " AND n.nspname IN (" placeholders ")")
+          extra-by-key (try
+                         (into {}
+                               (map (fn [{:keys [schema name view_definition estimated_bytes partition_by]}]
+                                      [[schema name]
+                                       (cond-> {}
+                                         (not (str/blank? view_definition)) (assoc :view_definition (str/trim view_definition))
+                                         (some? estimated_bytes)            (assoc :estimated_bytes (long estimated_bytes))
+                                         (not (str/blank? partition_by))    (assoc :partition_by partition_by))]))
+                               (jdbc/query {:connection conn} (into [sql-str] syncable-schemas)))
+                         (catch Throwable e
+                           (log/debugf e "Optional Postgres Stage 1A table catalog enrichment skipped: %s" (ex-message e))
+                           {}))]
+      (mapv (fn [{:keys [schema name] :as table}]
+              (merge table (get extra-by-key [schema name])))
+            tables))))
+
 (defn- describe-syncable-tables
   [{driver :engine :as database}]
   (reify clojure.lang.IReduceInit
@@ -331,14 +364,15 @@
           rf
           init
           (when-let [syncable-schemas (seq (driver/syncable-schemas driver database))]
-            (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)]
-              (eduction
-               (comp (filter #(have-privilege-fn % :select))
-                     (map (fn [table]
-                            (-> table
-                                (dissoc :type)
-                                (assoc :is_writable (have-privilege-fn table :write))))))
-               (get-tables database syncable-schemas nil))))))))))
+            (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)
+                  active            (into []
+                                          (comp (filter #(have-privilege-fn % :select))
+                                                (map (fn [table]
+                                                       (-> table
+                                                           driver.s/with-normalized-table-type
+                                                           (assoc :is_writable (have-privilege-fn table :write))))))
+                                          (get-tables database syncable-schemas nil))]
+              (enrich-postgres-tables conn syncable-schemas active)))))))))
 
 (defmethod driver/describe-database* :postgres
   [_driver database]
@@ -468,6 +502,103 @@
                         (when schema-names [:in :fk_ns.nspname schema-names])]
                :order-by [:fk-table-schema :fk-table-name]}
               :dialect (sql.qp/quote-style driver)))
+
+(defn- split-unit-sep
+  [s]
+  (if (str/blank? s)
+    []
+    (str/split s #"\u001f")))
+
+(defn postgres-constraint-rows->entries
+  "Convert `pg_constraint` query rows into `:metabase.sync.schema/table-constraint-entry` maps."
+  [rows]
+  (into []
+        (keep (fn [{:keys [table_schema table_name name contype convalidated
+                           columns_str target_schema target_table target_columns_str check_clause]}]
+                (let [cols  (split-unit-sep columns_str)
+                      tcols (split-unit-sep target_columns_str)]
+                  (case contype
+                    "p" (when (seq cols)
+                          {:table-schema    table_schema
+                           :table-name      table_name
+                           :name            name
+                           :constraint-type "primary_key"
+                           :columns         cols
+                           :is-enforced     true})
+                    "u" (when (seq cols)
+                          {:table-schema    table_schema
+                           :table-name      table_name
+                           :name            name
+                           :constraint-type "unique"
+                           :columns         cols
+                           :is-enforced     true})
+                    "f" (when (and (seq cols) (seq tcols) (some? target_table))
+                          {:table-schema    table_schema
+                           :table-name      table_name
+                           :name            name
+                           :constraint-type "foreign_key"
+                           :columns         cols
+                           :target-schema   target_schema
+                           :target-table    target_table
+                           :target-columns  tcols
+                           :is-enforced     true})
+                    "c" (when-not (str/blank? check_clause)
+                          {:table-schema    table_schema
+                           :table-name      table_name
+                           :name            name
+                           :constraint-type "check"
+                           :columns         cols
+                           :check-clause    check_clause
+                           :is-enforced     (boolean (if (nil? convalidated) true convalidated))})
+                    nil))))
+        rows))
+
+(defmethod driver/describe-table-constraints :postgres
+  [driver database & {:keys [schema-names table-names]}]
+  (let [non-nil-schemas (seq (remove nil? schema-names))
+        non-nil-tables  (seq (remove nil? table-names))]
+    (if (or (and (some? schema-names) (empty? non-nil-schemas))
+            (and (some? table-names) (empty? non-nil-tables)))
+      []
+      (sql-jdbc.execute/do-with-connection-with-options
+       driver
+       database
+       nil
+       (fn [^Connection conn]
+         (try
+           (let [schema-clause (when non-nil-schemas
+                                 (str " AND ns.nspname IN (" (str/join ", " (repeat (count non-nil-schemas) "?")) ")"))
+                 table-clause  (when non-nil-tables
+                                 (str " AND rel.relname IN (" (str/join ", " (repeat (count non-nil-tables) "?")) ")"))
+                 sql-str       (str "SELECT ns.nspname AS table_schema,"
+                                    " rel.relname AS table_name,"
+                                    " c.conname AS name,"
+                                    " c.contype::text AS contype,"
+                                    " c.convalidated AS convalidated,"
+                                    " (SELECT COALESCE(string_agg(a.attname, chr(31) ORDER BY k.ord), '')"
+                                    "    FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)"
+                                    "    JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS columns_str,"
+                                    " pk_ns.nspname AS target_schema,"
+                                    " pk_rel.relname AS target_table,"
+                                    " (SELECT COALESCE(string_agg(a.attname, chr(31) ORDER BY k.ord), '')"
+                                    "    FROM unnest(c.confkey) WITH ORDINALITY AS k(attnum, ord)"
+                                    "    JOIN pg_catalog.pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum) AS target_columns_str,"
+                                    " CASE WHEN c.contype = 'c' THEN pg_catalog.pg_get_constraintdef(c.oid, true) END AS check_clause"
+                                    " FROM pg_catalog.pg_constraint c"
+                                    " JOIN pg_catalog.pg_class rel ON rel.oid = c.conrelid"
+                                    " JOIN pg_catalog.pg_namespace ns ON ns.oid = rel.relnamespace"
+                                    " LEFT JOIN pg_catalog.pg_class pk_rel ON pk_rel.oid = c.confrelid"
+                                    " LEFT JOIN pg_catalog.pg_namespace pk_ns ON pk_ns.oid = pk_rel.relnamespace"
+                                    " WHERE c.contype IN ('p', 'u', 'f', 'c')"
+                                    "   AND ns.nspname !~ '^information_schema|catalog_history|pg_'"
+                                    schema-clause
+                                    table-clause
+                                    " ORDER BY ns.nspname, rel.relname, c.conname")
+                 params        (vec (concat non-nil-schemas non-nil-tables))]
+             (postgres-constraint-rows->entries (jdbc/query {:connection conn} (into [sql-str] params))))
+           (catch Throwable e
+             (log/warnf e "Could not describe Postgres table constraints: %s" (ex-message e))
+             nil)))))))
 
 (defmethod sql-jdbc.sync/describe-indexes-sql :postgres
   [driver & {:keys [schema-names table-names]}]
@@ -2497,3 +2628,331 @@
 
 (defmethod driver/llm-sql-dialect-resource :postgres [_]
   "metabot/prompts/dialects/postgresql.md")
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                     Stage 1B Zero-Data-Scan Engine Internals                                   |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn- coerce-pg-stat-token
+  [tok typcategory]
+  (case typcategory
+    "N" (or (parse-long tok)
+            (when-let [d (parse-double tok)]
+              (when (Double/isFinite d) d))
+            tok)
+    "B" (case (u/lower-case-en tok)
+          ("t" "true" "1")  true
+          ("f" "false" "0") false
+          tok)
+    tok))
+
+(defn parse-pg-array-literal
+  "Parse a 1D PostgreSQL array literal string (such as `pg_stats.most_common_vals::text` or `histogram_bounds::text`)
+  into a vector of values coerced according to `typcategory` (`\"N\"` numeric, `\"B\"` boolean, or string)."
+  [raw typcategory]
+  (when (and (string? raw)
+             (>= (count raw) 2)
+             (str/starts-with? raw "{")
+             (str/ends-with? raw "}")
+             (not (str/starts-with? raw "{{")))
+    (let [inner (subs raw 1 (dec (count raw)))]
+      (if (str/blank? inner)
+        []
+        (loop [chars   (seq inner)
+               in-q?   false
+               was-q?  false
+               escaped false
+               cur     (StringBuilder.)
+               acc     []]
+          (if-not chars
+            (let [tok (.toString cur)
+                  v   (if (and (not was-q?) (= "NULL" tok))
+                        nil
+                        (coerce-pg-stat-token tok typcategory))]
+              (conj acc v))
+            (let [ch (first chars)]
+              (cond
+                escaped
+                (recur (next chars) in-q? was-q? false (.append cur ch) acc)
+
+                (and in-q? (= ch \\))
+                (recur (next chars) in-q? was-q? true cur acc)
+
+                (= ch \")
+                (recur (next chars) (not in-q?) true false cur acc)
+
+                (and (not in-q?) (= ch \,))
+                (let [tok (.toString cur)
+                      v   (if (and (not was-q?) (= "NULL" tok))
+                            nil
+                            (coerce-pg-stat-token tok typcategory))]
+                  (recur (next chars) false false false (StringBuilder.) (conj acc v)))
+
+                :else
+                (recur (next chars) in-q? was-q? false (.append cur ch) acc)))))))))
+
+(defn- compute-pg-ndv
+  [n-distinct reltuples mcvs]
+  (when (some? n-distinct)
+    (let [nd (double n-distinct)
+          rt (double (or reltuples 0.0))]
+      (cond
+        (>= nd 0.0) nd
+        (pos? rt)   (double (max 1 (Math/round (* (- nd) rt))))
+        (seq mcvs)  (double (count mcvs))
+        :else       nil))))
+
+(defn- compute-pg-min-max
+  [typcategory null-frac mcvs mcfs hbs]
+  (cond
+    (and (= "N" typcategory) (or (seq hbs) (seq mcvs)))
+    (let [nums (filter number? (concat mcvs hbs))]
+      (when (seq nums)
+        [(apply min nums) (apply max nums)]))
+
+    (seq hbs)
+    (let [hb-min (first hbs)
+          hb-max (peek hbs)]
+      (if (and (seq mcvs) (every? string? (concat mcvs [hb-min hb-max])))
+        (let [sorted (sort (concat mcvs [hb-min hb-max]))]
+          [(first sorted) (last sorted)])
+        [hb-min hb-max]))
+
+    (and (seq mcvs)
+         (every? string? mcvs)
+         (>= (+ (double (or null-frac 0.0)) (reduce + 0.0 (map double mcfs))) 0.999))
+    (let [sorted (sort mcvs)]
+      [(first sorted) (last sorted)])
+
+    :else
+    nil))
+
+(defn postgres-column-stats-rows->entries
+  "Pure helper combining `pg_stats` rows and `pg_enum`/`pg_attrdef` rows into Stage 1B `::column-stats-entry` maps."
+  [pg-stats-rows enum-default-rows]
+  (let [stats-by-col (into {}
+                           (keep (fn [{:keys [table_schema table_name column_name null_frac n_distinct reltuples
+                                              typcategory mcv_text mcf_text hb_text]}]
+                                   (when (and (not (str/blank? table_name)) (not (str/blank? column_name)))
+                                     (let [mcvs          (vec (remove nil? (parse-pg-array-literal mcv_text typcategory)))
+                                           mcfs          (vec (filter number? (parse-pg-array-literal mcf_text "N")))
+                                           hbs           (vec (remove nil? (parse-pg-array-literal hb_text typcategory)))
+                                           mcv-entries   (when (and (seq mcvs) (= (count mcvs) (count mcfs)))
+                                                           (clojure.core/mapv (fn [v f] {:value v, :frequency (double f)})
+                                                                              mcvs mcfs))
+                                           ndv           (compute-pg-ndv n_distinct reltuples mcvs)
+                                           [min-v max-v] (compute-pg-min-max typcategory null_frac mcvs mcfs hbs)]
+                                       [[table_schema table_name column_name]
+                                        (cond-> {:table-schema (not-empty table_schema)
+                                                 :table-name   table_name
+                                                 :column-name  column_name}
+                                          (some? null_frac) (assoc :null-fraction (double null_frac))
+                                          (some? ndv)       (assoc :distinct-count-estimate ndv)
+                                          (seq mcv-entries) (assoc :most-common-values mcv-entries)
+                                          (some? min-v)     (assoc :min-value min-v)
+                                          (some? max-v)     (assoc :max-value max-v)
+                                          (seq hbs)         (assoc :histogram-bounds hbs))]))))
+                           pg-stats-rows)
+        merged       (reduce (fn [acc {:keys [table_schema table_name column_name default_expression enum_labels_str]}]
+                               (if (or (str/blank? table_name) (str/blank? column_name))
+                                 acc
+                                 (let [k      [table_schema table_name column_name]
+                                       labels (when-not (str/blank? enum_labels_str)
+                                                (str/split enum_labels_str (re-pattern (str (char 31)))))
+                                       base   (get acc k {:table-schema (not-empty table_schema)
+                                                          :table-name   table_name
+                                                          :column-name  column_name})]
+                                   (assoc acc k (cond-> base
+                                                  (seq labels)
+                                                  (assoc :native-enum-values (vec labels))
+
+                                                  (not (str/blank? default_expression))
+                                                  (assoc :default-expression (str/trim default_expression)))))))
+                             stats-by-col
+                             enum-default-rows)]
+    (->> (vals merged)
+         (sort-by (juxt #(or (:table-schema %) "") :table-name :column-name))
+         vec)))
+
+(defmethod driver/describe-column-stats :postgres
+  [driver database & {:keys [schema-names table-names]}]
+  (let [non-nil-schemas (seq (remove nil? schema-names))
+        non-nil-tables  (seq (remove nil? table-names))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [s-clause  (when non-nil-schemas
+                         (str " AND s.schemaname IN (" (str/join ", " (repeat (count non-nil-schemas) "?")) ")"))
+             t-clause  (when non-nil-tables
+                         (str " AND s.tablename IN (" (str/join ", " (repeat (count non-nil-tables) "?")) ")"))
+             ns-clause (when non-nil-schemas
+                         (str " AND n.nspname IN (" (str/join ", " (repeat (count non-nil-schemas) "?")) ")"))
+             c-clause  (when non-nil-tables
+                         (str " AND c.relname IN (" (str/join ", " (repeat (count non-nil-tables) "?")) ")"))
+             params    (vec (concat non-nil-schemas non-nil-tables))
+             pg-stats  (driver.s/collect-capability
+                        "pg_stats"
+                        #(jdbc/query
+                          {:connection conn}
+                          (into [(str "SELECT s.schemaname AS table_schema,"
+                                      " s.tablename AS table_name,"
+                                      " s.attname AS column_name,"
+                                      " s.null_frac AS null_frac,"
+                                      " s.n_distinct AS n_distinct,"
+                                      " c.reltuples AS reltuples,"
+                                      " t.typcategory::text AS typcategory,"
+                                      " s.most_common_vals::text AS mcv_text,"
+                                      " s.most_common_freqs::text AS mcf_text,"
+                                      " s.histogram_bounds::text AS hb_text"
+                                      " FROM pg_catalog.pg_stats s"
+                                      " JOIN pg_catalog.pg_namespace n ON n.nspname = s.schemaname"
+                                      " JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = s.tablename"
+                                      " LEFT JOIN pg_catalog.pg_attribute a"
+                                      "   ON a.attrelid = c.oid AND a.attname = s.attname AND NOT a.attisdropped"
+                                      " LEFT JOIN pg_catalog.pg_type t ON t.oid = a.atttypid"
+                                      " WHERE NOT s.inherited"
+                                      "   AND s.schemaname !~ '^information_schema|catalog_history|pg_'"
+                                      s-clause
+                                      t-clause)]
+                                params)))
+             pg-enums  (driver.s/collect-capability
+                        "pg_enum_and_attrdef"
+                        #(jdbc/query
+                          {:connection conn}
+                          (into [(str "SELECT n.nspname AS table_schema,"
+                                      " c.relname AS table_name,"
+                                      " a.attname AS column_name,"
+                                      " pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS default_expression,"
+                                      " (SELECT string_agg(e.enumlabel, chr(31) ORDER BY e.enumsortorder)"
+                                      "    FROM pg_catalog.pg_enum e"
+                                      "   WHERE e.enumtypid = COALESCE(NULLIF(t.typbasetype, 0), NULLIF(t.typelem, 0), t.oid)) AS enum_labels_str"
+                                      " FROM pg_catalog.pg_attribute a"
+                                      " JOIN pg_catalog.pg_class c ON c.oid = a.attrelid"
+                                      " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+                                      " JOIN pg_catalog.pg_type t ON t.oid = a.atttypid"
+                                      " LEFT JOIN pg_catalog.pg_attrdef ad ON ad.adrelid = c.oid AND ad.adnum = a.attnum"
+                                      " WHERE a.attnum > 0"
+                                      "   AND NOT a.attisdropped"
+                                      "   AND c.relkind IN ('r', 'p', 'v', 'm', 'f')"
+                                      "   AND n.nspname !~ '^information_schema|catalog_history|pg_'"
+                                      "   AND (ad.oid IS NOT NULL"
+                                      "        OR EXISTS (SELECT 1 FROM pg_catalog.pg_enum e"
+                                      "                    WHERE e.enumtypid = COALESCE(NULLIF(t.typbasetype, 0), NULLIF(t.typelem, 0), t.oid)))"
+                                      ns-clause
+                                      c-clause)]
+                                params)))]
+         {:capabilities {"column_stats" (:capability pg-stats)
+                         "native_enums" (:capability pg-enums)}
+          :columns      (postgres-column-stats-rows->entries (:rows pg-stats) (:rows pg-enums))})))))
+
+(defn postgres-usage-rows->entries
+  "Pure helper combining `pg_stat_user_tables` rows and optional `pg_stat_statements` normalized query digest rows into
+  Stage 1B `::table-usage-and-lineage-entry` maps."
+  [stat-table-rows statement-rows]
+  (let [known-tables (->> stat-table-rows
+                          (keep (fn [{:keys [table_schema table_name]}]
+                                  (when-not (str/blank? table_name)
+                                    {:schema table_schema, :name table_name})))
+                          vec)
+        digest-map   (driver.s/extract-query-digest-stats known-tables statement-rows)]
+    (->> stat-table-rows
+         (keep (fn [{:keys [table_schema table_name read_count n_live_tup last_analyzed_at]}]
+                 (when-not (str/blank? table_name)
+                   (let [tkey       [(some-> table_schema not-empty u/lower-case-en) (u/lower-case-en table_name)]
+                         digest     (get digest-map tkey)
+                         analyzed-t (driver.s/->offset-datetime last_analyzed_at)]
+                     {:table-schema (not-empty table_schema)
+                      :table-name   table_name
+                      :usage        (cond-> {:external_read_count_30d (long (or read_count 0))}
+                                      (some? n_live_tup)                   (assoc :live_tuple_estimate (long n_live_tup))
+                                      analyzed-t                           (assoc :last_analyzed_at analyzed-t)
+                                      (seq (:observed_joins digest))       (assoc :observed_joins (:observed_joins digest))
+                                      (seq (:observed_filter_columns digest))
+                                      (assoc :observed_filter_columns (:observed_filter_columns digest)))}))))
+         (sort-by (juxt #(or (:table-schema %) "") :table-name))
+         vec)))
+
+(defmethod driver/describe-usage-and-lineage :postgres
+  [driver database & {:keys [schema-names table-names]}]
+  (let [non-nil-schemas (seq (remove nil? schema-names))
+        non-nil-tables  (seq (remove nil? table-names))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [s-clause   (when non-nil-schemas
+                          (str " AND schemaname IN (" (str/join ", " (repeat (count non-nil-schemas) "?")) ")"))
+             t-clause   (when non-nil-tables
+                          (str " AND relname IN (" (str/join ", " (repeat (count non-nil-tables) "?")) ")"))
+             params     (vec (concat non-nil-schemas non-nil-tables))
+             table-stat (driver.s/collect-capability
+                         "pg_stat_user_tables"
+                         #(jdbc/query
+                           {:connection conn}
+                           (into [(str "SELECT schemaname AS table_schema,"
+                                       " relname AS table_name,"
+                                       " (COALESCE(seq_scan, 0) + COALESCE(idx_scan, 0)) AS read_count,"
+                                       " n_live_tup,"
+                                       " GREATEST(last_analyze, last_autoanalyze) AS last_analyzed_at"
+                                       " FROM pg_catalog.pg_stat_user_tables"
+                                       " WHERE schemaname !~ '^information_schema|catalog_history|pg_'"
+                                       s-clause
+                                       t-clause)]
+                                 params)))
+             stmt-stat  (driver.s/collect-capability
+                         "pg_stat_statements"
+                         #(jdbc/query
+                           {:connection conn}
+                           ["SELECT query, calls FROM pg_stat_statements WHERE calls > 0 ORDER BY calls DESC LIMIT 500"]))]
+         {:capabilities {"table_usage"  (:capability table-stat)
+                         "query_digest" (:capability stmt-stat)}
+          :tables       (postgres-usage-rows->entries (:rows table-stat) (:rows stmt-stat))})))))
+
+(defn postgres-policy-rows->entries
+  "Pure helper converting PostgreSQL `pg_policy`/`pg_class` rows into Stage 1B `::table-governance-entry` maps."
+  [policy-rows]
+  (->> policy-rows
+       (filter #(not (str/blank? (:table_name %))))
+       (group-by (juxt :table_schema :table_name))
+       (keep (fn [[[schema table-name] rows]]
+               (let [policies (->> rows (keep :policy_name) (remove str/blank?) distinct sort vec)
+                     has-rls? (boolean (or (seq policies) (clojure.core/some :rls_enabled rows)))]
+                 (when has-rls?
+                   {:table-schema (not-empty schema)
+                    :table-name   table-name
+                    :governance   (cond-> {:has_row_access_policy true}
+                                    (seq policies) (assoc :policy_names policies))}))))
+       (sort-by (juxt #(or (:table-schema %) "") :table-name))
+       vec))
+
+(defmethod driver/describe-governance :postgres
+  [driver database & {:keys [schema-names table-names]}]
+  (let [non-nil-schemas (seq (remove nil? schema-names))
+        non-nil-tables  (seq (remove nil? table-names))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [ns-clause (when non-nil-schemas
+                         (str " AND n.nspname IN (" (str/join ", " (repeat (count non-nil-schemas) "?")) ")"))
+             c-clause  (when non-nil-tables
+                         (str " AND c.relname IN (" (str/join ", " (repeat (count non-nil-tables) "?")) ")"))
+             params    (vec (concat non-nil-schemas non-nil-tables))
+             pol-res   (driver.s/collect-capability
+                        "pg_policy"
+                        #(jdbc/query
+                          {:connection conn}
+                          (into [(str "SELECT n.nspname AS table_schema,"
+                                      " c.relname AS table_name,"
+                                      " c.relrowsecurity AS rls_enabled,"
+                                      " p.polname AS policy_name"
+                                      " FROM pg_catalog.pg_class c"
+                                      " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+                                      " LEFT JOIN pg_catalog.pg_policy p ON p.polrelid = c.oid"
+                                      " WHERE c.relkind IN ('r', 'p')"
+                                      "   AND n.nspname !~ '^information_schema|catalog_history|pg_'"
+                                      "   AND (c.relrowsecurity OR p.oid IS NOT NULL)"
+                                      ns-clause
+                                      c-clause
+                                      " ORDER BY n.nspname, c.relname, p.polname")]
+                                params)))]
+         {:capabilities {"row_access_policies" (:capability pol-res)}
+          :tables       (postgres-policy-rows->entries (:rows pol-res))})))))

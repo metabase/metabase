@@ -323,7 +323,13 @@
    [:data_layer              {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:owner_email             {:optional true} [:maybe :string]]
    [:owner_user_id           {:optional true} [:maybe ::lib.schema.id/user-or-older-export-id]]
-   [:transform_target        {:optional true} [:maybe :boolean]]])
+   [:transform_target        {:optional true} [:maybe :boolean]]
+   [:table_type              {:optional true} [:maybe :string]]
+   [:view_definition         {:optional true} [:maybe :string]]
+   [:estimated_bytes         {:optional true} [:maybe :int]]
+   [:table_last_altered_at   {:optional true} [:maybe ms/TemporalInstant]]
+   [:partition_by            {:optional true} [:maybe :string]]
+   [:clustering_columns      {:optional true} [:maybe [:sequential :string]]]])
 
 (mr/def ::table.create
   "What a caller gives to create a Table: the columns of an update without the `:id`, and its Database and name."

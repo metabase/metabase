@@ -21,7 +21,13 @@
    [:initial_sync_status     {:optional true} [:maybe :string]]
    [:field_order             {:optional true} [:maybe :keyword]]
    [:data_source             {:optional true} [:maybe :keyword]]
-   [:data_authority          {:optional true} [:maybe :keyword]]])
+   [:data_authority          {:optional true} [:maybe :keyword]]
+   [:table_type              {:optional true} [:maybe [:enum "table" "view" "materialized_view" "dynamic_table" "external_table" "foreign_table" "other"]]]
+   [:view_definition         {:optional true} [:maybe :string]]
+   [:estimated_bytes         {:optional true} [:maybe :int]]
+   [:table_last_altered_at   {:optional true} [:maybe ms/TemporalInstant]]
+   [:partition_by            {:optional true} [:maybe :string]]
+   [:clustering_columns      {:optional true} [:maybe [:sequential :string]]]])
 
 (mr/def ::scan-data-sensitivity-options
   "The options of a data sensitivity scan: `:force?` rescans `:PUBLIC` Fields and `:reset?` clears the classifier's
@@ -34,6 +40,12 @@
   "The options of a Database sync: a `:full` sync by default, or a `:schema` sync that skips analysis."
   [:maybe [:map {:closed true}
            [:scan {:optional true} [:maybe [:enum :schema :full]]]]])
+
+(mr/def ::analyze-database-options
+  "Options for a Stage 1B Database analysis: `:scan-rows` defaults to true; when false, runs zero-data-scan Stage 1B
+  warehouse catalog internals only without firing row-sampling fingerprint queries."
+  [:maybe [:map {:closed true}
+           [:scan-rows {:optional true} [:maybe :boolean]]]])
 
 (mr/def ::database-metadata-table
   "Schema for the expected output of `describe-database` for a Table."
@@ -48,7 +60,13 @@
    ;; for databases that support forcing query to include a filter (e.g: partitioned table on bigquery)
    [:database_require_filter {:optional true} [:maybe :boolean]]
    ;; `:description` in this case should be a column/remark on the Table, if there is one.
-   [:description             {:optional true} [:maybe :string]]])
+   [:description             {:optional true} [:maybe :string]]
+   [:table_type              {:optional true} [:maybe [:enum "table" "view" "materialized_view" "dynamic_table" "external_table" "foreign_table" "other"]]]
+   [:view_definition         {:optional true} [:maybe :string]]
+   [:estimated_bytes         {:optional true} [:maybe :int]]
+   [:table_last_altered_at   {:optional true} [:maybe ms/TemporalInstant]]
+   [:partition_by            {:optional true} [:maybe :string]]
+   [:clustering_columns      {:optional true} [:maybe [:sequential :string]]]])
 
 (mr/def ::database-metadata
   "Schema for the expected output of `describe-database`."
@@ -130,3 +148,154 @@
    [:pk-table-name   ::lib.schema.common/non-blank-string]
    [:pk-table-schema [:maybe ::lib.schema.common/non-blank-string]]
    [:pk-column-name  ::lib.schema.common/non-blank-string]])
+
+(mr/def ::table-constraint-entry
+  "Schema for an entry in the expected output of [[metabase.driver/describe-table-constraints]]."
+  [:map {:closed true}
+   [:table-schema    [:maybe ::lib.schema.common/non-blank-string]]
+   [:table-name      ::lib.schema.common/non-blank-string]
+   [:name            {:optional true} [:maybe :string]]
+   [:constraint-type [:enum "primary_key" "unique" "foreign_key" "check"]]
+   [:columns         [:sequential :string]]
+   [:target-schema   {:optional true} [:maybe :string]]
+   [:target-table    {:optional true} [:maybe :string]]
+   [:target-columns  {:optional true} [:maybe [:sequential :string]]]
+   [:check-clause    {:optional true} [:maybe :string]]
+   [:is-enforced     {:optional true} [:maybe :boolean]]
+   [:is-rely         {:optional true} [:maybe :boolean]]])
+
+;;; -------------------------------------------- Stage 1B Engine Internals --------------------------------------------
+
+(mr/def ::capability-status
+  "Availability record for a single Stage 1B warehouse system-catalog capability."
+  [:map {:closed true}
+   [:status      [:enum "available" "unavailable" "unsupported"]]
+   [:source_view {:optional true} [:maybe :string]]
+   [:reason      {:optional true} [:maybe :string]]])
+
+(mr/def ::most-common-value
+  "One precomputed `{:value, :frequency}` entry from warehouse optimizer statistics."
+  [:map {:closed true}
+   [:value     :any]
+   [:frequency number?]])
+
+(mr/def ::column-stats-entry
+  "Precomputed zero-data-scan column statistics, native enum values, and default expression for one column."
+  [:map {:closed true}
+   [:table-schema            [:maybe ::lib.schema.common/non-blank-string]]
+   [:table-name              ::lib.schema.common/non-blank-string]
+   [:column-name             ::lib.schema.common/non-blank-string]
+   [:null-fraction           {:optional true} [:maybe number?]]
+   [:distinct-count-estimate {:optional true} [:maybe number?]]
+   [:most-common-values      {:optional true} [:maybe [:sequential ::most-common-value]]]
+   [:min-value               {:optional true} :any]
+   [:max-value               {:optional true} :any]
+   [:histogram-bounds        {:optional true} [:maybe [:sequential :any]]]
+   [:native-enum-values      {:optional true} [:maybe [:sequential :string]]]
+   [:default-expression      {:optional true} [:maybe :string]]
+   [:compressed-bytes        {:optional true} [:maybe :int]]
+   [:uncompressed-bytes      {:optional true} [:maybe :int]]
+   [:check-definitions       {:optional true} [:maybe [:sequential :string]]]])
+
+(mr/def ::table-stats-entry
+  "Precomputed zero-data-scan physical or optimizer table-level metadata for one table."
+  [:map {:closed true}
+   [:table-schema [:maybe ::lib.schema.common/non-blank-string]]
+   [:table-name   ::lib.schema.common/non-blank-string]
+   [:table-stats  :map]])
+
+(mr/def ::describe-column-stats-result
+  "Schema for [[metabase.driver/describe-column-stats]]."
+  [:maybe
+   [:map {:closed true}
+    [:capabilities {:optional true} [:map-of [:or :keyword :string] ::capability-status]]
+    [:columns      {:optional true} [:sequential ::column-stats-entry]]
+    [:tables       {:optional true} [:sequential ::table-stats-entry]]]])
+
+(mr/def ::observed-join-entry
+  "One join pair observed in warehouse query history or normalized statement digests."
+  [:map {:closed true}
+   [:target_schema   {:optional true} [:maybe :string]]
+   [:target_table    :string]
+   [:local_columns   {:optional true} [:sequential :string]]
+   [:target_columns  {:optional true} [:sequential :string]]
+   [:query_count_30d {:optional true} [:maybe :int]]])
+
+(mr/def ::table-usage-payload
+  "30-day catalog usage and query digest statistics for one table."
+  [:map {:closed true}
+   [:external_read_count_30d  {:optional true} [:maybe :int]]
+   [:distinct_query_users_30d {:optional true} [:maybe :int]]
+   [:last_queried_at          {:optional true} [:maybe ms/TemporalInstant]]
+   [:last_updated_at          {:optional true} [:maybe ms/TemporalInstant]]
+   [:live_tuple_estimate      {:optional true} [:maybe :int]]
+   [:last_analyzed_at         {:optional true} [:maybe ms/TemporalInstant]]
+   [:observed_joins           {:optional true} [:sequential ::observed-join-entry]]
+   [:observed_filter_columns  {:optional true} [:sequential :string]]
+   [:observed_read_columns    {:optional true} [:map-of [:or :keyword :string] :int]]])
+
+(mr/def ::table-lineage-payload
+  "Upstream and downstream tables observed in native warehouse lineage views."
+  [:map {:closed true}
+   [:upstream_tables   {:optional true} [:sequential :string]]
+   [:downstream_tables {:optional true} [:sequential :string]]])
+
+(mr/def ::table-usage-and-lineage-entry
+  "One table's Stage 1B usage and lineage payload."
+  [:map {:closed true}
+   [:table-schema [:maybe ::lib.schema.common/non-blank-string]]
+   [:table-name   ::lib.schema.common/non-blank-string]
+   [:usage        {:optional true} [:maybe ::table-usage-payload]]
+   [:lineage      {:optional true} [:maybe ::table-lineage-payload]]])
+
+(mr/def ::describe-usage-and-lineage-result
+  "Schema for [[metabase.driver/describe-usage-and-lineage]]."
+  [:maybe
+   [:map {:closed true}
+    [:capabilities {:optional true} [:map-of [:or :keyword :string] ::capability-status]]
+    [:tables       {:optional true} [:sequential ::table-usage-and-lineage-entry]]]])
+
+(mr/def ::governance-tag
+  "One `{:key, :value}` governance tag or label attached to a table or column."
+  [:map {:closed true}
+   [:key   :string]
+   [:value [:maybe :string]]])
+
+(mr/def ::table-governance-payload
+  "Governance tags and row-level security policies on a table."
+  [:map {:closed true}
+   [:tags                  {:optional true} [:sequential ::governance-tag]]
+   [:has_row_access_policy {:optional true} [:maybe :boolean]]
+   [:policy_names          {:optional true} [:sequential :string]]])
+
+(mr/def ::column-governance-payload
+  "Governance tags, policy tags, and dynamic masking policies on a column."
+  [:map {:closed true}
+   [:tags             {:optional true} [:sequential ::governance-tag]]
+   [:is_masked        {:optional true} [:maybe :boolean]]
+   [:policy_name      {:optional true} [:maybe :string]]
+   [:masking_function {:optional true} [:maybe :string]]
+   [:policy_tags      {:optional true} [:sequential :string]]])
+
+(mr/def ::table-governance-entry
+  "Table governance entry returned by [[metabase.driver/describe-governance]]."
+  [:map {:closed true}
+   [:table-schema [:maybe ::lib.schema.common/non-blank-string]]
+   [:table-name   ::lib.schema.common/non-blank-string]
+   [:governance   ::table-governance-payload]])
+
+(mr/def ::column-governance-entry
+  "Column governance entry returned by [[metabase.driver/describe-governance]]."
+  [:map {:closed true}
+   [:table-schema [:maybe ::lib.schema.common/non-blank-string]]
+   [:table-name   ::lib.schema.common/non-blank-string]
+   [:column-name  ::lib.schema.common/non-blank-string]
+   [:governance   ::column-governance-payload]])
+
+(mr/def ::describe-governance-result
+  "Schema for [[metabase.driver/describe-governance]]."
+  [:maybe
+   [:map {:closed true}
+    [:capabilities {:optional true} [:map-of [:or :keyword :string] ::capability-status]]
+    [:tables       {:optional true} [:sequential ::table-governance-entry]]
+    [:columns      {:optional true} [:sequential ::column-governance-entry]]]])

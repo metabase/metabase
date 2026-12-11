@@ -816,3 +816,109 @@
                    :from            [[(t2/table-name :model/FieldValues) :v]]
                    :join            [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]]
                    :where           [:in :f.table_id table-ids]})))
+
+;;; -------------------------------------------- Table constraints --------------------------------------------
+
+(mu/defn active-table-ids-by-lower-schema-and-name
+  "A map of `[(lower-case schema) (lower-case name)]` to Table `:id` for the active synced Tables of `database-id`,
+  optionally narrowed to `table-ids`."
+  ([database-id :- ::lib.schema.id/database]
+   (active-table-ids-by-lower-schema-and-name database-id nil))
+  ([database-id :- ::lib.schema.id/database
+    table-ids   :- [:maybe [:sequential ::lib.schema.id/table]]]
+   (let [rows (t2/select [:model/Table :id :schema :name]
+                         {:where [:and
+                                  [:= :db_id database-id]
+                                  [:= :active true]
+                                  (when (seq table-ids)
+                                    [:in :id table-ids])]
+                          :order-by [[:id :asc]]})]
+     (reduce (fn [m {:keys [id schema name]}]
+               (let [k [(some-> schema u/lower-case-en) (u/lower-case-en name)]]
+                 (cond-> m (not (contains? m k)) (assoc k id))))
+             {}
+             rows))))
+
+(mu/defn table-constraints-for-tables
+  "All `:model/TableConstraint` rows belonging to `table-ids`, ordered deterministically."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (if (empty? table-ids)
+    []
+    (app-db/select-batched
+     #(t2/select :model/TableConstraint
+                 :table_id [:in %]
+                 {:order-by [[:table_id :asc] [:constraint_type :asc] [:name :asc] [:id :asc]]})
+     (distinct table-ids))))
+
+(mu/defn replace-table-constraints!
+  "Replace all `:model/TableConstraint` rows for `table-ids` with `rows` inside a single transaction."
+  [table-ids :- [:sequential ::lib.schema.id/table]
+   rows      :- [:sequential :map]]
+  (when (seq table-ids)
+    (t2/with-transaction [_conn]
+      (doseq [batch (partition-all app-db/delete-partition-size (distinct table-ids))]
+        (t2/delete! :model/TableConstraint :table_id [:in (vec batch)]))
+      (when (seq rows)
+        (app-db/create-batched! :model/TableConstraint rows {})))))
+
+;;; ----------------------------------------- Stage 1B Engine Internals -----------------------------------------
+
+(mu/defn active-tables-for-internals
+  "Active Tables (`:id`, `:schema`, `:name`) belonging to `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select [:model/Table :id :schema :name]
+             :db_id  database-id
+             :active true
+             {:order-by [[:id :asc]]}))
+
+(mu/defn active-top-level-field-ids-by-table-and-lower-name
+  "Map of `[table-id (lower-case field-name)]` to Field `:id` for active, top-level Fields of `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (if (empty? table-ids)
+    {}
+    (let [rows (app-db/select-batched
+                #(t2/select [:model/Field :id :table_id :name]
+                            :table_id               [:in %]
+                            :active                 true
+                            :parent_id              nil
+                            :is_defective_duplicate false
+                            {:order-by [[:id :asc]]})
+                (distinct table-ids))]
+      (reduce (fn [m {:keys [id table_id name]}]
+                (let [k [table_id (u/lower-case-en name)]]
+                  (cond-> m (not (contains? m k)) (assoc k id))))
+              {}
+              rows))))
+
+(mu/defn upsert-database-internals!
+  "Replace the `:model/DatabaseInternals` row for `database-id` with `capabilities` and `collected-at`."
+  [database-id  :- ::lib.schema.id/database
+   capabilities :- [:maybe :map]
+   collected-at :- ms/TemporalInstant]
+  (t2/with-transaction [_conn]
+    (t2/delete! :model/DatabaseInternals :db_id database-id)
+    (t2/insert! :model/DatabaseInternals {:db_id        database-id
+                                          :capabilities capabilities
+                                          :collected_at collected-at})))
+
+(mu/defn replace-table-internals!
+  "Replace all `:model/TableInternals` rows for `table-ids` with `rows` inside a single transaction."
+  [table-ids :- [:sequential ::lib.schema.id/table]
+   rows      :- [:sequential :map]]
+  (when (seq table-ids)
+    (t2/with-transaction [_conn]
+      (doseq [batch (partition-all app-db/delete-partition-size (distinct table-ids))]
+        (t2/delete! :model/TableInternals :table_id [:in (vec batch)]))
+      (when (seq rows)
+        (app-db/create-batched! :model/TableInternals rows {})))))
+
+(mu/defn replace-field-internals!
+  "Replace all `:model/FieldInternals` rows for `field-ids` with `rows` inside a single transaction."
+  [field-ids :- [:sequential ::lib.schema.id/field]
+   rows      :- [:sequential :map]]
+  (when (seq field-ids)
+    (t2/with-transaction [_conn]
+      (doseq [batch (partition-all app-db/delete-partition-size (distinct field-ids))]
+        (t2/delete! :model/FieldInternals :field_id [:in (vec batch)]))
+      (when (seq rows)
+        (app-db/create-batched! :model/FieldInternals rows {})))))

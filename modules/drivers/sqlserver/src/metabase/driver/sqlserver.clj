@@ -19,6 +19,7 @@
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
+   [metabase.driver.sql-jdbc.sync.interface :as sql-jdbc.sync.interface]
    [metabase.driver.sql.parameters.substitution :as sql.params.substitution]
    [metabase.driver.sql.pivot :as sql.pivot]
    [metabase.driver.sql.query-processor :as sql.qp]
@@ -26,6 +27,7 @@
    [metabase.driver.sql.query-processor.like-escape-char-built-in :as like-escape-char-built-in]
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -1875,6 +1877,110 @@
          (partition-by :index_name)
          (mapv index-rows->index))))
 
+(defn merge-sqlserver-catalog-info
+  "Pure helper merging SQL Server `sys.objects`/`sys.sql_modules` and optional `sys.dm_db_partition_stats` rows onto
+  `tables`."
+  [tables object-rows stats-rows]
+  (let [objs-by-key  (into {}
+                           (map (fn [{:keys [schema_name object_name modify_date view_definition]}]
+                                  [[schema_name object_name]
+                                   (cond-> {}
+                                     (not (str/blank? view_definition))
+                                     (assoc :view_definition (str/trim view_definition))
+
+                                     (driver.s/->offset-datetime modify_date)
+                                     (assoc :table_last_altered_at (driver.s/->offset-datetime modify_date)))]))
+                           object-rows)
+        stats-by-key (into {}
+                           (map (fn [{:keys [schema_name object_name row_count used_bytes]}]
+                                  [[schema_name object_name]
+                                   (cond-> {}
+                                     (some? used_bytes) (assoc :estimated_bytes (long used_bytes))
+                                     (some? row_count)  (assoc :estimated_row_count (long row_count)))]))
+                           stats-rows)]
+    (mapv (fn [{:keys [schema name] :as table}]
+            (let [k     [schema name]
+                  obj   (get objs-by-key k)
+                  stats (get stats-by-key k)]
+              (cond-> table
+                (:view_definition obj)              (assoc :view_definition (:view_definition obj))
+                (:table_last_altered_at obj)        (assoc :table_last_altered_at (:table_last_altered_at obj))
+                (some? (:estimated_bytes stats))    (assoc :estimated_bytes (:estimated_bytes stats))
+                (and (nil? (:estimated_row_count table))
+                     (some? (:estimated_row_count stats)))
+                (assoc :estimated_row_count (:estimated_row_count stats)))))
+          tables)))
+
+(defmethod sql-jdbc.sync.interface/enrich-active-tables :sqlserver
+  [_driver ^Connection conn tables]
+  (if (empty? tables)
+    tables
+    (let [object-rows (try
+                        (jdbc/query
+                         {:connection conn}
+                         [(str "SELECT s.name AS schema_name, o.name AS object_name, o.modify_date,"
+                               " m.definition AS view_definition"
+                               " FROM sys.objects o"
+                               " JOIN sys.schemas s ON s.schema_id = o.schema_id"
+                               " LEFT JOIN sys.sql_modules m ON m.object_id = o.object_id"
+                               " WHERE o.type IN ('U', 'V')")])
+                        (catch Throwable e
+                          (log/debugf e "Could not read SQL Server sys.objects / sys.sql_modules metadata")
+                          []))
+          stats-rows  (try
+                        (jdbc/query
+                         {:connection conn}
+                         [(str "SELECT s.name AS schema_name, o.name AS object_name,"
+                               " SUM(CASE WHEN ps.index_id IN (0, 1) THEN ps.row_count ELSE 0 END) AS row_count,"
+                               " SUM(ps.used_page_count) * 8192 AS used_bytes"
+                               " FROM sys.dm_db_partition_stats ps"
+                               " JOIN sys.objects o ON o.object_id = ps.object_id"
+                               " JOIN sys.schemas s ON s.schema_id = o.schema_id"
+                               " WHERE o.type IN ('U', 'V')"
+                               " GROUP BY s.name, o.name")])
+                        (catch Throwable e
+                          (log/debugf e "Could not read SQL Server sys.dm_db_partition_stats metadata")
+                          []))]
+      (merge-sqlserver-catalog-info tables object-rows stats-rows))))
+
+(defmethod driver/describe-table-constraints :sqlserver
+  [driver database & {:keys [schema-names table-names] :as options}]
+  (let [jdbc-constraints (vec ((get-method driver/describe-table-constraints :sql-jdbc) driver database options))
+        schema-allow     (when (some? schema-names) (set schema-names))
+        table-allow      (when (some? table-names) (set table-names))
+        check-entries    (try
+                           (sql-jdbc.execute/do-with-connection-with-options
+                            driver database nil
+                            (fn [^Connection conn]
+                              (->> (jdbc/query
+                                    {:connection conn}
+                                    [(str "SELECT s.name AS schema_name, o.name AS table_name,"
+                                          " cc.name AS constraint_name, cc.definition AS check_clause,"
+                                          " cc.is_disabled, c.name AS column_name"
+                                          " FROM sys.check_constraints cc"
+                                          " JOIN sys.objects o ON o.object_id = cc.parent_object_id"
+                                          " JOIN sys.schemas s ON s.schema_id = o.schema_id"
+                                          " LEFT JOIN sys.columns c"
+                                          "   ON c.object_id = cc.parent_object_id"
+                                          "  AND c.column_id = cc.parent_column_id")])
+                                   (keep (fn [{:keys [schema_name table_name constraint_name check_clause is_disabled column_name]}]
+                                           (when (and (not (str/blank? table_name))
+                                                      (not (str/blank? check_clause))
+                                                      (or (nil? schema-allow) (contains? schema-allow schema_name))
+                                                      (or (nil? table-allow) (contains? table-allow table_name)))
+                                             (cond-> {:table-schema    (not-empty schema_name)
+                                                      :table-name      table_name
+                                                      :constraint-type "check"
+                                                      :columns         (if (str/blank? column_name) [] [column_name])
+                                                      :check-clause    (str/trim check_clause)
+                                                      :is-enforced     (not (bit->bool is_disabled))}
+                                               (not (str/blank? constraint_name)) (assoc :name constraint_name)))))
+                                   vec)))
+                           (catch Throwable e
+                             (log/debugf e "Could not read SQL Server sys.check_constraints")
+                             []))]
+    (into jdbc-constraints check-entries)))
+
 (defmethod driver/llm-sql-dialect-resource :sqlserver [_]
   "metabot/prompts/dialects/sqlserver.md")
 
@@ -1904,3 +2010,264 @@
                   (update :update pos?)
                   (update :insert pos?)
                   (update :delete pos?))))))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                     Stage 1B Zero-Data-Scan Engine Internals                                   |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn sqlserver-stats-rows->entries
+  "Pure helper combining SQL Server `sys.dm_db_partition_stats`, `sys.default_constraints`, `sys.check_constraints`,
+  and `sys.extended_properties` (`MS_Description`) rows into Stage 1B `:tables` and `:columns` entries."
+  [partition-rows default-rows check-rows ext-prop-rows]
+  (let [tbl-acc (as-> {} acc
+                  (reduce (fn [m {:keys [schema_name table_name row_count used_page_count reserved_page_count]}]
+                            (if (str/blank? table_name)
+                              m
+                              (update m [schema_name table_name] merge
+                                      (cond-> {}
+                                        (some? row_count)           (assoc :row_count (long row_count))
+                                        (some? used_page_count)     (assoc :used_page_count (long used_page_count))
+                                        (some? reserved_page_count) (assoc :reserved_page_count (long reserved_page_count))))))
+                          acc
+                          partition-rows)
+                  (reduce (fn [m {:keys [schema_name table_name constraint_name definition is_not_trusted]}]
+                            (if (or (str/blank? table_name) (not (bit->bool is_not_trusted)))
+                              m
+                              (update-in m [[schema_name table_name] :untrusted_check_constraints]
+                                         (fnil conj [])
+                                         (or (not-empty constraint_name) (str/trim (str definition))))))
+                          acc
+                          check-rows)
+                  (reduce (fn [m {:keys [schema_name table_name column_name prop_value]}]
+                            (if (or (str/blank? table_name)
+                                    (not (str/blank? column_name))
+                                    (str/blank? (str prop_value)))
+                              m
+                              (assoc-in m [[schema_name table_name] :ms_description] (str/trim (str prop_value)))))
+                          acc
+                          ext-prop-rows))
+        col-acc (as-> {} acc
+                  (reduce (fn [m {:keys [schema_name table_name column_name definition]}]
+                            (if (or (str/blank? table_name)
+                                    (str/blank? column_name)
+                                    (str/blank? definition))
+                              m
+                              (assoc-in m [[schema_name table_name column_name] :default-expression]
+                                        (str/trim definition))))
+                          acc
+                          default-rows)
+                  (reduce (fn [m {:keys [schema_name table_name column_name definition]}]
+                            (if (or (str/blank? table_name)
+                                    (str/blank? column_name)
+                                    (str/blank? definition))
+                              m
+                              (update-in m [[schema_name table_name column_name] :check-definitions]
+                                         (fnil conj [])
+                                         (str/trim definition))))
+                          acc
+                          check-rows))]
+    {:tables  (->> (sort-by first tbl-acc)
+                   (keep (fn [[[schema table-name] stats]]
+                           (when (seq stats)
+                             {:table-schema (not-empty schema)
+                              :table-name   table-name
+                              :table-stats  stats})))
+                   vec)
+     :columns (->> (sort-by first col-acc)
+                   (keep (fn [[[schema table-name col-name] stats]]
+                           (when (seq stats)
+                             (merge {:table-schema (not-empty schema)
+                                     :table-name   table-name
+                                     :column-name  col-name}
+                                    stats))))
+                   vec)}))
+
+(defmethod driver/describe-column-stats :sqlserver
+  [driver database & {:keys [schema-names table-names]}]
+  (let [schema-allow (when (seq (remove nil? schema-names)) (set (remove nil? schema-names)))
+        table-allow  (when (seq (remove nil? table-names)) (set (remove nil? table-names)))
+        allow?       (fn [{:keys [schema_name table_name]}]
+                       (and (or (nil? schema-allow) (contains? schema-allow schema_name))
+                            (or (nil? table-allow) (contains? table-allow table_name))))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [part-res (driver.s/collect-capability
+                       "sys.dm_db_partition_stats"
+                       #(jdbc/query
+                         {:connection conn}
+                         [(str "SELECT s.name AS schema_name, o.name AS table_name,"
+                               " SUM(CASE WHEN ps.index_id IN (0, 1) THEN ps.row_count ELSE 0 END) AS row_count,"
+                               " SUM(ps.used_page_count) AS used_page_count,"
+                               " SUM(ps.reserved_page_count) AS reserved_page_count"
+                               " FROM sys.dm_db_partition_stats ps"
+                               " JOIN sys.objects o ON o.object_id = ps.object_id"
+                               " JOIN sys.schemas s ON s.schema_id = o.schema_id"
+                               " WHERE o.type IN ('U', 'V')"
+                               " GROUP BY s.name, o.name")]))
+             dflt-res (driver.s/collect-capability
+                       "sys.default_constraints"
+                       #(jdbc/query
+                         {:connection conn}
+                         [(str "SELECT s.name AS schema_name, o.name AS table_name,"
+                               " c.name AS column_name, dc.definition"
+                               " FROM sys.default_constraints dc"
+                               " JOIN sys.objects o ON o.object_id = dc.parent_object_id"
+                               " JOIN sys.schemas s ON s.schema_id = o.schema_id"
+                               " JOIN sys.columns c ON c.object_id = dc.parent_object_id"
+                               "                   AND c.column_id = dc.parent_column_id")]))
+             chk-res  (driver.s/collect-capability
+                       "sys.check_constraints"
+                       #(jdbc/query
+                         {:connection conn}
+                         [(str "SELECT s.name AS schema_name, o.name AS table_name,"
+                               " cc.name AS constraint_name, cc.definition, cc.is_not_trusted,"
+                               " c.name AS column_name"
+                               " FROM sys.check_constraints cc"
+                               " JOIN sys.objects o ON o.object_id = cc.parent_object_id"
+                               " JOIN sys.schemas s ON s.schema_id = o.schema_id"
+                               " LEFT JOIN sys.columns c ON c.object_id = cc.parent_object_id"
+                               "                        AND c.column_id = cc.parent_column_id")]))
+             ext-res  (driver.s/collect-capability
+                       "sys.extended_properties"
+                       #(jdbc/query
+                         {:connection conn}
+                         [(str "SELECT s.name AS schema_name, o.name AS table_name,"
+                               " c.name AS column_name, CAST(ep.value AS NVARCHAR(4000)) AS prop_value"
+                               " FROM sys.extended_properties ep"
+                               " JOIN sys.objects o ON o.object_id = ep.major_id"
+                               " JOIN sys.schemas s ON s.schema_id = o.schema_id"
+                               " LEFT JOIN sys.columns c ON c.object_id = ep.major_id AND c.column_id = ep.minor_id"
+                               " WHERE ep.class = 1 AND ep.name = 'MS_Description'")]))
+             {:keys [tables columns]} (sqlserver-stats-rows->entries
+                                       (filter allow? (:rows part-res))
+                                       (filter allow? (:rows dflt-res))
+                                       (filter allow? (:rows chk-res))
+                                       (filter allow? (:rows ext-res)))]
+         {:capabilities {"partition_stats"     (:capability part-res)
+                         "default_constraints" (:capability dflt-res)
+                         "check_constraints"   (:capability chk-res)
+                         "extended_properties" (:capability ext-res)}
+          :tables       tables
+          :columns      columns})))))
+
+(defn- latest-offset-datetime
+  [& vals]
+  (reduce (fn [^OffsetDateTime best raw]
+            (if-let [dt (driver.s/->offset-datetime raw)]
+              (if (or (nil? best) (.isAfter dt best)) dt best)
+              best))
+          nil
+          vals))
+
+(defn sqlserver-index-usage-rows->entries
+  "Pure helper converting SQL Server `sys.dm_db_index_usage_stats` rows into Stage 1B usage entries."
+  [usage-rows]
+  (->> usage-rows
+       (keep (fn [{:keys [schema_name table_name read_count last_user_seek last_user_scan last_user_lookup
+                          last_user_update]}]
+               (when-not (str/blank? table_name)
+                 (let [last-q (latest-offset-datetime last_user_seek last_user_scan last_user_lookup)
+                       last-u (driver.s/->offset-datetime last_user_update)]
+                   {:table-schema (not-empty schema_name)
+                    :table-name   table_name
+                    :usage        (cond-> {:external_read_count_30d (long (or read_count 0))}
+                                    last-q (assoc :last_queried_at last-q)
+                                    last-u (assoc :last_updated_at last-u))}))))
+       vec))
+
+(defmethod driver/describe-usage-and-lineage :sqlserver
+  [driver database & {:keys [schema-names table-names]}]
+  (let [schema-allow (when (seq (remove nil? schema-names)) (set (remove nil? schema-names)))
+        table-allow  (when (seq (remove nil? table-names)) (set (remove nil? table-names)))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [ius-res (driver.s/collect-capability
+                      "sys.dm_db_index_usage_stats"
+                      #(jdbc/query
+                        {:connection conn}
+                        [(str "SELECT s.name AS schema_name, o.name AS table_name,"
+                              " SUM(COALESCE(ius.user_seeks, 0) + COALESCE(ius.user_scans, 0) + COALESCE(ius.user_lookups, 0)) AS read_count,"
+                              " MAX(ius.last_user_seek) AS last_user_seek,"
+                              " MAX(ius.last_user_scan) AS last_user_scan,"
+                              " MAX(ius.last_user_lookup) AS last_user_lookup,"
+                              " MAX(ius.last_user_update) AS last_user_update"
+                              " FROM sys.dm_db_index_usage_stats ius"
+                              " JOIN sys.objects o ON o.object_id = ius.object_id"
+                              " JOIN sys.schemas s ON s.schema_id = o.schema_id"
+                              " WHERE ius.database_id = DB_ID() AND o.type IN ('U', 'V')"
+                              " GROUP BY s.name, o.name")]))
+             rows    (filter (fn [{:keys [schema_name table_name]}]
+                               (and (or (nil? schema-allow) (contains? schema-allow schema_name))
+                                    (or (nil? table-allow) (contains? table-allow table_name))))
+                             (:rows ius-res))]
+         {:capabilities {"index_usage_stats" (:capability ius-res)}
+          :tables       (sqlserver-index-usage-rows->entries rows)})))))
+
+(defn sqlserver-governance-rows->entries
+  "Pure helper converting SQL Server `sys.masked_columns` and `sys.security_policies` rows into Stage 1B governance
+  `:tables` and `:columns` entries."
+  [masked-rows policy-rows]
+  {:tables  (->> policy-rows
+                 (filter #(not (str/blank? (:table_name %))))
+                 (group-by (juxt :schema_name :table_name))
+                 (clojure.core/mapv
+                  (fn [[[schema table-name] rows]]
+                    (let [policies (->> rows (keep :policy_name) (remove str/blank?) distinct sort vec)]
+                      {:table-schema (not-empty schema)
+                       :table-name   table-name
+                       :governance   (cond-> {:has_row_access_policy true}
+                                       (seq policies) (assoc :policy_names policies))}))))
+   :columns (->> masked-rows
+                 (keep (fn [{:keys [schema_name table_name column_name is_masked masking_function]}]
+                         (when (and (not (str/blank? table_name))
+                                    (not (str/blank? column_name))
+                                    (or (nil? is_masked) (bit->bool is_masked)))
+                           (let [fn-str (not-empty (some-> masking_function str str/trim))]
+                             {:table-schema (not-empty schema_name)
+                              :table-name   table_name
+                              :column-name  column_name
+                              :governance   (cond-> {:is_masked true}
+                                              fn-str (assoc :masking_function fn-str
+                                                            :policy_name fn-str))}))))
+                 vec)})
+
+(defmethod driver/describe-governance :sqlserver
+  [driver database & {:keys [schema-names table-names]}]
+  (let [schema-allow (when (seq (remove nil? schema-names)) (set (remove nil? schema-names)))
+        table-allow  (when (seq (remove nil? table-names)) (set (remove nil? table-names)))
+        allow?       (fn [{:keys [schema_name table_name]}]
+                       (and (or (nil? schema-allow) (contains? schema-allow schema_name))
+                            (or (nil? table-allow) (contains? table-allow table_name))))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [mask-res (driver.s/collect-capability
+                       "sys.masked_columns"
+                       #(jdbc/query
+                         {:connection conn}
+                         [(str "SELECT s.name AS schema_name, o.name AS table_name,"
+                               " mc.name AS column_name, mc.is_masked, mc.masking_function"
+                               " FROM sys.masked_columns mc"
+                               " JOIN sys.objects o ON o.object_id = mc.object_id"
+                               " JOIN sys.schemas s ON s.schema_id = o.schema_id"
+                               " WHERE mc.is_masked = 1")]))
+             pol-res  (driver.s/collect-capability
+                       "sys.security_policies"
+                       #(jdbc/query
+                         {:connection conn}
+                         [(str "SELECT DISTINCT s.name AS schema_name, o.name AS table_name,"
+                               " pol.name AS policy_name"
+                               " FROM sys.security_policies pol"
+                               " JOIN sys.security_predicates sp ON sp.object_id = pol.object_id"
+                               " JOIN sys.objects o ON o.object_id = sp.target_object_id"
+                               " JOIN sys.schemas s ON s.schema_id = o.schema_id"
+                               " WHERE pol.is_enabled = 1")]))
+             {:keys [tables columns]} (sqlserver-governance-rows->entries
+                                       (filter allow? (:rows mask-res))
+                                       (filter allow? (:rows pol-res)))]
+         {:capabilities {"masked_columns"    (:capability mask-res)
+                         "security_policies" (:capability pol-res)}
+          :tables       tables
+          :columns      columns})))))

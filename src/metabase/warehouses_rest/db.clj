@@ -37,6 +37,64 @@
                                   {:order-by [[:table_id :asc] [:position :asc] [:name :asc]]})
                       table-ids))
 
+(mu/defn active-catalog-fields-for-tables
+  "Every active, non-sensitive, non-retired Field (including nested Fields with `parent_id`) of the Tables with
+  `table-ids`, in Table id, position, database position, name and id order."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched #(t2/select [:model/Field
+                                   :id :table_id :parent_id :name :display_name :nfc_path :description
+                                   :database_type :base_type :effective_type :coercion_strategy :semantic_type
+                                   :position :database_position :database_is_pk :database_is_nullable
+                                   :database_required :database_indexed :database_partitioned
+                                   :database_is_auto_increment :database_is_generated :database_default
+                                   :fk_target_field_id :last_analyzed :fingerprint :has_field_values
+                                   :visibility_type :preview_display]
+                                  :table_id               [:in %]
+                                  :active                 true
+                                  :is_defective_duplicate false
+                                  :visibility_type        [:not-in ["sensitive" "retired"]]
+                                  {:order-by [[:table_id :asc] [:position :asc] [:database_position :asc]
+                                              [:name :asc] [:id :asc]]})
+                      table-ids))
+
+(mu/defn table-constraints-for-tables
+  "The TableConstraint rows of the Tables with `table-ids`, ordered by Table id, constraint type, name and id."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched #(t2/select :model/TableConstraint
+                                  :table_id [:in %]
+                                  {:order-by [[:table_id :asc] [:constraint_type :asc] [:name :asc] [:id :asc]]})
+                      table-ids))
+
+(mu/defn full-field-values-for-fields
+  "The `:full` FieldValues rows (field_id, values, has_more_values, updated_at) for the Fields with `field-ids`."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (mdb/select-batched #(t2/select [:model/FieldValues :field_id :values :has_more_values :updated_at]
+                                  :field_id [:in %]
+                                  :type     :full
+                                  {:order-by [[:updated_at :asc] [:id :asc]]})
+                      field-ids))
+
+(mu/defn database-internals-for-database
+  "The `:model/DatabaseInternals` row for `database-id`, or nil when Stage 1B internals have not been collected."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select-one :model/DatabaseInternals :db_id database-id))
+
+(mu/defn table-internals-for-tables
+  "The `:model/TableInternals` rows for the Tables with `table-ids`, ordered by Table id and id."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched #(t2/select :model/TableInternals
+                                  :table_id [:in %]
+                                  {:order-by [[:table_id :asc] [:id :asc]]})
+                      table-ids))
+
+(mu/defn field-internals-for-fields
+  "The `:model/FieldInternals` rows for the Fields with `field-ids`, ordered by Field id and id."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (mdb/select-batched #(t2/select :model/FieldInternals
+                                  :field_id [:in %]
+                                  {:order-by [[:field_id :asc] [:id :asc]]})
+                      field-ids))
+
 (mu/defn active-visible-schemas-for-databases
   "The distinct Database id and schema pairs of the active, visible Tables of the Databases with `database-ids`."
   [database-ids :- [:sequential ::lib.schema.id/database]]
