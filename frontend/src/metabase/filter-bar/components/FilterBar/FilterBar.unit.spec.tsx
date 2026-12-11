@@ -326,6 +326,18 @@ describe("FilterBar", () => {
       expect(getPillTexts()).toEqual(["Active users"]);
     });
 
+    it("does not focus the bar when a pill is pressed", async () => {
+      await setup({ value: [leaf(mockFilter("status", "=", "paid"))] });
+      const operator = within(screen.getByTestId("filter-pill")).getByText(
+        "is",
+      );
+
+      await userEvent.pointer({ keys: "[MouseLeft>]", target: operator });
+
+      expect(getEditor()).not.toHaveFocus();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+    });
+
     it("does not call onChange while a filter is being typed", async () => {
       const { onChange } = await setup();
 

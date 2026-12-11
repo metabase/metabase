@@ -32,8 +32,23 @@ export const createDraftClick = <F>(context: ExtensionContext<F>) =>
       const { editor } = this;
       return [
         new Plugin({
+          // Focusing the bar on press would open the suggestions at the stale
+          // caret. Listening after ProseMirror's own listener (plugin views are
+          // created later) lets it still track the click.
+          view: ({ dom }) => {
+            const preventFocus = (event: MouseEvent) => {
+              const { target } = event;
+              if (target instanceof Element && target.closest(".node-pill")) {
+                event.preventDefault();
+              }
+            };
+            dom.addEventListener("mousedown", preventFocus);
+            return {
+              destroy: () => dom.removeEventListener("mousedown", preventFocus),
+            };
+          },
           props: {
-            handleClickOn: (_, __, node, nodePos, event) => {
+            handleClickOn: (view, __, node, nodePos, event) => {
               const token = isPillNode(node) ? getPillToken<F>(node) : null;
               const isOpaque = token !== null && token.content.type !== "parts";
               const part = getClickedPart(event);
@@ -46,6 +61,7 @@ export const createDraftClick = <F>(context: ExtensionContext<F>) =>
               if (field !== null) {
                 placeCaretInField(editor, field);
               }
+              view.focus();
               return true;
             },
           },
