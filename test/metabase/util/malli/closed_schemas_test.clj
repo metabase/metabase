@@ -75,6 +75,21 @@
         (mr/register! child [:map [:a :any]])
         (is (thrown-with-msg? clojure.lang.ExceptionInfo error (mu.closed-schemas/check-args `f args)))))))
 
+(mr/def ::cycle.typed.head
+  [:map [:tail {:optional true} [:ref ::cycle.typed.tail]]])
+
+(mr/def ::cycle.typed.tail
+  [:map [:head {:optional true} [:ref ::cycle.typed.head]]])
+
+(deftest first-key-of-a-walk-is-cached-test
+  (mu.closed-schemas/forget-results!)
+  (is (= [] (kinds ::cycle.typed.head)))
+  (let [cached (set (map second (keys (:by-key @@#'mu.closed-schemas/results))))]
+    (testing "a cycle does not cut short the key the walk starts from"
+      (is (contains? cached ::cycle.typed.head)))
+    (testing "it does cut short a key inside the cycle"
+      (is (not (contains? cached ::cycle.typed.tail))))))
+
 (defn- eval-error-message [form]
   (try
     (eval form)

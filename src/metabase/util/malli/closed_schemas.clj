@@ -146,7 +146,8 @@
 
 (defn- walk-registry-key
   "The result of the schema registered as `registry-key`: walked once per walk, and cached across walks unless a
-  cycle cut it short or the walk reached a schema that does not resolve yet."
+  cycle cut it short or the walk reached a schema that does not resolve yet. No cycle cuts short the first registry key
+  of a walk that has no result cut short before it, because no other registry key is in progress when it ends."
   [schema registry-key trail {:keys [in-progress cycles seen cut-short unresolved? cache-key], :as state}]
   (cond
     (external-registry-key? registry-key)
@@ -162,7 +163,7 @@
                        (when (contains? @cut-short registry-key)
                          (vswap! cycles conj registry-key))
                        result)
-                     (do
+                     (let [first-key? (and (empty? @in-progress) (empty? @cut-short))]
                        (vswap! in-progress conj registry-key)
                        (let [result (-> (if-let [dereffed (deref-safe schema)]
                                           (walk dereffed [] state)
@@ -173,7 +174,7 @@
                          (vswap! cycles disj registry-key)
                          (vswap! seen assoc registry-key result)
                          (cond
-                           (seq @cycles)
+                           (and (seq @cycles) (not first-key?))
                            (vswap! cut-short conj registry-key)
 
                            (and (not @unresolved?) (mr/registered-schema registry-key))
