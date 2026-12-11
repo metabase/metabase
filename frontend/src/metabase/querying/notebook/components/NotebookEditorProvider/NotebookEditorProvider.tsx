@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { OverlayStackItem } from "metabase/ui";
+import * as Lib from "metabase-lib";
 
 import { CloseModal } from "../../../components/expressions/Editor/CloseModal";
 
@@ -149,7 +150,7 @@ function isSameEditor(
     return false;
   }
   if (editor.target.type === "edit" && target.type === "edit") {
-    return editor.target.clause === target.clause;
+    return Lib.isSameClause(editor.target.clause, target.clause);
   }
   return editor.target.type === target.type;
 }

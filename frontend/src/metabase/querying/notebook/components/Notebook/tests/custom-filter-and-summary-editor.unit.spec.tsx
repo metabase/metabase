@@ -349,6 +349,28 @@ describe("Notebook > custom filter editor", () => {
     ).toBeInTheDocument();
   });
 
+  it("should keep a changed formula when its open pill is clicked after another step changes", async () => {
+    const { changeHostQuery } = setup();
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+
+    changeHostQuery((query) => {
+      const [, , , totalSum] = Lib.aggregations(query, 0);
+      return Lib.removeClause(query, 0, totalSum);
+    });
+    await userEvent.click(
+      within(getFilterStep()).getByText("Subtotal + Tax is greater than 100"),
+    );
+
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(screen.getByTestId("custom-expression-query-editor")).toHaveValue(
+      "[Subtotal] + [Tax] > 200",
+    );
+  });
+
   it("should close the editor when its filter is removed", async () => {
     const { getUpdatedQuery } = setup();
 
