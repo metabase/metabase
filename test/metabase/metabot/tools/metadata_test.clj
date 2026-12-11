@@ -13,6 +13,7 @@
    [metabase.metabot.tools.field-stats :as field-stats]
    [metabase.metabot.tools.metadata :as metadata-tools]
    [metabase.metabot.tools.util :as tools.u]
+   [metabase.permissions.core :as perms]
    [metabase.query-processor :as qp]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -489,6 +490,44 @@
                                                :result_metadata columns}]
       (t2/delete! :model/Card :id inner-id)
       (check-unrestricted-statistics outer-id statistics))))
+
+(deftest virtual-column-statistics-respect-blocked-source-tables-test
+  (testing "A question that reads a blocked table, directly or through a join, gets no statistics from
+            `get_field_values`; a question on an allowed table gets the same result as an admin"
+    (mt/with-premium-features #{:advanced-permissions}
+      (mt/with-temp-copy-of-db
+        (mt/with-no-data-perms-for-all-users!
+          (perms/set-table-permission! (perms/all-users-group) (mt/id :venues) :perms/view-data :unrestricted)
+          (perms/set-table-permission! (perms/all-users-group) (mt/id :venues) :perms/create-queries :query-builder)
+          (perms/set-table-permission! (perms/all-users-group) (mt/id :categories) :perms/view-data :blocked)
+          (perms/set-table-permission! (perms/all-users-group) (mt/id :categories) :perms/create-queries :no)
+          (let [mp           (mt/metadata-provider)
+                categories   (lib.metadata/table mp (mt/id :categories))
+                venues-query (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                joined-query (lib/join venues-query
+                                       (lib/join-clause categories
+                                                        [(lib/= (lib.metadata/field mp (mt/id :venues :category_id))
+                                                                (lib.metadata/field mp (mt/id :categories :id)))]))]
+            (doseq [[label query blocked?] [["a blocked table" (lib/query mp categories) true]
+                                            ["a join to a blocked table" joined-query true]
+                                            ["an allowed table" venues-query false]]]
+              (testing label
+                (let [query   (lib/aggregate query (lib/count))
+                      columns (mt/as-admin (-> query qp/process-query :data :results_metadata :columns))]
+                  (mt/with-temp [:model/Card {card-id :id} {:type :question :database_id (mt/id)
+                                                            :dataset_query query :result_metadata columns}]
+                    (mt/user-http-request :rasta :post (if blocked? 403 202) (str "card/" card-id "/query"))
+                    (doseq [profile [:document-generate-content :slackbot]]
+                      (testing profile
+                        (let [args         {:data_source "question" :source_id card-id :field_id "count"}
+                              unrestricted (mt/as-admin (invoke-metadata profile "get_field_values" args))
+                              result       (mt/with-test-user :rasta (invoke-metadata profile "get_field_values" args))]
+                          (is (some? (get-in unrestricted [:structured-output :value_metadata :statistics])))
+                          (if blocked?
+                            (is (= {:result-type :field-metadata :field_id "count" :reference_name "count"
+                                    :value_metadata nil}
+                                   (:structured-output result)))
+                            (is (= unrestricted result))))))))))))))))
 
 (deftest joined-metric-dimensions-round-trip-test
   (mt/as-admin
