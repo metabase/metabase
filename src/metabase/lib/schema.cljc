@@ -860,20 +860,18 @@
    [:ref ::query]
    [:fn {:error/message "native-only query"} native-only-query?]])
 
-(mr/def ::product-analysis
+(mr/def ::product-analysis.event
+  [:map
+   [:name       [:maybe :string]]
+   [:conditions [:sequential {:min 1} ::expression/boolean]]])
+
+(mr/def ::product-analysis.common
+  "What every kind of analysis saves."
   [:map {:closed true}
-   [:kind [:enum {:decode/normalize keyword} :habit]]
    [:base-query ::query]
    [:date-range :string]
    [:columns.person :string]
    [:columns.timestamp :string]
-   [:habit.active {:optional true} [:maybe [:map
-                                            [:name [:maybe :string]]
-                                            [:conditions [:sequential {:min 1}
-                                                          ::expression/boolean]]]]]
-   [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
-   [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]
-   [:breakout {:optional true} [:maybe ::breakout]]
    ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
    ;; analysis's color slot.
    [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
@@ -883,3 +881,19 @@
                                       ;; with a picked color wouldn't match its own schema once it's read.
                                       {:decode/normalize #(cond-> % (map? %) (update-keys common/normalize-string-key))}
                                       :string :string]]])
+
+(mr/def ::product-analysis.habit
+  [:merge
+   ::product-analysis.common
+   [:map {:closed true}
+    [:kind [:= {:decode/normalize keyword} :habit]]
+    [:habit.active {:optional true} [:maybe ::product-analysis.event]]
+    [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
+    [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]
+    [:breakout {:optional true} [:maybe ::breakout]]]])
+
+(mr/def ::product-analysis
+  "A saved analysis. Each kind has its own settings, so a setting of one kind isn't accepted on another."
+  [:multi {:dispatch      (fn [analysis] (some-> (:kind analysis) keyword))
+           :error/message "Invalid analysis :kind"}
+   [:habit ::product-analysis.habit]])

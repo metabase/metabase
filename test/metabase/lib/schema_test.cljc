@@ -453,3 +453,37 @@
                            :lib/type      :mbql.stage/native}]
                :lib/type :mbql/query}
               normalized)))))
+
+(defn- habit-analysis []
+  {:kind              "habit"
+   :base-query        (lib/query meta/metadata-provider (meta/table-metadata :orders))
+   :date-range        "past30days"
+   :columns.person    "USER_ID"
+   :columns.timestamp "CREATED_AT"
+   :habit.values      "count"
+   :granularity       "week"})
+
+(deftest ^:parallel product-analysis-kind-test
+  (let [normalize (fn [analysis] (lib/normalize ::lib.schema/product-analysis analysis))
+        error     (fn [analysis] (me/humanize (mr/explain ::lib.schema/product-analysis (normalize analysis))))]
+    (testing "an analysis is read by its kind, sent as a string or a keyword"
+      (doseq [kind ["habit" :habit]
+              :let [analysis (normalize (assoc (habit-analysis) :kind kind))]]
+        (is (=? {:kind :habit, :habit.values :count, :granularity :week}
+                analysis))
+        (is (not (mr/explain ::lib.schema/product-analysis analysis)))))
+    (testing "an unknown or a missing kind is not an analysis"
+      (is (= ["Invalid analysis :kind"]
+             (error (assoc (habit-analysis) :kind "determination"))))
+      (is (= ["Invalid analysis :kind"]
+             (error (dissoc (habit-analysis) :kind)))))
+    (testing "a kind requires its own settings"
+      (is (=? {:habit.values ["missing required key"]}
+              (error (dissoc (habit-analysis) :habit.values)))))
+    (testing "a setting that no kind has is not accepted"
+      (is (=? {:funnel.steps ["disallowed key"]}
+              (error (assoc (habit-analysis) :funnel.steps [])))))
+    (testing "the settings every kind shares are accepted"
+      (is (not (error (assoc (habit-analysis)
+                             :display.settings {:graph.show_values true}
+                             :display.colors   {"series" "#EF8C8C"})))))))
