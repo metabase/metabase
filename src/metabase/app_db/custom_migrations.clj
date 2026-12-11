@@ -20,6 +20,7 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.scheduler :as qs]
    [clojurewerkz.quartzite.triggers :as triggers]
+   [environ.core :as env]
    [medley.core :as m]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.custom-migrations.llm-providers :as llm-providers]
@@ -2418,8 +2419,7 @@
   (when (and (or (t2/exists? :setting {:where [:and
                                                [:= :key "git-sync-url"]
                                                [:or [:<> :value_with_aad ""] [:<> :value ""]]]})
-                 (config/config-str :mb-git-sync-url)
-                 (config/config-str :mb-remote-sync-url))
+                 (not-empty (or (env/env :mb-git-sync-url) (env/env :mb-remote-sync-url))))
              (official-content-exists?)
              (not (t2/exists? :setting :key "git-sync-mark-official")))
     (t2/query {:insert-into :setting
