@@ -30,7 +30,7 @@ Here's a basic Git integration workflow:
 4. Merge the pull request to your main branch.
 5. Your production Metabase (set to **Pull changes only**) pulls in the change.
 
-Two Metabases that point at the same branch share the same Library. A new Metabase has nothing to push, so its first pull doesn’t conflict.
+Two Metabases that point at the same branch share the same Library. A new Metabase has nothing to push, so its first pull doesn't conflict.
 
 ## Treat write access to your repository like admin access
 
@@ -60,8 +60,6 @@ Each Metabase syncs with one main branch, which is what people see by default. T
 ### Protect the main branch
 
 When your Metabase is set to **Pull and push changes**, you can turn on **Protect the main branch**. When you protect the main branch, you can't edit synced content on the main branch directly. Instead, you must make changes in [worktrees](#worktrees) and merge your changes into the main branch through a pull request.
-
-When the main branch has unpushed changes, you can't turn on **Protect the main branch**. Push your changes first.
 
 ## Setting up Git integration
 
@@ -117,7 +115,7 @@ In the Metabase that you use for development:
 
 1. Go to **Admin** > **Settings** > **Git integration**. You can also click **Set up git integration** at the bottom of the Data Studio sidebar.
 
-2. Under **How do you want to sync with git?**, select **Pull and push changes**.
+2. Under **How do you want to sync with git?**, select **Pull and push changes**. Metabase selects **Pull changes only** by default.
 
 3. Enter your repository URL:
 
@@ -140,7 +138,9 @@ In the Metabase that you use for development:
 
 7. Click **Set up git integration**.
 
-When you save, Metabase creates the Library if it doesn’t exist yet.
+When you save, Metabase creates the Library if it doesn't exist yet.
+
+Metabase also marks synced content as official by default. To change this setting, see [Marking synced content as official](#marking-synced-content-as-official).
 
 ### 4. Push your changes to your repository
 
@@ -180,7 +180,7 @@ In your production Metabase:
 
 1. Go to **Admin** > **Settings** > **Git integration**.
 
-2. Under **How do you want to sync with git?**, select **Pull changes only**.
+2. Under **How do you want to sync with git?**, make sure **Pull changes only** is selected. Metabase selects this option by default.
 
 3. Enter your repository URL:
 
@@ -201,7 +201,9 @@ In your production Metabase:
 
 By default, Metabase checks the branch for changes every five minutes. To stop automatic pulls, expand **Advanced** and turn off **Pull changes automatically**.
 
-A Metabase set to **Pull changes only** doesn’t create a Library of its own. It gets the Library from the pull.
+Metabase also marks synced content as official by default. To change this setting, see [Marking synced content as official](#marking-synced-content-as-official).
+
+A Metabase set to **Pull changes only** doesn't create a Library of its own. It gets the Library from the pull.
 
 At this point, you should be all set up. Exit Admin, then reload your browser. You should see the Library in your production Metabase.
 
@@ -386,7 +388,7 @@ Metabase checks out the worktree when you create it.
 ### Switch worktrees
 
 1. Go to **Data Studio** > **Worktrees**.
-2. Click the three-dot menu (**…**) next to a worktree and select **Check out**.
+2. Click the three-dot menu (**...**) next to a worktree and select **Check out**.
 
 To switch back to the main branch, click **Check out** next to the main branch. Changes you haven't pushed stay in the worktree when you switch.
 
@@ -421,7 +423,7 @@ After you merge, check out the main branch in Metabase and pull the changes. A p
 Deleting a worktree discards the changes you haven't pushed. The branch stays in your repository.
 
 1. Go to **Data Studio** > **Worktrees**.
-2. Click the three-dot menu (**…**) next to a worktree and select **Delete**.
+2. Click the three-dot menu (**...**) next to a worktree and select **Delete**.
 3. Click **Delete worktree**.
 
 ### Limitations
@@ -550,6 +552,27 @@ Collections
 ├── Mammoth Statistics
 └── Giant Sloth Statistics
 ```
+
+## Marking synced content as official
+
+Metabase can treat synced content as your official content. The **Mark synced content as official** setting is on by default when you set up Git integration for the first time. If you upgrade to Metabase 66 with Git integration already set up, and your Metabase has an Official collection or a verified item, Metabase turns the setting off so your existing official content stays official.
+
+To change this setting:
+
+1. Go to **Admin** > **Settings** > **Git integration**.
+2. Expand **Advanced**.
+3. Turn **Mark synced content as official** on or off.
+4. Click **Save changes**.
+
+When you turn **Mark synced content as official** on:
+
+- Your synced collections appear in the **Official collections** section of the navigation sidebar.
+- Collections that admins mark as [Official](../../exploration-and-organization/collections.md#official-collections) appear as regular collections.
+- [Content verification](../../exploration-and-organization/content-verification.md) is hidden. Verified items lose their checkmark, and the **Verify this item** option is removed.
+
+When the setting is off, synced collections appear in the **Collections** section, and Official collections and content verification work as usual.
+
+If you turn off Git integration, Metabase turns the setting back on.
 
 ## Turning off Git integration
 

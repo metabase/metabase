@@ -99,6 +99,8 @@ To pin an item, click the item's three-dot menu (**...**) and select **Pin this*
 
 Note that collections themselves can't be pinned. If you're running on a [Pro or Enterprise plan](https://www.metabase.com/pricing), admins can designate [Official Collections][official-collections].
 
+If you use [Git integration](../data-modeling/semantic-layer/git-integration.md) with **Mark synced content as official** turned on, Official collections look like regular collections, and synced collections are your official collections. See [Marking synced content as official](../data-modeling/semantic-layer/git-integration.md#marking-synced-content-as-official).
+
 ## Special collections
 
 ### Our analytics
