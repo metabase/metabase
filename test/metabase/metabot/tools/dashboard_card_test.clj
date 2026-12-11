@@ -637,9 +637,11 @@
       (mt/with-temp [:model/Card          {card-id :id}      {:display :pivot, :dataset_query pivoted}
                      :model/Dashboard     {dashboard-id :id} {}
                      :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
-        (is (pos-int? (count-shown (:output (run-card! [{:type "dashboard", :id dashboard-id}]
-                                                       {:dashcard_id dashcard-id
-                                                        :stages      [{"aggregation" [["count" {}]]}]})))))))))
+        (testing "the count is that of the card's plain grouped rows, without subtotals"
+          (is (= (count (mt/rows (qp/process-query grouped)))
+                 (count-shown (:output (run-card! [{:type "dashboard", :id dashboard-id}]
+                                                  {:dashcard_id dashcard-id
+                                                   :stages      [{"aggregation" [["count" {}]]}]}))))))))))
 
 (deftest leaves-user-state-alone-test
   (testing "Metabot's run stores no last-used filter values and adds no recent view of the card"

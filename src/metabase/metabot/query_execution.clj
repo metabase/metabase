@@ -217,7 +217,7 @@
         absolute-parameter-stages
         (cond-> native-cols
           (lib/update-query-stage -1 assoc :lib/stage-metadata (lib/->normalized-stage-metadata native-cols)))
-        ;; The stages read the plain rows of the card's breakouts, as a pivot card runs here without its totals
+        ;; The stages read the plain rows of the card's breakouts
         (lib/update-query-stage -1 dissoc :pivot)
         (update :stages into stages)
         ;; It describes the card's own columns, which an aggregating stage replaces
