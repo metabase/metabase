@@ -601,3 +601,12 @@
                 "ORDERS"
                 "T2"))
             [backend clause])))))
+
+(deftest ^:parallel replace-table-keeps-double-quoted-text-ending-in-braces-test
+  (testing "Double-quoted text ending in }} stays as written"
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (= "SELECT id FROM t2 WHERE name = \"a}}\" OR name = \"b\""
+               (#'source-swap.native/replace-table-in-native-sql
+                :mysql "SELECT id FROM orders WHERE name = \"a}}\" OR name = \"b\"" "orders" "t2"))
+            backend)))))

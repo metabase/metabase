@@ -221,22 +221,22 @@
                                                 :display-name card-tag-key})))]
         {:sql new-sql :template-tags new-tags}))))
 
-(defn- unquote-template-refs
-  "The SQL AST tool quotes identifiers containing special characters. Card template refs
-   like {{#123-slug}} get turned into \"{{#123-slug}}\", but they must be unquoted for the
-   native query processor to recognize them."
-  [sql]
-  (-> sql
-      (str/replace "\"{{" "{{")
-      (str/replace "}}\"" "}}")))
+(defn- unquote-card-ref
+  "Remove the double quotes that the SQL tools put around `table-name` when it is a card reference.
+
+   A card reference like {{#123-slug}} is not a valid SQL identifier, so it comes back as \"{{#123-slug}}\", which the
+   native query processor does not recognize. Any other quoted brackets in `sql` are left alone."
+  [sql table-name]
+  (cond-> sql
+    (re-matches #"\{\{#\d+(-[^}]*)?\}\}" table-name)
+    (str/replace (str "\"" table-name "\"") table-name)))
 
 (defn- restore-template-syntax
   "Replace the placeholders in `renamed-sql` with the `{{tags}}` and `[[optional clauses]]` they stand for."
-  [renamed-sql placeholders]
+  [renamed-sql placeholders tables]
   ;; The SQL AST tool quotes identifiers with special chars, but card template refs
   ;; like {{#123-slug}} must stay unquoted for the native query processor.
-  (-> renamed-sql
-      unquote-template-refs
+  (-> (reduce unquote-card-ref renamed-sql (distinct (map :table (vals tables))))
       (restore-placeholders placeholders)))
 
 (defn- rename-tables-in-place
@@ -245,7 +245,7 @@
   (try
     (let [{renamed :sql, :keys [reason detail]} (sql-tools/swap-tables driver sql tables {:alias? false})]
       (if renamed
-        (restore-template-syntax renamed placeholders)
+        (restore-template-syntax renamed placeholders tables)
         (log/debugf "Cannot rename tables in place (reason: %s, detail: %s), regenerating the SQL instead"
                     reason detail)))
     (catch Exception e
@@ -263,7 +263,7 @@
        ;; like {{#123}} which aren't valid SQL identifiers, and also when
        ;; only one of the two keys (qualified/unqualified) matches.
        {:allow-unused? true})
-      (restore-template-syntax placeholders)))
+      (restore-template-syntax placeholders tables)))
 
 (defn- replace-table-in-native-sql
   "Replace table names in native SQL, preserving template tags.
