@@ -78,6 +78,18 @@
   (grant-table-perms-to-roles! driver details roles)
   (grant-roles-to-user! driver details roles user-name))
 
+(defn- kill-login-sessions-sql
+  "SQL that ends the sessions running as `login`. A session that impersonates a user mapped to the login, such as a
+  pooled connection after `EXECUTE AS USER`, makes DROP LOGIN fail, and c3p0 closes the connections of a destroyed
+  pool on a background thread, so they can still be open when the roles are dropped."
+  [login]
+  (format (str "DECLARE @kill_sessions_sql NVARCHAR(MAX) = ''; "
+               "SELECT @kill_sessions_sql += 'BEGIN TRY KILL ' + CAST(session_id AS VARCHAR(10)) "
+               "+ ' END TRY BEGIN CATCH END CATCH; ' "
+               "FROM sys.dm_exec_sessions WHERE login_name = '%s' AND session_id <> @@SPID; "
+               "EXEC sp_executesql @kill_sessions_sql")
+          login))
+
 (defmethod tx/drop-roles! :sqlserver
   [driver details roles db-user]
   (let [spec (sql-jdbc.conn/connection-details->spec driver details)]
@@ -89,10 +101,12 @@
                            (format "REVOKE IMPERSONATE ON USER::%s FROM %s" user-name db-user)
                            (format "DROP ROLE IF EXISTS %s;" role-name)
                            (format "DROP USER IF EXISTS %s;" user-name)
+                           (kill-login-sessions-sql role-login)
                            (format "DROP LOGIN %s;" role-login)]]
           (jdbc/execute! spec [statement] {:transaction? false}))))
     (doseq [statement [(format "EXEC sp_droprolemember 'db_owner', %s" db-user)
                        (format "DROP USER IF EXISTS %s;" db-user)
+                       (kill-login-sessions-sql (str db-user "_login"))
                        (format "DROP LOGIN %s;" (str db-user "_login"))]]
       (jdbc/execute! spec [statement] {:transaction? false}))))
 
