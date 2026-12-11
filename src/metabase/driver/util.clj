@@ -25,7 +25,7 @@
    [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.http :as u.http]
-   [metabase.util.i18n :refer [deferred-tru trs]]
+   [metabase.util.i18n :refer [deferred-tru trs tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -186,39 +186,48 @@
   [:http-auth-url :oauth-token-url])
 
 (def ^:private file-database-drivers
-  "The drivers whose database can be a local file, which opens no network connection and so names no host.
-  [[validate-connection-hosts!]] refuses connection details of any other driver that name no host."
+  "The drivers whose database can be a local file, and whose connection details may therefore name no host. A driver
+  that derives from one of them counts as one of them."
   #{:h2 :sqlite})
 
+(defn- file-database-driver?
+  "Whether `driver` is, or derives from, one of [[file-database-drivers]]."
+  [driver]
+  (boolean (some #(isa? driver/hierarchy driver %) file-database-drivers)))
+
 (defn- hosts-metabase-will-connect-to
-  "The hosts Metabase itself resolves and connects to for `details`. With an SSH tunnel enabled Metabase connects to
-  the tunnel server and the tunnel server resolves the warehouse host on the far side, so `:host` is (legitimately)
-  often `localhost` there and only `:tunnel-host` is ours to check. That only holds for a driver that actually routes
-  its connection through the tunnel -- details are an open map, and for a driver that ignores the `:tunnel-*` keys
-  (BigQuery) believing them would leave the host it really connects to unchecked.
+  "The hosts Metabase itself resolves and connects to for `details`, as a map of two vectors:
+
+  - `:direct`, the hosts Metabase opens the connection to. With an SSH tunnel enabled Metabase connects to the tunnel
+    server and the tunnel server resolves the warehouse host on the far side, so `:host` is (legitimately) often
+    `localhost` there and only `:tunnel-host` is ours to check. That only holds for a driver that actually routes its
+    connection through the tunnel -- details are an open map, and for a driver that ignores the `:tunnel-*` keys
+    (BigQuery) believing them would leave the host it really connects to unchecked.
+  - `:named`, the hosts named in the client's connection parameters and the auth-provider URLs Metabase fetches.
 
   Eager on purpose: [[validate-connection-hosts!]] turns a failure to extract the hosts into a refusal, which it can
-  only do if the failure happens at the call and not later, when a lazy sequence is walked.
-
-  Throws when the details name no host and `driver` is not one of [[file-database-drivers]]: a client handed no host
-  picks one of its own."
+  only do if the failure happens at the call and not later, when a lazy sequence is walked."
   [driver details]
-  (let [hosts (if (and (:tunnel-enabled details)
-                       (driver/routes-connection-through-ssh-tunnel? driver))
-                (driver/hosts-from-details details [:tunnel-host])
-                ;; Fail closed if loading the driver or extracting its hosts fails. Falling back to generic keys here
-                ;; could turn a bug in a driver's implementation into an unchecked connection.
-                (vec (driver/connection-hosts driver details)))]
-    (when (and (empty? hosts)
-               (not-any? #(isa? driver/hierarchy driver %) file-database-drivers))
-      (throw (ex-info "The connection details name no host" {:driver driver})))
-    (into hosts
-          cat
-          ;; deliberately outside the tunnel branch: a tunnel rewrites the host detail, but the client still honors a
-          ;; host named in its connection parameters, so those are checked either way
-          [(driver/connection-parameter-hosts driver details)
-           (when (:use-auth-provider details)
-             (driver/hosts-from-details details auth-provider-url-detail-keys))])))
+  {:direct (if (and (:tunnel-enabled details)
+                    (driver/routes-connection-through-ssh-tunnel? driver))
+             (driver/hosts-from-details details [:tunnel-host])
+             ;; Fail closed if loading the driver or extracting its hosts fails. Falling back to generic keys here could
+             ;; turn a bug in a driver's implementation into an unchecked connection.
+             (vec (driver/connection-hosts driver details)))
+   ;; deliberately outside the tunnel branch: a tunnel rewrites the host detail, but the client still honors a host
+   ;; named in its connection parameters, so those are checked either way
+   :named  (into []
+                 cat
+                 [(driver/connection-parameter-hosts driver details)
+                  (when (:use-auth-provider details)
+                    (driver/hosts-from-details details auth-provider-url-detail-keys))])})
+
+(defn- no-direct-host-exception []
+  (let [message (tru "These connection details name no host that Metabase can check against the network policy.")]
+    (ex-info message
+             {:status-code 400
+              :message     message
+              :errors      {:host (tru "check your host settings")}})))
 
 (defn- blocked-network-address-exception []
   (let [message (str (deferred-tru "Cannot connect to a private or internal network address."))]
@@ -265,21 +274,22 @@
                   (:is_attached_dwh database))
                 (premium-features/has-attached-dwh?))))
 
-(defn stub?
-  "Whether `database` is a stub. A stub has no connection: its connection details were removed, or never given, so
-  there is nothing to connect to. `database` may be a Toucan row or a Lib metadata database, told apart as in
-  [[network-exempt-warehouse?]]."
-  [database]
+(mu/defn stub? :- :boolean
+  "Whether `database` is a stub: a placeholder whose connection details were removed or never given, which Metabase
+  does not connect to. `database` is a Toucan row (`:is_stub`) or a Lib metadata database (`:is-stub`); a row selected
+  without that column counts as not a stub."
+  [database :- :map]
   (boolean (if (= (:lib/type database) :metadata/database)
              (:is-stub database)
              (:is_stub database))))
 
-(defn check-not-stub!
+(mu/defn check-not-stub :- :nil
   "Throw a 400 if `database` is a [[stub?]]."
-  [database]
+  [database :- :map]
   (when (stub? database)
-    (throw (ex-info (str (deferred-tru "This database has placeholder connection details. Replace them with actual connection details to connect to it."))
-                    {:status-code 400, :database-id (:id database)}))))
+    (throw (ex-info
+            (tru "This database is a placeholder with no connection details, so Metabase does not connect to it.")
+            {:status-code 400, :database-id (:id database)}))))
 
 (defn do-with-database-network-policy
   "Impl for [[with-database-network-policy]]."
@@ -307,7 +317,10 @@
 
 (defn validate-connection-hosts!
   "Throw a 400 if `details` would have Metabase open a connection to an address disallowed by
-  [[driver.settings/warehouse-allowed-networks]]. Returns nil when the details are acceptable."
+  [[driver.settings/warehouse-allowed-networks]]. Under a policy other than `allow-all`, also throw a 400 when the
+  details name no host that Metabase connects to directly, unless `driver` is, or derives from, one of
+  [[file-database-drivers]]; hosts in connection parameters and auth-provider URLs do not count. Returns nil when the
+  details are acceptable."
   [driver details]
   (let [policy (effective-warehouse-allowed-networks)]
     (when (not= policy :allow-all)
@@ -315,8 +328,12 @@
                     (hosts-metabase-will-connect-to driver details)
                     (catch Throwable e
                       (log/error e "Could not determine the hosts a connection to this database would open")
-                      (throw (unknown-connection-hosts-exception e))))]
-        (when (some #(not (u.http/host-allowed-for-network-policy? policy %)) hosts)
+                      (throw (unknown-connection-hosts-exception e))))
+            {:keys [direct named]} hosts]
+        (when (and (empty? direct)
+                   (not (file-database-driver? driver)))
+          (throw (no-direct-host-exception)))
+        (when (some #(not (u.http/host-allowed-for-network-policy? policy %)) (concat direct named))
           (throw (blocked-network-address-exception)))))))
 
 (defn- fold-case

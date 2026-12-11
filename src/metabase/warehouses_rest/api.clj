@@ -1132,11 +1132,10 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [db (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))]
-    (events/publish-event! :event/database-manual-sync {:object db :user-id api/*current-user-id*})
     (if-let [ex (try
+                  (driver.u/check-not-stub db)
                   ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
                   ;; purposes of creating a new H2 database.
-                  (driver.u/check-not-stub! db)
                   (binding [driver.settings/*allow-testing-h2-connections* true
                             driver.settings/*allow-testing-sqlite-connections* true]
                     (driver.u/can-connect-with-details? (:engine db) (driver.conn/default-details db) :throw-exceptions))
@@ -1145,6 +1144,7 @@
                     e))]
       (throw (ex-info (ex-message ex) {:status-code 422}))
       (do
+        (events/publish-event! :event/database-manual-sync {:object db :user-id api/*current-user-id*})
         (analytics/track-event! :snowplow/simple_event {:event "database_manual_sync" :target_id id})
         (sync/schedule-database-sync! (u/the-id db))
         {:status :ok}))))

@@ -849,20 +849,27 @@
   [_driver _details]
   [])
 
+(driver/register! ::h2-child, :parent :h2)
+
 (deftest validate-connection-hosts!-no-hosts-test
   (doseq [policy ["external-only" "allow-private"]]
     (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks policy]
-      (testing (str policy ": connection details that name no host are refused, whichever driver reads them")
+      (testing (str policy ": details with no host to connect to are refused, unless the driver is H2 or SQLite")
         (doseq [[driver details] [[::no-hosts-driver {:host "8.8.8.8"}]
                                   ;; the tunnel host is the one Metabase connects to
                                   [:postgres {:tunnel-enabled true :host "8.8.8.8"}]]]
           (testing (pr-str driver details)
+            (is (=? {:status-code 400
+                     :errors      {:host "check your host settings"}}
+                    (ssrf-error #(driver.u/validate-connection-hosts! driver details))))
             (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                  #"could not apply security policy"
+                                  #"name no host that Metabase can check against the network policy"
                                   (driver.u/validate-connection-hosts! driver details))))))
       (testing (str policy ": a database that is a local file names no host and is not refused")
         (is (nil? (driver.u/validate-connection-hosts! :h2 {:db "file:/tmp/sample.db"})))
-        (is (nil? (driver.u/validate-connection-hosts! :sqlite {:db "/tmp/whatever.db"}))))))
+        (is (nil? (driver.u/validate-connection-hosts! :sqlite {:db "/tmp/whatever.db"})))
+        (testing "nor is one for a driver derived from H2 or SQLite"
+          (is (nil? (driver.u/validate-connection-hosts! ::h2-child {:db "file:/tmp/sample.db"})))))))
   (testing "allow-all extracts no hosts, so it refuses nothing"
     (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks "allow-all"]
       (is (nil? (driver.u/validate-connection-hosts! ::no-hosts-driver {}))))))

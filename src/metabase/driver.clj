@@ -337,7 +337,7 @@
   or derived vendor endpoints.
 
   Returning an empty collection says these details name nowhere at all. Under a network policy other than `allow-all`
-  that is a refusal, except for a driver whose database can be a local file (H2, SQLite). Details that merely leave
+  that is a refusal, unless the driver is `:h2` or `:sqlite` or derives from one of them. Details that merely leave
   the host out still name somewhere: a client substitutes a default of its own, which is why the `:sql-jdbc`
   implementation reads the connection string it builds rather than the details alone. When the hosts cannot be worked
   out, throw; Metabase turns that into a refusal."
