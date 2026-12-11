@@ -170,10 +170,7 @@ const setup = async ({
   setupTableEndpoints(TEST_TABLE);
 
   if (cardQueryError) {
-    setupCardQueryErrorEndpoint(TEST_CARD, {
-      status: 500,
-      error: cardQueryError,
-    });
+    setupCardQueryErrorEndpoint(TEST_CARD, { error: cardQueryError });
   } else {
     setupCardQueryEndpoints(TEST_CARD, TEST_DATASET);
   }
