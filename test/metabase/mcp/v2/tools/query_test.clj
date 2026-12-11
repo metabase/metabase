@@ -203,11 +203,11 @@
     (mt/with-current-user (mt/user->id :rasta)
       (mt/with-model-cleanup [:model/McpQueryHandle]
         (doseq [validate-only? [true false]]
-          (let [query (orders-query {:aggregation [["count" {}]], :limit 1})
-                body  (payload (call! (str (random-uuid)) {:query query, :validate_only validate-only?}))]
-            (is (string? (:query_handle body)))
-            (is (= 1 (count (:notebook_warnings body))))
-            (is (some #(str/includes? % "stages[0].limit") (:notebook_warnings body)))))))))
+          (testing (str "validate_only " validate-only?)
+            (let [query (orders-query {:aggregation [["count" {}]], :limit 1})]
+              (is (=? {:query_handle      string?
+                       :notebook_warnings [#(str/includes? % "stages[0].limit")]}
+                      (payload (call! (str (random-uuid)) {:query query, :validate_only validate-only?})))))))))))
 
 ;;; ------------------------------------------------ Cursor paging -------------------------------------------------
 
