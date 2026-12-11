@@ -187,6 +187,8 @@ export function useLoadQuestion({
       // The question exists but its query failed on the server (a 5xx): show
       // the query error, as the query builder does, not "Question not found".
       if (isQuestionLoaded && !isGuestEmbedLoadingError) {
+        componentPerformance?.recordMark("query_end");
+        componentPerformance?.finish({ result: "failure", error: "query" });
         mergeQuestionState({ queryResults: [{ error: err }] });
         setIsLoadInFlight(false);
         return {};
