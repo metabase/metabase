@@ -27,7 +27,7 @@ To create a progress bar you'll need:
   | --------------- | ---------------- | ------------ |
   | 4910            | 17.32            | 173          |
 
-- A goal value. The goal value can be a positive number or a value from another column in the same query, see [Set progress bar goal](#set-goal-for-a-progress-bar).
+- A goal value. The goal value can be a positive number, a value from another column in the same query, or a value from another question. See [Set progress bar goal](#set-goal-for-a-progress-bar).
 
   The goal is set in the [chart options](#progress-bar-options).
 
@@ -46,26 +46,22 @@ Once you've built the query that returns data in the appropriate shape, you can 
 3. To set the bar's goal and metric, click the **gear** icon in the bottom left to open the settings sidebar.
 4. In the "Display" bar in the settings sidebar, choose the column to use as a metric and the column or number to use as a goal. See [Set a goal](#set-goal-for-a-progress-bar).
 
-   If your query only returns one number, you'll only be able to set a constant goal.
+   If your query only returns one number, you can set a constant goal or use a value from another question.
 
 ## Set goal for a progress bar
 
-You can set a constant goal (e.g., 5000) or a custom goal based on another column.
+You can set a constant goal (for example, 5000), or take the goal from another column or from another question.
 
 ### Use a constant goal
 
 To set a constant goal for the progress bar:
 
 1. While viewing the progress bar, click the **Gear** icon in bottom left to open settings.
-2. On the display tab, click the **Goal** dropdown and select **Custom value**.
-
-   If your query result contains only a single column, you won't see the column dropdown, and instead you'll just see a field to enter your constant goal.
-
-3. Enter the goal value.
+2. On the **Display** tab, enter the goal value in the **Goal** field.
 
 ### Use another column as the goal
 
-The custom goal has to come from a column in the same query, so your query has to return the result in the form of:
+To use another column as the goal, your query has to return both columns in one row:
 
 | Value | Goal |
 | ----- | ---- |
@@ -82,23 +78,20 @@ Note that both columns are computed fields here, one for 2024 and one for the cu
 Once you have a column that you want to use, set it as a goal:
 
 1. While viewing the progress bar visualization, click on the **Gear** icon in bottom left to open settings.
-2. On the display tab, select the columns you want to serve as the value and the goal.
+2. On the **Display** tab, select the column you want to serve as the value.
+3. In the **Goal** field, click the **Pick a dynamic value** icon, then select **Value from this question** and the column you want to serve as the goal.
 
 ![Set custom goal for progress bar](https://cdn.metabase.com/docs/ffc173e387d1fc5f8c867acfe96bcadf34bde46442daeba24c4e267de900986a/progress-set-custom-goal.png)
 
 ### Use another query's result as the goal
 
-To use the result of another query as the goal value for the progress bar, you'll first need to bring this value into your query as a column, then select that newly added column as the goal value in progress bar settings. In the query builder, you can bring in a result from another question using a join on `1=1`:
+To take the goal from a metric, a measure, or a saved question:
 
-1. Create a separate question returning a single number: your dynamic goal.
-2. Create a new question. This question should return the metric you want to compare to the goal. This is the question you'll visualize as a progress bar.
-3. [Join](../query-builder/join.md) this question to the question containing your dynamic goal from step 1. Join the question using a custom expression `1` for both sides of the join. See [joins with custom expressions](../query-builder/join.md#joins-with-custom-expressions).
+1. While viewing the progress bar, click the **Gear** icon in bottom left to open settings.
+2. On the **Display** tab, in the **Goal** field, click the **Pick a dynamic value** icon.
+3. Select **Value from another question**, then pick the source and the column that holds the goal.
 
-   This join should add the dynamic goal as a new column to your query.
-
-   ![Dynamic goal in the query builder](https://cdn.metabase.com/docs/018a2a298ba20328be43e2628cdf9249daa00bac86f6751d54a175e01917cdba/progress-bar-dynamic.png)
-
-4. Set the visualization to a [progress bar](#create-a-progress-bar) and [set the dynamic goal column as the goal](#use-another-column-as-the-goal).
+When the result of the source changes, the goal changes with it. The source must return a single row. If Metabase can't get the value, the progress bar shows **Goal: Not set**. For which sources you can use, and how the goal updates, see [Use a value from another question as the goal](./visualization-settings/goal-lines.md#use-a-value-from-another-question-as-the-goal).
 
 ## Progress bar options
 
