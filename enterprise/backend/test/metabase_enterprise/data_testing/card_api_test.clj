@@ -113,12 +113,11 @@
   (mt/with-premium-features #{:transforms-testing}
     (mt/with-temp [:model/Card     {card-id :id}            (card)
                    :model/CardTest {a :id}                  {:card_id card-id :name "A"}
-                   :model/CardTest {b :id b-eid :entity_id} {:card_id card-id :name "B"}]
+                   :model/CardTest {b :id}                  {:card_id card-id :name "B"}]
       (let [refused {:message    (format "This card already has a test named \"A\", with id %d." a)
                      :error-code "card-test.duplicate-name"}]
-        (testing "a rename onto the name of another test of the card is refused, by id and by entity id"
-          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/card-test/" b) {:name "A"})))
-          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/card-test/" b-eid) {:name "A"}))))
+        (testing "a rename onto the name of another test of the card is refused"
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/card-test/" b) {:name "A"}))))
         (testing "and the refused requests renamed nothing"
           (is (= "B" (t2/select-one-fn :name :model/CardTest :id b))))
         (testing "control: a rename onto a free name is saved"

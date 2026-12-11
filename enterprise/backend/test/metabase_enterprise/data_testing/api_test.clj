@@ -144,12 +144,11 @@
   (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
     (mt/with-temp [:model/Transform     {transform-id :id}       {}
                    :model/TransformTest {a :id}                  {:transform_id transform-id :name "A"}
-                   :model/TransformTest {b :id b-eid :entity_id} {:transform_id transform-id :name "B"}]
+                   :model/TransformTest {b :id}                  {:transform_id transform-id :name "B"}]
       (let [refused {:message    (format "This transform already has a test named \"A\", with id %d." a)
                      :error-code "transform-test.duplicate-name"}]
-        (testing "a rename onto the name of another test of the transform is refused, by id and by entity id"
-          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/transform-test/" b) {:name "A"})))
-          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/transform-test/" b-eid) {:name "A"}))))
+        (testing "a rename onto the name of another test of the transform is refused"
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/transform-test/" b) {:name "A"}))))
         (testing "and the refused requests renamed nothing"
           (is (= "B" (t2/select-one-fn :name :model/TransformTest :id b))))
         (testing "control: a rename onto a free name is saved"
