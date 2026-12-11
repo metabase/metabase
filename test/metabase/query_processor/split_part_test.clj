@@ -9,7 +9,7 @@
 
 (defn- add-splits [query cases]
   (reduce (fn [q [i {:keys [text delimiter position]}]]
-            (lib/expression q (str "split_" i) (lib/split-part text delimiter position)))
+            (lib/expression q (str "split_" i) (lib/split-part text delimiter (lib/fresh-uuids position))))
           query
           (map-indexed vector cases)))
 
@@ -59,8 +59,8 @@
         cols   (mt/cols result)
         rows   (mt/rows result)]
     (is (= 1 (count rows)))
-    (doseq [[i {:keys [expected msg]}] (map-indexed vector cases)]
-      (testing msg
+    (doseq [[i {:keys [expected msg text delimiter position]}] (map-indexed vector cases)]
+      (testing (str msg " " (pr-str [text delimiter position]))
         (let [actual (nth (first rows) (inc i))]
           (is (= :type/Text (:base_type (nth cols (inc i)))))
           (is (string? actual))
