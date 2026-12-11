@@ -6284,3 +6284,47 @@
                      (t2/query {:select [:key :value]
                                 :from   [:setting]
                                 :where  [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))))))
+
+(deftest worktree-views-mysql-flags-test
+  (testing "f5e0ld and ajv6hr: on MySQL and MariaDB a worktree reads show_in_getting_started and json_unfolding as
+            stored, and the rollback brings back the views that read them as true"
+    ;; The changesets exist only for MySQL and MariaDB, so the harness cannot find them on another app DB.
+    (mt/test-drivers #{:mysql}
+      (impl/test-migrations ["f5e0ld" "ajv6hr"] [migrate!]
+        (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Flags DB"
+                                                                    :engine     "h2"
+                                                                    :created_at [:now]
+                                                                    :updated_at [:now]
+                                                                    :details    "{}"})
+              table-id (t2/insert-returning-pk! :metabase_table {:db_id                   db-id
+                                                                 :name                    "FLAGS"
+                                                                 :active                  true
+                                                                 :show_in_getting_started false
+                                                                 :created_at              [:now]
+                                                                 :updated_at              [:now]})
+              field-id (t2/insert-returning-pk! :metabase_field {:table_id       table-id
+                                                                 :name           "FLAG"
+                                                                 :base_type      "type/Text"
+                                                                 :database_type  "TEXT"
+                                                                 :json_unfolding false
+                                                                 :created_at     [:now]
+                                                                 :updated_at     [:now]})
+              flags    (fn []
+                         [(:show_in_getting_started (t2/query-one {:select [:show_in_getting_started]
+                                                                   :from   [:v_worktree_table]
+                                                                   :where  [:and [:= :id table-id] [:= :worktree_id 1]]}))
+                          (:json_unfolding (t2/query-one {:select [:json_unfolding]
+                                                          :from   [:v_worktree_field]
+                                                          :where  [:and [:= :id field-id] [:= :worktree_id 1]]}))])
+              boundary (with-open [conn (.getConnection (mdb/data-source))]
+                         (liquibase/with-liquibase [liquibase conn]
+                           (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+          (testing "premise: before the changesets, the views read the false flags as true"
+            (is (= [true true] (flags))))
+          (migrate!)
+          (is (= [0 0] (mapv long (flags))))
+          (testing "the rollback"
+            (with-open [conn (.getConnection (mdb/data-source))]
+              (liquibase/with-liquibase [liquibase conn]
+                (rollback/rollback-to-deployment! conn liquibase boundary)))
+            (is (= [true true] (flags)))))))))
