@@ -47,12 +47,14 @@
   (if (map? m) (update-vals m f) m))
 
 (defn- with-doubles
-  "The fingerprint `fingerprint` with its statistics as the doubles that sync stores. JSON carries NaN and Infinity as
-  strings, and a JavaScript client writes 0.0 as 0. The distinct count is an integer, and stays one."
+  "The fingerprint `fingerprint` with its statistics as the doubles that sync stores, and its distinct count as it is.
+  Stats that are not a map stay as they are, or make this throw, as [[row-value]] says."
   [fingerprint]
   (if (map? fingerprint)
     (-> fingerprint
+        ;; a JavaScript client writes 0.0 as 0
         (m/update-existing-in [:global :nil%] number->double)
+        ;; JSON carries NaN and Infinity as strings. Only the number stats: a date stat such as "2026" stays a string.
         (m/update-existing-in [:type :type/Number] update-map-vals string->double)
         (m/update-existing :type update-map-vals #(update-map-vals % number->double)))
     fingerprint))

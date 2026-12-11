@@ -735,6 +735,8 @@
     (doseq [fingerprint [{:global {:distinct-count 3 :nil% 0.0}
                           :type   {:type/Number {:min 1.0 :max 100.0 :avg 50.5 :q1 22.0 :q3 80.0 :sd nil
                                                  :mode-fraction 1.0 :zero-fraction 0.0}}}
+                         {:global {:distinct-count 3 :nil% 0.0}
+                          :type   {:type/Number {:min 0.0 :max ##Inf :avg ##Inf}}}
                          {:global {:distinct-count 3 :nil% 1.0}
                           :type   {:type/Text {:percent-json 0.0 :percent-blank 1.0 :average-length 7.0}}}
                          {:global {:distinct-count 3 :nil% 0.0}
@@ -753,6 +755,24 @@
           (is (= fingerprint
                  (t2/select-one-fn :fingerprint :model/Field
                                    :table_id (t2/select-one-pk :model/Table :db_id receiver-id) :name "species"))))))))
+
+(deftest integer-fingerprint-stats-of-an-earlier-copy-become-doubles-test
+  (testing "a Field that has integer stats from an earlier copy gets doubles when its Table is sent again"
+    (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
+      (let [answer      (fn [description]
+                          (-> (one-table-answer receiver-id)
+                              (update-in [:batches 0 :tables 0] #(-> % (dissoc :hash) (assoc :description description)))
+                              (assoc-in [:batches 0 :tables 0 :fields 1 :fingerprint]
+                                        {:global {:distinct-count 3 :nil% 0}})
+                              (update-in [:batches 0] with-hashes)
+                              through-json))
+            _           (receive/apply-response! receiver-id (answer "Every bird seen"))
+            species-id  (field-id (t2/select-one-pk :model/Table :db_id receiver-id) "species")
+            fingerprint #(t2/select-one-fn :fingerprint :model/Field :id species-id)]
+        (t2/update! :model/Field :id species-id {:fingerprint {:global {:distinct-count 3 :nil% 0}}})
+        (is (= {:global {:distinct-count 3 :nil% 0}} (fingerprint)))
+        (receive/apply-response! receiver-id (answer "Every bird seen this year"))
+        (is (= {:global {:distinct-count 3 :nil% 0.0}} (fingerprint)))))))
 
 (deftest a-database-value-longer-than-its-column-is-dropped-test
   (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
