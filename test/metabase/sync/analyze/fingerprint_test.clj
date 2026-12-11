@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.sync.analyze.fingerprint-test
+(ns metabase.sync.analyze.fingerprint-test
   "Basic tests to make sure the fingerprint generatation code is doing something that makes sense."
   (:require
    [clojure.test :refer :all]
@@ -303,7 +303,7 @@
                   :last_analyzed       nil}
                  (into {} (t2/select-one [:model/Field :fingerprint :fingerprint_version :last_analyzed] :id (u/the-id field))))))))))
 
-(deftest fingerprint-failure-test
+(deftest ^:mb/driver-tests fingerprint-failure-test
   (testing "if fingerprinting fails, the exception should be caught and included in the stats map"
     (mt/test-drivers (mt/normal-drivers)
       (let [mock-ex (Exception. "expected")]
@@ -313,7 +313,7 @@
                         :throwable mock-ex)
                  (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (data/id :venues))))))))))
 
-(deftest fingerprint-test
+(deftest ^:mb/driver-tests fingerprint-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "Fingerprints should actually get saved with the correct values"
       (testing "Text fingerprints"
@@ -340,7 +340,7 @@
             (is fingerprinted-size)
             (is (<= fingerprinted-size size))))))))
 
-(deftest refingerprint-fields-for-db!-test
+(deftest ^:mb/driver-tests refingerprint-fields-for-db!-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "refingerprints up to a limit"
       (with-redefs [sync.fingerprint/save-fingerprints! (constantly nil)
@@ -404,7 +404,7 @@
     (testing "per-field fingerprinter errors (unsupported coercion/dispatch) give up"
       (is (= 5 (fingerprint-version-after-failure! field-error-redefs))))))
 
-(deftest abandon-failed-fingerprint-test
+(deftest ^:mb/driver-tests abandon-failed-fingerprint-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "fingerprinting stops after the first table if we can't connect to the db"
       (let [tables-fingerprinted (atom 0)]
@@ -431,7 +431,7 @@
   [database]
   (sync.fingerprint/fingerprint-fields-for-db! database (constantly nil)))
 
-(deftest fingerprint-statement-count-test
+(deftest ^:mb/driver-tests fingerprint-statement-count-test
   (mt/test-driver :h2
     (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints stub-sample-fingerprints]
       (testing "fingerprinting issues as many statements for 16 Tables as for 4"
@@ -442,7 +442,7 @@
           (let [[small large] (analyze.tu/statement-counts-by-tables (constantly {:fingerprint_version 0}) fingerprint-db! fingerprint-db!)]
             (is (= small large))))))))
 
-(deftest fingerprint-save-failure-is-isolated-per-table-test
+(deftest ^:mb/driver-tests fingerprint-save-failure-is-isolated-per-table-test
   (mt/test-driver :h2
     (testing "when saving the fingerprints of one Table fails, those of the other Tables are saved"
       (mt/with-temp [:model/Database db      {:engine :h2}
@@ -464,7 +464,7 @@
                        :fingerprint_version sync.interface/*latest-fingerprint-version*}
                       (t2/select-one [:model/Field :fingerprint :fingerprint_version] :id (u/the-id bad-fd)))))))))))
 
-(deftest fingerprint-sample-failure-is-isolated-per-table-test
+(deftest ^:mb/driver-tests fingerprint-sample-failure-is-isolated-per-table-test
   (mt/test-driver :h2
     (testing "when sampling one Table fails with a query error, the other Tables are still fingerprinted"
       (mt/with-temp [:model/Database db      {:engine :h2}
@@ -484,7 +484,7 @@
                      :fingerprint_version sync.interface/*latest-fingerprint-version*}
                     (t2/select-one [:model/Field :fingerprint :fingerprint_version] :id (u/the-id gone-fd))))))))))
 
-(deftest fingerprint-save-error-is-not-retried-per-table-test
+(deftest ^:mb/driver-tests fingerprint-save-error-is-not-retried-per-table-test
   (mt/test-driver :h2
     (testing "an Error of saving the fingerprints of all Tables is thrown without saving those of each Table"
       (mt/with-temp [:model/Database db      {:engine :h2}
