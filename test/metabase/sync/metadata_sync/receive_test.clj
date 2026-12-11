@@ -742,6 +742,10 @@
                          {:global {:distinct-count 3 :nil% 0.0}
                           :type   {:type/DateTime {:earliest "2026" :latest "2026-01-02T00:00:00Z"
                                                    :mode-fraction 1.0}}}
+                         ;; older versions stored the distributions, and a Field can still have them
+                         {:global {:distinct-count 3 :nil% 0.0}
+                          :type   {:type/DateTime {:weekday-distribution [0.0 0.25 0.0 0.75 0.0 0.0 0.0]
+                                                   :hour-distribution    (into [1.0] (repeat 23 0.0))}}}
                          {:global {:distinct-count 3 :nil% 0.25}}
                          {:global {:distinct-count 3 :nil% nil}}]]
       (testing (pr-str fingerprint)

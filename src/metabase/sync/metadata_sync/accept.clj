@@ -20,6 +20,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.performance :as perf]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [toucan2.core :as t2]))
@@ -56,7 +57,7 @@
         (m/update-existing-in [:global :nil%] number->double)
         ;; JSON carries NaN and Infinity as strings. Only the number stats: a date stat such as "2026" stays a string.
         (m/update-existing-in [:type :type/Number] update-map-vals string->double)
-        (m/update-existing :type update-map-vals #(update-map-vals % number->double)))
+        (m/update-existing :type #(perf/postwalk number->double %)))
     fingerprint))
 
 (defn row-value
