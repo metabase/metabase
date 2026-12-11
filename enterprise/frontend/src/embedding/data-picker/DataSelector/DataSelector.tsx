@@ -650,8 +650,10 @@ export class UnconnectedDataSelector extends Component<
         const step = this.getFallbackStep();
         await this.switchToStep(step === DATABASE_STEP ? SCHEMA_STEP : step);
       }
+    } else if (!this.hasUsableSavedEntities()) {
+      await this.switchToStep(DATABASE_STEP);
     } else {
-      await this.switchToStep(this.getFallbackStep());
+      await this.switchToStep(DATA_BUCKET_STEP);
     }
   }
 
