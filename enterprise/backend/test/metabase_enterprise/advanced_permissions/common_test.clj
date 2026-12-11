@@ -1023,15 +1023,24 @@
        (perms/revoke-application-permissions! (perms-group/all-users) :setting))))
 
 (deftest settings-managers-can-have-uploads-db-access-revoked
-  (mt/with-premium-features #{:advanced-permissions}
-    (with-all-users-as-settings-managers
-      (mt/user-http-request :crowberto :put 204 "setting/" {:uploads-settings {}})
-      (testing "Upload DB can be set with the right permission"
-        (mt/with-all-users-data-perms-graph! {(mt/id) {:details :yes}}
-          (mt/user-http-request :rasta :put 204 "setting/" {:uploads-settings {:db_id (mt/id) :schema_name nil :table_prefix nil}})))
-      (testing "Upload DB cannot be set without the right permission"
-        (mt/with-all-users-data-perms-graph! {(mt/id) {:details :no}}
-          (mt/user-http-request :rasta :put 403 "setting/" {:uploads-settings {:db_id (mt/id) :schema_name nil :table_prefix nil}}))))))
+  (let [upload-columns #(t2/select-one-fn (juxt :uploads_enabled :uploads_schema_name :uploads_table_prefix)
+                                          :model/Database :id (mt/id))
+        before         (upload-columns)]
+    (mt/with-premium-features #{:advanced-permissions}
+      (with-all-users-as-settings-managers
+        ;; The setting writes the upload columns of the test Database, which later tests share.
+        (mt/with-temp-vals-in-db :model/Database (mt/id) {:uploads_enabled      false
+                                                          :uploads_schema_name  nil
+                                                          :uploads_table_prefix nil}
+          (mt/user-http-request :crowberto :put 204 "setting/" {:uploads-settings {}})
+          (testing "Upload DB can be set with the right permission"
+            (mt/with-all-users-data-perms-graph! {(mt/id) {:details :yes}}
+              (mt/user-http-request :rasta :put 204 "setting/" {:uploads-settings {:db_id (mt/id) :schema_name nil :table_prefix nil}})))
+          (testing "Upload DB cannot be set without the right permission"
+            (mt/with-all-users-data-perms-graph! {(mt/id) {:details :no}}
+              (mt/user-http-request :rasta :put 403 "setting/" {:uploads-settings {:db_id (mt/id) :schema_name nil :table_prefix nil}}))))))
+    (testing "The upload columns of the test Database are as they were"
+      (is (= before (upload-columns))))))
 
 (deftest settings-managers-can-enable-and-disable-uploads-on-dwh
   (mt/with-premium-features #{:advanced-permissions}
