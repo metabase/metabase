@@ -20,13 +20,20 @@ const testSuiteRunPage = () =>
     ({ TestSuiteRunPage }) => ({ Component: TestSuiteRunPage }),
   );
 
+const testSuiteEditPage = () =>
+  import(/* webpackChunkName: "data-testing" */ "./TestSuiteEditPage").then(
+    ({ TestSuiteEditPage }) => ({ Component: TestSuiteEditPage }),
+  );
+
 export function getTestSuiteRoutes() {
   return (
     <Route path="test-suites">
       <Route index lazy={testSuiteListPage} />
+      <Route path="new" lazy={testSuiteEditPage} />
       <Route path=":suiteId" lazy={testSuiteOverviewPage} />
       <Route path=":suiteId/runs" lazy={testSuiteRunsPage} />
       <Route path=":suiteId/runs/:runId" lazy={testSuiteRunPage} />
+      <Route path=":suiteId/edit" lazy={testSuiteEditPage} />
     </Route>
   );
 }

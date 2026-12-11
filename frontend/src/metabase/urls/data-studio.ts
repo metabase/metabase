@@ -465,8 +465,16 @@ export function dataStudioTestSuites() {
   return `${ROOT_URL}/test-suites`;
 }
 
+export function newDataStudioTestSuite() {
+  return `${dataStudioTestSuites()}/new`;
+}
+
 export function dataStudioTestSuite(suiteId: TestSuiteId) {
   return `${dataStudioTestSuites()}/${suiteId}`;
+}
+
+export function dataStudioTestSuiteEdit(suiteId: TestSuiteId) {
+  return `${dataStudioTestSuite(suiteId)}/edit`;
 }
 
 export function dataStudioTestSuiteRuns(

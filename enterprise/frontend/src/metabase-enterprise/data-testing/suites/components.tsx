@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
@@ -29,9 +29,15 @@ type SuiteHeaderProps = {
   suite: TestSuite;
   selectedTab: DataTestTab;
   run?: TestSuiteRun;
+  menu?: ReactNode;
 };
 
-export function SuiteHeader({ suite, selectedTab, run }: SuiteHeaderProps) {
+export function SuiteHeader({
+  suite,
+  selectedTab,
+  run,
+  menu,
+}: SuiteHeaderProps) {
   return (
     <DataTestHeader
       test={suite}
@@ -39,6 +45,7 @@ export function SuiteHeader({ suite, selectedTab, run }: SuiteHeaderProps) {
       runsUrl={Urls.dataStudioTestSuiteRuns(suite.id)}
       selectedTab={selectedTab}
       run={run}
+      menu={menu}
       renderBreadcrumbs={(suiteBreadcrumbs) => (
         <DataStudioBreadcrumbs>
           <Link to={Urls.dataStudioTestSuites()}>{t`Test suites`}</Link>

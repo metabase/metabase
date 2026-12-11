@@ -51,3 +51,43 @@ export function trackDataTestSuiteTriggerManualRun({
     triggered_from: triggeredFrom,
   });
 }
+
+export type DataTestSuiteActionResult = "success" | "failure";
+
+type DataTestSuiteActionEvent = {
+  suiteId: TestSuiteId | null;
+  result: DataTestSuiteActionResult;
+};
+
+export function trackDataTestSuiteCreated({
+  suiteId,
+  result,
+}: DataTestSuiteActionEvent) {
+  trackSimpleEvent({
+    event: "data_test_suite_created",
+    target_id: suiteId,
+    result,
+  });
+}
+
+export function trackDataTestSuiteUpdated({
+  suiteId,
+  result,
+}: DataTestSuiteActionEvent) {
+  trackSimpleEvent({
+    event: "data_test_suite_updated",
+    target_id: suiteId,
+    result,
+  });
+}
+
+export function trackDataTestSuiteDeleted({
+  suiteId,
+  result,
+}: DataTestSuiteActionEvent) {
+  trackSimpleEvent({
+    event: "data_test_suite_deleted",
+    target_id: suiteId,
+    result,
+  });
+}

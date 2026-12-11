@@ -3,6 +3,7 @@ import type {
   DataTestRunId,
   DataTestRunStatus,
   DataTestRunUser,
+  DataTestType,
 } from "./data-test-run";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
 import type { UserId } from "./user";
@@ -37,6 +38,23 @@ export type TestSuiteLastRun = Pick<
   TestSuiteRun,
   "id" | "status" | "start_time" | "end_time"
 >;
+
+export type TestSuiteMemberRequest =
+  | { test_type: DataTestType; test_id: DataTestId }
+  | { test_type: string; test_entity_id: string };
+
+export type CreateTestSuiteRequest = {
+  name: string;
+  description?: string | null;
+  members: TestSuiteMemberRequest[];
+};
+
+export type UpdateTestSuiteRequest = {
+  id: TestSuiteId;
+  name?: string;
+  description?: string | null;
+  members?: TestSuiteMemberRequest[];
+};
 
 export type TestSuiteRunMemberStatus =
   | "passed"
