@@ -25,6 +25,7 @@ export function FilterPanelPopover({
   onChange,
 }: FilterPanelPopoverProps) {
   const [isOpened, setIsOpened] = useState(false);
+  const [openedTarget, setOpenedTarget] = useState({ filter, stageIndex });
   const stablePositionProps = useStablePopoverPosition("bottom-start");
   const tc = useTranslateContent();
   const { locale } = useLocale();
@@ -34,8 +35,26 @@ export function FilterPanelPopover({
     [query, stageIndex, filter, tc, locale],
   );
 
+  const handleToggle = () => {
+    if (!isOpened) {
+      setOpenedTarget({ filter, stageIndex });
+    }
+    setIsOpened(!isOpened);
+  };
+
+  /** Pills are keyed by position, so the query can move another filter into this one. */
   const handleChange = (newFilter: Lib.Clause | Lib.SegmentMetadata) => {
-    onChange(Lib.replaceClause(query, stageIndex, filter, newFilter));
+    const target = openedTarget;
+    const isTargetInQuery =
+      target.stageIndex < Lib.stageCount(query) &&
+      Lib.filters(query, target.stageIndex).some((clause) =>
+        Lib.isSameClause(clause, target.filter),
+      );
+    if (isTargetInQuery) {
+      onChange(
+        Lib.replaceClause(query, target.stageIndex, target.filter, newFilter),
+      );
+    }
     setIsOpened(false);
   };
 
@@ -54,18 +73,15 @@ export function FilterPanelPopover({
       onChange={setIsOpened}
     >
       <Popover.Target>
-        <FilterPill
-          onClick={() => setIsOpened((isOpened) => !isOpened)}
-          onRemoveClick={handleRemove}
-        >
+        <FilterPill onClick={handleToggle} onRemoveClick={handleRemove}>
           {translatedFilterName}
         </FilterPill>
       </Popover.Target>
       <Popover.Dropdown data-testid="filter-picker-dropdown">
         <FilterPicker
           query={query}
-          stageIndex={stageIndex}
-          filter={filter}
+          stageIndex={openedTarget.stageIndex}
+          filter={openedTarget.filter}
           filterIndex={filterIndex}
           withFormulaEditor
           onSelect={handleChange}
