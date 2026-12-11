@@ -665,6 +665,23 @@
           (is (search.index/exists? (search.index/active-table)))
           (is (search.index/exists? (#'search.index/pending-table))))))))
 
+(deftest pending-row-without-a-table-does-not-block-a-reindex-test
+  (when (search/supports-index?)
+    (with-temp-index-version "orphan-pending-row-test"
+      (mc/swap! (search.index/indexes-handle) assoc :next-sync-at nil)
+      (search.index/reset-index!)
+      (let [active-before (search.index/active-table)
+            orphan        (search.index/gen-table-name)]
+        ;; As if the process died between inserting the pending row and creating its table.
+        (search-index-metadata/create-pending! :appdb (search.spec/index-version-hash) orphan)
+        (search.engine/reindex! :search.engine/appdb {})
+        (is (= {:rotated?       true
+                :active-exists? true
+                :orphan-row?    false}
+               {:rotated?       (not= active-before (search.index/active-table))
+                :active-exists? (boolean (search.index/exists? (search.index/active-table)))
+                :orphan-row?    (t2/exists? :model/SearchIndexMetadata :index_name (name orphan))}))))))
+
 (deftest sweep-leaves-an-enclosing-transaction-intact-test
   (when (search/supports-index?)
     (with-temp-index-version "sweep-in-transaction-test"
