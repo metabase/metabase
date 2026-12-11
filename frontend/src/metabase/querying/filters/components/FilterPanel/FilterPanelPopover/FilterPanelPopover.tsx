@@ -5,6 +5,7 @@ import { useTranslateContent } from "metabase/content-translation/hooks";
 import { FilterPicker } from "metabase/querying/filters/components/FilterPicker";
 import { getTranslatedFilterDisplayName } from "metabase/querying/filters/utils/display";
 import { Popover, useStablePopoverPosition } from "metabase/ui";
+import { PreventPopoverExitProvider } from "metabase/ui/components/utils/PreventPopoverExit";
 import * as Lib from "metabase-lib";
 
 import { FilterPill } from "../FilterPill";
@@ -64,30 +65,32 @@ export function FilterPanelPopover({
   };
 
   return (
-    <Popover
-      position={stablePositionProps.position}
-      middlewares={stablePositionProps.middlewares}
-      onClose={stablePositionProps.onClose}
-      opened={isOpened}
-      transitionProps={{ duration: 0 }}
-      onChange={setIsOpened}
-    >
-      <Popover.Target>
-        <FilterPill onClick={handleToggle} onRemoveClick={handleRemove}>
-          {translatedFilterName}
-        </FilterPill>
-      </Popover.Target>
-      <Popover.Dropdown data-testid="filter-picker-dropdown">
-        <FilterPicker
-          query={query}
-          stageIndex={openedTarget.stageIndex}
-          filter={openedTarget.filter}
-          filterIndex={filterIndex}
-          withFormulaEditor
-          onSelect={handleChange}
-          onClose={() => setIsOpened(false)}
-        />
-      </Popover.Dropdown>
-    </Popover>
+    <PreventPopoverExitProvider>
+      <Popover
+        position={stablePositionProps.position}
+        middlewares={stablePositionProps.middlewares}
+        onClose={stablePositionProps.onClose}
+        opened={isOpened}
+        transitionProps={{ duration: 0 }}
+        onChange={setIsOpened}
+      >
+        <Popover.Target>
+          <FilterPill onClick={handleToggle} onRemoveClick={handleRemove}>
+            {translatedFilterName}
+          </FilterPill>
+        </Popover.Target>
+        <Popover.Dropdown data-testid="filter-picker-dropdown">
+          <FilterPicker
+            query={query}
+            stageIndex={openedTarget.stageIndex}
+            filter={openedTarget.filter}
+            filterIndex={filterIndex}
+            withFormulaEditor
+            onSelect={handleChange}
+            onClose={() => setIsOpened(false)}
+          />
+        </Popover.Dropdown>
+      </Popover>
+    </PreventPopoverExitProvider>
   );
 }

@@ -290,7 +290,9 @@ describe("FilterPanelPopover > custom filter formula", () => {
     ).toBeInTheDocument();
     expect(onOutsideAction).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
-    expect(input).toHaveValue("[Subtotal] + [Tax] > 200");
+    expect(
+      await screen.findByTestId("custom-expression-query-editor"),
+    ).toHaveValue("[Subtotal] + [Tax] > 200");
     expect(onChange).not.toHaveBeenCalled();
   });
 });
