@@ -3,7 +3,7 @@ import { t } from "ttag";
 import { getColumnGroupIcon } from "metabase/common/utils/column-groups";
 import { getColumnIcon } from "metabase/common/utils/columns";
 import type { ColumnGroup, FilterColumn } from "metabase/filter-bar";
-import * as Lib from "metabase-lib";
+import type * as Lib from "metabase-lib";
 
 import { getFilterColumnGroups } from "../FilterPicker/FilterColumnPicker";
 
@@ -23,11 +23,12 @@ export const toFilterColumn = (
 
 export const getColumnGroups = (
   query: Lib.Query,
-  stageIndex: number,
+  stageIndexes: number[],
+  fromStageIndex: number,
 ): ColumnGroup<Lib.FilterClause>[] => [
   ...getFilterColumnGroups(
     query,
-    Lib.stageIndexes(query).filter((index) => index >= stageIndex),
+    stageIndexes.filter((stageIndex) => stageIndex >= fromStageIndex),
   ).map(
     ({
       name,
@@ -50,7 +51,7 @@ export const getColumnGroups = (
           items: columnItems.map(({ column, displayName }) => ({
             type: "column",
             column: toFilterColumn(column, displayName),
-            targetTree: stageIndex,
+            targetTree: stageIndexes.indexOf(stageIndex),
           })),
         },
       ],

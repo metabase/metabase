@@ -2,11 +2,21 @@ import type { FilterTree, FilterTrees } from "metabase/filter-bar";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 
-export const clearFilters = (query: Lib.Query, stageIndex: number) =>
-  Lib.filters(query, stageIndex).reduce(
+// Lib has no way to replace all filters of a stage other than removing and adding them one by one
+export const replaceFilters = (
+  query: Lib.Query,
+  stageIndex: number,
+  newFilters: Lib.Filterable[],
+): Lib.Query => {
+  const queryWithoutStageFilters = Lib.filters(query, stageIndex).reduce(
     (query, filter) => Lib.removeClause(query, stageIndex, filter),
     query,
   );
+  return newFilters.reduce(
+    (query, filter) => Lib.filter(query, stageIndex, filter),
+    queryWithoutStageFilters,
+  );
+};
 
 // Lib has no way to turn a Filterable into a FilterClause other than adding it to a query and reading it back
 export const toFilterClause = (
@@ -14,11 +24,7 @@ export const toFilterClause = (
   stageIndex: number,
   filter: Lib.Filterable,
 ): Lib.FilterClause => {
-  const filterQuery = Lib.filter(
-    clearFilters(query, stageIndex),
-    stageIndex,
-    filter,
-  );
+  const filterQuery = replaceFilters(query, stageIndex, [filter]);
   return checkNotNull(Lib.filters(filterQuery, stageIndex).at(0));
 };
 
@@ -42,10 +48,16 @@ const filterToTree = (
     : { type: "leaf", filter };
 };
 
-export const queryToTrees = (query: Lib.Query): FilterTrees<Lib.FilterClause> =>
-  Lib.stageIndexes(query).map((stageIndex) => ({
+export const queryToTrees = (
+  query: Lib.Query,
+  stageIndexes: number[],
+): FilterTrees<Lib.FilterClause> =>
+  stageIndexes.map((stageIndex) => ({
     type: "and",
     children: Lib.filters(query, stageIndex).map((filter) =>
       filterToTree(query, stageIndex, filter),
     ),
   }));
+
+export const toComparableQuery = (query: Lib.Query) =>
+  Lib.toJsQuery(Lib.dropEmptyStages(query));

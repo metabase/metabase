@@ -4,36 +4,44 @@ import type { FilterBarHandle, FilterTrees } from "metabase/filter-bar";
 import * as Lib from "metabase-lib";
 
 import { createQueryAdapter } from "./adapter";
-import { queryToTrees } from "./query-to-trees";
+import { queryToTrees, toComparableQuery } from "./query-to-trees";
 import { treesToQuery } from "./trees-to-query";
 
 type UseQueryFilterBarProps = {
   query: Lib.Query;
+  stageIndexes: number[];
   onChange: (query: Lib.Query) => void;
 };
 
 export const useQueryFilterBar = ({
   query,
+  stageIndexes,
   onChange,
 }: UseQueryFilterBarProps) => {
   const ref = useRef<FilterBarHandle<Lib.FilterClause>>(null);
   const syncedQueryRef = useRef(query);
-  const [defaultValue] = useState(() => queryToTrees(query));
-  const adapter = useMemo(() => createQueryAdapter(query), [query]);
+  const [defaultValue] = useState(() => queryToTrees(query, stageIndexes));
+  const adapter = useMemo(
+    () => createQueryAdapter(query, stageIndexes),
+    [query, stageIndexes],
+  );
 
   useEffect(() => {
     const syncedQuery = syncedQueryRef.current;
     const isSameQuery =
       query === syncedQuery ||
-      Lib.areQueriesEqual(Lib.toJsQuery(query), Lib.toJsQuery(syncedQuery));
+      Lib.areQueriesEqual(
+        toComparableQuery(query),
+        toComparableQuery(syncedQuery),
+      );
     if (!isSameQuery) {
       syncedQueryRef.current = query;
-      ref.current?.setValue(queryToTrees(query));
+      ref.current?.setValue(queryToTrees(query, stageIndexes));
     }
-  }, [query]);
+  }, [query, stageIndexes]);
 
   const handleChange = (trees: FilterTrees<Lib.FilterClause>) => {
-    const nextQuery = treesToQuery(query, trees);
+    const nextQuery = treesToQuery(query, stageIndexes, trees);
     syncedQueryRef.current = nextQuery;
     onChange(nextQuery);
   };

@@ -5,6 +5,7 @@ import { ResizableBox } from "react-resizable";
 import { useWindowSize } from "react-use";
 
 import { useIsSmallScreen } from "metabase/common/hooks/use-is-small-screen";
+import { useIsQueryFilterBarEnabled } from "metabase/querying/filters/components/QueryFilterBar";
 import {
   Notebook,
   type NotebookProps,
@@ -17,6 +18,7 @@ import { setNotebookNativePreviewSidebarWidth } from "../../../../actions";
 import { getUiControls } from "../../../../store/selectors";
 import { canShowNativePreview } from "../../ViewHeader/utils";
 
+import { FilterBarStep } from "./FilterBarStep";
 import { NotebookNativePreview } from "./NotebookNativePreview";
 
 // There must exist some transition time, no matter how short,
@@ -41,6 +43,8 @@ export const NotebookContainer = ({
   setQueryBuilderMode,
 }: NotebookContainerProps) => {
   const [shouldShowNotebook, setShouldShowNotebook] = useState(isOpen);
+  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
+  const hasFilterBar = isFilterBarEnabled && !readOnly;
   const { width: windowWidth } = useWindowSize();
 
   useEffect(() => {
@@ -145,6 +149,7 @@ export const NotebookContainer = ({
             runQuestionQuery={runQuestionQuery}
             setQueryBuilderMode={setQueryBuilderMode}
             hasVisualizeButton={hasVisualizeButton}
+            FilterBarStep={hasFilterBar ? FilterBarStep : undefined}
           />
         </Box>
       )}
