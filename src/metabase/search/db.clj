@@ -498,6 +498,15 @@
    lang-code :- :string]
   (t2/select-one-fn :index_name :model/SearchIndexMetadata :engine engine :version version :lang_code lang-code :status :active))
 
+(mu/defn non-default-worktree-ids :- [:set pos-int?]
+  "The ids of the remote sync worktrees other than the default one."
+  []
+  (into #{}
+        (map :id)
+        (t2/query {:select [:id]
+                   :from   [:remote_sync_worktree]
+                   :where  [:<> :id mdb/default-worktree-id]})))
+
 (mu/defn indexed-worktree-ids :- [:set pos-int?]
   "The ids of the remote sync worktrees, other than the default one, with an active or pending index of
   `engine`, `version` and `lang-code`."
