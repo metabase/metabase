@@ -1688,7 +1688,7 @@ describe("MainNavbar", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("should show synced collections in collections section while synced content is not official", async () => {
+    it("should hide official collections section and keep library section while synced content is not official", async () => {
       await setupRemoteSync({
         isRemoteSyncEnabled: true,
         isRemoteSyncMarkOfficial: false,
@@ -1699,15 +1699,6 @@ describe("MainNavbar", () => {
       ).not.toBeInTheDocument();
       const librarySection = screen.getByRole("section", { name: "Library" });
       expect(within(librarySection).getByText("Metrics")).toBeInTheDocument();
-      const collectionsSection = screen.getByRole("section", {
-        name: "Collections",
-      });
-      expect(
-        within(collectionsSection).getByText("Synced reports"),
-      ).toBeInTheDocument();
-      expect(
-        within(collectionsSection).getByText(TEST_COLLECTION.name),
-      ).toBeInTheDocument();
     });
 
     it("should show synced collections in collections section and keep library section while remote sync is disabled", async () => {

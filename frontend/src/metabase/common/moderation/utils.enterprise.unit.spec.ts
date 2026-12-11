@@ -10,19 +10,20 @@ import {
   getModerationTimelineEvents,
   getRemovedReviewStatusIcon,
   getStatusIcon,
+  getVisibleStatusIcon,
 } from "./utils";
 
 describe("moderation/utils (enterprise)", () => {
-  describe("getModerationTimelineEvents", () => {
-    beforeEach(() => {
-      mockSettings({
-        "token-features": createMockTokenFeatures({
-          content_verification: true,
-        }),
-      });
-      setupEnterpriseOnlyPlugin("content_verification");
+  beforeEach(() => {
+    mockSettings({
+      "token-features": createMockTokenFeatures({
+        content_verification: true,
+      }),
     });
+    setupEnterpriseOnlyPlugin("content_verification");
+  });
 
+  describe("getModerationTimelineEvents", () => {
     it("should return the moderation timeline events", () => {
       const FooUser = createMockUser({
         common_name: "Foo",
@@ -122,6 +123,20 @@ describe("moderation/utils (enterprise)", () => {
           isSyncedContentOfficial: true,
         }),
       ).toEqual([]);
+    });
+  });
+
+  describe("getVisibleStatusIcon", () => {
+    it("returns verified icon while synced content is not official", () => {
+      expect(
+        getVisibleStatusIcon("verified", { isSyncedContentOfficial: false }),
+      ).toMatchObject({ name: "verified" });
+    });
+
+    it("returns no icon while synced content is official", () => {
+      expect(
+        getVisibleStatusIcon("verified", { isSyncedContentOfficial: true }),
+      ).toBeUndefined();
     });
   });
 });

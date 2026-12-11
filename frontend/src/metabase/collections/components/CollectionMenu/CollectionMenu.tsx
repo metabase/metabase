@@ -60,6 +60,13 @@ export const CollectionMenu = ({
 
   const canWrite = collection.can_write;
   const canMove = canMoveCollection(collection);
+  const canToggleOfficial =
+    isAdmin &&
+    !isRoot &&
+    canWrite &&
+    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled &&
+    !isSyncedContentOfficial &&
+    !isSharedTenantCollection;
 
   const moveItems = [];
   const cleanupItems = [];
@@ -77,14 +84,7 @@ export const CollectionMenu = ({
     );
   }
 
-  if (
-    isAdmin &&
-    !isRoot &&
-    canWrite &&
-    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled &&
-    !isSyncedContentOfficial &&
-    !isSharedTenantCollection
-  ) {
+  if (canToggleOfficial) {
     if (isOfficialCollection(collection, { isSyncedContentOfficial })) {
       editItems.push(
         <Menu.Item
