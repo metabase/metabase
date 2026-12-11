@@ -43,6 +43,10 @@ describe("scenarios > embedding > sdk iframe embedding > theming", () => {
 
     let defaultColumnWidth: number;
 
+    // Narrower than the minimum width of all columns, so the table never
+    // expands the measured columns to fill the embed
+    cy.viewport(500, 800);
+
     cy.log("1. load with default theme and measure column width");
 
     const defaultFrame = H.loadSdkIframeEmbedTestPage({
@@ -57,6 +61,10 @@ describe("scenarios > embedding > sdk iframe embedding > theming", () => {
     cy.wait("@getCardQuery");
 
     defaultFrame.within(() => {
+      cy.findAllByTestId("header-cell")
+        .filter(":contains('Product ID')")
+        .should("be.visible");
+      cy.get(".mb-measurement-root").should("not.exist");
       cy.findAllByTestId("header-cell")
         .filter(":contains('Product ID')")
         .first()
@@ -85,8 +93,12 @@ describe("scenarios > embedding > sdk iframe embedding > theming", () => {
     themedFrame.within(() => {
       cy.findAllByTestId("header-cell")
         .filter(":contains('Product ID')")
+        .should("be.visible");
+      cy.get(".mb-measurement-root").should("not.exist");
+      cy.findAllByTestId("header-cell")
+        .filter(":contains('Product ID')")
         .first()
-        .then(($el) => {
+        .should(($el) => {
           const themedColumnWidth = $el[0].getBoundingClientRect().width;
           expect(themedColumnWidth).to.be.lessThan(defaultColumnWidth);
         });

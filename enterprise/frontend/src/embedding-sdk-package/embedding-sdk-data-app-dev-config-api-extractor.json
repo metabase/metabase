@@ -1,6 +1,12 @@
 {
   "$schema": "https://developer.microsoft.com/json-schemas/api-extractor/v7/api-extractor.schema.json",
   "mainEntryPointFilePath": "<projectFolder>/resources/embedding-sdk/dist/enterprise/frontend/src/embedding-sdk-package/data-app-dev.config.d.ts",
+  "compiler": {
+    "overrideTsconfig": {
+      "extends": "./tsconfig.base.json",
+      "files": []
+    }
+  },
   "bundledPackages": [],
   "apiReport": {
     "enabled": false

@@ -47,7 +47,8 @@
                                 :unused-namespace                                          2
                                 :unused-private-var                                        1
                                 :unused-value                                              1}
- :discouraged-namespace-counts {:cheshire.core         3
+ :discouraged-namespace-counts {:app-db.core           1
+                                :cheshire.core         3
                                 :clojure.tools.logging 3
                                 :grouper.core          1
                                 :legacy-mbql.normalize 12

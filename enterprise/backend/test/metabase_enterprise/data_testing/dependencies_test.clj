@@ -352,7 +352,7 @@
         (mt/with-model-cleanup [:model/CardTest :model/TestFixture :model/Dependency :model/DependencyStatus]
           (let [counted (fn [n]
                           (let [eids (mapv #(format "countFixture%02d%07d" n %) (range n))]
-                            (create-card-test! card-id "names them" (mapv #(fixture-input (table-ref :venues) %) eids))
+                            (create-card-test! card-id (str "names " n) (mapv #(fixture-input (table-ref :venues) %) eids))
                             (let [created (atom nil)
                                   create  (events.tu/delivery-statement-count!
                                            #(reset! created (test-fixture/create-test-fixtures!

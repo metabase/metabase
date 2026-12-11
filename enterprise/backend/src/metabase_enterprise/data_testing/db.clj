@@ -371,6 +371,20 @@
                                                                       [:in :card.database_id %]]})
                            database-ids)))
 
+(mu/defn saved-test-names-of-subjects :- [:sequential [:map [:id ms/PositiveInt] [:name :string]]]
+  "The `:id`, `:name` and `subject-column` of each test of `model` whose `subject-column` holds one of `subject-ids`."
+  [model          :- saved-test-model
+   subject-column :- :keyword
+   subject-ids    :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched #(t2/select [model :id :name subject-column] subject-column [:in %]) subject-ids))
+
+(mu/defn saved-test-names-by-ids :- [:sequential [:map [:id ms/PositiveInt] [:name :string]]]
+  "The `:id`, `:name` and `subject-column` of each test of `model` with one of `ids`."
+  [model          :- saved-test-model
+   subject-column :- :keyword
+   ids            :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched #(t2/select [model :id :name subject-column] :id [:in %]) ids))
+
 (mu/defn saved-tests-with-inputs-containing :- [:sequential [:map
                                                              [:id ms/PositiveInt]
                                                              [:name :string]

@@ -50,15 +50,19 @@ type SetupOpts = {
   revisions?: Revision[];
   moderationReviews?: ModerationReview[];
   canWrite?: boolean;
+  isSyncedContentOfficial?: boolean;
 };
 
 function setup({
   revisions = [RENAMED, CREATED],
   moderationReviews = [],
   canWrite = true,
+  isSyncedContentOfficial = false,
 }: SetupOpts = {}) {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({ content_verification: true }),
+    "git-sync-enabled": isSyncedContentOfficial,
+    "git-sync-mark-official": isSyncedContentOfficial,
   });
   setupEnterpriseOnlyPlugin("content_verification");
   setupEntityRevisionsEndpoint("card", CARD_ID, revisions);
@@ -95,6 +99,14 @@ describe("ActivityTimelineCard", () => {
     expect(events[0]).toHaveTextContent("Bobby Tables renamed it");
     expect(events[1]).toHaveTextContent("verified this");
     expect(events[2]).toHaveTextContent("You created this");
+  });
+
+  it("hides moderation events when synced content is official", async () => {
+    setup({ moderationReviews: [VERIFIED], isSyncedContentOfficial: true });
+
+    const events = await findEvents();
+    expect(events).toHaveLength(2);
+    expect(screen.queryByText(/verified this/)).not.toBeInTheDocument();
   });
 
   it("reverts to an older revision of the entity", async () => {

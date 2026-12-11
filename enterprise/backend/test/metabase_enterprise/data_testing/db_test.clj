@@ -65,7 +65,12 @@
         (is (= #{mt1 mt2 mt3 mt4}
                (set (data-testing.db/saved-test-ids-of-subjects :model/MeasureTest :measure_id [m3 m1 m2]))
                (set (mt/with-partition-size 2
-                      (data-testing.db/saved-test-ids-of-subjects :model/MeasureTest :measure_id [m3 m1 m2]))))))))
+                      (data-testing.db/saved-test-ids-of-subjects :model/MeasureTest :measure_id [m3 m1 m2]))))))
+      (testing "the ids and names of the tests of measures over partitions"
+        (let [names-of-tests #(set (data-testing.db/saved-test-names-of-subjects
+                                    :model/MeasureTest :measure_id [m3 m1 m2]))]
+          (is (= #{mt1 mt2 mt3 mt4} (set (map :id (names-of-tests)))))
+          (is (= (names-of-tests) (mt/with-partition-size 2 (names-of-tests))))))))
   (mt/with-temp [:model/Database {db-2 :id}      {:engine :h2 :details {}}
                  :model/Database {db-3 :id}      {:engine :h2 :details {}}
                  :model/Table    {orders-2 :id}  {:db_id db-2 :schema "PUBLIC" :name "ORDERS" :active true}
