@@ -33,7 +33,7 @@ import {
 
 import { MetabotProvider } from "../context";
 import { getMetabotState } from "../state";
-import { sendAgentRequest } from "../state/actions";
+import { removeSuggestedCodeEdit, sendAgentRequest } from "../state/actions";
 import {
   getMetabotSuggestedCodeEdit,
   getNavigateToPath,
@@ -126,6 +126,7 @@ const setupStore = () => {
 };
 
 interface StreamTurnOpts {
+  store?: ReturnType<typeof setupStore>;
   parts: KnownDataPart[];
   isFullPageMetabot?: boolean;
   aborted?: boolean;
@@ -135,13 +136,13 @@ interface StreamTurnOpts {
 }
 
 const streamTurn = async ({
+  store = setupStore(),
   parts,
   isFullPageMetabot = false,
   aborted = false,
   errorText,
   duringTurn,
 }: StreamTurnOpts) => {
-  const store = setupStore();
   mockedAiStreamingQuery.mockImplementation(async (_request, callbacks) => {
     callbacks?.onStart?.({ type: "start", messageId: "msg_turn" });
     parts.forEach((part) => callbacks?.onDataPart?.(part));
@@ -267,6 +268,35 @@ describe("metabot > where a sidebar turn leaves the user", () => {
         }),
       ]),
     });
+  });
+
+  it("keeps a SQL proposal across turns until the editor clears it", async () => {
+    mockedGetRouterLocation.mockReturnValue(viewing("/question/12-orders"));
+    const card = createCard();
+    const store = await streamTurn({
+      parts: [
+        {
+          type: "data-code_edit",
+          data: { buffer_id: "qb", mode: "rewrite", value: "SELECT 1" },
+        },
+      ],
+    });
+
+    await streamTurn({ store, parts: [cardPart(card)] });
+
+    expect(mockedNavigate).not.toHaveBeenCalled();
+    expect(getMetabotSuggestedCodeEdit(store.getState(), "qb")).toMatchObject({
+      value: "SELECT 1",
+      active: true,
+    });
+
+    act(() => {
+      store.dispatch(removeSuggestedCodeEdit("qb"));
+    });
+    await streamTurn({ store, parts: [cardPart(card)] });
+
+    expect(mockedNavigate).toHaveBeenCalledTimes(1);
+    expect(mockedNavigate).toHaveBeenCalledWith(Urls.generatedEntity(card));
   });
 
   it("doesn't move a user who moved during the turn", async () => {

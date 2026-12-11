@@ -20,9 +20,9 @@ Edit an existing SQL query by applying targeted string replacements. This update
 - Copy `old_string` exactly, including whitespace, tabs, and newlines.
 
 **Examples:**
-Leave `show_chart` out of a call when the tool does not offer it.
-- Targeted edit: `{"query_id": "1", "checklist": "Checked orders has id and name columns", "edits": [{"old_string": "SELECT *", "new_string": "SELECT id, name"}], "title": "Order ids and names", "show_chart": true}`
-- Global rename: `{"query_id": "1", "checklist": "Confirmed customers has the columns this query reads from users", "edits": [{"old_string": "users", "new_string": "customers", "replace_all": true}], "title": "Customer orders", "show_chart": true}`
+The SQL editor examples below omit `show_chart`. Include it when the tool offers it.
+- Targeted edit: `{"query_id": "1", "checklist": "Checked orders has id and name columns", "edits": [{"old_string": "SELECT *", "new_string": "SELECT id, name"}], "title": "Order ids and names"}`
+- Global rename: `{"query_id": "1", "checklist": "Confirmed customers has the columns this query reads from users", "edits": [{"old_string": "users", "new_string": "customers", "replace_all": true}], "title": "Customer orders"}`
 
 **When to use:** small, targeted changes to a SQL query that is already in the conversation context (use `replace_sql_query` for major rewrites). Never execute SQL or act outside the current query.
 
