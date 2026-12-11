@@ -141,20 +141,21 @@
   (mapv data-testing.fixture/row->fixture rows))
 
 (defmethod serialization/spec :model/TestFixture [_]
-  {:schema        ::data-testing.schema/external-test-fixture
-   :copy          [:entity_id :name :columns]
-   :transform     {:creator_id   serialization/user-transform
-                   :format       {:export (fn [_store _rows values _opts] (mapv name values))
-                                  :import (fn [_store _entities values _opts] (mapv keyword values))}
-                   :fixture_rows {:export (fn [_store _rows values _opts] values)
-                                  ;; YAML reads the keys of a row as keywords; a row is keyed by column name, a string.
-                                  :import (fn [_store _entities values _opts]
-                                            (mapv #(lib/normalize ::data-testing.schema/fixture-row-list %) values))
-                                  :as     :rows}}
-   :insert!       #(create-test-fixtures! (import-rows %) {:writer :import})
-   :update!       #(do (update-test-fixtures! (import-rows %) {:writer :import}) %)
-   :delete!       delete-test-fixtures!
-   :storage-paths data-testing.serialization/test-fixture-storage-paths})
+  {:schema         ::data-testing.schema/external-test-fixture
+   :schema-version 1
+   :copy           [:entity_id :name :columns]
+   :transform      {:creator_id   serialization/user-transform
+                    :format       {:export (fn [_store _rows values _opts] (mapv name values))
+                                   :import (fn [_store _entities values _opts] (mapv keyword values))}
+                    :fixture_rows {:export (fn [_store _rows values _opts] values)
+                                   ;; YAML reads the keys of a row as keywords; a row is keyed by column name, a string.
+                                   :import (fn [_store _entities values _opts]
+                                             (mapv #(lib/normalize ::data-testing.schema/fixture-row-list %) values))
+                                   :as     :rows}}
+   :insert!        #(create-test-fixtures! (import-rows %) {:writer :import})
+   :update!        #(do (update-test-fixtures! (import-rows %) {:writer :import}) %)
+   :delete!        delete-test-fixtures!
+   :storage-paths  data-testing.serialization/test-fixture-storage-paths})
 
 (defmethod remote-sync/spec :model/TestFixture
   [_model]

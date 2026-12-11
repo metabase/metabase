@@ -2,6 +2,7 @@
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer :all]
+   [metabase-enterprise.data-testing.models.card-test]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.ingest :as ingest]
    [metabase.serialization.core :as serialization]
@@ -79,6 +80,22 @@
              (vec (ingest/ingest-list ingestable))))
       (is (= [{:file "broken.yaml"}]
              (map ex-data (ingest/ingest-errors ingestable)))))))
+
+(deftest ingest-skips-entities-too-new-test
+  (ts/with-random-dump-dir [dump-dir "serdesv2-"]
+    (io/make-parents dump-dir "collections" "fake")
+    (doseq [[file entity] {"current.yaml"   {:entity_id "currentcurrentcurrent" :serdes/meta [{:model "CardTest" :schema_version 1}]}
+                           "newer.yaml"     {:entity_id "newernewernewernewer0" :serdes/meta [{:model "CardTest" :schema_version 2}]}
+                           "future.yaml"    {:entity_id "futurefuturefuture000" :serdes/meta [{:model "FutureTest" :schema_version 1}]}
+                           "unknown.yaml"   {:entity_id "unknownunknownunknown" :serdes/meta [{:model "FutureTest"}]}}]
+      (spit (io/file dump-dir "collections" file) (yaml/generate-string entity)))
+    (let [ingestable (ingest/ingest-yaml dump-dir)]
+      (testing "an entity of a newer schema version than its model's is skipped, as is a versioned one of an unknown model"
+        (is (= [[:model/CardTest "currentcurrentcurrent"]]
+               (vec (ingest/ingest-list ingestable)))))
+      (testing "an unversioned entity of an unknown model is still an error"
+        (is (= [{:file "unknown.yaml"}]
+               (map ex-data (ingest/ingest-errors ingestable))))))))
 
 (def ^:private plugin-files
   "The resource files a custom viz plugin's YAML lists."

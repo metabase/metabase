@@ -59,7 +59,8 @@
   key-of
   log-str
   model-of
-  restore-identity]
+  restore-identity
+  too-new?]
  [serialization.export
   export
   export-batch

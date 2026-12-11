@@ -95,6 +95,7 @@
   "The serialization spec of a model."
   [:map {:closed true}
    [:schema              some?]
+   [:schema-version      {:optional true} pos-int?]
    [:copy                {:optional true} [:sequential :keyword]]
    [:skip                {:optional true} [:sequential :keyword]]
    [:transform           {:optional true} [:map-of :keyword ::transform]]

@@ -486,6 +486,7 @@
 
 (defmethod serialization/spec :model/TransformTest [_]
   {:schema              ::data-testing.schema/external-transform-test
+   :schema-version      1
    :insert!             create-transform-tests!
    :update!             #(do (update-transform-tests! % {:writer :import}) %)
    :delete!             delete-transform-tests!

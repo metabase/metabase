@@ -15,9 +15,9 @@
 (defn storable
   "`entity` as its file stores it, without the `:serdes/meta` of the entities nested in it."
   [entity]
-  (let [model (-> entity :serdes/meta last :model)]
+  (let [entity-meta (-> entity :serdes/meta last (select-keys [:model :schema_version]))]
     (-> (match/replace-all entity {:serdes/meta _} (dissoc &match :serdes/meta))
-        (assoc :serdes/meta [{:model model}]))))
+        (assoc :serdes/meta [entity-meta]))))
 
 (defn resource-paths
   "Paths of the `:serdes/resources` stored next to an entity's YAML file, relative to its directory, by the

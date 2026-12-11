@@ -124,6 +124,7 @@
 
 (defmethod serialization/spec :model/MeasureTest [_]
   {:schema              ::data-testing.schema/external-measure-test
+   :schema-version      1
    :insert!             create-measure-tests!
    :update!             #(do (update-measure-tests! % {:writer :import}) %)
    :delete!             delete-measure-tests!

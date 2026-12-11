@@ -16,15 +16,29 @@
 
 (set! *warn-on-reflection* true)
 
-(defn meta-of
-  "The `:serdes/meta` of an entity of `model`."
+(defn- schema-version
+  "The `:schema-version` of the spec of `model`, 0 when it has none or `model` has no spec."
   [model]
-  [{:model (name model)}])
+  (or (:schema-version (serialization.spec/spec model)) 0))
+
+(defn meta-of
+  "The `:serdes/meta` of an entity of `model`, with its schema version when the spec of `model` has one."
+  [model]
+  (let [version (schema-version model)]
+    [(cond-> {:model (name model)}
+       (pos? version) (assoc :schema_version version))]))
 
 (defn model-of
   "The model of `entity`, named by its `:serdes/meta`."
   [entity]
   (some->> entity :serdes/meta last :model (keyword "model")))
+
+(defn too-new?
+  "Whether `entity` has a schema version greater than its model's, which a newer Metabase wrote and this one does not
+  read. A versioned entity of a model this instance does not know is too new; an unversioned one is not."
+  [entity]
+  (> (or (-> entity :serdes/meta last :schema_version) 0)
+     (schema-version (model-of entity))))
 
 (declare entity-ref)
 

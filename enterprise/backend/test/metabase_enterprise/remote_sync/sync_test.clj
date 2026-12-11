@@ -116,6 +116,25 @@
             (is (= "Renamed remotely" (t2/select-one-fn :name :model/Card :id (:id card))))
             (is (not (t2/exists? :model/Card :id (:id gone))))))))))
 
+(deftest pull-and-push-keep-entities-too-new-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)
+              newer         {"collections/main/synced/future.yaml"
+                             "entity_id: futurefuturefuture000\nserdes/meta:\n- model: FutureTest\n  schema_version: 1\n"
+                             "collections/main/synced/newer.yaml"
+                             "entity_id: newernewernewernewer0\nname: Newer\nserdes/meta:\n- model: CardTest\n  schema_version: 2\n"}
+              v2            (remote-sync.tu/commit! url "main" newer)]
+          (testing "a pull skips the entities newer than this instance reads"
+            (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
+            (is (not (t2/exists? :model/CardTest :entity_id "newernewernewernewer0"))))
+          (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
+          (testing "a push leaves their files as they are"
+            (is (=? {:status :success :outcome {:kind "pushed"}} (remote-sync.tu/push! url v2)))
+            (is (= newer (into {} (map (juxt key #(remote-sync.tu/read-file! url "main" (key %)))) newer)))))))))
+
 (deftest forced-pull-without-changes-reports-no-changes-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-only]

@@ -42,11 +42,14 @@
        (serialization/entity-file-path? (str/replace (str (.relativize (.toPath root-dir) (.toPath file))) "\\" "/"))))
 
 (defn- file-key!
-  "Parses `file` and returns the `[model ref]` key of its entity, or nil on parse failure, recording the exception in
-  the `errors` atom."
+  "Parses `file` and returns the `[model ref]` key of its entity: nil for an entity [[serialization/too-new?]] for this
+  instance, and nil on parse failure, recording the exception in the `errors` atom."
   [^File file errors]
   (try
-    (serialization/key-of (ingest-file file))
+    (let [entity (ingest-file file)]
+      (if (serialization/too-new? entity)
+        (log/warnf "Skipping %s: its schema version is newer than this Metabase reads" (.getName file))
+        (serialization/key-of entity)))
     (catch Exception e
       (log/warn (u/strip-error e "Error reading file during ingestion"))
       (let [file-name (.getName file)]

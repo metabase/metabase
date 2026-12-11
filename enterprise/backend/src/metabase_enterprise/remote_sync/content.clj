@@ -13,6 +13,7 @@
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.util.log :as log]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -143,14 +144,17 @@
 
 (defn- read-documents
   "The loaded `[key document]` of each of the entity YAML files at `paths` of the tree whose file ids are `ids`, read
-  from `repo`."
+  from `repo`, but those [[serialization/too-new?]] for this instance."
   [repo ids paths]
   (let [yamls    (protocol/read-blobs repo (mapv ids paths))
-        parsed   (mapv (fn [path]
-                         (let [entity (serialization/parse-entity-yaml (get yamls (get ids path)))]
-                           [path entity (:serdes/resources
-                                         (serialization/read-resources entity #(get ids (resource-file-path path %)))
-                                         {})]))
+        parsed   (into []
+                       (keep (fn [path]
+                               (let [entity (serialization/parse-entity-yaml (get yamls (get ids path)))]
+                                 (if (serialization/too-new? entity)
+                                   (log/warnf "Skipping %s: its schema version is newer than this Metabase reads" path)
+                                   [path entity (:serdes/resources
+                                                 (serialization/read-resources entity #(get ids (resource-file-path path %)))
+                                                 {})]))))
                        paths)
         contents (protocol/read-blobs repo (into [] (comp (mapcat (comp vals #(nth % 2))) (remove nil?)) parsed))]
     (mapv (fn [[path entity resource-blob-ids]]

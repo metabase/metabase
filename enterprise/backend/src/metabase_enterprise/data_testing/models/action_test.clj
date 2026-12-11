@@ -210,6 +210,7 @@
 
 (defmethod serialization/spec :model/ActionTest [_]
   {:schema              ::data-testing.schema/external-action-test
+   :schema-version      1
    :insert!             create-action-tests!
    :update!             #(do (update-action-tests! % {:writer :import}) %)
    :delete!             delete-action-tests!
