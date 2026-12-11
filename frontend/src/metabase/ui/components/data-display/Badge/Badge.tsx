@@ -4,8 +4,6 @@ import {
 } from "@mantine/core";
 import { type ComponentPropsWithoutRef, forwardRef } from "react";
 
-import type { WhitelabelColorKey } from "metabase/ui/colors/constants/whitelabel-colors";
-
 export type BadgeColor =
   | "neutral"
   | "brand"
@@ -17,7 +15,7 @@ export interface BadgeProps
   extends
     Omit<MantineBadgeProps, "color">,
     Omit<ComponentPropsWithoutRef<"div">, keyof MantineBadgeProps | "color"> {
-  color?: BadgeColor | WhitelabelColorKey;
+  color?: BadgeColor;
   /** Render as a small solid dot. Used as a status indicator. */
   indicator?: boolean;
 }
