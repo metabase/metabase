@@ -87,7 +87,8 @@
 
 (defmethod analytics.core/known-labels :metabase-search/reindex-lease-events
   [_]
-  (for [engine (map name (search.engine/known-engines))
+  ;; In-place search keeps no index, so it never takes a lease.
+  (for [engine (map name (remove #{:search.engine/in-place} (search.engine/known-engines)))
         event  [:acquired :busy :taken-over :heartbeat-error :lost :coordinate-obsolete :release-error
                 :refused-in-transaction :cleanup-error]]
     {:engine engine, :event event}))
