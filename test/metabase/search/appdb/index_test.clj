@@ -671,16 +671,24 @@
       (mc/swap! (search.index/indexes-handle) assoc :next-sync-at nil)
       (search.index/reset-index!)
       (let [active-before (search.index/active-table)
-            orphan        (search.index/gen-table-name)]
+            orphan        (search.index/gen-table-name)
+            state         (fn []
+                            {:rotated?       (not= active-before (search.index/active-table))
+                             :active-exists? (boolean (search.index/exists? (search.index/active-table)))
+                             :orphan-row?    (t2/exists? :model/SearchIndexMetadata :index_name (name orphan))})]
         ;; As if the process died between inserting the pending row and creating its table.
         (search-index-metadata/create-pending! :appdb (search.spec/index-version-hash) orphan)
-        (search.engine/reindex! :search.engine/appdb {})
-        (is (= {:rotated?       true
-                :active-exists? true
-                :orphan-row?    false}
-               {:rotated?       (not= active-before (search.index/active-table))
-                :active-exists? (boolean (search.index/exists? (search.index/active-table)))
-                :orphan-row?    (t2/exists? :model/SearchIndexMetadata :index_name (name orphan))}))))))
+        (testing "a young row is kept, as another node may still be creating its table"
+          (search.index/reset-index!)
+          (is (= {:rotated? false, :active-exists? true, :orphan-row? true}
+                 (state))))
+        (testing "an old row is deleted, and a reindex rotates the index"
+          (t2/update! :model/SearchIndexMetadata
+                      {:index_name (name orphan)}
+                      {:created_at (t/minus (t/offset-date-time) (t/minutes 10))})
+          (search.engine/reindex! :search.engine/appdb {})
+          (is (= {:rotated? true, :active-exists? true, :orphan-row? false}
+                 (state))))))))
 
 (deftest sweep-leaves-an-enclosing-transaction-intact-test
   (when (search/supports-index?)

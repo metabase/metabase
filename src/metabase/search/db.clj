@@ -420,6 +420,17 @@
               :index_name index-name
               :status [:not= :active]))
 
+(mu/defn delete-pending-index-metadata-created-before! :- :int
+  "Delete the pending SearchIndexMetadata row named `index-name` if it was created before `created-before`.
+  Returns the number of rows deleted."
+  [index-name     :- :string
+   created-before :- ms/TemporalInstant]
+  (t2/delete! :model/SearchIndexMetadata
+              {:where [:and
+                       [:= :index_name index-name]
+                       [:= :status "pending"]
+                       [:< :created_at created-before]]}))
+
 (mu/defn index-metadata
   "The name, status, and creation time of the active and pending SearchIndexMetadata rows of `engine`, `version`, and
   `lang-code`."
