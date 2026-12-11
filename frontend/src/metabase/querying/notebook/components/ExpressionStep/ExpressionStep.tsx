@@ -10,10 +10,10 @@ import { ClauseStepDndContext, ClauseStepDndItem } from "../ClauseStep";
 import { NotebookCell } from "../NotebookCell";
 import { useNotebookEditor } from "../NotebookEditorProvider";
 
+import { CustomColumnEditor } from "./CustomColumnEditor";
 import { ExpressionAddButton } from "./ExpressionAddButton";
 import { ExpressionPill, type ExpressionPillRename } from "./ExpressionPill";
 import S from "./ExpressionStep.module.css";
-import { InlineExpressionEditor } from "./InlineExpressionEditor";
 import { renameExpression } from "./rename-expression";
 import { useFocusAfterClose } from "./use-focus-after-close";
 
@@ -181,7 +181,7 @@ export const ExpressionStep = ({
         )}
       </NotebookCell>
       {editor != null && (
-        <InlineExpressionEditor
+        <CustomColumnEditor
           key={editor.session}
           query={query}
           stageIndex={stageIndex}

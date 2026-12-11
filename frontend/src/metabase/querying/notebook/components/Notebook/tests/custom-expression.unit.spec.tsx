@@ -270,11 +270,10 @@ describe("Notebook > custom aggregation", () => {
     const input = await getExpressionInput();
     expect(input).toHaveValue('DistinctIf([ID], [Category] = "Gadget")');
     await userEvent.clear(input);
+    await userEvent.click(input);
     await userEvent.paste("DistinctIf([ID], [Category] != 'Gadget')");
-    await userEvent.tab();
-    const updateButton = screen.getByRole("button", { name: "Update" });
-    await waitFor(() => expect(updateButton).toBeEnabled());
-    await userEvent.click(updateButton);
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Done" }));
 
     expect(getDistinctIfParts(getRecentQuery())).toEqual({
       name: "Distinct",
@@ -322,17 +321,18 @@ describe("Notebook > custom aggregation", () => {
       within(getStep("step-summarize-0-0")).getByText("Custom Sum"),
     );
     const input = await getExpressionInput();
-    expect(input).toHaveValue("Sum([Total])");
+    await waitFor(() => expect(input).toHaveValue("Sum([Total])"));
     await userEvent.clear(input);
+    await userEvent.click(input);
     await userEvent.paste("[Custom Sum 2]");
-    await userEvent.tab();
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
 
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Cycle detected: Custom Sum → Custom Sum 2 → Custom Sum",
+    );
     expect(
-      await screen.findByText(
-        "Cycle detected: Custom Sum → Custom Sum 2 → Custom Sum",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+      screen.queryByRole("button", { name: "Done" }),
+    ).not.toBeInTheDocument();
   });
 });
 

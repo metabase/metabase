@@ -1,0 +1,400 @@
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+
+import {
+  setupAdhocQueryEndpoint,
+  setupDatabasesEndpoints,
+} from "__support__/server-mocks";
+import {
+  mockGetBoundingClientRect,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
+import { checkNotNull } from "metabase/utils/types";
+import { registerVisualizations } from "metabase/visualizations/register";
+import * as Lib from "metabase-lib";
+import { SAMPLE_METADATA, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import Question from "metabase-lib/v1/Question";
+import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
+import {
+  ORDERS_ID,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
+
+import { Notebook } from "../Notebook";
+
+registerVisualizations();
+
+const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";
+
+function createQuery() {
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        filters: [
+          {
+            type: "operator",
+            operator: ">",
+            args: [
+              { type: "column", name: "QUANTITY" },
+              { type: "literal", value: 2 },
+            ],
+          },
+          {
+            type: "operator",
+            operator: ">",
+            args: [
+              {
+                type: "operator",
+                operator: "+",
+                args: [
+                  { type: "column", name: "SUBTOTAL" },
+                  { type: "column", name: "TAX" },
+                ],
+              },
+              { type: "literal", value: 100 },
+            ],
+          },
+        ],
+        aggregations: [
+          { type: "operator", operator: "count" },
+          {
+            name: "Average order",
+            value: {
+              type: "operator",
+              operator: "/",
+              args: [
+                {
+                  type: "operator",
+                  operator: "sum",
+                  args: [{ type: "column", name: "TOTAL" }],
+                },
+                { type: "operator", operator: "count" },
+              ],
+            },
+          },
+          {
+            type: "operator",
+            operator: "*",
+            args: [
+              {
+                type: "operator",
+                operator: "max",
+                args: [{ type: "column", name: "TOTAL" }],
+              },
+              { type: "literal", value: 2 },
+            ],
+          },
+        ],
+        breakouts: [{ type: "column", name: "CREATED_AT", unit: "month" }],
+      },
+      {
+        filters: [
+          {
+            type: "operator",
+            operator: ">",
+            args: [
+              { type: "column", name: "count" },
+              { type: "literal", value: 5 },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+}
+
+function getClauseNames(query: Lib.Query) {
+  const getNames = (clauses: Lib.Clause[], stageIndex: number) =>
+    clauses.map(
+      (clause) => Lib.displayInfo(query, stageIndex, clause).displayName,
+    );
+  return {
+    filters: getNames(Lib.filters(query, 0), 0),
+    aggregations: getNames(Lib.aggregations(query, 0), 0),
+    breakouts: getNames(Lib.breakouts(query, 0), 0),
+    nextStageFilters: getNames(Lib.filters(query, 1), 1),
+  };
+}
+
+function setup() {
+  const query = createQuery();
+  const onUpdateQuestion = jest.fn<void, [Question]>();
+  setupDatabasesEndpoints([createSampleDatabase()]);
+  setupAdhocQueryEndpoint(() => createMockDataset());
+  mockGetBoundingClientRect();
+
+  function StatefulNotebook() {
+    const [question, setQuestion] = useState(() =>
+      new Question(createMockCard(), SAMPLE_METADATA).setQuery(query),
+    );
+    return (
+      <Notebook
+        question={question}
+        reportTimezone="UTC"
+        isDirty={false}
+        isRunnable={false}
+        isResultDirty={false}
+        hasVisualizeButton={false}
+        runQuestionQuery={async () => undefined}
+        updateQuestion={async (question) => {
+          onUpdateQuestion(question);
+          setQuestion(question);
+        }}
+      />
+    );
+  }
+
+  renderWithProviders(<StatefulNotebook />);
+
+  function getUpdatedQuery() {
+    const [question] = checkNotNull(onUpdateQuestion.mock.lastCall);
+    return question.query();
+  }
+
+  return { query, onUpdateQuestion, getUpdatedQuery };
+}
+
+function getFilterStep() {
+  return screen.getByTestId("step-filter-0-0");
+}
+
+function getSummarizeStep() {
+  return screen.getByTestId("step-summarize-0-0");
+}
+
+function queryEditor() {
+  return screen.queryByTestId("expression-editor");
+}
+
+async function openClause(step: HTMLElement, name: string) {
+  await userEvent.click(within(step).getByText(name));
+  const input = await screen.findByTestId("custom-expression-query-editor");
+  await waitFor(() => expect(input).not.toHaveValue(""));
+  return input;
+}
+
+async function typeFormula(input: HTMLElement, formula: string) {
+  await userEvent.clear(input);
+  await userEvent.click(input);
+  await userEvent.paste(formula);
+}
+
+async function run() {
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
+  return screen.findByRole("button", { name: "Done" });
+}
+
+describe("Notebook > custom filter editor", () => {
+  it("should open a custom filter in the inline editor with its formula", async () => {
+    setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+
+    expect(input).toHaveValue("[Subtotal] + [Tax] > 100");
+    expect(screen.getByRole("button", { name: "Run" })).toBeInTheDocument();
+    expect(screen.queryByTestId("clause-popover")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Open list of expressions" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should keep the popover for a standard filter", async () => {
+    setup();
+
+    await userEvent.click(
+      within(getFilterStep()).getByText("Quantity is greater than 2"),
+    );
+
+    expect(await screen.findByTestId("clause-popover")).toBeInTheDocument();
+    expect(queryEditor()).not.toBeInTheDocument();
+  });
+
+  it("should preview on Run, and apply only the edited filter once on Done", async () => {
+    const { query, onUpdateQuestion, getUpdatedQuery } = setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    const doneButton = await run();
+
+    expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+
+    await userEvent.click(doneButton);
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+    const originalNames = getClauseNames(query);
+    expect(getClauseNames(getUpdatedQuery())).toEqual({
+      ...originalNames,
+      filters: [originalNames.filters[0], "Subtotal + Tax is greater than 200"],
+    });
+  });
+
+  it("should show the applied formula when the filter is opened again", async () => {
+    setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    await userEvent.click(await run());
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+
+    const reopenedInput = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 200",
+    );
+    expect(reopenedInput).toHaveValue("[Subtotal] + [Tax] > 200");
+  });
+
+  it("should run the formula on Mod+Enter", async () => {
+    setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+
+    expect(
+      await screen.findByRole("button", { name: "Done" }),
+    ).toBeInTheDocument();
+  });
+
+  it("should show an error for a formula that isn't a filter, and keep the question", async () => {
+    const { onUpdateQuestion } = setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax]");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(input).toHaveValue("[Subtotal] + [Tax]");
+    expect(
+      screen.queryByRole("button", { name: "Done" }),
+    ).not.toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should ask before Escape discards a changed formula, and keep the question", async () => {
+    const { onUpdateQuestion } = setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    await userEvent.keyboard("{Escape}");
+
+    expect(await screen.findByText(CLOSE_MODAL_TITLE)).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard changes" }),
+    );
+
+    expect(queryEditor()).not.toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should close an emptied filter on Cancel and keep its formula", async () => {
+    const { onUpdateQuestion } = setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await userEvent.clear(input);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(queryEditor()).not.toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+    expect(
+      within(getFilterStep()).getByText("Subtotal + Tax is greater than 100"),
+    ).toBeInTheDocument();
+  });
+
+  it("should close the editor when its filter is removed", async () => {
+    const { getUpdatedQuery } = setup();
+
+    await openClause(getFilterStep(), "Subtotal + Tax is greater than 100");
+    await userEvent.click(
+      within(getFilterStep()).getAllByLabelText("close icon")[1],
+    );
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(getClauseNames(getUpdatedQuery()).filters).toEqual([
+      "Quantity is greater than 2",
+    ]);
+  });
+});
+
+describe("Notebook > custom summary editor", () => {
+  it("should apply only the edited summary once, and keep its custom name and the groupings", async () => {
+    const { query, onUpdateQuestion, getUpdatedQuery } = setup();
+
+    const input = await openClause(getSummarizeStep(), "Average order");
+    expect(input).toHaveValue("Sum([Total]) / Count()");
+
+    await typeFormula(input, "Sum([Subtotal]) / Count()");
+    await userEvent.click(await run());
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+    const updatedQuery = getUpdatedQuery();
+    expect(getClauseNames(updatedQuery)).toEqual(getClauseNames(query));
+    const [, averageOrder] = Lib.aggregations(updatedQuery, 0);
+    expect(Lib.displayInfo(updatedQuery, 0, averageOrder).isNamed).toBe(true);
+
+    const reopenedInput = await openClause(getSummarizeStep(), "Average order");
+    expect(reopenedInput).toHaveValue("Sum([Subtotal]) / Count()");
+  });
+
+  it("should not name a summary that had no custom name", async () => {
+    const { getUpdatedQuery } = setup();
+    const [, , unnamedSummary] = Lib.aggregations(createQuery(), 0);
+    const name = Lib.displayInfo(createQuery(), 0, unnamedSummary).displayName;
+
+    const input = await openClause(getSummarizeStep(), name);
+    await typeFormula(input, "Max([Total]) * 3");
+    await userEvent.click(await run());
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    const updatedQuery = getUpdatedQuery();
+    const [, , editedSummary] = Lib.aggregations(updatedQuery, 0);
+    expect(Lib.displayInfo(updatedQuery, 0, editedSummary).isNamed).toBeFalsy();
+  });
+
+  it("should keep the popover for a standard summary", async () => {
+    setup();
+
+    await userEvent.click(within(getSummarizeStep()).getByText("Count"));
+
+    expect(await screen.findByTestId("clause-popover")).toBeInTheDocument();
+    expect(queryEditor()).not.toBeInTheDocument();
+  });
+
+  it("should show an error for a formula that isn't a summary, and keep the question", async () => {
+    const { onUpdateQuestion } = setup();
+
+    const input = await openClause(getSummarizeStep(), "Average order");
+    await typeFormula(input, "[Total] + 1");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+});

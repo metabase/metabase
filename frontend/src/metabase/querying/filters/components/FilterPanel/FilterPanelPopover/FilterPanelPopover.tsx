@@ -67,7 +67,9 @@ export function FilterPanelPopover({
           stageIndex={stageIndex}
           filter={filter}
           filterIndex={filterIndex}
+          withFormulaEditor
           onSelect={handleChange}
+          onClose={() => setIsOpened(false)}
         />
       </Popover.Dropdown>
     </Popover>
