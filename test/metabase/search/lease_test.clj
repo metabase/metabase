@@ -11,6 +11,7 @@
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
+   [metabase.search.deadline :as deadline]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.lease :as lease]
@@ -21,9 +22,10 @@
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
-   [toucan2.core :as t2])
+   [toucan2.core :as t2]
+   [toucan2.jdbc.options :as jdbc.options])
   (:import
-   (java.sql Connection SQLException)
+   (java.sql Connection SQLException Statement)
    (java.util.concurrent CountDownLatch TimeUnit)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
 
@@ -1247,3 +1249,130 @@
             (deliver release-sql true)
             @claim
             (delete-coordinate! coordinate)))))))
+
+(deftest deadline-after-acquisition-removes-lease-test
+  (doseq [interrupt-verification? [false true]]
+    (let [coordinate (coordinate)
+          body-ran?  (atom false)
+          verify     (mt/original-fn #'search.db/live-lease?)]
+      (try
+        (mt/with-dynamic-fn-redefs [deadline/report! (fn [& _])
+                                    search.db/live-lease? (fn [& args]
+                                                            (let [live? (apply verify args)]
+                                                              (#'deadline/expire! deadline/*run-context*)
+                                                              (when interrupt-verification?
+                                                                (throw (InterruptedException.)))
+                                                              live?))]
+          (is (= ::deadline/exceeded
+                 (try
+                   (lease/do-with-lease coordinate #(reset! body-ran? true))
+                   (catch Exception e (:type (ex-data e)))))))
+        (is (false? @body-ran?))
+        (is (not (t2/exists? :search_index_lease :engine (:engine coordinate)
+                             :lang_code (:lang_code coordinate) :version (:version coordinate))))
+        (finally
+          (delete-coordinate! coordinate))))))
+
+(deftest heartbeat-stops-at-deadline-without-recording-lease-loss-test
+  (let [events (atom [])
+        lost?  (atom false)]
+    (binding [deadline/*run-context* {:state (atom {:status :timed-out}), :timeout-ns 0}]
+      (mt/with-dynamic-fn-redefs [lease/record-event! (fn [_ event] (swap! events conj event))]
+        (#'lease/heartbeat-loop! {:claim                 {:engine "appdb", :lease-duration (java.time.Duration/ofMinutes 10)}
+                                  :last-renewal-start-ns (atom (System/nanoTime))
+                                  :lost?                 lost?}
+                                 (promise) 0)))
+    (is (empty? @events))
+    (is (false? @lost?))))
+
+(deftest h2-jdbc-timeout-does-not-escape-query-test
+  (when (= :h2 (mdb/db-type))
+    (t2/with-connection [^Connection conn (mdb/app-db)]
+      (with-open [^Statement statement (.createStatement conn)]
+        (let [previous (.getQueryTimeout statement)]
+          (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout (inc previous))]
+            (is (some? (t2/query-one conn {:select [[[:inline 1] :value]]}))))
+          (is (= previous (.getQueryTimeout statement))))))))
+
+(deftest deadline-before-commit-rolls-back-and-releases-lease-test
+  (let [coordinate (coordinate)
+        setting-key (str "search-deadline-" (random-uuid))]
+    (try
+      (t2/insert! :setting {:key setting-key, :value "before"})
+      (mt/with-dynamic-fn-redefs [deadline/report! (fn [& _])]
+        (is (= ::deadline/exceeded
+               (:type
+                (ex-data
+                 (try
+                   (lease/do-with-lease
+                    coordinate
+                    #(lease/do-with-mutation-connection
+                      (fn [conn]
+                        (t2/update! :conn conn :setting :key setting-key {:value "after"})
+                        (#'deadline/expire! deadline/*run-context*))))
+                   (catch Exception e e)))))))
+      (is (= "before" (t2/select-one-fn :value :setting :key setting-key)))
+      (is (not (t2/exists? :search_index_lease :engine (:engine coordinate)
+                           :lang_code (:lang_code coordinate) :version (:version coordinate))))
+      (finally
+        (t2/delete! :setting :key setting-key)
+        (delete-coordinate! coordinate)))))
+
+(deftest deadline-during-release-waits-for-restore-and-removes-lease-test
+  (let [coordinate (coordinate)
+        ^ReentrantReadWriteLock lock (:lock (mdb/app-db))
+        body-entered (promise)
+        body-return  (promise)]
+    (mt/with-dynamic-fn-redefs [deadline/report! (fn [& _])]
+      (let [worker (future
+                     (try
+                       (lease/do-with-lease coordinate
+                                            #(do
+                                               (deliver body-entered deadline/*run-context*)
+                                               @body-return))
+                       (catch Exception e (:type (ex-data e)))))]
+        (try
+          (let [context (deref body-entered 5000 nil)]
+            (is (some? context))
+            (when context
+              (.. lock writeLock lock)
+              (deliver body-return true)
+              (tu/poll-until 5000 (.hasQueuedThread lock (:worker context)))
+              (#'deadline/expire! context)
+              (is (= ::waiting (deref worker 50 ::waiting))
+                  "the timer cannot interrupt cleanup out of its restore-gate wait")
+              (.. lock writeLock unlock)
+              (is (= ::deadline/exceeded (deref worker 5000 ::timeout)))
+              (is (not (t2/exists? :search_index_lease :engine (:engine coordinate)
+                                   :lang_code (:lang_code coordinate) :version (:version coordinate))))))
+          (finally
+            (deliver body-return true)
+            (when (.isWriteLockedByCurrentThread lock)
+              (.. lock writeLock unlock))
+            (deref worker 10000 nil)
+            (delete-coordinate! coordinate)))))))
+
+(deftest deadline-retains-admission-until-heartbeat-exits-test
+  (let [coordinate (coordinate)
+        entered    (promise)
+        release    (promise)
+        run        (promise)]
+    (mt/with-dynamic-fn-redefs [deadline/report! (fn [& _])
+                                lease/heartbeat-loop! (fn [& _]
+                                                        (deliver entered true)
+                                                        @release)]
+      (let [worker (future
+                     (try
+                       (lease/do-with-lease coordinate #(deliver run deadline/*run-context*))
+                       (catch Exception e (:type (ex-data e)))))]
+        (try
+          (is (true? (deref entered 5000 false)))
+          (let [context (deref run 5000 nil)]
+            (is (some? context))
+            (when context (#'deadline/expire! context)))
+          (is (= ::waiting (deref worker 50 ::waiting)) "worker joins the still-running heartbeat")
+          (is (= {:acquired? false} (lease/do-with-lease coordinate (constantly :must-not-start))))
+          (finally
+            (deliver release true)))
+        (is (= ::deadline/exceeded (deref worker 5000 ::timeout)))
+        (is (=? {:acquired? true} (lease/do-with-lease coordinate (constantly :next))))))))

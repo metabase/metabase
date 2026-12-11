@@ -16,16 +16,18 @@
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
    [metabase.search.db :as search.db]
+   [metabase.search.deadline :as deadline]
    [metabase.search.spec :as search.spec]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log]
    [toucan2.connection :as t2.conn]
-   [toucan2.core :as t2])
+   [toucan2.core :as t2]
+   [toucan2.jdbc.options :as jdbc.options])
   (:import
    (com.mchange.v2.c3p0 DataSources PoolBackedDataSource)
    (java.sql Connection SQLException)
-   (java.util.concurrent TimeUnit)
+   (java.util.concurrent ExecutionException TimeUnit)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
 
 (set! *warn-on-reflection* true)
@@ -94,13 +96,19 @@
             (log/warnf "Failed to close the previous search lease connection pool: %s" (ex-message e))))
         pool))))
 
+(defn- do-with-lease-statement-timeout [thunk]
+  (let [timeout (:timeout jdbc.options/*options*)]
+    (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout
+                                            (if (and timeout (pos? timeout)) (min 60 timeout) 60))]
+      (thunk))))
+
 (defn- with-autocommit-connection
   [source f]
   (t2/with-connection [^Connection conn source]
     (when-not (.getAutoCommit conn)
       (throw (ex-info "Search lease lifecycle connection unexpectedly has auto-commit disabled"
                       {:type ::non-autocommit-lifecycle-connection})))
-    (f conn)))
+    (do-with-lease-statement-timeout #(f conn))))
 
 (defn- do-with-lifecycle-connection
   "Run a short lease lifecycle operation on a connection that starts in autocommit.
@@ -203,6 +211,7 @@
                                 :expires_at expires_at
                                 :last-renewal-start-ns attempt-start-ns)
         row              (select-keys claim [:owner :acquired_at :last_renewed_at :expires_at])]
+    (deadline/check!)
     ;; The reads above spend part of the budget, so bound the write's lock wait by what is left now.
     ;; Record the write inside the bound: restoring the limit can throw after the write.
     (when (with-remaining-lock-wait
@@ -251,24 +260,29 @@
 
 (defn- renew-under-lock! [conn {:keys [owner] :as claim}]
   (let [coordinate (where-coordinate claim)]
-    ;; MySQL and H2 sample time at statement start. Read a new timestamp after any wait for the owner row.
+    ;; Read expiry using a fresh timestamp after any wait for the owner row.
     (and (some? (search.db/lock-lease-owner! conn coordinate owner))
-         (pos? (search.db/renew-lease! conn coordinate owner (lease-duration-millis claim))))))
+         (do
+           (deadline/check!)
+           (pos? (search.db/renew-lease! conn coordinate owner (lease-duration-millis claim)))))))
 
 (defn renew!
   "Renew `claim` by its `:lease-duration` in a short transaction. Join the transaction on `conn` when it already has one.
   Returns false if it expired or changed owner."
   ([claim]
+   (deadline/check!)
    (do-with-lifecycle-connection (fn [conn] (renew! conn claim))))
   ([^Connection conn claim]
-   (if (.getAutoCommit conn)
-     (mdb/do-with-independent-connection-transaction
-      conn
-      (fn [conn]
-        (when (= :postgres (mdb/db-type))
-          (limit-postgres-lease-transaction! conn claim))
-        (renew-under-lock! conn claim)))
-     (renew-under-lock! conn claim))))
+   (deadline/check!)
+   (do-with-lease-statement-timeout
+    #(if (.getAutoCommit conn)
+       (mdb/do-with-independent-connection-transaction
+        conn
+        (fn [conn]
+          (when (= :postgres (mdb/db-type))
+            (limit-postgres-lease-transaction! conn claim))
+          (renew-under-lock! conn claim)))
+       (renew-under-lock! conn claim)))))
 
 (defn release!
   "Release `claim` only if it still belongs to this owner, preserving interruption.
@@ -310,6 +324,7 @@
    (try-acquire! coordinate {}))
   ([coordinate {:keys [lease-duration deadline]
                 :or   {lease-duration (:lease-duration default-timings)}}]
+   (deadline/check!)
    (let [deadline (or deadline (u/deadline-in (:acquire-timeout-ms default-timings)))
          owner    (str (random-uuid))
          written? (volatile! false)]
@@ -321,6 +336,7 @@
                         (or (= ::acquisition-timeout (:type (ex-data e)))
                             (transient-error/transient-error? (mdb/db-type) e)))
            ;; The write can commit the new owner before verification or JDBC cleanup throws.
+           (deadline/clear-timeout-interrupt!)
            (try
              (release! (assoc coordinate :owner owner :lease-duration lease-duration))
              (catch Throwable cleanup-error
@@ -361,11 +377,12 @@
 (defn expected-abort?
   "Whether `error` represents an expected lease safety abort rather than an index implementation failure."
   [error]
-  (contains? #{::lease-lost ::coordinate-obsolete} (:type (ex-data error))))
+  (contains? #{::lease-lost ::coordinate-obsolete ::deadline/exceeded} (:type (ex-data error))))
 
 (defn throw-if-lost!
   "Abort the current leased operation if its owner has been established as stale."
   []
+  (deadline/check!)
   (when (some-> *lease-context* :lost? deref)
     (throw (lost-ex (:claim *lease-context*)))))
 
@@ -418,7 +435,9 @@
        (throw-if-lost!)
        (limit-postgres-lease-transaction! conn (:claim *lease-context*)))
      (assert-current-in-transaction! conn)
-     (thunk conn))))
+     (let [result (thunk conn)]
+       (deadline/check!)
+       result))))
 
 (defn do-with-ddl-connection
   "Run an index-structure `thunk` -- DDL, or the metadata lifecycle rows that track it -- on its own fenced
@@ -469,14 +488,21 @@
 (defn- handle-heartbeat-error!
   "Record a failed renewal, and return whether the heartbeat should keep going."
   [{:keys [claim last-renewal-start-ns] :as context} error]
-  (record-event! claim :heartbeat-error)
-  (if (>= (- (System/nanoTime) @last-renewal-start-ns) (lease-duration-nanos claim))
+  (when-not (= ::deadline/exceeded (:type (ex-data error)))
+    (record-event! claim :heartbeat-error))
+  (cond
+    (deadline/timed-out?)
+    false
+
+    (>= (- (System/nanoTime) @last-renewal-start-ns) (lease-duration-nanos claim))
     (do
       ;; Database time remains authoritative. This monotonic deadline only stops local work once we can
       ;; no longer prove that the last successful database renewal could still be live.
       (mark-lost! context)
       (log/errorf "Search reindex lease could not be renewed for a full lease duration: %s" (ex-message error))
       false)
+
+    :else
     (do
       (log/warnf "Failed to heartbeat search reindex lease for %s: %s"
                  (select-keys claim [:engine :version :lang_code])
@@ -545,24 +571,26 @@
       (record-event! coordinate :cleanup-error)
       (log/warnf "Failed to collect expired search leases: %s" (ex-message e)))))
 
-(defn do-with-lease
-  "Acquire `coordinate`, run `thunk` with a heartbeat, and release afterward.
+(defn- await-heartbeat! [heartbeat]
+  ;; A cancelled future can be "done" while its SQL still runs. Stop through the loop's promise and join
+  ;; the uncancelled future, retaining local admission even when the run timer interrupts this wait.
+  (loop [interrupted? false]
+    (if (try
+          @heartbeat
+          true
+          (catch InterruptedException _ false)
+          (catch ExecutionException e
+            (log/warnf "Search lease heartbeat exited with an error: %s" (ex-message e))
+            true))
+      (when interrupted?
+        (.interrupt (Thread/currentThread)))
+      (recur true))))
 
-  By default a busy caller retries every second without holding a connection, for up to five seconds, then
-  gives up with `{:acquired? false}`.
-  Pass `{:wait? false}` for a single attempt within the same budget.
-  The budget covers restore and database lock waits. MySQL and MariaDB lock waits have one-second granularity.
-  Connection checkout and network limits come from the app DB configuration.
-  Options can override the timings in [[default-timings]]."
+(defn- do-with-lease-impl
   ([coordinate thunk]
-   (do-with-lease coordinate thunk {}))
+   (do-with-lease-impl coordinate thunk {}))
   ([coordinate thunk opts]
    (let [{:keys [heartbeat-interval-ms] :as opts} (merge {:wait? true} default-timings opts)]
-     (when (mdb/in-transaction?)
-       (record-event! (where-coordinate coordinate) :refused-in-transaction)
-       (throw (ex-info (str "Search reindex leases cannot be acquired inside an app-db transaction."
-                            " Schedule the reindex with mdb/do-after-commit, or move it outside the transaction.")
-                       {:type ::ambient-transaction, :coordinate (where-coordinate coordinate)})))
      (if-let [claim (wait-for-claim coordinate opts)]
        (let [stopped               (promise)
              heartbeat             (volatile! nil)
@@ -572,20 +600,24 @@
                                     :last-renewal-start-ns last-renewal-start-ns}
              timer                 (u/start-timer)]
          (try
+           (deadline/check!)
            (record-event! claim (if (:taken-over? claim) :taken-over :acquired))
            ;; Never convey a caller-owned connection to the heartbeat thread. Acquisition is refused inside a
            ;; transaction, so the heartbeat never inherits transaction state either.
            (vreset! heartbeat (binding [t2.conn/*current-connectable* nil]
                                 (future (heartbeat-loop! context stopped heartbeat-interval-ms))))
            (collect-expired! coordinate)
+           (deadline/check!)
            {:acquired? true
             :result    (binding [*lease-context* context
                                  i18n/*site-locale-override* (when (seq (:lang_code claim)) (:lang_code claim))]
                          (thunk))}
            (finally
              (deliver stopped true)
+             (deadline/clear-timeout-interrupt!)
              (when-let [heartbeat @heartbeat]
-               (future-cancel heartbeat))
+               (await-heartbeat! heartbeat))
+             (deadline/clear-timeout-interrupt!)
              (try
                (release! claim)
                (catch Throwable e
@@ -596,3 +628,25 @@
                             (ex-message e))))
              (observe-held-duration! claim timer))))
        {:acquired? false}))))
+
+(defn do-with-lease
+  "Acquire the lease for `coordinate` and run `thunk` synchronously with a heartbeat and deadline.
+  Return `{:acquired? true, :result value}` on success.
+  Stop the heartbeat before attempting to release the lease.
+  A busy lease retries every second for up to five seconds by default.
+  Use `:wait? false` for one attempt, or override the timings in [[default-timings]].
+  The budget covers restore and database lock waits. MySQL and MariaDB lock waits have one-second granularity.
+  Connection checkout and network limits come from the app DB configuration.
+  Return `{:acquired? false}` when acquisition fails due to contention.
+  A rebuild already running in this process for the same application database and engine rejects overlap immediately.
+  Throw when attempting to acquire the database lease inside an application database transaction."
+  ([coordinate thunk]
+   (do-with-lease coordinate thunk {}))
+  ([coordinate thunk options]
+   (when (mdb/in-transaction?)
+     (record-event! (where-coordinate coordinate) :refused-in-transaction)
+     (throw (ex-info (str "Search reindex leases cannot be acquired inside an app-db transaction."
+                          " Schedule the reindex with mdb/do-after-commit, or move it outside the transaction.")
+                     {:type ::ambient-transaction, :coordinate (where-coordinate coordinate)})))
+   (deadline/do-with-run {:app-db-id (mdb/unique-identifier), :engine (:engine coordinate)}
+                         #(do-with-lease-impl coordinate thunk options))))
