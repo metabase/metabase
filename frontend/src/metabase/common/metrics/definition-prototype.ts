@@ -1,0 +1,168 @@
+import { createContext, useContext, useSyncExternalStore } from "react";
+
+/**
+ * Which metric definition editor Data Studio shows, picked in the floating
+ * prototype bar. Throwaway: lives here so the metric tabs and the prototype
+ * pages can both read it.
+ */
+export const DEFINITION_VARIANTS = [
+  { value: "v7", label: "V7", iteration: 7 },
+  { value: "v6", label: "V6", iteration: 6 },
+  { value: "v5", label: "V5", iteration: 5 },
+  { value: "filters-in-pill", label: "V4", iteration: 4 },
+  { value: "extended-mapping", label: "Columns stitching", iteration: 4 },
+  { value: "current", label: "Current", iteration: 4 },
+] as const;
+
+/** The iterations the floating bar groups its prototypes by. */
+export const ITERATIONS = [4, 5, 6, 7] as const;
+
+/** On in the V5 prototype: its tweaks to V4's measure and segment flows. */
+export const V5Context = createContext(false);
+
+export const useIsV5 = () => useContext(V5Context);
+
+/** On in the V6 prototype, which builds on V5. */
+export const V6Context = createContext(false);
+
+export const useIsV6 = () => useContext(V6Context);
+
+/**
+ * On in the V7 prototype, which builds on V6: measures and segments are
+ * typed in the bar and named in a popover, with no modals.
+ */
+export const V7Context = createContext(false);
+
+export const useIsV7 = () => useContext(V7Context);
+
+/** The variants that build on V5 and V6. */
+export const isV5OrLater = (variant: string) =>
+  variant === "v5" || variant === "v6" || variant === "v7";
+export const isV6OrLater = (variant: string) =>
+  variant === "v6" || variant === "v7";
+
+export type DefinitionVariant = (typeof DEFINITION_VARIANTS)[number]["value"];
+
+const STORAGE_KEY = "metabase.prototypes.metric-definition-variant-v7";
+const DEFAULT_VARIANT: DefinitionVariant = "v7";
+
+const listeners = new Set<() => void>();
+
+function readVariant(): DefinitionVariant {
+  const stored = window.localStorage.getItem(STORAGE_KEY);
+  return (
+    DEFINITION_VARIANTS.find(({ value }) => value === stored)?.value ??
+    DEFAULT_VARIANT
+  );
+}
+
+const notify = () => listeners.forEach((listener) => listener());
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+export function setDefinitionVariant(variant: DefinitionVariant) {
+  window.localStorage.setItem(STORAGE_KEY, variant);
+  notify();
+}
+
+export function useDefinitionVariant(): DefinitionVariant {
+  return useSyncExternalStore(subscribe, readVariant);
+}
+
+/** The New metric page's own choice, between the current page and V4. */
+export const NEW_METRIC_VARIANTS = [
+  { value: "v7", label: "V7", iteration: 7 },
+  { value: "v6", label: "V6", iteration: 6 },
+  { value: "v5", label: "V5", iteration: 5 },
+  { value: "filters-in-pill", label: "V4", iteration: 4 },
+  { value: "current", label: "Current", iteration: 4 },
+] as const;
+
+export type NewMetricVariant = (typeof NEW_METRIC_VARIANTS)[number]["value"];
+
+const NEW_METRIC_STORAGE_KEY = "metabase.prototypes.new-metric-variant-v7";
+
+function readNewMetricVariant(): NewMetricVariant {
+  const stored = window.localStorage.getItem(NEW_METRIC_STORAGE_KEY);
+  return (
+    NEW_METRIC_VARIANTS.find(({ value }) => value === stored)?.value ?? "v7"
+  );
+}
+
+export function setNewMetricVariant(variant: NewMetricVariant) {
+  window.localStorage.setItem(NEW_METRIC_STORAGE_KEY, variant);
+  notify();
+}
+
+export function useNewMetricVariant(): NewMetricVariant {
+  return useSyncExternalStore(subscribe, readNewMetricVariant);
+}
+
+/**
+ * Dimensions-tab-only prototypes, picked next to the definition ones in the
+ * Dimensions tab's bar. "none" shows whatever the definition variant shows.
+ */
+export const DIMENSION_VARIANTS = [
+  { value: "v3-side-by-side", label: "V3 side by side", iteration: 4 },
+  { value: "v4-side-by-side", label: "V4 side by side", iteration: 4 },
+  { value: "v4-alien-spaceship", label: "V4 alien spaceship", iteration: 4 },
+] as const;
+
+export type DimensionVariant =
+  | (typeof DIMENSION_VARIANTS)[number]["value"]
+  | "none";
+
+const DIMENSION_STORAGE_KEY = "metabase.prototypes.metric-dimension-variant";
+
+function readDimensionVariant(): DimensionVariant {
+  const stored = window.localStorage.getItem(DIMENSION_STORAGE_KEY);
+  return (
+    DIMENSION_VARIANTS.find(({ value }) => value === stored)?.value ?? "none"
+  );
+}
+
+export function setDimensionVariant(variant: DimensionVariant) {
+  window.localStorage.setItem(DIMENSION_STORAGE_KEY, variant);
+  notify();
+}
+
+export function useDimensionVariant(): DimensionVariant {
+  return useSyncExternalStore(subscribe, readDimensionVariant);
+}
+
+/** On where the V6 prototype is shown to a non-admin: nothing is editable. */
+export const ReadOnlyContext = createContext(false);
+
+export const useIsReadOnly = () => useContext(ReadOnlyContext);
+
+/** The main app's metric pages: as they are, or Iteration 6 for a non-admin. */
+export const MAIN_APP_VARIANTS = [
+  { value: "current", label: "Current" },
+  { value: "v6-non-admin", label: "Iteration 6 as non-admin" },
+] as const;
+
+export type MainAppVariant = (typeof MAIN_APP_VARIANTS)[number]["value"];
+
+const MAIN_APP_STORAGE_KEY = "metabase.prototypes.main-app-metric-variant";
+
+function readMainAppVariant(): MainAppVariant {
+  const stored = window.localStorage.getItem(MAIN_APP_STORAGE_KEY);
+  return (
+    MAIN_APP_VARIANTS.find(({ value }) => value === stored)?.value ??
+    "v6-non-admin"
+  );
+}
+
+export function setMainAppVariant(variant: MainAppVariant) {
+  window.localStorage.setItem(MAIN_APP_STORAGE_KEY, variant);
+  notify();
+}
+
+export function useMainAppVariant(): MainAppVariant {
+  return useSyncExternalStore(subscribe, readMainAppVariant);
+}

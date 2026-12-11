@@ -6,6 +6,11 @@ import {
   type PillTab,
   PillTabNavigation,
 } from "metabase/common/components/PillTabNavigation";
+import {
+  useDefinitionVariant,
+  useDimensionVariant,
+  useMainAppVariant,
+} from "metabase/common/metrics/definition-prototype";
 import type { MetricUrls } from "metabase/common/metrics/types";
 import {
   getUserIsAdmin,
@@ -31,13 +36,50 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   const canSeeDependencies = useSelector(
     (state) => getUserIsAdmin(state) || getUserIsEntitledAnalyst(state),
   );
+  // The Columns stitching prototype matches dimensions inside the Definition.
+  const dimensionVariant = useDimensionVariant();
+  const showDimensions =
+    useDefinitionVariant() !== "extended-mapping" ||
+    dimensionVariant !== "none" ||
+    !urls.hasDefinitionPrototypes;
+  // Prototype: Iteration 6 in the main app, as a non-admin sees it.
+  const mainAppVariant = useMainAppVariant();
+  const isNonAdminPrototype =
+    !urls.hasDefinitionPrototypes && mainAppVariant === "v6-non-admin";
+  const tabUrls = useMemo(
+    () =>
+      isNonAdminPrototype
+        ? {
+            ...urls,
+            metricTree: (cardId: Card["id"]) => `/metric/${cardId}/metric-tree`,
+          }
+        : urls,
+    [urls, isNonAdminPrototype],
+  );
   const query = useMemo(
     () => Lib.fromJsQuery(metadataProvider, card.dataset_query),
     [card, metadataProvider],
   );
   const tabs = useMemo(
-    () => getTabs(card, query, urls, hasDimensions, canSeeDependencies),
-    [card, query, urls, hasDimensions, canSeeDependencies],
+    () =>
+      getTabs(
+        card,
+        query,
+        tabUrls,
+        hasDimensions,
+        canSeeDependencies,
+        showDimensions,
+        !isNonAdminPrototype,
+      ),
+    [
+      card,
+      query,
+      tabUrls,
+      hasDimensions,
+      canSeeDependencies,
+      showDimensions,
+      isNonAdminPrototype,
+    ],
   );
   return <PillTabNavigation tabs={tabs} />;
 }
@@ -48,6 +90,8 @@ function getTabs(
   urls: MetricUrls,
   hasDimensions: boolean,
   canSeeDependencies: boolean,
+  showDimensions: boolean,
+  showHistory: boolean,
 ): PillTab[] {
   const aboutUrl = urls.about(card.id);
   const tabs: PillTab[] = [
@@ -72,10 +116,12 @@ function getTabs(
       to: urls.query(card.id),
     });
 
-    tabs.push({
-      label: t`Dimensions`,
-      to: urls.dimensions(card.id),
-    });
+    if (showDimensions) {
+      tabs.push({
+        label: t`Dimensions`,
+        to: urls.dimensions(card.id),
+      });
+    }
   }
 
   if (PLUGIN_DATA_TESTING.isEnabled && urls.tests) {
@@ -92,10 +138,19 @@ function getTabs(
     });
   }
 
-  tabs.push({
-    label: t`History`,
-    to: urls.history(card.id),
-  });
+  if (urls.metricTree) {
+    tabs.push({
+      label: t`Metric tree`,
+      to: urls.metricTree(card.id),
+    });
+  }
+
+  if (showHistory) {
+    tabs.push({
+      label: t`History`,
+      to: urls.history(card.id),
+    });
+  }
 
   return tabs.map((tab) => ({
     ...tab,

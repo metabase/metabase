@@ -1,0 +1,29 @@
+.controls {
+  position: fixed;
+  bottom: 1.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+}
+
+.bar {
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: 999px;
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow: 0 2px 8px var(--mb-color-shadow-default);
+}
+
+.option {
+  border-radius: 999px;
+  color: var(--mb-color-text-secondary);
+  white-space: nowrap;
+}
+
+.option:hover {
+  color: var(--mb-color-text-primary);
+}
+
+.selected {
+  background-color: var(--mb-color-background_surface-secondary);
+  color: var(--mb-color-text-primary);
+}

@@ -25,6 +25,7 @@ import type { LibrarySearchModel } from "../../hooks/use-library-search-results"
 import { ActionCell } from "./ActionCell";
 import { CreateMenu } from "./CreateMenu";
 import { PublishTableModal } from "./PublishTableModal";
+import { SeedPrototypeMetrics } from "./SeedPrototypeMetrics";
 import { useLibraryCollectionTree, useLibrarySearch } from "./hooks";
 import {
   getArchiveLibraryCollectionsMessage,
@@ -143,50 +144,60 @@ function LibraryPageContent() {
   );
 
   return (
-    <LibraryTreePage
-      title={t`Semantic layer`}
-      tree={tree}
-      isLoading={
-        isLoadingCollections ||
-        isLoadingTables ||
-        isLoadingMetrics ||
-        isSearchLoading
-      }
-      isSearchActive={isSearchActive}
-      searchQuery={searchQuery}
-      emptyMessage={t`No tables or metrics yet`}
-      defaultExpandedIds={defaultExpandedIds}
-      defaultMoveCollectionIds={defaultMoveCollectionIds}
-      emptyState={
-        !libraryCollection && !isLoadingCollections ? (
-          <LibraryEmptyState />
-        ) : undefined
-      }
-      createMenu={
-        <CreateMenu
-          metricCollectionId={writableMetricCollection?.id}
-          canWriteToMetricCollection={!!writableMetricCollection}
-          dataCollectionId={tableCollection?.id}
-          canWriteToDataCollection={!!tableCollection?.can_write}
+    <>
+      <SeedPrototypeMetrics
+        hasLibrary={libraryCollection != null}
+        isLoadingLibrary={isLoadingCollections}
+        metricCollectionId={writableMetricCollection?.id}
+      />
+      <LibraryTreePage
+        title={t`Semantic layer`}
+        tree={tree}
+        isLoading={
+          isLoadingCollections ||
+          isLoadingTables ||
+          isLoadingMetrics ||
+          isSearchLoading
+        }
+        isSearchActive={isSearchActive}
+        searchQuery={searchQuery}
+        emptyMessage={t`No tables or metrics yet`}
+        defaultExpandedIds={defaultExpandedIds}
+        defaultMoveCollectionIds={defaultMoveCollectionIds}
+        emptyState={
+          !libraryCollection && !isLoadingCollections ? (
+            <LibraryEmptyState />
+          ) : undefined
+        }
+        createMenu={
+          <CreateMenu
+            metricCollectionId={writableMetricCollection?.id}
+            canWriteToMetricCollection={!!writableMetricCollection}
+            dataCollectionId={tableCollection?.id}
+            canWriteToDataCollection={!!tableCollection?.can_write}
+          />
+        }
+        emptyStateActions={emptyStateActions}
+        renderRowMenu={renderRowMenu}
+        isChildrenLoading={isChildrenLoading}
+        onRowsChange={handleRowsChange}
+        onSearchQueryChange={setSearchQuery}
+        getTrashMessage={getTrashMessage}
+      >
+        <PublishTableModal
+          opened={showPublishTableModal}
+          onClose={closePublishTableModal}
+          onPublished={closePublishTableModal}
         />
-      }
-      emptyStateActions={emptyStateActions}
-      renderRowMenu={renderRowMenu}
-      isChildrenLoading={isChildrenLoading}
-      onRowsChange={handleRowsChange}
-      onSearchQueryChange={setSearchQuery}
-      getTrashMessage={getTrashMessage}
-    >
-      <PublishTableModal
-        opened={showPublishTableModal}
-        onClose={closePublishTableModal}
-        onPublished={closePublishTableModal}
-      />
-      <CollectionRowModal
-        modal={collectionModal}
-        onClose={() => setCollectionModal(undefined)}
-      />
-      <TableModal modal={tableModal} onClose={() => setTableModal(undefined)} />
-    </LibraryTreePage>
+        <CollectionRowModal
+          modal={collectionModal}
+          onClose={() => setCollectionModal(undefined)}
+        />
+        <TableModal
+          modal={tableModal}
+          onClose={() => setTableModal(undefined)}
+        />
+      </LibraryTreePage>
+    </>
   );
 }
