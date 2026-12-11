@@ -410,12 +410,26 @@
           nil)
       (set ids))))
 
-;; TODO (Chris 2026-11-05) -- match a compound id on its component columns. Comparing the `concat_ws` expression
-;; cannot use an index, so each indexed-entity check scans model_index_value.
+(defn- compound-id-selector
+  "A where-clause matching each of `ids` on the columns a `[:concat_ws separator & columns]` id joins, or nil when
+  an id does not split into one integer per column."
+  [[_ separator & columns] ids]
+  (let [parts (for [id ids]
+                (let [values (str/split (str id) (re-pattern (java.util.regex.Pattern/quote separator)))]
+                  (when (= (count columns) (count values))
+                    (mapv parse-long values))))]
+    (when (every? #(and % (every? some? %)) parts)
+      (into [:or] (for [values (distinct parts)]
+                    (into [:and] (map (fn [column value] [:= column value]) columns values)))))))
+
 (defn doc-id-selector
   "A where-clause matching `search-model`'s documents by their own ids, whatever their relationships now are."
   [search-model ids]
-  [:in (search.ingestion.query/doc-id-expression search-model) (vec ids)])
+  (let [expression (search.ingestion.query/doc-id-expression search-model)]
+    ;; Comparing a `concat_ws` expression cannot use an index, so match its columns when the ids allow it.
+    (or (when (and (vector? expression) (= :concat_ws (first expression)) (seq ids))
+          (compound-id-selector expression ids))
+        [:in expression (vec ids)])))
 
 ;; Asks about the documents themselves rather than the relationship that found them: a row whose foreign key was
 ;; nulled rather than deleted still has a document, and must not be purged.
