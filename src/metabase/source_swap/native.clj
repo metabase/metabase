@@ -91,12 +91,15 @@
   "Restore original syntax from placeholder SQL.
    - Replaces __MB_N__ with original {{tag}} syntax
    - Replaces /*__MB_OPT_START__*/ and /*__MB_OPT_END__*/ markers back to [[ and ]]
+   - Puts a space between a `]` and the `]]` that ends an optional clause
    - Handles spacing variations SQL parsers may introduce in comments"
   [sql placeholders]
   (-> (reduce (fn [s [placeholder original]]
                 (str/replace s placeholder original))
               sql
               placeholders)
+      ;; A new name quoted in brackets, as on SQL Server, would otherwise run into the `]]` that ends the clause.
+      (str/replace (str "]" opt-end-marker) (str "] " opt-end-marker))
       ;; Restore optional clause markers (handle spacing variations)
       (str/replace mb-start-re "[[")
       (str/replace mb-stop-re "]]")))
