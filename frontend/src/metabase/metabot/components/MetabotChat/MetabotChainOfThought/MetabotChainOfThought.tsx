@@ -91,7 +91,7 @@ const ChainOfThought = ({
           className={cx(S.chevron, Animation.fadeIn, open && S.chevronOpen)}
         />
       </UnstyledButton>
-      <Collapse in={open}>
+      <Collapse expanded={open}>
         <Stack gap="0.5rem" mt="0.5rem">
           {soleReasoning ? (
             <div className={S.step}>

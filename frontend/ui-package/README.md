@@ -65,7 +65,7 @@ Color names are the ones in Metabase's theme, such as `core-brand` and `text-pri
 | --------------------------------------------------- | ----------------- |
 | `react`, `react-dom`                                | `^19.0.0`         |
 | `dayjs`                                             | `^1.11.18`        |
-| `@mantine/core`, `@mantine/hooks`, `@mantine/dates` | `~8.3.18`         |
+| `@mantine/core`, `@mantine/hooks`, `@mantine/dates` | `~9.9.0`          |
 
 Keep existing dependencies within these ranges. For example, Day.js `1.11.17` needs an update. The Mantine range matches the CSS shipped in `styles.css`.
 

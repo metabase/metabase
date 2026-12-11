@@ -24,10 +24,10 @@ This is a high-level guide. Use available search tools to discover the current s
 
 ## Technology Stack
 
-- **Framework**: React 18 with TypeScript
+- **Framework**: React 19 with TypeScript
 - **State**: Redux Toolkit
 - **Styling**: Mantine style props (preferred) > CSS Modules
-- **UI**: `metabase/ui` components built with Mantine v8
+- **UI**: `metabase/ui` components built with Mantine v9
 - **Package manager**: Bun
 - **Build**: Rspack (primary), Webpack (legacy)
 - **Testing**: Jest + React Testing Library, Cypress

@@ -1,4 +1,5 @@
 import type {
+  ComboboxData,
   ComboboxItem,
   ComboboxItemGroup,
   SelectProps as MantineSelectProps,
@@ -46,11 +47,15 @@ function SelectWrapper<Value extends string | null>(
   props: SelectProps<Value>,
   ref: Ref<HTMLElement>,
 ) {
-  const { onDropdownOpen, searchable, filter } = props;
+  const { data, onDropdownOpen, searchable, filter, onChange } = props;
   const inputRef = useRef<HTMLInputElement>(null);
   const combinedRef = useMemo(() => mergeRefs(ref, inputRef), [ref]);
   const filterWithoutEmptyGroups = useMemo(
-    () => dropEmptyGroups(filter ?? defaultOptionsFilter),
+    () =>
+      dropEmptyGroups(
+        // defaultOptionsFilter is typed for Primitive values but returns the string options it is given
+        filter ?? (defaultOptionsFilter as OptionsFilter),
+      ),
     [filter],
   );
   const handleDropdownOpen = useCallback(() => {
@@ -61,11 +66,14 @@ function SelectWrapper<Value extends string | null>(
   }, [searchable, onDropdownOpen]);
 
   return (
-    // @ts-expect-error -- our tighter types are better
-    <MantineSelect
+    <MantineSelect<string>
       role="combobox"
       {...props}
       ref={combinedRef}
+      // Option values are always strings at runtime: Value only adds null for a cleared select
+      data={data as ComboboxData<string>}
+      // Mantine only ever passes back an option's value or null, both of which our Value allows
+      onChange={onChange as MantineSelectProps["onChange"]}
       filter={filterWithoutEmptyGroups}
       // A bit confusing prop name but it actually means "on change of search input", not Select's value
       selectFirstOptionOnChange={

@@ -88,8 +88,9 @@ function GettingStartedContent({
         <Icon name={isOpened ? "chevrondown" : "chevronright"} size={8} />
       </Group>
       <Collapse
-        in={isOpened}
+        expanded={isOpened}
         transitionDuration={0}
+        keepMounted={false}
         role="tabpanel"
         aria-expanded={isOpened}
       >

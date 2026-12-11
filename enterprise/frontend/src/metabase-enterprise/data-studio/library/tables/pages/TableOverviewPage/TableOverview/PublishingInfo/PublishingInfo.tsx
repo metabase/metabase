@@ -20,7 +20,7 @@ export function PublishingInfo({ table }: PublishingInfoProps) {
 
   // This component must be rendered inside a Card parent.
   return (
-    <Card.Section withBorder p="md">
+    <Card.Section withBorder p="md" data-orientation="vertical">
       <Group gap="sm" mb={4} wrap="nowrap">
         <Icon name="publish" c="core-brand" />
         <PublishingInfoValue

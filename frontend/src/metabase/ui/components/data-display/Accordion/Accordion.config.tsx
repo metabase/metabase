@@ -18,6 +18,8 @@ const getDefaultProps = (): Partial<AccordionProps> => ({
   radius: "sm",
   chevron: <Icon name="chevrondown" size={CHEVRON_SIZE} aria-hidden />,
   chevronSize: CHEVRON_SIZE,
+  // v9 hides collapsed panels in a React <Activity>, which unmounts their effects; keep v8's display: none (pass keepMounted={false} to unmount them instead)
+  keepMountedMode: "display-none",
 });
 
 export const accordionOverrides = {

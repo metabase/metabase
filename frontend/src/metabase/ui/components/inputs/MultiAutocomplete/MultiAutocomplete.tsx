@@ -4,15 +4,19 @@ import {
   type ComboboxItem,
   type ComboboxLikeProps,
   type ComboboxLikeRenderOptionInput,
+  type ComboboxParsedItemGroup,
+  type ComboboxStringGroupData,
   OptionsDropdown,
+  type OptionsFilter,
   Pill,
   PillsInput,
+  type Primitive,
   Text,
   Tooltip,
   type __InputWrapperProps,
   extractStyleProps,
   getParsedComboboxData,
-  isOptionsGroup,
+  isOptionsGroup as isMantineOptionsGroup,
 } from "@mantine/core";
 import cx from "classnames";
 import type { ReactNode } from "react";
@@ -24,6 +28,14 @@ import { Icon } from "../../icons";
 import S from "./MultiAutocomplete.module.css";
 import { useMultiAutocomplete } from "./use-multi-autocomplete";
 
+type StringGroup = ComboboxParsedItemGroup<string> & { group: string };
+type StringParsedItem = ComboboxItem | StringGroup;
+
+// Mantine's guard is typed for Primitive values and ReactNode labels; its runtime check is the same
+const isOptionsGroup = isMantineOptionsGroup as (
+  item: StringParsedItem,
+) => item is StringGroup;
+
 export type MultiAutocompleteRenderValueProps = {
   value: string;
 };
@@ -33,7 +45,8 @@ export type MultiAutocompleteRenderOptionProps =
 
 export type MultiAutocompleteProps = BoxProps &
   __InputWrapperProps &
-  ComboboxLikeProps & {
+  Omit<ComboboxLikeProps, "data"> & {
+    data?: ComboboxStringGroupData;
     value: string[];
     placeholder?: string;
     autoFocus?: boolean;
@@ -98,7 +111,10 @@ export function MultiAutocomplete({
   ...otherProps
 }: MultiAutocompleteProps) {
   const sortedData = useMemo(() => {
-    const parsedData = getParsedComboboxData(data);
+    // `data` is ComboboxStringGroupData, so parsed group labels are strings
+    const parsedData = getParsedComboboxData<string>(
+      data,
+    ) as StringParsedItem[];
     if (!sortComparator) {
       return parsedData;
     }
@@ -228,7 +244,8 @@ export function MultiAutocomplete({
           value={value}
           data={filteredOptions}
           search={searchValue}
-          filter={filter}
+          // OptionsDropdown takes Primitive values; ours are strings, as in Mantine's own MultiSelect
+          filter={filter as OptionsFilter<Primitive> | undefined}
           limit={limit}
           maxDropdownHeight={maxDropdownHeight}
           nothingFoundMessage={nothingFoundMessage}

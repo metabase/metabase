@@ -53,8 +53,9 @@ export const AgentTodoListMessage = ({
       </Group>
 
       <Collapse
-        in={opened}
+        expanded={opened}
         transitionDuration={opened ? 200 : 0}
+        keepMounted={false}
         pb="sm"
         px="lg"
       >

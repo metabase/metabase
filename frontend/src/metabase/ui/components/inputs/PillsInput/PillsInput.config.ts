@@ -10,6 +10,7 @@ export const pillsInputOverrides: MantineThemeOverride["components"] = {
   PillsInput: PillsInput.extend({
     defaultProps: {
       variant: "default",
+      size: "sm",
     },
   }),
   PillsInputField: PillsInputField.extend({

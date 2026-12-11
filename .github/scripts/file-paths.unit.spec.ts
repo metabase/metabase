@@ -100,7 +100,7 @@ describe("file-paths.yaml", () => {
   );
 
   it("checks the package when only the Mantine core patch changes", () => {
-    const file = "patches/@mantine+core+8.3.18.patch";
+    const file = "patches/@mantine+core+9.9.0.patch";
     expect(matches("ui_package", file)).toBe(true);
     expect(matches("frontend_all", file)).toBe(false);
   });

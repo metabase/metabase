@@ -4,6 +4,7 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
 <div>
   <div>
     <div
+      data-orientation="vertical"
       data-with-border="true"
     >
       <button
@@ -40,6 +41,7 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
       </button>
     </div>
     <div
+      data-orientation="vertical"
       data-with-border="true"
     >
       <button
@@ -76,6 +78,7 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
       </button>
     </div>
     <div
+      data-orientation="vertical"
       data-with-border="true"
     >
       <button
