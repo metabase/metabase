@@ -6288,8 +6288,9 @@
 (deftest worktree-views-mysql-flags-test
   (testing "f5e0ld and ajv6hr: on MySQL and MariaDB a worktree reads show_in_getting_started and json_unfolding as
             stored, and the rollback brings back the views that read them as true"
-    (impl/test-migrations ["f5e0ld" "ajv6hr"] [migrate!]
-      (when (#{:mysql :mariadb} (mdb/db-type))
+    ;; The changesets exist only for MySQL and MariaDB, so the harness cannot find them on another app DB.
+    (mt/test-drivers #{:mysql}
+      (impl/test-migrations ["f5e0ld" "ajv6hr"] [migrate!]
         (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Flags DB"
                                                                     :engine     "h2"
                                                                     :created_at [:now]
