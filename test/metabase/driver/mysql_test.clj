@@ -32,6 +32,7 @@
    [metabase.lib.card :as lib.card]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.compile :as qp.compile]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
@@ -1308,6 +1309,31 @@
               (jdbc/execute! spec "SET GLOBAL partial_revokes = OFF;")
               (jdbc/execute! spec "DROP USER IF EXISTS 'partial_revokes_test_user';"))))))))
 
+(deftest describe-database-when-show-grants-fails-test
+  (mt/test-driver :mysql
+    (when-not (mysql/mariadb? (mt/db))
+      (let [mp          (mt/metadata-provider)
+            venues      (:name (lib.metadata/table mp (mt/id :venues)))
+            writability (fn []
+                          (into {}
+                                (map (juxt :name :is_writable))
+                                (:tables (driver/describe-database driver/*driver* (lib.metadata/database mp)))))]
+        (testing "MySQL reads table writability from `SHOW GRANTS`"
+          (is (true? (get (writability) venues))))
+        (testing "A server that rejects `SHOW GRANTS FOR CURRENT_USER()` still lists its tables, with unknown writability (#68309)"
+          (with-redefs [jdbc/query (let [orig jdbc/query]
+                                     (fn [spec sql-args & options]
+                                       (if (and (string? sql-args)
+                                                (str/starts-with? sql-args "SHOW GRANTS FOR "))
+                                         (throw (java.sql.SQLSyntaxErrorException.
+                                                 (str "You have an error in your SQL syntax; check the manual that corresponds to"
+                                                      " your MySQL server version for the right syntax to use near"
+                                                      " 'CURRENT_USER()' at line 1")))
+                                         (apply orig spec sql-args options))))]
+            (let [tables (writability)]
+              (is (contains? tables venues))
+              (is (= #{nil} (set (vals tables)))))))))))
+
 (deftest ^:parallel only-connect-when-non-malicious-properties
   (mt/test-driver :mysql
     (let [details (:details (mt/db))]
@@ -1570,3 +1596,89 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(tx/defdataset bird-flags
+  [["birds"
+    [{:field-name "flies", :base-type {:native "BIT(1)"}}
+     {:field-name "sings", :base-type {:native "TINYINT(1)"}}]
+    [[true true] [false false] [true true] [nil nil]]]])
+
+(deftest ^:parallel cast-to-text-adds-zero-only-for-bit-columns-test
+  (let [cast-sql (fn [opts expr]
+                   (first (sql.qp/format-honeysql
+                           :mysql
+                           {:select [[(sql.qp/->honeysql :mysql [::sql.qp/cast-to-text opts expr]) :x]]})))
+        column   (h2x/identifier :field "t" "c")]
+    (testing "a BIT column (sync also records TINYINT(1) as BIT) is cast through a number"
+      (is (= "SELECT CAST(`t`.`c` + 0 AS char) AS `x`" (cast-sql {:database-type "BIT"} column))))
+    (testing "another column type keeps the plain cast"
+      (is (= "SELECT CAST(`t`.`c` AS char) AS `x`" (cast-sql {:database-type "VARCHAR"} column))))
+    (testing "an untyped column with empty options keeps the plain cast"
+      (is (= "SELECT CAST(`t`.`c` AS char) AS `x`" (cast-sql {} column))))))
+
+(deftest ^:parallel text-of-boolean-expression-adds-zero-test
+  (let [bit-mp   (lib.tu/merged-mock-metadata-provider
+                  meta/metadata-provider
+                  {:database {:engine :mysql}
+                   :fields   [{:id             (meta/id :venues :name)
+                               :base-type      :type/Boolean
+                               :effective-type :type/Boolean
+                               :database-type  "BIT"}]})
+        mp       (lib.tu/mock-metadata-provider
+                  bit-mp
+                  {:cards [{:id            1
+                            :name          "Venue flags"
+                            :database-id   (meta/id)
+                            :type          :question
+                            :dataset-query (-> (lib/query bit-mp (lib.metadata/table bit-mp (meta/id :venues)))
+                                               (lib/with-fields [(lib.metadata/field bit-mp (meta/id :venues :name))]))}]})
+        text-sql (fn [query column-name wrap]
+                   (let [col (m/find-first #(= column-name (:name %)) (lib/visible-columns query))]
+                     (:query (qp.compile/compile (lib/expression query "t" (lib/text (wrap col)))))))
+        table    (lib/query mp (lib.metadata/table mp (meta/id :venues)))]
+    (testing "text() of a Boolean column is cast through a number"
+      (doseq [[desc query] {"of the source table"  table
+                            "of an earlier stage"  (lib/append-stage table)
+                            "of a saved question"  (lib/query mp (lib.metadata/card mp 1))}]
+        (testing desc
+          (is (re-find #"CAST\((`[^`]+`\.)+`NAME` \+ 0 AS char\)" (text-sql query "NAME" identity))))))
+    (testing "text() of a Boolean expression is cast through a number"
+      (is (re-find #"CAST\(CASE .* END \+ 0 AS char\)"
+                   (text-sql table "NAME" #(lib/case [[(lib/= % true) %]] %))))
+      (is (re-find #"CAST\(COALESCE\(.*\) \+ 0 AS char\)"
+                   (text-sql table "NAME" #(lib/coalesce % %)))))
+    (testing "text() of a column of another type keeps the plain cast"
+      (is (re-find #"CAST\(`PUBLIC`\.`VENUES`\.`ID` AS char\)" (text-sql table "ID" identity))))))
+
+(deftest text-of-bit-column-keeps-true-and-false-apart-test
+  (mt/test-driver :mysql
+    (mt/dataset bird-flags
+      (let [mp           (mt/metadata-provider)
+            flies        (lib.metadata/field mp (mt/id :birds :flies))
+            base         (lib/query mp (lib.metadata/table mp (mt/id :birds)))
+            group-counts (fn [query]
+                           (->> (mt/rows (qp/process-query query)) (map second) sort))]
+        (testing "a breakout on the BIT(1) column itself has one group per value"
+          (is (= [1 1 2]
+                 (group-counts (-> base (lib/breakout flies) (lib/aggregate (lib/count)))))))
+        (testing "a breakout on text() of the BIT(1) column has one group per value"
+          (let [query (lib/expression base "flies_text" (lib/text flies))
+                col   (m/find-first #(= "flies_text" (:name %)) (lib/breakoutable-columns query))]
+            (is (= [1 1 2]
+                   (group-counts (-> query (lib/breakout col) (lib/aggregate (lib/count))))))))))))
+
+(deftest on-demand-value-scan-of-bit-column-test
+  (mt/test-driver :mysql
+    (mt/dataset bird-flags
+      (let [field-ids (map #(mt/id :birds %) [:flies :sings])]
+        (testing "sync records BIT(1) and TINYINT(1) (without tinyInt1isBit=false) as Boolean BIT columns"
+          (is (=? [{:base_type :type/Boolean, :database_type "BIT"}
+                   {:base_type :type/Boolean, :database_type "BIT"}]
+                  (map #(t2/select-one :model/Field :id %) field-ids))))
+        (testing "the on-demand value scan stores all three values of each column"
+          (mt/with-temp-vals-in-db :model/Database (mt/id) {:is_on_demand true}
+            (t2/delete! :model/FieldValues :field_id [:in field-ids])
+            (sync/update-field-values-for-on-demand-dbs! (set field-ids))
+            (doseq [field-id field-ids]
+              (is (= #{true false nil}
+                     (set (t2/select-one-fn :values :model/FieldValues :field_id field-id :type :full)))))))))))

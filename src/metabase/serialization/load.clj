@@ -250,7 +250,7 @@
   [ks read-batch]
   (let [prereqs (prerequisites ks read-batch)
         batches (fn [ks strip]
-                  (for [[model ks] (group-by first (sort-by pr-str ks))]
+                  (for [[model ks] (group-by first (sort-by str ks))]
                     {:model model :keys (vec ks) :strip strip}))]
     (loop [remaining (set ks) loaded #{} stripped #{} order []]
       (if (empty? remaining)
@@ -261,7 +261,7 @@
             (let [[k] (->> remaining
                            (filter #(when-let [deps (and (not (stripped %)) (:stripped (prereqs %)))]
                                       (every? (some-fn loaded stripped) deps)))
-                           (sort-by (juxt (comp strip-priority first) pr-str)))]
+                           (sort-by (juxt (comp strip-priority first) str)))]
               (when-not k
                 (throw (ex-info "Circular dependency that no stripped keys break" {:keys remaining})))
               (recur remaining (conj loaded k) (conj stripped k)

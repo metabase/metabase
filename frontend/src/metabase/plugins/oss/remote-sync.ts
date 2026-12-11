@@ -1,8 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
 
 import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
-import type { State } from "metabase/redux/store";
-import type { RemoteSyncWorktree } from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
 
@@ -30,9 +28,6 @@ type PluginRemoteSync = {
   WorktreesNavItem: ComponentType<RemoteSyncWorktreesNavItemProps>;
   getDataStudioRoutes: () => ReactNode;
   AppBarControls: ComponentType;
-  getCurrentWorktree: (state: State) => RemoteSyncWorktree | null;
-  getIsCurrentWorktreeReadOnly: (state: State) => boolean;
-  getIsSyncUiVisible: (state: State) => boolean;
 };
 
 const getDefaultPluginRemoteSync = (): PluginRemoteSync => ({
@@ -44,9 +39,6 @@ const getDefaultPluginRemoteSync = (): PluginRemoteSync => ({
   WorktreesNavItem: PluginPlaceholder,
   getDataStudioRoutes: () => null,
   AppBarControls: PluginPlaceholder,
-  getCurrentWorktree: () => null,
-  getIsCurrentWorktreeReadOnly: () => false,
-  getIsSyncUiVisible: () => false,
 });
 
 export const PLUGIN_REMOTE_SYNC = definePluginSlot(getDefaultPluginRemoteSync);

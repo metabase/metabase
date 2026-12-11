@@ -14,7 +14,7 @@ Admins can create and share public links (URLs) for questions, dashboards, and d
 
 ## Create a public link for a question
 
-![Create a public link for a question](./images/create-a-public-link.png)
+![Create a public link for a question](https://cdn.metabase.com/docs/7aea945c163d38af449ba8b238871e23ddd5dab60bb0da8ee16665881dd674b1/create-a-public-link.png)
 
 To create a public link for a question, admins can click on the **Share** icon at the top right of a question and select **Create a public link**. Copy the link and test it out by viewing the link in a private/incognito browser session.
 
@@ -28,7 +28,7 @@ To create a public link that people can use to download the results of a questio
 2. Select **Create a public link**.
 3. Click on the file format you want (below the **Public link** URL): CSV, XLSX, or JSON.
 
-![Public export](./images/public-export.png)
+![Public export](https://cdn.metabase.com/docs/799032e8f1be52f9e5a9caf6e041f1401c5d3b9e045fef766f194450e5912f91/public-export.png)
 
 Open the public link in a new tab to test the download.
 
@@ -36,7 +36,7 @@ Open the public link in a new tab to test the download.
 
 To share a dashboard via a public link, admins can click on the **Share** button in the top right menu.
 
-![Sharing a dashboard](./images/dashboard-sharing.png)
+![Sharing a dashboard](https://cdn.metabase.com/docs/a380890d18b7dcb8590896e86dfa048fc248bf25386ac0ec1a924d0423af9523/dashboard-sharing.png)
 
 Public dashboards show the [events](../exploration-and-organization/events-and-timelines.md#events-in-public-links-and-embeds) each question was saved with to anyone who has the link, even people who can't access the timeline's collection.
 
@@ -81,11 +81,11 @@ You can simulate drill-through on a public dashboard by setting up a [custom cli
 
 For example, if you have a primary public dashboard that displays **Invoices** data, you can pass the **Plan** name (on click) to a destination public dashboard that displays **Accounts** data:
 
-![Public link with custom destination](./images/public-link-custom-destination.png)
+![Public link with custom destination](https://cdn.metabase.com/docs/c6f5668228069389f0e4efed73cfc6287a8a30853aa80b6c34c15c10b70bd47a/public-link-custom-destination.png)
 
 ## Public embeds
 
-![Public embed](./images/public-embed.png)
+![Public embed](https://cdn.metabase.com/docs/557a92bf741fe4efbc4c325fcf0074b542acf268e1cc4398b563c882d54ab5bf/public-embed.png)
 
 If you want to embed your question or dashboard as an iframe in a simple web page or app:
 
@@ -243,7 +243,7 @@ If your URL exceeds the maximum header size, the request fails with an HTTP `414
 
 Public sharing is enabled by default.
 
-![Enable public sharing](./images/enable-public-sharing.png)
+![Enable public sharing](https://cdn.metabase.com/docs/086e64ade8fb5098835365c083aa99a1149d2e319544058a2084f834b898cb87/enable-public-sharing.png)
 
 To disable public sharing:
 
@@ -281,7 +281,7 @@ Admins can view and deactivate all public links for a Metabase.
 
 Admins can see all publicly shared questions, dashboards, documents, and actions in **Admin > Public Sharing**.
 
-![See shared content](./images/see-shared-content.png)
+![See shared content](https://cdn.metabase.com/docs/9f0efed7adc8d6df1253509e0f8c011c698125e7d4df4a5a5d6677fc5b2380e2/see-shared-content.png)
 
 ## Further reading
 

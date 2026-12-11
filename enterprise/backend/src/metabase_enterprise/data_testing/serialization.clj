@@ -39,6 +39,13 @@
             (conj path {:label (:name saved-test) :key (:entity_id saved-test)}))
           tests paths)))
 
+(defn- subject-import-dependencies
+  "The row of `subject-model` that each of the saved tests `entities` names in `subject-key`."
+  [subject-model subject-key entities]
+  (mapv (fn [saved-test]
+          #{[subject-model (subject-key saved-test)]})
+        entities))
+
 (defn transform-test-storage-paths
   "The storage path of each of the TransformTest `entities`, in the directory of the file of its Transform."
   [entities _ctx]
@@ -50,9 +57,7 @@
 (defn transform-test-import-dependencies
   "The Transform each of the TransformTest `entities` tests."
   [entities]
-  (mapv (fn [{:keys [transform_id]}]
-          #{[:model/Transform transform_id]})
-        entities))
+  (subject-import-dependencies :model/Transform :transform_id entities))
 
 (defn card-test-storage-paths
   "The storage path of each of the CardTest `entities`, in the directory of the file of its Card, which a collection,
@@ -68,9 +73,7 @@
 (defn card-test-import-dependencies
   "The Card each of the CardTest `entities` tests."
   [entities]
-  (mapv (fn [{:keys [card_id]}]
-          #{[:model/Card card_id]})
-        entities))
+  (subject-import-dependencies :model/Card :card_id entities))
 
 (defn action-test-storage-paths
   "The storage path of each of the ActionTest `entities`, in the directory of the file of its Action, which its
@@ -85,20 +88,19 @@
 (defn action-test-import-dependencies
   "The Action each of the ActionTest `entities` tests."
   [entities]
-  (mapv (fn [{:keys [action_id]}]
-          #{[:model/Action action_id]})
-        entities))
+  (subject-import-dependencies :model/Action :action_id entities))
 
-(defn segment-test-storage-paths
-  "The storage path of each of the SegmentTest `entities`, in the directory of the file of its Segment."
-  [entities _ctx]
-  ;; The table that a segment's definition reads places the segment's file. The stub's definition names only that
-  ;; table, so the path does not depend on exporting the segment's own definition, which can fail.
-  (subject-storage-paths entities :model/Segment :segment_id
+(defn- table-subject-test-storage-paths
+  "The storage path of each of the saved tests `entities`, in the directory of the file of the row of `subject-model`
+  that its `subject-key` names: a Segment or a Measure, whose table places its file."
+  [subject-model subject-key entities]
+  ;; The table that the subject's definition reads places the subject's file. The stub's definition names only that
+  ;; table, so the path does not depend on exporting the subject's own definition, which can fail.
+  (subject-storage-paths entities subject-model subject-key
                          [:definition :table_id]
                          {:table [:model/Table (fn [{:keys [definition] table-id :table_id}]
-                                                 ;; `table_id` follows the definition, except in a row written
-                                                 ;; around the Segment model.
+                                                 ;; The model sets `table_id` from the definition; a row written to
+                                                 ;; the table directly can disagree.
                                                  (or (some-> (not-empty definition) lib/primary-source-table-id)
                                                      table-id))]}
                          (fn [stub {:keys [table]}]
@@ -106,12 +108,25 @@
                                                     :stages   [{:lib/type     :mbql.stage/mbql
                                                                 :source-table table}]}))))
 
+(defn segment-test-storage-paths
+  "The storage path of each of the SegmentTest `entities`, in the directory of the file of its Segment."
+  [entities _ctx]
+  (table-subject-test-storage-paths :model/Segment :segment_id entities))
+
 (defn segment-test-import-dependencies
   "The Segment each of the SegmentTest `entities` tests."
   [entities]
-  (mapv (fn [{:keys [segment_id]}]
-          #{[:model/Segment segment_id]})
-        entities))
+  (subject-import-dependencies :model/Segment :segment_id entities))
+
+(defn measure-test-storage-paths
+  "The storage path of each of the MeasureTest `entities`, in the directory of the file of its Measure."
+  [entities _ctx]
+  (table-subject-test-storage-paths :model/Measure :measure_id entities))
+
+(defn measure-test-import-dependencies
+  "The Measure each of the MeasureTest `entities` tests."
+  [entities]
+  (subject-import-dependencies :model/Measure :measure_id entities))
 
 (defn saved-test-export-dependencies
   "The TestFixtures that each of the saved tests `rows` names in its inputs, by primary key. A fixture that this

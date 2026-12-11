@@ -220,26 +220,34 @@
             by-card    (fixture! "used by a card test")
             by-segment (fixture! "used by a segment test")
             by-action  (fixture! "used by an action test")
+            by-measure (fixture! "used by a measure test")
             _unused    (fixture! "used by nothing")
             card     (ts/create! :model/Card :name "Revenue" :collection_id (:id coll) :database_id (:id db)
                                  :creator_id (:id creator)
                                  :dataset_query (lib/native-query mp "SELECT ID FROM PUBLIC.ORDERS"))
             segment  (ts/create! :model/Segment :name "Ones" :table_id (:id table) :creator_id (:id creator)
                                  :definition (-> (lib/query mp (lib.metadata/table mp (:id table)))
-                                                 (lib/filter (lib/= (lib.metadata/field mp (:id field)) 1))))]
+                                                 (lib/filter (lib/= (lib.metadata/field mp (:id field)) 1))))
+            measure  (ts/create! :model/Measure :name "Order count" :table_id (:id table) :creator_id (:id creator)
+                                 :definition (-> (lib/query mp (lib.metadata/table mp (:id table)))
+                                                 (lib/aggregate (lib/count))))]
         (ts/create! :model/CardTest :card_id (:id card) :creator_id (:id creator) :name "Card check"
                     :inputs (fixture-inputs (:entity_id by-card)))
         (ts/create! :model/SegmentTest :segment_id (:id segment) :creator_id (:id creator) :name "Segment check"
                     :inputs (fixture-inputs (:entity_id by-segment)))
+        (ts/create! :model/MeasureTest :measure_id (:id measure) :creator_id (:id creator) :name "Measure check"
+                    :inputs (fixture-inputs (:entity_id by-measure)))
         (ts/create! :model/ActionTest :action_id (create-query-action! db coll creator) :creator_id (:id creator)
                     :name "Action check" :inputs (fixture-inputs (:entity_id by-action)))
-        (testing "an export without transforms takes the fixtures that its card, segment and action tests use, and no others"
-          (is (= #{"used by a card test" "used by a segment test" "used by an action test"}
+        (testing "an export without transforms takes only the fixtures that its saved tests use"
+          (is (= #{"used by a card test" "used by a segment test" "used by a measure test"
+                   "used by an action test"}
                  (exported-fixture-names {:no-transforms true}))))
         (testing "an export without transforms or tests' subjects takes no fixture"
           (is (= #{} (exported-fixture-names {:no-transforms true :no-collections true :no-data-model true}))))
         (testing "control: an export with transforms takes every fixture"
-          (is (= #{"used by a card test" "used by a segment test" "used by an action test" "used by nothing"}
+          (is (= #{"used by a card test" "used by a segment test" "used by a measure test"
+                   "used by an action test" "used by nothing"}
                  (exported-fixture-names {}))))))))
 
 (deftest push-and-pull-test

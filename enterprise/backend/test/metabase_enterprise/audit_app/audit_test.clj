@@ -153,6 +153,27 @@
                                      [(:entity_id card) status]))))
                          (t2/select :model/Card :database_id audit/audit-db-id :archived false))))))))))
 
+(deftest analytics-chart-settings-name-shown-columns-test
+  (when (= :h2 (mdb/db-type))
+    (with-audit-db-restoration!
+      (testing "Every Usage analytics chart plots columns of its results that are shown, not FK remapping columns (#83007)"
+        (mt/with-premium-features #{:audit-app}
+          (mt/with-test-user :crowberto
+            (is (= []
+                   (into []
+                         (comp (filter (comp #{:line :area :bar :row :combo :scatter :waterfall} keyword :display))
+                               (keep (fn [{:keys [visualization_settings] :as card}]
+                                       (let [shown   (into #{}
+                                                           (comp (remove :remapped_from)
+                                                                 (map (comp u/lower-case-en :name)))
+                                                           (-> (qp/process-query (:dataset_query card)) :data :cols))
+                                             missing (remove (comp shown u/lower-case-en)
+                                                             (concat (:graph.dimensions visualization_settings)
+                                                                     (:graph.metrics visualization_settings)))]
+                                         (when (seq missing)
+                                           [(:entity_id card) (vec missing)])))))
+                         (t2/select :model/Card :database_id audit/audit-db-id :archived false))))))))))
+
 (deftest question-overview-metadata-shows-models-and-metrics-test
   (with-audit-db-restoration!
     (testing "Question overview shows the metadata of models and metrics, not only questions (#53601)"

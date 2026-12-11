@@ -101,7 +101,10 @@ function getCleanCard(
   return res;
 }
 
-export function isEqualCard(card1?: Card | null, card2?: Card | null) {
+export function isEqualCard(
+  card1?: UnsavedCard | null,
+  card2?: UnsavedCard | null,
+) {
   if (card1 && card2) {
     return _.isEqual(getCleanCard(card1), getCleanCard(card2));
   } else {

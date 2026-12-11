@@ -869,7 +869,10 @@
             :created-at :created_at
             :updated-at :updated_at
             :last-viewed-at :last_viewed_at
-            :pinned [:> [:coalesce :collection_position [:inline 0]] [:inline 0]]}
+            :pinned [:> [:coalesce :collection_position [:inline 0]] [:inline 0]]
+            :collection-type :collection.type
+            :collection-location :collection.location
+            :root-collection-type {:batch-fn collection/root-collection-types}}
     :search-terms {:name true
                    :document documents.search/document->search-text}
     :embedding-exclude #{:document}
@@ -877,11 +880,9 @@
     :render-terms {:document-name :name
                    :document-id :id
                    :collection-authority_level :collection.authority_level
-                   :collection-location        :collection.location
                    :collection-name            :collection.name
                    ;; This is used for legacy ranking, in future it will be replaced by :pinned
                    :collection-position        true
-                   :collection-type            :collection.type
                    :archived-directly          true}}})
 
 (defmethod dependencies/spec :model/Document [_model]

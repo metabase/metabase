@@ -18,7 +18,7 @@ describe("SDK plugins", () => {
     setupLibraryEndpoints({ hasLibrary: true });
 
     const { result } = renderHookWithProviders(
-      () => PLUGIN_LIBRARY.useGetLibraryCollection(),
+      () => PLUGIN_LIBRARY.useGetLibraryQuery(),
       {},
     );
 

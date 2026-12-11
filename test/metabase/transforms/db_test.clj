@@ -38,3 +38,11 @@
         (testing "grouped rows from partitions"
           (is (= (into #{} (map (juxt :transform_id :last_start)) (transforms.db/last-start-times ids))
                  (into #{} (map (juxt :transform_id :last_start)) (mt/with-partition-size 2 (transforms.db/last-start-times ids))))))))))
+
+(deftest app-db-now-test
+  (testing "a zoned time on every app DB, MySQL included (GDGT-3610)"
+    (let [now (transforms.db/app-db-now)]
+      (is (instance? java.time.OffsetDateTime now))
+      (is (t/before? (t/minus (t/instant) (t/minutes 5))
+                     (t/instant now)
+                     (t/plus (t/instant) (t/minutes 5)))))))

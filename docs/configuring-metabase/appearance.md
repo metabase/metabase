@@ -34,7 +34,7 @@ You can customize colors in both the application UI and in the Metabase charts.
 
 ### User interface colors
 
-![User interface colors](./images/user-interface-colors.png)
+![User interface colors](https://cdn.metabase.com/docs/4f54114924c7db92ce5f4ac0476afb6aa0b3dc1071b30d2405991edc02662ddc/user-interface-colors.png)
 
 You can customize the colors that Metabase uses throughout the app:
 
@@ -42,19 +42,19 @@ You can customize the colors that Metabase uses throughout the app:
 - **Second color:** The color of aggregations and breakouts in the graphical query builder.
 - **Third color:** Color of filters in the query builder, buttons and links in filter widgets.
 
-![QB with custom colors](./images/qb-colors.png)
+![QB with custom colors](https://cdn.metabase.com/docs/7498a9104b2e2cfd938406eba46886ef436d13cf36488247c3aefd44536f92c6/qb-colors.png)
 
 When choosing interface color, keep in mind that some users of your Metabase can choose to display the interface in [dark mode](../people-and-groups/account-settings.md#theme). Pick colors that work well both in light and dark mode.
 
 ### Chart colors
 
-![Chart colors](./images/chart-colors.png)
+![Chart colors](https://cdn.metabase.com/docs/f73d685611b1fe0eb9c29c4f1f82bfb5b91572620c90e070cec85e14974f0663/chart-colors.png)
 
 You can choose up to 24 hex values. If you choose fewer than 24 colors, Metabase will auto-generate colors to fill in the rest of the values. The order of colors doesn't apply to the order of colors for series on charts. When building a chart, Metabase will select colors to make each series easy to distinguish.
 
 You can preview what the chart colors will look like by switching to the **Preview** tab.
 
-![Preview chart](./images/preview.png)
+![Preview chart](https://cdn.metabase.com/docs/1572296b754b1853c64235bca915085f926646e4b48ba9400fd30adc1127c104/preview.png)
 
 Custom colors are **unavailable** for:
 
@@ -140,7 +140,7 @@ The Settings menu (the "grid" menu in the upper right of your Metabase) includes
 
 _Admin > Settings > Appearance > Conceal Metabase_
 
-![Lighthouse illustration](./images/lighthouse-illustration.png)
+![Lighthouse illustration](https://cdn.metabase.com/docs/57cb93a205d64c535ca08df10386d689e7a825b05d20e43067180f07990f1338/lighthouse-illustration.png)
 
 Customize each of the illustrations in Metabase.
 
@@ -148,11 +148,11 @@ Customize each of the illustrations in Metabase.
 
 Turn this guy on or off:
 
-![Metabot greeting](./images/metabot-greeting.png)
+![Metabot greeting](https://cdn.metabase.com/docs/599fa83dfa1de04715619715955c315ac1a9d34fb0145e6bdf54da3a6e8c2dd6/metabot-greeting.png)
 
 ### Login and unsubscribe pages
 
-![Login page](./images/login-page.png)
+![Login page](https://cdn.metabase.com/docs/2a5b1afb827bf343bdedc8814d38eaa1a550c485a79f0a4c2d1e5dab1cf313de/login-page.png)
 
 What people see when Metabase prompts them to log in.
 
@@ -170,7 +170,7 @@ The illustration people see on the landing page when they log in. To choose whic
 
 ### When calculations return no results
 
-![Sailboat](./images/sailboat.png)
+![Sailboat](https://cdn.metabase.com/docs/516b05c55177174f24acbe078a06ac5e27641e3306dc9d213cb708d91e9ec981/sailboat.png)
 
 Metabase will display this illustration when questions or dashboard cards contain no results.
 

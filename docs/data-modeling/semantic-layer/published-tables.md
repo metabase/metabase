@@ -64,7 +64,7 @@ To move a published table to a different subcollection in **Data**, click the **
 
 ## Unpublish tables
 
-![Unpublishing a table from the Library](./images/library-unpublish.png)
+![Unpublishing a table from the Library](https://cdn.metabase.com/docs/d3ae2eaf563a8cb628a3a4b54c5e6c4b435f6b6ea8f8b8afd2b88871fc222a4b/library-unpublish.png)
 
 To unpublish a table:
 

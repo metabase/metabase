@@ -215,9 +215,14 @@
       (fetch! [_] (protocol/fetch! repo))
       (branches [_] (protocol/branches repo))
       (default-branch [_] (protocol/default-branch repo))
+      (default-branch [_ settings] (protocol/default-branch repo settings))
       (version [_ branch] (protocol/version repo branch))
       (commit! [_ branch parent changes message] (protocol/commit! repo branch parent changes message))
-      (create-branch! [_ branch version] (protocol/create-branch! repo branch version)))))
+      (create-branch! [_ branch version] (protocol/create-branch! repo branch version))
+      (check-connection [_] (protocol/check-connection repo))
+      (check-connection [_ settings] (protocol/check-connection repo settings))
+      (writable? [_] (protocol/writable? repo))
+      (keeps-history? [_] (protocol/keeps-history? repo)))))
 
 (deftest state-reads-only-files-app-db-lacks-test
   (remote-sync.tu/with-repository [url]
@@ -234,8 +239,9 @@
               other-yaml    (remote-sync.tu/read-file! url "main" other-path)
               _             (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
               read          (atom [])
-              state         (with-open [repo (remote-sync.tu/repository! url)]
-                              (sync/state (instrumented-repository! repo {:read read}) "main" v1))]
+              state         (remote-sync.tu/with-repository-settings [url]
+                              (with-open [repo (remote-sync.tu/repository!)]
+                                (sync/state (instrumented-repository! repo {:read read}) "main" v1)))]
           (testing "only files app DB lacks are read: base file of locally changed card and remotely changed file"
             (is (= #{(serialization/blob-id card-yaml) (serialization/blob-id other-yaml)} (set @read))))
           (testing "no YAML of app DB is read"
@@ -250,14 +256,26 @@
                      :model/Card       changed {:name "Changed card" :collection_id (:id synced)}]
         (let [{v1 :version} (remote-sync.tu/push! url nil)
               push!         (fn [write!]
-                              (with-open [repo (remote-sync.tu/repository! url)]
-                                (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (task.remote-sync-object/drain!))})
-                                            "main" v1 {:message "Push" :force? true})))]
+                              (remote-sync.tu/with-repository-settings [url]
+                                (with-open [repo (remote-sync.tu/repository!)]
+                                  (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (task.remote-sync-object/drain!))})
+                                              "main" v1 {:message "Push" :force? true}))))]
           (card/update-cards! [{:id (:id changed) :name "Changed locally"}])
           (testing "row exported again between reading blob ids and content"
             (is (=? {:status :success} (push! #(card/update-cards! [{:id (:id renamed) :name "Renamed meanwhile"}])))))
           (testing "row deleted between reading blob ids and content"
             (is (=? {:status :success} (push! #(card/delete-cards! [(:id deleted)]))))))))))
+
+(deftest push-names-same-named-files-by-entity-id-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       older  {:name "Dup Name" :collection_id (:id synced) :entity_id "bbbbbbbbbbbbbbbbbbbbb"}
+                     :model/Card       newer  {:name "Dup Name" :collection_id (:id synced) :entity_id "aaaaaaaaaaaaaaaaaaaaa"}]
+        (remote-sync.tu/push! url nil)
+        (testing "same-named entities of one folder get their file names by entity id, whatever order they were created in"
+          (is (str/ends-with? (remote-sync.tu/entity-path! url "main" newer) "/dup_name.yaml"))
+          (is (str/ends-with? (remote-sync.tu/entity-path! url "main" older) "/dup_name_2.yaml")))))))
 
 (deftest pull-keeps-local-changes-test
   (remote-sync.tu/with-repository [url]

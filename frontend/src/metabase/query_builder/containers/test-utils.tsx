@@ -238,6 +238,7 @@ const isSavedCard = (card: Card | UnsavedCard | null): card is Card => {
 
 interface SetupOpts {
   card: Card | UnsavedCard | null;
+  additionalCards?: Card[];
   bookmarks?: Bookmark[];
   dataset?: Dataset;
   database?: Database;
@@ -277,6 +278,7 @@ interface SetupOpts {
 
 export const setup = async ({
   card,
+  additionalCards = [],
   bookmarks = [],
   dataset = createMockDataset(),
   database = TEST_DB,
@@ -340,13 +342,20 @@ export const setup = async ({
 
   setupAdhocQueryMetadataEndpoint(metadata);
 
-  if (isSavedCard(card)) {
-    setupCardsEndpoints([card]);
+  const savedCards = isSavedCard(card)
+    ? [card, ...additionalCards]
+    : additionalCards;
+  if (savedCards.length > 0) {
+    setupCardsEndpoints(savedCards);
+  }
+  for (const card of savedCards) {
     setupCardQueryMetadataEndpoint(card, metadata);
     setupCardQueryEndpoints(card, dataset, {
       echoParameters: echoQueryParameters,
     });
     setupAlertsEndpoints(card, []);
+  }
+  if (isSavedCard(card)) {
     setupModelIndexEndpoints(card.id, []);
   }
 
@@ -460,7 +469,18 @@ export const waitForQueryToStart = async () => {
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 };
 
-const QUERY_RUN_PATH =
+export async function findSummarizeButton() {
+  return within(await screen.findByTestId("qb-header")).findByRole("button", {
+    name: /Summarize/,
+  });
+}
+
+export async function openSummarySidebar() {
+  await userEvent.click(await findSummarizeButton());
+  await screen.findByTestId("summary-sidebar");
+}
+
+export const QUERY_RUN_PATH =
   /^\/api\/(card\/(pivot\/)?\d+\/query|dataset(\/pivot)?)$/;
 
 /**

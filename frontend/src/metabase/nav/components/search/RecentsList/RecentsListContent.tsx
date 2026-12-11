@@ -15,7 +15,7 @@ import {
   EmptyStateContainer,
   SearchLoadingSpinner,
 } from "metabase/nav/components/search/SearchResults";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { Group, Loader, Stack, Title } from "metabase/ui";
 import { getName } from "metabase/utils/name";
 import { isSyncCompleted } from "metabase/utils/syncing";
@@ -89,7 +89,7 @@ export const RecentsListContent = ({
                   >
                     {getName(item)}
                   </ResultTitle>
-                  <PLUGIN_MODERATION.ModerationStatusIcon
+                  <PLUGIN_CONTENT_VERIFICATION.ModerationStatusIcon
                     status={getModeratedStatus(item)}
                     filled
                     size={14}
@@ -117,7 +117,7 @@ const getItemKey = ({ model, id }: RecentItem) => {
 };
 
 const getModeratedStatus = (item: RecentItem) => {
-  return item.model !== "table" && item.moderated_status;
+  return item.model !== "table" ? item.moderated_status : null;
 };
 
 const isItemLoading = (item: RecentItem) => {

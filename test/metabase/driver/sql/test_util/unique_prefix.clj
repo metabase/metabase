@@ -81,6 +81,35 @@
       false)
     (catch Exception _)))
 
+(defn old-shared-dataset?
+  "Is this shared static dataset more than `hours` past the end of the UTC day it is named for? Names look like
+  `sha_<yyyy>_<mm>_<dd>_...`. Test runs start using a shared name only on its own day, so by then none can still be
+  using it. Names that don't parse are kept: a `sha_` name without a date is a dataset meant to last."
+  [hours dataset-name]
+  (try
+    (if-let [[_ year month day] (re-matches #"^sha_(\d{4})_(\d{2})_(\d{2})_.*$" dataset-name)]
+      (t/before? (-> (t/local-date-time (parse-long year) (parse-long month) (parse-long day) 0 0)
+                     (t/plus (t/days 1) (t/hours hours)))
+                 (utc-date-time))
+      false)
+    (catch Exception _
+      false)))
+
+(deftest ^:parallel old-shared-dataset?-test
+  (let [stamp (fn [days-ago]
+                (-> (str (t/local-date (u.date/add (utc-date-time) :day (- days-ago))))
+                    (str/replace #"-" "_")))]
+    (testing "a shared dataset of an earlier day is old once its day ended more than `hours` ago"
+      (is (old-shared-dataset? 4 "sha_2023_02_01_v1_0123456789abcdef_test_data"))
+      (is (old-shared-dataset? 4 (str "sha_" (stamp 3) "_v1_0123456789abcdef_test_data"))))
+    (testing "today's, and anything a test run could still be using, is not old"
+      (is (not (old-shared-dataset? 4 (str "sha_" (stamp 0) "_v1_0123456789abcdef_test_data"))))
+      (is (not (old-shared-dataset? 30 (str "sha_" (stamp 1) "_v1_0123456789abcdef_test_data")))))
+    (testing "names without a date are kept"
+      (is (not (old-shared-dataset? 4 "sha_0123456789abcdef_test_data")))
+      (is (not (old-shared-dataset? 4 "temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test-data")))
+      (is (not (old-shared-dataset? 4 "sha_2023_13_45_v1_0123456789abcdef_test_data"))))))
+
 (deftest ^:parallel old-dataset-name?-test
   (testing "names - more than 3 hours old"
     (are [s] (old-temp-dataset? 3 s)

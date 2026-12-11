@@ -14,7 +14,7 @@
    [metabase.search.filter :as search.filter]
    [metabase.search.in-place.filter :as search.in-place.filter]
    [metabase.search.in-place.scoring :as scoring]
-   [metabase.tracing.core :as tracing]
+   [metabase.search.instrumentation :as search.instrumentation]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -207,6 +207,7 @@
          :relevant-scores
          :collection_effective_ancestors
          :collection_id
+         :collection_is_remote_synced
          :collection_location
          :collection_name
          :collection_type
@@ -344,9 +345,7 @@
   ;; for prod where Malli is disabled
   {:pre [(pos-int? current-user-id)]}
   (when (some? verified)
-    (premium-features/assert-has-any-features
-     [:content-verification :official-collections]
-     (deferred-tru "Content Management or Official Collections")))
+    (premium-features/assert-has-feature :content-verification (deferred-tru "Content verification")))
   (let [context (some-> context search.config/normalized-context)
         models (if (seq models) models search.config/all-models)
         engine (parse-engine search-engine)
@@ -583,6 +582,13 @@
              item))
          search-results)))
 
+(defn paginate-results
+  "Select the requested page from the ranked search results."
+  [search-ctx ranked]
+  (cond->> ranked
+    (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
+    (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))))
+
 (defn search-results
   "Paginate `ranked` per `search-ctx`, hydrate and serialize that page, and wrap it in the search
   API response shape. `ranked` is any ranked seq of normalized index records — the output of
@@ -598,32 +604,33 @@
   ;; performance — the ranked set is already capped by `max-filtered-results` — but doing the
   ;; slice here lets downstream steps amortize their batch hydrations over ~limit rows instead
   ;; of the full cap.
-  (let [paginated-results (cond->> ranked
-                            (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
-                            (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))
-                            true hydrate-dashboards
-                            true hydrate-user-metadata
-                            (:include-metadata? search-ctx) (add-metadata)
-                            (:model-ancestors? search-ctx) (add-dataset-collection-hierarchy)
-                            true (add-collection-effective-location)
-                            true (hydrate-checks search-ctx :page)
-                            true (hydrate-json-access)
-                            true (map (partial add-can-write search-ctx))
-                            true (map serialize)
-                            ;; Realize within the enclosing tracing span so hydration and
-                            ;; serialization time is attributed here rather than deferred to
-                            ;; JSON encoding after the span closes.
-                            true vec)]
-    (cond-> {:data        paginated-results
-             :limit       (:limit-int search-ctx)
-             :models      (:models search-ctx)
-             :offset      (:offset-int search-ctx)
-             :table_db_id (:table-db-id search-ctx)
-             :engine      (:search-engine search-ctx)
-             :total       (count ranked)}
-
-      (:calculate-available-models? search-ctx)
-      (assoc :available_models (model-set-fn search-ctx)))))
+  (cond-> (search.instrumentation/with-stage search-ctx :page
+            (fn []
+              (let [paginated-results (cond->> (paginate-results search-ctx ranked)
+                                        true hydrate-dashboards
+                                        true hydrate-user-metadata
+                                        (:include-metadata? search-ctx) (add-metadata)
+                                        (:model-ancestors? search-ctx) (add-dataset-collection-hierarchy)
+                                        true (add-collection-effective-location)
+                                        true (hydrate-checks search-ctx :page)
+                                        true (hydrate-json-access)
+                                        true (map (partial add-can-write search-ctx))
+                                        true (map serialize)
+                                        ;; Realize within the enclosing tracing span so hydration and
+                                        ;; serialization time is attributed here rather than deferred to
+                                        ;; JSON encoding after the span closes.
+                                        true vec)]
+                {:data        paginated-results
+                 :limit       (:limit-int search-ctx)
+                 :models      (:models search-ctx)
+                 :offset      (:offset-int search-ctx)
+                 :table_db_id (:table-db-id search-ctx)
+                 :engine      (:search-engine search-ctx)
+                 :total       (count ranked)})))
+    ;; Model counts run outside the page stage, so the two stages' timings do not overlap.
+    (:calculate-available-models? search-ctx)
+    (assoc :available_models (search.instrumentation/with-stage search-ctx :model-set
+                               #(model-set-fn search-ctx)))))
 
 (mu/defn ranked-results
   "The scored, permission-filtered result set for `search-ctx`, ordered best-first and capped at
@@ -635,22 +642,22 @@
   Hydration is the expensive part, so it should only ever run on the rows actually returned.
   Pass the result to [[search-results]] for the API response shape; [[search]] composes the two."
   [search-ctx :- SearchContext]
-  (let [reducible-results (search.engine/results search-ctx)
-        scoring-ctx       (select-keys search-ctx [:search-engine :search-string :search-native-query])
-        xf                (comp
-                           (take search.config/*db-max-results*)
-                           (map normalize-result)
-                           (partition-all 500)
-                           (mapcat (partial hydrate-checks search-ctx (if (:archived? search-ctx) :archived :read)))
-                           (filter (partial check-permissions-for-model search-ctx))
-                           (map (partial normalize-result-more search-ctx))
-                           (keep #(search.engine/score scoring-ctx %)))]
-    (scoring/top-results reducible-results search.config/max-filtered-results xf)))
+  (search.instrumentation/with-stage search-ctx :rank
+    (fn []
+      (let [reducible-results (search.engine/results search-ctx)
+            scoring-ctx       (select-keys search-ctx [:search-engine :search-string :search-native-query])
+            xf                (comp
+                               (take search.config/*db-max-results*)
+                               (map normalize-result)
+                               (partition-all 500)
+                               (mapcat (partial hydrate-checks search-ctx (if (:archived? search-ctx) :archived :read)))
+                               (filter (partial check-permissions-for-model search-ctx))
+                               (map (partial normalize-result-more search-ctx))
+                               (keep #(search.engine/score scoring-ctx %)))]
+        (scoring/top-results reducible-results search.config/max-filtered-results xf)))))
 
 (mu/defn search
   "Builds a search query that includes all the searchable entities, and runs it."
   [search-ctx :- SearchContext]
-  (tracing/with-span :search "search.execute" {:search/engine       (name (:search-engine search-ctx))
-                                               :search/query-length (count (:search-string search-ctx))
-                                               :search/model-count  (count (:models search-ctx))}
-    (search-results search-ctx search.engine/model-set (ranked-results search-ctx))))
+  (search.instrumentation/with-stage search-ctx :request
+    #(search-results search-ctx search.engine/model-set (ranked-results search-ctx))))

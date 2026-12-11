@@ -24,7 +24,7 @@ const setupEnterprise = (opts: SetupOpts) => {
         audit_app: true,
       }),
     }),
-    enterprisePlugins: ["collections"],
+    enterprisePlugins: ["official_collections"],
   });
 };
 
@@ -83,7 +83,7 @@ describe("DashboardInfoSidebar > enterprise", () => {
         settings: createMockSettings({
           "token-features": createMockTokenFeatures({ audit_app: true }),
         }),
-        enterprisePlugins: ["audit_app", "collections"],
+        enterprisePlugins: ["audit_app", "official_collections"],
       });
 
     it("should show an Insights link to users who can see usage analytics", async () => {

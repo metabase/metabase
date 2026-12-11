@@ -2,7 +2,9 @@
   (:require
    [clojure.test :refer :all]
    [malli.core :as mc]
+   [medley.core :as m]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.expectations.report :as expectations.report]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
@@ -57,7 +59,7 @@
 
 (def ^:private one-row "SELECT 1 AS id, 'abc' AS name")
 
-(deftest definition-is-one-closed-schema-test
+(deftest ^:parallel definition-is-one-closed-schema-test
   (testing "the runner's definition names the subject namespace's schema, rather than a copy of it"
     (is (= ::data-testing.subject/definition (mc/form (mc/deref (mr/schema ::data-testing.runner/definition))))))
   (let [definition {:inputs [] :expectations [] :parameters {"id" 1}}]
@@ -67,7 +69,7 @@
       (testing (str schema " refuses a key a run does not read")
         (is (not (mr/validate schema (assoc definition :name "a test"))))))))
 
-(deftest validate-test-takes-the-definition-of-the-test-as-a-caller-holds-it-test
+(deftest ^:parallel validate-test-takes-the-definition-of-the-test-as-a-caller-holds-it-test
   (mt/test-driver :postgres
     (mt/with-temp [:model/Transform {transform-id :id} (data-testing.test-util/id-transform :people)]
       (mt/with-test-user :crowberto
@@ -91,7 +93,7 @@
             (is (thrown? clojure.lang.ExceptionInfo
                          (data-testing.runner/validate-test :transform transform (assoc definition :name "a test"))))))))))
 
-(deftest parameter-values-for-a-subject-without-parameters-are-refused-test
+(deftest ^:parallel parameter-values-for-a-subject-without-parameters-are-refused-test
   (mt/with-temp [:model/Card      {card-id :id}      {:dataset_query (lib/native-query (mt/metadata-provider)
                                                                                        "SELECT ID FROM PUBLIC.PEOPLE")}
                  :model/Transform {transform-id :id} (data-testing.test-util/id-transform :people)
@@ -253,6 +255,49 @@
             (testing "the next expectation reports its own result"
               (is (= :passed (statuses "passes"))
                   (pr-str (:expectations result))))))))))
+
+(deftest run-transform-test-empty-expectation-rows-test
+  (mt/test-driver :postgres
+    (with-people-transform
+      (fn [schema table transform]
+        (let [output  (data-testing.test-util/qualified schema "people_summary")
+              result  (run-test! schema table transform one-row
+                                 [{:type :empty :name "two ids" :sql (str "SELECT id, id FROM " output)}
+                                  {:type :empty
+                                   :name "many rows"
+                                   :sql  (str "SELECT s.n FROM " output ", generate_series(1, 60) AS s(n)")}])
+              by-name (m/index-by :name (:expectations result))]
+          (testing "rows with two columns of one name are an error that names the column"
+            (is (=? {:status :error
+                     :error  {:type    ::data-testing.errors/expectation-failed
+                              :message #".*more than one column with the same name: id\..*"}}
+                    (by-name "two ids"))))
+          (testing "more rows than the report's cap are reported as truncated"
+            (is (=? {:status    :failed
+                     :truncated pos-int?}
+                    (by-name "many rows")))
+            (is (= expectations.report/row-cap (count (:sample (by-name "many rows")))))))))))
+
+(deftest run-transform-test-equals-expectation-many-differing-rows-test
+  (mt/test-driver :postgres
+    (with-people-transform
+      (fn [schema table transform]
+        (let [expected (fn [n]
+                         {:type   :equals
+                          :name   (str n " rows")
+                          :format :sql
+                          :sql    (format "SELECT s.n + 100 AS id, 'abc' AS name FROM generate_series(1, %d) AS s(n)"
+                                          n)})
+              result   (run-test! schema table transform
+                                  "SELECT s.n AS id, 'abc' AS name FROM generate_series(1, 30) AS s(n)"
+                                  [(expected 30) (expected 150)])
+              by-name  (m/index-by :name (:expectations result))]
+          (testing "30 extra and 30 missing rows are all reported, and nothing is truncated"
+            (is (=? {:status :failed :truncated 0} (by-name "30 rows")))
+            (is (= [30 30] (map #(count (% (by-name "30 rows"))) [:extra-rows :missing-rows]))))
+          (testing "more differing rows than a result reports are reported as truncated"
+            (is (=? {:status :failed :truncated pos-int?} (by-name "150 rows")))
+            (is (= expectations.report/row-cap (count (:missing-rows (by-name "150 rows")))))))))))
 
 (defn- check-persisted-run!
   [schema table transform where expected]
@@ -529,7 +574,7 @@
             (is (= ::data-testing.errors/duplicate-output-columns (:error-type (ex-data e))))
             (is (re-find #"(?i)named: id\." (ex-message e)))))))))
 
-(deftest validate-test-blank-target-name-gets-typed-refusal-test
+(deftest ^:parallel validate-test-blank-target-name-gets-typed-refusal-test
   (testing "a test missing an input is refused missing-inputs whatever the target is named"
     (mt/test-driver :postgres
       (let [mp                            (mt/metadata-provider)
@@ -572,7 +617,7 @@
       (is (nil? (check :postgres)))
       (is (nil? (check :h2))))))
 
-(deftest every-driver-that-runs-data-tests-states-its-column-name-case-rule-test
+(deftest ^:parallel every-driver-that-runs-data-tests-states-its-column-name-case-rule-test
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/testing)
     ;; `methods` rather than `get-method`, which would find the method of a parent such as `:postgres`.
     (is (contains? (methods data-testing.u/column-names-ignore-case?) driver/*driver*)
@@ -583,7 +628,7 @@
 
 (def ^:private columns-read #'data-testing.runner/columns-read)
 
-(deftest columns-read-test
+(deftest ^:parallel columns-read-test
   (mt/test-driver :h2
     (let [read (fn [sql] (columns-read :h2 (lib-be/application-database-metadata-provider (mt/id)) sql))]
       (testing "every column a one-table query names, in the select list, the filter and the order"
@@ -618,7 +663,7 @@
       (testing "SQL in which the parser reports an error, such as a qualifier that names no table, gives nil"
         (is (nil? (read "SELECT X.ID FROM ORDERS")))))))
 
-(deftest columns-read-with-mixed-case-names-test
+(deftest ^:parallel columns-read-with-mixed-case-names-test
   (let [mp   (providers.mock/mock-metadata-provider
               {:database {:id 1 :engine :postgres :name "pg" :features #{}}
                :tables   [{:id 10 :db-id 1 :schema "public" :name "events" :active true}]
@@ -631,7 +676,7 @@
     (testing "a column that could be either of two whose names differ only in case is left out"
       (is (= #{} (read "SELECT \"Name\" FROM \"public\".\"events\""))))))
 
-(deftest columns-read-leaves-out-columns-a-table-function-could-give-test
+(deftest ^:parallel columns-read-leaves-out-columns-a-table-function-could-give-test
   (let [mp   (providers.mock/mock-metadata-provider
               {:database {:id 1 :engine :postgres :name "pg" :features #{}}
                :tables   [{:id 10 :db-id 1 :schema "public" :name "events" :active true}]
@@ -724,7 +769,7 @@
             (let [result (outcome input-sql)]
               (is (refused-or-passed? result) (pr-str result)))))))))
 
-(deftest forms-a-rebuild-would-change-are-accepted-in-the-query-under-test-and-expectations-test
+(deftest ^:parallel forms-a-rebuild-would-change-are-accepted-in-the-query-under-test-and-expectations-test
   (testing "a Postgres number that SQLGlot would rebuild with another value is accepted: the SQL runs as written"
     (mt/test-driver :postgres
       (let [input   {:table {:schema "public" :name "people"} :format :sql :sql "SELECT 1 AS id"}
@@ -745,7 +790,7 @@
           (is (=? {:error-type ::data-testing.errors/unparseable-source}
                   (refusal "SELECT 0o17 AS id FROM public.people" "SELECT * FROM {{output}} WHERE 1 = 0"))))))))
 
-(deftest h2-databases-do-not-support-data-tests-test
+(deftest ^:parallel h2-databases-do-not-support-data-tests-test
   ;; A data test runs its SQL outside the H2 driver's own checks of native SQL, so the H2 driver must not offer
   ;; `:transforms/testing`.
   (testing "a data test whose subject is on an H2 database is refused as an unsupported driver"

@@ -61,14 +61,6 @@
                [name (if (= :passed status) status (dissoc expectation :name))]))
         (:expectations result)))
 
-(defn- count-type
-  "The `cast_type` of an expected `COUNT(*)` value: ClickHouse counts as `UInt64`, which shares no type with a signed
-  integer, so comparing it to one fails."
-  []
-  (if (= :clickhouse driver/*driver*)
-    "UInt64"
-    (first (data-testing.test-util/cast-types))))
-
 (defn- outcome!
   "The `:status` of the run of `card`'s test, or the `:error-type` of its refusal."
   [card inputs expectations]
@@ -220,7 +212,7 @@
                (outcomes (run-card-test! metric
                                          [two-orders]
                                          [{:type :equals :name "two orders" :format :rows
-                                           :columns [{:name "count" :cast_type (count-type)}]
+                                           :columns [{:name "count" :cast_type (data-testing.test-util/count-cast-type)}]
                                            :rows    [{"count" 2}]}]))))))))
 
 (deftest card-on-a-persisted-model-test
@@ -270,7 +262,7 @@
                          (first (lib/returned-columns (:dataset_query (category-count-card)))))
           by-category   {:type :equals :name "two widgets" :format :rows
                          :columns [{:name category :cast_type text-type}
-                                   {:name "count" :cast_type (count-type)}]
+                                   {:name "count" :cast_type (data-testing.test-util/count-cast-type)}]
                          :rows    [{category "Widget" "count" 2}]}]
       (testing "premise: the first column of the card's result is the joined category"
         (is (re-find #"(?i)__via__.*category$" category) category))
@@ -294,7 +286,7 @@
                                              [orders-input {:table (data-testing.test-util/table-ref :products) :format :sql :sql every-product-column}]
                                              [{:type :equals :name "by display name" :format :rows
                                                :columns [{:name "Category" :cast_type text-type}
-                                                         {:name "count" :cast_type (count-type)}]
+                                                         {:name "count" :cast_type (data-testing.test-util/count-cast-type)}]
                                                :rows    [{"Category" "Widget" "count" 2}]}]))]
           (is (= :error (:status expectation)))
           (is (= ::data-testing.errors/unknown-column (get-in expectation [:error :type])))

@@ -2,6 +2,7 @@ import { t } from "ttag";
 
 import type { FieldSearchInfo } from "metabase-lib";
 import * as Lib from "metabase-lib";
+import type { FieldId } from "metabase-types/api";
 
 export function canListFieldValues({
   fieldId,
@@ -10,6 +11,7 @@ export function canListFieldValues({
   return fieldId != null && hasFieldValues === "list";
 }
 
+/** Whether the field's values are searched rather than listed. Whether the search runs on the server is `canFetchFieldSearchValues`. */
 export function canSearchFieldValues({
   searchFieldId,
   hasFieldValues,
@@ -17,11 +19,18 @@ export function canSearchFieldValues({
   return searchFieldId != null && hasFieldValues === "search";
 }
 
-export function canRemapFieldValues({
-  fieldId,
-  searchFieldId,
-}: FieldSearchInfo): boolean {
-  return fieldId != null && searchFieldId != null && fieldId !== searchFieldId;
+/** Whether the field and its search field both have ids, so the server can search the field's values and remap them. */
+export function canFetchFieldSearchValues(
+  fieldInfo: FieldSearchInfo,
+): fieldInfo is FieldSearchInfo & { fieldId: FieldId; searchFieldId: FieldId } {
+  return fieldInfo.fieldId != null && fieldInfo.searchFieldId != null;
+}
+
+export function canRemapFieldValues(fieldInfo: FieldSearchInfo): boolean {
+  return (
+    canFetchFieldSearchValues(fieldInfo) &&
+    fieldInfo.fieldId !== fieldInfo.searchFieldId
+  );
 }
 
 export function getStaticPlaceholder(column: Lib.ColumnMetadata) {

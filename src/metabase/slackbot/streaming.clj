@@ -6,6 +6,7 @@
    [java-time.api :as t]
    [metabase.analytics-interface.core :as analytics]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.channel.slack :as channel.slack]
    [metabase.llm.provider :as llm.provider]
    [metabase.metabot.agent.core :as agent]
@@ -37,8 +38,7 @@
     ExecutionException
     ExecutorService
     Executors
-    Future
-    ThreadFactory)))
+    Future)))
 
 (set! *warn-on-reflection* true)
 
@@ -48,12 +48,7 @@
   8)
 
 (defonce ^:private ^ExecutorService viz-prefetch-executor
-  (let [counter (atom 0)
-        factory (reify ThreadFactory
-                  (newThread [_ r]
-                    (doto (Thread. r (str "viz-prefetch-" (swap! counter inc)))
-                      (.setDaemon true))))]
-    (Executors/newFixedThreadPool viz-prefetch-pool-size factory)))
+  (Executors/newFixedThreadPool viz-prefetch-pool-size (u/thread-factory "viz-prefetch-%d")))
 
 (def ^:private slack-writer-await-timeout-ms
   "Maximum time to wait for the Slack writer agent to flush pending writes."
@@ -256,7 +251,8 @@
       (tru "This conversation has reached its maximum length and can''t continue. Please start a new thread.")
 
       (provider-config-error-codes code)
-      "The AI provider isn't configured correctly. Ask your Metabase admin to check the AI settings."
+      (format "The AI provider isn't configured correctly. Ask your %s admin to check the AI settings."
+              (appearance/application-name))
 
       :else nil)))
 

@@ -11,6 +11,7 @@
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.audit-app.core :as audit]
+   [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
@@ -58,7 +59,7 @@
   {:model      :model/CardTest
    :run-topics {:start   :event/card-test-run-start
                 :timeout :event/card-test-run-timeout}
-   ;; A suite records a typed refusal of the subject as the member's refusal.
+   ;; A suite records a typed refusal of the subject as the member's refusal, for a caller who may run the test.
    :subject    #(testable-card (:card_id %))
    :untested   data-testing.db/untested-cards})
 
@@ -136,6 +137,9 @@
   [_model]
   {:synced-items         data-testing.db/synced-card-test-items
    :synced-filter-clause data-testing.db/synced-card-tests-clause})
+
+(defmethod eid-translation/spec :model/CardTest [_model]
+  {:names [:card-test]})
 
 (defmethod revisions/spec :model/CardTest [_model]
   {:track         revision-columns

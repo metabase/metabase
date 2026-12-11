@@ -9,6 +9,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.eid-translation.core :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.transforms-base.interface :as transforms-base.i]
@@ -34,10 +35,10 @@
       (t2/hydrate :last_run)))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/transform-test.response
-  "Get a transform test with its newest run."
+  "Get a transform test with its newest run. `id` is a numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
-  (-> (api/read-check :model/TransformTest id)
+                    [:id ms/IdOrEntityId]]]
+  (-> (api/read-check :model/TransformTest (eid-translation/->id-or-404 :model/TransformTest id))
       (t2/hydrate :last_run)))
 
 (mr/def ::create-request
@@ -70,25 +71,27 @@
   (first (data-testing.models/create-transform-tests! [(assoc body :creator_id api/*current-user-id*)])))
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/transform-test
-  "Update a transform test."
-  [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]
+  "Update a transform test. `id` is a numeric id or an entity id."
+  [{id-or-entity-id :id} :- [:map {:closed true}
+                             [:id ms/IdOrEntityId]]
    _query-params
    body :- ::update-request]
-  (let [transform-test (api/read-check :model/TransformTest id)]
+  (let [id             (eid-translation/->id-or-404 :model/TransformTest id-or-entity-id)
+        transform-test (api/read-check :model/TransformTest id)]
     (api/update-check transform-test body)
     (refusing #(data-testing.models/check-edit :model/TransformTest (merge transform-test body) (vec (keys body))))
     (when (seq body)
-      (data-testing.models/update-transform-tests! [(assoc body :id id)])))
-  (data-testing.db/transform-test id))
+      (data-testing.models/update-transform-tests! [(assoc body :id id)]))
+    (data-testing.db/transform-test id)))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
-  "Delete a transform test."
-  [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
-  (api/write-check :model/TransformTest id)
-  (data-testing.models/delete-transform-tests! [id])
-  nil)
+  "Delete a transform test. `id` is a numeric id or an entity id."
+  [{id-or-entity-id :id} :- [:map {:closed true}
+                             [:id ms/IdOrEntityId]]]
+  (let [id (eid-translation/->id-or-404 :model/TransformTest id-or-entity-id)]
+    (api/write-check :model/TransformTest id)
+    (data-testing.models/delete-transform-tests! [id])
+    nil))
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's

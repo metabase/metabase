@@ -7,6 +7,7 @@ import type {
   Field,
   NativeQuerySnippet,
   ParameterValuesMap,
+  UnsavedCard,
 } from "metabase-types/api";
 
 export type QueryModalType =
@@ -151,8 +152,9 @@ export interface QueryBuilderState {
   metadataDiff: Record<string, Partial<Field>>;
 
   currentState: {
-    card: Card;
+    card: Card | UnsavedCard;
     cardId?: number;
-    serializedCard: string;
+    objectId?: number | string;
+    questionVisitId?: string;
   } | null;
 }

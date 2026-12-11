@@ -25,6 +25,20 @@
                       :from   [[(t2/table-name :model/TableUserSettings) :settings]]
                       :where  (remote-sync/synced-filter-clause :model/TableUserSettings :settings opts)}]])
 
+(mu/defn measure-ids-of-tables :- [:sequential ::lib.schema.id/measure]
+  "The ids of the Measures of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched #(t2/select-pks-vec :model/Measure :table_id [:in %]) table-ids))
+
+(mu/defn measure-ids-of-databases :- [:sequential ::lib.schema.id/measure]
+  "The ids of the Measures of the Tables of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched #(t2/select-pks-vec :model/Measure
+                                          :table_id [:in ^:allow-subquery {:select [:id]
+                                                                           :from   [(t2/table-name :model/Table)]
+                                                                           :where  [:in :db_id %]}])
+                      database-ids))
+
 (mu/defn measure
   "The Measure with `id`, or nil."
   [id :- ::lib.schema.id/measure]
@@ -39,6 +53,11 @@
   "The Table with `table-id`, or nil."
   [table-id :- [:maybe ::lib.schema.id/table]]
   (t2/select-one :model/Table :id table-id))
+
+(mu/defn tables-by-ids :- [:map-of ::lib.schema.id/table :map]
+  "Each of the Tables with `table-ids`, by Table id."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched-map #(t2/select-pk->fn identity :model/Table :id [:in %]) table-ids))
 
 (mu/defn table-perms-columns
   "The Database id, schema, and id of the Table with `table-id`, or nil."

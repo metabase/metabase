@@ -508,6 +508,12 @@
                                  :retries    (:max-retries config)}
                                 e))
                 (throw e)))))
+        ;; The lock's transaction sits idle for the whole body, which a server idle_in_transaction_session_timeout
+        ;; would cut short, handing the lock to another node. SET LOCAL ends with the transaction, so the pooled
+        ;; connection keeps the server's value.
+        (when (= (mdb.connection/db-type) :postgres)
+          (with-open [stmt (.createStatement ^Connection conn)]
+            (.execute stmt "SET LOCAL idle_in_transaction_session_timeout = 0")))
         ;; the body runs outside the retry above, so its errors are never retried (its work has already
         ;; committed) and never mistaken for acquisition failure
         (let [result (binding [*detached-locks-held* (conj *detached-locks-held* lock-name-str)]

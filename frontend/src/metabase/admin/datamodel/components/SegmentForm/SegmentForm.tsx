@@ -7,8 +7,8 @@ import { t } from "ttag";
 import { skipToken, useGetTableQuery } from "metabase/api";
 import { FieldSet } from "metabase/common/components/FieldSet";
 import { Link } from "metabase/common/components/Link";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import CS from "metabase/css/core/index.css";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector, useStore } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import {
@@ -43,9 +43,7 @@ export const SegmentForm = ({
   // `validate` runs outside render, on values this render has not seen, so it
   // reads the store at call time rather than closing over a selected value.
   const store = useStore();
-  const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
-  );
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
   const { isValid, getFieldProps, getFieldMeta, handleSubmit, dirty } =
     useFormik({
       initialValues: segment ?? {},

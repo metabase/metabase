@@ -31,6 +31,7 @@
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.conversation-title :as conversation-title]
+   [metabase.metabot.self.bedrock :as bedrock]
    [metabase.metabot.self.claude :as claude]
    [metabase.metabot.self.deepseek :as deepseek]
    [metabase.metabot.self.google.stream-generate-content :as gemini]
@@ -268,10 +269,15 @@
 
 (def ^:private adapters
   "One entry per request-body builder, with the key that holds the conversation history. The builders other than
-  Claude's render with their own default model. Bedrock, Azure and Vertex reuse the Claude and OpenAI builders.
+  Claude's render with their own default model. Azure and Vertex reuse the Claude and OpenAI builders. Bedrock
+  reuses the Claude builder, then moves the cache marker onto a block of the last message, so it has two entries.
   Ollama is not here: its builder can ask the Ollama server about the model."
   (let [own-model #(comp % (fn [opts] (dissoc opts :model)))]
     [{:adapter "anthropic"  :history :messages :render claude/claude-request-body}
+     {:adapter "bedrock-mantle" :history :messages
+      :render  (comp bedrock/->mantle-anthropic-body claude/claude-request-body)}
+     {:adapter "bedrock-runtime" :history :messages
+      :render  (comp #'bedrock/->runtime-anthropic-body claude/claude-request-body)}
      {:adapter "deepseek"   :history :messages :render (own-model deepseek/deepseek-request-body)}
      {:adapter "openai"     :history :input    :render (own-model openai/openai-request-body)}
      {:adapter "openrouter" :history :messages :render (own-model openrouter/openrouter-request-body)}

@@ -4,7 +4,7 @@
   --header-height: 48px;
   --main-width: 688px;
   --main-height: 280px;
-  --footer-height: 46px;
+  --footer-height: min-content;
   --sidebar-width: 424px;
 
   grid-template-rows: min-content min-content min-content;

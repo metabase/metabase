@@ -1,66 +1,268 @@
-import { isValidCronExpression } from "cron-expression-validator";
 import cronstrue from "cronstrue";
 import { t } from "ttag";
 
 import MetabaseSettings from "metabase/utils/settings";
 import { has24HourModeSetting } from "metabase/utils/time-dayjs";
 
-function translateErrorMessage(message: string) {
-  const errorMessageMap: Record<string, string> = {
-    "Day-of-Week values must be between 1 and 7": t`Day-of-week values must be between 1 and 7`,
-    "Day-of-Week values must be SUN, MON, TUE, WED, THU, FRI, SAT OR between 1 and 7, - * ? / L #": t`Day-of-week values must be SUN, MON, TUE, WED, THU, FRI, SAT OR between 1 and 7, - * ? / L #`,
-    "(Day of week) - Unsupported value for field. Possible values are 1-7 or SUN-SAT , - * ? / L #": t`Unsupported day of week value. Possible values are 1-7 or SUN-SAT , - * ? / L #`,
-    "A numeric value between 1 and 5 must follow the # option": t`A numeric value between 1 and 5 must follow the # option`,
-    "Day of month values must be between 1 and 31": t`Day of month values must be between 1 and 31`,
-    "Offset from last day must be <= 30": t`Offset from last day must be less or equal 30`,
-    "Month values must be between 1 and 12": t`Month values must be between 1 and 12`,
-    "Month values must be JAN, FEB, MAR, APR, MAY, JUN, JUL, AUG, SEP, OCT, NOV, DEC OR between 1 and 12": t`Month values must be JAN, FEB, MAR, APR, MAY, JUN, JUL, AUG, SEP, OCT, NOV, DEC or between 1 and 12`,
-    "Start year must be less than stop year": t`Start year must be less than stop year`,
-    "(Year) - Unsupported value for field. Possible values are 1970-2099 , - * /": t`Unsupported year value. Possible values are 1970-2099 , - * /`,
-    "Minute and Second values must be between 0 and 59 and Hour Values must be between 0 and 23": t`Minute and second values must be between 0 and 59 and hour values must be between 0 and 23`,
-    "? can only be specified for Day-of-Month -OR- Day-of-Week": t`You must use ? in the day-of-week or day-of-month field`,
-    "Unexpected end of expression": t`Invalid cron expression`,
-  };
-  // Some messages are dynamic and do not have translation mapping,
-  // so we've decided to return them as is.
-  return errorMessageMap[message] || message;
+interface CronField {
+  min: number;
+  max: number;
+  names: readonly string[];
+  getRangeError: () => string;
+  getSyntaxError: () => string;
 }
 
-export function validateCronExpression(
-  cronExpression: string,
-): string | undefined {
-  const result = isValidCronExpression<boolean>(cronExpression, {
-    error: true,
-  });
+const MAX_LAST_DAY_OFFSET = 30;
+const MAX_NTH_DAY_OF_WEEK = 5;
 
-  if (result === true) {
+const getTimeError = () =>
+  t`Minute and second values must be between 0 and 59 and hour values must be between 0 and 23`;
+const getDayOfMonthError = () =>
+  t`Day of month values must be between 1 and 31`;
+const getNoSpecificValueError = () =>
+  t`You must use ? in the day-of-week or day-of-month field`;
+const getInvalidExpressionError = () => t`Invalid cron expression`;
+
+const MINUTES: CronField = {
+  min: 0,
+  max: 59,
+  names: [],
+  getRangeError: getTimeError,
+  getSyntaxError: getTimeError,
+};
+
+const HOURS: CronField = {
+  min: 0,
+  max: 23,
+  names: [],
+  getRangeError: getTimeError,
+  getSyntaxError: getTimeError,
+};
+
+const DAYS_OF_MONTH: CronField = {
+  min: 1,
+  max: 31,
+  names: [],
+  getRangeError: getDayOfMonthError,
+  getSyntaxError: getDayOfMonthError,
+};
+
+const MONTHS: CronField = {
+  min: 1,
+  max: 12,
+  names: [
+    "JAN",
+    "FEB",
+    "MAR",
+    "APR",
+    "MAY",
+    "JUN",
+    "JUL",
+    "AUG",
+    "SEP",
+    "OCT",
+    "NOV",
+    "DEC",
+  ],
+  getRangeError: () => t`Month values must be between 1 and 12`,
+  getSyntaxError: () =>
+    t`Month values must be JAN, FEB, MAR, APR, MAY, JUN, JUL, AUG, SEP, OCT, NOV, DEC or between 1 and 12`,
+};
+
+const DAYS_OF_WEEK: CronField = {
+  min: 1,
+  max: 7,
+  names: ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"],
+  getRangeError: () => t`Day-of-week values must be between 1 and 7`,
+  getSyntaxError: () =>
+    t`Day-of-week values must be SUN, MON, TUE, WED, THU, FRI, SAT OR between 1 and 7, - * ? / L #`,
+};
+
+function isNumber(value: string) {
+  return /^\d+$/.test(value);
+}
+
+function validateNumber(value: string, field: CronField) {
+  if (!isNumber(value)) {
+    return field.getSyntaxError();
+  }
+  const number = Number(value);
+  if (number < field.min || number > field.max) {
+    return field.getRangeError();
+  }
+}
+
+function validateRangeItem(item: string, field: CronField) {
+  if (item === "?") {
+    return getNoSpecificValueError();
+  }
+
+  const [range, step, ...extraSteps] = item.split("/");
+  if (extraSteps.length > 0) {
+    return field.getSyntaxError();
+  }
+  if (step !== undefined) {
+    if (!isNumber(step)) {
+      return field.getSyntaxError();
+    }
+    if (Number(step) === 0) {
+      return getInvalidExpressionError();
+    }
+    if (Number(step) > field.max) {
+      return field.getRangeError();
+    }
+  }
+
+  // Quartz reads an empty start, as in "/5", as "*".
+  if (range === "*" || range === "") {
     return;
   }
 
-  if (result === false) {
-    return t`Invalid cron expression`;
+  const [start, end, ...extraEnds] = range.split("-");
+  if (extraEnds.length > 0) {
+    return field.getSyntaxError();
   }
 
-  const { errorMessage } = result;
-  if (typeof errorMessage === "string") {
-    return translateErrorMessage(errorMessage) || t`Invalid cron expression`;
+  const isNameRange =
+    field.names.includes(start) &&
+    (end === undefined || field.names.includes(end));
+  if (isNameRange) {
+    // Quartz ignores a step after a name, as in "MON-FRI/2", so a name with a step is an error.
+    return step === undefined ? undefined : field.getSyntaxError();
   }
 
-  // Picking up the last error message
-  // as a workaround for https://github.com/anushaihalapathirana/cron-expression-validator/issues/17
-  // For some reason, cron-expression-validator uses a global `errorMessages` variable,
-  // and it's value is preserved between validation calls
-  // So the most relevant message is always pushed to the end of the list
-  const [lastErrorMessage] = errorMessage
-    .map(translateErrorMessage)
-    .filter(Boolean)
-    .reverse();
+  return (
+    validateNumber(start, field) ??
+    (end === undefined ? undefined : validateNumber(end, field))
+  );
+}
 
-  return lastErrorMessage || t`Invalid cron expression`;
+function validateDayOfMonthItem(item: string) {
+  if (item === "L" || item === "LW") {
+    return;
+  }
+
+  const lastDayOffset = /^L-(\d+)W?$/.exec(item)?.[1];
+  if (lastDayOffset !== undefined) {
+    return Number(lastDayOffset) <= MAX_LAST_DAY_OFFSET
+      ? undefined
+      : t`Offset from last day must be less or equal 30`;
+  }
+
+  const nearestWeekday = /^(\d+)W$/.exec(item)?.[1];
+  if (nearestWeekday !== undefined) {
+    return validateNumber(nearestWeekday, DAYS_OF_MONTH);
+  }
+
+  return validateRangeItem(item, DAYS_OF_MONTH);
+}
+
+function validateDayOfWeek(day: string) {
+  return DAYS_OF_WEEK.names.includes(day)
+    ? undefined
+    : validateNumber(day, DAYS_OF_WEEK);
+}
+
+function validateDayOfWeekItem(item: string) {
+  if (item === "L") {
+    return;
+  }
+
+  const lastDayOfWeek = /^(.+)L$/.exec(item)?.[1];
+  if (lastDayOfWeek !== undefined) {
+    return validateDayOfWeek(lastDayOfWeek);
+  }
+
+  const nthDayOfWeek = /^(.+)#(.*)$/.exec(item);
+  if (nthDayOfWeek !== null) {
+    const [, day, nth] = nthDayOfWeek;
+    const isValidNth =
+      isNumber(nth) && Number(nth) >= 1 && Number(nth) <= MAX_NTH_DAY_OF_WEEK;
+    return (
+      validateDayOfWeek(day) ??
+      (isValidNth
+        ? undefined
+        : t`A numeric value between 1 and 5 must follow the # option`)
+    );
+  }
+
+  return validateRangeItem(item, DAYS_OF_WEEK);
+}
+
+function validateField(
+  value: string,
+  field: CronField,
+  validateItem: (item: string) => string | undefined,
+) {
+  const items = value.split(",").filter((item) => item !== "");
+  if (items.length === 0) {
+    return field.getSyntaxError();
+  }
+  return items.map(validateItem).find((error) => error !== undefined);
+}
+
+function validateDayOfMonthField(value: string) {
+  if (value === "?") {
+    return;
+  }
+  // Quartz rejects L in a list of days, keeps only the lowest day of a list with W,
+  // and ignores the days in a list with ?.
+  if (value.includes(",") && /[?LW]/.test(value)) {
+    return getInvalidExpressionError();
+  }
+  return validateField(value, DAYS_OF_MONTH, validateDayOfMonthItem);
+}
+
+function validateDayOfWeekField(value: string) {
+  if (value === "?") {
+    return;
+  }
+  // Quartz rejects L in a list of days, keeps only the lowest day of a list with #,
+  // and ignores the days in a list with ?.
+  if (value.includes(",") && /[?L#]/.test(value)) {
+    return getInvalidExpressionError();
+  }
+  return validateField(value, DAYS_OF_WEEK, validateDayOfWeekItem);
+}
+
+export function normalizeCronSpacing(cronExpression: string): string {
+  return cronExpression.trim().split(/\s+/).join(" ");
+}
+
+// Validates minutes, hours, day of month, month and day of week against Quartz's cron syntax.
+export function validateCronExpression(
+  cronExpression: string,
+): string | undefined {
+  const fields = normalizeCronSpacing(cronExpression).toUpperCase().split(" ");
+  if (fields.length === 6 || fields.length === 7) {
+    return t`Seconds and year properties are not allowed`;
+  }
+  if (fields.length !== 5) {
+    return getInvalidExpressionError();
+  }
+
+  const [minutes, hours, daysOfMonth, months, daysOfWeek] = fields;
+  const fieldError =
+    validateField(minutes, MINUTES, (item) =>
+      validateRangeItem(item, MINUTES),
+    ) ??
+    validateField(hours, HOURS, (item) => validateRangeItem(item, HOURS)) ??
+    validateDayOfMonthField(daysOfMonth) ??
+    validateField(months, MONTHS, (item) => validateRangeItem(item, MONTHS)) ??
+    validateDayOfWeekField(daysOfWeek);
+  if (fieldError !== undefined) {
+    return fieldError;
+  }
+
+  const hasDaysOfMonth = daysOfMonth !== "?";
+  const hasDaysOfWeek = daysOfWeek !== "?";
+  if (hasDaysOfMonth === hasDaysOfWeek) {
+    return getNoSpecificValueError();
+  }
 }
 
 export function explainCronExpression(cronExpression: string) {
-  return cronstrue.toString(cronExpression, {
+  return cronstrue.toString(normalizeCronSpacing(cronExpression), {
     verbose: false,
     locale: MetabaseSettings.get("site-locale"),
     use24HourTimeFormat: has24HourModeSetting(),

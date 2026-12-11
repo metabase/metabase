@@ -7,7 +7,7 @@ redirect_from:
 
 # Custom expressions
 
-![Custom expression editor](../images/custom-expression-editor.png)
+![Custom expression editor](https://cdn.metabase.com/docs/109b4970a226336f7ec771dacae205408ff8ee83dd711acae71620b40e5b9825/custom-expression-editor.png)
 
 [Custom expressions][expression-list] are like formulas in spreadsheet software like Excel, Google Sheets, and LibreOffice Calc. They are the power tools in the query builder's editor that allow you to ask more complicated questions.
 
@@ -41,13 +41,13 @@ There are two basic types of expressions, **Aggregations** and **Functions**. Ch
 
 ## Function browser
 
-![Function browser](../images/function-browser.png)
+![Function browser](https://cdn.metabase.com/docs/7fbb645ad7213786fabd37075d05629b7917d5bb51d5ee5ce7ad83fbf929ffc0/function-browser.png)
 
 The expression editor includes a function browser to help you find the function you need. To view the browser, flick on the **f** on the right of the expression editor. See also a [list of functions and aggregations](./expressions-list.md).
 
 ## Auto-format
 
-![Auto-format expression](../images/auto-format.png)
+![Auto-format expression](https://cdn.metabase.com/docs/911e4f3b0383365e224f92bf996c2dba3d9a085cdbdeefec763d39d3f137a752/auto-format.png)
 
 To format expressions, click on the auto-format button on the right side of the expression editor (the lightning bolt wrapped in braces).
 

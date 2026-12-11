@@ -12,7 +12,7 @@
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent Executors ScheduledExecutorService ThreadFactory TimeUnit)))
+   (java.util.concurrent Executors ScheduledExecutorService TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -66,11 +66,7 @@
 (defn- start-numbering []
   (let [awake-until (atom nil)]
     {:awake-until awake-until
-     :executor    (doto (Executors/newSingleThreadScheduledExecutor
-                         (reify ThreadFactory
-                           (newThread [_ r]
-                             (doto (Thread. r "change-log-numbering")
-                               (.setDaemon true)))))
+     :executor    (doto (Executors/newSingleThreadScheduledExecutor (u/thread-factory "change-log-numbering"))
                     (.scheduleWithFixedDelay ^Runnable #(number-while-awake! awake-until)
                                              (long interval-ms) (long interval-ms) TimeUnit/MILLISECONDS))}))
 

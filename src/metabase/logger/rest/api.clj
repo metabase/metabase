@@ -8,14 +8,14 @@
    [metabase.api.macros :as api.macros]
    [metabase.logger.core :as logger]
    [metabase.permissions.core :as perms]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms])
   (:import
-   (java.util.concurrent ScheduledFuture ScheduledThreadPoolExecutor ThreadFactory TimeUnit)
-   (java.util.concurrent.atomic AtomicInteger)))
+   (java.util.concurrent ScheduledFuture ScheduledThreadPoolExecutor TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -140,13 +140,8 @@
   (run! undo-log-adjustment! plan))
 
 (defonce ^:private ^ScheduledThreadPoolExecutor log-adjustment-timer
-  (let [counter (AtomicInteger.)]
-    (doto (ScheduledThreadPoolExecutor. 1 (reify ThreadFactory
-                                            (newThread [_ runnable]
-                                              (doto (Thread. runnable (str "log-adjustment-timer-"
-                                                                           (.getAndIncrement counter)))
-                                                (.setDaemon true)))))
-      (.setRemoveOnCancelPolicy true))))
+  (doto (ScheduledThreadPoolExecutor. 1 (u/thread-factory "log-adjustment-timer-%d"))
+    (.setRemoveOnCancelPolicy true)))
 
 (def ^:private keyword->TimeUnit
   (ordered-map/ordered-map

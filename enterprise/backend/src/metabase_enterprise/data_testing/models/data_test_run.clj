@@ -40,6 +40,20 @@
     (sequential? x) (map shortened x)
     :else           x))
 
+(defn- shortened-result
+  "`result` with every string value cut to [[max-stored-string-length]], except the names of its expectations, which a
+  page uses to find the expectation in its test."
+  [result]
+  (let [cut (shortened result)]
+    (cond-> cut
+      (and (map? result) (sequential? (:expectations result)))
+      (assoc :expectations (mapv (fn [cut-expectation expectation]
+                                   (cond-> cut-expectation
+                                     (and (map? expectation) (contains? expectation :name))
+                                     (assoc :name (:name expectation))))
+                                 (:expectations cut)
+                                 (:expectations result))))))
+
 (defn- without-rows
   "`result` with the row lists and `:cell-mismatches` of each expectation emptied, and the rows left out added to its
   `:truncated`."
@@ -54,7 +68,7 @@
       (:expectations result) (update :expectations #(map drop-rows %)))))
 
 (defn- json-within-limit [result]
-  (let [result (shortened result)]
+  (let [result (shortened-result result)]
     (if (string? result)
       ;; mi/json-in accepts a string as already encoded.
       (when (<= (count result) max-stored-result-length) result)

@@ -1,5 +1,9 @@
 import type { CardId, CardType } from "./card";
-import type { CollectionId, CollectionType } from "./collection";
+import type {
+  CollectionAuthorityLevel,
+  CollectionId,
+  CollectionType,
+} from "./collection";
 import type { DashboardId } from "./dashboard";
 import type { DocumentId } from "./document";
 import type { CardDisplayType } from "./visualization";
@@ -20,7 +24,7 @@ export type BookmarkType = (typeof BOOKMARK_TYPES)[number];
 export type BookmarkId = string;
 
 export interface Bookmark {
-  authority_level?: string;
+  authority_level?: CollectionAuthorityLevel;
   card_id?: string;
   display?: CardDisplayType;
   id: BookmarkId;

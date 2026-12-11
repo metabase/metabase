@@ -18,8 +18,7 @@
    [metabase.util.retry :as retry]
    [toucan2.core :as t2])
   (:import
-   (java.util.concurrent ArrayBlockingQueue Callable Executors ThreadPoolExecutor)
-   (org.apache.commons.lang3.concurrent BasicThreadFactory)
+   (java.util.concurrent ArrayBlockingQueue Callable ExecutorService Executors ThreadPoolExecutor TimeUnit)
    (org.quartz CronExpression)))
 
 (set! *warn-on-reflection* true)
@@ -36,8 +35,6 @@
     (u/qualified-name channel_type)))
 
 (def ^:private default-blocking-queue-size 1000)
-
-(def ^:private default-shutdown-timeout-ms (* 30 60 1000)) ;; 30 minutes
 
 (def ^:private default-retry-config
   {:max-retries             (if config/is-dev? 1 6)
@@ -185,12 +182,25 @@
     notification-info))
 
 (defmulti do-after-notification-sent
-  "Performs post-notification actions based on the notification type."
-  {:arglists '([notification-info notification-payload skipped?])}
-  (fn [notification-info _notification-payload _skipped?]
+  "Runs after the handlers of a send, by `:payload_type`, also when the send was skipped or a message failed.
+  `skipped?` is true when the send sent nothing and nothing failed: the payload gave a skip reason, or the handlers
+  built no message. `delivery-status` is the value of [[delivery-status]]."
+  {:arglists '([notification-info notification-payload skipped? delivery-status])}
+  (fn [notification-info _notification-payload _skipped? _delivery-status]
     (:payload_type notification-info)))
 
-(defmethod do-after-notification-sent :default [_notification-info _notification-payload _skipped?] nil)
+(defmethod do-after-notification-sent :default [_notification-info _notification-payload _skipped? _delivery-status]
+  nil)
+
+(defn- delivery-status
+  "The outcome of the messages of a send, from the `failures` of its handlers and the count of `delivered` messages:
+  `:failed` when something failed and no message was delivered, `:partial` when something failed and at least one
+  message was delivered, and `:delivered` otherwise."
+  [failures delivered]
+  (cond
+    (empty? failures) :delivered
+    (zero? delivered) :failed
+    :else             :partial))
 
 (def ^:private payload-labels         (for [payload-type (keys (methods notification.payload/payload))]
                                         {:payload-type payload-type}))
@@ -232,7 +242,8 @@
         (let [hydrated-notification (-> (hydrate-notification notification-info)
                                         (update :handlers models.notification/remove-disallowed-email-recipients))
               handlers              (:handlers hydrated-notification)
-              failures              (volatile! [])]
+              failures              (volatile! [])
+              delivered             (volatile! 0)]
           (task-history/with-task-history {:task          "notification-send"
                                            :task_details {:notification_id       id
                                                           :notification_handlers (map #(select-keys % [:id :channel_type :channel_id :template_id]) handlers)}}
@@ -241,12 +252,13 @@
             (let [notification-payload (-> hydrated-notification
                                            notification.payload/notification-payload
                                            (dissoc :handlers))
-                  skip-reason          (notification.payload/skip-reason notification-payload)]
-              (if skip-reason
-                (log/info "Skipping" {:skip-reason skip-reason})
+                  payload-skip-reason  (notification.payload/skip-reason notification-payload)]
+              (if payload-skip-reason
+                (log/info "Skipping" {:skip-reason payload-skip-reason})
                 (do
                   (log/debugf "Found %d handlers" (count handlers))
-                  (doseq [handler handlers]
+                  (doseq [handler handlers
+                          :let  [attachment-dir (channel/attachment-dir)]]
                     (log/with-context {:handler_id   (:id handler)
                                        :channel_type (:channel_type handler)}
                       (try
@@ -254,25 +266,37 @@
                               messages     (channel/render-notification
                                             channel-type
                                             notification-payload
-                                            handler)]
+                                            (assoc handler :attachment_dir attachment-dir))]
                           (log/debugf "Got %d messages for channel %s with template %d"
                                       (count messages)
                                       (handler->channel-name handler)
                                       (-> handler :template :id))
                           (doseq [message messages]
-                            (when-let [error (channel-send-retrying! id payload_type handler message)]
-                              (vswap! failures conj (handler-failure handler error)))))
+                            (if-let [error (channel-send-retrying! id payload_type handler message)]
+                              (vswap! failures conj (handler-failure handler error))
+                              (vswap! delivered inc))))
                         (catch Exception e
                           (log/errorf "Error sending to channel %s: %s" (handler->channel-name handler) (failure-message e))
-                          (vswap! failures conj (handler-failure handler (failure-error e)))))))
+                          (vswap! failures conj (handler-failure handler (failure-error e))))
+                        (finally
+                          (channel/delete-attachment-dir! attachment-dir)))))
                   (log/info "Done processing notification")))
-              (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason))
-              (throw-when-handlers-failed id @failures)
-              (analytics/inc! :metabase-notification/send-ok {:payload-type payload_type})
-              (if skip-reason
-                {:status :skipped
-                 :skip_reason (str (skip-reason notification.payload/skip-reason->message (name skip-reason)))}
-                {:status :sent}))))
+              (let [skip-reason (or payload-skip-reason
+                                    ;; the handlers built no message, for example because every email recipient was
+                                    ;; removed, so nothing was sent and nothing failed
+                                    (when (and (empty? @failures) (zero? @delivered))
+                                      :no-recipients))]
+                (when (and skip-reason (not payload-skip-reason))
+                  (log/info "Skipping" {:skip-reason skip-reason}))
+                ;; before the throw, so that a send that failed still gets its audit row
+                (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason)
+                                            (delivery-status @failures @delivered))
+                (throw-when-handlers-failed id @failures)
+                (analytics/inc! :metabase-notification/send-ok {:payload-type payload_type})
+                (if skip-reason
+                  {:status :skipped
+                   :skip_reason (str (skip-reason notification.payload/skip-reason->message (name skip-reason)))}
+                  {:status :sent})))))
         (catch Exception e
           (let [undelivered? (delivery-failure? e)]
             ;; a delivery failure is already logged per channel, and the caller or the notification worker logs it
@@ -465,6 +489,57 @@
         (catch Throwable e
           (log/warn e "Could not end the task run work of a replaced notification"))))))
 
+(defn- remaining-drain-nanos [end]
+  (max 0 (unchecked-subtract (long end) (System/nanoTime))))
+
+(defn- drain-expired? [deadline]
+  (when-let [end @deadline]
+    (zero? (remaining-drain-nanos end))))
+
+(defn- run-notification-worker! [queue deadline discarded]
+  (while (and (not (Thread/interrupted))
+              (not (drain-expired? deadline))
+              (or (nil? @deadline) (pos? (queue-size queue))))
+    (try
+      (when-let [notification (take-notification-with-timeout! queue 1000)]
+        (if (drain-expired? deadline)
+          (do
+            (swap! discarded inc)
+            ;; A blocked take can return after shutdown has already reported the queue size.
+            (log/warnf "Discarding notification %s taken after the shutdown deadline" (:id notification)))
+          (log/with-restored-context-from-meta notification
+            (task-history/with-restored-run-id notification
+              (send-notification-sync! notification)))))
+      (catch InterruptedException e
+        (log/warn "Notification worker interrupted, shutting down")
+        (throw e))
+      (catch Throwable e
+        (log/error e "Error in notification worker")))))
+
+(defn- interrupt-notification-workers! [^ExecutorService executor queue deadline discarded]
+  ;; A send can swallow the interrupt. The expired deadline stops its worker from taking another.
+  (reset! deadline (System/nanoTime))
+  (.shutdownNow executor)
+  (log/warnf "Interrupted notification workers at shutdown. Still queued: %d. Discarded so far: %d"
+             (queue-size queue) @discarded)
+  false)
+
+(defn- await-drain! [^ExecutorService executor queue deadline discarded]
+  (try
+    (if (.awaitTermination executor (remaining-drain-nanos @deadline) TimeUnit/NANOSECONDS)
+      (let [abandoned (+ (queue-size queue) @discarded)]
+        (if (zero? abandoned)
+          (log/info "Notification worker shut down successfully")
+          (log/warnf "Notifications abandoned at shutdown: %d" abandoned))
+        (zero? abandoned))
+      (interrupt-notification-workers! executor queue deadline discarded))
+    (catch InterruptedException _
+      (try
+        (interrupt-notification-workers! executor queue deadline discarded)
+        (finally
+          ;; A later dispatcher must also stop waiting.
+          (.interrupt (Thread/currentThread)))))))
+
 (defn- create-notification-dispatcher
   "Create a thread pool for sending notifications.
   There can only be one notification with the same queue key in the queue. The queue key is
@@ -475,61 +550,37 @@
   such as: creator_id, active status, handlers info etc.)
   - if a notification has no queue key and no id, put it into the queue regardless (used to send unsaved notifications)
 
-  Returns a map with :dispatch-fn and :shutdown-fn."
+  `:dispatch-fn` queues a notification while the dispatcher is open.
+  `:close-fn` refuses new work and sets the shared drain deadline in [[System/nanoTime]] units.
+  Call `:shutdown-fn` after `:close-fn` to wait until the deadline.
+  It returns true if the workers stop and drain the queue.
+  It interrupts any remaining workers if the wait expires or is interrupted."
   [pool-size queue]
-  (let [executor (Executors/newFixedThreadPool
-                  pool-size
-                  (.build
-                   (doto (BasicThreadFactory/builder)
-                     (.namingPattern "send-notification-thread-pool-%d"))))
-        shutdown-flag (java.util.concurrent.atomic.AtomicBoolean. false)
-        start-worker! (fn []
-                        (.submit ^ThreadPoolExecutor executor
-                                 ^Callable (fn []
-                                             (while (and (not (Thread/interrupted))
-                                                         (or (not (.get shutdown-flag))
-                                                             ;; Continue processing if shutdown flag is set but queue is not empty
-                                                             (pos? (queue-size queue))))
-                                               (try
-                                                 (when-let [notification (take-notification-with-timeout! queue 1000)]
-                                                   (log/with-restored-context-from-meta notification
-                                                     (task-history/with-restored-run-id notification
-                                                       (send-notification-sync! notification))))
-                                                 (catch InterruptedException _
-                                                   (log/warn "Notification worker interrupted, shutting down")
-                                                   (throw (InterruptedException.)))
-                                                 (catch Throwable e
-                                                   (log/errorf "Error in notification worker: %s" (ex-message e))))))))
-        ensure-enough-workers! (fn []
-                                 (dotimes [i (- pool-size (.getActiveCount ^ThreadPoolExecutor executor))]
-                                   (log/debugf "Not enough workers, starting a new one %d/%d"
-                                               (+ (.getActiveCount ^ThreadPoolExecutor executor) i)
-                                               pool-size)
-                                   (start-worker!)))
-        dispatch-fn (fn [notification]
-                      (if-not (.get shutdown-flag)
-                        (do
-                          (ensure-enough-workers!)
-                          (queue-notification! queue notification)
-                          ::ok)
-                        (do
-                          (log/infof "Rejecting notification with id %d as the workers are being shutdown" (:id notification))
-                          ::shutdown)))
-        shutdown-fn (fn [timeout-ms]
-                      (log/infof "Gracefully shutting down notification dispatcher with %d pending notifications to process" (queue-size queue))
-                      (.set shutdown-flag true)
-                      (.shutdown ^ThreadPoolExecutor executor)
-                      (try
-                        (.awaitTermination ^ThreadPoolExecutor executor timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)
-                        (log/info "Notification worker shut down successfully")
-                        (catch InterruptedException _
-                          (log/warn "Interrupted while waiting for notification executor to terminate")
-                          (.shutdownNow ^ThreadPoolExecutor executor))))]
+  (let [^ThreadPoolExecutor executor (Executors/newFixedThreadPool
+                                      pool-size
+                                      (u/thread-factory "send-notification-thread-pool-%d" :daemon? false))
+        deadline      (atom nil)
+        discarded     (atom 0)
+        start-worker! #(.submit executor ^Callable (fn [] (run-notification-worker! queue deadline discarded)))
+        close!        (fn [end]
+                        (compare-and-set! deadline nil end)
+                        (.shutdown executor))]
     (log/infof "Starting notification thread pool with %d threads" pool-size)
     (dotimes [_ pool-size]
       (start-worker!))
-    {:dispatch-fn dispatch-fn
-     :shutdown-fn shutdown-fn}))
+    {:dispatch-fn (fn [notification]
+                    (if @deadline
+                      (do
+                        (log/infof "Rejecting notification with id %d as the workers are being shutdown" (:id notification))
+                        ::shutdown)
+                      (do
+                        (dotimes [_ (- pool-size (.getActiveCount executor))]
+                          (log/debug "Starting a replacement notification worker")
+                          (start-worker!))
+                        (queue-notification! queue notification)
+                        ::ok)))
+     :close-fn    close!
+     :shutdown-fn #(await-drain! executor queue deadline discarded)}))
 
 (defonce ^:private dedup-priority-dispatcher
   (delay (create-notification-dispatcher (notification.settings/notification-thread-pool-size) (create-dedup-priority-queue))))
@@ -600,15 +651,26 @@
             (send-notification-sync! notification)
             (send-notification-async! notification)))))))
 
+(defn- realize-dispatcher [dispatcher]
+  (try
+    @dispatcher
+    (catch Exception e
+      (log/error e "Could not create a notification dispatcher")
+      nil)))
+
 (defn shutdown!
-  "Shutdown all notification workers with wait up to [[timeout-ms]] milliseconds for each workers."
+  "Stop both notification dispatchers, letting each send what it has queued.
+  Waits up to [[notification.settings/notification-shutdown-timeout-seconds]] in all, then abandons what is left."
   []
-  (let [workers [dedup-priority-dispatcher simple-blocking-dispatcher]]
+  (let [workers (u/keepv realize-dispatcher [dedup-priority-dispatcher simple-blocking-dispatcher])]
     (log/with-context {:dispatcher-count (count workers)}
       (log/info "Shutting down notification dispatchers...")
       (try
-        (doseq [worker workers]
-          ((:shutdown-fn @worker) default-shutdown-timeout-ms))
-        (log/info "All notification workers shut down successfully")
+        (let [timeout-s (notification.settings/notification-shutdown-timeout-seconds)
+              deadline  (unchecked-add (System/nanoTime) (.toNanos TimeUnit/SECONDS timeout-s))
+              _         (run! #((:close-fn %) deadline) workers)
+              drained   (mapv #((:shutdown-fn %)) workers)]
+          (when (every? true? drained)
+            (log/info "All notification workers shut down successfully")))
         (catch Exception e
-          (log/errorf "Error shutting down notification workers: %s" (ex-message e)))))))
+          (log/error e "Error shutting down notification workers"))))))

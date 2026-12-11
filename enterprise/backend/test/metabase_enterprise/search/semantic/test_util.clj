@@ -358,6 +358,7 @@
       :archived false
       :legacy_input {:id 123
                      :model "card"
+                     :collection_id nil
                      :dataset_query native-query-json}
       :native_query native-query-json
       :metadata {:title "Dog Training Guide"

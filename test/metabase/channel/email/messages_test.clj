@@ -6,6 +6,7 @@
    [metabase.channel.email :as email]
    [metabase.channel.email-test :as et]
    [metabase.channel.email.messages :as messages]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.test.util :as tu]
    [metabase.util.retry :as retry]
@@ -133,6 +134,17 @@
             (#'email/send-email-retrying! test-email)
             (is (= {:success true, :retries 1} @state))
             (is (= 1 (count @mt/inbox)))))))))
+
+(deftest logo-attachment-file-deleted-after-send-test
+  (testing "the file of a data URI logo exists while the email is sent and is deleted once the email is sent"
+    (mt/with-premium-features #{:whitelabel}
+      (mt/with-temporary-setting-values [application-logo-url "data:image/png;base64,AQID"]
+        (let [attempts (notification.tu/do-with-recorded-email-attachments
+                        (constantly false)
+                        #(messages/send-password-reset-email! "user@example.com" nil "http://localhost/some/url" true))]
+          (is (= [#{"png"}] (map notification.tu/attachment-extensions attempts)))
+          (is (every? :exists? (first attempts)))
+          (is (empty? (notification.tu/left-attachment-files attempts))))))))
 
 (deftest all-admin-recipients
   (mt/with-temp [:model/User   accepted-admin {:is_superuser true

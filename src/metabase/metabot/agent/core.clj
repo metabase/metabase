@@ -176,8 +176,9 @@
   ::metabot.context/context)
 
 (mr/def ::profile-id
-  "Profile identifier keyword."
-  [:enum :embedding_next :internal :internal-sql :sql :nlq :document-generate-content :slackbot :explorations])
+  "The id of a registered profile. The registry is read at call time, so a profile that an Enterprise module
+  registers at init is valid too."
+  [:and :keyword [:fn {:error/message "a registered Metabot profile"} #'profiles/profile-registered?]])
 
 (mr/def ::tracking-opts
   "Options for snowplow and prometheus analytics tracking."
@@ -597,32 +598,6 @@
           (keys (:charts seeded)))))
 
 ;;; Main loop
-
-(def ^:private profile-id->required-permission
-  "Map from profile-id to the metabot permission that must be `:yes` for a user
-  to use that profile. Profiles not listed here have no profile-level permission gate."
-  {:sql                       :permission/metabot-sql-generation
-   ;; This profile queries in SQL only.
-   :internal-sql              :permission/metabot-sql-generation
-   :nlq                       :permission/metabot-nlq
-   :document-generate-content :permission/metabot-other-tools
-   :explorations              :permission/metabot-nlq})
-
-(defn- check-metabot-access!
-  "Throw a 400 if `profile-id` is not available on this instance,
-  and a 403 if `perms` do not grant access to it."
-  [profile-id perms]
-  ;; The same message and status as an unknown profile,
-  ;; so an eval-only profile refused here looks like one that doesn't exist.
-  ;; The streaming endpoint makes this check too, before it saves the turn.
-  (when-not (profiles/profile-available? profile-id)
-    (throw (ex-info "Unknown profile" {:status-code 400})))
-  (when-let [missing (scope/missing-permission perms (profile-id->required-permission profile-id))]
-    (throw (ex-info (if (= missing :permission/metabot)
-                      "You do not have permission to use the AI assistant."
-                      (format "You do not have permission to use the %s assistant." (name profile-id)))
-                    {:status-code 403
-                     :type        :metabot/permission-denied}))))
 
 (defn- init-agent
   "Initialize agent state.
@@ -1077,19 +1052,19 @@
             ;; again (see `metabase.metabot.persistence/replayed-skill-preloads`).
             [:preloaded-skill-ids {:optional true} [:maybe [:set :string]]]
             ;; Receives a value when the request this turn serves is canceled, so a tool can cancel the query it runs.
-            [:request-canceled-chan {:optional true} [:maybe [:fn async.u/promise-chan?]]]]]
+            [:request-canceled-chan {:optional true} [:maybe [:fn async.u/promise-chan?]]]
+            ;; The Metabot permissions of the current user, when the caller has resolved them already, so the turn
+            ;; does not read them again. Otherwise the turn resolves them (`scope/current-user-metabot-permissions`).
+            [:metabot-permissions {:optional true} [:maybe [:map-of :keyword :keyword]]]]]
   (let [opts               (m/update-existing-in opts [:context :capabilities] capabilities/enforce-permissions)
         profile-id         (:profile-id opts)
         debug?             (:debug? opts)
         labels             {:profile-id (name profile-id)}
-        perms              (or scope/*current-user-metabot-permissions*
-                               (if api/*is-superuser?*
-                                 scope/all-yes-permissions
-                                 (scope/resolve-user-permissions api/*current-user-id*)))
+        perms              (or (:metabot-permissions opts) (scope/current-user-metabot-permissions))
         scopes             (if api/*is-superuser?*
                              api-scope/unrestricted
                              (scope/user-metabot-perms->scopes perms))]
-    (check-metabot-access! profile-id perms)
+    (profiles/check-profile-access! profile-id perms (:conversation-id opts))
     (reify clojure.lang.IReduceInit
       (reduce [_ rf init]
         (with-span :info {:name       :metabot.agent/run-agent-loop
@@ -1105,7 +1080,7 @@
                                       :request-id          (str (random-uuid))
                                       :source              "metabot_agent"
                                       :tag                 "agent"
-                                      :required-permission (or (profile-id->required-permission profile-id)
+                                      :required-permission (or (profiles/required-permission profile-id)
                                                                :permission/metabot)}
                                      (:tracking-opts opts))
                 turn-step     (atom nil)

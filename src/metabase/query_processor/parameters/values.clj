@@ -179,9 +179,9 @@
     (cond
       ;; if we have matching parameter(s) with at least one actual value, return them.
       (and (seq matching-params)
-           (some :value matching-params)
+           (some (comp some? :value) matching-params)
            (not nil-value?))
-      (normalize-params (filter :value matching-params))
+      (normalize-params (filter (comp some? :value) matching-params))
       ;; If a FieldFilter has value=nil, return a [[lib/parsed-param-no-value-placeholder]]
       ;; so that this filter can be substituted with "1 = 1" regardless of whether or not this tag has default value
       (and (not (:required tag)) nil-value?)

@@ -5,6 +5,8 @@ import { tryTo } from "./properties.ts";
 
 type MockFunction = ((...args: unknown[]) => unknown) & {
   _isMockFunction?: boolean;
+  mock?: { calls: unknown[] };
+  mockClear?: () => void;
   getMockImplementation?: () => ((...args: unknown[]) => unknown) | undefined;
   mockImplementation?: (
     implementation: (...args: unknown[]) => unknown,
@@ -16,12 +18,19 @@ type GetContext = HTMLCanvasElement["getContext"] & {
 
 // The chart library keeps one canvas context for measuring text. Its methods
 // are mocks from jest-canvas-mock, and a spec's resetAllMocks strips their
-// implementations for good. Each context's mocks are remembered as it is
-// handed out, and their implementations go back between files.
-const canvasMocks: Array<
-  [WeakRef<MockFunction>, (...args: unknown[]) => unknown]
-> = [];
+// implementations. Each context's mocks are remembered as it is handed out.
+// Their implementations go back between files, and right after a reset for a
+// context of an earlier file that the running file has not used.
+type CanvasMock = {
+  mock: WeakRef<MockFunction>;
+  implementation: (...args: unknown[]) => unknown;
+  context: WeakRef<object>;
+};
+
+const canvasMocks: CanvasMock[] = [];
 const rememberedContexts = new WeakSet<object>();
+let earlierFileCanvasMockCount = 0;
+let contextsUsedInFile = new WeakSet<object>();
 
 export function rememberCanvasMocks(): void {
   const prototype = currentWindow().HTMLCanvasElement.prototype;
@@ -44,18 +53,42 @@ export function rememberCanvasMocks(): void {
 export function restoreCanvasMocks(): void {
   let kept = 0;
   for (const entry of canvasMocks) {
-    const [reference, implementation] = entry;
-    const mock = reference.deref();
+    const mock = entry.mock.deref();
     if (!mock) {
       continue;
     }
     if (!mock.getMockImplementation?.()) {
-      mock.mockImplementation?.(implementation);
+      mock.mockImplementation?.(entry.implementation);
     }
+    // The calls tell which contexts the next file uses.
+    mock.mockClear?.();
     canvasMocks[kept] = entry;
     kept += 1;
   }
   canvasMocks.length = kept;
+  earlierFileCanvasMockCount = kept;
+  contextsUsedInFile = new WeakSet();
+}
+
+/**
+ * Under jest a package loads again for each file, and makes its context when
+ * the file first uses it. jest.resetAllMocks strips a context that the file
+ * has used, and does not reach one that the file has yet to make. So a context
+ * that a package kept from an earlier file gets its implementations back,
+ * unless the running file has used it.
+ */
+export function resetAllMocksKeepingUnusedCanvasContexts(
+  resetAllMocks: () => void,
+): void {
+  noteCanvasContextsUsedInFile();
+  resetAllMocks();
+  const earlierFileMocks = canvasMocks.slice(0, earlierFileCanvasMockCount);
+  for (const { mock, implementation, context } of earlierFileMocks) {
+    const contextObject = context.deref();
+    if (contextObject && !contextsUsedInFile.has(contextObject)) {
+      mock.deref()?.mockImplementation?.(implementation);
+    }
+  }
 }
 
 /**
@@ -85,6 +118,22 @@ export function resetClipboard(): void {
   }
 }
 
+/**
+ * The calls of a mock tell whether the file used its context, and
+ * jest.clearAllMocks empties them, so the use is noted first.
+ */
+export function noteCanvasContextsUsedInFile(): void {
+  for (const { mock, context } of canvasMocks.slice(
+    0,
+    earlierFileCanvasMockCount,
+  )) {
+    const contextObject = context.deref();
+    if (contextObject && (mock.deref()?.mock?.calls.length ?? 0) > 0) {
+      contextsUsedInFile.add(contextObject);
+    }
+  }
+}
+
 function rememberContext(context: unknown): void {
   if (
     typeof context !== "object" ||
@@ -101,7 +150,11 @@ function rememberContext(context: unknown): void {
     }
     const implementation = method.getMockImplementation?.();
     if (implementation) {
-      canvasMocks.push([new WeakRef(method), implementation]);
+      canvasMocks.push({
+        mock: new WeakRef(method),
+        implementation,
+        context: new WeakRef(context),
+      });
     }
   }
 }

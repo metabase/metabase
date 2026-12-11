@@ -1,0 +1,77 @@
+## Remote sync now always syncs transforms, the Library, snippets, glossary entries, actions without a model and custom
+## viz plugins, and an auto-import pull deletes local rows of them the branch lacks, so instances with such rows that
+## v65 didn't sync stop auto-importing
+
+databaseChangeLog:
+  - changeSet:
+      id: zecel9
+      author: ranquild
+      comment: Turn remote sync auto-import off on instances with content that remote sync didn't sync before it always synced it
+      changes:
+        - sql:
+            dbms: postgresql
+            sql: >-
+              DELETE FROM setting
+              WHERE "key" = 'remote-sync-auto-import'
+                AND (EXISTS (SELECT 1 FROM custom_viz_plugin WHERE bundle_hash IS NOT NULL)
+                     OR ((SELECT n FROM (SELECT COUNT(*) AS n FROM setting
+                                         WHERE "key" = 'remote-sync-transforms' AND value = 'true') transforms_synced) = 0
+                         AND (EXISTS (SELECT 1 FROM transform)
+                              OR EXISTS (SELECT 1 FROM transform_tag WHERE built_in_type IS NULL)
+                              OR EXISTS (SELECT 1 FROM python_library WHERE is_default = FALSE)))
+                     OR (NOT EXISTS (SELECT 1 FROM collection WHERE entity_id = 'librarylibrarylibrary' AND is_remote_synced = TRUE)
+                         AND (EXISTS (SELECT 1 FROM native_query_snippet WHERE archived = FALSE)
+                              OR EXISTS (SELECT 1 FROM glossary)
+                              OR EXISTS (SELECT 1 FROM action WHERE model_id IS NULL AND archived = FALSE)
+                              OR EXISTS (SELECT 1 FROM collection c
+                                         WHERE (c.entity_id = 'librarylibrarylibrary'
+                                                OR c.location LIKE CONCAT('/', (SELECT id FROM collection WHERE entity_id = 'librarylibrarylibrary'), '/%'))
+                                           AND c.archived = FALSE
+                                           AND (c.entity_id NOT IN ('librarylibrarylibrary', 'librarylibrarydatadat', 'librarylibrarymetrics')
+                                                OR EXISTS (SELECT 1 FROM report_card rc WHERE rc.collection_id = c.id AND rc.archived = FALSE)
+                                                OR EXISTS (SELECT 1 FROM metabase_table_user_settings s WHERE s.collection_id = c.id))))))
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              DELETE FROM setting
+              WHERE `key` = 'remote-sync-auto-import'
+                AND (EXISTS (SELECT 1 FROM custom_viz_plugin WHERE bundle_hash IS NOT NULL)
+                     OR ((SELECT n FROM (SELECT COUNT(*) AS n FROM setting
+                                         WHERE `key` = 'remote-sync-transforms' AND value = 'true') transforms_synced) = 0
+                         AND (EXISTS (SELECT 1 FROM transform)
+                              OR EXISTS (SELECT 1 FROM transform_tag WHERE built_in_type IS NULL)
+                              OR EXISTS (SELECT 1 FROM python_library WHERE is_default = FALSE)))
+                     OR (NOT EXISTS (SELECT 1 FROM collection WHERE entity_id = 'librarylibrarylibrary' AND is_remote_synced = TRUE)
+                         AND (EXISTS (SELECT 1 FROM native_query_snippet WHERE archived = FALSE)
+                              OR EXISTS (SELECT 1 FROM glossary)
+                              OR EXISTS (SELECT 1 FROM action WHERE model_id IS NULL AND archived = FALSE)
+                              OR EXISTS (SELECT 1 FROM collection c
+                                         WHERE (c.entity_id = 'librarylibrarylibrary'
+                                                OR c.location LIKE CONCAT('/', (SELECT id FROM collection WHERE entity_id = 'librarylibrarylibrary'), '/%'))
+                                           AND c.archived = FALSE
+                                           AND (c.entity_id NOT IN ('librarylibrarylibrary', 'librarylibrarydatadat', 'librarylibrarymetrics')
+                                                OR EXISTS (SELECT 1 FROM report_card rc WHERE rc.collection_id = c.id AND rc.archived = FALSE)
+                                                OR EXISTS (SELECT 1 FROM metabase_table_user_settings s WHERE s.collection_id = c.id))))))
+        - sql:
+            dbms: h2
+            sql: >-
+              DELETE FROM setting
+              WHERE "KEY" = 'remote-sync-auto-import'
+                AND (EXISTS (SELECT 1 FROM custom_viz_plugin WHERE bundle_hash IS NOT NULL)
+                     OR ((SELECT n FROM (SELECT COUNT(*) AS n FROM setting
+                                         WHERE "KEY" = 'remote-sync-transforms' AND "VALUE" = 'true') transforms_synced) = 0
+                         AND (EXISTS (SELECT 1 FROM transform)
+                              OR EXISTS (SELECT 1 FROM transform_tag WHERE built_in_type IS NULL)
+                              OR EXISTS (SELECT 1 FROM python_library WHERE is_default = FALSE)))
+                     OR (NOT EXISTS (SELECT 1 FROM collection WHERE entity_id = 'librarylibrarylibrary' AND is_remote_synced = TRUE)
+                         AND (EXISTS (SELECT 1 FROM native_query_snippet WHERE archived = FALSE)
+                              OR EXISTS (SELECT 1 FROM glossary)
+                              OR EXISTS (SELECT 1 FROM action WHERE model_id IS NULL AND archived = FALSE)
+                              OR EXISTS (SELECT 1 FROM collection c
+                                         WHERE (c.entity_id = 'librarylibrarylibrary'
+                                                OR c.location LIKE CONCAT('/', (SELECT id FROM collection WHERE entity_id = 'librarylibrarylibrary'), '/%'))
+                                           AND c.archived = FALSE
+                                           AND (c.entity_id NOT IN ('librarylibrarylibrary', 'librarylibrarydatadat', 'librarylibrarymetrics')
+                                                OR EXISTS (SELECT 1 FROM report_card rc WHERE rc.collection_id = c.id AND rc.archived = FALSE)
+                                                OR EXISTS (SELECT 1 FROM metabase_table_user_settings s WHERE s.collection_id = c.id))))))
+      rollback:

@@ -11,7 +11,7 @@ A [data app](../data-apps/build.md) is a custom app you build on your Metabase d
 
 > You can only embed a data app with [SSO](./authentication.md). You can't embed a data app with [guest embeds](./guest-embedding.md).
 
-![Data app embedded in a product with the React SDK](./images/embedded-data-app.png)
+![Data app embedded in a product with the React SDK](https://cdn.metabase.com/docs/4f5da8a97efaf4c8f8090921a51325c1612c5b1b576d18e4c12b76278de81d86/embedded-data-app.png)
 
 Embed a data app when a dashboard or a chart can't give you the interface you want in your product. Otherwise, [embed a dashboard](./dashboard.md) or [embed a chart](./chart.md), which both need less setup.
 
@@ -38,7 +38,7 @@ To get a code snippet for your data app, use the embed wizard:
 4. Check the preview, then click **Get code**.
 5. Copy the code snippet.
 
-![Embed wizard with a data app selected](./images/data-app-embed-wizard.png)
+![Embed wizard with a data app selected](https://cdn.metabase.com/docs/0b59c3eb0e1d7e321dc86147078a88e6a36210c0f2c227884712b530193e39cf/data-app-embed-wizard.png)
 
 An embed shows only a live data app. See [Make an app live or a draft](../data-apps/manage.md#make-an-app-live-or-a-draft).
 
@@ -119,7 +119,7 @@ When people sign in with SSO, Metabase assigns them to groups based on their SSO
 
 If you've turned on [tenants](./tenants.md), the **Add groups** list also includes your tenant groups. In the **Type** column on the **Permissions** tab, tenant groups have a globe icon, and internal groups have a people icon.
 
-![Permissions tab of a data app, with a tenant group and internal groups](./images/data-app-permissions.png)
+![Permissions tab of a data app, with a tenant group and internal groups](https://cdn.metabase.com/docs/726f5177d9e19c6ae87d6f45dd8822d84bab974582fe9816522052ad9bdd5744/data-app-permissions.png)
 
 Tenant users can open a data app only through a tenant group. Internal users can open a data app only through an internal group.
 

@@ -128,14 +128,15 @@
 
 (defn assoc-paths
   "The loaded documents of the app DB `docs` with the paths of their YAML files, named as an export of all of them names
-  them."
+  them, a model at a time and by key, the entity id for models that have one, so that same-named entities get the
+  same file names on every instance."
   [docs]
   (let [namer    (serialization/file-namer)
         by-model (group-by (comp first :row val) docs)]
     (serialization/with-export-transaction
       (into {}
             (mapcat (fn [model]
-                      (let [model-docs (sort-by (comp second :row val) (by-model model))
+                      (let [model-docs (sort-by (comp str key) (by-model model))
                             paths      (serialization/entity-file-paths namer (mapv (comp entity val) model-docs))]
                         (map (fn [[k doc] path] [k (assoc doc :path path)]) model-docs paths))))
             (remote-sync/exported-models)))))

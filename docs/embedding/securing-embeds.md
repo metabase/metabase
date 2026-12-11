@@ -85,7 +85,7 @@ If you want an easier way to embed different views of data for different custome
 
 ### Guest embedding with JWT authorization
 
-![Guest embedding with JWT authorization.](./images/signed-embedding-jwt.png)
+![Guest embedding with JWT authorization.](https://cdn.metabase.com/docs/c2d2b81cc27eec8ec6783496942998d7d881b314d790bdb59854f0882fa087f7/signed-embedding-jwt.png)
 
 This diagram illustrates how an embed gets secured by a signed JWT:
 
@@ -172,7 +172,7 @@ Modular embedding (including using the [SDK](./sdk/introduction.md)), and [full-
 - [Columns](../permissions/row-and-column-security.md#custom-row-and-column-security-use-a-sql-question-to-create-a-custom-view-of-a-table)
 - [Other data permissions](../permissions/data.md), such as data download permissions or SQL access.
 
-![Full app embedding with SSO.](./images/full-app-embedding-sso.png)
+![Full app embedding with SSO.](https://cdn.metabase.com/docs/131d6f82f5f445d7a4b64fdbc63faa39db0c179afeb565fe1d67960bf9b44a61/full-app-embedding-sso.png)
 
 This diagram shows you how a full app embed gets secured with [SSO](../people-and-groups/start.md#sso-for-metabase-pro-and-enterprise-plans):
 

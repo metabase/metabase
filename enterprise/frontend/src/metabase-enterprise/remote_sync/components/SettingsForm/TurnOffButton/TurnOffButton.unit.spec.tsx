@@ -45,7 +45,7 @@ describe("TurnOffButton", () => {
     const [call] = fetchMock.callHistory.calls(
       "path:/api/ee/remote-sync/settings",
     );
-    expect(await call?.request?.json()).toEqual({ "remote-sync-url": null });
+    expect(await call?.request?.json()).toEqual({ "git-sync-url": null });
     await waitFor(() =>
       expect(trackSimpleEvent).toHaveBeenCalledWith({
         event: "remote_sync_deactivated",

@@ -32,7 +32,10 @@
   card-param-values
   card-param-remapped-value]
  [metabase.queries.db
+  card-newest-runs
+  card-newest-success-started-at
   card-query-info
+  card-summary
   cards-queries-info
   not-referenced-run]
  [metabase.queries.models.card
@@ -44,7 +47,6 @@
   check-shared-dashboard-timeline-permissions-for-card-ids!
   check-new-card-goal-references
   check-new-dashboard-questions-goal-permissions
-  check-newly-exposed-dashcards-goal-permissions!
   card-reads-parameters?
   card-exposed-timeline-ids
   dashcard-hides-card-events?

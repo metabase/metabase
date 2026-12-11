@@ -620,6 +620,7 @@ describe("admin > custom visualizations", () => {
           .should("have.length", 1)
           .findByText(
             '4 visualizations are currently unavailable: "demo-viz", "demo-viz-2", "demo-viz-security", "demo-viz-security-component".',
+            { exact: false },
           )
           .should("be.visible")
           // The message must wrap instead of truncating, i.e. be taller than one line

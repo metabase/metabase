@@ -453,6 +453,11 @@ export type JoinStrategyDisplayInfo = {
   shortName: string;
 };
 
+export type JoinDisplayInfo = {
+  name: string;
+  displayName: string;
+};
+
 declare const DrillThruSymbol: unique symbol;
 export type DrillThru = unknown & { _opaque: typeof DrillThruSymbol };
 

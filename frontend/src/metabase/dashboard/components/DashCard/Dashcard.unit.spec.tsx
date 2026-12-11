@@ -1367,7 +1367,7 @@ describe("DashCard", () => {
           official_collections: hasFeature,
         }),
       });
-      setupEnterpriseOnlyPlugin("collections");
+      setupEnterpriseOnlyPlugin("official_collections");
 
       setup({
         dashboard: createMockDashboard({
