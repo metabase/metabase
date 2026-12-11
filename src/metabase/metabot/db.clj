@@ -64,10 +64,10 @@
 
 (defn- prompts-for-metabot-query
   "Honey SQL `:join`/`:where` restricting to MetabotPrompts of the Metabot with `metabot-id` whose Card is within
-  scope, optionally further restricted to Cards of `card-type` or the Card with `card-id`."
-  [metabot-id card-type card-id]
+  scope under the curation `gates`, optionally further restricted to Cards of `card-type` or the Card with `card-id`."
+  [metabot-id gates card-type card-id]
   (cond-> {:join  [[^:allow-subquery {:select [:id :name :type]
-                                      :from   [[(metabot-metrics-and-models-query metabot-id nil) :scope]]}
+                                      :from   [[(metabot-metrics-and-models-query metabot-id gates nil) :scope]]}
                     :card]
                    [:and
                     [:= :card.id (u/qualified-key (t2/table-name :model/MetabotPrompt) :card_id)]]]
@@ -86,8 +86,10 @@
 (mu/defn prompts
   "The prompt and Card columns of the MetabotPrompts of the Metabot with `metabot-id` whose Card is within scope, the
   model being the Card's current type, optionally restricted to Cards of `card-type` or the Card with `card-id`,
-  ordered randomly if `sample?` else by Card name, and limited/offset by `limit`/`offset`."
+  ordered randomly if `sample?` else by Card name, and limited/offset by `limit`/`offset`. `gates` says which curation
+  signals count."
   [metabot-id :- ms/PositiveInt
+   gates :- ::metabot.schema/curation-gates
    card-type :- [:maybe [:enum "metric" "model"]]
    card-id :- [:maybe ::lib.schema.id/card]
    sample? :- [:maybe :boolean]
@@ -102,7 +104,7 @@
               :created_at
               :updated_at]
              (h2x/assert-map-or-nil!
-              (cond-> (prompts-for-metabot-query metabot-id card-type card-id)
+              (cond-> (prompts-for-metabot-query metabot-id gates card-type card-id)
                 true   (assoc :order-by (if sample?
                                           (prompt-sample-order-by)
                                           [[:card.name :asc] [:id :asc]]))
@@ -111,11 +113,13 @@
 
 (mu/defn prompt-count
   "The number of MetabotPrompts of the Metabot with `metabot-id` whose Card is within scope, optionally restricted to
-  Cards of `card-type` or the Card with `card-id`."
+  Cards of `card-type` or the Card with `card-id`. `gates` says which curation signals count."
   [metabot-id :- ms/PositiveInt
+   gates :- ::metabot.schema/curation-gates
    card-type :- [:maybe [:enum "metric" "model"]]
    card-id :- [:maybe ::lib.schema.id/card]]
-  (t2/count :model/MetabotPrompt (h2x/assert-map-or-nil! (prompts-for-metabot-query metabot-id card-type card-id))))
+  (t2/count :model/MetabotPrompt
+            (h2x/assert-map-or-nil! (prompts-for-metabot-query metabot-id gates card-type card-id))))
 
 (mu/defn prompt-count-for-metabot
   "The number of MetabotPrompts of the Metabot with `metabot-id`."
@@ -711,7 +715,8 @@
                   [:!= :t.db_id audit-app/audit-db-id]
                   (curation/curated-honeysql {:model        "table"
                                               :is_published :s.is_published
-                                              :data_layer   :t.data_layer}))))))
+                                              :data_layer   :t.data_layer}
+                                             #{}))))))
 
 (mu/defn schema-count
   "Number of distinct, nonempty schema names available to browse."
@@ -853,22 +858,15 @@
 (defn- metabot-metrics-and-models-query
   "Honey SQL query selecting the metric and model Cards in scope of the Metabot with `metabot-id` that are visible to
   the current user, ignoring analytics content. If the Metabot has `:use_verified_content` enabled, restricts to
-  verified-or-curated content (verified, official or remote-synced collection, or library-published). `limit`, if
-  given, caps the number of rows."
-  [metabot-id limit]
+  curated content, of the signals that the curation `gates` count. `limit`, if given, caps the number of rows."
+  [metabot-id {:keys [verified? official? remote-synced? library?]} limit]
   (let [metabot-instance       (metabot metabot-id)
         metabot-collection-id  (:collection_id metabot-instance)
         use-verified-content?  (:use_verified_content metabot-instance)
-        verified?              (premium-features/has-feature? :content-verification)
-        official?              (premium-features/has-feature? :official-collections)
-        remote-synced?         (premium-features/has-feature? :remote-sync)
-        library?               (premium-features/has-feature? :library)
         ;; ids of collections under a Library-type root; their metrics/models are library-published content
         library-coll-ids (when library?
                            (let [roots (root-collections-of-types (mapv name collection.model/library-collection-types))]
                              (into (set (map :id roots)) (mapcat collection.model/descendant-ids roots))))
-        ;; Mirror collections.curation/curated? for card scope: verified, official or remote-synced collection, or
-        ;; library-published (under a Library root). Each disjunct is gated on its feature.
         curated-conds (cond-> []
                         verified?      (conj [:= :mr.status "verified"])
                         official?      (conj [:= :c.authority_level "official"])
@@ -920,11 +918,12 @@
 (mu/defn metabot-metrics-and-models
   "The metric and model Cards in scope of the Metabot with `metabot-id` that are visible to the current user (see
   [[metabot-metrics-and-models-query]]), ordered to prioritize curated content and then by Card id. `limit`, if
-  given, caps the number of rows returned."
+  given, caps the number of rows returned. `gates` says which curation signals count."
   [metabot-id :- ms/PositiveInt
+   gates      :- ::metabot.schema/curation-gates
    limit      :- [:maybe ms/PositiveInt]]
   (t2/select :model/Card (h2x/assert-map-or-nil!
-                          (-> (metabot-metrics-and-models-query metabot-id limit)
+                          (-> (metabot-metrics-and-models-query metabot-id gates limit)
                               (update :order-by (fnil conj []) [:card.id])))))
 
 (mu/defn card-entity-ids

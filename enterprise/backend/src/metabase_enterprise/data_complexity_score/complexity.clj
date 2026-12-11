@@ -221,8 +221,9 @@
    `metabot-scope` is `{:curated-only? <bool> :collection-id <nil|Long>}` describing how the internal
    Metabot narrows its retrieval further — it only adds filters, never widens.
    `:curated-only?` mirrors Metabot search's `use_verified_content` filter (see [[curation/curated?]]).
-   The caller owns the scope decision (Metabot row lookup); this namespace does not read settings,
-   premium-feature gates, or Metabot rows directly."
+   The caller owns the scope decision (Metabot row lookup); this namespace reads no Metabot rows, and reads settings
+   and premium-feature gates only through [[curation/official-signals]], which decides the official content that
+   `:curated-only?` keeps."
   [{:keys [curated-only? collection-id]}]
   ;; An earlier revision fetched the three catalogs separately, which duplicated DB work up to 3× per
   ;; scoring run — most expensively on [[table-field-counts]] and [[table-measure-names]], each a
@@ -231,9 +232,10 @@
   ;; + 2 auxiliaries into 4 + up-to-2 and lets the aggregates run once each.
   (let [library-cids      (library-collection-ids)
         metabot-cids      (metabot-collection-scope-ids collection-id)
-        verified-ids      (when curated-only? (verified-card-id-set))
-        official-cids     (when curated-only? (official-collection-id-set))
-        synced-cids       (when curated-only? (remote-synced-collection-id-set))
+        counted           (curation/official-signals)
+        verified-ids      (when (and curated-only? (counted :verified)) (verified-card-id-set))
+        official-cids     (when (and curated-only? (counted :official_collection)) (official-collection-id-set))
+        synced-cids       (when (and curated-only? (counted :is_remote_synced)) (remote-synced-collection-id-set))
         routed-db-ids     (routed-child-database-id-set)
         ;; Extra columns (`:collection_id`, `:is_published`, `:db_id`, `:data_layer`) are selected purely to drive
         ;; the in-memory library/metabot derivations below — they're ignored by `->card-entity` / `->table-entity`.
@@ -572,9 +574,9 @@
                   :embedding-model {:provider ..., :model-name ..., :model-dimensions ...}
                   :text-variant :names-split}}
 
-  Pure: this fn does not read settings or feature flags. Callers (api / task) resolve the
-  synonym-axis source via [[metabase-enterprise.data-complexity-score.synonym-source]] and pass
-  the result here.
+  This fn reads settings and feature flags only through [[curation/official-signals]], for the curated content of
+  the Metabot catalog. Callers (api / task) resolve the synonym-axis source via
+  [[metabase-enterprise.data-complexity-score.synonym-source]] and pass the result here.
 
   Options:
     `:embedder`             — synonym-axis embedder. `nil` (or unset) disables synonym scoring.

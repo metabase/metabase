@@ -4,6 +4,7 @@
    [medley.core :as m]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.api.common :as api]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.documents.core :as documents]
    [metabase.lib-be.core :as lib-be]
@@ -79,19 +80,22 @@
                      nil)))))))
 
 (defn verified-review?
-  "Return true if the most recent ModerationReview for the given item id/type is verified."
+  "Return true if verification is one of the official signals that count and the most recent ModerationReview for the
+  given item id/type is verified."
   [id item-type]
-  (let [review (metabot.db/latest-review-status-row id item-type)]
-    (= (:status review) "verified")))
+  (and (contains? (collections.curation/official-signals) :verified)
+       (= "verified" (:status (metabot.db/latest-review-status-row id item-type)))))
 
 (defn- verified-review-ids
   "The ids of those of the items with `ids` of `item-type` for which [[verified-review?]] is true, read at once."
   [ids item-type]
-  (into #{}
-        (keep (fn [[id reviews]]
-                (when (= "verified" (:status (apply max-key :id reviews)))
-                  id)))
-        (group-by :moderated_item_id (metabot.db/latest-review-status-rows (vec ids) item-type))))
+  (if (contains? (collections.curation/official-signals) :verified)
+    (into #{}
+          (keep (fn [[id reviews]]
+                  (when (= "verified" (:status (apply max-key :id reviews)))
+                    id)))
+          (group-by :moderated_item_id (metabot.db/latest-review-status-rows (vec ids) item-type)))
+    #{}))
 
 (def ^:private max-glossary-items
   "Maximal number of items from glossary to include in Metabot's context."

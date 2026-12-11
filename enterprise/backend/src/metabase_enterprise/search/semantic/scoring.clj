@@ -116,7 +116,8 @@
 
 (def ^:private enterprise-scorers
   {:verified            {:expr #(search.scoring/truthy :postgres :verified)
-                         :pred #(premium-features/has-feature? :content-verification)}})
+                         :pred #(and (search.scoring/verified-counts?)
+                                     (premium-features/has-feature? :content-verification))}})
 
 (defn- additional-scorers
   "Which additional scorers are active?"

@@ -9,6 +9,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.resolution]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.config :as search.config]
    [metabase.search.filter :as search.filter]
    [metabase.search.in-place.filter :as search.in-place.filter]
@@ -142,6 +143,32 @@
                 [:not= :search_index.model "table"]
                 [:= :search_index.archived true]
                 [:= :search_index.curated true]
+                [:or
+                 [:= :search_index.model "table"]
+                 [:coalesce
+                  [:or
+                   [:is :search_index.verified true]
+                   [:is :search_index.official_collection true]
+                   [:and
+                    [:or
+                     [:is [:inline false] true]
+                     [:in :search_index.root_collection_type
+                      ["library-metrics" "library-dashboards" "library-data" "library"]]]
+                    [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
+                  false]
+                 [:not
+                  [:coalesce
+                   [:or
+                    [:is :search_index.verified true]
+                    [:is :search_index.official_collection true]
+                    [:is :search_index.is_remote_synced true]
+                    [:and
+                     [:or
+                      [:is [:inline false] true]
+                      [:in :search_index.root_collection_type
+                       ["library-metrics" "library-dashboards" "library-data" "library"]]]
+                     [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
+                   false]]]
                 [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
                 [:or
                  [:= nil :search_index.dashboard_id]
@@ -172,7 +199,37 @@
                 [:in :search_index.display_type ["line"]]
                 [:>= [:cast :search_index.last_edited_at :date] #t "2024-10-02"]}}
              (-> (search.filter/with-filters kitchen-sink-filter-context {:select [:some :stuff], :from :somewhere})
-                 (update :where set)))))))
+                 (update :where set)))))
+    (testing "While synced content is official, the only official signal the curated filter counts is the synced one"
+      (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+        (is (= [:and
+                [:= :search_index.curated true]
+                [:or
+                 [:= :search_index.model "table"]
+                 [:coalesce
+                  [:or
+                   [:is :search_index.is_remote_synced true]
+                   [:and
+                    [:or
+                     [:is [:inline false] true]
+                     [:in :search_index.root_collection_type
+                      ["library-metrics" "library-dashboards" "library-data" "library"]]]
+                    [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
+                  false]
+                 [:not
+                  [:coalesce
+                   [:or
+                    [:is :search_index.verified true]
+                    [:is :search_index.official_collection true]
+                    [:is :search_index.is_remote_synced true]
+                    [:and
+                     [:or
+                      [:is [:inline false] true]
+                      [:in :search_index.root_collection_type
+                       ["library-metrics" "library-dashboards" "library-data" "library"]]]
+                     [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
+                   false]]]]
+               (:curated? (into {} (search.filter/filter-clauses {:models ["card"], :curated? true})))))))))
 
 (deftest ^:parallel personal-collections-where-clause-set-based-test
   (testing "the personal-root subquery does not reference the outer collection location"

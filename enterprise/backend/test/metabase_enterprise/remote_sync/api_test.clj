@@ -13,9 +13,11 @@
    [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.curation :as metabot.curation]
    [metabase.permissions.core :as perms]
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -145,6 +147,70 @@
         (mt/with-temporary-setting-values [git-sync-mark-official true]
           (mt/user-http-request :crowberto :put 204 "setting/git-sync-mark-official" {:value false})
           (is (false? (remote-sync.settings/git-sync-mark-official))))))))
+
+(defn- do-with-mark-official-content
+  "Calls `f` with a map from Card id to name of four Cards, in a read-write git sync setup with a search index: one in
+  an Official collection, one in a synced collection, one verified, and one with no curation signal."
+  [f]
+  (mt/with-additional-premium-features #{:official-collections :content-verification}
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (search.tu/with-temp-index-table-if-supported
+          (mt/with-temp [:model/Collection official      {:name "Official" :location "/" :authority_level "official"}
+                         :model/Collection synced        {:name "Synced" :location "/" :is_remote_synced true}
+                         :model/Collection plain         {:name "Plain" :location "/"}
+                         :model/Card       official-card {:name          "markofficial official card"
+                                                          :collection_id (:id official)}
+                         :model/Card       synced-card   {:name "markofficial synced card" :collection_id (:id synced)}
+                         :model/Card       verified-card {:name "markofficial verified card" :collection_id (:id plain)}
+                         :model/Card       plain-card    {:name "markofficial plain card" :collection_id (:id plain)}]
+            (mt/user-http-request :crowberto :post 200 "moderation-review" {:moderated_item_id   (:id verified-card)
+                                                                            :moderated_item_type "card"
+                                                                            :status              "verified"})
+            (f (into {} (map (juxt :id :name)) [official-card synced-card verified-card plain-card]))))))))
+
+(deftest metabot-curation-follows-mark-official-test
+  (do-with-mark-official-content
+   (fn [card-names]
+     (let [metabot-names #(into #{}
+                                (map (comp card-names second))
+                                (metabot.curation/curated-ids (for [id (keys card-names)] ["card" id])))]
+       (testing "while synced content isn't official, Metabot curates Official collections and verified items"
+         (mt/with-temporary-setting-values [git-sync-mark-official false]
+           (is (= #{"markofficial official card" "markofficial verified card"} (metabot-names)))))
+       (testing "while synced content is official, Metabot curates only synced content"
+         (mt/with-temporary-setting-values [git-sync-mark-official true]
+           (is (= #{"markofficial synced card"} (metabot-names)))))))))
+
+(deftest search-curated-filter-follows-mark-official-test
+  (do-with-mark-official-content
+   (fn [_card-names]
+     (search.tu/with-appdb-search-and-legacy-search
+       (let [search-curated #(mt/user-http-request :crowberto :get 200 "search"
+                                                   :q "markofficial" :models "card" :curated true)
+             curated-names  #(set (map :name (:data (search-curated))))]
+         (testing (:engine (search-curated))
+           (testing "while synced content isn't official, Official collections and verified items are curated"
+             (mt/with-temporary-setting-values [git-sync-mark-official false]
+               (is (= #{"markofficial official card" "markofficial verified card"} (curated-names)))))
+           (testing "while synced content is official, only synced content is curated"
+             (mt/with-temporary-setting-values [git-sync-mark-official true]
+               (is (= #{"markofficial synced card"} (curated-names)))))))))))
+
+(deftest search-curated-flag-follows-mark-official-test
+  (do-with-mark-official-content
+   (fn [_card-names]
+     (search.tu/with-appdb-search-if-available-without-fallback
+       (testing "while synced content is official, search results say that only synced content is curated"
+         (mt/with-temporary-setting-values [git-sync-mark-official true]
+           (is (= {"markofficial official card" false
+                   "markofficial synced card"   true
+                   "markofficial verified card" false
+                   "markofficial plain card"    false}
+                  (into {}
+                        (map (juxt :name :curated))
+                        (:data (mt/user-http-request :crowberto :get 200 "search"
+                                                     :q "markofficial" :models "card")))))))))))
 
 (deftest settings-failed-repository-check-leaves-nothing-configured-test
   (mt/with-temporary-setting-values [git-sync-url    nil

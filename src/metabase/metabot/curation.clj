@@ -6,7 +6,7 @@
   present, fresh, or complete, and can't drift from the rule.
   Lives in metabot rather than collections.curation because it reads cards/dashboards/tables/reviews, which
   are higher-level models a foundational module shouldn't reference; a consistency test pins it to the
-  index's precomputed `curated` column."
+  `curated` flag of search results."
   (:require
    [clojure.set :as set]
    [metabase.audit-app.core :as audit-app]
@@ -17,11 +17,13 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.walk :as lib.walk]
    [metabase.metabot.db :as metabot.db]
+   [metabase.metabot.schema :as metabot.schema]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.util :as u]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -70,12 +72,24 @@
    :remote-synced? :remote-sync
    :library?       :library})
 
-(defn- feature-gates
-  "Which curation signals the licence currently grants. The signals are read live from the source tables, where a
-  review, an official or remote-synced collection, or a Library stays after a downgrade, so each one counts only
-  while its feature is active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter."
+(def ^:private official-signal-gates
+  "The official signal of each gate of [[feature-gates]] that has one."
+  {:verified?      :verified
+   :official?      :official_collection
+   :remote-synced? :is_remote_synced})
+
+(mu/defn feature-gates :- ::metabot.schema/curation-gates
+  "Which curation signals count now: each whose feature the licence grants, and of the official signals, only those
+  in [[curation/official-signals]]. The signals are read live from the source tables, where a review, an official or
+  remote-synced collection, or a Library stays after a downgrade, so each one counts only while its feature is
+  active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter."
   []
-  (update-vals curation-features premium-features/has-feature?))
+  (let [counted (curation/official-signals)]
+    (into {}
+          (for [[gate feature] curation-features
+                :let [signal (official-signal-gates gate)]]
+            [gate (and (or (nil? signal) (contains? counted signal))
+                       (premium-features/has-feature? feature))]))))
 
 (defn- verified-item-ids
   "Subset of `ids` whose most-recent moderation review for `item-type` is \"verified\"."
@@ -178,12 +192,13 @@
   Reads each item's signals from the source tables and applies [[curation/curated?]], with no search-index
   dependency. Recognizes the Metabot recent-view models: card/dataset/metric, dashboard, table."
   [model+ids]
-  (into #{}
-        (for [[model ids]  (u/group-by first second conj #{} model+ids)
-              batch        (partition-all curation-batch-size ids)
-              [id signals] (curation-signals model (vec batch))
-              :when        (curation/curated? signals)]
-          [model id])))
+  (let [counted (curation/official-signals)]
+    (into #{}
+          (for [[model ids]  (u/group-by first second conj #{} model+ids)
+                batch        (partition-all curation-batch-size ids)
+                [id signals] (curation-signals model (vec batch))
+                :when        (curation/curated? signals counted)]
+            [model id]))))
 
 ;;; ----- Query sources -----
 ;;;

@@ -3,11 +3,13 @@
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.funnysql.util :as funnysql.util]
    [metabase.premium-features.core :as premium-features]
    [metabase.search.config :as search.config]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (def ^:private seconds-in-a-day 86400)
@@ -143,11 +145,21 @@
 
 (defn official-collection-columns
   "The index columns that rank a result higher for its collection: `official_collection` with the official collections
-  feature, and `is_remote_synced` with the remote sync feature."
+  feature, and `is_remote_synced` with the remote sync feature, each while it is one of the official signals that
+  count."
   []
-  (cond-> []
-    (premium-features/has-feature? :official-collections) (conj :official_collection)
-    (premium-features/has-feature? :remote-sync)          (conj :is_remote_synced)))
+  (let [counted (collections.curation/official-signals)]
+    (cond-> []
+      (and (counted :official_collection) (premium-features/has-feature? :official-collections))
+      (conj :official_collection)
+
+      (and (counted :is_remote_synced) (premium-features/has-feature? :remote-sync))
+      (conj :is_remote_synced))))
+
+(mu/defn verified-counts? :- :boolean
+  "Whether verification is one of the official signals that count."
+  []
+  (contains? (collections.curation/official-signals) :verified))
 
 (defn library-collection-type?
   "Whether `collection-type`, the `type` of a Collection, puts it in the Library."

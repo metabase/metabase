@@ -121,7 +121,7 @@
   :audit :getter)
 
 (defsetting git-sync-mark-official
-  (deferred-tru "Whether git integration marks synced content as official. While it does, Official collections show as regular collections and content moderation is turned off.")
+  (deferred-tru "Whether git integration marks synced content as official. While it does, Official collections show as regular collections, search and Metabot count only synced content as official, and the app hides content moderation.")
   :feature :remote-sync
   :type :boolean
   :visibility :admin-write-authed-read
@@ -169,6 +169,13 @@
   :export? false
   :encryption :no
   :default 60)
+
+(defenterprise synced-content-official?
+  "Whether synced content is the official content: git sync is on and marks it as official. Without the `:remote-sync`
+  feature it is false."
+  :feature :remote-sync
+  []
+  (boolean (and (git-sync-enabled) (git-sync-mark-official))))
 
 (defenterprise current-worktree-read-only?
   "Whether remote sync keeps the rows it syncs read-only in the worktree the current thread works in: every worktree of
