@@ -1270,32 +1270,20 @@
                     :usable-sources usable-sources
                     :status-code    400))))
 
-(defn- notebook-warning [repaired-query {:keys [path reason]}]
+(defn- notebook-warning [repaired-query {:keys [path reason rewrite]}]
   (let [input-path (repr/original-query-path repaired-query path)]
     (str "The notebook has no control for " (repr/query-path path)
          (when (not= path input-path)
            (str " (" (repr/query-path input-path) " in the input query)"))
          "."
-         ;; A reason without its own sentence still gets the warning above, rather than failing the tool.
-         (some->> (case reason
-                    :later-stage-fields
-                    (str "The notebook's Data step can select columns only in the first stage. Drop this column "
-                         "selection: keep the extra columns, or leave a column out of the previous stage's grouping "
-                         "when the other grouping columns already give one row each.")
-                    :join-source
-                    (str "For an inner join, the same result comes from joining the table or question itself rather "
-                         "than a query of it. A filter inside the join becomes a filter on the joined column in this "
-                         "stage. For a summary inside the join, start from the table it summarizes, join the other "
-                         "table to it, summarize in this stage grouped by every column the result shows, and filter "
-                         "on the summary in a later stage. A left join keeps the rows that have no match, which these "
-                         "rewrites drop, so keep a left join as it is.")
-                    :after-ungrouped-summary
-                    "It follows a summary with no grouping columns, and the notebook has no rewrite for it."
-                    :ungrouped-summary
-                    (str "A summary with no grouping columns returns one row, so drop the sort and the limit: the "
-                         "result is the same.")
-                    nil)
-                  (str " ")))))
+         (case reason
+           :later-stage-fields " The notebook's Data step can select columns only in the first stage."
+           :join-source " The notebook cannot edit the operations inside this join's source."
+           :after-ungrouped-summary " This step follows a summary with no grouping columns."
+           :ungrouped-summary " The notebook does not show this step on a summary with no grouping columns."
+           nil)
+         (when (= :remove-clause rewrite)
+           " Safe rewrite: remove only this clause. It does not affect the result."))))
 
 (defn- execute-representations-query*
   "Execute a notebook query in the canonical portable MBQL 5 representations format.
@@ -1398,7 +1386,8 @@
                               (throw (IllegalStateException.
                                       "Exported representations query has an invalid structure." e))))
             query-id      (u/generate-nano-id)
-            warnings      (mapv (partial notebook-warning repaired) (lib/hidden-clauses pmbql-query))]
+            diagnostics   (lib/hidden-clauses pmbql-query)
+            warnings      (mapv (partial notebook-warning repaired) diagnostics)]
         {:structured-output
          (cond-> {:query-id       query-id
                   :query          pmbql-query
@@ -1407,7 +1396,8 @@
                   ;; For the `agent_used_tool` event only. The model reads `:output`, which does
                   ;; not hold it, and persistence does not store it.
                   :repairs        (repr.repair/repairs repaired)}
-           (seq warnings) (assoc :notebook-warnings warnings))
+           (seq warnings) (assoc :notebook-warnings warnings)
+           (some :rewrite diagnostics) (assoc :notebook-rewrite? true))
          :instructions (instructions/query-created-instructions-for query-id false)})
       (catch clojure.lang.ExceptionInfo e
         ;; Permission failures are not LLM-input repair errors. Preserve the original 403 so
@@ -1526,12 +1516,10 @@
     :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
 
 (def ^:private notebook-warnings-lead
-  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. When a note "
-       "below gives a rewrite with the same result, make it and call this tool again before you answer, and repeat "
-       "until no note is left or none of the notes left gives one. Do this even when the user described the query "
-       "this way: they asked for its result, and a query they can edit serves them better. Tell them in your reply "
-       "that you built it differently and why. If a note is left, tell the user which part they cannot edit in the "
-       "notebook. Do not save a question to work around this unless the user asks."))
+  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. Apply only "
+       "changes explicitly marked Safe rewrite, then rebuild the query with those changes. Keep every other clause "
+       "and the working query if no safe rewrite is listed. Tell the user which limitations remain. "
+       "Do not save a question to work around a limitation unless the user asks."))
 
 (defn notebook-query-output
   "Wrap the rendered result and instructions for the model, appending XML-escaped warning text to the instructions."
