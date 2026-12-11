@@ -184,7 +184,7 @@
   (testing "a reader of the same jar keeps its filesystem, because the lookup never shares one"
     (let [jar    (write-fonts-jar!)
           loader (classloader-seeing jar)
-          ;; What with-open-path-to-resource would hand a caller: NIO's cached instance for this jar.
+          ;; Another reader of the jar that opens it by URI, so it gets NIO's cached instance for this jar.
           shared-uri (URI. (str "jar:" (.toURI jar) "!/"))]
       (with-open [shared (FileSystems/newFileSystem shared-uri Collections/EMPTY_MAP)]
         (let [before (.getContextClassLoader (Thread/currentThread))]
