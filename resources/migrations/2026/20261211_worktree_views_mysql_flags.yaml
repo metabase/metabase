@@ -1,0 +1,37 @@
+## On MySQL and MariaDB, COALESCE of two boolean (BIT) columns returns bytes, which Metabase reads as true whatever the
+## value. v_worktree_table and v_worktree_field read show_in_getting_started and json_unfolding that way, so a worktree
+## read both as true. These versions add 0, which makes each a number that Metabase reads as a boolean. The other app DBs
+## keep version 2.
+
+databaseChangeLog:
+  - changeSet:
+      id: f5e0ld
+      author: nvoxland
+      comment: Read show_in_getting_started of v_worktree_table as a number on MySQL and MariaDB
+      dbms: mysql,mariadb
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v3/worktree_table_mysql.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+        - sqlFile:
+            path: ../worktree_views/table/v2/worktree_table.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: ajv6hr
+      author: nvoxland
+      comment: Read json_unfolding of v_worktree_field as a number on MySQL and MariaDB
+      dbms: mysql,mariadb
+      changes:
+        - sqlFile:
+            path: ../worktree_views/field/v3/worktree_field_mysql.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+        - sqlFile:
+            path: ../worktree_views/field/v2/worktree_field.sql
+            relativeToChangelogFile: true
