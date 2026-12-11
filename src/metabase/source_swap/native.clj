@@ -95,6 +95,8 @@
                 (str/replace s placeholder original))
               sql
               placeholders)
+      ;; A new name quoted in brackets, as on SQL Server, would otherwise run into the `]]` that ends the clause.
+      (str/replace (str "]" opt-end-marker) (str "] " opt-end-marker))
       ;; Restore optional clause markers (handle spacing variations)
       (str/replace mb-start-re "[[")
       (str/replace mb-stop-re "]]")))

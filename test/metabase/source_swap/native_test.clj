@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [metabase.lib.core :as lib]
+   [metabase.lib.parameters.parse :as lib.params.parse]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.source-swap.native :as source-swap.native]
@@ -610,3 +611,17 @@
                (#'source-swap.native/replace-table-in-native-sql
                 :mysql "SELECT id FROM orders WHERE name = \"a}}\" OR name = \"b\"" "orders" "t2"))
             backend)))))
+
+(deftest ^:parallel replace-table-keeps-optional-clause-end-after-bracketed-name-test
+  (testing "A bracket-quoted new name at the end of an optional clause stays inside the clause"
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (doseq [[sql last-text] [["SELECT id FROM x WHERE 1=1 [[AND {{v}} = 1 UNION ALL SELECT id FROM orders]]"
+                                  #(str/ends-with? (str/trimr %) "dbo.[Orders V2]")]
+                                 ["SELECT id FROM x WHERE 1=1 [[AND {{v}} = 1 AND id IN (SELECT id FROM orders) ]]"
+                                  #(str/ends-with? (str/trimr %) "dbo.[Orders V2])")]]]
+          (is (=? ["SELECT id FROM x WHERE 1=1 " {:args ["AND " {:k "v"} last-text]}]
+                  (lib.params.parse/parse
+                   (#'source-swap.native/replace-table-in-native-sql
+                    :sqlserver sql {:schema "dbo" :table "orders"} {:schema "dbo" :table "Orders V2"})))
+              [backend sql]))))))
