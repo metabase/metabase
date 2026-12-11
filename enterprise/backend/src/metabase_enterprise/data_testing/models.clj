@@ -210,10 +210,9 @@
     [:set :keyword]]
    [:database-columns-via
     {:optional    true
-     :description (str "By the type of an entity that the subject depends on, the columns of that entity that an "
-                       "update must change to change what `:database-id` returns. For example, the `:database-id` "
-                       "of an implicit action returns its model's `database_id`, which the Card model derives from "
-                       "the model's `dataset_query`.")}
+     :description (str "By the type of an entity that the subject depends on, the columns of that entity that "
+                       "`:database-id` reads. For example, the `:database-id` of an implicit action reads its "
+                       "model's `database_id`.")}
     [:map-of :keyword [:set :keyword]]]
    [:subject-ids-of-databases
     {:description (str "A function from Database ids to the ids of the subjects whose tests' runs send SQL to one of "

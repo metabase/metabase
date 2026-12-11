@@ -213,7 +213,7 @@
    :subjects                 data-testing.db/actions-by-ids
    :database-id              :database_id
    :database-columns         #{}
-   :database-columns-via     {:card #{:dataset_query}}
+   :database-columns-via     {:card #{:database_id}}
    :subject-ids-of-databases action-ids-of-databases
    :validate-test            validate-test
    :refuses-archived?        true})
