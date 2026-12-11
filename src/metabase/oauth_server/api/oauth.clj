@@ -353,7 +353,6 @@
 (api.macros/defendpoint :post "/register"
   :- [:map [:status [:enum 201 400 403 404 429]] [:body :any]]
   "Handles dynamic client registration (RFC 7591)."
-  {:default-worktree-only true}
   [_route-params
    _query-params
    body :- [:maybe {:decode/api {:enter (fn [body] (when (map? body) body))}}

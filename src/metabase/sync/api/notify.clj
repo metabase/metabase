@@ -23,7 +23,6 @@
   regardless if a `:table_id` or `:table_name` is passed.
   This endpoint is secured by an API key that needs to be passed as a `X-METABASE-APIKEY` header which needs to be defined in
   the `MB_API_KEY` [environment variable](https://www.metabase.com/docs/latest/configuring-metabase/environment-variables#mb_api_key)"
-  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -76,7 +75,6 @@
   new table with that name and sync it. If it cannot find a table it will throw an error. If table_name is empty or
   blank, will sync the entire database.
   - synchronous?: is a boolean value to indicate if this should block on the result."
-  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [table_name schema_name synchronous?]} :- [:map {:closed true}
@@ -102,7 +100,6 @@
 (api.macros/defendpoint :post "/db/:id/new-table"
   "Sync a new table without running a full database sync. Requires `schema_name` and `table_name`. Will throw an error
   if the table already exists in Metabase or cannot be found."
-  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
