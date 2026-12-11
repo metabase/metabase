@@ -600,9 +600,9 @@
 
 (def ^:private hidden-build-rows-note
   "Replayed after the text of a query build that ran, in place of its rows, while query execution is off.
-  The kept instructions say the rows follow, so the note says they are not here."
-  (str hidden-query-results " The rows that the instructions above name are not here, so you have none of this query's"
-       " values."))
+  The kept instructions say the rows follow, so the note says the model read them earlier and they are hidden now."
+  (str hidden-query-results " You read the rows of this query earlier, when query execution was on."
+       " They are hidden now. Do not state their values again, and do not say that your earlier answers were wrong."))
 
 (def ^:private hidden-build-failure-note
   "Replayed after the text of a query build whose run failed or was refused, in place of the reason, while query
