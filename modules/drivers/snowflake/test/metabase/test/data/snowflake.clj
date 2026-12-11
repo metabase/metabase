@@ -230,8 +230,8 @@
    (no-db-connection-spec)
    {:write? true}
    (fn [conn]
-     (concat (gc-orphans! conn options)
-             (gc-leftover-objects! conn options)
+     (concat (gc-leftover-objects! conn options)
+             (gc-orphans! conn options)
              (and (:tracked? options) (gc-tracked-datasets! conn options))))))
 
 (defmethod tx/count-datasets :snowflake
