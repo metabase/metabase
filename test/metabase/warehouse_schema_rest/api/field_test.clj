@@ -1350,4 +1350,60 @@
               (is (= "Display values can only be changed in the default worktree."
                      (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
                                            {:values [[1 "one"] [2 "two"]]})))
-              (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))))))))
+              (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))
+            (testing "so are values without display values, since every worktree reads them"
+              (is (= "Display values can only be changed in the default worktree."
+                     (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
+                                           {:values [[1] [2]]})))
+              (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))
+            (testing "default worktree accepts them"
+              (mt/user-http-request :crowberto :post 200 (format "field/%d/values" field-id) {:values [[1] [2]]})
+              (is (t2/exists? :model/FieldValues :field_id field-id :type :full)))))))))
+
+(deftest scans-of-a-field-in-a-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database    {db-id :id}    {}
+                     :model/Table       {table-id :id} {:db_id db-id}
+                     :model/Field       {field-id :id} {:table_id table-id :base_type :type/Integer :has_field_values :list}
+                     :model/FieldValues _              {:field_id field-id :values [1 2]}]
+        (let [scanned  (atom [])
+              url      #(format "field/%d/%s" field-id %)
+              refused  #(mt/user-http-request :crowberto :post 400 (url %)
+                                              (worktree.tu/worktree-request-options worktree-id) {})
+              accepted #(mt/user-http-request :crowberto :post 200 (url %) {})]
+          (mt/with-dynamic-fn-redefs [field-values/create-or-update-full-field-values!
+                                      (fn [field & _] (swap! scanned conj (:id field)) nil)]
+            (testing "a worktree other than the default one can't scan a Field"
+              (is (= "Syncs and field value scans can only be run in the default worktree." (refused "rescan_values")))
+              (is (= [] @scanned)))
+            (testing "a worktree other than the default one can't discard a Field's values"
+              (is (= "Field values can only be discarded in the default worktree." (refused "discard_values")))
+              (is (t2/exists? :model/FieldValues :field_id field-id)))
+            (testing "the default worktree can"
+              (accepted "rescan_values")
+              (is (= [field-id] @scanned))
+              (accepted "discard_values")
+              (is (not (t2/exists? :model/FieldValues :field_id field-id))))))))))
+
+(deftest json-unfolding-in-a-worktree-starts-no-sync-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id}    {}
+                     :model/Table    {table-id :id} {:db_id db-id}
+                     :model/Field    {field-id :id} {:table_id       table-id
+                                                     :base_type      :type/JSON
+                                                     :effective_type :type/JSON
+                                                     :json_unfolding false}]
+        (let [synced (atom [])
+              url    (str "field/" field-id)]
+          (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task) nil)
+                                      sync/sync-table!        (fn [table] (swap! synced conj (:id table)) nil)]
+            (testing "a worktree other than the default one unfolds its own Field, without a sync"
+              (is (=? {:json_unfolding true}
+                      (mt/user-http-request :crowberto :put 200 url (worktree.tu/worktree-request-options worktree-id)
+                                            {:json_unfolding true})))
+              (is (= [] @synced)))
+            (testing "the same edit in the default worktree starts a sync"
+              (mt/user-http-request :crowberto :put 200 url {:json_unfolding true})
+              (is (= [table-id] @synced)))))))))

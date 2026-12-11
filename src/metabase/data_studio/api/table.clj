@@ -208,6 +208,7 @@
    _
    body :- ::table-selectors]
   (api/check-data-studio-access)
+  (sync/check-default-worktree)
   (let [tables (writable-tables (data-studio.db/tables-matching-selectors-in-id-order body))
         db-ids (sort (set (map :db_id tables)))]
     (doseq [database (data-studio.db/databases db-ids)]
@@ -229,6 +230,7 @@
    _
    body :- ::table-selectors]
   (api/check-data-studio-access)
+  (sync/check-default-worktree)
   (let [tables (writable-tables (data-studio.db/tables-matching-selectors-in-id-order body))]
     ;; same permission skip as the single-table api, see comment in /:id/rescan_values
     (events/publish-event! :event/table-manual-scan {:objects tables :user-id api/*current-user-id*})
@@ -242,6 +244,7 @@
    _
    body :- ::table-selectors]
   (api/check-data-studio-access)
+  (field-values/check-discard-in-default-worktree)
   (let [tables (writable-tables (data-studio.db/tables-matching-selectors-in-id-order body))]
     (field-values/delete-field-values! (field-values/ids-of-tables (mapv :id tables)))
     nil))

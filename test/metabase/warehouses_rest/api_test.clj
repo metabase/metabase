@@ -25,6 +25,7 @@
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.premium-features.core :as premium-features]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.request.core :as request]
    [metabase.secrets.core :as secret]
    [metabase.settings.core :as setting :refer [defsetting]]
@@ -3961,3 +3962,58 @@
                          (request-statement-count :get 200 path)))]
           (is (= (counts ["S0" "S1"])
                  (counts ["S0" "S1" "S2" "S3" "S4" "S5" "S6" "S7"]))))))))
+
+(deftest database-changes-and-syncs-in-a-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database    {db-id :id}    {:name                "Unchanged"
+                                                        :engine              :h2
+                                                        :details             (:details (mt/db))
+                                                        :initial_sync_status "incomplete"}
+                     :model/Table       {table-id :id} {:db_id db-id}
+                     :model/Field       {field-id :id} {:table_id table-id}
+                     :model/FieldValues _              {:field_id field-id :values [1 2]}]
+        (mt/with-model-cleanup [:model/Database]
+          (let [scheduled (atom 0)
+                url       #(format "database/%d/%s" db-id %)
+                refused   (fn [method url body]
+                            (mt/user-http-request :crowberto method 400 url
+                                                  (worktree.tu/worktree-request-options worktree-id) body))
+                db-count  (t2/count :model/Database)
+                row       #(t2/select-one :model/Database :id db-id)
+                before    (row)
+                changed   "Databases can only be added, changed or deleted in the default worktree."
+                synced    "Syncs and field value scans can only be run in the default worktree."
+                discarded "Field values can only be discarded in the default worktree."]
+            (mt/with-dynamic-fn-redefs [quick-task/submit-task!      (fn [_] (swap! scheduled inc) nil)
+                                        sync/schedule-database-sync! (fn [& _] (swap! scheduled inc) nil)]
+              (testing "a worktree other than the default one can't add, change or delete a Database"
+                (is (= changed (refused :post "database" {:name "New" :engine "h2" :details (:details (mt/db))})))
+                (is (= changed (refused :post "database/sample_database" {})))
+                (is (= changed (refused :put (str "database/" db-id) {:name "Changed"})))
+                (is (= changed (refused :put "database/by-name?db=Unchanged" {:name "Changed"})))
+                (is (= changed (refused :post (url "stub") {})))
+                (is (= changed (refused :post (url "dismiss_spinner") {})))
+                (is (= changed (refused :delete (str "database/" db-id) {})))
+                (is (= db-count (t2/count :model/Database))))
+              (testing "a worktree other than the default one can't sync or scan a Database"
+                (is (= synced (refused :post (url "sync_schema") {})))
+                (is (= synced (refused :post (url "rescan_values") {}))))
+              (testing "a worktree other than the default one can't discard field values"
+                (is (= discarded (refused :post (url "discard_values") {})))
+                (is (t2/exists? :model/FieldValues :field_id field-id)))
+              (testing "a refused request changes and schedules nothing"
+                (is (= before (row)))
+                (is (zero? @scheduled)))
+              (testing "the default worktree can do each of these"
+                (mt/user-http-request :crowberto :post 200 (url "dismiss_spinner") {})
+                (is (= "complete" (:initial_sync_status (row))))
+                (mt/user-http-request :crowberto :post 200 (url "sync_schema") {})
+                (mt/user-http-request :crowberto :post 200 (url "rescan_values") {})
+                (is (= 2 @scheduled))
+                (mt/user-http-request :crowberto :post 200 (url "discard_values") {})
+                (is (not (t2/exists? :model/FieldValues :field_id field-id)))
+                (mt/user-http-request :crowberto :put 200 (str "database/" db-id) {:name "Changed"})
+                (is (= "Changed" (:name (row))))
+                (mt/user-http-request :crowberto :delete 204 (str "database/" db-id))
+                (is (nil? (row)))))))))))

@@ -1916,3 +1916,47 @@
               (is (=? {:display_name "Main name" :description "Main description"}
                       (mt/user-http-request :crowberto :get 200 path)))
               (is (= "Main name" (user-table-fn :display_name table-id))))))))))
+
+(deftest scans-of-a-table-in-a-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database    {db-id :id}    {:engine :h2 :details (:details (mt/db))}
+                     :model/Table       {table-id :id} {:db_id db-id}
+                     :model/Field       {field-id :id} {:table_id table-id}
+                     :model/FieldValues _              {:field_id field-id :values [1 2]}]
+        (let [scheduled (atom 0)
+              url       #(format "table/%d/%s" table-id %)
+              refused   #(mt/user-http-request :crowberto :post 400 (url %)
+                                               (worktree.tu/worktree-request-options worktree-id) {})
+              accepted  #(mt/user-http-request :crowberto :post 200 (url %) {})]
+          (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [_] (swap! scheduled inc) nil)]
+            (testing "a worktree other than the default one can't sync or scan a Table"
+              (is (= "Syncs and field value scans can only be run in the default worktree." (refused "sync_schema")))
+              (is (= "Syncs and field value scans can only be run in the default worktree." (refused "rescan_values")))
+              (is (zero? @scheduled)))
+            (testing "a worktree other than the default one can't discard a Table's field values"
+              (is (= "Field values can only be discarded in the default worktree." (refused "discard_values")))
+              (is (t2/exists? :model/FieldValues :field_id field-id)))
+            (testing "the default worktree can"
+              (accepted "sync_schema")
+              (accepted "rescan_values")
+              (is (= 2 @scheduled))
+              (accepted "discard_values")
+              (is (not (t2/exists? :model/FieldValues :field_id field-id))))))))))
+
+(deftest unhiding-a-table-in-a-worktree-starts-no-sync-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id}    {:engine :h2 :details (:details (mt/db))}
+                     :model/Table    {table-id :id} {:db_id db-id :data_layer :hidden}]
+        (let [scheduled (atom 0)
+              url       (str "table/" table-id)]
+          (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [_] (swap! scheduled inc) nil)]
+            (testing "a worktree other than the default one edits its own Table, without a sync"
+              (is (=? {:data_layer "final"}
+                      (mt/user-http-request :crowberto :put 200 url (worktree.tu/worktree-request-options worktree-id)
+                                            {:data_layer "final"})))
+              (is (zero? @scheduled)))
+            (testing "the same edit in the default worktree starts a sync"
+              (mt/user-http-request :crowberto :put 200 url {:data_layer "final"})
+              (is (= 1 @scheduled)))))))))
