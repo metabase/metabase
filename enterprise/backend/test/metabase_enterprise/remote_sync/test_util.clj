@@ -16,6 +16,15 @@
 
 (set! *warn-on-reflection* true)
 
+(defmacro with-repository-settings
+  "Runs `body` with the `:remote-sync` feature, `git-sync-url` set to `url` and no `git-sync-token`, so that
+  [[git/repository]] reaches `url`; `git-sync-branch` keeps its value."
+  [[url] & body]
+  `(mt/with-additional-premium-features #{:remote-sync}
+     (mt/with-temporary-setting-values [~'git-sync-url   ~url
+                                        ~'git-sync-token nil]
+       ~@body)))
+
 (defn do-with-repository!
   "Calls `f` with the `file://` URL of a new bare repository whose `main` branch has one commit."
   [f]
@@ -23,7 +32,9 @@
         url (str "file://" (.getAbsolutePath dir))]
     (.close ^Git (.call (doto (Git/init) (.setBare true) (.setDirectory dir) (.setInitialBranch "main"))))
     (try
-      (protocol/commit! (git/repository url nil) "main" nil {"README.md" "# Remote sync test\n"} "Initial commit")
+      (with-repository-settings [url]
+        (with-open [repo (git/repository)]
+          (protocol/commit! repo "main" nil {"README.md" "# Remote sync test\n"} "Initial commit")))
       (f url)
       (finally
         (run! #(io/delete-file % true) (reverse (file-seq dir)))))))
@@ -34,26 +45,31 @@
   `(do-with-repository! (fn [~url-binding] ~@body)))
 
 (defn repository!
-  "The repository of `url`, fetched."
-  [url]
-  (doto (git/repository url nil) protocol/fetch!))
+  "The repository of the saved settings, fetched, which the caller must close."
+  ^java.io.Closeable []
+  (doto (git/repository) protocol/fetch!))
 
 (defn tip!
   "The version at the tip of `branch` of the repository of `url`."
   [url branch]
-  (protocol/version (repository! url) branch))
+  (with-repository-settings [url]
+    (with-open [repo (repository!)]
+      (protocol/version repo branch))))
 
 (defn read-file!
   "The content of the file at `path` at the tip of `branch` of the repository of `url`."
   [url branch path]
-  (let [repo (repository! url)]
-    (protocol/read-file repo (protocol/version repo branch) path)))
+  (with-repository-settings [url]
+    (with-open [repo (repository!)]
+      (when-let [id (get (protocol/file-ids repo (protocol/version repo branch)) path)]
+        (get (protocol/read-blobs repo [id]) id)))))
 
 (defn files!
   "The paths of the files at the tip of `branch` of the repository of `url`."
   [url branch]
-  (let [repo (repository! url)]
-    (set (protocol/list-files repo (protocol/version repo branch)))))
+  (with-repository-settings [url]
+    (with-open [repo (repository!)]
+      (set (keys (protocol/file-ids repo (protocol/version repo branch)))))))
 
 (defn entity-path!
   "The path of the YAML file of `entity` at the tip of `branch` of the repository of `url`, or nil."
@@ -65,16 +81,17 @@
   "Commits `changes`, a map from path to content (nil to delete), on top of the tip of `branch` of the repository of
   `url`, as another instance would, returning the new version."
   [url branch changes]
-  (let [repo (repository! url)]
-    (protocol/commit! repo branch (protocol/version repo branch) changes "Changed elsewhere")))
+  (with-repository-settings [url]
+    (with-open [repo (repository!)]
+      (protocol/commit! repo branch (protocol/version repo branch) changes "Changed elsewhere"))))
 
 (defmacro with-remote-sync
   "Runs `body` with remote sync on, syncing with `main` of the repository of `url` in `sync-type` mode."
   [[url sync-type] & body]
   `(mt/with-additional-premium-features #{:remote-sync}
-     (mt/with-temporary-setting-values [~'remote-sync-url    ~url
-                                        ~'remote-sync-branch "main"
-                                        ~'remote-sync-type   ~sync-type]
+     (mt/with-temporary-setting-values [~'git-sync-url    ~url
+                                        ~'git-sync-branch "main"
+                                        ~'git-sync-type   ~sync-type]
        ~@body)))
 
 (defn wait-for-task!
@@ -95,17 +112,31 @@
   ([url base-version]
    (push! url base-version {}))
   ([url base-version opts]
-   (sync/push! (repository! url) "main" base-version (merge {:message "Push"} opts))))
+   (with-repository-settings [url]
+     (with-open [repo (repository!)]
+       (sync/push! repo "main" base-version (merge {:message "Push"} opts))))))
 
 (defn pull!
   "Pulls `main` of the repository of `url` into the app DB, since `base-version`."
   ([url base-version]
    (pull! url base-version {}))
   ([url base-version opts]
-   (sync/pull! (repository! url) "main" base-version opts)))
+   (with-repository-settings [url]
+     (with-open [repo (repository!)]
+       (sync/pull! repo "main" base-version opts)))))
+
+(defn state!
+  "What a push or pull of `main` of the repository of `url` compares, since `base-version`, as [[sync/state]] gives it."
+  [url base-version]
+  (with-repository-settings [url]
+    (with-open [repo (repository!)]
+      (sync/state repo "main" base-version))))
 
 (defn local-changes!
   "The `{:key :status :doc}` of each change to the synced content of the app DB since the tree of `version` of the
   repository of `url`."
   [url version]
-  (sync/local-changes (content/tree-documents (repository! url) version) (content/local-documents)))
+  (with-repository-settings [url]
+    (with-open [repo (repository!)]
+      (let [ours (content/local-documents)]
+        (sync/local-changes repo (content/tree-documents repo version ours) ours)))))

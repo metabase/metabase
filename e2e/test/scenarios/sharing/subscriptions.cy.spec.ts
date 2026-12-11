@@ -184,56 +184,14 @@ describe("scenarios > dashboard > subscriptions", () => {
       });
     });
 
-    describe("let non-users unsubscribe from subscriptions", () => {
-      it("should allow non-user to unsubscribe and undo-unsubscribe from subscription", () => {
-        const nonUserEmail = "non-user@example.com";
-        const dashboardName = "Orders in a dashboard";
-        H.visitDashboard(ORDERS_DASHBOARD_ID);
+    it("omits the unsubscribe link from a preview of a saved subscription", () => {
+      H.visitDashboard(ORDERS_DASHBOARD_ID);
+      H.setupSubscriptionWithRecipients(["non-user@example.com"]);
 
-        H.setupSubscriptionWithRecipients([nonUserEmail]);
+      H.emailSubscriptionRecipients();
 
-        H.emailSubscriptionRecipients();
-
-        H.openEmailPage(dashboardName).then(() => {
-          cy.intercept({
-            method: "POST",
-            pathname: "/api/pulse/unsubscribe",
-          }).as("unsubscribe");
-          cy.intercept({
-            method: "POST",
-            pathname: "/api/pulse/unsubscribe/undo",
-          }).as("resubscribe");
-
-          cy.findByRole("link", { name: "Unsubscribe" }).click();
-          cy.findByRole("button", { name: "Confirm unsubscribe" }).click();
-          cy.wait("@unsubscribe");
-
-          cy.findByRole("button", { name: "Undo" }).should("be.visible");
-
-          cy.findByText("Undo").click();
-          cy.wait("@resubscribe");
-
-          cy.findByRole("button", { name: "Unsubscribe" }).should("be.visible");
-        });
-
-        openDashboardSubscriptions();
-        H.openPulseSubscription();
-
-        H.sidebar().findByText(nonUserEmail).should("exist");
-
-        H.openEmailPage(dashboardName).then(() => {
-          cy.findByRole("link", { name: "Unsubscribe" }).click();
-          cy.findByRole("button", { name: "Confirm unsubscribe" }).click();
-          cy.wait("@unsubscribe");
-          cy.findByRole("button", { name: "Undo" }).should("be.visible");
-        });
-
-        openDashboardSubscriptions();
-        H.openPulseSubscription();
-
-        H.sidebar().findByText("Delete this subscription").should("exist");
-        H.sidebar().findByText(nonUserEmail).should("not.exist");
-      });
+      H.openEmailPage("Orders in a dashboard").should("be.visible");
+      cy.findByRole("link", { name: "Unsubscribe" }).should("not.exist");
     });
 
     it("should send only attachments without email content when 'Send only attachments' is enabled", () => {
@@ -431,14 +389,14 @@ describe("scenarios > dashboard > subscriptions", () => {
           .click();
         cy.get("@subscriptionBar").findByText("Corbin Mertz").click();
 
-        H.popover().within(() => {
+        cy.findByTestId("parameter-value-dropdown").within(() => {
           cy.findByText("Corbin Mertz").click();
-          cy.findByPlaceholderText("Search the list").type(
-            "Sallie Flatley{enter}",
-          );
-          cy.findByText("Sallie Flatley").click();
+          cy.findByPlaceholderText("Search the list")
+            .clear()
+            .type("Sallie Flatley{enter}");
+          cy.findByText("Sallie Flatley").should("be.visible");
+          cy.button("Update filter").click();
         });
-        H.popover().button("Update filter").click();
 
         cy.button("Save").click();
 
@@ -534,14 +492,14 @@ describe("scenarios > dashboard > subscriptions", () => {
           .findByText("Corbin Mertz")
           .click();
 
-        H.popover().within(() => {
+        cy.findByTestId("parameter-value-dropdown").within(() => {
           cy.findByText("Corbin Mertz").click();
-          cy.findByPlaceholderText("Search the list").type(
-            "Sallie Flatley{enter}",
-          );
-          cy.findByText("Sallie Flatley").click();
+          cy.findByPlaceholderText("Search the list")
+            .clear()
+            .type("Sallie Flatley{enter}");
+          cy.findByText("Sallie Flatley").should("be.visible");
+          cy.button("Update filter").click();
         });
-        H.popover().button("Update filter").click();
         cy.button("Save").click();
 
         // verify existing subscription shows new default in UI
@@ -679,9 +637,9 @@ function addParametersToDashboard() {
 
   // add default value to the above filter
   cy.findByText("No default").click();
-  H.popover().within(() => {
-    cy.findByPlaceholderText("Search the list").type("Corbin");
-  });
+  cy.findByTestId("parameter-value-dropdown")
+    .findByPlaceholderText("Search the list")
+    .type("Corbin");
 
   H.popover().findByText("Corbin Mertz").click();
 

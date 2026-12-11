@@ -15,6 +15,7 @@
    [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.agent.profiles :as profiles]
+   [metabase.metabot.agent.prompt-fingerprint :as prompt-fingerprint]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.capabilities :as capabilities]
    [metabase.metabot.config :as metabot.config]
@@ -175,13 +176,16 @@
   ::metabot.context/context)
 
 (mr/def ::profile-id
-  "Profile identifier keyword."
-  [:enum :embedding_next :internal :internal-sql :sql :nlq :document-generate-content :slackbot :explorations])
+  "The id of a registered profile. The registry is read at call time, so a profile that an Enterprise module
+  registers at init is valid too."
+  [:and :keyword [:fn {:error/message "a registered Metabot profile"} #'profiles/profile-registered?]])
 
 (mr/def ::tracking-opts
   "Options for snowplow and prometheus analytics tracking."
   [:map {:closed true}
    [:session-id          {:optional true} [:maybe ms/UUIDString]]
+   ;; The pk of the assistant MetabotMessage that this turn writes, for the turn's LLM call and tool call records.
+   [:message-id          {:optional true} [:maybe ms/PositiveInt]]
    [:source              {:optional true} [:maybe :string]]
    [:tag                 {:optional true} [:maybe :string]]])
 
@@ -595,39 +599,13 @@
 
 ;;; Main loop
 
-(def ^:private profile-id->required-permission
-  "Map from profile-id to the metabot permission that must be `:yes` for a user
-  to use that profile. Profiles not listed here have no profile-level permission gate."
-  {:sql                       :permission/metabot-sql-generation
-   ;; This profile queries in SQL only.
-   :internal-sql              :permission/metabot-sql-generation
-   :nlq                       :permission/metabot-nlq
-   :document-generate-content :permission/metabot-other-tools
-   :explorations              :permission/metabot-nlq})
-
-(defn- check-metabot-access!
-  "Throw a 400 if `profile-id` is not available on this instance,
-  and a 403 if `perms` do not grant access to it."
-  [profile-id perms]
-  ;; The same message and status as an unknown profile,
-  ;; so an eval-only profile refused here looks like one that doesn't exist.
-  ;; The streaming endpoint makes this check too, before it saves the turn.
-  (when-not (profiles/profile-available? profile-id)
-    (throw (ex-info "Unknown profile" {:status-code 400})))
-  (when-let [missing (scope/missing-permission perms (profile-id->required-permission profile-id))]
-    (throw (ex-info (if (= missing :permission/metabot)
-                      "You do not have permission to use the AI assistant."
-                      (format "You do not have permission to use the %s assistant." (name profile-id)))
-                    {:status-code 403
-                     :type        :metabot/permission-denied}))))
-
 (defn- init-agent
   "Initialize agent state.
 
   The system message and the tool declarations are rendered once for the whole turn. Both read settings or status
   that can change mid-turn, and a change would invalidate replayed thinking the same way an edited earlier message
   does (see [[turn-input-parts]]). So are the `<context>` block of the user's message and the SQL dialect preload,
-  which memory keeps. The web chat stores the turn with both."
+  which memory keeps. The web chat stores the turn with both, and Slack Metabot with the block."
   [{:keys [messages state metabot profile-id context tracking-opts conversation-id request-canceled-chan
            full-context-replayed? preloaded-skill-ids]
     external-memory-atom :memory-atom}]
@@ -642,17 +620,20 @@
         ;; embedded Metabot, whatever profile the request names. The tool checks again, for someone who joins mid-turn.
         offered      (profiles/profile->tools profile capabilities)
         base-tools   (cond-> offered
-                       (and (contains? offered "run_query")
+                       (and (some #(contains? offered %) ["run_query" "run_dashboard_card"])
                             (or (not (and conversation-id api/*current-user-id*))
                                 (= (:entity_id metabot) metabot.config/embedded-metabot-id)
                                 (metabot.db/conversation-open-to-others? conversation-id api/*current-user-id*)))
-                       (dissoc "run_query"))
+                       (dissoc "run_query" "run_dashboard_card"))
         seeded       (-> (or state {})
                          (seed-state context)
                          (seed-chart-configs context)
                          (seed-charts context))
         memory       (-> (memory/initialize messages seeded context)
                          (assoc :conversation-id conversation-id
+                                ;; The pk of the assistant MetabotMessage of this turn; a query that a tool runs
+                                ;; is recorded with it.
+                                :message-id (:message-id tracking-opts)
                                 :tool-names (set (keys base-tools))
                                 :request-canceled-chan request-canceled-chan)
                          (memory/add-client-ids (client-content-ids context))
@@ -677,17 +658,27 @@
         tools        (update-vals (reduce #(m/update-existing %1 %2 tools/without-show-chart)
                                           (tools/->entries (vals base-tools) memory-atom metabot profile-id)
                                           no-chart-arg)
-                                  #(assoc % :declaration (delay (self.schema/tool-function %))))]
+                                  #(assoc % :declaration (delay (self.schema/tool-function %))))
+        prompt-inputs (messages/system-prompt-inputs context profile tools)
+        system-msg    (messages/system-message prompt-inputs)
+        ;; Computed here, where the system message and the tools of the whole turn exist. Memory keeps it for
+        ;; the caller that stores the turn, as it keeps the `<context>` block.
+        {:keys [fingerprint snapshots]}
+        (prompt-fingerprint/turn-fingerprint prompt-inputs (:content system-msg) (vals tools))]
+    (swap! memory-atom #(-> %
+                            (memory/set-prompt-fingerprint fingerprint)
+                            (memory/set-prompt-snapshots snapshots)))
     (log/info "Starting agent" {:profile  profile-id
                                 :tools    (count tools)
                                 :max-iter (:max-iterations profile)
                                 :msgs     (count messages)})
-    {:profile       profile
-     :tools         tools
-     :system-msg    (messages/build-system-message context profile tools)
-     :context       context
-     :memory-atom   memory-atom
-     :tracking-opts tracking-opts}))
+    {:profile            profile
+     :tools              tools
+     :system-msg         system-msg
+     :prompt-fingerprint fingerprint
+     :context            context
+     :memory-atom        memory-atom
+     :tracking-opts      tracking-opts}))
 
 (defn- stop-recording-rf
   "Wrap `rf` so that `stopped?` turns true once `rf` returns `reduced`.
@@ -723,10 +714,12 @@
 
   A `message` goes to the user as assistant text before the final state, and the status is `:reduced` instead when the
   consumer has stopped. Tool results are not rendered in the conversation, so a turn that ends on a terminal error or
-  at the step limit would otherwise show no reply."
+  at the step limit would otherwise show no reply. The text part has `:origin :agent-loop`, so that history replays it
+  after the results of the last step (see [[metabase.metabot.persistence/history]])."
   [{:keys [agent rf iteration] :as loop-state} result reason message]
   (let [result (cond-> result
-                 (and message (not (reduced? result))) (rf {:type :text, :id (str (random-uuid)), :text message}))]
+                 (and message (not (reduced? result)))
+                 (rf {:type :text, :id (str (random-uuid)), :text message, :origin :agent-loop}))]
     (if (reduced? result)
       (assoc loop-state :status :reduced :finish-reason :reduced :result @result)
       (do (if (= reason :length)
@@ -964,13 +957,27 @@
   it shares the envelope and the request id of the turn's agent_used_tool events and the fleet view can join a
   turn to its tool calls. `result` is error for a reason in [[failing-finish-reasons]], else success. The details carry the finish
   reason and the number of steps (LLM calls) the turn took, which on an exception is the step it died on; `steps`
-  is absent when the turn died before the loop started."
-  [tracking-opts finish-reason steps duration-ms]
+  is absent when the turn died before the loop started.
+
+  With `fingerprint`, the turn's prompt fingerprint, the details also name the system prompt template and the tools
+  the turn offered; they are absent when the turn died before the agent was initialized. The custom instructions
+  are an encrypted setting: the event tells only whether the prompt held any, never their text or their hash."
+  [tracking-opts finish-reason steps duration-ms fingerprint]
   (self/track-ai-service-event! tracking-opts "agent_turn_finished"
                                 {:duration-ms   (long duration-ms)
                                  :result        (if (contains? failing-finish-reasons finish-reason) "error" "success")
                                  :event-details (cond-> {"finish_reason" (name finish-reason)}
-                                                  (some? steps) (assoc "steps" steps))}))
+                                                  (some? steps)
+                                                  (assoc "steps" steps)
+
+                                                  fingerprint
+                                                  (merge (u/remove-nils
+                                                          {"prompt_template"      (:prompt-template fingerprint)
+                                                           "prompt_template_hash" (:prompt-template-hash fingerprint)
+                                                           "tools_hash"           (:tools-hash fingerprint)})
+                                                         {"tool_names"              (:tool-names fingerprint)
+                                                          "has_custom_instructions" (some? (:custom-instructions-hash
+                                                                                            fingerprint))}))}))
 
 ;;; Public API
 
@@ -1045,19 +1052,19 @@
             ;; again (see `metabase.metabot.persistence/replayed-skill-preloads`).
             [:preloaded-skill-ids {:optional true} [:maybe [:set :string]]]
             ;; Receives a value when the request this turn serves is canceled, so a tool can cancel the query it runs.
-            [:request-canceled-chan {:optional true} [:maybe [:fn async.u/promise-chan?]]]]]
+            [:request-canceled-chan {:optional true} [:maybe [:fn async.u/promise-chan?]]]
+            ;; The Metabot permissions of the current user, when the caller has resolved them already, so the turn
+            ;; does not read them again. Otherwise the turn resolves them (`scope/current-user-metabot-permissions`).
+            [:metabot-permissions {:optional true} [:maybe [:map-of :keyword :keyword]]]]]
   (let [opts               (m/update-existing-in opts [:context :capabilities] capabilities/enforce-permissions)
         profile-id         (:profile-id opts)
         debug?             (:debug? opts)
         labels             {:profile-id (name profile-id)}
-        perms              (or scope/*current-user-metabot-permissions*
-                               (if api/*is-superuser?*
-                                 scope/all-yes-permissions
-                                 (scope/resolve-user-permissions api/*current-user-id*)))
+        perms              (or (:metabot-permissions opts) (scope/current-user-metabot-permissions))
         scopes             (if api/*is-superuser?*
                              api-scope/unrestricted
                              (scope/user-metabot-perms->scopes perms))]
-    (check-metabot-access! profile-id perms)
+    (profiles/check-profile-access! profile-id perms (:conversation-id opts))
     (reify clojure.lang.IReduceInit
       (reduce [_ rf init]
         (with-span :info {:name       :metabot.agent/run-agent-loop
@@ -1073,10 +1080,13 @@
                                       :request-id          (str (random-uuid))
                                       :source              "metabot_agent"
                                       :tag                 "agent"
-                                      :required-permission (or (profile-id->required-permission profile-id)
+                                      :required-permission (or (profiles/required-permission profile-id)
                                                                :permission/metabot)}
                                      (:tracking-opts opts))
-                turn-step     (atom nil)]
+                turn-step     (atom nil)
+                ;; The turn's prompt fingerprint, kept outside the agent for the same reason: nil until
+                ;; `init-agent` returns.
+                turn-fingerprint (atom nil)]
             (binding [*debug-log*                              (when debug? (atom []))
                       scope/*current-user-scope*               scopes
                       scope/*current-user-metabot-permissions* perms
@@ -1104,6 +1114,7 @@
                                               :ai/context    (:context opts)
                                               :ai/state      (:state opts)}
                           (let [agent      (init-agent (assoc opts :tracking-opts turn-tracking))
+                                _          (reset! turn-fingerprint (:prompt-fingerprint agent))
                                 usage-atom (atom {})
                                 {:keys [result iteration finish-reason consumer-stopped?]}
                                 (->> (initial-loop-state agent rf init usage-atom)
@@ -1139,12 +1150,13 @@
                                                 (rf {:type :finish :finish-reason finish-reason})))]
                               ;; Report last, after the trailing parts: a throw anywhere above reaches only
                               ;; the catch below, so a turn is reported once, never as both stop and error.
-                              (report-turn-finished! turn-tracking finish-reason iteration (u/since-ms start-ms))
+                              (report-turn-finished! turn-tracking finish-reason iteration (u/since-ms start-ms)
+                                                     @turn-fingerprint)
                               result')))]
                     turn-result))
                 (catch Exception e
                   (analytics/inc! :metabase-metabot/agent-errors labels)
-                  (report-turn-finished! turn-tracking :error @turn-step (u/since-ms start-ms))
+                  (report-turn-finished! turn-tracking :error @turn-step (u/since-ms start-ms) @turn-fingerprint)
                   (let [{:keys [api-error status provider]} (ex-data e)
                         msg (ex-message e)]
                     (cond

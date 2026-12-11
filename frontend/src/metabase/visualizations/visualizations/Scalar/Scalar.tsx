@@ -14,8 +14,6 @@ import {
   ScalarCardShell,
   useScalarCardShell,
 } from "metabase/visualizations/components/ScalarValue/ScalarCardShell";
-import { ScalarDescription } from "metabase/visualizations/components/ScalarValue/ScalarDescription";
-import { ScalarLabel } from "metabase/visualizations/components/ScalarValue/ScalarLabel";
 import { ScalarValue } from "metabase/visualizations/components/ScalarValue/ScalarValue";
 import { getScalarValueFontSize } from "metabase/visualizations/components/ScalarValue/sizing";
 import { TransformedVisualization } from "metabase/visualizations/components/TransformedVisualization";
@@ -36,7 +34,7 @@ import {
   getGoalSegmentBounds,
   resolveOpenEndedGoalSegments,
 } from "metabase/viz-core";
-import { isString } from "metabase-lib/v1/types/utils/isa";
+import { isDate, isString } from "metabase-lib/v1/types/utils/isa";
 
 import { ScalarValueContainer } from "./ScalarValueContainer";
 import {
@@ -92,19 +90,11 @@ function ScalarComponent(
   const sublabel = settings["scalar.sublabel"];
   const isMetricsViewer = label !== undefined;
 
-  const { tier, availableWidth, titleElement, description } =
+  const { tier, availableWidth, titleElement, description, truncatedTitle } =
     useScalarCardShell(props, {
       hideTitle: isMetricsViewer,
+      wrapsTitle: true,
     });
-  const descriptionFooter =
-    tier.size === 100 && description ? (
-      <ScalarDescription description={description} />
-    ) : null;
-  const titleLabel = titleElement && (
-    <ScalarLabel description={descriptionFooter ? null : description}>
-      {titleElement}
-    </ScalarLabel>
-  );
 
   if (isMultiSeries) {
     return (
@@ -120,11 +110,12 @@ function ScalarComponent(
     return (
       <ScalarCardShell
         actionButtons={actionButtons}
-        footer={descriptionFooter}
+        description={description}
+        truncatedTitle={truncatedTitle}
         tier={tier}
       >
         <GoalResolvingState />
-        {titleLabel}
+        {titleElement}
       </ScalarCardShell>
     );
   }
@@ -170,9 +161,10 @@ function ScalarComponent(
     tier.valueFontSize,
     formatOptions,
   );
-  const fontSize = isString(column)
-    ? getScalarValueFontSize(displayValue, availableWidth, tier.valueFontSize)
-    : tier.valueFontSize;
+  const fontSize =
+    isString(column) || isDate(column)
+      ? getScalarValueFontSize(displayValue, availableWidth, tier.valueFontSize)
+      : tier.valueFontSize;
 
   const isClickable = onVisualizationClick != null && !isMetricsViewer;
 
@@ -202,7 +194,8 @@ function ScalarComponent(
     <ScalarCardShell
       tier={tier}
       actionButtons={actionButtons}
-      footer={descriptionFooter}
+      description={description}
+      truncatedTitle={truncatedTitle}
     >
       <Box maw="100%" pos="relative" px={`${goalWarningWidthPx}px`}>
         <ScalarValueContainer
@@ -249,7 +242,7 @@ function ScalarComponent(
           </Box>
         )}
       </Box>
-      {titleLabel}
+      {titleElement}
     </ScalarCardShell>
   );
 }

@@ -1,6 +1,6 @@
 import fetchMock from "fetch-mock";
 
-import type { NativeQuerySnippet } from "metabase-types/api";
+import type { Collection, NativeQuerySnippet } from "metabase-types/api";
 
 const PATH = "path:/api/native-query-snippet";
 
@@ -11,6 +11,12 @@ export function setupNativeQuerySnippetEndpoints(
   snippets.forEach((snippet) =>
     fetchMock.get(`${PATH}/${snippet.id}`, snippet),
   );
+}
+
+export function setupNativeQuerySnippetByEntityIdEndpoint(
+  snippet: NativeQuerySnippet,
+) {
+  fetchMock.get(`${PATH}/${snippet.entity_id}`, snippet);
 }
 
 /**
@@ -35,4 +41,14 @@ export function setupEditableNativeQuerySnippetEndpoints(
     },
     { name: `update-snippet-${snippet.id}` },
   );
+}
+
+export function setupSnippetCollectionsEndpoint(
+  collections: Collection[] = [],
+) {
+  fetchMock.get({
+    url: "path:/api/collection",
+    query: { namespace: "snippets" },
+    response: collections,
+  });
 }

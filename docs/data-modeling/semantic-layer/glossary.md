@@ -21,13 +21,13 @@ To see the glossary in Data Reference:
 3. Click "Learn about our data" above the list of databases. This will open [Data Reference](../../exploration-and-organization/data-model-reference.md).
 4. In Data Reference, click **Glossary** in the left sidebar.
 
-   ![Glossary in data reference](images/glossary-in-data-reference.png)
+   ![Glossary in data reference](https://cdn.metabase.com/docs/a212cd7b2ba3abbabeed441476ac3fb67d9f2c7d4d650d2cc43082263e06863d/glossary-in-data-reference.png)
 
 ## Use the glossary to give Metabot context
 
 The glossary is particularly useful for [Metabot](../../ai/metabot.md). When Metabot gets a prompt, it can look up glossary terms to understand your request. For example, if you define "MRR" as "Monthly Recurring Revenue" in your glossary, Metabot will know what you mean when you ask "What's our MRR for Q4?"
 
-![Metabot using the glossary](images/glossary.png)
+![Metabot using the glossary](https://cdn.metabase.com/docs/7c02f4e441825d4ab5ea38c7b492bbb6c7ed952323eec7b257b8a4dfa198d0ff/glossary.png)
 
 ## Manage the glossary
 

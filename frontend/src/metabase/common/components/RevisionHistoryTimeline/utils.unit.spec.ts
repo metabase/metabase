@@ -40,7 +40,7 @@ describe("getActivityTimelineEvents", () => {
     mockSettings({
       "token-features": createMockTokenFeatures({ content_verification: true }),
     });
-    setupEnterpriseOnlyPlugin("moderation");
+    setupEnterpriseOnlyPlugin("content_verification");
   });
 
   it("merges revisions and moderation reviews newest first", () => {

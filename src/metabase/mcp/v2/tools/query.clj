@@ -54,18 +54,24 @@
 
 ;;; ------------------------------------------------ Query inputs --------------------------------------------------
 
+(def query-input-keys
+  "The `execute_query` arguments that each hold a query input, of which a call supplies exactly one."
+  [:query :query_handle :cursor])
+
 (defn- query-input
-  "Which of the three mutually exclusive query inputs was supplied. Runtime-enforced rather
-   than schema `oneOf` — strict MCP clients bar `oneOf` in tool input schemas."
-  [{:keys [query query_handle cursor]}]
-  (let [provided (cond-> []
-                   query        (conj :query)
-                   query_handle (conj :query_handle)
-                   cursor       (conj :cursor))]
+  "Return the one query input the caller supplied. Every client relies on this check, because no
+   published tool schema uses `oneOf`."
+  [arguments]
+  (let [provided (filterv #(get arguments %) query-input-keys)]
     (when-not (= 1 (count provided))
       (common/throw-teaching-error
-       (message/msg [(str "Pass exactly one of query | query_handle | cursor: \"query\" for a fresh MBQL query, "
-                          "\"query_handle\" to re-run a stored query, \"cursor\" to continue a truncated result.")])))
+       (if (empty? provided)
+         (message/msg [(str "Pass exactly one of query | query_handle | cursor. "
+                            "To start a query, put the complete MBQL, including its first stage, in \"query\". "
+                            "The \"prompt\" and \"row_limit\" arguments are optional. "
+                            "To continue a result, copy the previous \"next_cursor\" into \"cursor\". "
+                            "To rerun a stored query, use \"query_handle\".")])
+         (message/msg ["Pass exactly one of query | query_handle | cursor. Omit the other two."]))))
     (first provided)))
 
 (defn- resolve-input
@@ -85,6 +91,12 @@
   (case input
     :query
     (do
+      (when (empty? query)
+        (common/throw-teaching-error
+         (message/msg [(str "The query arrived empty. "
+                            "Send an MBQL query with a first stage like {\"lib/type\":\"mbql/query\","
+                            "\"stages\":[{\"lib/type\":\"mbql.stage/mbql\",\"source-table\":<TABLE_ID>}]}. "
+                            "Use a numeric table ID from browse_data or a numeric card ID in source-card.")])))
       (query-guards/reject-native-query! query)
       {:query  (-> (v2.queries/execute-representations-query query)
                    (get-in [:structured-output :query])
@@ -169,15 +181,16 @@
 ;;; ------------------------------------------------- Response -----------------------------------------------------
 
 (defn- steering-line
-  [returned next-cursor]
+  [returned next-cursor remaining]
   (if next-cursor
-    ;; Names both ways a chain ends. An agent asked for "the first N rows" that only ever sees
-    ;; "continue with `cursor`" counts pages by hand and stops with a live cursor in an unbounded
-    ;; query; a stage `limit` makes the last page arrive complete instead.
-    (message/msg [(str "returned %d rows, more available — continue with \"cursor\" until \"truncated\" is false, "
-                       "re-run with a stage `limit: N` (with \"order-by\") if only the first N rows are needed, "
-                       "or narrow the query (filter/aggregate)")]
-                 returned)
+    (let [continue-hint (message/msg [(str "Returned %d rows. To continue with \"cursor\", copy the value of "
+                                           "\"next_cursor\" and omit \"query\" and \"query_handle\". "
+                                           "Continue until \"truncated\" is false.")]
+                                     returned)]
+      (if (some? remaining)
+        continue-hint
+        (message/msg ["%s If the user asked for the first N rows, use a stage `limit: N` with \"order-by\"."]
+                     continue-hint)))
     (message/msg [(str "returned %d rows, more available — narrow the query "
                        "(filter/aggregate), or raise \"row_limit\" (max %d)")]
                  returned max-row-limit)))
@@ -227,7 +240,7 @@
                            :rows rows)]
     (common/success-content
      (if truncated?
-       (message/msg ["%s" "%s"] (message/data payload) (steering-line returned next-cursor))
+       (message/msg ["%s" "%s"] (message/data payload) (steering-line returned next-cursor remaining))
        payload))))
 
 ;;; -------------------------------------------------- The tool ----------------------------------------------------
@@ -248,14 +261,19 @@
     [:maybe [:int {:min 1 :max max-row-limit :description "Maximum rows to return in this call (default 100, max 2000) — the page size, not a bound on the result; the bound is limit: N in the query's stage."}]]]])
 
 (registry/deftool execute-query
-  "The default way to answer a question from data: validate and execute a structured (MBQL) query, returning rows plus a query_handle. Use it first for any count, sum, group-by, filter, sort, or join, even \"how many X\"; execute_sql is only for window functions, CTEs, set operations, engine-specific functions, an explicit request for SQL, or a rejection you cannot fix. Only this route validates ids, pages with a cursor, and mints handles that save as cards taking dashboard filters as-is. Native SQL is rejected at any depth. Pass exactly one of: query (a fresh query, dialect below), query_handle (re-run a stored query), or cursor (next page). The query_handle holds the whole query, not the page, so save or visualize from any page. On next_cursor, call again with cursor until truncated is false. row_limit is only the page size: the first N rows is a stage limit: N with an order-by, never pages counted by hand.
+  "Run an MBQL query for counts, sums, groups, filters, sorts, or joins. Returns rows and a query_handle for the full query, which you can save or visualize from any page. Use execute_sql for window functions, CTEs, set operations, engine-specific functions, an explicit SQL request, or a rejection you cannot fix. This tool rejects SQL in every stage.
 
-Dialect (JSON): tables and columns go by NUMERIC ID (from browse_data list_tables / get_fields or search) — never guessed, base64, or schema-qualified. Only the FIRST stage has source-table or source-card (an id); later stages read the previous stage's output. Every clause is [\"op\", {}, ...args], options map mandatory at position 1. Field refs: [\"field\", {}, <field id>], or [\"field\", {}, \"<column name>\"] against a previous stage. Stage keys: filters, aggregation, breakout, expressions, fields, joins, order-by, limit. Example, row count by month (placeholder ids; drop breakout for a plain count): {\"lib/type\": \"mbql/query\", \"stages\": [{\"lib/type\": \"mbql.stage/mbql\", \"source-table\": <TABLE_ID>, \"aggregation\": [[\"count\", {}]], \"breakout\": [[\"field\", {\"temporal-unit\": \"month\"}, <FIELD_ID>]]}]}. get_content's definition include returns this same shape. Call learn(\"query-dialect\") before joins, expressions, multi-stage queries, or limits; learn(\"query-dialect\", \"operators\") lists every operator."
-  {:name           "execute_query"
-   :default-access :allowed
-   :scope          metabot.scope/agent-query-run
-   :annotations    {:readOnlyHint true}
-   :args           execute-query-args-schema}
+Supply exactly one of query for a fresh query, query_handle to rerun a stored query, or cursor to continue. If a page has next_cursor, copy its value into cursor and omit query and query_handle. Repeat until truncated is false. Use row_limit for page size. To retrieve the first N rows, set limit and order-by in the query stage.
+
+Get numeric table and field IDs from browse_data or search. Set source-table or source-card only in the first stage. Each clause is [\"op\", {}, ...args] with an options map. A field reference uses a numeric ID, or a column name from the previous stage.
+
+Example with illustrative IDs: {\"lib/type\":\"mbql/query\",\"stages\":[{\"lib/type\":\"mbql.stage/mbql\",\"source-table\":5,\"fields\":[[\"field\",{},6]],\"order-by\":[[\"asc\",{},[\"field\",{},6]]],\"limit\":10}]}. Other stage keys include filters, aggregation, breakout, expressions, and joins. Get a query in this shape with get_content and include definition. For joins, expressions, or multi-stage queries, call learn(\"query-dialect\"). Use learn(\"query-dialect\", \"operators\") for the operator list."
+  {:name                    "execute_query"
+   :default-access          :allowed
+   :scope                   metabot.scope/agent-query-run
+   :annotations             {:readOnlyHint true}
+   :json-string-object-args #{:query}
+   :args                    execute-query-args-schema}
   [{:keys [validate_only row_limit] :as args} {:keys [session-id]}]
   (let [input (query-input args)
         {resolved :query prompt :prompt} (resolve-input input args session-id)

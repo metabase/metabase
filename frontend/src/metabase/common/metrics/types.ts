@@ -19,6 +19,7 @@ export interface MetricUrls {
   /** Where the floating bar picks the definition prototype, which can hide Dimensions. */
   hasDefinitionPrototypes?: boolean;
   history: (cardId: CardId) => string;
+  tests?: (cardId: CardId) => string;
   database?: (databaseId: DatabaseId) => string;
   table?: (databaseId: DatabaseId, tableId: TableId) => string;
 }

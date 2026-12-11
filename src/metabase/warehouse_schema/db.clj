@@ -1,7 +1,6 @@
 (ns metabase.warehouse-schema.db
-  "Application database queries for the warehouse-schema module. Every function here is a direct Toucan 2 call with
-  no additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration
-  methods, and transactions."
+  "Application database queries for the warehouse-schema module, and the clauses they share, so that the rest of the
+  module only touches `toucan2.core` for model definitions, hydration methods, and transactions."
   (:require
    [malli.util :as mut]
    [medley.core :as m]
@@ -123,12 +122,10 @@
   {:order-by [[:id :asc]]})
 
 (mu/defn synced-table-user-settings-clause :- [:fn vector?]
-  "The clause over the TableUserSettings table aliased `alias` selecting the published tables remote sync syncs."
+  "The clause over the TableUserSettings table aliased `alias` selecting the tables remote sync syncs."
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
-  [:and
-   [:= (u/qualified-key alias :is_published) true]
-   (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)])
+  (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts))
 
 (mu/defn synced-field-clause :- [:fn vector?]
   "The clause over the table aliased `alias`, with a `field_id` column, selecting the rows of synced tables' fields."
@@ -226,10 +223,37 @@
                                                 {:from [[(t2/table-name :model/Field) :f]]})
                              table-ids))
 
+(mu/defn field-fk-target-column :- :keyword
+  "The indexed column of the Field table aliased `table-alias` holding the FK target stored on a Field's row, for a
+  lookup by FK target that also filters on the Field's `fk_target_field_id`: `field_fk_target_field_id` of the view in
+  a worktree other than the default one, and `fk_target_field_id` otherwise."
+  [table-alias :- :keyword]
+  (u/qualified-key table-alias (if (app-db/non-default-worktree?) :field_fk_target_field_id :fk_target_field_id)))
+
+(mu/defn settings-fk-target-column :- :keyword
+  "The indexed column of the Field table aliased `table-alias` holding the FK target a user set for a Field, for a
+  lookup by FK target that also filters on the Field's `fk_target_field_id`: `settings_fk_target_field_id` of the view
+  in a worktree other than the default one, and `fk_target_field_id` otherwise."
+  [table-alias :- :keyword]
+  (u/qualified-key table-alias (if (app-db/non-default-worktree?) :settings_fk_target_field_id :fk_target_field_id)))
+
+(mu/defn targeting-field-ids-query :- [:fn map?]
+  "The query of the ids of the Fields whose FK target is one of `field-ids`, with a UNION ALL branch per indexed FK
+  target column."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  ^:allow-subquery
+  {:union-all (mapv (fn [column]
+                      ^:allow-subquery {:select [:targeting.id]
+                                        :from   [[(t2/table-name :model/Field) :targeting]]
+                                        :where  [:and
+                                                 [:in :targeting.fk_target_field_id field-ids]
+                                                 [:in column field-ids]]})
+                    (distinct [(field-fk-target-column :targeting) (settings-fk-target-column :targeting)]))})
+
 (mu/defn fields-targeting
   "The Fields whose foreign key targets one of the Fields with `field-ids`."
   [field-ids :- [:sequential ::lib.schema.id/field]]
-  (app-db/select-batched #(t2/select :model/Field :fk_target_field_id [:in %]) field-ids))
+  (app-db/select-batched #(t2/select :model/Field :id [:in (targeting-field-ids-query %)]) field-ids))
 
 (mu/defn nested-fields-matching
   "The Fields whose Table and `nfc_path` match one of `table-id+patterns`, each a Table id and a SQL LIKE pattern."
@@ -400,12 +424,13 @@
   (t2/update! :model/FieldUserSettings {:field_id field-id, :fk_target_field_id [:not= nil]}
               {:fk_target_field_id nil, :fk_target_field_id_set false}))
 
-(defn- targeting-fields-clause
-  "The clause over FieldUserSettings selecting those of the Fields targeting one of the Fields with `field-ids`."
+(defn- materialized-targeting-field-ids-query
+  "The query of the ids of the Fields targeting one of the Fields with `field-ids`, read from a derived table that
+  MySQL materializes, so that an UPDATE of `metabase_field_user_settings`, which the Field view reads, can filter on
+  it."
   [field-ids]
-  [:in :field_id ^:allow-subquery {:select [:id]
-                                   :from   [(t2/table-name :model/Field)]
-                                   :where  [:in :fk_target_field_id field-ids]}])
+  ^:allow-subquery {:select [:targeting_ids.id]
+                    :from   [[(targeting-field-ids-query field-ids) :targeting_ids]]})
 
 (mu/defn field-user-settings-targeting
   "The FieldUserSettings that name one of the Fields with `field-ids` as their FK target, or whose Field targets one
@@ -416,7 +441,9 @@
         (app-db/select-batched #(t2/select :model/FieldUserSettings
                                            {:where [:or
                                                     [:in :fk_target_field_id %]
-                                                    [:and [:= :semantic_type "type/FK"] (targeting-fields-clause %)]]})
+                                                    [:and
+                                                     [:= :semantic_type "type/FK"]
+                                                     [:in :field_id (targeting-field-ids-query %)]]]})
                                field-ids)))
 
 (mu/defn clear-user-settings-fk-targets-to-fields!
@@ -428,9 +455,7 @@
     (+ (transduce (map #(t2/update! :model/FieldUserSettings {:fk_target_field_id [:in %]} changes)) + 0 parts)
        (transduce (map #(t2/update! :model/FieldUserSettings
                                     :semantic_type :type/FK
-                                    :field_id [:in ^:allow-subquery {:select [:id]
-                                                                     :from   [(t2/table-name :model/Field)]
-                                                                     :where  [:in :fk_target_field_id %]}]
+                                    :field_id [:in (materialized-targeting-field-ids-query %)]
                                     changes))
                   + 0 parts))))
 
@@ -1018,7 +1043,7 @@
               [:= :s.collection_id (:id collection)]
               (if archived?
                 [:!= :t.archived_at nil]
-                [:= :t.archived_at nil])]}))
+                [:and [:= :t.active true] [:= :t.archived_at nil]])]}))
 
 (mu/defn recent-view-tables
   "The non-hidden Tables with `table-ids` with their Database name and sync status."

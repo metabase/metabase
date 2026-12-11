@@ -10,6 +10,7 @@ export const dataStudioMetricUrls: MetricUrls = {
   metricTree: Urls.dataStudioMetricTree,
   hasDefinitionPrototypes: true,
   history: Urls.dataStudioMetricHistory,
+  tests: Urls.dataStudioMetricTestList,
   database: (databaseId) => Urls.dataStudioData({ databaseId }),
   table: (_databaseId, tableId) => Urls.dataStudioTable(tableId),
 };

@@ -145,6 +145,27 @@
                 (catch Exception e e))]
         (is (sql-parsing/parse-error? e))))))
 
+(deftest ^:parallel referenced-tables-raw-with-catalog-test
+  (testing "each reference carries the catalog written before its schema, nil when none is written"
+    (is (= #{{:db "erp" :schema "dbo" :table "orders"}
+             {:db "archive" :schema "dbo" :table "orders"}
+             {:db nil :schema "dbo" :table "orders"}
+             {:db nil :schema nil :table "items"}}
+           (set (sql-tools/referenced-tables-raw-with-catalog
+                 :sqlserver
+                 "SELECT 1 FROM erp.dbo.orders, [archive].[dbo].[orders], dbo.orders, items")))))
+  (testing "on MySQL a two-part name has a schema and no catalog"
+    (is (= [{:db nil :schema "erp" :table "orders"}]
+           (sql-tools/referenced-tables-raw-with-catalog :mysql "SELECT 1 FROM erp.orders"))))
+  (testing "SQL that does not parse throws the parser's error"
+    (is (sql-parsing/parse-error? (try
+                                    (sql-tools/referenced-tables-raw-with-catalog :postgres "SELECT !!!")
+                                    (catch Exception e e)))))
+  (testing "referenced-tables-raw gives the same reference without its catalog"
+    (test-parser-backends
+     (is (= [{:schema "dbo" :table "orders"}]
+            (sql-tools/referenced-tables-raw :postgres "SELECT * FROM erp.dbo.orders"))))))
+
 ;;; -------------------------------------------- transpile-sql ---------------------------------------------
 ;; transpile-sql is only implemented for the sqlglot backends, so these tests bind one (GraalPy, or the Java port
 ;; under MB_SQL_TOOLS_PARSER_BACKEND=sqlglot-java) rather than using test-parser-backends.
@@ -714,3 +735,19 @@
 (deftest ^:parallel read-only-select?-druid-test
   (testing "a Druid SELECT is read in the dialect sqlglot registers for Druid"
     (is (true? (sql-tools/read-only-select? :druid-jdbc "SELECT __time, COUNT(*) FROM wikipedia GROUP BY 1")))))
+
+(deftest ^:parallel validate-query-union-reads-cte-of-its-with-clause-test
+  (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+    (mt/test-driver :h2
+      (let [sql   "WITH date_spine AS (
+    SELECT generate_series(
+        DATE_TRUNC('year', (SELECT MIN(created_at) FROM orders)) - INTERVAL '1 year',
+        DATE_TRUNC('year', (SELECT MAX(created_at) FROM orders)) + INTERVAL '1 year',
+        INTERVAL '1 day')::date AS date_day)
+SELECT 0 AS date_key, NULL::date AS date_day
+UNION ALL
+SELECT TO_CHAR(date_day, 'YYYYMMDD')::int AS date_key, date_day FROM date_spine ORDER BY date_key"
+            query (lib/native-query (mt/metadata-provider) sql)]
+        (testing "columns that UNION branch reads from CTE declared before UNION are not missing"
+          (is (= #{}
+                 (sql-tools/validate-query :postgres query))))))))

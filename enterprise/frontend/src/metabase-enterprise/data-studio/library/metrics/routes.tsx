@@ -1,4 +1,4 @@
-import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
+import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route } from "metabase/router";
 
 /**
@@ -87,6 +87,7 @@ export function getDataStudioMetricRoutes() {
       )}
       <Route path=":cardId/metric-tree" lazy={metricTreePage} />
       <Route path=":cardId/history" lazy={metricHistoryPage} />
+      {PLUGIN_DATA_TESTING.getMetricTestRoutes()}
     </Route>
   );
 }

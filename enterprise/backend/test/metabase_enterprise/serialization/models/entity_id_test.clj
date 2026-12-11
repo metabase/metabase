@@ -84,14 +84,19 @@
     :model/McpQueryHandle
     :model/McpSessionLog
     :model/McpToolCallLog
+    :model/MetadataSyncHashCache
+    :model/MetadataSyncMergedHash
     :model/FieldValues
     :model/MetabotConversation
     :model/MetabotFeedback
     :model/MetabotGroupLimit
     :model/MetabotInstanceLimit
+    :model/MetabotLlmCall
     :model/MetabotMessage
     :model/MetabotPermissions
+    :model/MetabotPromptSnapshot
     :model/MetabotSourceFeedback
+    :model/MetabotToolCall
     :model/MetabotUsedTable
     :model/ModelIndex
     :model/ModelIndexValue
@@ -107,6 +112,7 @@
     :model/OAuthClientEvent
     :model/OAuthRefreshToken
     :model/ParameterCard
+    :model/PermissionPreviewSession
     :model/Permissions
     :model/PermissionsGroup
     :model/PermissionsGroupMembership
@@ -124,6 +130,7 @@
     :model/QueryTable
     :model/RecentViews
     :model/ReplacementRun
+    :model/RemoteSyncObject
     :model/RemoteSyncTask
     :model/RemoteSyncWorktree
     :model/RemoteSyncWorktreeUser

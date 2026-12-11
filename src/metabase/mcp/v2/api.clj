@@ -31,7 +31,7 @@
    [metabase.mcp.v2.tools.learn]
    [metabase.mcp.v2.tools.metric]
    [metabase.mcp.v2.tools.parameters]
-   [metabase.mcp.v2.tools.query]
+   [metabase.mcp.v2.tools.query :as tools.query]
    [metabase.mcp.v2.tools.question]
    [metabase.mcp.v2.tools.search]
    [metabase.mcp.v2.tools.subscription]
@@ -41,11 +41,32 @@
 
 (set! *warn-on-reflection* true)
 
+;;; ---------------------------------------------- JSON-text query mode --------------------------------------------
+
+(def ^:private query-json-text-tools
+  "The tools that get the JSON-text query mode a session opts in to at initialization, each with the arguments in
+   which the string \"null\" means omitted. For each tool, `tools/list` publishes its `:json-string-object-args` as
+   JSON text, and `tools/call` drops those placeholders before the tool sees its arguments."
+  {"execute_query" tools.query/query-input-keys})
+
+(defn- without-null-placeholders
+  "`arguments` of `tool-name` without the placeholder \"null\" that some JSON-text clients send for unused ones."
+  [arguments tool-name]
+  (reduce (fn [args k]
+            (cond-> args
+              (= "null" (get args k)) (dissoc k)))
+          arguments
+          (get query-json-text-tools tool-name)))
+
 ;;; ------------------------------------------------ Method dispatch -----------------------------------------------
 
 (defn- handle-tools-list [id _params session-id]
-  (let [supports-mcp-ui? (mcp.session/supports-mcp-ui? session-id)]
-    (transport/jsonrpc-response id {:tools (registry/list-tools {:supports-mcp-ui? supports-mcp-ui?})})))
+  (let [options (cond-> {:supports-mcp-ui?        (mcp.session/supports-mcp-ui? session-id)
+                         :standard-input-schemas? (mcp.session/standard-input-schemas? session-id)
+                         :json-string-objects?    (mcp.session/classic-copilot-studio? session-id)}
+                  (mcp.session/query-json-text? session-id)
+                  (assoc :json-string-tool-names (set (keys query-json-text-tools))))]
+    (transport/jsonrpc-response id {:tools (registry/list-tools options)})))
 
 (defn- step-up-scopes
   "The `scope` an `insufficient_scope` challenge asks for: the `surface-scopes` that are `required` or that
@@ -72,7 +93,8 @@
 
 (defn- handle-tools-call [id params session-id token-scopes request-context]
   (let [tool-name        (:name params)
-        arguments        (or (:arguments params) {})
+        arguments        (cond-> (or (:arguments params) {})
+                           (mcp.session/query-json-text? session-id) (without-null-placeholders tool-name))
         ;; RC clients carry their identity per-call in `_meta`; the usage recorder falls back to
         ;; the session's stored identity when it's absent.
         client-info      (get-in params [:_meta :io.modelcontextprotocol/clientInfo])
@@ -82,9 +104,10 @@
                             session-id
                             tool-name
                             arguments
-                            {:client-info      client-info
-                             :supports-mcp-ui? supports-mcp-ui?
-                             :request-context  request-context})]
+                            {:client-info            client-info
+                             :supports-mcp-ui?       supports-mcp-ui?
+                             :classic-copilot-studio? (mcp.session/classic-copilot-studio? session-id)
+                             :request-context        request-context})]
     (if-let [{:keys [code message insufficient-scope]} error]
       (cond-> (transport/jsonrpc-error id code message)
         insufficient-scope (with-step-up-challenge token-scopes insufficient-scope))

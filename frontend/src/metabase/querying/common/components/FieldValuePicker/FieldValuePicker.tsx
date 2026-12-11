@@ -22,8 +22,11 @@ export interface FieldValuePickerProps {
   nothingFoundMessage?: string;
   autoFocus?: boolean;
   canListValues?: boolean;
+  /** Whether to show the search picker when the list picker does not apply. It does not decide whether typed text is sent to `useSearchFieldValues`; `canSearchOnServer` does. */
   canSearchValues?: boolean;
   canRemapValues?: boolean;
+  /** Whether the picker sends typed text to `useSearchFieldValues`. When false, it filters the values from `useGetFieldValues` by the typed text, matching each value and its label. Defaults to true. */
+  canSearchOnServer?: boolean;
   comboboxProps?: ComboboxProps;
   parseValue?: (rawValue: string) => string | null;
   useGetFieldValues: (args: UseGetFieldValuesArgs) => UseGetFieldValuesResult;
@@ -45,6 +48,7 @@ export function FieldValuePicker({
   canListValues = false,
   canSearchValues = false,
   canRemapValues = false,
+  canSearchOnServer = true,
   comboboxProps,
   parseValue,
   useGetFieldValues,
@@ -80,6 +84,7 @@ export function FieldValuePicker({
     return (
       <SearchValuePicker
         canRemapValues={canRemapValues}
+        canSearchOnServer={canSearchOnServer}
         fieldValues={fieldData?.values ?? []}
         selectedValues={selectedValues}
         placeholder={searchPlaceholder}

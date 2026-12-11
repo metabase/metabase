@@ -5,8 +5,10 @@
   (:require
    [clojure.java.io :as io]
    [metabase.appearance.core :as appearance]
+   [metabase.channel.shared :as channel.shared]
    [metabase.util :as u])
   (:import
+   (java.io FileOutputStream)
    (java.util Arrays)
    (org.apache.commons.io IOUtils)
    (org.fit.cssbox.misc Base64Coder)))
@@ -29,16 +31,13 @@
 (defn- mb-hash-str [image-hash]
   (str image-hash "@metabase"))
 
-(defn- write-byte-array-to-temp-file
-  [^bytes img-bytes]
-  (let [f (doto (java.io.File/createTempFile (str (u/slugify (appearance/application-name)) "_channel_image_") ".png")
-            .deleteOnExit)]
-    (with-open [fos (java.io.FileOutputStream. f)]
+(defn image-url!
+  "Write the PNG `img-bytes` to a new file in `dir` and return its URL, for an email part that attaches the image."
+  [dir ^bytes img-bytes]
+  (let [f (channel.shared/attachment-file! dir (str (u/slugify (appearance/application-name)) "_channel_image_") ".png")]
+    (with-open [fos (FileOutputStream. f)]
       (.write fos img-bytes))
-    f))
-
-(defn- byte-array->url [^bytes img-bytes]
-  (-> img-bytes write-byte-array-to-temp-file io/as-url))
+    (io/as-url f)))
 
 (defn render-img-data-uri
   "Takes a PNG byte array and returns a Base64 encoded URI"
@@ -63,10 +62,9 @@
 
 (defmethod make-image-bundle [:attachment (class (byte-array 0))]
   [render-type image-bytes]
-  (let [image-url (byte-array->url image-bytes)
-        content-id (mb-hash-str (hash-bytes image-bytes))]
+  (let [content-id (mb-hash-str (hash-bytes image-bytes))]
     {:content-id  content-id
-     :image-url   image-url
+     :image-bytes image-bytes
      :image-src   (content-id-reference content-id)
      :render-type render-type}))
 
@@ -119,8 +117,9 @@
     :inline     (make-image-bundle render-type attached-url)))
 
 (defn image-bundle->attachment
-  "Convert an image bundle into an email attachment."
-  [{:keys [render-type content-id image-url]}]
+  "Convert an image bundle into an email attachment: a map of its content id to its URL, or to its PNG bytes, which
+  [[image-url!]] writes to a file."
+  [{:keys [render-type content-id image-url image-bytes]}]
   (case render-type
-    :attachment {content-id image-url}
+    :attachment {content-id (or image-bytes image-url)}
     :inline     nil))

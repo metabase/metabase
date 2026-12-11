@@ -1,7 +1,10 @@
 (ns metabase.metabot.tools.write-dashboard-test
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [malli.core :as mc]
+   [malli.json-schema :as mjs]
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -10,6 +13,7 @@
    [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.scope :as scope]
+   [metabase.metabot.self.schema :as self.schema]
    [metabase.metabot.skills :as skills]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.toolkit.dashboard-ops :as dashboard-ops]
@@ -17,6 +21,7 @@
    [metabase.metabot.tools :as metabot.tools]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
+   [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.save-entity :as save-entity]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.write-dashboard :as write-dashboard]
@@ -29,6 +34,7 @@
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.json-schema :as mu.json-schema]
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
@@ -267,6 +273,22 @@
         (testing "a chart added twice in one conversation becomes one question on two dashcards"
           (is (= 1 (t2/count :model/Card :dashboard_id dash-id)))
           (is (= 2 (count (dashcards dash-id)))))))))
+
+(deftest retry-reuses-native-question-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-temp [:model/Dashboard           {dash-id :id}  {:name "Venues"}
+                   :model/MetabotConversation {convo-id :id} {:user_id (mt/user->id :crowberto)}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [sql "SELECT COUNT(*) FROM VENUES"]
+          (binding [shared/*memory-atom* (chart-memory convo-id (lib/native-query (mt/metadata-provider) sql))]
+            (dotimes [_ 2]
+              (call {:dashboard_id dash-id
+                     :ops          [{:op "add_card", :id -1, :chart_id "A", :name "Venue count"}]})))
+          (testing "a chart of a SQL query, added twice in one conversation, becomes one question on two dashcards"
+            (is (= 1 (t2/count :model/Card :dashboard_id dash-id)))
+            (is (= 2 (count (dashcards dash-id))))
+            (is (= sql (-> (t2/select-one-fn :dataset_query :model/Card :dashboard_id dash-id)
+                           lib/raw-native-query)))))))))
 
 (deftest reused-question-keeps-its-name-test
   (mt/with-model-cleanup [:model/Card]
@@ -860,11 +882,13 @@
                      calls!         (fn [prefix n]
                                       (let [chart-ids    (mapv #(str prefix "-" %) (range n))
                                             dashboard-id (new-dashboard!)]
-                                        (binding [shared/*memory-atom* (charts-memory convo chart-ids)]
-                                          (t2/with-call-count [call-count]
-                                            (lib-be/with-metadata-provider-cache
-                                              (call {:dashboard_id dashboard-id, :ops (add-chart-ops chart-ids 100)}))
-                                            (call-count)))))
+                                        ;; A chat turn shares one metadata provider cache across its tool calls, so
+                                        ;; the charts a turn built carry the provider this call reads.
+                                        (lib-be/with-metadata-provider-cache
+                                          (binding [shared/*memory-atom* (charts-memory convo chart-ids)]
+                                            (t2/with-call-count [call-count]
+                                              (call {:dashboard_id dashboard-id, :ops (add-chart-ops chart-ids 100)})
+                                              (call-count))))))
                      reference!     (fn [n]
                                       (let [dashboard-id (new-dashboard!)
                                             rows         (mapv #(queries.card/new-card-row
@@ -1524,6 +1548,268 @@
         (is (not (mr/validate args-schema {:name "x", :ops [op]})) (:op op))))
     (testing "the other ops are offered, a chart source included"
       (is (mr/validate args-schema {:name "x", :ops [{:op "add_card", :id -1, :chart_id "A", :name "y"}]})))))
+
+;;; ------------------------------------------- Null fields and flat ops -------------------------------------------
+
+(defn- boundary-error
+  "The error text the model gets for a `write_dashboard` call with `args` through the agent tool boundary, or nil when
+  the call is accepted."
+  [args]
+  (binding [scope/*current-user-scope* #{"*"}]
+    (test-util/tool-boundary-error "write_dashboard" #'write-dashboard/write-dashboard-tool args)))
+
+(def ^:private op-entries
+  "Op name to the `[key properties schema]` entries of its map, from the private op schema of the tool."
+  (into {}
+        (for [[op-name op-map] (drop 2 @#'write-dashboard/op-schema)]
+          [op-name (mc/children (mc/schema op-map))])))
+
+(def ^:private op-fields
+  "Op name to the set of its fields."
+  (update-vals op-entries #(set (map first %))))
+
+(def ^:private optional-fields
+  "Op name to the set of its optional fields."
+  (update-vals op-entries #(set (for [[k props] % :when (:optional props)] k))))
+
+(def ^:private minimal-ops
+  "A minimal valid op of each name."
+  {"add_card"         {:op "add_card", :id -1, :card_id 1}
+   "add_text"         {:op "add_text", :id -1, :markdown "Hi"}
+   "add_heading"      {:op "add_heading", :id -1, :text "Hi"}
+   "add_link"         {:op "add_link", :id -1, :url "https://example.com"}
+   "duplicate_card"   {:op "duplicate_card", :id -1, :dashcard_id 1}
+   "replace_card"     {:op "replace_card", :dashcard_id 1, :card_id 2}
+   "move"             {:op "move", :dashcard_id 1}
+   "resize"           {:op "resize", :dashcard_id 1, :size {:size_x 4, :size_y 3}}
+   "remove"           {:op "remove", :dashcard_id 1}
+   "set_series"       {:op "set_series", :dashcard_id 1, :card_ids []}
+   "add_tab"          {:op "add_tab", :id -1, :name "Tab"}
+   "rename_tab"       {:op "rename_tab", :tab_id 1, :name "Tab"}
+   "move_tab"         {:op "move_tab", :tab_id 1, :index 0}
+   "duplicate_tab"    {:op "duplicate_tab", :id -1, :tab_id 1}
+   "remove_tab"       {:op "remove_tab", :tab_id 1}
+   "add_parameter"    {:op "add_parameter", :parameter_id "p", :name "P"}
+   "update_parameter" {:op "update_parameter", :parameter_id "p"}
+   "remove_parameter" {:op "remove_parameter", :parameter_id "p"}
+   "move_parameter"   {:op "move_parameter", :parameter_id "p", :index 0}
+   "wire_parameter"   {:op "wire_parameter", :parameter_id "p", :dashcard_id 1, :target_field 1}
+   "unwire_parameter" {:op "unwire_parameter", :parameter_id "p"}})
+
+(defn- argument-error
+  "The text of the argument error for `args` at the tool boundary's check, or nil when they pass it."
+  [args]
+  (try
+    (#'tools.runtime/validated-args (tools.core/declaration write-dashboard/write-dashboard-tool) args)
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      (ex-message e))))
+
+(defn- published-ops
+  "The JSON Schema of the `ops` argument, as the model receives it."
+  []
+  (-> (metabot.tools/->entries [#'metabot.tools/write-dashboard-tool] (atom {}) nil :internal)
+      (get "write_dashboard")
+      self.schema/tool-function
+      (get-in [:parameters :properties :ops])))
+
+(defn- op-lines
+  "The op lines of the `ops` description: op name to `{:required #{...}, :optional #{...}}`, the fields its line names.
+  A field marked `?`, or one of the alternatives joined by `or`, counts as optional. The field list ends at the first
+  period."
+  [description]
+  (into {}
+        (for [[_ op-name text] (re-seq #"(?m)^- ([a-z_]+): (.*)$" description)
+              :let [field-list (first (str/split text #"\." 2))
+                    segments   (str/split field-list #", ")
+                    names      (fn [segment] (set (remove #{"or" "and"} (re-seq #"[A-Za-z_]+" segment))))]]
+          [op-name (reduce (fn [acc segment]
+                             (cond
+                               (str/includes? segment " or ")  (update acc :optional into (names segment))
+                               (str/ends-with? segment "?")    (update acc :optional into (names segment))
+                               :else                           (update acc :required into (names segment))))
+                           {:required #{}, :optional #{}}
+                           segments)])))
+
+(deftest move-with-null-fields-of-other-ops-test
+  (testing "a move whose fields of other ops are null passes the check and moves the card"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mt/with-temp [:model/Dashboard     {dash-id :id}     {}
+                     :model/DashboardCard {dashcard-id :id} {:dashboard_id dash-id, :row 0, :col 0, :size_x 4, :size_y 3
+                                                             :visualization_settings {:virtual_card {:display "text"}}}]
+        (is (nil? (boundary-error {:dashboard_id dash-id
+                                   :ops          [{:op       "move", :dashcard_id dashcard-id
+                                                   :position {:row 2, :col 6}
+                                                   :markdown nil, :card_id nil, :id nil, :size nil, :text nil}]})))
+        (is (=? {:row 2, :col 6} (t2/select-one :model/DashboardCard :id dashcard-id)))))))
+
+(deftest ^:parallel every-op-accepts-null-fields-of-other-ops-test
+  (testing "the table covers every op"
+    (is (= (set (keys op-fields)) (set (keys minimal-ops)))))
+  (let [all-fields (reduce into #{} (vals op-fields))]
+    (doseq [[op-name op] minimal-ops]
+      (testing op-name
+        (testing "the minimal op is valid"
+          (is (nil? (argument-error {:name "x", :ops [op]}))))
+        (testing "and stays valid with null for every field it does not set, those of the other ops included"
+          (is (nil? (argument-error {:name "x"
+                                     :ops  [(merge (zipmap (remove (set (keys op)) all-fields) (repeat nil))
+                                                   op)]}))))))))
+
+(deftest ^:parallel wrong-field-lists-the-op-fields-test
+  (testing "a field of another op, with a value, names the path and the fields of the op"
+    (is (= (str "Invalid tool arguments: `ops[0].markdown` is not taken by `move`, which takes only `op`,"
+                " `dashcard_id`, `tab` and `position`; received a string.")
+           (boundary-error {:dashboard_id 1, :ops [{:op "move", :dashcard_id 1, :markdown "x"}]})))))
+
+(deftest ^:parallel wrong-field-with-null-elsewhere-test
+  (testing "only nulls are removed: a wrong field with a value still fails, and only it is named"
+    (is (= (str "Invalid tool arguments: `ops[0].markdown` is not taken by `move`, which takes only `op`,"
+                " `dashcard_id`, `tab` and `position`; received a string.")
+           (argument-error {:dashboard_id 1, :ops [{:op "move", :dashcard_id 1, :markdown "x", :text nil}]})))))
+
+(deftest ^:parallel other-op-errors-keep-their-text-test
+  (testing "a missing required field"
+    (is (= "Invalid tool arguments: `ops[0].size` is required."
+           (argument-error {:dashboard_id 1, :ops [{:op "resize", :dashcard_id 1}]}))))
+  (testing "a wrong type"
+    (is (= "Invalid tool arguments: `ops[0].dashcard_id` should be an integer; received a string."
+           (argument-error {:dashboard_id 1, :ops [{:op "move", :dashcard_id "x"}]}))))
+  (testing "an excluded op stays refused when the fields of other ops are null"
+    (is (str/starts-with? (argument-error {:name "x", :ops [{:op "add_iframe", :id -1, :src "x", :markdown nil}]})
+                          "Invalid tool arguments: `ops[0].op` should be one of: add_card, ")))
+  (testing "an op that is not an object"
+    (is (= (str "Invalid tool arguments: `ops[0]` should be one of: add_card, add_text, add_heading, add_link,"
+                " duplicate_card, replace_card, move, resize, remove, set_series, add_tab, rename_tab, move_tab,"
+                " duplicate_tab, remove_tab, add_parameter, update_parameter, remove_parameter, move_parameter,"
+                " wire_parameter, unwire_parameter; received a string.")
+           (argument-error {:dashboard_id 1, :ops ["move"]})))))
+
+(deftest ^:parallel required-field-sent-as-null-is-left-out-test
+  (is (= "Invalid tool arguments: `ops[0].markdown` is required."
+         (argument-error {:dashboard_id 1, :ops [{:op "add_text", :id -1, :markdown nil}]}))))
+
+(deftest ^:parallel op-bounds-test
+  (let [move-to (fn [col] {:dashboard_id 1, :ops [{:op "move", :dashcard_id 1, :position {:row 0, :col col}}]})
+        resize  (fn [width] {:dashboard_id 1, :ops [{:op "resize", :dashcard_id 1, :size {:size_x width, :size_y 2}}]})
+        add-tab (fn [id] {:dashboard_id 1, :ops [{:op "add_tab", :id id, :name "Tab"}]})]
+    (testing "col: 23 is the last column"
+      (is (nil? (argument-error (move-to 23))))
+      (is (some? (argument-error (move-to 24)))))
+    (testing "size_x: 24 is the full width"
+      (is (nil? (argument-error (resize 24))))
+      (is (some? (argument-error (resize 25)))))
+    (testing "a new id is negative"
+      (is (nil? (argument-error (add-tab -1))))
+      (is (some? (argument-error (add-tab 0)))))))
+
+(deftest ^:parallel flat-ops-schema-matches-malli-test
+  (let [{:keys [items description]} (published-ops)
+        properties                  (:properties items)]
+    (testing "the items are one flat object"
+      (is (= "object" (:type items)))
+      (is (= ["op"] (:required items)))
+      (is (not-any? #(contains? items %) [:anyOf :oneOf :allOf])))
+    (testing "`op` lists every op"
+      (is (= (set (keys op-fields)) (set (get-in properties [:op :enum])))))
+    (testing "the properties are the union of the fields of the ops"
+      (is (= (reduce into #{} (vals op-fields)) (set (keys properties)))))
+    (testing "`op` is the first property"
+      (is (= :op (first (keys properties)))))
+    (testing "every field with a description is a property"
+      (is (set/subset? (set (keys @#'write-dashboard/field-descriptions))
+                       (set (keys properties)))))
+    (testing "the description header says what `?` and `or` mean"
+      (is (str/includes? (first (str/split-lines description)) "(? = optional; `a or b` = exactly one of them)")))
+    (testing "the bounds of a nested field are kept"
+      (is (= 23 (get-in properties [:position :properties :col :maximum]))))
+    (testing "the description has one line for each op"
+      (is (= (set (keys op-fields)) (set (keys (op-lines description))))))
+    (doseq [[op-name {:keys [required optional]}] (op-lines description)
+            :let [fields (disj (op-fields op-name) :op)]]
+      (testing (str "the line of " op-name)
+        (testing "names exactly the fields of the op"
+          (is (= (set (map name fields)) (into required optional))))
+        (testing "names as required only the required fields"
+          (is (= (set (map name (remove (optional-fields op-name) fields))) required)))))
+    (testing "the op lines keep the facts that must stay"
+      (is (str/includes? description "Archives the subscriptions that set a value for it."))
+      (is (str/includes? description "resets series, filter connections and visualization settings")))))
+
+(deftest ^:parallel flat-ops-fields-agree-on-type-test
+  (let [properties (get-in (published-ops) [:items :properties])]
+    (testing "every op that has a field gives it the published type and enum"
+      (is (seq properties))
+      (doseq [[op-name entries] op-entries
+              [k _ child]        entries
+              :when (not= :op k)
+              :let [json      (mjs/transform (cond-> child (= :maybe (mc/type child)) (-> mc/children first)))
+                    published (get properties k)]]
+        (testing (str op-name " " k)
+          (is (= (:enum json) (some->> (:enum published) (remove nil?))))
+          (is (= (:type json) (some->> (:type published) (remove #{"null"}) first))))))))
+
+(deftest ^:parallel flat-ops-optional-fields-are-nullable-test
+  (let [properties (get-in (published-ops) [:items :properties])]
+    (is (seq properties))
+    (doseq [[k property] (dissoc properties :op)]
+      (testing k
+        (is (or (every? mu.json-schema/annotation-keys (keys property))
+                (not= property (mu.json-schema/non-nullable property))))))))
+
+(deftest ^:parallel flat-op-fields-of-any-shape-accept-null-test
+  (let [properties (:properties (#'write-dashboard/flat-op-json-schema
+                                 [:multi {:dispatch :op}
+                                  ["a" [:map
+                                        [:op [:= "a"]]
+                                        [:either {:optional true} [:maybe [:or :int :string]]]
+                                        [:fixed {:optional true} [:maybe [:= "x"]]]
+                                        [:anything {:optional true} [:maybe :any]]]]]))]
+    (testing "a union of types takes null into its type array"
+      (is (= {:type ["integer" "string" "null"]} (:either properties))))
+    (testing "a schema that a type array cannot hold gets a null branch"
+      (is (= {:anyOf [{:const "x"} {:type "null"}]} (:fixed properties))))
+    (testing "a schema that accepts anything stays as it is"
+      (is (= {} (:anything properties))))))
+
+(deftest ^:parallel write-dashboard-description-keeps-must-stay-text-test
+  (let [description (:description (tools.core/declaration write-dashboard/write-dashboard-tool))]
+    (doseq [text ["don't ask the user to confirm first"
+                  "charts or questions"
+                  "Tell the user what changed and link the dashboard"
+                  "load the `write-dashboard` skill"]]
+      (testing text
+        (is (str/includes? description text))))))
+
+(deftest rename-with-no-ops-test
+  (testing "`ops` null or empty with a new name renames the dashboard and adds no card"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (doseq [ops [nil []]]
+        (mt/with-temp [:model/Dashboard {dash-id :id} {:name "Old"}]
+          (testing (pr-str ops)
+            (is (nil? (boundary-error {:dashboard_id dash-id, :name "New", :ops ops})))
+            (is (= "New" (t2/select-one-fn :name :model/Dashboard :id dash-id)))
+            (is (empty? (dashcards dash-id)))))))))
+
+(deftest null-default-is-left-out-test
+  (testing "a null `default` leaves the stored default; only `clear` removes it"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mt/with-temp [:model/Dashboard {dash-id :id} {:parameters [{:id        "p"
+                                                                   :name      "P"
+                                                                   :slug      "p"
+                                                                   :type      "string/="
+                                                                   :sectionId "string"
+                                                                   :default   ["a"]}]}]
+        (let [parameter #(first (t2/select-one-fn :parameters :model/Dashboard :id dash-id))]
+          (is (nil? (boundary-error {:dashboard_id dash-id
+                                     :ops          [{:op           "update_parameter"
+                                                     :parameter_id "p"
+                                                     :name         "Q"
+                                                     :default      nil}]})))
+          (is (=? {:name "Q", :default ["a"]} (parameter)))
+          (is (nil? (boundary-error {:dashboard_id dash-id
+                                     :ops          [{:op "update_parameter", :parameter_id "p", :clear ["default"]}]})))
+          (is (=? {:default (symbol "nil #_\"key is not present.\"")} (parameter))))))))
 
 ;;; ------------------------------------------------- Profiles -----------------------------------------------------
 

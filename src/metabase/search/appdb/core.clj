@@ -18,6 +18,8 @@
    [metabase.search.hierarchy :as search.hierarchy]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.instrumentation :as search.instrumentation]
+   [metabase.search.scoring :as scoring]
    [metabase.search.util :as search.util]
    [metabase.settings.core :as setting]
    [metabase.tracing.core :as tracing]
@@ -43,13 +45,6 @@
 
 (defmethod search.engine/supported-engine? :search.engine/appdb [_]
   (supported-db? (mdb/db-type)))
-
-(defmethod search.engine/disjunction :search.engine/appdb [_ terms]
-  (when (seq terms)
-    (if (or (#{:h2 :mysql} (mdb/db-type))
-            (= 1 (count terms)))
-      terms
-      [(str/join " OR " (map #(str "(" % ")") terms))])))
 
 (defn- parse-datetime [s]
   (when s (OffsetDateTime/parse s)))
@@ -85,9 +80,11 @@
 (defn- query-index
   [table {:keys [search-string] :as search-ctx}]
   (let [weights     (search.config/weights search-ctx)
-        percentiles (view-count-percentiles search.config/view-count-scaling-percentile)
+        percentiles (when-not (scoring/no-scoring-required? search-ctx)
+                      (view-count-percentiles search.config/view-count-scaling-percentile))
         scorers     (search.scoring/scorers search-ctx percentiles)]
-    (->> (search.db/scored-search-rows table search-ctx search-string scorers)
+    (->> (search.instrumentation/with-stage search-ctx :query
+           #(search.db/scored-search-rows table search-ctx search-string scorers))
          (map (partial rehydrate weights (keys scorers))))))
 
 (defn- results

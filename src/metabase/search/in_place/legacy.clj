@@ -97,6 +97,7 @@
    :collection_type     :text
    :collection_location :text
    :collection_authority_level :text
+   :collection_is_remote_synced :boolean
    :archived_directly   :boolean
    ;; returned for Card and Dashboard
    :collection_position :integer
@@ -138,7 +139,6 @@
    :dataset_query       :text
    ;; returned for Table
    :is_published        :boolean
-   :data_authority      :text
    :data_layer          :text
    ;; returned for DataApp
    :slug                :text
@@ -294,13 +294,13 @@
         columns-to-search (->> all-search-columns
                                (filter (fn [[_k v]] (= v :text)))
                                (map first)
-                               ;; data_authority/data_layer are curation signals, not name/text fields —
-                               ;; exclude them from exact-match ranking (and to keep in-place ordering stable).
+                               ;; data_layer is a curation signal, not a name/text field: exclude it from
+                               ;; exact-match ranking, and to keep in-place ordering stable.
                                ;; data_app_slug repeats a data app's slug.
                                (remove #{:collection_authority_level :moderated_status
                                          :initial_sync_status :pk_ref :location
-                                         :collection_location :data_authority
-                                         :data_layer :document :data_app_slug}))
+                                         :collection_location :data_layer
+                                         :document :data_app_slug}))
         case-clauses      (as-> columns-to-search <>
                             (map (fn [col] [:like [:lower col] match]) <>)
                             (interleave <> (repeat [:inline 0]))
@@ -361,6 +361,7 @@
         [:collection.type :collection_type]
         [:collection.location :collection_location]
         [:collection.authority_level :collection_authority_level]
+        [:collection.is_remote_synced :collection_is_remote_synced]
         [:card.database_id :database_id]
         :dashboard_id
         bookmark-col (dashboardcard-count-col)
@@ -395,7 +396,8 @@
   (conj default-columns :archived_directly :collection_id :collection_position :creator_id bookmark-col
         [:collection.name :collection_name]
         [:collection.type :collection_type]
-        [:collection.authority_level :collection_authority_level]))
+        [:collection.authority_level :collection_authority_level]
+        [:collection.is_remote_synced :collection_is_remote_synced]))
 
 (defmethod columns-for-model "database"
   [_]
@@ -408,6 +410,7 @@
         [:name :collection_name]
         [:type :collection_type]
         [:authority_level :collection_authority_level]
+        [:is_remote_synced :collection_is_remote_synced]
         :archived_directly
         :location
         bookmark-col))
@@ -451,8 +454,8 @@
      :else
      :collection.name] :collection_name]
    [:collection.authority_level :collection_authority_level]
+   [:collection.is_remote_synced :collection_is_remote_synced]
    [:collection.type :collection_type]
-   [:table.data_authority :data_authority]
    [:table.data_layer :data_layer]
    [:db.name :database_name]])
 

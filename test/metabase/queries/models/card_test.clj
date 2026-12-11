@@ -242,6 +242,21 @@
           (is (= 2 (t2/count :model/Action :id [:in [action-id-1 action-id-2]])))
           (is (= 2 (t2/count :model/ImplicitAction :action_id [:in [action-id-1 action-id-2]]))))))))
 
+(deftest revert-with-unchanged-native-query-keeps-result-metadata-test
+  (let [query    (lib/native-query (mt/metadata-provider) "SELECT 1 AS ONE")
+        metadata [{:name         "ONE"
+                   :display_name "ONE"
+                   :base_type    :type/Integer
+                   :field_ref    [:field "ONE" {:base-type :type/Integer}]}]]
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query query :result_metadata metadata}]
+      (testing "a write of the stored query without metadata keeps the stored metadata"
+        (card/update-cards! [{:id card-id :name "Reverted" :dataset_query query}] {:writer :revert})
+        (is (= ["ONE"] (mapv :name (t2/select-one-fn :result_metadata :model/Card :id card-id)))))
+      (testing "a write of another query without metadata does not keep the stored metadata"
+        (card/update-cards! [{:id card-id :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 2 AS TWO")}]
+                            {:writer :revert})
+        (is (not= ["ONE"] (mapv :name (t2/select-one-fn :result_metadata :model/Card :id card-id))))))))
+
 (deftest validate-collection-namespace-test
   (mt/with-temp [:model/Collection {collection-id :id} {:namespace "currency"}]
     (testing "Shouldn't be able to create a Card in a non-normal Collection"
@@ -597,6 +612,34 @@
             (card/delete-cards! [source-card-id])
             (is (= []
                    (t2/select :model/ParameterCard :card_id source-card-id)))))))))
+
+(deftest delete-card-resets-parameters-sourced-from-it-test
+  (testing "deleting Card resets parameters of Dashboards and Cards that take their values from it"
+    (mt/with-temp [:model/Card {source-card-id :id} {}]
+      (mt/with-model-cleanup [:model/Card :model/Dashboard]
+        (let [parameter {:name                 "Category"
+                         :slug                 "category"
+                         :id                   "category"
+                         :type                 :category
+                         :values_source_type   :card
+                         :values_source_config {:card_id source-card-id}}
+              [{card-id :id}] (card/create-cards! [{:creator_id    (mt/user->id :rasta)
+                                                    :database_id   (mt/id)
+                                                    :dataset_query (table-query :venues)
+                                                    :display       :table
+                                                    :name          "Parameterized"
+                                                    :visualization_settings {}
+                                                    :parameters    [parameter]}])
+              [{dashboard-id :id}] (dashboard/create-dashboards! [{:name       "Dashboard"
+                                                                   :creator_id (mt/user->id :rasta)
+                                                                   :parameters [parameter]}])]
+          (card/delete-cards! [source-card-id])
+          (is (= [[nil nil]]
+                 (map (juxt :values_source_type :values_source_config)
+                      (t2/select-one-fn :parameters :model/Card :id card-id))))
+          (is (= [[nil nil]]
+                 (map (juxt :values_source_type :values_source_config)
+                      (t2/select-one-fn :parameters :model/Dashboard :id dashboard-id)))))))))
 
 (deftest do-not-update-parameter-card-if-it-doesn't-change-test
   (testing "Do not update ParameterCard if updating a Dashboard doesn't change the parameters"
@@ -1008,6 +1051,20 @@
             (is (= [[(* 100 75)]]
                    (mt/rows (qp/process-query query))))))))))
 
+(deftest funnel-rows-with-numeric-keys-survive-save-test
+  (testing "funnel rows keyed by numbers keep their keys and names on insert, select and update"
+    (let [rows [{:key 2 :name 2 :enabled true}
+                {:key 1 :name 1 :enabled false}]]
+      (mt/with-temp [:model/Card {card-id :id} {:display                :funnel
+                                                :visualization_settings {:funnel.dimension "STEP"
+                                                                         :funnel.metric    "count"
+                                                                         :funnel.rows      rows}}]
+        (is (= rows
+               (:funnel.rows (t2/select-one-fn :visualization_settings :model/Card :id card-id))))
+        (t2/update! :model/Card :id card-id {:name "Funnel Steps"})
+        (is (= rows
+               (:funnel.rows (t2/select-one-fn :visualization_settings :model/Card :id card-id))))))))
+
 (deftest ^:parallel pie-percent-visibility-normalized-on-select-test
   (testing "the deprecated pie legend settings are normalized to the percent visibility on select"
     (mt/with-temp [:model/Card {card-id :id} {:visualization_settings {:pie.show_legend true}}]
@@ -1170,7 +1227,7 @@
                                      :cache_hit    false
                                      :running_time 950}]
         (is (= 50 (-> card (t2/hydrate :average_query_time) :average_query_time int)))
-        (is (= (.withNano yesterday 0)
+        (is (= (.withNano ^java.time.OffsetDateTime yesterday 0)
                (-> (-> card (t2/hydrate :last_query_start) :last_query_start)
                    t/offset-date-time
                    (.withNano 0))))))))
@@ -1420,12 +1477,14 @@
                                                                                                                                                                                                                                                                                                                   :dashboard_id dash-id
                                                                                                                                                                                                                                                                                                                   :collection_id nil))])))))
         (testing "But you can insert a card with the *same* collection_id"
-          (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
-                                                                                                                                                                                                                                                                                            :dashboard_id dash-id
-                                                                                                                                                                                                                                                                                            :collection_id coll-id))])))
+          (is (=? {:dashboard_id dash-id, :collection_id coll-id}
+                  (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
+                                                                                                                                                                                                                                                                                                    :dashboard_id dash-id
+                                                                                                                                                                                                                                                                                                    :collection_id coll-id))])))))
         (testing "... or no collection_id"
-          (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
-                                                                                                                                                                                                                                                                                            :dashboard_id dash-id))]))))
+          (is (=? {:dashboard_id dash-id, :collection_id coll-id}
+                  (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
+                                                                                                                                                                                                                                                                                                    :dashboard_id dash-id))]))))))
       (testing "You can't insert a card with a type other than `:question` as a dashboard-internal card"
         (testing "invalid"
           (doseq [invalid-type (disj queries.schema/card-types :question)]
@@ -2492,14 +2551,14 @@
 (deftest published-update-statement-count-test
   (testing "updating Cards as a user takes as many statements for many Cards as for few, for each kind of change"
     (mt/with-temp [:model/Collection {collection-id :id} {}]
-      (let [update (fn [changes n]
-                     (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
-                       (mt/with-current-user (mt/user->id :crowberto)
-                         (statement-count #(card/update-cards! (mapv (fn [id] (assoc changes :id id)) ids))))))]
+      (let [update-cards (fn [changes n]
+                           (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
+                             (mt/with-current-user (mt/user->id :crowberto)
+                               (statement-count #(card/update-cards! (mapv (fn [id] (assoc changes :id id)) ids))))))]
         (doseq [changes [{:name "Renamed"} {:display :bar} {:description "described"}]]
           (testing (pr-str (keys changes))
-            (update changes 2)
-            (is (= (update changes 2) (update changes 6)))))))))
+            (update-cards changes 2)
+            (is (= (update-cards changes 2) (update-cards changes 6)))))))))
 
 (deftest published-delete-statement-count-test
   (testing "deleting Cards as a user takes as many statements for many Cards as for few"
@@ -2534,24 +2593,24 @@
 (deftest card-hooks-run-no-statement-test
   (testing "plain writes of Cards take as many statements for many Cards as for few, since the hooks run none"
     (mt/with-temp [:model/Collection {collection-id :id} {}]
-      (let [insert (fn [n]
-                     (statement-count #(t2/insert! :model/Card (cards-with-metadata n collection-id))))
-            update (fn [n]
-                     (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
-                       (statement-count #(t2/update! :model/Card :id [:in ids] {:name "Renamed"}))))
-            delete (fn [n]
-                     (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
-                       (mt/with-dynamic-fn-redefs [card/delete-card-tests-for-cards! (fn [_card-id] nil)]
-                         (statement-count #(t2/delete! :model/Card :id [:in ids])))))]
+      (let [insert-cards (fn [n]
+                           (statement-count #(t2/insert! :model/Card (cards-with-metadata n collection-id))))
+            update-cards (fn [n]
+                           (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
+                             (statement-count #(t2/update! :model/Card :id [:in ids] {:name "Renamed"}))))
+            delete-cards (fn [n]
+                           (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
+                             (mt/with-dynamic-fn-redefs [card/delete-card-tests-for-cards! (fn [_card-id] nil)]
+                               (statement-count #(t2/delete! :model/Card :id [:in ids])))))]
         (testing "inserting"
-          (insert 2)
-          (is (= (insert 2) (insert 6))))
+          (insert-cards 2)
+          (is (= (insert-cards 2) (insert-cards 6))))
         (testing "updating"
-          (update 2)
-          (is (= (update 2) (update 6))))
+          (update-cards 2)
+          (is (= (update-cards 2) (update-cards 6))))
         (testing "deleting"
-          (delete 2)
-          (is (= (delete 2) (delete 6))))))))
+          (delete-cards 2)
+          (is (= (delete-cards 2) (delete-cards 6))))))))
 
 (deftest create-cards-virtual-database-source-card-test
   (testing "create-cards! stores the database and table of the source card for a legacy query on the virtual database"
@@ -2844,3 +2903,47 @@
             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                           :perms/create-queries :query-builder-and-native}
               (is (= [true false] (mapv mi/can-query? (t2/hydrate [card hidden] :can_query)))))))))))
+
+(deftest result-metadata-remap-dictionaries-test
+  (testing "A Card's result_metadata never carries the remap dictionaries of its columns"
+    (mt/with-column-remappings [venues.category_id {4 "SECRET-FOO", 11 "SECRET-BAR"}
+                                venues.price       categories.name]
+      (let [mp        (mt/metadata-provider)
+            query     (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                          (lib/with-fields [(lib.metadata/field mp (mt/id :venues :id))
+                                            (lib.metadata/field mp (mt/id :venues :category_id))])
+                          (lib/order-by (lib.metadata/field mp (mt/id :venues :id)))
+                          (lib/limit 2))
+            internal  {:lib/type              :metadata.column.remapping/internal
+                       :id                    1
+                       :name                  "Category ID [internal remap]"
+                       :values                [4 11]
+                       :human-readable-values ["SECRET-FOO" "SECRET-BAR"]}
+            external  {:lib/type :metadata.column.remapping/external
+                       :id       2
+                       :name     "Price [external remap]"
+                       :field-id (mt/id :categories :name)}
+            remapped  (mapv #(assoc % :lib/internal-remap internal, :lib/external-remap external)
+                            (qp.preprocess/query->expected-cols query))
+            remap-keys (fn [x]
+                         (->> (tree-seq coll? seq x)
+                              (filter map?)
+                              (mapcat keys)
+                              (filter #{:lib/internal-remap :lib/external-remap})))]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query query, :result_metadata remapped}]
+          (testing "saving drops them"
+            (let [stored (:result_metadata (t2/query-one {:select [:result_metadata]
+                                                          :from   [:report_card]
+                                                          :where  [:= :id card-id]}))]
+              (is (not-any? #(str/includes? stored %) ["internal-remap" "external-remap" "SECRET-FOO"]))))
+          (testing "a value stored before they were dropped is read without them"
+            (t2/query-one {:update :report_card
+                           :set    {:result_metadata (json/encode remapped)}
+                           :where  [:= :id card-id]})
+            (is (empty? (remap-keys (t2/select-one-fn :result_metadata :model/Card :id card-id))))
+            (let [response (mt/user-http-request :rasta :get 200 (str "card/" card-id))]
+              (is (seq (:result_metadata response)))
+              (is (not (str/includes? (pr-str response) "SECRET-FOO")))))
+          (testing "a query on the Card still adds the internal remap's display values"
+            (is (= [[1 4 "SECRET-FOO"] [2 11 "SECRET-BAR"]]
+                   (mt/rows (qp/process-query (lib/query mp (lib.metadata/card mp card-id))))))))))))

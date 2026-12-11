@@ -10,6 +10,7 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
+  act,
   renderWithProviders,
   screen,
   waitFor,
@@ -25,6 +26,7 @@ import type {
 } from "metabase-types/api";
 import {
   createMockTokenFeatures,
+  createMockUser,
   createMockVersion,
 } from "metabase-types/api/mocks";
 import {
@@ -33,6 +35,7 @@ import {
 } from "metabase-types/api/mocks/security-center";
 
 import * as analytics from "../../analytics";
+import { REFRESH_POLLING_INTERVAL_MS } from "../hooks/use-health-checks";
 
 import { HealthChecksPage } from "./HealthChecksPage";
 
@@ -71,11 +74,18 @@ const PASSING_CHECK = createMockHealthCheck({
 
 interface SetupOpts {
   checks: HealthCheck[];
+  refreshing?: boolean;
   showMetabaseLinks?: boolean;
+  isAdmin?: boolean;
 }
 
-const setup = async ({ checks, showMetabaseLinks = true }: SetupOpts) => {
-  setupHealthChecksEndpoint(checks);
+const setup = async ({
+  checks,
+  refreshing = false,
+  showMetabaseLinks = true,
+  isAdmin = true,
+}: SetupOpts) => {
+  setupHealthChecksEndpoint(checks, { refreshing });
 
   const settings = mockSettings({
     version: createMockVersion({ tag: "v1.59.3" }),
@@ -94,7 +104,16 @@ const setup = async ({ checks, showMetabaseLinks = true }: SetupOpts) => {
         </>
       }
     />,
-    { withRouter: true, storeInitialState: { settings } },
+    {
+      withRouter: true,
+      storeInitialState: {
+        settings,
+        currentUser: createMockUser({
+          is_superuser: isAdmin,
+          permissions: { can_access_monitoring: !isAdmin },
+        }),
+      },
+    },
   );
 
   await waitForLoaderToBeRemoved();
@@ -120,6 +139,7 @@ const showDetails = async (checkId: HealthCheckId) => {
 
 describe("HealthChecksPage", () => {
   afterEach(() => {
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 
@@ -254,6 +274,7 @@ describe("HealthChecksPage", () => {
   it("shows how to fix a failing check and that it needs a restart", async () => {
     await setup({ checks: [FAILING_CHECK] });
 
+    expect(screen.getByText("How to fix")).toBeInTheDocument();
     expect(screen.getByText("Set the encryption key.")).toBeInTheDocument();
     expect(screen.getByText("Requires a restart")).toBeInTheDocument();
   });
@@ -412,6 +433,10 @@ describe("HealthChecksPage", () => {
     { checkId: "scim-provisioning", href: "/admin/settings/authentication" },
     { checkId: "mfa-required", href: "/admin/settings/authentication" },
     { checkId: "supported-version", href: "/admin/settings/updates" },
+    {
+      checkId: "notification-channels",
+      href: "/admin/security-center/advisories?open=notifications",
+    },
   ])("links $checkId to its settings", async ({ checkId, href }) => {
     await setup({ checks: [{ ...FAILING_CHECK, id: checkId }] });
 
@@ -440,12 +465,24 @@ describe("HealthChecksPage", () => {
     );
   });
 
-  it("hides the docs link on white-label instances", async () => {
-    await setup({ checks: [FAILING_CHECK], showMetabaseLinks: false });
+  it("hides the docs link from non-admins on white-label instances", async () => {
+    await setup({
+      checks: [FAILING_CHECK],
+      showMetabaseLinks: false,
+      isAdmin: false,
+    });
 
     expect(
       screen.queryByRole("link", { name: "Read the docs" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps the docs link for admins on white-label instances", async () => {
+    await setup({ checks: [FAILING_CHECK], showMetabaseLinks: false });
+
+    expect(
+      screen.getByRole("link", { name: "Read the docs" }),
+    ).toBeInTheDocument();
   });
 
   it("lists every item even when several items name the same object", async () => {
@@ -508,6 +545,41 @@ describe("HealthChecksPage", () => {
     ).toHaveLength(1);
   });
 
+  it("shows the background refresh running and picks up its result", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    setupRecheckHealthChecksEndpoint([FAILING_CHECK], { refreshing: true });
+    await setup({ checks: [FAILING_CHECK] });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "sync icon Refresh" }),
+      ).toBeDisabled(),
+    );
+    expect(screen.getByText("0 of 1 health checks pass")).toBeInTheDocument();
+
+    setupHealthChecksEndpoint([PASSING_CHECK]);
+    act(() => jest.advanceTimersByTime(REFRESH_POLLING_INTERVAL_MS));
+
+    expect(
+      await screen.findByText("All health checks pass"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    ).toBeEnabled();
+  });
+
+  it("shows a refresh that is already running when the page opens", async () => {
+    await setup({ checks: [FAILING_CHECK], refreshing: true });
+
+    expect(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    ).toBeDisabled();
+  });
+
   it("tracks the refresh click", async () => {
     const track = jest.spyOn(analytics, "trackHealthChecksRefreshClicked");
     setupRecheckHealthChecksEndpoint([FAILING_CHECK]);
@@ -559,5 +631,52 @@ describe("HealthChecksPage", () => {
     expect(
       screen.queryByRole("button", { name: "sync icon Refresh" }),
     ).not.toBeInTheDocument();
+  });
+
+  describe("for a non-admin with the monitoring permission", () => {
+    const ALL_USERS_CHECK: HealthCheck = {
+      ...FAILING_CHECK,
+      id: "all-users-permissions",
+      items: [
+        {
+          status: "fail",
+          entity_type: "database",
+          entity_id: 3,
+          entity_name: "Warehouse",
+        },
+      ],
+    };
+
+    it("shows the checks and who can fix a failing one", async () => {
+      await setup({ checks: [FAILING_CHECK], isAdmin: false });
+
+      expect(screen.getByText("Encryption key")).toBeInTheDocument();
+      expect(screen.getByText("How an admin can fix this")).toBeInTheDocument();
+      expect(screen.queryByText("How to fix")).not.toBeInTheDocument();
+      expect(screen.getByText("Set the encryption key.")).toBeInTheDocument();
+    });
+
+    it("hides Refresh and the links to admin settings", async () => {
+      await setup({
+        checks: [{ ...FAILING_CHECK, id: "https-site-url" }],
+        isAdmin: false,
+      });
+
+      expect(
+        screen.queryByRole("button", { name: "sync icon Refresh" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "Open settings" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("hides the links on the items of a check", async () => {
+      await setup({ checks: [ALL_USERS_CHECK], isAdmin: false });
+      await showDetails("all-users-permissions");
+
+      const row = screen.getByTestId("health-check-item");
+      expect(within(row).getByText("Warehouse")).toBeInTheDocument();
+      expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+    });
   });
 });

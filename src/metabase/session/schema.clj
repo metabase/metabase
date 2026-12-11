@@ -14,10 +14,11 @@
 
 (def ^:private end-reasons
   "Why a session can end (`core_session.end_reason`), one value per path that ends sessions: an admin's revocation,
-  the user's own logout, a password change, the user's or their tenant's deactivation, an SSO logout, a support-access
-  grant's revocation, expiry (its own `expires_at` or `max-session-age`, one reason), or the idle timeout."
-  ["admin" "logout" "password-change" "user-deactivated" "tenant-deactivated" "sso-logout" "support-grant-revoked"
-   "expired" "timed-out"])
+  the user's own logout, a password change, an admin forcing a password reset, the user's or their tenant's
+  deactivation, an SSO logout, a support-access grant's revocation, expiry (its own `expires_at` or
+  `max-session-age`, one reason), or the idle timeout."
+  ["admin" "logout" "password-change" "forced-password-change" "user-deactivated" "tenant-deactivated" "sso-logout"
+   "support-grant-revoked" "expired" "timed-out"])
 
 (mr/def ::end-reason
   (into [:enum] end-reasons))
@@ -77,3 +78,23 @@
    [:max-age-minutes         [:maybe :int]]
    [:enable-tenants?         :boolean]
    [:session-timeout-seconds [:maybe :int]]])
+
+(mr/def ::permission-preview-session
+  "A PermissionPreviewSession as selected from the app DB: every column of `:permission_preview_session`."
+  [:map {:closed true}
+   [:id               ms/PositiveInt]
+   [:user_id          ::lib.schema.id/user]
+   [:token_hash       :string]
+   [:admin_user_id    ::lib.schema.id/user]
+   [:admin_session_id :string]
+   [:expires_at       ms/TemporalInstant]
+   [:created_at       {:optional true} ms/TemporalInstant]])
+
+(mr/def ::permission-preview-session.create
+  "One row of what [[metabase.session.models.permission-preview-session/create-permission-preview-sessions!]] takes."
+  [:map {:closed true}
+   [:user_id          ::lib.schema.id/user]
+   [:token_hash       :string]
+   [:admin_user_id    ::lib.schema.id/user]
+   [:admin_session_id :string]
+   [:expires_at       ms/TemporalInstant]])

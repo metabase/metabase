@@ -3,6 +3,7 @@ import { t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils";
 import { useToast } from "metabase/common/hooks";
+import { getCurrentWorktree } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import {
   useCheckoutWorktreeMutation,
@@ -10,21 +11,21 @@ import {
 } from "metabase-enterprise/api";
 import type {
   RemoteSyncTaskId,
+  RemoteSyncWorktree,
   RemoteSyncWorktreeId,
 } from "metabase-types/api";
 
 import { SyncTaskModal } from "../../components/SyncTaskModal";
-import { getCurrentWorktreeId } from "../../selectors";
 
 type WorktreeCheckout = {
-  currentWorktreeId: RemoteSyncWorktreeId | null;
+  currentWorktree: RemoteSyncWorktree | null;
   checkout: (worktreeId: RemoteSyncWorktreeId) => Promise<void>;
   leave: () => Promise<void>;
   checkoutModal: ReactNode;
 };
 
 export function useWorktreeCheckout(): WorktreeCheckout {
-  const currentWorktreeId = useSelector(getCurrentWorktreeId);
+  const currentWorktree = useSelector(getCurrentWorktree);
   const [checkoutWorktree] = useCheckoutWorktreeMutation();
   const [importChanges] = useImportChangesMutation();
   const [taskId, setTaskId] = useState<RemoteSyncTaskId | null>(null);
@@ -61,10 +62,10 @@ export function useWorktreeCheckout(): WorktreeCheckout {
   };
 
   return {
-    currentWorktreeId,
+    currentWorktree,
     checkout,
     leave,
-    checkoutModal: (
+    checkoutModal: taskId != null && (
       <SyncTaskModal
         title={t`Pulling changes`}
         taskId={taskId}

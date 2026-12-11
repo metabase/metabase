@@ -16,7 +16,7 @@ question_write {"method": "create", "name": "Orders by status",
                              "min_total": {"type": "number", "display_name": "Minimum total", "default": 0}}}}
 ```
 
-Every `{{name}}` in the SQL is a tag. The server extracts them; `template_tags` configures them, keyed by the exact case-sensitive name — naming a tag absent from the SQL is an error. Never supply tag ids (the server mints them). Unconfigured tags are plain text variables.
+Every `{{name}}` in the SQL is a tag. The server extracts them; `template_tags` configures them, keyed by the exact case-sensitive name — naming a tag absent from the SQL is an error. Never supply tag ids (the server mints them). Unconfigured tags are plain text variables, except when you update a card that is a single native SQL query and keep its database: a tag whose name the card already has keeps its stored settings, so a field filter stays a field filter. An entry in `template_tags` replaces all of its tag's settings, so include any default or label you want to keep. A resubmitted field filter loses its stored alias and options, which `template_tags` cannot set, so leave a field filter's entry out while its stored settings still apply. When you move a card to another database, configure its field filters with field ids from that database.
 
 ## Field filter vs raw variable
 
@@ -56,7 +56,7 @@ Field ids: `browse_data {"action": "get_fields", "table_ids": [<table id>]}`. `w
 | PK/FK | `id` |
 | Location semantic type | `location/city` `location/state` `location/zip_code` `location/country` |
 
-Round-trip: `get_content` returns `template_tags` in the stored shape (`display-name`, `widget-type`, `field-id`); `question_write` accepts it back verbatim. Don't author that shape or hand-mint ids — `field_id` is the write dialect.
+Round-trip: `get_content` returns `template_tags` in the stored shape (`display-name`, `widget-type`, `field-id`); `question_write` accepts it back verbatim, but a field filter sent back loses its stored alias and options, so leave out the entries whose stored settings still apply. Don't author that shape or hand-mint ids — `field_id` is the write dialect.
 
 ## Optional blocks `[[ ... ]]`
 
@@ -67,7 +67,7 @@ Wrap any clause that should drop when its value is empty, keyword included: `WHE
 - `{{#42}}` (or `{{#42-slug}}`) inlines card 42 as a subquery: `SELECT * FROM {{#42}}`, `WITH x AS {{#42}} …`. It runs with its own saved defaults; its parameters can't be set from the parent.
 - Its columns are the card's result columns. MBQL aggregations get machine names (`count`, `avg`, then `avg_2`) that collide with SQL keywords — quote them: `SELECT cs."avg", cs."count" FROM {{#42}} cs`. Run the card once to see the exact names.
 - `{{snippet: Name}}` splices an existing shared snippet (find via `search` or `get_content` type `snippet`).
-- Neither takes a value or wires to a dashboard parameter; nothing to configure in `template_tags` (entries `get_content` returns for them round-trip and are ignored).
+- Neither takes a value or wires to a dashboard parameter; nothing to configure in `template_tags` (entries `get_content` returns for them round-trip and are ignored). When an update keeps a card's database, a snippet reference the card already has keeps its snippet, even if that snippet was renamed and another snippet now has the name.
 
 ## Running and wiring
 

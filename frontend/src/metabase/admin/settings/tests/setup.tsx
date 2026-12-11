@@ -16,6 +16,9 @@ import {
   setupLibraryEndpoints,
   setupNotificationChannelsEndpoints,
   setupPropertiesEndpoints,
+  setupRemoteSyncDirtyEndpoint,
+  setupRemoteSyncIsDirtyEndpoint,
+  setupRemoteSyncWorktreesEndpoint,
   setupSettingEndpoint,
   setupSettingsEndpoints,
   setupSlackAppInfoEndpoint,
@@ -90,7 +93,7 @@ export const ossRoutes: RouteMap = {
   },
   cloud: { path: "/cloud", testPattern: /Migrate to Metabase Cloud/i },
   remoteSync: {
-    path: "/remote-sync",
+    path: "/git-sync",
     testPattern: /Manage your Metabase content in Git/i,
   },
 };
@@ -180,6 +183,9 @@ export const setup = async ({
   setupSlackManifestEndpoint();
   setupSlackAppInfoEndpoint();
   setupUploadManagementEndpoint([]);
+  setupRemoteSyncDirtyEndpoint();
+  setupRemoteSyncIsDirtyEndpoint();
+  setupRemoteSyncWorktreesEndpoint();
   setupUserKeyValueEndpoints({
     namespace: "user_acknowledgement",
     key: "upsell-dev_instances",

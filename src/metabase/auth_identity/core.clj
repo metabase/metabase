@@ -15,6 +15,7 @@
 (p/import-vars
  [auth-identity
   current-password?
+  force-password-resets!
   hash-password-credentials
   set-password!
   reset-token-hash])
@@ -57,6 +58,7 @@
   underive!]
  [provider
   authenticate
+  password-reset-required?
   login!
   provider-string->keyword
   provider-keyword->string]

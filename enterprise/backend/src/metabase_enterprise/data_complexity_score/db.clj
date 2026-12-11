@@ -44,6 +44,11 @@
   []
   (t2/select-fn-set :id :model/Collection :authority_level "official"))
 
+(mu/defn remote-synced-collection-ids
+  "The IDs of the remote-synced Collections."
+  []
+  (t2/select-fn-set :id :model/Collection :is_remote_synced true))
+
 (mu/defn routed-child-database-ids
   "The IDs of the Databases that are routing destinations."
   []
@@ -61,7 +66,7 @@
 (mu/defn universe-tables
   "The scoring columns of the active Tables outside the Database with `audit-database-id`."
   [audit-database-id :- ::lib.schema.id/database]
-  (t2/select [:model/Table :t.id :t.name :t.db_id :t.data_layer :t.data_authority
+  (t2/select [:model/Table :t.id :t.name :t.db_id :t.data_layer
               [:s.collection_id :collection_id]
               [:s.is_published :is_published]]
              {:from      [[(t2/table-name :model/Table) :t]]

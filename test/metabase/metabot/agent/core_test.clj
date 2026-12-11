@@ -12,12 +12,15 @@
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.channel.settings :as channel.settings]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-metadata :as meta]
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.agent.links :as links]
    [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.agent.profiles :as profiles]
+   [metabase.metabot.agent.prompt-fingerprint :as prompt-fingerprint]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.agent.user-context :as user-context]
    [metabase.metabot.api :as metabot.api]
@@ -48,6 +51,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -329,7 +333,12 @@
             (testing "a conversation someone else started"
               (is (= {:tool? false, :prompt? false, :show-chart? false} (offered someone)))))
           (testing "no conversation does none of them"
-            (is (= {:tool? false, :prompt? false, :show-chart? false} (offered nil)))))))))
+            (is (= {:tool? false, :prompt? false, :show-chart? false} (offered nil))))
+          (testing "the dashboard card runner is offered only where run_query is"
+            (is (= [true false false false]
+                   (for [conversation-id [own thread someone nil]]
+                     (contains? (:tools (init-agent-as-admin conversation-id [] (internal-metabot) :internal))
+                                "run_dashboard_card"))))))))))
 
 (deftest run-query-not-offered-to-embedded-metabot-test
   ;; The request names the profile, so an embedded Metabot can ask for one that offers run_query.
@@ -564,9 +573,11 @@
                 "one call, not the profile's 20 iterations")
             (is (= :terminal-error (:finish-reason (last parts))))
             (is (some #(and (= :text (:type %))
+                            (= :agent-loop (:origin %))
                             (str/includes? (:text %) "do not have permission"))
                       parts)
-                "the refusal is emitted as assistant text — a tool result is not rendered to the user")
+                (str "the refusal is emitted as assistant text that the agent loop wrote — a tool result is not "
+                     "rendered to the user"))
             (is (some #(= :data (:type %)) parts)
                 "state data part still closes the turn")))
         (testing (str ":internal has the notebook builder, so the agent is told to build the question "
@@ -874,6 +885,39 @@
               (is (= "SELECT 3" (metabot.u/extract-sql-content (get-in final-state [:queries "q1"]))))
               (is (= (if (= profile :sql) :terminal-tool :stop) (:finish-reason (last replaced)))))))))))
 
+(deftest created-sql-query-state-test
+  (testing "create_sql_query stores an MBQL 5 native query, which the frontend can open after a JSON round trip"
+    ;; A real user, not `mt/as-admin`: the SQL tools refuse a caller without a user id.
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [sql             "SELECT * FROM VENUES WHERE NAME = {{name}}"
+            {:keys [parts]} (run-turn! :internal "Query that database"
+                                       [[{:type      :tool-input
+                                          :id        "create"
+                                          :function  "create_sql_query"
+                                          :arguments {:database_id (mt/id) :sql_query sql :title "Results"}}]]
+                                       :context {:capabilities ["permission:write_sql_queries"]})
+            created         (some #(when (and (= :tool-output (:type %)) (= "create" (:id %)))
+                                     (:result %))
+                                  parts)
+            query-id        (get-in created [:structured-output :query-id])
+            state           (some #(when (= "state" (:data-type %)) (:data %)) parts)
+            stored          (get-in state [:queries query-id])
+            shape           {:lib/type :mbql/query
+                             :database (mt/id)
+                             :stages   [{:lib/type      :mbql.stage/native
+                                         :native        sql
+                                         :template-tags [{:type :text :name "name"}]}]}]
+        (is (nil? (:error created)) (:output created))
+        (testing "the state holds the query as MBQL 5, native-only, with its SQL and its template tag"
+          (is (=? shape stored))
+          (is (lib/native-only-query? stored)))
+        (testing "the query read back from JSON goes to the frontend as a valid MBQL 5 native query"
+          (let [frontend-query (links/->frontend-query (json/decode+kw (json/encode stored)))]
+            (is (=? shape frontend-query))
+            (is (lib/native-only-query? frontend-query))
+            (is (not (contains? frontend-query :lib/metadata)))
+            (is (mr/validate ::lib.schema/query frontend-query))))))))
+
 (defn- edit-viewed-sql!
   "Run an agent turn in which the mocked LLM edits the query on screen with `edit_sql_query`.
   The LLM changes `1` to `2` in the query whose ID the viewing context in `context` shows first. Return that query ID
@@ -1149,6 +1193,8 @@
             (is (=? {:tool_choice "none" :tools seq} last-request))
             (is (=? {:role :user :content #(str/includes? % "step limit")} (last (:input last-request))))
             (is (= reply (str/join (keep #(when (= :text (:type %)) (:text %)) parts))))
+            (is (not-any? #(contains? % :origin) (filter #(= :text (:type %)) parts))
+                "the reply from the LLM has no `:origin`")
             (is (=? [{:type :text}
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :max-iterations}]
@@ -1196,7 +1242,7 @@
           (let [{:keys [parts requests]} (mt/with-log-level [metabase.metabot.agent.core :fatal]
                                            (step-limit-turn! :document-generate-content last-response))]
             (is (= 3 (count requests)))
-            (is (=? [{:type :text :text step-limit-text}
+            (is (=? [{:type :text :text step-limit-text :origin :agent-loop}
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :max-iterations}]
                     (take-last 3 parts)))
@@ -1209,7 +1255,7 @@
                                                          #(mut/mock-llm-response [{:type :text :text "Unexpected"}])
                                                          :request-canceled-chan canceled)]
           (is (= 2 (count requests)))
-          (is (=? {:type :text :text step-limit-text}
+          (is (=? {:type :text :text step-limit-text :origin :agent-loop}
                   (last (filter #(= :text (:type %)) parts)))))))))
 
 (deftest step-limit-reply-usage-test
@@ -2552,7 +2598,7 @@
             (is (= [{"finish_reason" "error" "steps" 1}]
                    (->> (snowplow-test/pop-event-data-and-user-id!)
                         (filter #(= "agent_turn_finished" (get-in % [:data "event"])))
-                        (map #(get-in % [:data "event_details"])))))))))
+                        (map #(select-keys (get-in % [:data "event_details"]) ["finish_reason" "steps"])))))))))
     (testing "a turn that dies on an exception reports the step it died on"
       (let [call-count (atom 0)]
         (mt/with-dynamic-fn-redefs [openrouter/openrouter
@@ -2579,7 +2625,7 @@
               (is (= [{"finish_reason" "error" "steps" 2}]
                      (->> (snowplow-test/pop-event-data-and-user-id!)
                           (filter #(= "agent_turn_finished" (get-in % [:data "event"])))
-                          (map #(get-in % [:data "event_details"]))))))))))
+                          (map #(select-keys (get-in % [:data "event_details"]) ["finish_reason" "steps"]))))))))))
     (testing "a turn that dies before the loop starts, in init-agent, finishes with reason error and no steps"
       (mt/with-dynamic-fn-redefs [profiles/get-profile (fn [_] (throw (ex-info "profile store down" {})))]
         (mt/with-log-level [metabase.metabot.agent.core :fatal]
@@ -2609,8 +2655,62 @@
                        "duration_ms" nat-int?
                        "result"      "error"}
                       (:data (first turn-events))))
-              (is (= {"finish_reason" "error" "steps" 1}
-                     (get-in (first turn-events) [:data "event_details"]))))))))))
+              (is (=? {"finish_reason" "error" "steps" 1}
+                      (get-in (first turn-events) [:data "event_details"]))))))))))
+
+(deftest agent-turn-finished-prompt-fingerprint-test
+  (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                     llm-metabot-provider test-provider]
+    (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [_] (mut/mock-llm-response [{:type :start :id "msg-1"}
+                                                                                      {:type :text :text "Done"}]))]
+      (mt/with-log-level [metabase.metabot.agent.core :fatal]
+        (let [turn-event! (fn [opts]
+                            (snowplow-test/with-fake-snowplow-collector
+                              (run-agent-loop! (merge {:messages      [{:role :user :content "test"}]
+                                                       :state         {}
+                                                       :context       {}
+                                                       :profile-id    :internal
+                                                       :tracking-opts {:session-id (str (random-uuid))}}
+                                                      opts))
+                              (->> (snowplow-test/pop-event-data-and-user-id!)
+                                   (filter #(= "agent_turn_finished" (get-in % [:data "event"])))
+                                   first)))
+              hex-64      #"[0-9a-f]{64}"]
+          (testing "the event of a finished turn names the template and the tools the turn offered"
+            (let [details (get-in (turn-event! {}) [:data "event_details"])]
+              (is (=? {"finish_reason"           "stop"
+                       "steps"                   1
+                       "prompt_template"         "internal.selmer"
+                       "prompt_template_hash"    hex-64
+                       "tools_hash"              hex-64
+                       "tool_names"              #(and (seq %) (= % (sort %)) (some #{"search"} %))
+                       "has_custom_instructions" false}
+                      details))
+              (is (= #{"finish_reason" "steps" "prompt_template" "prompt_template_hash" "tools_hash" "tool_names"
+                       "has_custom_instructions"}
+                     (set (keys details))))))
+          (testing "with custom instructions, the event tells that the prompt held some, and neither their text nor their hash"
+            (mt/with-premium-features #{:ai-controls}
+              (mt/with-temporary-setting-values [metabot-chat-system-prompt "Answer in French, s'il vous plait."]
+                (let [event (turn-event! {})]
+                  (is (true? (get-in event [:data "event_details" "has_custom_instructions"])))
+                  (is (not (str/includes? (json/encode event) "Answer in French")))
+                  (is (not (str/includes? (json/encode event)
+                                          (prompt-fingerprint/sha256-hex "Answer in French, s'il vous plait."))))
+                  (is (not (contains? (get-in event [:data "event_details"]) "custom_instructions_hash")))))))
+          (testing "a turn that dies after the agent is initialized still names them"
+            (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [_] (throw (ex-info "boom" {})))]
+              (is (=? {"finish_reason"           "error"
+                       "steps"                   1
+                       "prompt_template"         "internal.selmer"
+                       "prompt_template_hash"    hex-64
+                       "tools_hash"              hex-64
+                       "has_custom_instructions" false}
+                      (get-in (turn-event! {}) [:data "event_details"])))))
+          (testing "a turn that dies before the agent is initialized sends the event without them"
+            (mt/with-dynamic-fn-redefs [profiles/get-profile (fn [_] (throw (ex-info "profile store down" {})))]
+              (is (= {"finish_reason" "error"}
+                     (get-in (turn-event! {}) [:data "event_details"]))))))))))
 
 (deftest agent-turn-finished-report-never-throws-test
   (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
@@ -2701,6 +2801,19 @@
                                       "tag"                  "agent"
                                       "session_id"           "00000000-0000-0000-0000-000000000001"}}]
                           token-events)))))))))))
+
+(deftest turn-memory-holds-the-assistant-message-id-test
+  (testing "memory holds the pk of the turn's assistant message, for the query runs of its tools (BOT-2381)"
+    (is (= 42
+           (-> (#'agent/init-agent {:profile-id :internal, :tracking-opts {:message-id 42}})
+               :memory-atom
+               deref
+               :message-id))))
+  (testing "a turn with no assistant message holds none"
+    (is (nil? (-> (#'agent/init-agent {:profile-id :internal})
+                  :memory-atom
+                  deref
+                  :message-id)))))
 
 (deftest chart-configs-loaded-into-charts-test
   (let [query (lib/native-query (mt/metadata-provider) "select 1")
@@ -2814,60 +2927,3 @@
                                                                               :chart-type :bar}}}])
                  memory/turn-state
                  :client-ids))))))
-
-;;; ──────────────────────────────────────────────────────────────────
-;;; Profile permission checks
-;;; ──────────────────────────────────────────────────────────────────
-
-(deftest check-metabot-access-test
-  (let [check! #'agent/check-metabot-access!]
-    (testing "base metabot permission"
-      (testing "metabot :no blocks any profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :internal {:permission/metabot :no})))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :sql {:permission/metabot :no})))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :slackbot {:permission/metabot :no})))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :embedding_next {:permission/metabot :no}))))
-      (testing "the 403 carries only the permission-denied tag and status, so the
-                exception middleware keeps the body a plain message"
-        (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                                      (check! :slackbot {:permission/metabot :no})))]
-          (is (= {:status-code 403 :type :metabot/permission-denied} (ex-data e)))))
-      (testing "metabot :yes allows non-gated profiles"
-        (is (nil? (check! :internal {:permission/metabot :yes})))
-        (is (nil? (check! :slackbot {:permission/metabot :yes})))
-        (is (nil? (check! :embedding_next {:permission/metabot :yes})))))
-    (testing "profile-specific permissions (with metabot :yes)"
-      (testing "sql profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :sql {:permission/metabot :yes :permission/metabot-sql-generation :no})))
-        (is (nil? (check! :sql {:permission/metabot :yes :permission/metabot-sql-generation :yes}))))
-      (testing "nlq profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :nlq {:permission/metabot :yes :permission/metabot-nlq :no})))
-        (is (nil? (check! :nlq {:permission/metabot :yes :permission/metabot-nlq :yes}))))
-      (testing "document-generate-content profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :document-generate-content {:permission/metabot :yes :permission/metabot-other-tools :no})))
-        (is (nil? (check! :document-generate-content {:permission/metabot :yes :permission/metabot-other-tools :yes}))))
-      (testing "explorations profile (gated on NLQ permission)"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :no})))
-        (is (nil? (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :yes})))))))
-
-(deftest eval-only-profile-needs-an-eval-instance-test
-  (let [check!  #'agent/check-metabot-access!
-        sql-yes {:permission/metabot :yes :permission/metabot-sql-generation :yes}]
-    (testing "without the eval setting, internal-sql is refused as an unknown profile, even with every permission"
-      (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Unknown profile$" (check! :internal-sql sql-yes)))]
-        (is (= {:status-code 400} (ex-data e)))))
-    (testing "on an eval instance it needs the SQL generation permission, as before"
-      (mt/with-temp-env-var-value! [mb-metabot-eval-profiles-enabled true]
-        (is (nil? (check! :internal-sql sql-yes)))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :internal-sql {:permission/metabot :yes :permission/metabot-sql-generation :no})))))
-    (testing "the setting changes nothing for a profile the product offers"
-      (is (nil? (check! :internal {:permission/metabot :yes}))))))
