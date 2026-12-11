@@ -43,7 +43,10 @@ export type FilterPickerProps = {
   onClose?: () => void;
   onBack?: () => void;
   readOnly?: boolean;
-  /** Edits a custom filter in the formula editor, in place of the expression widget. */
+  /**
+   * Edits an existing filter in the formula editor, in place of the expression widget. A
+   * new filter, or one that starts from a function template, keeps the widget.
+   */
   withFormulaEditor?: boolean;
   /** Opens the host's own expression editor, in place of the one in the picker. */
   onOpenExpressionEditor?: (clauseName?: Lib.DefinedClauseName) => void;
