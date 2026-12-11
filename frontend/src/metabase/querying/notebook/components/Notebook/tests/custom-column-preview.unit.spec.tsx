@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { createMockMetadata } from "__support__/metadata";
 import {
   setupAdhocQueryEndpoint,
   setupDatabasesEndpoints,
@@ -14,17 +15,29 @@ import {
 } from "__support__/ui";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
-import { SAMPLE_METADATA, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import {
+  SAMPLE_METADATA,
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import type { Dataset, DatasetColumn, RowValues } from "metabase-types/api";
+import type {
+  Database,
+  Dataset,
+  DatasetColumn,
+  RowValues,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockColumn,
   createMockDataset,
+  createMockField,
+  createMockTable,
 } from "metabase-types/api/mocks";
 import {
   ORDERS,
   ORDERS_ID,
+  SAMPLE_DB_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
@@ -114,6 +127,50 @@ function createSummarizedOrdersQuery() {
   });
 }
 
+const ORDER_LINES_ID = 100;
+const ORDER_LINES = { ORDER_ID: 1001, LINE: 1002, PRICE: 1003 };
+
+function createOrderLinesDatabase() {
+  const createField = (
+    id: number,
+    name: string,
+    displayName: string,
+    position: number,
+    semanticType: string | null,
+  ) =>
+    createMockField({
+      id,
+      table_id: ORDER_LINES_ID,
+      name,
+      display_name: displayName,
+      position,
+      base_type: "type/Integer",
+      effective_type: "type/Integer",
+      semantic_type: semanticType,
+    });
+  return createSampleDatabase({
+    tables: [
+      createMockTable({
+        id: ORDER_LINES_ID,
+        db_id: SAMPLE_DB_ID,
+        name: "ORDER_LINES",
+        display_name: "Order lines",
+        fields: [
+          createField(
+            ORDER_LINES.ORDER_ID,
+            "ORDER_ID",
+            "Order ID",
+            0,
+            "type/PK",
+          ),
+          createField(ORDER_LINES.LINE, "LINE", "Line", 1, "type/PK"),
+          createField(ORDER_LINES.PRICE, "PRICE", "Price", 2, null),
+        ],
+      }),
+    ],
+  });
+}
+
 function createFieldColumn(id: number, name: string, displayName: string) {
   return createMockColumn({
     id,
@@ -142,17 +199,24 @@ function createDataset(cols: DatasetColumn[], rows: RowValues[]) {
 type SetupOpts = {
   query: Lib.Query;
   getDataset: () => Dataset;
+  database?: Database;
+  metadata?: Lib.JsMetadata;
 };
 
-function setup({ query, getDataset }: SetupOpts) {
+function setup({
+  query,
+  getDataset,
+  database = createSampleDatabase(),
+  metadata = SAMPLE_METADATA,
+}: SetupOpts) {
   const updateQuestion = jest.fn();
-  setupDatabasesEndpoints([createSampleDatabase()]);
+  setupDatabasesEndpoints([database]);
   setupAdhocQueryEndpoint(() => getDataset());
   mockGetBoundingClientRect();
 
   renderWithProviders(
     <Notebook
-      question={new Question(createMockCard(), SAMPLE_METADATA).setQuery(query)}
+      question={new Question(createMockCard(), metadata).setQuery(query)}
       reportTimezone="UTC"
       isDirty={false}
       isRunnable={false}
@@ -166,11 +230,11 @@ function setup({ query, getDataset }: SetupOpts) {
   return { updateQuestion };
 }
 
-function getPreviewQueries() {
+function getPreviewQueries(provider = SAMPLE_PROVIDER) {
   return fetchMock.callHistory
     .calls("path:/api/dataset")
     .map((call) =>
-      Lib.fromJsQuery(SAMPLE_PROVIDER, JSON.parse(String(call.options.body))),
+      Lib.fromJsQuery(provider, JSON.parse(String(call.options.body))),
     );
 }
 
@@ -262,6 +326,93 @@ describe("Notebook > custom column preview", () => {
     const [previewQuery] = getPreviewQueries();
     expect(Lib.filters(previewQuery, 0)).toHaveLength(1);
     expect(Lib.currentLimit(previewQuery, 1)).toBe(200);
+  });
+
+  it("should project and show every column of a composite row key before the inputs", async () => {
+    const database = createOrderLinesDatabase();
+    const metadata = createMockMetadata({ databases: [database] });
+    const provider = createMetadataProvider({ metadata });
+    const query = Lib.createTestQuery(provider, {
+      stages: [
+        {
+          source: { type: "table", id: ORDER_LINES_ID },
+          expressions: [
+            {
+              name: "Plus one",
+              value: {
+                type: "operator",
+                operator: "+",
+                args: [
+                  { type: "column", name: "PRICE" },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            },
+            {
+              name: "Price per line",
+              value: {
+                type: "operator",
+                operator: "/",
+                args: [
+                  { type: "column", name: "PRICE" },
+                  { type: "column", name: "LINE" },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    setup({
+      query,
+      database,
+      metadata,
+      getDataset: () =>
+        createDataset(
+          [
+            createExpressionColumn("Plus one"),
+            createFieldColumn(ORDER_LINES.PRICE, "PRICE", "Price"),
+            createExpressionColumn("Price per line"),
+            createFieldColumn(ORDER_LINES.LINE, "LINE", "Line"),
+            createFieldColumn(ORDER_LINES.ORDER_ID, "ORDER_ID", "Order ID"),
+          ],
+          [
+            [11, 10, 10, 1, 1],
+            [11, 10, 5, 2, 1],
+          ],
+        ),
+    });
+
+    await userEvent.click(
+      within(await screen.findByTestId("step-expression-0-0")).getByTestId(
+        "step-preview-button",
+      ),
+    );
+
+    expect(await getPreviewHeaders()).toEqual([
+      "Order ID",
+      "Line",
+      "Price",
+      "Plus one",
+      "Price per line",
+    ]);
+    expect(
+      getPreviewBodyRows().map((row) =>
+        within(row)
+          .getAllByTestId("cell-data")
+          .map((cell) => cell.textContent),
+      ),
+    ).toEqual([
+      ["1", "1", "10", "11", "10"],
+      ["1", "2", "10", "11", "5"],
+    ]);
+    await waitFor(() => expect(getPreviewQueries(provider)).toHaveLength(1));
+    const [previewQuery] = getPreviewQueries(provider);
+    expect(
+      Lib.returnedColumns(previewQuery, 0).map(
+        (column) => Lib.displayInfo(previewQuery, 0, column).displayName,
+      ),
+    ).toEqual(["Order ID", "Line", "Price", "Plus one", "Price per line"]);
   });
 
   it("should show the error of a preview query that the user can't run", async () => {

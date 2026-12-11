@@ -7,7 +7,7 @@ export const PREVIEW_SHOWN_ROW_LIMIT = 10;
 export type CustomColumnPreview = {
   query: Lib.Query;
   stageIndex: number;
-  /** The row key comes first when the source table has one. */
+  /** The row key columns come first, in metadata order, when the source has a key. */
   inputColumns: Lib.ColumnMetadata[];
   calculatedColumns: Lib.ColumnMetadata[];
 };
@@ -39,14 +39,15 @@ export function getCustomColumnPreview(
     stageIndex,
     expressions,
   );
-  const rowKey = getRowKeyColumn(query, stageIndex);
-  const inputColumns =
-    rowKey !== undefined
-      ? [
-          rowKey,
-          ...withoutMatchingColumn(query, stageIndex, readColumns, rowKey),
-        ]
-      : readColumns;
+  const rowKeyColumns = getRowKeyColumns(query, stageIndex);
+  const inputColumns = [
+    ...rowKeyColumns,
+    ...readColumns.filter(
+      (column) =>
+        Lib.findMatchingColumn(query, stageIndex, column, rowKeyColumns) ===
+        null,
+    ),
+  ];
 
   const previewQuery = Lib.limit(
     withInputFields(query, stageIndex, inputColumns),
@@ -133,20 +134,11 @@ function getColumnsReadByExpressions(
   return columns;
 }
 
-function getRowKeyColumn(query: Lib.Query, stageIndex: number) {
-  return Lib.fieldableColumns(query, stageIndex).find((column) =>
+/** All the primary key columns, because a key can span several columns. */
+function getRowKeyColumns(query: Lib.Query, stageIndex: number) {
+  return Lib.fieldableColumns(query, stageIndex).filter((column) =>
     Lib.isPrimaryKey(column),
   );
-}
-
-function withoutMatchingColumn(
-  query: Lib.Query,
-  stageIndex: number,
-  columns: Lib.ColumnMetadata[],
-  column: Lib.ColumnMetadata,
-) {
-  const match = Lib.findMatchingColumn(query, stageIndex, column, columns);
-  return columns.filter((candidate) => candidate !== match);
 }
 
 /**
