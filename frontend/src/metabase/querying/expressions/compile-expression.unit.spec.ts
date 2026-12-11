@@ -4,6 +4,7 @@ import { compileExpression } from "./compile-expression";
 import {
   expressions,
   fields,
+  metrics,
   query,
   segments,
   stageIndex,
@@ -418,6 +419,29 @@ describe("old recursive-parser tests", () => {
     );
     expect(aggregation("round(Distinct([Tax])/2)")).toEqual(
       op("round", op("/", op("distinct", fields.orders.TAX), 2)),
+    );
+  });
+
+  it("should handle an aggregation with a condition", () => {
+    expect(aggregation("Filtered(Sum([Total]), [Tax] > 5)")).toEqual(
+      op(
+        "filtered",
+        op("sum", fields.orders.TOTAL),
+        op(">", fields.orders.TAX, 5),
+      ),
+    );
+    expect(aggregation("Filtered(Sum([Total]) / Count(), [Tax] > 5)")).toEqual(
+      op(
+        "filtered",
+        op("/", op("sum", fields.orders.TOTAL), op("count")),
+        op(">", fields.orders.TAX, 5),
+      ),
+    );
+    expect(aggregation("Filtered([Foo Metric], [Tax] > 5)")).toEqual(
+      op("filtered", metrics.FOO, op(">", fields.orders.TAX, 5)),
+    );
+    expect(aggregation("Filtered(Count(), [Expensive Things])")).toEqual(
+      op("filtered", op("count"), segments.EXPENSIVE_THINGS),
     );
   });
 

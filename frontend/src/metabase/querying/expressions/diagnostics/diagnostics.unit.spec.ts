@@ -306,6 +306,53 @@ describe("diagnostics", () => {
       });
     });
 
+    describe("Filtered", () => {
+      it("should accept an aggregation expression with a condition", () => {
+        expect(
+          err("Filtered(Sum([Total]), [Tax] > 5)", "aggregation"),
+        ).toBeUndefined();
+        expect(
+          err("Filtered(Sum([Total]) / Count(), [Tax] > 5)", "aggregation"),
+        ).toBeUndefined();
+        expect(
+          err(
+            "Filtered(Filtered(Count(), [Tax] > 5), [Total] < 100)",
+            "aggregation",
+          ),
+        ).toBeUndefined();
+        expect(
+          err("Filtered(CumulativeSum([Total]), [Tax] > 5)", "aggregation"),
+        ).toBeUndefined();
+      });
+
+      it("should reject a first argument that does not aggregate", () => {
+        expect(err("Filtered([Total], [Tax] > 5)", "aggregation")).toBe(
+          "No aggregation found in: Total. Use functions like Sum() or custom Metrics",
+        );
+      });
+
+      it("should reject an aggregation function around it", () => {
+        expect(err("Sum(Filtered(Count(), [Tax] > 5))", "aggregation")).toBe(
+          "Embedding Filtered in aggregation functions is not supported",
+        );
+      });
+
+      it("should reject an aggregation in its condition", () => {
+        expect(err("Filtered(Count(), Sum([Total]) > 5)", "aggregation")).toBe(
+          "Embedding Sum in aggregation functions is not supported",
+        );
+      });
+
+      it("should be rejected outside of aggregations", () => {
+        expect(err("Filtered(Sum([Total]), [Tax] > 5)", "expression")).toBe(
+          "Aggregations like Filtered are not allowed when building a custom expression",
+        );
+        expect(err("Filtered(Sum([Total]), [Tax] > 5)", "filter")).toBe(
+          "Aggregations like Filtered are not allowed when building a custom filter",
+        );
+      });
+    });
+
     it("should reject unsupported function (metabase#39773)", () => {
       const database = createSampleDatabase({ features: ["left-join"] });
 
