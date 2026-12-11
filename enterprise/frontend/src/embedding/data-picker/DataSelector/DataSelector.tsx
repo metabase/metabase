@@ -147,7 +147,7 @@ interface DataSelectorOwnProps {
   hideSingleDatabase?: boolean;
   popoverAriaLabel?: string;
 
-  querySourceType?: DataSourceSelectorProps["querySourceType"];
+  sourceCardType?: DataSourceSelectorProps["sourceCardType"];
   canChangeDatabase?: boolean;
   canSelectModel: boolean;
   canSelectTable: boolean;
@@ -630,7 +630,7 @@ export class UnconnectedDataSelector extends Component<
     ) {
       await this.switchToStep(TABLE_STEP);
     } else if (this.isJoinStep()) {
-      const sourceCardType = match(this.props.querySourceType)
+      const sourceCardType = match(this.props.sourceCardType)
         .with("model", "question", (cardType) => cardType)
         .otherwise(() => undefined);
       // Deciding before the data types load would open on the raw tables
@@ -647,11 +647,11 @@ export class UnconnectedDataSelector extends Component<
         await this.switchToStep(STEP_BY_CARD_TYPE[sourceCardType], {}, false);
       } else {
         // A join stays in its source's database: never ask for the database
-        const step = this.getFreshPickStep();
+        const step = this.getFallbackStep();
         await this.switchToStep(step === DATABASE_STEP ? SCHEMA_STEP : step);
       }
     } else {
-      await this.switchToStep(this.getFreshPickStep());
+      await this.switchToStep(this.getFallbackStep());
     }
   }
 
@@ -673,7 +673,7 @@ export class UnconnectedDataSelector extends Component<
     }
 
     // Never reopen on a card type the customer left out, or one that failed to load
-    const step = this.getFreshPickStep();
+    const step = this.getFallbackStep();
     await this.switchToStep(step, this.getClearedStateForStep(step));
     // Never make the user pick the only database, even with the reopened
     // card's database already selected
@@ -699,7 +699,7 @@ export class UnconnectedDataSelector extends Component<
   }
 
   // Never flash a data types list with a single "Raw Data" option
-  getFreshPickStep(): DataSelectorStep {
+  getFallbackStep(): DataSelectorStep {
     return this.props.canSelectTable && !this.hasDataBucketChoice()
       ? DATABASE_STEP
       : DATA_BUCKET_STEP;

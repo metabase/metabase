@@ -225,7 +225,7 @@ type AvailableModel = Extract<
 interface SetupOpts {
   databases?: Database[];
   isJoinStep?: boolean;
-  querySourceType?: "model" | "question";
+  sourceCardType?: "model" | "question";
   availableModels: AvailableModel[];
   selectedTable?: {
     id: TableId;
@@ -241,7 +241,7 @@ interface SetupOpts {
 function setup({
   databases = DATABASES,
   isJoinStep = false,
-  querySourceType,
+  sourceCardType,
   availableModels,
   selectedTable,
   selectedDatabaseId,
@@ -382,7 +382,7 @@ function setup({
   return renderWithProviders(
     <DataSourceSelector
       isInitiallyOpen
-      querySourceType={querySourceType}
+      sourceCardType={sourceCardType}
       canChangeDatabase={!isJoinStep}
       selectedDatabaseId={
         selectedTable ? selectedTable.databaseId : (selectedDatabaseId ?? null)
@@ -749,7 +749,7 @@ describe("DataSourceSelector", () => {
       setup({
         ...setupOpts,
         isJoinStep: true,
-        querySourceType: "model",
+        sourceCardType: "model",
       });
 
       expect(await screen.findByText("Our analytics")).toBeInTheDocument();
@@ -760,7 +760,7 @@ describe("DataSourceSelector", () => {
       setup({
         ...setupOpts,
         isJoinStep: true,
-        querySourceType: "model",
+        sourceCardType: "model",
         selectedDatabaseId: SAMPLE_DB_ID,
         hasNestedQueriesEnabled: false,
       });
@@ -775,7 +775,7 @@ describe("DataSourceSelector", () => {
         availableModels: ["table", "dataset", "card"],
         entityTypes: ["table", "question"],
         isJoinStep: true,
-        querySourceType: "model",
+        sourceCardType: "model",
       });
 
       expect(await screen.findByText("Raw Data")).toBeInTheDocument();
@@ -817,7 +817,7 @@ describe("DataSourceSelector", () => {
       setup({
         ...setupOpts,
         isJoinStep: true,
-        querySourceType: "question",
+        sourceCardType: "question",
       });
 
       expect(await screen.findByText("Our analytics")).toBeInTheDocument();
@@ -828,7 +828,7 @@ describe("DataSourceSelector", () => {
       setup({
         ...setupOpts,
         isJoinStep: true,
-        querySourceType: "question",
+        sourceCardType: "question",
         selectedDatabaseId: SAMPLE_DB_ID,
         hasNestedQueriesEnabled: false,
       });
@@ -1375,7 +1375,7 @@ describe("DataSourceSelector", () => {
       renderWithProviders(
         <DataSourceSelector
           isInitiallyOpen
-          querySourceType={undefined}
+          sourceCardType={undefined}
           canChangeDatabase
           selectedDatabaseId={null}
           canSelectModel
