@@ -1112,8 +1112,7 @@ export class UnconnectedDataSelector extends Component<
       return <LoadingAndErrorWrapper loading />;
     }
 
-    const hasNothingToPick =
-      activeStep === DATA_BUCKET_STEP && this.getUsableDataTypes().length === 0;
+    const hasNothingToPick = this.getUsableDataTypes().length === 0;
 
     if (this.hasDataAccess() && !hasNothingToPick) {
       if (activeStep === LIBRARY_STEP && libraryCollection) {
