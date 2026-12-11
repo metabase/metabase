@@ -313,6 +313,27 @@ describe("Notebook > custom filter editor", () => {
     expect(onUpdateQuestion).not.toHaveBeenCalled();
   });
 
+  it("should clear the error when the same formula runs after the query gains its column", async () => {
+    const { changeHostQuery } = setup();
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Doubled] > 1");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    changeHostQuery((query) =>
+      Lib.expression(query, 0, "Doubled", Lib.expressionClause("+", [1, 1])),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Done" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("should ask before Escape discards a changed formula, and keep the question", async () => {
     const { onUpdateQuestion } = setup();
 
