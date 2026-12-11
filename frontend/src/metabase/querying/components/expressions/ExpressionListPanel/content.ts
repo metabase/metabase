@@ -25,6 +25,7 @@ export function getFunctionGroups(): ExpressionListGroup<Lib.DefinedClauseName>[
         [
           "between",
           "case",
+          "if",
           "coalesce",
           "is-empty",
           "is-null",
@@ -308,7 +309,7 @@ export function getSnippetGroups(): ExpressionListGroup<SnippetItem>[] {
         [
           {
             name: t`Join text columns`,
-            description: t`Joins two text columns with a separator, like a first and a last name. Empty when either is empty.`,
+            description: t`Joins two text columns with a separator, like a first and a last name.`,
             code: `concat([Text 1], " ", [Text 2])`,
           },
         ],
@@ -330,7 +331,7 @@ export function getSnippetGroups(): ExpressionListGroup<SnippetItem>[] {
           },
           {
             name: t`Turn zeros into empty values`,
-            description: t`Leaves the value empty where it's 0, so that averages skip it and divisions by it don't fail.`,
+            description: t`Leaves the value empty where it's 0, so that averages skip it.`,
             code: `case([Number] != 0, [Number])`,
           },
         ],

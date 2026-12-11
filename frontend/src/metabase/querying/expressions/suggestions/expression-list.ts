@@ -7,6 +7,7 @@ import { t } from "ttag";
 
 import type * as Lib from "metabase-lib";
 
+import { expressionModeSupportsClause } from "../mode";
 import { enclosingFunction } from "../position";
 
 import type { ExpressionSuggestion } from "./types";
@@ -25,6 +26,7 @@ export type OpenExpressionList = (functionName?: Lib.DefinedClauseName) => void;
 export function withExpressionListOption(
   complete: (context: CompletionContext) => CompletionResult | null,
   openExpressionList: OpenExpressionList,
+  expressionMode: Lib.ExpressionMode,
 ) {
   const option: ExpressionSuggestion = {
     type: EXPRESSION_LIST_COMPLETION_TYPE,
@@ -37,8 +39,10 @@ export function withExpressionListOption(
         state.doc.toString(),
         state.selection.main.head,
       );
+      const isUsable =
+        fn !== null && expressionModeSupportsClause(expressionMode, fn.name);
       closeCompletion(view);
-      openExpressionList(fn?.name);
+      openExpressionList(isUsable ? fn.name : undefined);
     },
   };
 

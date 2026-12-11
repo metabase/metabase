@@ -6,7 +6,7 @@ import {
   EXPRESSION_LIST_COMPLETION_TYPE,
   type ExpressionSuggestion,
   type FunctionSummaryOptions,
-  getFunctionSummary,
+  getShortSummary,
 } from "metabase/querying/expressions";
 import { Box, Flex, Icon } from "metabase/ui";
 import { isEmpty } from "metabase/utils/validate";
@@ -54,7 +54,7 @@ export function SuggestionItem({
   const description =
     column?.source ??
     (!isEmpty(option.clauseName)
-      ? getFunctionSummary(option.clauseName, { database, reportTimezone })
+      ? getShortSummary(option.clauseName, { database, reportTimezone })
       : undefined);
   const hasDescription = !isEmpty(description);
 

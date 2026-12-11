@@ -1,8 +1,13 @@
 import {
+  getFunctionSummary,
+  getShortSummary,
+} from "metabase/querying/expressions";
+import {
   COMMON_DATABASE_FEATURES,
   createMockDatabase,
 } from "metabase-types/api/mocks";
 
+import { getFunctionGroups } from "./content";
 import {
   type ExpressionListRow,
   type ExpressionListTab,
@@ -19,13 +24,12 @@ const REGEX_DATABASE = createMockDatabase({
 function getRows({
   tab = "functions",
   search = "",
-  ...opts
+  database = DATABASE,
 }: {
   tab?: ExpressionListTab;
-  database?: typeof DATABASE | undefined;
+  database?: typeof DATABASE;
   search?: string;
 }): ExpressionListRow[] {
-  const database = "database" in opts ? opts.database : DATABASE;
   return getExpressionListSections({ tab, database, search }).flatMap(
     (section) => section.blocks.flat(),
   );
@@ -59,13 +63,19 @@ describe("getExpressionListSections", () => {
     ).toMatchObject({ isSupported: true });
   });
 
-  it("treats every function as supported without a database", () => {
-    const rows = getRows({ database: undefined });
+  it.each(["iif", "ternary"])(
+    "finds the if function by its alias %s",
+    (alias) => {
+      expect(getRows({ search: alias })).toContainEqual(
+        expect.objectContaining({ name: "if", matchedAlias: alias }),
+      );
+    },
+  );
 
-    expect(rows.length).toBeGreaterThan(0);
-    expect(
-      rows.every((row) => row.type === "function" && row.isSupported),
-    ).toBe(true);
+  it("finds a function by a word of its summary", () => {
+    const names = getRows({ search: "logarithm" }).map((row) => row.name);
+
+    expect(names).toEqual(["log"]);
   });
 
   it("keeps a snippet that calls a function the database doesn't support, as unsupported", () => {
@@ -104,6 +114,20 @@ describe("getExpressionListSections", () => {
         search: "zzzz",
       }),
     ).toEqual([]);
+  });
+});
+
+describe("getFunctionGroups", () => {
+  it("has short copy for every function in the list, not the description fallback", () => {
+    const options = { database: DATABASE };
+    const names = getFunctionGroups().flatMap((group) => group.blocks.flat());
+    const withoutShortCopy = names.filter(
+      (name) =>
+        getShortSummary(name, options) === getFunctionSummary(name, options),
+    );
+
+    expect(names.length).toBeGreaterThan(0);
+    expect(withoutShortCopy).toEqual([]);
   });
 });
 

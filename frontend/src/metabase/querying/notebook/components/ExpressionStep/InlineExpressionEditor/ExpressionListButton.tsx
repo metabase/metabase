@@ -22,7 +22,6 @@ export function ExpressionListButton({
         color="neutral"
         size="sm"
         aria-label={label}
-        aria-pressed={isOpen}
         onMouseDown={keepEditorFocus}
         onClick={onToggle}
       >

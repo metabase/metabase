@@ -1,48 +1,52 @@
 import { type RefObject, useCallback, useState } from "react";
 
 import type { CodeMirrorRef } from "metabase/common/components/CodeMirror";
-import { getSnippetTemplate } from "metabase/querying/components/expressions/ExpressionListPanel";
 import { insertSnippet } from "metabase/querying/expressions";
 import type * as Lib from "metabase-lib";
 
-export type ExpressionListState = {
+export type ExpressionListPanelState = {
   initialFunctionName?: Lib.DefinedClauseName;
   key: number;
 };
 
 /** Opening and using the list of expressions never applies the formula. */
 export function useExpressionList(editorRef: RefObject<CodeMirrorRef | null>) {
-  const [state, setState] = useState<ExpressionListState | null>(null);
+  const [panelState, setPanelState] = useState<ExpressionListPanelState | null>(
+    null,
+  );
 
   const open = useCallback((initialFunctionName?: Lib.DefinedClauseName) => {
-    setState((state) => ({ initialFunctionName, key: (state?.key ?? 0) + 1 }));
+    setPanelState((panelState) => ({
+      initialFunctionName,
+      key: (panelState?.key ?? 0) + 1,
+    }));
   }, []);
 
   const close = useCallback(() => {
-    setState(null);
+    setPanelState(null);
     editorRef.current?.view?.focus();
   }, [editorRef]);
 
   const toggle = useCallback(() => {
-    if (state !== null) {
+    if (panelState !== null) {
       close();
     } else {
       open();
     }
-  }, [state, open, close]);
+  }, [panelState, open, close]);
 
   const insert = useCallback(
-    (code: string) => {
+    (template: string) => {
       const view = editorRef.current?.view;
       if (view === undefined) {
         return;
       }
       const { from, to } = view.state.selection.main;
-      insertSnippet(view, getSnippetTemplate(code), from, to);
+      insertSnippet(view, template, from, to);
       view.focus();
     },
     [editorRef],
   );
 
-  return { state, open, close, toggle, insert };
+  return { panelState, open, close, toggle, insert };
 }

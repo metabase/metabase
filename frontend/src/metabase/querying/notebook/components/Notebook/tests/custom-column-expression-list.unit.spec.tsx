@@ -5,6 +5,8 @@ import { useState } from "react";
 
 import {
   setupAdhocQueryEndpoint,
+  setupDatabaseEndpointError,
+  setupDatabaseListEndpoint,
   setupDatabasesEndpoints,
 } from "__support__/server-mocks";
 import {
@@ -24,7 +26,6 @@ import {
   typeText,
   waitForCompletions,
 } from "metabase/querying/components/expressions/ExpressionWidget/tests/setup";
-import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import { SAMPLE_METADATA } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
@@ -40,11 +41,23 @@ import { Notebook } from "../Notebook";
 
 registerVisualizations();
 
+type SetupOpts = {
+  features?: DatabaseFeature[];
+  hasDatabaseError?: boolean;
+};
+
 async function setup({
   features = COMMON_DATABASE_FEATURES,
-}: { features?: DatabaseFeature[] } = {}) {
+  hasDatabaseError = false,
+}: SetupOpts = {}) {
   const updateQuestion = jest.fn(async () => undefined);
-  setupDatabasesEndpoints([createSampleDatabase({ features })]);
+  const database = createSampleDatabase({ features });
+  if (hasDatabaseError) {
+    setupDatabaseListEndpoint([database]);
+    setupDatabaseEndpointError(database.id);
+  } else {
+    setupDatabasesEndpoints([database]);
+  }
   setupAdhocQueryEndpoint(() => createMockDataset());
   mockGetBoundingClientRect();
 
@@ -79,15 +92,25 @@ async function setup({
   return { updateQuestion };
 }
 
+const PANEL = { name: "List of expressions" };
+
 function getPanel() {
-  return screen.getByTestId("expression-list-panel");
+  return screen.getByRole("complementary", PANEL);
+}
+
+function queryPanel() {
+  return screen.queryByRole("complementary", PANEL);
 }
 
 function getSnippet(name: string) {
-  return checkNotNull(
-    within(getPanel())
-      .getByText(name)
-      .closest<HTMLButtonElement>("[data-testid=expression-list-snippet]"),
+  return within(getPanel()).getByRole("button", {
+    name: new RegExp(`^${name}`),
+  });
+}
+
+async function openSnippetsTab() {
+  await userEvent.click(
+    within(getPanel()).getByRole("radio", { name: "Snippets" }),
   );
 }
 
@@ -110,13 +133,14 @@ describe("Notebook > custom column editor > list of expressions", () => {
       }),
       "ifnull",
     );
-    const [row] = within(panel).getAllByTestId("expression-list-function");
+    const row = within(panel).getByRole("link", { name: /^coalesce/ });
     expect(within(row).getByText("ifnull")).toBeInTheDocument();
 
     await userEvent.click(row);
-    const detail = within(panel).getByTestId("expression-list-function-detail");
-    expect(within(detail).getByText("Example")).toBeInTheDocument();
-    expect(within(panel).getByRole("heading")).toHaveTextContent("coalesce");
+    expect(
+      within(panel).getByRole("heading", { name: "coalesce" }),
+    ).toBeInTheDocument();
+    expect(within(panel).getByText("Example")).toBeInTheDocument();
 
     await userEvent.click(
       within(panel).getByRole("button", {
@@ -124,17 +148,15 @@ describe("Notebook > custom column editor > list of expressions", () => {
       }),
     );
     expect(
-      within(panel).queryByTestId("expression-list-function-detail"),
+      within(panel).queryByRole("heading", { name: "coalesce" }),
     ).not.toBeInTheDocument();
 
     await userEvent.click(
       within(panel).getByRole("button", {
-        name: "Close the list of expressions",
+        name: "Close list of expressions",
       }),
     );
-    expect(
-      screen.queryByTestId("expression-list-panel"),
-    ).not.toBeInTheDocument();
+    expect(queryPanel()).not.toBeInTheDocument();
   });
 
   it("inserts a snippet at the selection and keeps the list open without applying the formula", async () => {
@@ -145,9 +167,8 @@ describe("Notebook > custom column editor > list of expressions", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Open list of expressions" }),
     );
-    const panel = getPanel();
-    await userEvent.click(within(panel).getByText("Snippets"));
-    await userEvent.click(within(panel).getByText("Count characters"));
+    await openSnippetsTab();
+    await userEvent.click(getSnippet("Count characters"));
 
     expect(getEditorValue()).toBe("1 + length([Text])");
     expect(getSelectedText()).toBe("[Text]");
@@ -162,8 +183,7 @@ describe("Notebook > custom column editor > list of expressions", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Open list of expressions" }),
     );
-    const panel = getPanel();
-    await userEvent.click(within(panel).getByText("Snippets"));
+    await openSnippetsTab();
     expect(getSnippet("Count characters")).toBeEnabled();
     const unsupported = getSnippet("Digits from text");
     expect(unsupported).toBeDisabled();
@@ -175,6 +195,33 @@ describe("Notebook > custom column editor > list of expressions", () => {
     expect(getEditorValue()).toBe("1 + 2");
   });
 
+  it("moves the focus to the details of a function, and back to the search", async () => {
+    await setup();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open list of expressions" }),
+    );
+    const panel = getPanel();
+    const search = within(panel).getByRole("textbox", {
+      name: "Search the list of expressions",
+    });
+    await userEvent.type(search, "coalesce");
+    await userEvent.click(
+      within(panel).getByRole("link", { name: /^coalesce/ }),
+    );
+
+    const back = within(panel).getByRole("button", {
+      name: "Back to the list of expressions",
+    });
+    expect(back).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    expect(search).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    expect(queryPanel()).not.toBeInTheDocument();
+  });
+
   it("closes only the list on Escape in the search, and keeps the formula", async () => {
     const { updateQuestion } = await setup();
 
@@ -184,9 +231,7 @@ describe("Notebook > custom column editor > list of expressions", () => {
     );
     await userEvent.keyboard("{Escape}");
 
-    expect(
-      screen.queryByTestId("expression-list-panel"),
-    ).not.toBeInTheDocument();
+    expect(queryPanel()).not.toBeInTheDocument();
     expect(
       screen.queryByText("Keep editing your custom expression?"),
     ).not.toBeInTheDocument();
@@ -200,7 +245,7 @@ describe("Notebook > custom column editor > list of expressions", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Open list of expressions" }),
     );
-    await userEvent.click(within(getPanel()).getByText("Snippets"));
+    await openSnippetsTab();
     await userEvent.click(getSnippet("Digits from text"));
 
     expect(getEditorValue()).toBe(`regexExtract([Text], "[0-9]+")`);
@@ -221,7 +266,7 @@ describe("Notebook > custom column editor > list of expressions", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Open list of expressions" }),
     );
-    await userEvent.click(within(getPanel()).getByText("Snippets"));
+    await openSnippetsTab();
     await userEvent.click(getSnippet("Join text columns"));
 
     expect(getEditorValue()).toBe(`concat([Text 1], " ", [Text 2])`);
@@ -229,6 +274,58 @@ describe("Notebook > custom column editor > list of expressions", () => {
 
     await pressKey("Tab");
     expect(getSelectedText()).toBe("[Text 2]");
+  });
+
+  it("opens the list, not the details, around a function that a custom column can't use", async () => {
+    await setup();
+
+    await typeText("Sum([Ti");
+    await waitForCompletions();
+    await clickCompletion("Open list of expressions");
+
+    const panel = await screen.findByRole("complementary", PANEL);
+    expect(
+      within(panel).getByRole("heading", { name: "List of expressions" }),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).queryByRole("heading", { name: "Sum" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("doesn't offer the list without the database of the query", async () => {
+    await setup({ hasDatabaseError: true });
+
+    await typeText("[Ti");
+    const labels = await waitForCompletions();
+
+    expect(labels).not.toContain("Open list of expressions");
+    expect(
+      screen.queryByRole("button", { name: "Open list of expressions" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("names a function that the database doesn't support as unsupported, and opens its details", async () => {
+    await setup();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open list of expressions" }),
+    );
+    const panel = getPanel();
+    await userEvent.type(
+      within(panel).getByRole("textbox", {
+        name: "Search the list of expressions",
+      }),
+      "regexextract",
+    );
+    await userEvent.click(
+      within(panel).getByRole("link", {
+        name: /^regexExtract.*Not supported by this database/,
+      }),
+    );
+
+    expect(
+      within(panel).getByText("This database doesn't support regexExtract."),
+    ).toBeInTheDocument();
   });
 
   it("opens the details of the function around the cursor from the suggestions", async () => {
@@ -241,11 +338,10 @@ describe("Notebook > custom column editor > list of expressions", () => {
 
     await clickCompletion("Open list of expressions");
 
-    const panel = await screen.findByTestId("expression-list-panel");
+    const panel = await screen.findByRole("complementary", PANEL);
     expect(
-      within(panel).getByTestId("expression-list-function-detail"),
+      within(panel).getByRole("heading", { name: "concat" }),
     ).toBeInTheDocument();
-    expect(within(panel).getByRole("heading")).toHaveTextContent("concat");
     expect(getEditorValue()).toBe(formula);
   });
 });

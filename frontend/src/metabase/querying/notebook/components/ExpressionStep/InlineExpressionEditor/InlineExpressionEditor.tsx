@@ -67,11 +67,12 @@ export function InlineExpressionEditor({
     useNotebookEditor();
   const editorRef = useRef<CodeMirrorRef>(null);
   const expressionList = useExpressionList(editorRef);
-  const hasExpressionList = sidePanelContainer !== null;
   const databaseId = Lib.databaseID(query);
   const { data: database } = useGetDatabaseQuery(
     databaseId != null ? { id: databaseId } : skipToken,
   );
+  const hasExpressionList =
+    sidePanelContainer !== null && database !== undefined;
 
   const expression =
     target.type === "edit"
@@ -196,7 +197,7 @@ export function InlineExpressionEditor({
         >
           {hasExpressionList && (
             <ExpressionListButton
-              isOpen={expressionList.state !== null}
+              isOpen={expressionList.panelState !== null}
               onToggle={expressionList.toggle}
             />
           )}
@@ -213,13 +214,14 @@ export function InlineExpressionEditor({
       {portal}
       {functionHoverPortal}
       {sidePanelContainer !== null &&
-        expressionList.state !== null &&
+        database !== undefined &&
+        expressionList.panelState !== null &&
         createPortal(
           <ExpressionListPanel
-            key={expressionList.state.key}
+            key={expressionList.panelState.key}
             database={database}
             reportTimezone={reportTimezone}
-            initialFunctionName={expressionList.state.initialFunctionName}
+            initialFunctionName={expressionList.panelState.initialFunctionName}
             onSnippetInsert={expressionList.insert}
             onClose={expressionList.close}
           />,

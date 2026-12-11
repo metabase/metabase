@@ -22,8 +22,8 @@ export function SnippetRow({ row, onInsert }: SnippetRowProps) {
     >
       <Flex component="span" align="center" gap="sm" miw={0}>
         <Flex component="span" className={S.icon}>
-          <Icon name="snippet" className={S.defaultIcon} />
-          <Icon name="arrow_left_to_line" className={S.hoverIcon} />
+          <Icon name="snippet" className={S.defaultIcon} aria-hidden />
+          <Icon name="arrow_left_to_line" className={S.hoverIcon} aria-hidden />
         </Flex>
         <Box
           component="span"

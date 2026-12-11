@@ -23,7 +23,7 @@
   display: flex;
   align-items: center;
   min-height: 1rem;
-  margin-top: 0.25rem;
+  margin-top: var(--mantine-spacing-xxs);
   font-size: var(--mantine-font-size-sm);
   line-height: var(--mantine-line-height-sm);
   color: var(--mb-color-text-secondary);

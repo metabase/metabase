@@ -1,7 +1,17 @@
-import { type KeyboardEvent, type MouseEvent, useMemo, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
 import { t } from "ttag";
 
-import { getClauseDefinition } from "metabase/querying/expressions";
+import {
+  getClauseDefinition,
+  isClauseSupported,
+} from "metabase/querying/expressions";
 import {
   Box,
   Flex,
@@ -12,24 +22,24 @@ import {
   TextInput,
 } from "metabase/ui";
 import type * as Lib from "metabase-lib";
-import type { Database } from "metabase-types/api";
 
 import { ExpressionList } from "./ExpressionList";
 import S from "./ExpressionListPanel.module.css";
 import { FunctionDetail } from "./FunctionDetail";
 import { PanelHeader } from "./PanelHeader";
 import {
+  type ExpressionListDatabase,
   type ExpressionListTab,
   type SnippetRowItem,
   getExpressionListSections,
-  isFunctionSupported,
+  getSnippetTemplate,
 } from "./utils";
 
-export type ExpressionListPanelProps = {
-  database: Pick<Database, "engine" | "features"> | undefined;
+type ExpressionListPanelProps = {
+  database: ExpressionListDatabase;
   reportTimezone?: string;
   initialFunctionName?: Lib.DefinedClauseName;
-  onSnippetInsert: (code: string) => void;
+  onSnippetInsert: (template: string) => void;
   onClose: () => void;
 };
 
@@ -56,7 +66,19 @@ export function ExpressionListPanel({
     [],
   );
 
-  const isDetailOpen = openFunctionName !== undefined && database !== undefined;
+  const isDetailOpen = openFunctionName !== undefined;
+  const searchRef = useRef<HTMLInputElement>(null);
+  const backButtonRef = useRef<HTMLButtonElement>(null);
+
+  const openDetail = (name: Lib.DefinedClauseName) => {
+    flushSync(() => setOpenFunctionName(name));
+    backButtonRef.current?.focus();
+  };
+
+  const closeDetail = () => {
+    flushSync(() => setOpenFunctionName(undefined));
+    searchRef.current?.focus();
+  };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // the panel is in the editor's React tree, whose keys would apply or close the formula
@@ -73,6 +95,8 @@ export function ExpressionListPanel({
       w="22.5rem"
       miw={0}
       h="100%"
+      role="complementary"
+      aria-label={t`List of expressions`}
       data-testid="expression-list-panel"
       onMouseDown={keepEditorFocus}
       onKeyDown={handleKeyDown}
@@ -87,6 +111,7 @@ export function ExpressionListPanel({
         <PanelHeader title={t`List of expressions`} onClose={onClose} />
         <Stack gap="md" px="xl">
           <TextInput
+            ref={searchRef}
             value={search}
             placeholder={t`Search`}
             leftSection={<Icon name="search" size={12} />}
@@ -104,8 +129,10 @@ export function ExpressionListPanel({
         </Stack>
         <ExpressionList
           sections={sections}
-          onFunctionOpen={(row) => setOpenFunctionName(row.name)}
-          onSnippetInsert={(row: SnippetRowItem) => onSnippetInsert(row.code)}
+          onFunctionOpen={(row) => openDetail(row.name)}
+          onSnippetInsert={(row: SnippetRowItem) =>
+            onSnippetInsert(getSnippetTemplate(row.code))
+          }
         />
       </Flex>
 
@@ -119,7 +146,8 @@ export function ExpressionListPanel({
         >
           <PanelHeader
             title={getClauseDefinition(openFunctionName).displayName}
-            onBack={() => setOpenFunctionName(undefined)}
+            onBack={closeDetail}
+            backButtonRef={backButtonRef}
             onClose={onClose}
           />
           <ScrollArea
@@ -132,7 +160,7 @@ export function ExpressionListPanel({
               name={openFunctionName}
               database={database}
               reportTimezone={reportTimezone}
-              isSupported={isFunctionSupported(database, openFunctionName)}
+              isSupported={isClauseSupported(openFunctionName, database)}
             />
           </ScrollArea>
         </Flex>

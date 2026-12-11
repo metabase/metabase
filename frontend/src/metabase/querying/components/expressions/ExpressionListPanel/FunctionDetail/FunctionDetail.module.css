@@ -24,6 +24,20 @@
   gap: var(--mantine-spacing-lg);
 }
 
+.arguments:empty {
+  display: none;
+}
+
+.example {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+}
+
+.exampleTitle {
+  color: var(--mb-color-text-secondary);
+}
+
 .learnMore {
   display: inline-flex;
   align-self: flex-start;

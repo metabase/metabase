@@ -11,15 +11,11 @@ export type FunctionSummaryOptions = {
   reportTimezone?: string;
 };
 
-/** The short copy written for the function, or else the first sentence of its description. */
+/** The first sentence of a function's description, as plain text. */
 export function getFunctionSummary(
   name: Lib.DefinedClauseName,
   { database, reportTimezone }: FunctionSummaryOptions,
-): string | undefined {
-  const summary = getShortSummaries()[name];
-  if (summary !== undefined) {
-    return summary;
-  }
+) {
   const description = getClauseDefinition(name).description?.(
     database ?? {},
     reportTimezone,
@@ -31,7 +27,7 @@ export function getFunctionSummary(
 }
 
 /** The text up to the first period that ends a sentence, outside parentheses like "(eg. a)". */
-export function getFirstSentence(text: string) {
+function getFirstSentence(text: string) {
   let depth = 0;
   for (let index = 0; index < text.length; index++) {
     const char = text[index];
@@ -51,10 +47,19 @@ export function getFirstSentence(text: string) {
   return text;
 }
 
+/** The short copy written for the function, or else the first sentence of its description. */
+export function getShortSummary(
+  name: Lib.DefinedClauseName,
+  options: FunctionSummaryOptions,
+) {
+  return getShortSummaries()[name] ?? getFunctionSummary(name, options);
+}
+
 function getShortSummaries(): Partial<Record<Lib.DefinedClauseName, string>> {
   return {
     between: t`Checks whether a date or number falls within a range, including both ends.`,
     case: t`Checks conditions in order and gives the result for the first one that's true.`,
+    if: t`Checks conditions in order and gives the result for the first one that's true. Same as case.`,
     coalesce: t`Gives the first value that isn't missing, checking from left to right.`,
     "is-empty": t`Checks whether text is blank or missing.`,
     "is-null": t`Checks whether a value is missing.`,
@@ -109,10 +114,10 @@ function getShortSummaries(): Partial<Record<Lib.DefinedClauseName, string>> {
     ceil: t`Rounds a number up to a whole number.`,
     float: t`Turns text into a decimal number.`,
     floor: t`Rounds a number down to a whole number.`,
-    integer: t`Turns text or a decimal number into a whole number. Decimals are rounded.`,
+    integer: t`Turns text or a decimal number into a whole number. Decimal numbers are rounded.`,
     round: t`Rounds a number to the nearest whole number.`,
     date: t`Turns text, or a date and time, into a date without the time.`,
-    datetime: t`Turns text or bytes into a date and time.`,
+    datetime: t`Turns text, a number or bytes into a date and time.`,
     "day-name": t`Gets the name of a weekday from its number.`,
     "month-name": t`Gets the short name of a month from its number, such as "Oct".`,
     text: t`Turns a number or a date into text.`,

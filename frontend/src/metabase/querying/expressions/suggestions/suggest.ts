@@ -86,7 +86,11 @@ function assistedSuggestions(options: SuggestOptions): Extension {
     ...AUTOCOMPLETION_CONFIG,
     override: [
       options.openExpressionList !== undefined
-        ? withExpressionListOption(complete, options.openExpressionList)
+        ? withExpressionListOption(
+            complete,
+            options.openExpressionList,
+            options.expressionMode,
+          )
         : complete,
     ],
   });

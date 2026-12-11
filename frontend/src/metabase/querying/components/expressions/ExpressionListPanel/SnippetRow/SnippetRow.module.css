@@ -1,7 +1,7 @@
 .root {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--mantine-spacing-xxs);
   text-align: left;
 
   &:hover:not(:disabled) {

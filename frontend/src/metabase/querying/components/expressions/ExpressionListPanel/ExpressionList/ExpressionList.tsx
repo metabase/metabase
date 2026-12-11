@@ -37,7 +37,9 @@ export function ExpressionList({
       )}
       {sections.map((section, index) => (
         <Fragment key={section.name}>
-          {index > 0 && <Box className={S.divider} h="0.5rem" my="xxl" />}
+          {index > 0 && (
+            <Box className={S.divider} h="var(--mantine-spacing-sm)" my="xxl" />
+          )}
           <section className={S.section} aria-label={section.name}>
             <h5 className={S.sectionTitle}>{section.name}</h5>
             {section.blocks.map((rows, blockIndex) => (

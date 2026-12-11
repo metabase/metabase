@@ -1,11 +1,11 @@
 import cx from "classnames";
 import { type MouseEvent, useCallback } from "react";
 
-import { hasRequiredFeature } from "metabase/databases";
 import {
   expressionModeSupportsClause,
   getClauseDefinition,
   getHelpText,
+  isClauseSupported,
 } from "metabase/querying/expressions";
 import { Box, Flex, Icon, UnstyledButton } from "metabase/ui";
 import type * as Lib from "metabase-lib";
@@ -45,8 +45,8 @@ export function HelpText({
   const clause = helpText && getClauseDefinition(helpText.name);
   const isSupported =
     clause &&
-    database != null &&
-    hasRequiredFeature(database, clause?.requiresFeature) &&
+    database !== undefined &&
+    isClauseSupported(clause.name, database) &&
     expressionModeSupportsClause(expressionMode, clause.name);
 
   const handleMouseDown = useCallback(

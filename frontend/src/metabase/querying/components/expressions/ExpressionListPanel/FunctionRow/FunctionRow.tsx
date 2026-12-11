@@ -1,5 +1,7 @@
 import cx from "classnames";
+import { t } from "ttag";
 
+import visuallyHidden from "metabase/css/core/visually-hidden.module.css";
 import { Box, Icon, NavLink } from "metabase/ui";
 
 import type { FunctionRowItem } from "../utils";
@@ -27,13 +29,18 @@ export function FunctionRow({ row, onOpen }: FunctionRowProps) {
       label={
         <>
           {row.displayName}
+          {!row.isSupported && (
+            <Box component="span" className={visuallyHidden.visuallyHidden}>
+              {t`Not supported by this database`}
+            </Box>
+          )}
           {row.matchedAlias !== undefined && (
             <Box
               component="span"
               className={S.alias}
               ml="auto"
               pl="sm"
-              fz="0.75rem"
+              fz="sm"
               c="text-secondary"
             >
               {row.matchedAlias}
@@ -42,8 +49,8 @@ export function FunctionRow({ row, onOpen }: FunctionRowProps) {
         </>
       }
       description={row.summary}
-      leftSection={<Icon name={row.icon} />}
-      rightSection={<Icon name="chevronright" />}
+      leftSection={<Icon name={row.icon} aria-hidden />}
+      rightSection={<Icon name="chevronright" aria-hidden />}
       data-testid="expression-list-function"
       onClick={() => onOpen(row)}
     />

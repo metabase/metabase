@@ -3,10 +3,11 @@ import {
   clausesForMode,
   functionMatcher,
   getClauseDefinition,
-  getFunctionSummary,
   getMBQLName,
+  getShortSummary,
   isClauseSupported,
 } from "metabase/querying/expressions";
+import { CALL, FIELD, lexify } from "metabase/querying/expressions/pratt";
 import type * as Lib from "metabase-lib";
 import type { Database, IconName } from "metabase-types/api";
 
@@ -44,7 +45,7 @@ export type ExpressionListSection = {
   blocks: ExpressionListRow[][];
 };
 
-type DatabaseFeatures = Pick<Database, "engine" | "features"> | undefined;
+export type ExpressionListDatabase = Pick<Database, "engine" | "features">;
 
 /**
  * Unsupported functions, and the snippets that call one, stay in the list as unsupported.
@@ -56,7 +57,7 @@ export function getExpressionListSections({
   search,
 }: {
   tab: ExpressionListTab;
-  database: DatabaseFeatures;
+  database: ExpressionListDatabase;
   search: string;
 }): ExpressionListSection[] {
   const sections =
@@ -100,7 +101,7 @@ export function getExpressionListSections({
 }
 
 function getFunctionSections(
-  database: DatabaseFeatures,
+  database: ExpressionListDatabase,
 ): ExpressionListSection[] {
   const available = new Set(
     clausesForMode("expression").map((clause) => clause.name),
@@ -117,15 +118,15 @@ function getFunctionSections(
         name,
         displayName: clause.displayName,
         icon: getFunctionIcon(name, group.icon),
-        summary: getFunctionSummary(name, { database }),
-        isSupported: isFunctionSupported(database, name),
+        summary: getShortSummary(name, { database }),
+        isSupported: isClauseSupported(name, database),
       },
     ];
   });
 }
 
 function getSnippetSections(
-  database: DatabaseFeatures,
+  database: ExpressionListDatabase,
 ): ExpressionListSection[] {
   return toSections(getSnippetGroups(), (snippet) => [
     {
@@ -149,20 +150,13 @@ function toSections<T>(
   });
 }
 
-export function isFunctionSupported(
-  database: DatabaseFeatures,
-  name: Lib.DefinedClauseName,
-) {
-  return database === undefined || isClauseSupported(name, database);
-}
-
-const FUNCTION_CALL = /([A-Za-z]+)\(/g;
-
-function isSnippetSupported(database: DatabaseFeatures, code: string) {
-  return Array.from(code.matchAll(FUNCTION_CALL)).every(([, displayName]) => {
-    const name = getMBQLName(displayName);
-    return name === undefined || isFunctionSupported(database, name);
-  });
+function isSnippetSupported(database: ExpressionListDatabase, code: string) {
+  return lexify(code)
+    .filter((token) => token.type === CALL)
+    .every((token) => {
+      const name = getMBQLName(token.text);
+      return name === undefined || isClauseSupported(name, database);
+    });
 }
 
 function toSuggestion(row: ExpressionListRow): ExpressionSuggestion[] {
@@ -180,14 +174,16 @@ function toSuggestion(row: ExpressionListRow): ExpressionSuggestion[] {
   ];
 }
 
-const STRING_OR_REFERENCE = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\[[^\]]+\]/g;
-
 /**
  * Each column reference becomes a snippet field. A repeated reference is one field, so a column
  * picked for it fills all of them. Brackets inside a string, like `"[0-9]+"`, stay text.
  */
 export function getSnippetTemplate(code: string) {
-  return code.replace(STRING_OR_REFERENCE, (match) =>
-    match.startsWith("[") ? `\${${match}}` : match,
-  );
+  return lexify(code)
+    .filter((token) => token.type === FIELD)
+    .reduceRight(
+      (template, token) =>
+        `${template.slice(0, token.start)}\${${token.text}}${template.slice(token.end)}`,
+      code,
+    );
 }
