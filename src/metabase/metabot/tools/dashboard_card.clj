@@ -9,7 +9,6 @@
    The values come from the viewing context the frontend sent this turn, never from the model."
   (:require
    [clojure.string :as str]
-   [clojure.walk :as walk]
    [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.metabot.db :as metabot.db]
@@ -23,6 +22,7 @@
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.models.interface :as mi]
    [metabase.parameters.params :as params]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
@@ -253,20 +253,18 @@
     (str "This card is a pivot table, and these rows are those of its query: any subtotal or total rows on the"
          " user's screen are not among them.")))
 
-(defn- outside-card?
-  "Whether `stages` read anything but the columns of the stage before them: a join, a source of their own, a column
-   reached through a foreign key, or a saved segment, measure or metric.
-   Preprocessing expands a saved segment, measure or metric into its own definition, which can join other tables.
-   Keys and clause names are checked in both spellings, since the model's stages have strings and built ones have
-   keywords."
-  [stages]
-  (let [outside-keys    #{:joins :source-table :source-card :source-field :join-alias
-                          "joins" "source-table" "source-card" "source-field" "join-alias"}
-        outside-clauses #{:segment :measure :metric "segment" "measure" "metric"}]
-    (boolean (some #(or (and (map? %) (some outside-keys (keys %)))
-                        ;; A map entry is a vector too: a custom column named `metric` is not a reference
-                        (and (vector? %) (not (map-entry? %)) (contains? outside-clauses (first %))))
-                   (tree-seq coll? seq stages)))))
+(defn- reads-outside-card?
+  "Whether `query`, stages built on top of the card `card-id`, reads anything but the columns of the stage before each:
+   a join, another table or card, a column reached through a foreign key, or a saved segment, measure or metric.
+   Preprocessing expands a saved segment, measure or metric into its own definition, which can join other tables."
+  [query card-id]
+  (boolean (or (seq (lib/all-source-table-ids query))
+               (not= #{card-id} (lib/all-source-card-ids query))
+               (seq (lib/all-metric-ids query))
+               (seq (lib/all-segment-ids query))
+               (seq (lib/all-measure-ids query))
+               (seq (lib/all-implicitly-joined-field-ids query))
+               (some (comp seq :joins) (:stages query)))))
 
 (defn- unordered-limit-before-last?
   "Whether a stage other than the last has a `limit` and no `order-by`, so the stages after it read arbitrary rows.
@@ -278,31 +276,39 @@
                          (not (and (sequential? order-by) (seq order-by)))))
                  (butlast stages))))
 
+(defn- string-keys
+  "`x` with every map key a string, as the model wrote it: the agent loop makes the keys of tool arguments keywords,
+   and `name` would drop the part before a slash, of `lib/type` or of a column named `Price/2`."
+  [x]
+  (cond
+    (map? x)        (u/for-map [[k v] x]
+                      [(cond-> k (keyword? k) u/qualified-name) (string-keys v)])
+    (sequential? x) (mapv string-keys x)
+    :else           x))
+
 (defn- card-stages
   "The MBQL 5 stages the model wrote as `stages`, over the columns of the card on dashcard `dashcard-id`, repaired and
    checked as `construct_notebook_query` checks a query built on a saved question.
-   The stages may read only the card's own columns, checked before repair and after it, since repair can add a
-   column reached through a foreign key."
+   The stages may read only the card's own columns, checked on the built query, since repair can add a column reached
+   through a foreign key."
   [dashcard-id card stages]
-  (when (= :metric (keyword (:type card)))
-    (metric-card-stages! {:dashcard-id dashcard-id}))
-  (when (outside-card? stages)
-    (stages-outside-card! {:dashcard-id dashcard-id}))
-  (when (unordered-limit-before-last? stages)
-    (unordered-limit-stages! {:dashcard-id dashcard-id}))
-  (let [[first-stage & more]       (map walk/stringify-keys stages)
-        query                      {"lib/type" "mbql/query"
-                                    "stages"   (into [(assoc first-stage
-                                                             "lib/type" "mbql.stage/mbql"
-                                                             "source-card" (:entity_id card))]
-                                                     more)}
-        built                      (:structured-output (tools/with-pipeline-errors
-                                                         (construct/execute-representations-query query)))
-        [built-first & built-more] (get-in built [:query :stages])
-        built-stages               (into [(dissoc built-first :source-card)] built-more)]
-    (when (outside-card? built-stages)
-      (stages-outside-card! {:dashcard-id dashcard-id}))
-    built-stages))
+  (let [stages (string-keys stages)]
+    (when (= :metric (keyword (:type card)))
+      (metric-card-stages! {:dashcard-id dashcard-id}))
+    (when (unordered-limit-before-last? stages)
+      (unordered-limit-stages! {:dashcard-id dashcard-id}))
+    (let [[first-stage & more]       stages
+          query                      {"lib/type" "mbql/query"
+                                      "stages"   (into [(assoc first-stage
+                                                               "lib/type" "mbql.stage/mbql"
+                                                               "source-card" (:entity_id card))]
+                                                       more)}
+          built                      (:structured-output (tools/with-pipeline-errors
+                                                           (construct/execute-representations-query query)))
+          [built-first & built-more] (get-in built [:query :stages])]
+      (when (reads-outside-card? (:query built) (:id card))
+        (stages-outside-card! {:dashcard-id dashcard-id}))
+      (into [(dissoc built-first :source-card)] built-more))))
 
 (def ^:private stages-advice
   "The line telling the model how to read the rows a truncated read left out."

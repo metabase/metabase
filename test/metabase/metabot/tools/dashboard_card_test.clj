@@ -15,6 +15,7 @@
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.test :as mt]
    [metabase.users.models.user-parameter-value :as user-parameter-value]
+   [metabase.util.performance :as perf]
    [toucan2.core :as t2]))
 
 (defn- run-card!
@@ -324,13 +325,15 @@
 
 (defn- do-with-rows-dashboard
   "Call `f` with `{:dashboard-id :dashcard-id}` for a dashboard whose Price filter is connected to a card of venue rows
-   holding `dataset-query`, through `target`."
-  [dataset-query target f]
+   holding `dataset-query`, through `target`.
+   The card has the result metadata a run saves, unless `run?` is false, as for a SQL card saved and never run."
+  [dataset-query target f & {:keys [run?] :or {run? true}}]
   (mt/with-temp [:model/Card          {card-id :id}      {:dataset_query   dataset-query
                                                           ;; As a saved card stores it: a native card's columns come
                                                           ;; only from a run
-                                                          :result_metadata (-> (qp/process-query dataset-query)
-                                                                               :data :results_metadata :columns)}
+                                                          :result_metadata (when run?
+                                                                             (-> (qp/process-query dataset-query)
+                                                                                 :data :results_metadata :columns))}
                  :model/Dashboard     {dashboard-id :id} {:parameters [(dissoc price-filter :default)]}
                  :model/DashboardCard {dashcard-id :id}  {:dashboard_id       dashboard-id
                                                           :card_id            card-id
@@ -400,11 +403,20 @@
         (is (=? {:returned 1, :truncated? false} structured-output))))))
 
 (deftest stages-only-read-the-card-test
-  (testing "stages that read data from outside the card are refused, before and after repair"
+  (testing "stages that read data from outside the card are refused"
     (do-with-rows-dashboard
      (venues-rows) (mt/$ids venues [:dimension $price])
      (fn [{:keys [dashboard-id dashcard-id]}]
-       (mt/with-temp [:model/Segment {segment-pid :entity_id} {:table_id (mt/id :venues)}]
+       (mt/with-temp [:model/Segment {segment-pid :entity_id} {:table_id (mt/id :venues)}
+                      :model/Measure {measure-pid :entity_id} {:table_id   (mt/id :venues)
+                                                               :definition (lib/aggregate
+                                                                            (venues-rows)
+                                                                            (lib/sum (lib.metadata/field
+                                                                                      (mt/metadata-provider)
+                                                                                      (mt/id :venues :price))))}
+                      :model/Card    {metric-pid :entity_id}  {:type          :metric
+                                                               :dataset_query (lib/aggregate (venues-rows)
+                                                                                             (lib/count))}]
          (let [table (fn [t] [(:name (mt/db)) "PUBLIC" t])
                col   (fn [t c] [(:name (mt/db)) "PUBLIC" t c])
                run   (fn [stages]
@@ -430,23 +442,49 @@
                                   ["a saved segment"
                                    [{"filters" [["segment" {} segment-pid]], "aggregation" [["count" {}]]}]]
                                   ["a saved measure"
-                                   [{"aggregation" [["measure" {} "aMeasureEntityIdXXXXX"]]}]]
+                                   [{"aggregation" [["measure" {} measure-pid]]}]]
                                   ["a saved metric"
-                                   [{"aggregation" [["metric" {} "aMetricEntityIdXXXXXX"]]}]]]]
+                                   [{"aggregation" [["metric" {} metric-pid]]}]]]]
              (testing what
                (is (=? {:error {:code ::dashboard-card/stages-outside-card}}
                        (run stages)))))))))))
 
 (deftest stages-with-a-custom-column-named-like-a-reference-test
-  (testing "a custom column may be named `metric` or `segment`: only a clause of that name reads outside the card"
+  (do-with-rows-dashboard
+   (venues-rows) (mt/$ids venues [:dimension $price])
+   (fn [{:keys [dashboard-id dashcard-id]}]
+     (doseq [column-name ["metric" "segment" "joins" "source-table" "source-card" "source-field" "join-alias"]]
+       (testing (str "a custom column named `" column-name "` reads nothing outside the card")
+         (is (=? {:structured-output {:returned 1}}
+                 (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
+                            {:dashcard_id dashcard-id
+                             :stages      [{"expressions" {column-name ["*" {} ["field" {} "PRICE"] 2]}}
+                                           {"aggregation" [["sum" {} ["field" {} column-name]]]}]}))))))))
+
+(deftest stages-with-keys-the-agent-loop-made-keywords-test
+  (testing "stages whose keys the agent loop made keywords keep `lib/type` and a column named `Price/2`"
     (do-with-rows-dashboard
      (venues-rows) (mt/$ids venues [:dimension $price])
      (fn [{:keys [dashboard-id dashcard-id]}]
        (is (=? {:structured-output {:returned 1}}
                (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
-                          {:dashcard_id dashcard-id
-                           :stages      [{"expressions" {"metric" ["*" {} ["field" {} "PRICE"] 2]}}
-                                         {"aggregation" [["sum" {} ["field" {} "metric"]]]}]})))))))
+                          (perf/keywordize-keys
+                           {:dashcard_id dashcard-id
+                            :stages      [{"lib/type"    "mbql.stage/mbql"
+                                           "expressions" {"Price/2" ["/" {} ["field" {} "PRICE"] 2]}}
+                                          {"lib/type"    "mbql.stage/mbql"
+                                           "aggregation" [["sum" {} ["field" {} "Price/2"]]]}]}))))))))
+
+(deftest stages-on-a-sql-card-never-run-test
+  (testing "a SQL card with no saved result metadata still runs stages that name no column"
+    (do-with-rows-dashboard
+     (native-venues-rows) [:dimension [:template-tag "price"]]
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (is (= 22 (count-shown
+                  (:output (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
+                                      {:dashcard_id dashcard-id
+                                       :stages      [{"aggregation" [["count" {}]]}]}))))))
+     :run? false)))
 
 (deftest stages-with-an-unordered-limit-before-the-last-test
   (testing "a stage before the last may limit its rows only when it sorts them"
