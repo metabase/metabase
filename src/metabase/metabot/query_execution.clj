@@ -211,7 +211,7 @@
   ;; The appended stages can't name a native stage's columns without its metadata. A SQL card has none until it first
   ;; runs, and then only stages that name no column can run.
   (let [native-cols (when (= :mbql.stage/native (:lib/type (peek (:stages query))))
-                      (not-empty (:result_metadata card)))]
+                      (:result_metadata card))]
     (-> query
         absolute-parameter-stages
         (cond-> native-cols
