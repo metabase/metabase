@@ -326,6 +326,22 @@ describe("formatNumber", () => {
       ).toEqual("$1.2M");
     });
 
+    it("should obey custom separators for currency values below 1000", () => {
+      const options = {
+        compact: true,
+        number_style: "currency",
+        currency: "EUR",
+        number_separators: ",.",
+      };
+      expect(formatNumber(7.24, options)).toEqual("€7,24");
+      expect(formatNumber(-7.24, options)).toEqual("-€7,24");
+      expect(formatNumber(724.9, options)).toEqual("€724,90");
+      expect(formatNumber(1234.56, options)).toEqual("€1,2k");
+      expect(
+        formatNumber(724.9, { ...options, currency_position: "after" }),
+      ).toEqual("724,90\u00a0€");
+    });
+
     it.each([
       [2, "$2.00", "2.00\u00a0$"],
       [1200, "$1.2k", "1.2k\u00a0$"],
