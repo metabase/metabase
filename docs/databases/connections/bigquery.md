@@ -15,8 +15,6 @@ You'll need to have a [Google Cloud Platform](https://cloud.google.com/) account
 
 ## Google Cloud Platform: creating a service account and JSON file
 
-If Metabase will connect with [Application Default Credentials](#authentication-method), you don't need a JSON file, but the account behind those credentials needs the roles in step 3.
-
 You'll first need a [service account](https://docs.cloud.google.com/iam/docs/service-account-overview) JSON file that Metabase can use to access your BigQuery dataset. Service accounts are intended for non-human users (such as applications like Metabase) to authenticate (who am I?) and authorize (what can I do?) their API calls.
 
 To create the service account JSON file, follow Google's documentation on [setting up a service account](https://docs.cloud.google.com/iam/docs/service-accounts-create) for your BigQuery dataset. Here's the basic flow:
@@ -37,6 +35,8 @@ For more information on **roles** in BigQuery, see [Google Cloud Platform's docu
 
 > **You can only download the key once**. If you delete the key, you'll need to create another service account with the same roles.
 
+If you're connecting with [Application Default Credentials](#authentication-method), skip step 4. The account behind those credentials still needs the roles from step 3.
+
 ## Connection and sync
 
 After connecting to a database, you'll see the "Connection and sync" section that displays the current connection status and options to manage your database connection.
@@ -55,24 +55,24 @@ Paste a connection string here to pre-fill the remaining fields below.
 
 The display name for the database in the Metabase interface.
 
-### Project ID
+### Billing project ID
 
-Each BigQuery dataset will have a **Project ID**. You can find this ID via the [Google Cloud Console](https://console.cloud.google.com/). If you're not sure where to find the **Project ID**, see Google's documentation on [getting information on datasets](https://cloud.google.com/bigquery/docs/dataset-metadata#get_information_about_datasets).
+The Google Cloud project where query jobs run and are billed. If you leave it blank, Metabase uses the service account key's project, or with Application Default Credentials, the Metabase server's default project.
 
-> When entering the **Project ID**, omit the Project ID prefix. For example, if your ID is `project_name:project_id`, only enter `project_id`.
+### Data project ID
+
+The Google Cloud project that owns the datasets you want to query. If you leave it blank, Metabase uses the billing project.
+
+You can find project IDs in the [Google Cloud Console](https://console.cloud.google.com/).
+
+> When entering a project ID, omit the prefix. For example, if your ID is `project_name:project_id`, only enter `project_id`.
 
 ### Authentication method
 
-How Metabase authenticates with Google Cloud:
-
-- **Service Account JSON** (default): Metabase uses the key file that you upload in [Service account JSON file](#service-account-json-file).
-- **Application Default Credentials**: Metabase uses the credentials that the Metabase server already has, so you don't upload a key file. Google's client library looks for the credentials in the server's environment, like the `GOOGLE_APPLICATION_CREDENTIALS` environment variable. See Google's docs on [how Application Default Credentials work](https://docs.cloud.google.com/docs/authentication/application-default-credentials).
-
-With Application Default Credentials, the account behind the credentials needs the roles listed in [creating a service account](#google-cloud-platform-creating-a-service-account-and-json-file). If you leave **Billing project ID** or **Data project ID** empty, Metabase uses the default Google Cloud project of the Metabase server.
+- **Service Account JSON** (default): upload the service account's key file.
+- **Application Default Credentials**: for self-hosted Metabase. Metabase uses the Google credentials already available on the server, for example through the `GOOGLE_APPLICATION_CREDENTIALS` environment variable. See [how Application Default Credentials work](https://docs.cloud.google.com/docs/authentication/application-default-credentials).
 
 ### Service account JSON file
-
-This field appears only when the **Authentication method** is **Service Account JSON**.
 
 The JSON file contains the credentials your Metabase application will need to access BigQuery datasets, as defined by the **roles** you added to the service account. If you need to add additional **roles**, you have to create another service account, download the JSON file, and upload the file to Metabase.
 
