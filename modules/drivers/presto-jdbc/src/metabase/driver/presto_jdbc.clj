@@ -617,26 +617,25 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (def ^:private exceeded-time-limit-error-code
-  "Presto's `EXCEEDED_TIME_LIMIT` error code. Presto reports a query that runs past `query_max_run_time`, which the
-  driver sets from `Statement.setQueryTimeout`, as a plain `SQLException` with this code."
+  "Presto's `EXCEEDED_TIME_LIMIT` error code."
   131075)
 
 (defmethod sql-jdbc/impl-query-canceled? :presto-jdbc
   [_driver ^SQLException e]
+  ;; The Presto JDBC driver sets query_max_run_time from Statement.setQueryTimeout.
+  ;; When that limit expires, Presto reports a plain SQLException with EXCEEDED_TIME_LIMIT.
   (or (instance? SQLTimeoutException e)
       (= exceeded-time-limit-error-code (.getErrorCode e))))
 
 (defn- describe-schema
-  "Gets a set of maps for all tables in the given `catalog` and `schema`. Adapted from the legacy Presto driver
-  implementation."
+  "Return metadata for tables that pass the SELECT privilege check in the given catalog and schema."
   [driver conn catalog schema]
   (let [sql (describe-schema-sql driver catalog schema)]
     (log/tracef "Running statement in describe-schema for %s.%s" catalog schema)
-    (into #{} (comp (filter (fn [{table-name :table}]
-                              (sql-jdbc.sync/have-select-privilege? driver conn schema table-name)))
-                    (map (fn [{table-name :table}]
-                           {:name        table-name
-                            :schema      schema})))
+    (into #{}
+          (keep (fn [{table-name :table}]
+                  (when (sql-jdbc.sync/have-select-privilege? driver conn schema table-name)
+                    {:name table-name, :schema schema})))
           (jdbc/reducible-query {:connection conn} sql))))
 
 (defn- all-schemas
