@@ -7,7 +7,7 @@ import { restrictToParentElement } from "@dnd-kit/modifiers";
 import { SortableContext, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useMergedRef } from "@mantine/hooks";
-import type { KeyboardEventHandler, ReactNode, Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { forwardRef, useCallback } from "react";
 
 import { useDndSensors } from "metabase/common/hooks";
@@ -57,7 +57,6 @@ type ClauseStepDndItemProps = {
   readOnly: boolean;
   hasSortableAttributes?: boolean;
   children: ReactNode;
-  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
 };
 
 export const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
@@ -67,7 +66,6 @@ export const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
     readOnly,
     hasSortableAttributes = true,
     children,
-    onKeyDown,
   }: ClauseStepDndItemProps,
   ref: Ref<HTMLDivElement>,
 ) {
@@ -85,7 +83,6 @@ export const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
     <div
       ref={mergedRef}
       className={className}
-      onKeyDown={onKeyDown}
       {...(hasSortableAttributes ? attributes : undefined)}
       {...listeners}
       style={{

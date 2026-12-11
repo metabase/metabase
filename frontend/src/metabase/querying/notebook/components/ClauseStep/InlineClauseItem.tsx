@@ -1,28 +1,37 @@
 import {
   type KeyboardEvent,
   type MouseEvent,
-  type ReactNode,
+  useId,
   useRef,
   useState,
 } from "react";
+import { t } from "ttag";
 
 import { useClickOrDoubleClick } from "metabase/querying/common/hooks/use-click-or-double-click";
-import { Icon } from "metabase/ui";
+import { Box, Icon, UnstyledButton } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 
 import { ExpressionNameInput } from "../ExpressionStep/ExpressionNameInput";
 import type { ExpressionPillRename } from "../ExpressionStep/ExpressionPill";
+import { getPillDescription } from "../ExpressionStep/ExpressionPill/utils";
 import { NotebookCellItem } from "../NotebookCell";
 
-import S from "./ClauseStep.module.css";
 import { ClauseStepDndItem } from "./ClauseStepDnd";
+import S from "./InlineClauseItem.module.css";
+
+const ACTIVE_COLORS: Partial<Record<ColorName, ColorName>> = {
+  "core-filter": "button-filled-filter-default",
+  // no summarize token is darker; this green is the next shade of the summarize color
+  "core-summarize": "button-filled-positive-default",
+};
 
 type InlineClauseItemProps = {
   /** The position of a sortable clause. A draft has none. */
   index?: number;
   color: ColorName;
-  name: ReactNode;
+  name: string;
   readOnly: boolean;
+  isActive: boolean;
   hasRemoveButton: boolean;
   /** The name is a placeholder, which a rename starts without. */
   isPlaceholder?: boolean;
@@ -32,24 +41,32 @@ type InlineClauseItemProps = {
 };
 
 /**
- * A clause that the step's inline editor opens. With `rename`, a double-click or F2
- * renames it, and a single click waits until it can't become a double-click.
+ * A clause that the step's inline editor opens, with Enter, Space or a click. With
+ * `rename`, a double-click or F2 renames it, and a single click waits until it can't
+ * become a double-click.
  */
 export function InlineClauseItem({
   index,
   color,
   name,
   readOnly,
+  isActive,
   hasRemoveButton,
   isPlaceholder = false,
   rename,
   onOpen,
   onRemove,
 }: InlineClauseItemProps) {
-  const itemRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLDivElement>(null);
+  const descriptionId = useId();
   const [isRenaming, setIsRenaming] = useState(false);
   const delayedOpen = useClickOrDoubleClick(isRenaming ? undefined : onOpen);
   const handleClick = rename !== undefined ? delayedOpen : onOpen;
+  const isFocusable = onOpen !== undefined || rename !== undefined;
+  const description = getPillDescription({
+    canOpen: onOpen !== undefined,
+    canRename: rename !== undefined,
+  });
 
   const startRename = () => {
     if (rename?.onStart()) {
@@ -60,52 +77,84 @@ export function InlineClauseItem({
   const handleDoubleClick = (event: MouseEvent) => {
     const isOnControl =
       event.target instanceof Element &&
-      event.target.closest("button, input, .Icon") !== null;
+      event.target.closest("button, input") !== null;
     if (!isRenaming && !isOnControl) {
       startRename();
     }
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "F2" && event.target === event.currentTarget) {
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    if (rename !== undefined && event.key === "F2") {
       event.preventDefault();
       startRename();
+    } else if (
+      onOpen !== undefined &&
+      (event.key === "Enter" || event.key === " ")
+    ) {
+      event.preventDefault();
+      onOpen();
     }
   };
 
   const handleRenameClose = (moveFocus: boolean) => {
     setIsRenaming(false);
     if (moveFocus) {
-      itemRef.current?.focus();
+      pillRef.current?.focus();
     }
   };
 
   const item = (
     <NotebookCellItem
-      color={color}
+      ref={pillRef}
+      className={S.pill}
+      color={isActive ? (ACTIVE_COLORS[color] ?? color) : color}
       readOnly={readOnly}
+      role={isFocusable ? "group" : undefined}
+      tabIndex={isFocusable ? 0 : undefined}
+      aria-label={isFocusable ? name : undefined}
+      aria-current={isActive ? "true" : undefined}
+      aria-describedby={description !== undefined ? descriptionId : undefined}
+      aria-keyshortcuts={rename !== undefined ? "F2" : undefined}
       onClick={handleClick}
       onDoubleClick={rename !== undefined ? handleDoubleClick : undefined}
+      onKeyDown={isFocusable ? handleKeyDown : undefined}
     >
+      {description !== undefined && (
+        <Box component="span" id={descriptionId} hidden>
+          {description}
+        </Box>
+      )}
       {rename !== undefined && isRenaming ? (
-        <ExpressionNameInput
-          name={rename.name}
-          initialValue={isPlaceholder ? "" : rename.name}
-          onRename={rename.onRename}
-          onClose={handleRenameClose}
-        />
+        <Box component="span" className={S.nameField} px="0.25rem">
+          <ExpressionNameInput
+            name={rename.name}
+            initialValue={isPlaceholder ? "" : rename.name}
+            onRename={rename.onRename}
+            onClose={handleRenameClose}
+          />
+        </Box>
       ) : (
         name
       )}
       {hasRemoveButton && (
-        <Icon
-          className={S.closeIcon}
-          name="close"
+        <UnstyledButton
+          className={S.remove}
+          ml="sm"
+          aria-label={t`Remove ${name}`}
+          // keeps the focus in an open name field, whose blur would rename the clause
+          onMouseDown={
+            isRenaming ? (event) => event.preventDefault() : undefined
+          }
           onClick={(event) => {
             event.stopPropagation();
             onRemove();
           }}
-        />
+        >
+          <Icon name="close" />
+        </UnstyledButton>
       )}
     </NotebookCellItem>
   );
@@ -115,10 +164,9 @@ export function InlineClauseItem({
   }
   return (
     <ClauseStepDndItem
-      ref={itemRef}
       index={index}
       readOnly={readOnly}
-      onKeyDown={rename !== undefined ? handleKeyDown : undefined}
+      hasSortableAttributes={false}
     >
       {item}
     </ClauseStepDndItem>

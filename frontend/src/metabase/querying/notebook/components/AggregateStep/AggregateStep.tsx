@@ -93,6 +93,8 @@ export function AggregateStep({
   const getInlineItem = (aggregation: Lib.AggregationClause) =>
     isInlineAggregation(query, stageIndex, aggregation)
       ? {
+          name: renderAggregationName(aggregation),
+          isActive: stepEditor.isEdited(aggregation),
           onOpen: () => stepEditor.openClause(aggregation),
           rename: getRename(aggregation),
         }
@@ -163,6 +165,7 @@ export function AggregateStep({
               color={color}
               name={editorDraftName ?? t`New summary`}
               readOnly={false}
+              isActive
               hasRemoveButton
               isPlaceholder={editorDraftName === undefined}
               rename={getDraftRename(editor.session)}
