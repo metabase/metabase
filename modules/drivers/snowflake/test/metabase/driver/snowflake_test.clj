@@ -1779,8 +1779,7 @@
 (deftest remark-test
   (testing "Queries should have a remark formatted as JSON appended to them with additional metadata"
     (mt/test-driver :snowflake
-      (let [expected-map {"pulseId" nil
-                          "serverId" (system/site-uuid)
+      (let [expected-map {"serverId" (system/site-uuid)
                           "client" "Metabase"
                           "queryHash" "cb83d4f6eedc250edb0f2c16f8d9a21e5d42f322ccece1494c8ef3d634581fe2"
                           "queryType" "query"

@@ -146,7 +146,7 @@
   (merge
    (-> query-execution
        add-running-time
-       (dissoc :error :hash :executor_id :action_id :is_sandboxed :is_impersonated :is_db_routed :card_id :dashboard_id :transform_id :lens_id :lens_params :pulse_id :result_rows :native
+       (dissoc :error :hash :executor_id :action_id :is_sandboxed :is_impersonated :is_db_routed :card_id :dashboard_id :transform_id :lens_id :lens_params :result_rows :native
                :parameterized :parameters :sandbox_details
                :metabot_conversation_id :metabot_message_id :metabot_tool_call_id :metabot_rerun))
    ;; `[:data :sandbox_details]` exists only to be recorded in the QueryExecution row (see
@@ -192,7 +192,7 @@
 
   Mirrored by `execution-row` in `metabase.actions.audit`; keep the two in step."
   {:arglists '([query])}
-  [{{:keys       [executed-by query-hash context action-id card-id dashboard-id transform-id lens-id lens-params pulse-id
+  [{{:keys       [executed-by query-hash context action-id card-id dashboard-id transform-id lens-id lens-params
                   metabot-conversation-id metabot-message-id metabot-tool-call-id metabot-rerun?]
      :pivot/keys [original-query]} :info
     database-id                    :database
@@ -216,7 +216,6 @@
        :transform_id      transform-id
        :lens_id           lens-id
        :lens_params       lens-params
-       :pulse_id          pulse-id
        :metabot_conversation_id metabot-conversation-id
        :metabot_message_id      metabot-message-id
        :metabot_tool_call_id    metabot-tool-call-id
