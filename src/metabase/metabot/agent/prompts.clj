@@ -2,7 +2,8 @@
   "System for loading and rendering prompt templates using Selmer.
 
   Handles:
-  - System prompt templates from resources/metabot/prompts/system/
+  - System prompt templates from resources/metabot/prompts/system/, or from the resource path that a
+    profile's `:prompt-resource` names
   - Template rendering with context variables
   - Template caching for performance
 
@@ -45,16 +46,21 @@
   (when-let [resource (io/resource resource-path)]
     (slurp resource)))
 
+(defn- load-resource-prompt-template
+  "Load a system prompt template from the resource path `resource-path`. A profile that keeps its prompt with its own
+  code names that path in `:prompt-resource`."
+  [resource-path]
+  (or (load-resource resource-path)
+      (do
+        (log/warn "System prompt template not found:" resource-path)
+        nil)))
+
 (defn load-system-prompt-template
   "Load a system prompt template from resources/metabot/prompts/system/.
 
   Example: (load-system-prompt-template \"internal.selmer\")"
   [template-name]
-  (let [path (str "metabot/prompts/system/" template-name)]
-    (or (load-resource path)
-        (do
-          (log/warn "System prompt template not found:" path)
-          nil))))
+  (load-resource-prompt-template (str "metabot/prompts/system/" template-name)))
 
 (defn load-llm-shape-template
   "Load the LLM-shape (output-side XML) template from resources/metabot/prompts/."
@@ -113,6 +119,12 @@
   [template-name]
   (:template (cached-load-template "system" template-name load-system-prompt-template)))
 
+(defn- get-cached-resource-prompt
+  "Get the system prompt template at `resource-path` from cache or load it.
+  Returns template string or nil."
+  [resource-path]
+  (:template (cached-load-template "resource" resource-path load-resource-prompt-template)))
+
 (defn get-cached-llm-shape-template
   "Get the LLM-shape (output-side XML) template from cache or load it."
   []
@@ -150,16 +162,18 @@
   values (see [[render-system-prompt-inputs]]).
 
   Parameters:
-  - profile: Profile map with :prompt-template key
+  - profile: Profile map with a :prompt-template or :prompt-resource key
   - context: Template context map. Its keys are passed through to the template as-is. Profiles contribute
     feature-specific vars through this map via their :system-prompt-context hook — this fn does not
     name any feature-specific key.
   - tools: Tool registry map (name -> tool def/var)
   - capabilities: Sequence of capability strings/keywords for the request, used to
     gate which skills appear in the manifest."
-  [{:keys [prompt-template] :as profile} context tools capabilities]
-  (let [template-name (or prompt-template "internal.selmer")
-        template      (get-cached-system-prompt template-name)]
+  [{:keys [prompt-template prompt-resource] :as profile} context tools capabilities]
+  (let [template-name (or prompt-resource prompt-template "internal.selmer")
+        template      (if prompt-resource
+                        (get-cached-resource-prompt prompt-resource)
+                        (get-cached-system-prompt template-name))]
     {:template-name template-name
      :template      template
      :variables

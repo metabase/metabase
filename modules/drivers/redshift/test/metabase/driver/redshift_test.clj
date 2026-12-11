@@ -114,7 +114,7 @@
                        (-> line
                            (str/replace #"\Q{{site-uuid}}\E" (system/site-uuid))
                            (str/replace #"\Q{{database-id}}\E" (str (mt/id)))
-                           (str/replace #"\Q{{schema}}\E" (redshift.tx/unique-session-schema))))]
+                           (str/replace #"\Q{{schema}}\E" (redshift.tx/dataset-schema "test-data"))))]
         (is (= expected
                (sql->lines
                 (query->native!
@@ -206,7 +206,7 @@
                {:database   (mt/id)
                 :type       :native
                 :native     {:query         (str "select * "
-                                                 (format "from \"%s\".test_data_checkins " (redshift.tx/unique-session-schema))
+                                                 (format "from \"%s\".test_data_checkins " (redshift.tx/dataset-schema "test-data"))
                                                  "where {{date}} "
                                                  "order by date desc "
                                                  "limit 1;")
@@ -337,11 +337,10 @@
     (testing "metabase_cache tables should be excluded from the describe-database results"
       (mt/dataset avian-singles
         (mt/with-persistence-enabled! [persist-models!]
-          (let [details (assoc (:details (mt/db))
-                               :schema-filters-type "inclusion"
-                               ;; temp_* matches test session schemas, which [[unique-prefix]] names
-                               ;; `temp_<utc-date>_<hour>_<site-uuid>_schema`
-                               :schema-filters-patterns "metabase_cache*,temp_*,pg_*")]
+          (let [dataset-schema (redshift.tx/dataset-schema "avian-singles")
+                details        (assoc (:details (mt/db))
+                                      :schema-filters-type "inclusion"
+                                      :schema-filters-patterns (str "metabase_cache*," dataset-schema ",pg_*"))]
             (mt/with-temp [:model/Card _      {:name          "model"
                                                :type          :model
                                                :dataset_query (mt/mbql-query users)
@@ -351,10 +350,9 @@
                 (persist-models!)
                 (let [synced-schemas (into #{} (map :schema) (:tables (driver/describe-database :redshift (driver.u/ensure-lib-database db))))]
                   (testing "sense check: there are results matching some schemas in the schema-filters-patterns"
-                    ;; the schema this run just loaded `avian-singles` into, rather than anything shaped like a
-                    ;; session schema: it ties the assertion to the name [[unique-prefix]] actually produces, so
+                    ;; the schema that holds `avian-singles`, by the name the test extensions give it, so that
                     ;; renaming those schemas fails here instead of silently emptying the result
-                    (is (contains? synced-schemas (redshift.tx/unique-session-schema))))
+                    (is (contains? synced-schemas dataset-schema)))
                   (let [all-schemas (map :table_schema (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
                                                                    "select distinct table_schema from information_schema.tables;"))]
                     (testing "metabase_cache_ tables are excluded from results"

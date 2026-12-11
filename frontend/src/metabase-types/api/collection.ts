@@ -235,7 +235,6 @@ export type ListCollectionsRequest = {
   namespace?: CollectionNamespace;
   "personal-only"?: boolean;
   "exclude-other-user-collections"?: boolean;
-  "authority-level"?: CollectionAuthorityLevel;
 };
 export type ListCollectionsTreeRequest = {
   "exclude-archived"?: boolean;

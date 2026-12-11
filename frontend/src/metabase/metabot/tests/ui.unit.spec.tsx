@@ -64,6 +64,7 @@ describe("metabot > ui", () => {
       ui: (
         <MetabotChat
           conversationId={testConversationId("omnibot")}
+          agentId="omnibot"
           config={{ suggestionModels: [] }}
         />
       ),

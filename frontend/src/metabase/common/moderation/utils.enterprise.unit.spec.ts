@@ -49,11 +49,7 @@ describe("moderation/utils (enterprise)", () => {
       ];
 
       // If no current user is supplied, expect names to be replaced
-      expect(
-        getModerationTimelineEvents(reviews, null, {
-          isRemoteSyncEnabled: false,
-        }),
-      ).toEqual([
+      expect(getModerationTimelineEvents(reviews, null)).toEqual([
         {
           timestamp: reviews[0].created_at,
           icon: getStatusIcon("verified"),
@@ -71,7 +67,6 @@ describe("moderation/utils (enterprise)", () => {
         getModerationTimelineEvents(
           reviews,
           createMockUser({ is_superuser: true, id: 10 }),
-          { isRemoteSyncEnabled: false },
         ),
       ).toEqual([
         {
@@ -91,7 +86,6 @@ describe("moderation/utils (enterprise)", () => {
         getModerationTimelineEvents(
           reviews,
           createMockUser({ is_superuser: false, id: 10 }),
-          { isRemoteSyncEnabled: false },
         ),
       ).toEqual([
         {
@@ -105,23 +99,6 @@ describe("moderation/utils (enterprise)", () => {
           title: "A moderator removed verification",
         },
       ]);
-    });
-
-    it("should return no events when remote sync is enabled", () => {
-      const reviews: ModerationReview[] = [
-        {
-          status: "verified",
-          created_at: "2018-01-01T00:00:00.000Z",
-          moderator_id: 1,
-          user: createMockUser({ id: 1 }),
-        },
-      ];
-
-      expect(
-        getModerationTimelineEvents(reviews, null, {
-          isRemoteSyncEnabled: true,
-        }),
-      ).toEqual([]);
     });
   });
 });

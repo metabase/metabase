@@ -22,6 +22,7 @@ import {
   type DependencyNode,
   type DocumentDependencyNode,
   type MeasureDependencyNode,
+  type MeasureTest,
   type PythonLibrary,
   type SandboxDependencyNode,
   type SegmentDependencyNode,
@@ -62,6 +63,7 @@ export const ENTERPRISE_TAG_TYPES = [
   "card-test",
   "segment-test",
   "action-test",
+  "measure-test",
   "data-test-run",
 ] as const;
 
@@ -354,6 +356,18 @@ export function provideActionTestListTags(
   tests: ActionTest[],
 ): TagDescription<EnterpriseTagType>[] {
   return [listTag("action-test"), ...tests.flatMap(provideActionTestTags)];
+}
+
+export function provideMeasureTestTags(
+  test: MeasureTest,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("measure-test", test.id), idTag("measure", test.measure_id)];
+}
+
+export function provideMeasureTestListTags(
+  tests: MeasureTest[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("measure-test"), ...tests.flatMap(provideMeasureTestTags)];
 }
 
 export function provideDataTestRunTags(

@@ -27,7 +27,9 @@
    [metabase.util.log :as log]
    [metabase.util.retry :as retry]
    [metabase.util.retry-test :as rt]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -927,14 +929,17 @@
         (.await take-latch)
         (is (= {:id 42 :payload_type :notification/testing :test-value "X"} @result))))))
 
+(defn- shutdown-dispatcher! [{:keys [close-fn shutdown-fn]} timeout-ms]
+  (close-fn (unchecked-add (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS timeout-ms)))
+  (shutdown-fn))
+
 (deftest notification-dispatcher-graceful-shutdown-test
   (testing "dispatcher gracefully processes all notifications in queue before shutting down"
     (let [processed-notifications (atom [])
           processing-latch        (java.util.concurrent.CountDownLatch. 1)
           queue                   (#'notification.send/create-dedup-priority-queue)
           dispatcher              (#'notification.send/create-notification-dispatcher 2 queue)
-          dispatch-fn             (:dispatch-fn dispatcher)
-          shutdown-fn             (:shutdown-fn dispatcher)]
+          dispatch-fn             (:dispatch-fn dispatcher)]
       ;; dispatcher spawns worker threads without our dynamic binding
       ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
       #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
@@ -954,7 +959,7 @@
           (testing "sanity check that notifications were not processed"
             (is (= 0 (count @processed-notifications))
                 "No notifications should be processed before latch is released"))
-          (let [shutdown-fut (future (shutdown-fn 1000))]
+          (let [shutdown-fut (future (shutdown-dispatcher! dispatcher 1000))]
             (.countDown processing-latch)
             @shutdown-fut
             (testing "all notifications were processed during shutdown"
@@ -1031,3 +1036,130 @@
         (is (= [#{"csv" "png"}] (map notification.tu/attachment-extensions @rendered)))
         (is (= 1 (count @dirs)))
         (is (not-any? #(.exists ^java.io.File %) @dirs))))))
+
+(deftest notification-dispatcher-stops-after-wait-test
+  (doseq [interrupted-wait? [false true]]
+    (testing (if interrupted-wait?
+               "interruption stops the drain before its deadline"
+               "the deadline stops the drain")
+      (let [sending      (promise)
+            release      (promise)
+            interrupted  (promise)
+            sent-later   (promise)
+            dispatcher   (#'notification.send/create-notification-dispatcher
+                          1 (#'notification.send/create-dedup-priority-queue))
+            dispatch-fn  (:dispatch-fn dispatcher)]
+        ;; Dispatcher workers do not inherit the test's dynamic bindings.
+        #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
+        (with-redefs [notification.send/send-notification-sync!
+                      (fn [{:keys [id]}]
+                        (if (= 1 id)
+                          (do
+                            (deliver sending (Thread/currentThread))
+                            (try
+                              (deref release 5000 nil)
+                              (catch InterruptedException _
+                                (deliver interrupted true)
+                                (deref release 5000 nil))))
+                          (deliver sent-later id)))]
+          (try
+            (dispatch-fn {:id 1, :payload_type :notification/testing})
+            (let [^Thread worker (deref sending 5000 nil)]
+              (is (some? worker))
+              (dispatch-fn {:id 2, :payload_type :notification/testing})
+              (let [shutdown (future
+                               (when interrupted-wait?
+                                 (.interrupt (Thread/currentThread)))
+                               (try
+                                 [(shutdown-dispatcher! dispatcher (if interrupted-wait? 60000 100))
+                                  (.isInterrupted (Thread/currentThread))]
+                                 (finally
+                                   (Thread/interrupted))))]
+                (is (= [false interrupted-wait?] (deref shutdown 3000 ::timeout)))
+                (is (true? (deref interrupted 1000 false)))
+                (deliver release true)
+                (when worker
+                  (.join worker 1000)
+                  (is (not (.isAlive worker))))
+                (is (not (realized? sent-later)))
+                (is (= ::notification.send/shutdown
+                       (dispatch-fn {:id 3, :payload_type :notification/testing})))))
+            (finally
+              (deliver release true)
+              (shutdown-dispatcher! dispatcher 0))))))))
+
+(defn- shutdown-test-queue [remaining take-next!]
+  (reify notification.send/NotificationQueueProtocol
+    (put-notification! [_ _] nil)
+    (take-notification-with-timeout! [_ _] (take-next!))
+    (queue-size [_] remaining)))
+
+(deftest notification-dispatcher-counts-work-left-at-the-deadline-test
+  (let [queue      (shutdown-test-queue 1 (fn [] (Thread/sleep 10) nil))
+        dispatcher (#'notification.send/create-notification-dispatcher 1 queue)]
+    (is (false? (shutdown-dispatcher! dispatcher 0)))))
+
+(deftest notification-dispatcher-counts-a-notification-dropped-at-the-deadline-test
+  (let [taking     (promise)
+        release    (promise)
+        sent       (promise)
+        queue      (shutdown-test-queue 0 (fn []
+                                            (deliver taking (Thread/currentThread))
+                                            (when (deref release 5000 nil)
+                                              {:id 1, :payload_type :notification/testing})))
+        dispatcher (#'notification.send/create-notification-dispatcher 1 queue)]
+    ;; Dispatcher workers do not inherit the test's dynamic bindings.
+    #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
+    (with-redefs [notification.send/send-notification-sync! (fn [{:keys [id]}] (deliver sent id))]
+      (try
+        (let [^Thread worker (deref taking 5000 nil)]
+          (is (some? worker))
+          (mt/with-log-messages-for-level [messages :warn]
+            ((:close-fn dispatcher) (System/nanoTime))
+            (deliver release true)
+            (when worker
+              (.join worker 1000)
+              (is (not (.isAlive worker))))
+            (is (false? ((:shutdown-fn dispatcher))))
+            (is (not (realized? sent)))
+            (is (some #{"Notifications abandoned at shutdown: 1"} (map :message (messages))))))
+        (finally
+          (deliver release true)
+          (shutdown-dispatcher! dispatcher 0))))))
+
+(deftest shutdown-shares-one-dispatcher-deadline-test
+  (let [events     (atom [])
+        dispatcher (fn [id]
+                     {:close-fn    (fn [deadline] (swap! events conj [:close id deadline]))
+                      :shutdown-fn (fn []
+                                     (swap! events conj [:wait id])
+                                     false)})]
+    (with-redefs-fn {#'notification.send/dedup-priority-dispatcher   (delay (dispatcher :priority))
+                     #'notification.send/simple-blocking-dispatcher (delay (dispatcher :blocking))}
+      notification.send/shutdown!)
+    (let [deadline (get-in @events [0 2])]
+      (is (integer? deadline))
+      (is (= [[:close :priority deadline]
+              [:close :blocking deadline]
+              [:wait :priority]
+              [:wait :blocking]]
+             @events)))))
+
+(deftest shutdown-closes-second-dispatcher-when-first-cannot-be-created-test
+  (let [dispatcher (#'notification.send/create-notification-dispatcher 1 (#'notification.send/create-blocking-queue))]
+    (with-redefs-fn {#'notification.send/dedup-priority-dispatcher   (delay (throw (ex-info "No pool" {})))
+                     #'notification.send/simple-blocking-dispatcher (delay dispatcher)}
+      (fn []
+        (notification.send/shutdown!)
+        (is (= ::notification.send/shutdown
+               ((:dispatch-fn dispatcher) {:id 1, :payload_type :notification/testing})))))))
+
+(deftest shutdown-timeout-setting-test
+  (testing "the setting defaults on invalid input and clamps out-of-range values"
+    (let [expected {"30s"         20
+                    "-5"          0
+                    "99999999999" 86400}]
+      (is (= expected
+             (u/for-map [value (keys expected)]
+               (mt/with-temp-env-var-value! ["MB_NOTIFICATION_SHUTDOWN_TIMEOUT_SECONDS" value]
+                 [value (notification.settings/notification-shutdown-timeout-seconds)])))))))

@@ -917,7 +917,7 @@ How often, in minutes, a read-only instance that pulls automatically checks the 
 - Default: `null`
 - [Configuration file name](./config-file.md): `git-sync-branch`
 
-The branch of the repository to sync with, such as `main`.
+The branch of the repository to sync with, such as `main`. The `folder` mode ignores it.
 
 ### `MB_GIT_SYNC_BRANCH_READ_ONLY`
 
@@ -928,6 +928,18 @@ The branch of the repository to sync with, such as `main`.
 - [Configuration file name](./config-file.md): `git-sync-branch-read-only`
 
 Whether a read-write instance keeps the synced branch read-only: synced content is edited in worktrees, which push other branches, and changes reach the synced branch only through a reviewed pull request.
+
+### `MB_GIT_SYNC_MODE`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: keyword
+- Default: `git`
+- Environment variable only: you can't set this in the Admin settings or in a [configuration file](./config-file.md).
+
+Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `folder`, it never pushes, and pulls from the folder at the file URL in `git-sync-url`; that folder must exist. Any other value means `git`.
+
+Only this environment variable sets it: the admin settings and the API can't change it.
 
 ### `MB_GIT_SYNC_TASK_TIME_LIMIT_MS`
 
@@ -967,7 +979,7 @@ An access token for the git repository, such as a personal access token.
 - Default: `read-only`
 - [Configuration file name](./config-file.md): `git-sync-type`
 
-Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only).
+Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only). An instance in the `folder` mode only pulls, whatever this setting says.
 
 ### `MB_GIT_SYNC_URL`
 
@@ -977,7 +989,7 @@ Whether this instance pushes synced content to the repository (read-write) or on
 - Default: `null`
 - [Configuration file name](./config-file.md): `git-sync-url`
 
-The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`.
+The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`. In the `folder` mode, the file URL of a folder on the server, such as `file:///srv/metabase`.
 
 ### `MB_GOOGLE_AUTH_AUTO_CREATE_ACCOUNTS_DOMAIN`
 
@@ -2117,24 +2129,6 @@ Whether Metabot can run queries and read their results. Result rows are sent to 
 
 Whether the user's recently viewed items are included in the Metabot system prompt.
 
-### `MB_METABOT_SEARCH_VECTOR_K`
-
-- Type: positive-integer
-- Default: `10`
-
-How many vector hits the `floor` rule of `metabot-search-vector-selection` tops a search up to.
-
-### `MB_METABOT_SEARCH_VECTOR_SELECTION`
-
-- Type: keyword
-- Default: `floor`
-
-Which vector hits Metabot's and MCP's searches keep from semantic search.
-  The `cutoff` rule drops the hits past the distance cutoff.
-  The `floor` rule keeps the hits within it and tops them up to `metabot-search-vector-k` with the nearest hits past it.
-  Kept hits past the cutoff are marked as weak matches.
-  The `cutoff` rule is kept as a way back, and for evals to compare against.
-
 ### `MB_METABOT_SHOW_ILLUSTRATIONS`
 
 > Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
@@ -2272,6 +2266,21 @@ By default "Site Url" is used in notification links, but can be overridden.
 
 The base URL where dashboard notitification links will point to instead of the Metabase base URL.
         Only applicable for users who utilize interactive embedding and subscriptions.
+
+### `MB_NOTIFICATION_SHUTDOWN_TIMEOUT_SECONDS`
+
+- Type: integer
+- Default: `20`
+- Environment variable only: you can't set this in the Admin settings or in a [configuration file](./config-file.md).
+
+How long shutdown waits for queued and running notifications to send before it abandons them.
+
+Metabase stops accepting notifications at shutdown.
+  Both dispatchers share this many seconds to finish sending queued notifications.
+  When the time runs out, Metabase abandons the rest and logs how many were left.
+  Metabase clamps whole numbers to the range 0 to 86400 and uses 20 seconds for other input.
+  The default leaves time for other shutdown steps within the default 30-second Kubernetes grace period.
+  Raise it to give slow subscriptions more time if your deployment allows a longer shutdown.
 
 ### `MB_NOTIFICATION_SYSTEM_EVENT_THREAD_POOL_SIZE`
 
@@ -3629,6 +3638,14 @@ Type: string<br>
 Default: `null`
 
 Password for Java TrustStore file.
+
+### `MB_JETTY_STOP_TIMEOUT`
+
+Type: integer<br>
+Default: `5000`<br>
+Since: v67.0
+
+How long, in milliseconds, Jetty waits for open connections to close when Metabase shuts down. Jetty stops accepting new connections and closes any connections left at the end of this wait.
 
 ### `MB_LOAD_SAMPLE_CONTENT`
 
