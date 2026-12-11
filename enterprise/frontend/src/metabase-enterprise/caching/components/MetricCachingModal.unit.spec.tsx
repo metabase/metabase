@@ -11,6 +11,7 @@ import {
   getCacheStrategySelect,
   selectCacheStrategy,
 } from "metabase/admin/performance/components/test-utils";
+import type { MetricCachingModalProps } from "metabase/plugins";
 import { Route } from "metabase/router";
 import {
   createMockSettings,
@@ -22,9 +23,14 @@ import { MetricCachingModal } from "./MetricCachingModal";
 interface SetupOpts {
   cardId?: number;
   cardName?: string;
+  targetModel?: MetricCachingModalProps["targetModel"];
 }
 
-function setup({ cardId = 19, cardName = "Number of Orders" }: SetupOpts = {}) {
+function setup({
+  cardId = 19,
+  cardName = "Number of Orders",
+  targetModel,
+}: SetupOpts = {}) {
   const settings = mockSettings(
     createMockSettings({
       "token-features": createMockTokenFeatures({
@@ -48,6 +54,7 @@ function setup({ cardId = 19, cardName = "Number of Orders" }: SetupOpts = {}) {
         <MetricCachingModal
           cardId={cardId}
           cardName={cardName}
+          targetModel={targetModel}
           onClose={onClose}
         />
       }
@@ -176,5 +183,16 @@ describe("MetricCachingModal", () => {
     expect(
       await screen.findByText("Clear cache for this metric"),
     ).toBeInTheDocument();
+  });
+
+  it("uses the wording of the target model it's given", async () => {
+    setup({ targetModel: "question" });
+
+    expect(
+      await screen.findByText("Clear cache for this question"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Clear cache for this metric"),
+    ).not.toBeInTheDocument();
   });
 });

@@ -19,6 +19,7 @@
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.expression.conditional :as lib.schema.expression.conditional]
    [metabase.lib.schema.expression.temporal :as lib.schema.expression.temporal]
+   [metabase.lib.schema.expression.window :as lib.schema.expression.window]
    [metabase.lib.schema.literal :as lib.schema.literal]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
@@ -85,6 +86,30 @@
                         :query           query
                         :stage-number    stage-number})))))
 
+(def ^:private value-preserved-column-keys
+  "Column metadata keys that still hold on the result of a value-sourced clause. `:base-type` and `:effective-type`
+  also flow for the same tags via `type-of-method` in [[metabase.lib.schema.expression.window]]."
+  #{:base-type
+    :effective-type
+    :fingerprint
+    :semantic-type
+    :has-field-values
+    :database-type})
+
+(defn- value-source
+  "Returns the expression `expr` draws its values from, descending through `:window` wrappers and nested value-sourced
+  clauses. Returns nil when `expr` produces new values (arithmetic, `:sum`, `:count`, etc.)."
+  [expr]
+  (when (vector? expr)
+    (let [tag (first expr)]
+      (cond
+        (= :window tag)
+        (value-source (nth expr 2 nil))
+
+        (lib.hierarchy/isa? tag ::lib.schema.expression.window/value-sourced-from-argument)
+        (let [inner (nth expr 2 nil)]
+          (or (value-source inner) inner))))))
+
 (defmethod lib.metadata.calculation/type-of-method :expression
   [query stage-number [_expression _opts expression-name, :as _expression-ref]]
   (let [expression (resolve-expression query stage-number expression-name)]
@@ -95,13 +120,16 @@
   (lib.computed/with-cache-ephemeral* query [:expression-metadata/by-ref stage-number expression-ref-clause
                                              (lib.metadata.calculation/cacheable-options {})]
     (fn []
-      (let [base-type (lib.metadata.calculation/type-of query stage-number expression-ref-clause)]
+      (let [base-type (lib.metadata.calculation/type-of query stage-number expression-ref-clause)
+            resolved  (resolve-expression query stage-number expression-name)]
         ;; special case for when the expression is just a plain field -- pull in the Field ID and Table ID so we can
         ;; resolve Field ID refs in later stages (fix for a very specific bug, #70233)
-        (merge (let [resolved (resolve-expression query stage-number expression-name)]
-                 (when (lib.util/clause-of-type? resolved :field)
-                   (select-keys (lib.metadata.calculation/metadata query stage-number resolved)
-                                [:id :table-id])))
+        (merge (when (lib.util/clause-of-type? resolved :field)
+                 (select-keys (lib.metadata.calculation/metadata query stage-number resolved)
+                              [:id :table-id]))
+               (when-let [source (value-source resolved)]
+                 (select-keys (lib.metadata.calculation/metadata query stage-number source)
+                              value-preserved-column-keys))
                {:lib/type                :metadata/column
                 ;; TODO (Cam 8/7/25) -- is the source UUID of an expression ref supposed to be the ID of the ref, or
                 ;; the ID of the expression definition??
@@ -488,7 +516,10 @@
   [query                 :- ::lib.schema/query
    stage-number          :- :int
    expression-definition :- ::lib.schema.expression/expression]
-  (let [expression-name (lib.util/expression-name expression-definition)]
+  (let [expression-name (lib.util/expression-name expression-definition)
+        value-preserved (when-let [source (value-source expression-definition)]
+                          (select-keys (lib.metadata.calculation/metadata query stage-number source)
+                                       value-preserved-column-keys))]
     (-> (lib.metadata.calculation/metadata query stage-number expression-definition)
         ;; We strip any properties a general expression cannot have, e.g. `:id` and
         ;; `:join-alias`. Keeping all properties a field can have would make it difficult
@@ -497,6 +528,7 @@
         ;; not the properties of the expression.
         (select-keys [:base-type :effective-type :lib/desired-column-alias
                       :lib/source-column-alias :lib/source-uuid :lib/type])
+        (merge value-preserved)
         (assoc :lib/source          :source/expressions
                :lib/source-uuid     (lib.options/uuid expression-definition)
                :lib/expression-name expression-name

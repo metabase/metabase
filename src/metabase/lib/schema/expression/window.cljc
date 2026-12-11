@@ -65,6 +65,11 @@
     [[_tag _opts expr & _]]
     (expression/type-of expr)))
 
+;;; Clauses whose result values are drawn from their argument: every output value was in the input,
+;;; so value-level column metadata (fingerprint, semantic type, …) still holds about the result.
+(doseq [tag [:lag :lead :first-value :last-value :nth-value :offset]]
+  (lib.hierarchy/derive tag ::value-sourced-from-argument))
+
 ;;; Frame offsets are positive numbers for `:rows` / `:groups` (which count physical rows / peer-groups) and for
 ;;; numerical `:range` frames. `:range` frames over temporal order keys take an `:interval` MBQL clause as the offset,
 ;;; e.g. `[:preceding [:interval {} 7 :day]]` for a rolling 7-day window.

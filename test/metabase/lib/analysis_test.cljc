@@ -17,6 +17,20 @@
 
 #?(:cljs (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
 
+(defn- orders-query []
+  (lib/query meta/metadata-provider (lib.metadata/table meta/metadata-provider
+                                                        (meta/id :orders))))
+
+(defn- make-analysis []
+  (let [base (orders-query)
+        columns (m/index-by :name (lib/returned-columns base))]
+    {:kind :habit
+     :base-query base
+     :columns.person (column/column-unique-key (columns "USER_ID"))
+     :columns.timestamp (column/column-unique-key (columns "CREATED_AT"))
+     :habit.values :count
+     :granularity :day}))
+
 (deftest ^:parallel basic-habit-test
   (let [mp meta/metadata-provider
         table (lib.metadata/table mp (meta/id :orders))
@@ -61,9 +75,6 @@
                 (-> (analysis/->mbql analysis)
                     :stages
                     second)))))))
-
-(defn- orders-query []
-  (lib/query meta/metadata-provider (lib.metadata/table meta/metadata-provider (meta/id :orders))))
 
 (defn- filterable-column [query column-name]
   (m/find-first #(= column-name (:name %)) (lib/filterable-columns query)))
@@ -166,3 +177,84 @@
     (testing "an unknown drill type"
       (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"unsupported drill type"
                             (analysis/->mbql (assoc analysis :drill {:type :unknown, :dimensions []})))))))
+
+(deftest ^:parallel breakouts-test
+  (let [analysis (make-analysis)
+        columns (m/index-by :name (lib/returned-columns (:base-query analysis)))
+        analysis (assoc analysis :breakout (lib/ref (columns "DISCOUNT")))
+        [stage0 stage1 stage2] (:stages (analysis/->mbql analysis))]
+    (testing "window in stage 0, with nulls ordered last"
+      (is (=? [:window {:lib/expression-name "breakout"}
+               [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
+               {:partition-by [[:field {} (:id (columns "USER_ID"))]]
+                :order-by [[[:is-null {} [:field {}
+                                          (:id (columns "DISCOUNT"))]] :asc]
+                           [[:field {} (:id (columns "CREATED_AT"))] :asc]]}]
+              (-> stage0 :expressions first))))
+    (testing "breakouts in stage 1"
+      (is (=? [:field {} "breakout"]
+              (-> stage1 :breakout second))))
+    (testing "breakouts in stage 2, the group first: rows are ordered by their breakouts, and the chart orders its
+              series by each group's first row, so the groups stay in order even when one has no row for a period"
+      (is (=? [[:field {} "breakout"]
+               [:field {} "periods"]]
+              (:breakout stage2))))))
+
+(deftest ^:parallel binned-breakout-test
+  (testing "binning on the breakout is kept off first-value and re-applied at each stage that breaks out by it"
+    (let [analysis (make-analysis)
+          columns  (m/index-by :name (lib/returned-columns (:base-query analysis)))
+          binning  {:strategy :num-bins, :num-bins 10}
+          binned   (lib/with-binning (lib/ref (columns "DISCOUNT")) binning)
+          analysis (assoc analysis :breakout binned)
+          [stage0 stage1 stage2] (:stages (analysis/->mbql analysis))]
+      (testing "the ref inside first-value carries no binning"
+        (let [[_window _opts [_first-value _fv-opts [_field opts _id]] _spec]
+              (-> stage0 :expressions first)]
+          (is (not (contains? opts :binning)))))
+      (testing "the breakout in stage 1 carries the binning back"
+        (is (=? [:field {:binning binning} "breakout"]
+                (-> stage1 :breakout second))))
+      (testing "the breakout in stage 2 carries the binning back"
+        (is (=? [:field {:binning binning} "breakout"]
+                (-> stage2 :breakout first)))))))
+
+(deftest ^:parallel breakout-column-inherits-fingerprint-test
+  (testing "the breakout column carries the underlying field's fingerprint — it's drawn from first-value, whose result
+            values are drawn from the field, so min/max still hold and the QP's binner can resolve bin bounds"
+    (let [analysis    (make-analysis)
+          columns     (m/index-by :name (lib/returned-columns (:base-query analysis)))
+          discount    (columns "DISCOUNT")
+          binning     {:strategy :num-bins, :num-bins 10}
+          analysis    (assoc analysis :breakout (lib/with-binning (lib/ref discount) binning))
+          mbql        (analysis/->mbql analysis)
+          breakout-in (fn [stage-number]
+                        (m/find-first #(= "breakout" (:lib/original-name %))
+                                      (lib/returned-columns mbql stage-number)))]
+      (testing "on the stage that defines the window expression"
+        (is (= (:fingerprint discount)
+               (:fingerprint (breakout-in 0)))))
+      (testing "on the actors stage (via previous-stage resolution)"
+        (is (= (:fingerprint discount)
+               (:fingerprint (breakout-in 1))))))))
+
+(deftest ^:parallel breakout-with-habit-active-test
+  (testing "the breakout window is computed after the habit.active filter"
+    (let [base     (orders-query)
+          columns  (m/index-by :name (lib/returned-columns base))
+          widget   (lib/filter base (lib/= (filterable-column base "CATEGORY") "Widget"))
+          analysis {:kind              :habit
+                    :base-query        base
+                    :columns.person    (column/column-unique-key (columns "USER_ID"))
+                    :columns.timestamp (column/column-unique-key (columns "CREATED_AT"))
+                    :habit.values      :count
+                    :granularity       :day
+                    :breakout          (lib/ref (columns "DISCOUNT"))
+                    :habit.active      {:name "Bought a widget", :conditions (lib/filters widget)}}
+          [stage0] (:stages (analysis/->mbql analysis))]
+      (is (=? {:expressions [[:= {:lib/expression-name "habit.active"} some? "Widget"]
+                             [:window {:lib/expression-name "breakout"}
+                              [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
+                              {}]]
+               :filters     [[:expression {} "habit.active"]]}
+              stage0)))))

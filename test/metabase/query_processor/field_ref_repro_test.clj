@@ -296,3 +296,41 @@
         (mt/with-native-query-testing-context query
           (is (= 613
                  (-> query qp/process-query mt/rows count))))))))
+
+(defn- orders-with-outer-people-field-via-user-id
+  "`shape-summary` is called on the base ORDERS query with the PEOPLE.SOURCE column already in scope.
+  It's expected to turn the base query into a stage whose output is restricted (aggregation, breakout,
+  or both), while still leaving the stage-0 PEOPLE__via__USER_ID implicit join reified via a filter."
+  [shape-summary]
+  (let [mp            (mt/metadata-provider)
+        base          (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        people-source (m/find-first #(= (mt/id :people :source) (:id %))
+                                    (lib/visible-columns base))
+        summary       (-> base
+                          (lib/filter (lib/= people-source "Twitter"))
+                          shape-summary)
+        outer         (lib/append-stage summary)
+        outer-cols    (lib/visible-columns outer)]
+    (-> (lib/with-fields outer [(lib/ref (m/find-first #(= "USER_ID" (:name %)) outer-cols))
+                                (lib/ref (m/find-first #(= (mt/id :people :address) (:id %)) outer-cols))])
+        (lib/limit 3))))
+
+(deftest ^:parallel implicit-join-reused-after-fixed-output-stage-test
+  (testing "An implicit join reified in a stage with fixed output is not reused in a later stage."
+    (mt/dataset test-data
+      (let [user-id-breakout (fn [q]
+                               (lib/breakout q (m/find-first #(= "USER_ID" (:name %))
+                                                             (lib/breakoutable-columns q))))
+            ;; [user-id, people.address]
+            expected-rows    [[1 "9611-9809 West Rosedale Road"]
+                              [5 "761 Fish Hill Road"]
+                              [9 "5816-5894 280th Street"]]]
+        (testing "aggregation + breakout in the summary stage"
+          (let [query (orders-with-outer-people-field-via-user-id
+                       (fn [q] (-> q (lib/aggregate (lib/count)) user-id-breakout)))]
+            (mt/with-native-query-testing-context query
+              (is (= expected-rows (mt/rows (qp/process-query query)))))))
+        (testing "breakout without aggregation (the breakout alone fixes stage 0's output)"
+          (let [query (orders-with-outer-people-field-via-user-id user-id-breakout)]
+            (mt/with-native-query-testing-context query
+              (is (= expected-rows (mt/rows (qp/process-query query)))))))))))

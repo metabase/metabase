@@ -291,6 +291,7 @@ export {
   restoreNestedSvgOverflow,
   SAVING_DOM_IMAGE_DISPLAY_NONE_CLASS,
   SAVING_DOM_IMAGE_OVERFLOW_VISIBLE_CLASS,
+  waitForStylesheets,
 } from "./lib/image-exports";
 export { computeMinimalBoundsCoordinates } from "./lib/mapping";
 export { computeChange, computeNumericDataInterval } from "./lib/numeric";

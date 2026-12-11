@@ -1,8 +1,9 @@
 import { t } from "ttag";
 
 import { skipToken, useListNotificationsQuery } from "metabase/api";
-import { CommonNotificationsMenuItem } from "metabase/notifications/NotificationsActionsMenu/CommonNotificationsMenuItem";
 import type Question from "metabase-lib/v1/Question";
+
+import { CommonNotificationsMenuItem } from "./CommonNotificationsMenuItem";
 
 export function QuestionAlertsMenuItem({
   question,

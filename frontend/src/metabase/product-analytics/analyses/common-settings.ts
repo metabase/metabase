@@ -2,6 +2,7 @@ import * as Lib from "metabase-lib";
 import { isOneOf } from "metabase-types/guards";
 
 import { getTableQuery, readBaseQuery } from "../base-query";
+import { getTableRoleColumnKey } from "../columns";
 import { parseDateRange } from "../date-range";
 import { isDisplayColors, isDisplaySettings } from "../display-settings";
 import { isAnalysisDrill } from "../drills/drill";
@@ -14,19 +15,31 @@ import type {
 
 const DEFAULT_DATE_RANGE = "past90days";
 
-/**
- * The settings every analysis has, with the options its kind allows and the
- * drills it can describe.
- */
-export const getCommonSettings = (
-  { counting, granularity }: CommonSettingsOptions,
-  isDrillValid: (drill: Lib.AnalysisDrill) => boolean,
-): AnalysisSettingDefinitions<CommonSettings> => ({
+/** The settings every analysis has, with the options its kind allows. */
+export const getCommonSettings = ({
+  counting,
+  granularity,
+}: CommonSettingsOptions): AnalysisSettingDefinitions<CommonSettings> => ({
   base_query: {
     getDefault: ({ table, metadataProvider }) =>
       Lib.toJsQuery(getTableQuery(metadataProvider, table.id)),
     isValid: ({ metadataProvider }, settings) =>
       readBaseQuery(metadataProvider, settings.base_query) !== null,
+  },
+  // A saved analysis keeps the columns it was saved with after the table's
+  // settings change. When one of them is gone, the analysis fails rather than
+  // quietly using the table's.
+  "columns.person": {
+    getDefault: (context) =>
+      getTableRoleColumnKey({ ...context, roleKey: "columns.person" }),
+    isValid: (_context, settings) =>
+      Lib.isColumnUniqueKey(settings["columns.person"]),
+  },
+  "columns.timestamp": {
+    getDefault: (context) =>
+      getTableRoleColumnKey({ ...context, roleKey: "columns.timestamp" }),
+    isValid: (_context, settings) =>
+      Lib.isColumnUniqueKey(settings["columns.timestamp"]),
   },
   date_range: {
     getDefault: () => DEFAULT_DATE_RANGE,
@@ -41,6 +54,12 @@ export const getCommonSettings = (
     getDefault: () => granularity[0],
     isValid: (_context, settings) => isOneOf(granularity, settings.granularity),
   },
+  breakout: {
+    getDefault: () => null,
+    isValid: (_context, settings) =>
+      settings.breakout === null ||
+      Lib.fromJsBreakoutClause(settings.breakout) !== null,
+  },
   "display.settings": {
     getDefault: () => ({}),
     isValid: (_context, settings) =>
@@ -54,7 +73,6 @@ export const getCommonSettings = (
   drill: {
     getDefault: () => null,
     isValid: (_context, settings) =>
-      settings.drill === null ||
-      (isAnalysisDrill(settings.drill) && isDrillValid(settings.drill)),
+      settings.drill === null || isAnalysisDrill(settings.drill),
   },
 });
