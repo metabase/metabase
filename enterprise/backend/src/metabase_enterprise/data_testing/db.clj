@@ -26,6 +26,18 @@
   [k]
   (u/qualified-key (t2/table-name :model/DataTestRun) k))
 
+(defn- suite-run-col
+  [k]
+  (u/qualified-key (t2/table-name :model/TestSuiteRun) k))
+
+(defn- started-later-clause
+  [col]
+  [:or
+   [:> :newer.start_time (col :start_time)]
+   [:and
+    [:= :newer.start_time (col :start_time)]
+    [:> :newer.id (col :id)]]])
+
 (mu/defn synced-transform-tests-clause :- [:fn vector?]
   "The clause over the TransformTest table aliased `alias` selecting the tests of the transforms remote sync syncs."
   [alias :- :keyword
@@ -334,6 +346,33 @@
   [suite-id :- ms/PositiveInt]
   (t2/count :model/TestSuiteRun :suite_id suite-id))
 
+(mu/defn suite-run :- [:maybe ::data-testing.schema/test-suite-run]
+  "The TestSuiteRun `run-id` of the suite `suite-id`, or nil."
+  [suite-id :- ms/PositiveInt
+   run-id   :- ms/PositiveInt]
+  (t2/select-one :model/TestSuiteRun :id run-id :suite_id suite-id))
+
+(defn- newer-suite-run-exists-clause
+  []
+  [:exists ^:allow-subquery {:select [1]
+                             :from   [[(t2/table-name :model/TestSuiteRun) :newer]]
+                             :where  [:and
+                                      [:= :newer.suite_id (suite-run-col :suite_id)]
+                                      (started-later-clause suite-run-col)]}])
+
+(mu/defn latest-suite-runs :- [:sequential [:merge
+                                            ::data-testing.schema/test-suite.last-run
+                                            [:map {:closed true}
+                                             [:suite_id ms/PositiveInt]]]]
+  "For each suite in `suite-ids` that has run, its newest TestSuiteRun by start time and then id, without its members."
+  [suite-ids :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched
+   #(t2/select [:model/TestSuiteRun :id :suite_id :status :start_time :end_time]
+               {:where [:and
+                        [:in :suite_id %]
+                        [:not (newer-suite-run-exists-clause)]]})
+   suite-ids))
+
 (mu/defn transform-test :- [:maybe ::data-testing.schema/transform-test]
   "The TransformTest with `id`, or nil."
   [id :- ms/PositiveInt]
@@ -508,11 +547,7 @@
                              :where  [:and
                                       [:= :newer.test_type (run-col :test_type)]
                                       [:= :newer.test_id (run-col :test_id)]
-                                      [:or
-                                       [:> :newer.start_time (run-col :start_time)]
-                                       [:and
-                                        [:= :newer.start_time (run-col :start_time)]
-                                        [:> :newer.id (run-col :id)]]]]}])
+                                      (started-later-clause run-col)]}])
 
 (mu/defn latest-test-runs :- [:sequential ::data-testing.schema/data-test-run]
   "The newest DataTestRun, by start time and then id, of each of the `test-type` tests with `test-ids`, among the runs
@@ -681,6 +716,20 @@
   "The Segments with `segment-ids`."
   [segment-ids :- [:sequential ::lib.schema.id/segment]]
   (app-db/select-batched #(t2/select :model/Segment :id [:in %]) segment-ids))
+
+(mu/defn subject-tables :- [:sequential [:merge
+                                         ::data-testing.schema/subject-table
+                                         [:map [:subject_id ms/PositiveInt]]]]
+  "The Table of each row of `subject-model`, a Segment or a Measure, with an id in `subject-ids`, with the row's id as
+  `subject_id`."
+  [subject-model :- [:enum :model/Segment :model/Measure]
+   subject-ids   :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched
+   #(t2/query {:select [[:subject.id :subject_id] :subject_table.id :subject_table.db_id :subject_table.schema]
+               :from   [[(t2/table-name subject-model) :subject]]
+               :join   [[(t2/table-name :model/Table) :subject_table] [:= :subject_table.id :subject.table_id]]
+               :where  [:in :subject.id %]})
+   subject-ids))
 
 (mu/defn segment-test :- [:maybe ::data-testing.schema/segment-test]
   "The SegmentTest with `id`, or nil."

@@ -45,7 +45,9 @@
     (mt/with-premium-features #{:transforms-testing}
       (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/Segment {other-id :id}   (data-testing.test-util/from-google-segment)]
-        (let [created (mt/user-http-request :crowberto :post 200 "ee/segment-test" (assoc (body segment-id) :description "abc"))
+        (let [segment-table (into {} (t2/select-one [:model/Table :id :db_id :schema]
+                                                    :id (t2/select-one-fn :table_id :model/Segment :id segment-id)))
+              created (mt/user-http-request :crowberto :post 200 "ee/segment-test" (assoc (body segment-id) :description "abc"))
               path    (str "ee/segment-test/" (:id created))]
           (try
             (testing "POST creates the test as the current user"
@@ -58,11 +60,12 @@
                        :inputs       [{:format "rows" :rows [{:id 1 :source "Google"} {:id 2 :source "Twitter"}]}]
                        :expectations data-testing.test-util/google-segment-expectations}
                       created)))
-            (testing "GET returns the test with its newest run and whether the user may run it"
-              (is (= (assoc created :last_run nil :can_run true) (mt/user-http-request :crowberto :get 200 path))))
-            (testing "GET / filters by segment"
-              (is (= [(:id created)]
-                     (map :id (mt/user-http-request :crowberto :get 200 "ee/segment-test" :segment-id segment-id))))
+            (testing "GET returns the test with the Table of its segment, its newest run and whether the user may run it"
+              (is (= (assoc created :table segment-table :last_run nil :can_run true)
+                     (mt/user-http-request :crowberto :get 200 path))))
+            (testing "GET / filters by segment, and gives each test the Table of its segment"
+              (is (= [[(:id created) segment-table]]
+                     (map (juxt :id :table) (mt/user-http-request :crowberto :get 200 "ee/segment-test" :segment-id segment-id))))
               (is (= [] (mt/user-http-request :crowberto :get 200 "ee/segment-test" :segment-id other-id)))
               (is (some #{(:id created)} (map :id (mt/user-http-request :crowberto :get 200 "ee/segment-test")))))
             (testing "PUT changes only the given keys"

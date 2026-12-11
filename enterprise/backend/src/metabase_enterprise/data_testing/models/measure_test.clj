@@ -109,6 +109,11 @@
   [measure]
   (data-testing.models/query-database-id (:definition measure)))
 
+(methodical/defmethod t2/batched-hydrate [:model/MeasureTest :table]
+  "Add the Table of each test's measure."
+  [_model k measure-tests]
+  (data-testing.models/with-subject-tables k measure-tests :measure_id :model/Measure))
+
 (defmethod data-testing.models/saved-test-spec :model/MeasureTest [_model]
   {:test-type         :measure
    :subject-key       :measure_id

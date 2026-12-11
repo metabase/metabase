@@ -3,6 +3,8 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
+   [medley.core :as m]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.app-db.core :as mdb]
@@ -259,3 +261,58 @@
         (testing "DELETE"
           (mt/user-http-request :crowberto :delete 204 (str "ee/test-suite/" entity-id))
           (is (not (t2/exists? :model/TestSuite :id suite-id))))))))
+
+(deftest last-run-test
+  (mt/with-premium-features #{:transforms-testing}
+    (let [now       (t/instant)
+          at        #(t/plus now (t/minutes %))
+          suite     (fn [suite-id] (mt/user-http-request :crowberto :get 200 (str "ee/test-suite/" suite-id)))
+          listed    (fn [suite-id] (m/find-first #(= suite-id (:id %))
+                                                 (mt/user-http-request :crowberto :get 200 "ee/test-suite")))
+          last-runs (fn [suite-id] [(:last_run (suite suite-id)) (:last_run (listed suite-id))])]
+      (mt/with-temp [:model/TestSuite {suite-id :id} {}
+                     :model/TestSuite {other-id :id} {}]
+        (testing "a suite that has never run has a nil last_run"
+          (is (= [nil nil] (last-runs suite-id))))
+        (mt/with-temp [:model/TestSuiteRun _             {:suite_id suite-id :status :passed
+                                                          :start_time (at 1) :end_time (at 2)}
+                       :model/TestSuiteRun {tied-id :id} {:suite_id suite-id :status :failed
+                                                          :start_time (at 5) :end_time (at 6)}
+                       :model/TestSuiteRun {newest :id}  {:suite_id suite-id :status :started
+                                                          :start_time (at 5) :end_time nil}
+                       :model/TestSuiteRun {late :id}    {:suite_id suite-id :status :error
+                                                          :start_time (at 3) :end_time (at 4)}
+                       :model/TestSuiteRun {other :id}   {:suite_id other-id :status :passed
+                                                          :start_time (at 9) :end_time (at 10)}]
+          (testing "setup: the newest run shares its start time with an older id, and a later id started earlier"
+            (is (< tied-id newest late)))
+          (testing "last_run is the newest run by start time and then id, the first run GET /:id/runs lists"
+            (let [first-listed (-> (mt/user-http-request :crowberto :get 200 (str "ee/test-suite/" suite-id "/runs"))
+                                   :data first)]
+              (is (= newest (:id first-listed)))
+              (is (= [(select-keys first-listed [:id :status :start_time :end_time])
+                      (select-keys first-listed [:id :status :start_time :end_time])]
+                     (last-runs suite-id)))
+              (is (=? {:id newest :status "started" :start_time string? :end_time nil}
+                      (:last_run (suite suite-id))))))
+          (testing "each suite has its own last_run"
+            (is (= [other other] (map :id (last-runs other-id))))))))))
+
+(deftest list-statement-count-test
+  (mt/with-premium-features #{:transforms-testing}
+    (let [calls (fn []
+                  (t2/with-call-count [call-count]
+                    (mt/user-http-request :crowberto :get 200 "ee/test-suite")
+                    (call-count)))]
+      (mt/with-temp [:model/TestSuite    {suite-1 :id} {}
+                     :model/TestSuiteRun _             {:suite_id suite-1 :status :passed}]
+        (calls)
+        (let [one-suite (calls)]
+          (mt/with-temp [:model/TestSuite    {suite-2 :id} {}
+                         :model/TestSuite    {suite-3 :id} {}
+                         :model/TestSuiteRun _             {:suite_id suite-2 :status :passed}
+                         :model/TestSuiteRun _             {:suite_id suite-3 :status :failed}]
+            (testing "premise: every listed suite has its last run"
+              (is (every? :last_run (mt/user-http-request :crowberto :get 200 "ee/test-suite"))))
+            (testing "listing three suites with runs sends as many statements as listing one"
+              (is (= one-suite (calls))))))))))
