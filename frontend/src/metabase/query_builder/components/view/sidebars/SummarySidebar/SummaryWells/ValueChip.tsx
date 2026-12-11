@@ -1,5 +1,8 @@
 import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
-import { renameFormula } from "metabase/querying/components/FormulaEditor";
+import {
+  renameAggregationDependents,
+  renameFormula,
+} from "metabase/querying/components/FormulaEditor";
 import { Ellipsified, FixedSizeIcon } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 import type { IconName } from "metabase-types/api";
@@ -58,6 +61,21 @@ export function ValueChip({
       renamedFormulas: result.renamedExpressions,
     });
   };
+  const handleOperatorChange = async (nextQuery: Lib.Query) => {
+    const result = await renameAggregationDependents(
+      query,
+      nextQuery,
+      stageIndex,
+      item.clause,
+    );
+    if (!isCurrentQuery()) {
+      return;
+    }
+    onChange(result.query, {
+      isInPlaceColumnChange: true,
+      renamedFormulas: result.renamedExpressions,
+    });
+  };
   const handleEditFormula =
     isFormula && formulaInput
       ? () =>
@@ -103,7 +121,7 @@ export function ValueChip({
             stageIndex={stageIndex}
             item={item}
             hasLabel={!handleEditFormula}
-            onChange={onChange}
+            onChange={handleOperatorChange}
           />
         </>
       ) : (

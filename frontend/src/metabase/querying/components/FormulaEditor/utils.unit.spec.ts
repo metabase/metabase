@@ -8,6 +8,7 @@ import {
   editExpression,
   getDefaultFormulaName,
   isDefaultFormulaName,
+  renameAggregationDependents,
   renameFormula,
 } from "./utils";
 
@@ -305,5 +306,75 @@ describe("renameFormula", () => {
     expect(result.renamedExpressions).toEqual([
       { stageIndex: 1, name: "Sum(Total) * 2", nextName: "Revenue * 2" },
     ]);
+  });
+});
+
+describe("renameAggregationDependents", () => {
+  function createSummarizedQuery() {
+    return [
+      (query: Lib.Query) => addNamedSum(query, "Sum(Total)", "Total"),
+      (query: Lib.Query) => Lib.appendStage(query),
+      (query: Lib.Query) =>
+        addExpression(query, "Sum(Total) * 2", "*", "Sum(Total)", 2),
+    ].reduce(
+      (currentQuery, addClause) => addClause(currentQuery),
+      Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: ORDERS_ID } }],
+      }),
+    );
+  }
+
+  function replaceAggregation(
+    query: Lib.Query,
+    name: string,
+    columnName: string,
+  ) {
+    const [aggregation] = Lib.aggregations(query, 0);
+    const column = Lib.aggregableColumns(query, 0).find(
+      (column) => Lib.displayInfo(query, 0, column).displayName === columnName,
+    );
+    if (!column) {
+      throw new Error(`No column ${columnName}`);
+    }
+    return Lib.replaceClause(
+      query,
+      0,
+      aggregation,
+      Lib.withExpressionName(Lib.expressionClause("sum", [column]), name),
+    );
+  }
+
+  it("renames the formulas of later stages when the aggregation gets a new name", async () => {
+    const query = createSummarizedQuery();
+    const [aggregation] = Lib.aggregations(query, 0);
+    const nextQuery = replaceAggregation(query, "Sum(Tax)", "Tax");
+
+    const result = await renameAggregationDependents(
+      query,
+      nextQuery,
+      0,
+      aggregation,
+    );
+
+    expect(getNames(result.query, 0)).toEqual(["Sum(Tax)"]);
+    expect(getNames(result.query, 1)).toEqual(["Sum(Tax) * 2"]);
+    expect(result.renamedExpressions).toEqual([
+      { stageIndex: 1, name: "Sum(Total) * 2", nextName: "Sum(Tax) * 2" },
+    ]);
+  });
+
+  it("returns the changed query when the aggregation keeps its name", async () => {
+    const query = createSummarizedQuery();
+    const [aggregation] = Lib.aggregations(query, 0);
+    const nextQuery = replaceAggregation(query, "Sum(Total)", "Tax");
+
+    const result = await renameAggregationDependents(
+      query,
+      nextQuery,
+      0,
+      aggregation,
+    );
+
+    expect(result).toEqual({ query: nextQuery, renamedExpressions: [] });
   });
 });

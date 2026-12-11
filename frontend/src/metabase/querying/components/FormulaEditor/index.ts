@@ -17,6 +17,7 @@ export {
   findExpression,
   getFormulaColumns,
   isDefaultFormulaName,
+  renameAggregationDependents,
   renameDependentFormulas,
   renameFormula,
 } from "./utils";

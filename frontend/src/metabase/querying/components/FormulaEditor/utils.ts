@@ -280,6 +280,34 @@ async function renameStagesFormulas(
   return { query: currentQuery, renamedExpressions };
 }
 
+/**
+ * Renames the formulas whose generated names refer to `clause`, an aggregation that `nextQuery`
+ * replaced, when the replacement changed its name. Returns `nextQuery` when the name stays.
+ */
+export async function renameAggregationDependents(
+  query: Lib.Query,
+  nextQuery: Lib.Query,
+  stageIndex: number,
+  clause: Lib.AggregationClause,
+): Promise<{ query: Lib.Query; renamedExpressions: FormulaRename[] }> {
+  const index = Lib.aggregations(query, stageIndex).findIndex((aggregation) =>
+    Lib.isSameClause(aggregation, clause),
+  );
+  const nextClause =
+    index >= 0 ? Lib.aggregations(nextQuery, stageIndex).at(index) : undefined;
+  const isRenamed =
+    nextClause != null &&
+    Lib.displayInfo(query, stageIndex, clause).displayName !==
+      Lib.displayInfo(nextQuery, stageIndex, nextClause).displayName;
+  if (!isRenamed) {
+    return { query: nextQuery, renamedExpressions: [] };
+  }
+  return renameDependentFormulas(query, nextQuery, stageIndex, {
+    type: "aggregation",
+    index,
+  });
+}
+
 function findFormula(
   query: Lib.Query,
   stageIndex: number,
