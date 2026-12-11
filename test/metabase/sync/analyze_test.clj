@@ -160,12 +160,6 @@
   (assert (t2/exists? :model/Field :id (u/the-id field)))
   (t2/exists? :model/Field :id (u/the-id field), :last_analyzed [:not= nil]))
 
-(defn- latest-sync-time [table]
-  (t2/select-one-fn :last_analyzed :model/Field
-                    :last_analyzed [:not= nil]
-                    :table_id      (u/the-id table)
-                    {:order-by [[:last_analyzed :desc]]}))
-
 (defn- set-table-data-layer-via-api!
   "Change the `data-layer` of `table` via an API call. (This is done via the API so we can see which, if any, side
   effects (e.g. analysis) get triggered.)"
@@ -252,20 +246,19 @@
              (fake-field-was-analyzed? field)))))))
 
 (deftest dont-analyze-rehidden-table-test
-  (testing "re-hiding a table should not cause it to be analyzed"
-    (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
-      ;; create an initially hidden table
+  (let [submitted (atom 0)]
+    (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task]
+                                                          (swap! submitted inc)
+                                                          (task))]
       (mt/with-temp [:model/Table table (fake-table :data_layer :hidden)
-                     :model/Field _     (fake-field table)]
-        ;; switch the table to visible (triggering a sync) and get the last sync time
-        (let [last-sync-time (do (set-table-data-layer-via-api! table "internal")
-                                 (latest-sync-time table))]
-          (is (some? last-sync-time) "un-hiding the table analyzes it")
-          ;; now make it hidden again
-          (set-table-data-layer-via-api! table "hidden")
-          (is (= last-sync-time
-                 (latest-sync-time table))
-              "sync time shouldn't change"))))))
+                     :model/Field field (fake-field table)]
+        (testing "Un-hiding the table analyzes it"
+          (set-table-data-layer-via-api! table "internal")
+          (is (true? (fake-field-was-analyzed? field))))
+        (testing "Re-hiding the table submits no sync"
+          (let [before @submitted]
+            (set-table-data-layer-via-api! table "hidden")
+            (is (= before @submitted))))))))
 
 (defn- not-category [x] (not= :type/Category (:semantic_type x)))
 
