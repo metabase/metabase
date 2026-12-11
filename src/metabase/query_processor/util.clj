@@ -32,7 +32,7 @@
 
 (mu/defn query->remark-data
   "Returns the data for a query remark as a map. Drivers can format this data as their database requires."
-  [{{:keys [executed-by query-hash card-id dashboard-id pulse-id context], :as _info} :info
+  [{{:keys [executed-by query-hash card-id dashboard-id context], :as _info} :info
     database-id :database
     :as query} :- ::qp.schema/any-query]
   {:user-id      executed-by
@@ -51,7 +51,6 @@
    :account-id   (system/site-uuid)
    :dashboard-id dashboard-id
    :card-id      card-id
-   :pulse-id     pulse-id
    :context      context
    :database-id  database-id})
 
@@ -59,7 +58,7 @@
   "Generates the default query remark. Exists as a separate function so that overrides of the query->remark multimethod
    can access the default value."
   [query :- ::qp.schema/any-query]
-  (let [{:keys [user-id query-type query-hash account-id dashboard-id card-id pulse-id context database-id]}
+  (let [{:keys [user-id query-type query-hash account-id dashboard-id card-id context database-id]}
         (query->remark-data query)]
     (str "Metabase" (when user-id
                       (assert query-hash "If info includes executed-by it should also include query-hash")
@@ -67,7 +66,6 @@
          (remark-field "accountID" account-id)
          (remark-field "dashboardID" dashboard-id)
          (remark-field "cardID" card-id)
-         (remark-field "pulseID" pulse-id)
          (remark-field "context" context)
          (remark-field "databaseID" database-id))))
 
