@@ -7,7 +7,7 @@ const TIMEOUT_MS = 40000;
 
 const CLIENT_PORT = Cypress.expose("CLIENT_PORT");
 const CLIENT_HOST = `http://localhost:${CLIENT_PORT}`;
-const HOST_APP_LABEL = Cypress.expose("HOST_APP_LABEL");
+const HOST_APP_LABEL: unknown = Cypress.expose("HOST_APP_LABEL");
 const SUITE_TITLE =
   typeof HOST_APP_LABEL === "string" && HOST_APP_LABEL
     ? `Embedding SDK: shared Host Apps compatibility tests (${HOST_APP_LABEL})`
