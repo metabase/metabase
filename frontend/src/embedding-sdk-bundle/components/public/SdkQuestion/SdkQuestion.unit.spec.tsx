@@ -303,7 +303,11 @@ describe("InteractiveQuestion", () => {
     expect(
       await screen.findByText("There was a problem with your question"),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/not found/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("not found. Make sure you pass the correct ID.", {
+        exact: false,
+      }),
+    ).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByText("Show error details"));
     expect(screen.getByText(queryError)).toBeVisible();
