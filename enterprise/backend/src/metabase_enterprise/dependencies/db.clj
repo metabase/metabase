@@ -52,22 +52,25 @@
     (some-> (items opts) (vary-meta assoc :allow-subquery true))))
 
 (mu/defn- visible-entities-expr :- ::funnysql.schema/expr
-  "Matches entities at `entity-type-field`/`entity-id-field` that are readable by the user described by `user-id`,
-  `is-superuser?`, and `is-data-analyst?`, honoring `include-archived-items` (`:exclude`, `:all`, or `:only`,
-  default `:exclude`): those that the `:items` query of the spec of their model selects for them, none of a model
-  without one."
+  "Matches entities at `entity-type-field`/`entity-id-field` of `entity-types` (nil for every type) that the user
+  described by `visible` reads: those that the `:items` query of the spec of their model selects for them, none of a
+  model without one."
   [entity-type-field :- Column
    entity-id-field   :- Column
-   visible           :- ::dependencies.schema/visible-opts]
-  (let [opts (visible-items-opts visible)]
-    (into [:or]
-          (keep (fn [[entity-type model]]
-                  (when-let [items (items-query model opts)]
-                    [:and
-                     [:= entity-type-field (name entity-type)]
-                     [:in entity-id-field ^:allow-subquery {:select [:items.entity_id]
-                                                            :from   [[items :items]]}]])))
-          (dependencies/type->model))))
+   visible           :- ::dependencies.schema/visible-opts
+   entity-types      :- [:maybe [:set ::dependencies.schema/entity-type]]]
+  (let [opts       (visible-items-opts visible)
+        conditions (keep (fn [[entity-type model]]
+                           (when (or (nil? entity-types) (contains? entity-types entity-type))
+                             (when-let [items (items-query model opts)]
+                               [:and
+                                [:= entity-type-field (name entity-type)]
+                                [:in entity-id-field ^:allow-subquery {:select [:items.entity_id]
+                                                                       :from   [[items :items]]}]])))
+                         (dependencies/type->model))]
+    (if (seq conditions)
+      (into [:or] conditions)
+      false)))
 
 (mu/defn- broken-entities-expr :- ::funnysql.schema/expr
   "Matches entities at `entity-type-field`/`entity-id-field` that have failed analysis (an AnalysisFinding with
@@ -106,15 +109,15 @@
 (mu/defn- edge-restriction-expr :- [:maybe ::funnysql.schema/expr]
   "The combined `:where` fragment for `restriction-spec` (nil for no filter), which may include `:visible` (opts for
   [[visible-entities-expr]]), `:broken?` (restrict to [[broken-entities-expr]]), `:types` (restrict to
-  [[allowed-entity-types-expr]]), or `:entity-type` + `:ids` (restrict to [[entity-ids-expr]]). Combinable
-  fragments are AND-ed together."
+  [[allowed-entity-types-expr]], or with `:visible` to the readable entities of those types), or `:entity-type` +
+  `:ids` (restrict to [[entity-ids-expr]]). Combinable fragments are AND-ed together."
   [entity-type-field                              :- Column
    entity-id-field                                :- Column
    {:keys [visible broken? types entity-type ids]} :- ::dependencies.schema/edge-restriction]
   (let [fragments (cond-> []
-                    visible               (conj (visible-entities-expr entity-type-field entity-id-field visible))
+                    visible               (conj (visible-entities-expr entity-type-field entity-id-field visible types))
                     broken?               (conj (broken-entities-expr entity-type-field entity-id-field))
-                    types                 (conj (allowed-entity-types-expr entity-type-field types))
+                    (and types (not visible)) (conj (allowed-entity-types-expr entity-type-field types))
                     (and entity-type ids) (conj (entity-ids-expr entity-type-field entity-id-field
                                                                  {:entity-type entity-type :ids ids})))]
     (case (count fragments)
@@ -161,7 +164,8 @@
                                            [:in :source_entity_id %]
                                            (visible-entities-expr :analyzed_entity_type :analyzed_entity_id
                                                                   {:user-id user-id :is-superuser? is-superuser?
-                                                                   :is-data-analyst? is-data-analyst?})]})
+                                                                   :is-data-analyst? is-data-analyst?}
+                                                                  nil)]})
                       source-entity-ids))
 
 (mu/defn finding-errors-for-entities-with-visible-sources
@@ -178,7 +182,8 @@
                                             [:= :source_entity_type nil]
                                             (visible-entities-expr :source_entity_type :source_entity_id
                                                                    {:user-id user-id :is-superuser? is-superuser?
-                                                                    :is-data-analyst? is-data-analyst?})]]})
+                                                                    :is-data-analyst? is-data-analyst?}
+                                                                   nil)]]})
                       entity-ids))
 
 ;;; ------------------------------------------ Dependency item list queries -------------------------------------------
@@ -197,7 +202,11 @@
    [:sort-column {:optional true} [:maybe [:enum :name :location :dependents-errors :dependents-with-errors]]]
    [:user-id ::lib.schema.id/user]
    [:is-superuser? {:optional true} [:maybe :boolean]]
-   [:is-data-analyst? {:optional true} [:maybe :boolean]]])
+   [:is-data-analyst? {:optional true} [:maybe :boolean]]
+   [:use-types
+    {:description (str "By the entity type of an item, the types whose edges to the item count as its uses in the "
+                       "`:unreferenced` list.")}
+    [:map-of ::deps.dependency-types/dependency-types [:set ::deps.dependency-types/dependency-types]]]])
 
 (mr/def ::dependency-item-page-params
   "[[::dependency-item-filter-params]] plus the sort direction and page bounds for [[dependency-item-ids]]."
@@ -225,18 +234,22 @@
 (mu/defn- item-query-join :- [:map {:closed true}
                               [:join        ::funnysql.schema/clause.left-join]
                               [:join-filter ::funnysql.schema/expr]]
-  "The join and join-filter for `query-type`, restricting the joined-in dependency/finding-error rows to those
-  whose other-side entity passes `default-visible-restriction` (see [[edge-restriction-expr]]; this is independent of any
-  archived-items override applied to the item's own visibility)."
+  "The join and join-filter for `query-type`. The join keeps the Dependency and AnalysisFindingError rows that link the
+  item to an entity that passes `default-visible-restriction` (see [[edge-restriction-expr]]), whatever archived-items
+  override applies to the item's own visibility. Of the Dependency rows, it keeps the uses: those from `use-types`."
   [query-type                  :- [:enum :unreferenced :broken :breaking]
    entity-type                 :- ::deps.dependency-types/dependency-types
-   default-visible-restriction :- ::dependencies.schema/edge-restriction]
+   default-visible-restriction :- ::dependencies.schema/edge-restriction
+   use-types                   :- [:set ::deps.dependency-types/dependency-types]]
   (case query-type
     :unreferenced {:join [[(t2/table-name :model/Dependency) :dep]
-                          [:and
-                           [:= :dep.to_entity_id :items.entity_id]
-                           [:= :dep.to_entity_type (name entity-type)]
-                           (edge-restriction-expr :dep.from_entity_type :dep.from_entity_id default-visible-restriction)]]
+                          (into [:and
+                                 [:= :dep.to_entity_id :items.entity_id]
+                                 [:= :dep.to_entity_type (name entity-type)]]
+                                (remove nil?)
+                                [(edge-restriction-expr :dep.from_entity_type :dep.from_entity_id
+                                                        (assoc default-visible-restriction
+                                                               :types use-types))])]
                    :join-filter [:= :dep.id nil]}
     :broken {:join [[(t2/table-name :model/AnalysisFinding) :af]
                     [:and
@@ -287,7 +300,7 @@
   selected as `:sort_key`, or nil when the user reads no entity of the type. Throws when `user-id` is missing, since the visibility restriction must always
   be applied."
   [{:keys [query-type entity-type sort-column user-id is-superuser? is-data-analyst? card-types search-text
-           include-personal-collections?]}
+           include-personal-collections? use-types]}
    :- DependencyItemSelectParams]
   (when-not user-id
     (throw (ex-info "dependency-item-select requires a user-id so the visibility restriction is always applied"
@@ -304,7 +317,8 @@
     (let [default-visible-restriction {:visible {:user-id          user-id
                                                  :is-superuser?    is-superuser?
                                                  :is-data-analyst? is-data-analyst?}}
-          {:keys [join join-filter]}  (item-query-join query-type entity-type default-visible-restriction)]
+          {:keys [join join-filter]}  (item-query-join query-type entity-type default-visible-restriction
+                                                       (use-types entity-type))]
       ^:allow-subquery
       {(if (= query-type :breaking) :select-distinct :select)
        [[[:literal (name entity-type)] :entity_type]
@@ -331,7 +345,8 @@
   `include-personal-collections?`; sorted by `sort-column` (`:name`, `:location`, `:dependents-errors`, or
   `:dependents-with-errors`) in `sort-direction`, skipping `offset` and returning up to `limit`. Entities are
   restricted to those visible to the user described by `user-id`, `is-superuser?`, and `is-data-analyst?`; throws
-  when `user-id` is missing."
+  when `user-id` is missing. For `:unreferenced`, an edge to an item counts as a use only when it comes from a type
+  that `use-types` gives for the item's entity type."
   [{:keys [entity-types sort-direction offset limit] :as params} :- ::dependency-item-page-params]
   (if-let [union-query (dependency-item-union entity-types (dissoc params :sort-direction :offset :limit))]
     (->> (t2/query (assoc union-query
@@ -379,8 +394,8 @@
                             (visible-entities-expr :afe.analyzed_entity_type :afe.analyzed_entity_id
                                                    {:user-id user-id :is-superuser? is-superuser?
                                                     :is-data-analyst? is-data-analyst?
-                                                    :include-archived-items :exclude})]
-                     dependent-types      (conj [:in :afe.analyzed_entity_type dependent-types])
+                                                    :include-archived-items :exclude}
+                                                   (some->> dependent-types (into #{} (map keyword))))]
                      dependent-card-types (conj [:or
                                                  [:!= :afe.analyzed_entity_type "card"]
                                                  [:in :rc.type dependent-card-types]]))}
@@ -590,23 +605,45 @@
     (t2/update! model :entity_type entity-type :entity_id [:in batch] (assoc fresh-attempts :stale one-more-write))))
 
 (mu/defn- mark-dependents-stale!
-  "Count one more write in the statuses in the status `model` of the entities directly depending on the entities
-  `entity-type` `entity-ids`, in one UPDATE per 1,000 of them."
-  [model       :- StatusModel
-   entity-type :- ::dependencies.schema/entity-type
-   entity-ids  :- [:set ms/PositiveInt]]
-  (let [table (t2/table-name model)]
-    (doseq [batch (partition-all 1000 entity-ids)]
-      (t2/query {:update table
-                 :set    (assoc fresh-attempts :stale one-more-write)
-                 :where  [:exists ^:allow-subquery
-                          {:select [1]
-                           :from   [[(t2/table-name :model/Dependency) :d]]
-                           :where  [:and
-                                    [:= :d.to_entity_type (name entity-type)]
-                                    [:in :d.to_entity_id batch]
-                                    [:= :d.from_entity_type (u/qualified-key table :entity_type)]
-                                    [:= :d.from_entity_id (u/qualified-key table :entity_id)]]}]}))))
+  "Count one more write in the statuses in the status `model` of the dependents of the entities `entity-type`
+  `entity-ids`, in one UPDATE per 1,000 of `entity-ids`. A dependent is an entity that directly depends on one of the
+  entities `entity-ids`; with `via-type`, it is an entity that directly depends on an entity of `via-type` that
+  directly depends on one of the entities `entity-ids`. With `dependent-type`, only the dependents of that type."
+  ([model       :- StatusModel
+    entity-type :- ::dependencies.schema/entity-type
+    entity-ids  :- [:set ms/PositiveInt]]
+   (mark-dependents-stale! model entity-type entity-ids nil nil))
+  ([model          :- StatusModel
+    entity-type    :- ::dependencies.schema/entity-type
+    entity-ids     :- [:set ms/PositiveInt]
+    dependent-type :- [:maybe ::dependencies.schema/entity-type]
+    via-type       :- [:maybe ::dependencies.schema/entity-type]]
+   (let [table      (t2/table-name model)
+         dependency (t2/table-name :model/Dependency)
+         ;; the edge that ends at one of `entity-ids`: the dependent's own `:d`, or with `via-type` the next one, `:via`
+         to-edge    (if via-type :via :d)]
+     (doseq [batch (partition-all 1000 entity-ids)]
+       (t2/query {:update table
+                  :set    (assoc fresh-attempts :stale one-more-write)
+                  :where  (cond-> [:and
+                                   [:exists
+                                    (cond-> ^:allow-subquery
+                                     {:select [1]
+                                      :from   [[dependency :d]]
+                                      :where  (cond-> [:and
+                                                       [:= (u/qualified-key to-edge :to_entity_type) (name entity-type)]
+                                                       [:in (u/qualified-key to-edge :to_entity_id) batch]
+                                                       [:= :d.from_entity_type (u/qualified-key table :entity_type)]
+                                                       [:= :d.from_entity_id (u/qualified-key table :entity_id)]]
+                                                via-type
+                                                (conj [:= :d.to_entity_type (name via-type)]))}
+                                      via-type
+                                      (assoc :join [[dependency :via]
+                                                    [:and
+                                                     [:= :via.from_entity_type :d.to_entity_type]
+                                                     [:= :via.from_entity_id :d.to_entity_id]]]))]]
+                            dependent-type
+                            (conj [:= (u/qualified-key table :entity_type) (name dependent-type)]))})))))
 
 (mu/defn- record-failure! :- :boolean
   "Record that a job failed to process the entity `entity-type` `entity-id`, giving up on it until a write changes it
@@ -624,6 +661,20 @@
   again."
   [type->ids :- ::dependencies.schema/type->ids]
   (mark-stale! :model/DependencyStatus type->ids))
+
+(mu/defn mark-dependents-dependency-statuses-stale!
+  "Mark stale the DependencyStatuses of the entities of `dependent-type` that directly depend on one of the entities
+  `entity-type` `entity-ids`, in one UPDATE per 1,000 of `entity-ids`. With `via-type`, mark instead those that
+  directly depend on an entity of `via-type` that directly depends on one of the entities `entity-ids`."
+  ([dependent-type :- ::dependencies.schema/entity-type
+    entity-type    :- ::dependencies.schema/entity-type
+    entity-ids     :- [:set ms/PositiveInt]]
+   (mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids nil))
+  ([dependent-type :- ::dependencies.schema/entity-type
+    entity-type    :- ::dependencies.schema/entity-type
+    entity-ids     :- [:set ms/PositiveInt]
+    via-type       :- [:maybe ::dependencies.schema/entity-type]]
+   (mark-dependents-stale! :model/DependencyStatus entity-type entity-ids dependent-type via-type)))
 
 (mu/defn mark-data-app-dependency-statuses-stale!
   "Mark the DependencyStatuses of the DataApps whose resource collection is one of the Collections with

@@ -6,6 +6,7 @@
    [metabase.transforms.canceling]
    [metabase.transforms.crud]
    [metabase.transforms.dag]
+   [metabase.transforms.db]
    [metabase.transforms.execute]
    [metabase.transforms.jobs]
    [metabase.transforms.models.dag-run]
@@ -23,6 +24,8 @@
    [potemkin :as p]))
 
 (p/import-vars
+ [metabase.transforms.db
+  transform-ids-for-source-databases]
  [metabase.transforms.settings
   transform-timeout
   transforms-meter-locked]

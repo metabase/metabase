@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
+   [metabase-enterprise.data-testing.test-util :as dt.tu]
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
    [metabase-enterprise.dependencies.api :as deps.api]
    [metabase-enterprise.dependencies.calculation :as deps.calculation]
@@ -29,6 +30,7 @@
    [metabase.test.util :as tu]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (defn- card-with-query
@@ -3259,6 +3261,66 @@
             (is (not (some #{{:type "card" :id card-id}}
                            (:failed (mt/user-http-request :crowberto :get 200 "ee/dependencies/backfill-status")))))))))))
 
+(deftest ^:synchronized dependents-hide-saved-test-of-personal-card-test
+  (testing "GET /api/ee/dependencies/graph/dependents leaves out a saved test of a card in a personal collection"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Card {card-id :id} {:name          "Card - personaltestdeps"
+                                                :collection_id (personal-collection-id (mt/user->id :rasta))
+                                                :dataset_query (dt.tu/table-query :orders)}
+                     :model/CardTest {test-id :id} {:card_id      card-id
+                                                    :name         "Test - personaltestdeps"
+                                                    :inputs       [{:table   {:schema "PUBLIC" :name "ORDERS"}
+                                                                    :format  :rows
+                                                                    :columns [{:name "id" :cast_type "INTEGER"}]
+                                                                    :rows    []}]
+                                                    :expectations []}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (deps.test/synchronously-run-dependency-job!)
+          (let [dependents (fn [& params]
+                             (->> (apply mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/dependents"
+                                         :id (mt/id :orders) :type "table"
+                                         :dependent-types ["card" "card-test"]
+                                         params)
+                                  (into #{} (map (juxt :type :id)))))]
+            (testing "with include-personal-collections=true, the card and its test are listed"
+              (is (= #{["card" card-id] ["card-test" test-id]}
+                     (dependents :include-personal-collections true))))
+            (testing "by default, neither the card nor its test is listed"
+              (is (= #{} (dependents))))))))))
+
+(deftest ^:synchronized broken-hides-saved-test-of-personal-card-test
+  (testing "GET /api/ee/dependencies/graph/broken leaves out a broken saved test of a card in a personal collection"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Card {card-id :id} {:name          "Card - personalbrokentest"
+                                                :collection_id (personal-collection-id (mt/user->id :rasta))
+                                                :dataset_query (dt.tu/table-query :orders)}
+                     :model/CardTest {test-id :id} {:card_id      card-id
+                                                    :name         "Test - personalbrokentest"
+                                                    :inputs       []
+                                                    :expectations []}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus
+                                :model/AnalysisFinding :model/AnalysisFindingError]
+          (deps.test/synchronously-run-dependency-job!)
+          (doseq [[entity-type entity-id] [["card" card-id] ["card-test" test-id]]]
+            (t2/insert! :model/AnalysisFinding {:entity_type entity-type :entity_id entity-id :result false})
+            (t2/insert! :model/AnalysisFindingError {:analyzed_entity_type entity-type
+                                                     :analyzed_entity_id   entity-id
+                                                     :source_entity_type   "table"
+                                                     :source_entity_id     (mt/id :orders)
+                                                     :error_type           "missing-column"
+                                                     :error_detail         "total"}))
+          (let [broken (fn [& params]
+                         (->> (apply mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/broken"
+                                     :id (mt/id :orders) :type "table"
+                                     :dependent-types ["card" "card-test"]
+                                     params)
+                              (into #{} (map (juxt :type :id)))))]
+            (testing "with include-personal-collections=true, the broken card and its test are listed"
+              (is (= #{["card" card-id] ["card-test" test-id]}
+                     (broken :include-personal-collections true))))
+            (testing "by default, neither the broken card nor its test is listed"
+              (is (= #{} (broken))))))))))
+
 (deftest ^:synchronized viewer-computes-pending-dependencies-without-scheduler-test
   (testing "GET /api/ee/dependencies/graph and /graph/dependents, which the dependency viewer reads, compute the
            dependencies awaiting computation first on a node whose scheduler is disabled, and only there"
@@ -3547,3 +3609,11 @@
                                       (into #{} (map :id))))]
                 (is (= (set readable) (ids :rasta)))
                 (is (= (into (set readable) unreadable) (ids :crowberto)))))))))))
+
+(deftest entity-schema-refuses-a-malformed-card-test
+  (let [entity @#'deps.api/Entity]
+    (testing "a map with an `:id` and a key that no entity schema has matches no entity"
+      (is (not (mr/validate entity {:id 1 :name "Orders card" :not_a_card_column 1}))))
+    (testing "a saved test and a fixture as the graph reads them match"
+      (is (mr/validate entity {:id 1 :name "Orders test" :card_id 2 :card {:id 2 :name "Orders card"} :last_run nil}))
+      (is (mr/validate entity {:id 1 :name "Orders fixture" :creator_id 1})))))

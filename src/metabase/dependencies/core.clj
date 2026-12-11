@@ -5,6 +5,7 @@
    [metabase.dependencies.analysis]
    [metabase.dependencies.calculation]
    [metabase.dependencies.items]
+   [metabase.dependencies.native]
    [metabase.dependencies.registry]
    [metabase.dependencies.schema]
    [metabase.dependencies.spec]
@@ -14,6 +15,7 @@
   metabase.dependencies.analysis/keep-me
   metabase.dependencies.calculation/keep-me
   metabase.dependencies.items/keep-me
+  metabase.dependencies.native/keep-me
   metabase.dependencies.registry/keep-me
   metabase.dependencies.schema/keep-me
   metabase.dependencies.spec/keep-me)
@@ -29,8 +31,12 @@
   merge-dependencies
   parameters-dependencies
   query-dependencies
+  row-value
   visualization-settings-dependencies
-  with-native-dependencies]
+  with-native-dependencies
+  with-row-values]
+ [metabase.dependencies.native
+  native-query-dependencies]
  [metabase.dependencies.registry
   entity-model
   entity-spec

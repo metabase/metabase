@@ -8,6 +8,7 @@
    [clojure.string :as str]
    [malli.error :as me]
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.dependencies :as data-testing.dependencies]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.permissions :as data-testing.permissions]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
@@ -16,6 +17,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
+   [metabase.dependencies.core :as dependencies]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
@@ -160,3 +162,8 @@
   [_model]
   ;; No filter clause: every fixture syncs, and a run refuses a test whose fixture the instance lacks.
   {:synced-items data-testing.db/synced-test-fixture-items})
+
+(defmethod dependencies/spec :model/TestFixture [_model]
+  {:type     :test-fixture
+   :items    data-testing.dependencies/test-fixture-items
+   :named-by data-testing.dependencies/saved-tests-naming-fixtures})

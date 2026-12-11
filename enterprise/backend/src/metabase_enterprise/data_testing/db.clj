@@ -360,6 +360,17 @@
    subject-ids    :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec model subject-column [:in %]) subject-ids))
 
+(mu/defn model-implicit-action-ids-of-databases :- [:sequential ::lib.schema.id/action]
+  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (let [action (t2/table-name :model/Action)]
+    (app-db/select-batched #(t2/select-pks-vec :model/Action {:join  [[(t2/table-name :model/Card) :card]
+                                                                      [:= :card.id (u/qualified-key action :model_id)]]
+                                                              :where [:and
+                                                                      [:= (u/qualified-key action :type) "implicit"]
+                                                                      [:in :card.database_id %]]})
+                           database-ids)))
+
 (mu/defn saved-test-names-of-subjects :- [:sequential [:map [:id ms/PositiveInt] [:name :string]]]
   "The `:id`, `:name` and `subject-column` of each test of `model` whose `subject-column` holds one of `subject-ids`."
   [model          :- saved-test-model
@@ -385,6 +396,18 @@
    text  :- :string]
   ;; A `:where` map, since Toucan would read a `:inputs` key-value condition's value as inputs to encode.
   (t2/select model {:where [:like :inputs (str "%" text "%")]}))
+
+(mu/defn saved-test-ids-with-inputs-containing-any :- [:sequential ms/PositiveInt]
+  "The ids of the saved tests of `model` whose stored inputs contain one of `texts`. The match also returns a test
+  whose inputs only resemble a text: a `_` in a text matches any one character, and on an app DB whose collation
+  ignores case, a letter matches the same letter in the other case."
+  [model :- saved-test-model
+   texts :- [:sequential :string]]
+  (app-db/select-batched (fn [batch]
+                           (t2/select-pks-vec model {:where (into [:or]
+                                                                  (for [text batch]
+                                                                    [:like :inputs (str "%" text "%")]))}))
+                         texts))
 
 (mu/defn delete-suite-members-of-tests! :- :nil
   "Remove the `test-type` tests with `entity-ids` from every TestSuite."
@@ -827,3 +850,40 @@
                 [:is_active {:optional true} [:maybe :boolean]]
                 [:message   {:optional true} [:maybe :string]]]]
   [(app-db/sum-batched app-db/update-partition-size #(first (t2/query (rt/terminal-statement model [:status "started"] % terminal))) run-ids)])
+
+;;; ------------------------------------------------- Dependencies -------------------------------------------------
+
+(mu/defn active-tables-named :- [:sequential [:map {:closed true}
+                                              [:id     ::lib.schema.id/table]
+                                              [:db_id  ::lib.schema.id/database]
+                                              [:schema [:maybe :string]]
+                                              [:name   :string]]]
+  "Given `db-ids`, returns those Databases' active Tables whose lower-cased names are among `folded-names`."
+  [db-ids       :- [:sequential {:min 1} ::lib.schema.id/database]
+   folded-names :- [:sequential {:min 1} :string]]
+  (app-db/select-batched-by-keys
+   (fn [{:keys [db-ids folded-names]}]
+     (t2/select [:model/Table :id :db_id :schema :name]
+                :db_id  [:in (vec db-ids)]
+                :active true
+                {:where [:in [:lower :name] (vec folded-names)]}))
+   {:db-ids db-ids :folded-names folded-names}
+   [:db-ids :folded-names]))
+
+(mu/defn dependency-saved-test-items :- :map
+  "The query of the saved tests of `model` whose subject is among the `entity_id`s that `subject-items` selects, as
+  `entity_id`, `name`, and `location`, the subject's name. `subject-key` is the column that holds the subject's id."
+  [model         :- :keyword
+   subject-key   :- :keyword
+   subject-items :- :map]
+  {:select [[:saved_test.id :entity_id] [:saved_test.name :name] [:subject_items.name :location]]
+   :from   [[(t2/table-name model) :saved_test]]
+   :join   [[(vary-meta subject-items assoc :allow-subquery true) :subject_items]
+            [:= (u/qualified-key :saved_test subject-key) :subject_items.entity_id]]})
+
+(mu/defn dependency-test-fixture-items :- :map
+  "A HoneySQL query that selects every TestFixture, with the columns `entity_id`, `name`, and `location`. Nothing holds
+  a fixture, so `location` is null."
+  []
+  {:select [[:test_fixture.id :entity_id] [:test_fixture.name :name] [nil :location]]
+   :from   [[(t2/table-name :model/TestFixture) :test_fixture]]})

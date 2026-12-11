@@ -7,10 +7,18 @@
   - `:type`, the entity type the graph stores the model's rows under, which makes the model an entity.
   - `:inlined?`, true for an entity that its dependents expand inline, such as a snippet or a measure, so that its
     dependents are all its transitive dependents, and the job computes its type first; false by default.
-  - `:items`, a fn of the `:metabase.dependencies.items/items-opts` returning the full HoneySQL query of the entities
-    the dependencies lists hold for them, as `entity_id`, `name` and `location`, which reads the user's permissions
-    itself, or nil when the user reads none; the lists and the visibility of the graph hold no entity of a model
-    without it.
+  - `:dependent-only?`, true for an entity that nothing depends on, such as a test. The list of unreferenced entities
+    leaves it out unless the request names its type.
+  - `:counts-as-use-of`, the entity types to which an edge from the entity counts as a use in the list of
+    unreferenced entities. Without it, every edge from the entity counts.
+  - `:subject-hydration-key`, for an entity that has a subject, such as a test: the key that hydrates a row's subject.
+  - `:items`, a fn that takes the options of a dependency list (`:metabase.dependencies.items/items-opts`) and
+    returns a HoneySQL query, or nil. The query selects one row for each entity of the model that the user is allowed
+    to see in the dependency graph: `{:keys [entity_id name location]}`. The fn returns nil when the user is
+    allowed to see none of them. The dependency graph shows no entity of a model whose spec has no `:items`.
+    - `items-opts`: `{:keys [user-id is-superuser? is-data-analyst? include-archived include-personal-collections?
+      include-internal? include-sample-databases? card-types]}`
+    - `location`: the name of what holds the entity, such as its collection.
   - `:hydrate`, a fn of a vector of rows returning them with what `:dependencies` needs, loaded in bulk.
   - `:dependencies`, a pure fn of a hydrated row returning its dependencies as `{entity-type #{entity-id}}`, which
     makes the job compute the entity's dependencies.
@@ -32,7 +40,21 @@
   - `:part-of`, for a model whose rows are parts of an entity, `{:type entity-type :key column}`: the entity of the type
     whose id the column holds, or with `:via [model column]` the one whose id that column holds of the row of that
     model whose id the column holds.
-  - `:part-columns`, with `:part-of`, the columns whose update changes the entity the row is a part of."
+  - `:part-columns`, with `:part-of`, the columns whose update changes the entity the row is a part of.
+  - `:dependency-columns-of`, `{entity-type columns}`: an update of an entity of `entity-type` that changes one of
+    `columns`, or any update of one written with its parts, has the dependency job compute again the dependencies of
+    the entities of this model that depend on it.
+  - `:dependency-columns-via`, `{entity-type {:via via-type :columns columns}}`: an update of an entity of
+    `entity-type` that changes one of `columns` has the dependency job compute again the dependencies of the entities
+    of this model that depend on an entity of `via-type` that depends on the updated entity.
+  - `:default-schema-columns`, for the model of Databases, the columns that hold a Database's default schema, which
+    the entities named by `:reads-default-schema-of` read.
+  - `:reads-default-schema-of`, a fn of Database ids returning `{entity-type #{entity-id}}`: the entities whose
+    dependencies read the default schema of one of those Databases. A change of that default schema has the dependency
+    job compute their dependencies again.
+  - `:named-by`, a fn of a vector of rows of the model, created or deleted, returning `{entity-type #{entity-id}}`:
+    every entity that names one of the rows without a foreign key, and possibly others. The dependency job computes
+    their dependencies again."
   (:require
    [toucan2.model :as t2.model]))
 
@@ -41,23 +63,33 @@
 (def Spec
   "The schema of a dependencies spec."
   [:map {:closed true}
-   [:type               {:optional true} :keyword]
-   [:inlined?           {:optional true} :boolean]
-   [:items              {:optional true} ifn?]
-   [:hydrate            {:optional true} ifn?]
-   [:dependencies       {:optional true} ifn?]
-   [:analysis           {:optional true} ifn?]
-   [:after-dependencies {:optional true} ifn?]
-   [:dependency-columns {:optional true} [:set :keyword]]
+   [:type                     {:optional true} :keyword]
+   [:inlined?                 {:optional true} :boolean]
+   [:dependent-only?          {:optional true} :boolean]
+   [:counts-as-use-of         {:optional true} [:set :keyword]]
+   [:subject-hydration-key    {:optional true} :keyword]
+   [:items                    {:optional true} ifn?]
+   [:hydrate                  {:optional true} ifn?]
+   [:dependencies             {:optional true} ifn?]
+   [:analysis                 {:optional true} ifn?]
+   [:after-dependencies       {:optional true} ifn?]
+   [:dependency-columns       {:optional true} [:set :keyword]]
    [:dependency-column-values {:optional true} [:map-of :keyword ifn?]]
-   [:written-with-parts? {:optional true} :boolean]
-   [:analysis-columns   {:optional true} [:set :keyword]]
-   [:output-columns     {:optional true} [:set :keyword]]
-   [:part-of            {:optional true} [:map {:closed true}
-                                          [:type :keyword]
-                                          [:key  :keyword]
-                                          [:via  {:optional true} [:tuple :keyword :keyword]]]]
-   [:part-columns       {:optional true} [:set :keyword]]])
+   [:written-with-parts?      {:optional true} :boolean]
+   [:analysis-columns         {:optional true} [:set :keyword]]
+   [:output-columns           {:optional true} [:set :keyword]]
+   [:part-of                  {:optional true} [:map {:closed true}
+                                                [:type :keyword]
+                                                [:key  :keyword]
+                                                [:via  {:optional true} [:tuple :keyword :keyword]]]]
+   [:part-columns             {:optional true} [:set :keyword]]
+   [:dependency-columns-of    {:optional true} [:map-of :keyword [:set :keyword]]]
+   [:dependency-columns-via   {:optional true} [:map-of :keyword [:map {:closed true}
+                                                                  [:via     :keyword]
+                                                                  [:columns [:set :keyword]]]]]
+   [:default-schema-columns   {:optional true} [:set :keyword]]
+   [:reads-default-schema-of  {:optional true} ifn?]
+   [:named-by                 {:optional true} ifn?]])
 
 (defmulti spec
   "The dependencies spec of `model`, or nil when the dependency graph reads nothing of the model."

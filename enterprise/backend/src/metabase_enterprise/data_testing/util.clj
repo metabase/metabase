@@ -15,6 +15,13 @@
   [identifier :- [:maybe :string]]
   (some-> identifier u/lower-case-en))
 
+(mu/defn table-key :- [:tuple [:maybe :string] [:maybe :string]]
+  "The key by which this module compares the table `table`: two tables are one iff their keys are equal. A table
+  without a schema is in `default-schema`."
+  [default-schema            :- [:maybe :string]
+   {:keys [schema] :as table} :- [:map [:schema {:optional true} [:maybe :string]] [:name [:maybe :string]]]]
+  [(fold-identifier (or schema default-schema)) (fold-identifier (:name table))])
+
 (mu/defn column-key :- :string
   "The key by which this module compares the column name `column-name`: two names are one column iff their keys are
   equal. `ignore-case?` says whether the database ignores case in column names."

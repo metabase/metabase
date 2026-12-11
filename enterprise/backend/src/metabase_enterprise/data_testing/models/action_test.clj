@@ -2,6 +2,7 @@
   "`:model/ActionTest`: a saved test of one action."
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.dependencies :as data-testing.dependencies]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
@@ -10,9 +11,11 @@
    [metabase-enterprise.data-testing.subject.action :as data-testing.subject.action]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.util :as data-testing.util]
+   [metabase.actions.models :as actions.models]
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.audit-app.core :as audit]
+   [metabase.dependencies.core :as dependencies]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -197,16 +200,26 @@
   [id _user-id snapshot]
   (update-action-tests! [(assoc snapshot :id id)] {:writer :revert}))
 
+(defn- action-ids-of-databases
+  "The ids of the Actions that run against one of the Databases with `database-ids`: query Actions by their query,
+  and implicit Actions by their Table or their model."
+  [database-ids]
+  (vec (into (set (actions.models/action-ids-of-databases database-ids))
+             (data-testing.db/model-implicit-action-ids-of-databases database-ids))))
+
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
 (defmethod data-testing.models/saved-test-spec :model/ActionTest [_model]
-  {:test-type         :action
-   :subject-key       :action_id
-   :subject           data-testing.db/action
-   :subjects          data-testing.db/actions-by-ids
-   :database-id       :database_id
-   :validate-test     validate-test
-   :refuses-archived? true})
+  {:test-type                :action
+   :subject-key              :action_id
+   :subject                  data-testing.db/action
+   :subjects                 data-testing.db/actions-by-ids
+   :database-id              :database_id
+   :database-columns         #{}
+   :database-columns-via     {:card #{:database_id}}
+   :subject-ids-of-databases action-ids-of-databases
+   :validate-test            validate-test
+   :refuses-archived?        true})
 
 (defmethod app-db-copy/spec :model/ActionTest [_model]
   {:skip? false})
@@ -240,3 +253,6 @@
   {:track          [:action_id :name :description]
    :track-redacted [:creator_id :expectations :inputs :parameters]
    :skip           [:entity_id]})
+
+(defmethod dependencies/spec :model/ActionTest [model]
+  (data-testing.dependencies/saved-test-spec model (data-testing.models/saved-test-spec model)))

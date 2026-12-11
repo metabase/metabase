@@ -179,6 +179,10 @@
          [:updated_at ms/TemporalInstant]]
         fixture-fields))
 
+(mr/def ::stored-test-fixture
+  "A TestFixture row as the app DB holds it, with its rows under `:fixture_rows`."
+  (-> ::test-fixture (mut/dissoc :rows) (mut/assoc :fixture_rows ::fixture-row-list)))
+
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
   [:map {:closed true}
@@ -605,6 +609,34 @@
    [:map {:closed true}
     [:last_run [:maybe ::data-test-run]]
     [:can_run  :boolean]]])
+
+(def ^:private graph-node-creator
+  "The creator that the dependency graph hydrates onto a saved test or a test fixture, as a `:map` entry."
+  [:creator {:optional true} [:maybe :metabase.users.schema/user]])
+
+(def ^:private graph-node-last-run
+  "The newest run that the dependency graph hydrates onto a saved test, as a `:map` entry."
+  [:last_run {:optional true} [:maybe ::data-test-run]])
+
+(mr/def ::saved-test.graph-node
+  "A saved test of any subject type as the dependency graph reads it: some of its columns, with its creator and its
+  newest run when hydrated."
+  (into [:or]
+        (map (fn [row-schema]
+               [:merge row-schema [:map {:closed true} graph-node-creator graph-node-last-run]]))
+        [::transform-test ::card-test ::action-test ::segment-test ::measure-test]))
+
+(mr/def ::test-fixture.graph-node
+  "A test fixture as the dependency graph reads it: its `:id` and some of its other columns, with its creator when
+  hydrated."
+  (into [:map {:closed true}
+         [:id         ms/PositiveInt]
+         [:format     {:optional true} fixture-format]
+         [:created_at {:optional true} ms/TemporalInstant]
+         [:updated_at {:optional true} ms/TemporalInstant]
+         graph-node-creator]
+        (map (fn [[k schema]] [k {:optional true} schema]))
+        fixture-fields))
 
 (mr/def ::test-suite.member.request
   "A test in a suite, as a client names it: by its type and either its id or its entity id."
