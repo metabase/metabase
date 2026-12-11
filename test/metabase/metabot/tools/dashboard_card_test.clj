@@ -498,9 +498,11 @@
            (doseq [first-stage [{"limit" 5} {"limit" 5, "order-by" []} {"limit" 5, "order-by" false}]]
              (is (=? {:error {:code ::dashboard-card/unordered-limit-stages}}
                      (run first-stage)))))
-         (testing "sorted, it runs"
-           (is (=? {:structured-output {:returned 1}}
-                   (run {"order-by" [["desc" {} ["field" {} "ID"]]], "limit" 5})))))))))
+         (testing "sorted, or grouped, which sorts it by the groups, it counts the five rows it kept"
+           (is (= 5 (count-shown (:output (run {"order-by" [["desc" {} ["field" {} "ID"]]], "limit" 5})))))
+           (is (= 5 (count-shown (:output (run {"aggregation" [["count" {}]]
+                                                "breakout"    [["field" {} "CATEGORY_ID"]]
+                                                "limit"       5})))))))))))
 
 (deftest stages-on-a-card-with-a-join-test
   (testing "stages can use a column the card itself joins in: it is one of the card's own columns"
@@ -527,7 +529,20 @@
               (run-card! [{:type "dashboard", :id dashboard-id}]
                          {:dashcard_id dashcard-id, :stages [{"aggregation" [["count" {}]]}]})))
       (is (= 100 (count-shown (:output (run-card! [{:type "dashboard", :id dashboard-id}]
-                                                  {:dashcard_id dashcard-id}))))))))
+                                                  {:dashcard_id dashcard-id})))))))
+  (testing "a truncated read of a metric card doesn't suggest `stages`, which it would refuse"
+    (mt/with-temp [:model/Card          {card-id :id}      {:type          :metric
+                                                            :dataset_query (lib/breakout
+                                                                            (venues-count)
+                                                                            (lib.metadata/field
+                                                                             (mt/metadata-provider)
+                                                                             (mt/id :venues :price)))}
+                   :model/Dashboard     {dashboard-id :id} {}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
+      (let [{:keys [output structured-output]} (run-card! [{:type "dashboard", :id dashboard-id}]
+                                                          {:dashcard_id dashcard-id, :row_limit 2})]
+        (is (=? {:truncated? true} structured-output))
+        (is (not (str/includes? output "run it again with `stages`")))))))
 
 (deftest truncated-stages-read-gets-no-stages-advice-test
   (testing "a truncated read of `stages` rows doesn't say the card has more rows than these"

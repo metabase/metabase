@@ -96,7 +96,8 @@
            (testing "the card's saved columns name PRICE, but its sandboxed rows don't have it"
              (is (=? {:error {:code :metabase.metabot.tools.sql.common/query-failed}}
                      (sum-price)))))
-         (testing "a visible column still works"
-           (is (= 100 (count-shown
-                       (:output (run-card! dashboard-id nil {:dashcard_id dashcard-id
-                                                             :stages      [{"aggregation" [["count" {}]]}]})))))))))))
+         (testing "a column the sandbox shows can still be summed"
+           (is (= 5050 (count-shown
+                        (:output (run-card! dashboard-id nil
+                                            {:dashcard_id dashcard-id
+                                             :stages      [{"aggregation" [["sum" {} ["field" {} "ID"]]]}]})))))))))))
