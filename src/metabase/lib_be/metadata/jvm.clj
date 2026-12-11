@@ -187,6 +187,7 @@
                 :database/settings
                 :database/is_audit
                 :database/is_attached_dwh
+                :database/is_stub
                 :database/details
                 :database/write_data_details
                 :database/admin_details
