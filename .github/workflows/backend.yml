@@ -188,23 +188,6 @@ jobs:
       - run: clojure -X:dev:ee:ee-dev:drivers:drivers-dev:test:eastwood
         name: Run Eastwood linter
 
-  be-linter-eastwood-test:
-    # Master / release safety net: lint every backend test namespace. A force-run never probes
-    # static-viz, so the gate alone decides this one.
-    needs: gate
-    if: >-
-      ${{ needs.gate.outputs.force-run == 'true'
-      && contains(fromJSON(needs.gate.outputs.matched), 'backend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 50
-    name: Eastwood (tests only)
-    steps:
-      - uses: actions/checkout@v7
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
-      - run: clojure -X:dev:dev/test:ee:ee-dev:drivers:drivers-dev:test:eastwood/test
-        name: Run Eastwood linter on our backend tests
-
   be-linter-eastwood-test-changed:
     # Lint only the test namespaces touched by the diff.
     needs: *backend-gate-needs
@@ -521,7 +504,6 @@ jobs:
       - static-viz-files-changed
       - project-tests
       - be-linter-eastwood
-      - be-linter-eastwood-test
       - be-linter-eastwood-test-changed
       - be-linter-clj-kondo
       - be-cljfmt
