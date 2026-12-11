@@ -465,6 +465,16 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        # Run Transforms Python on one version per engine (MariaDB Latest + MySQL 9)
+        exclude:
+          - version:
+              name: MariaDB 10.6
+            job:
+              name: Transforms Python Tests
+          - version:
+              name: MySQL 8
+            job:
+              name: Transforms Python Tests
 
     services:
       mysql:
@@ -533,7 +543,7 @@ jobs:
             ${{ matrix.job.test-args }}
             :exclude-tags '[ ${{ matrix.job.exclude-tag }} ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]'
       - name: Cleanup python-runner
-        if: always()
+        if: ${{ always() && matrix.job.needs-python-runner == true }}
         uses: ./.github/actions/cleanup-python-runner
         with:
           upload-logs: ${{ steps.test-driver.outcome == 'failure' }}
@@ -563,6 +573,12 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        # Run Transforms Python on MongoDB Latest only
+        exclude:
+          - version:
+              name: MongoDB 6.0
+            job:
+              name: Transforms Python Tests
     env:
       CI: 'true'
       DRIVERS: mongo
@@ -870,6 +886,12 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        # Run Transforms Python on Postgres Latest only
+        exclude:
+          - version:
+              name: Postgres 14.x
+            job:
+              name: Transforms Python Tests
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     env:
       # __ADDITIONAL_EXCLUDED_TAG__: ${{ !inputs.force-run && ':mb/old-migrations-test' || '' }}
@@ -921,7 +943,7 @@ jobs:
             ${{ matrix.job.test-args }}
             :exclude-tags '[ ${{ matrix.job.exclude-tag }} ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]'
       - name: Cleanup python-runner
-        if: always()
+        if: ${{ always() && matrix.job.needs-python-runner == true }}
         uses: ./.github/actions/cleanup-python-runner
         with:
           upload-logs: ${{ steps.test-driver.outcome == 'failure' }}
