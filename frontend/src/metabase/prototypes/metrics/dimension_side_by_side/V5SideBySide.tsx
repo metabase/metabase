@@ -874,8 +874,8 @@ function ColumnPicker({
       key={candidate.id}
       disabled={!fits(candidate)}
       leftSection={<Icon name={KIND_ICONS[candidate.kind]} size={14} />}
-      rightSection={
-        candidate.id === member?.id && <Icon name="check" size={14} />
+      bg={
+        candidate.id === member?.id ? "background_surface-selected" : undefined
       }
       onClick={() => onPick(candidate)}
     >

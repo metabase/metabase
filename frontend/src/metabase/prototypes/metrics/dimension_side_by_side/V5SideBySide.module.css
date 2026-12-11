@@ -159,6 +159,12 @@
   box-shadow: none;
 }
 
+/* Popover open: ocean 30 border (base palette, no light-theme token for it) */
+.cell[aria-expanded="true"] {
+  border-style: solid;
+  border-color: hsla(208, 73%, 74%, 1);
+}
+
 .cell[data-selected="true"] {
   outline: 2px solid var(--mb-color-core-brand);
   outline-offset: -2px;
