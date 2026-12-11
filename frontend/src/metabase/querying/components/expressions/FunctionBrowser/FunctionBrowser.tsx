@@ -1,8 +1,6 @@
 import {
   type ChangeEvent,
-  Children,
   type MouseEvent,
-  type ReactNode,
   useCallback,
   useMemo,
   useState,
@@ -11,28 +9,14 @@ import { t } from "ttag";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import { EmptyState } from "metabase/common/components/EmptyState";
-import { Markdown } from "metabase/common/components/Markdown";
 import type { HelpText } from "metabase/querying/expressions";
 import { Box, Flex, Icon, Input, Text } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
-import { HighlightExpressionSource } from "../HighlightExpression";
+import { FunctionMarkdown } from "../FunctionHelp";
 
 import S from "./FunctionBrowser.module.css";
 import { getFilteredClauses, getSearchPlaceholder } from "./utils";
-
-const components = {
-  code(props: { children: ReactNode }) {
-    const children = Children.toArray(props.children);
-    if (!children.every((child) => typeof child === "string")) {
-      return <code>{children}</code>;
-    }
-
-    const source = children.join("").replace(/^\$/, "");
-
-    return <HighlightExpressionSource inline expression={source} />;
-  },
-};
 
 export function FunctionBrowser({
   expressionMode,
@@ -144,7 +128,7 @@ function FunctionBrowserItem({
       </dt>
       <dd className={S.description}>
         <Text size="sm" c="text-secondary">
-          <Markdown components={components}>{clause.description}</Markdown>
+          <FunctionMarkdown>{clause.description}</FunctionMarkdown>
         </Text>
       </dd>
     </Box>
