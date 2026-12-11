@@ -35,6 +35,7 @@
    [metabase.metabot.tools.resources :as resources]
    [metabase.metabot.tools.run-query :as tools.run-query]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.slackbot-query :as slackbot-query]
@@ -3717,6 +3718,21 @@
           (testing "no notes without warnings"
             (is (not (str/includes? (construct/notebook-query-output "result" "instructions" nil)
                                     "Notebook editing notes")))))))))
+
+(deftest warned-query-held-back-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [query (query-data (smallest-order-query "min"))
+            run   (fn [offered]
+                    (mt/with-dynamic-fn-redefs [shared/tool-offered? offered]
+                      (tools/handle construct/construct-notebook-query-tool {:query query, :show_chart true} {})))]
+        (testing "a query with notebook warnings is not shown while create_chart can show it later"
+          (is (=? {:data-parts nil?
+                   :output     #(str/includes? (tools/render-text %) "because the notebook cannot edit parts of it")}
+                  (run #{"create_chart"}))))
+        (testing "without create_chart, the query is shown as before"
+          (is (=? {:data-parts [some?]}
+                  (run #{}))))))))
 
 (deftest ref-through-unknown-join-alias-explained-test
   (testing "a by-name ref through an alias no join has is explained as an unresolved reference"
