@@ -91,7 +91,7 @@
   segment whose definition names no table, or a table that no longer exists, is refused as one whose query cannot be
   compiled.
 
-  Refused with a 400 when another test of the segment has its name."
+  Refused with a 400 when another test of the segment has the same name as the new test."
   [_route-params
    _query-params
    {:keys [segment_id] :as body} :- ::create-request]
@@ -103,7 +103,8 @@
   "Update a segment test. The update is refused when it leaves the test on an archived segment. `id` is a numeric id
   or an entity id.
 
-  Refused with a 400 when it gives the test the name of another test of its segment."
+  Refused with a 400 when the update changes the test's name or its segment, and another test of the
+  resulting segment has the same name."
   [{id-or-entity-id :id} :- [:map {:closed true}
                              [:id ms/IdOrEntityId]]
    _query-params

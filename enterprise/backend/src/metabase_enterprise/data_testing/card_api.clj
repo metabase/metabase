@@ -88,7 +88,7 @@
   database of the card's query, and there is none. A test of a card whose query is on the audit database returns 403 for
   every user, admins included: no one has native query access to the audit database.
 
-  Refused with a 400 when another test of the card has its name."
+  Refused with a 400 when another test of the card has the same name as the new test."
   [_route-params
    _query-params
    {:keys [card_id] :as body} :- ::create-request]
@@ -105,7 +105,8 @@
 
   `id` is a numeric id or an entity id.
 
-  Refused with a 400 when it gives the test the name of another test of its card."
+  Refused with a 400 when the update changes the test's name or its card, and another test of the
+  resulting card has the same name."
   [{id-or-entity-id :id} :- [:map {:closed true}
                              [:id ms/IdOrEntityId]]
    _query-params

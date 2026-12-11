@@ -331,7 +331,8 @@
                          :delete :event/measure-test-delete}})
 
 (defn- duplicate-name-message
-  "The message of a refusal of the name `test-name`, which the test `other-id` of the same `test-type` subject has."
+  "The message of a refusal of the name `test-name`, which the test `other-id` already has. Both tests are of one
+  subject, of `test-type`."
   [test-type test-name other-id]
   (case test-type
     :transform (tru "This transform already has a test named {0}, with id {1}." test-name other-id)
@@ -341,18 +342,14 @@
     :action    (tru "This action already has a test named {0}, with id {1}." test-name other-id)))
 
 (defn- check-unique-names
-  "Throw a 400 with the `:error-code` `<test type>-test.duplicate-name` unless each of `written`, the saved tests of
-  `model` as a write leaves them, each with its `:id` when it is stored, has a name that no other test of its subject
-  has:
-
-  - no stored test of the subject, other than one of `written`, has the name; the error gives that test's id, which
-    is no secret, since a user who may create or rename a test of the subject may read its tests
-  - no two of `written` on one subject have the name
-
-  Names match exactly, case and spaces included, as test fixture names do."
+  "Throw a 400 with the `:error-code` `<test type>-test.duplicate-name` when one of `written` has the same name as
+  another test of its subject: a stored test that is not one of `written`, whose id the message gives, or another of
+  `written`. `written` holds the saved tests of `model` as a write leaves them, each with its `:id` when it is stored.
+  Names are compared exactly, case and spaces included."
   [model written]
   ;; No unique key backs this, since instances already hold tests that share a name, so two concurrent
   ;; writes can both pass. Add one, after a migration that renames those tests, if that race matters.
+  ;; The id in the message is no secret: every caller that reaches this may read the tests of the subject.
   (when (seq written)
     (let [{:keys [test-type subject-key]} (saved-test-spec model)
           subject+name                    (juxt subject-key :name)
@@ -375,8 +372,8 @@
 (defn- renamed-tests
   "The saved tests of `model` that `updates` give a new name or subject, each as `id->stored` holds it with its update
   applied. The rows of one id merge in order, the last value of a column winning, as [[mdb/update-batched!]] writes
-  them. Left out: a test that keeps both its name and its subject, so that an edit of a test that already shares its
-  name with another one is not refused, and a test that is not stored, which the update does not write."
+  them. Two kinds of test are left out: a test that keeps its name and its subject, so that an edit of a test that
+  already shares its name is not refused; and a test that is not stored, which the update does not write."
   [model updates id->stored]
   (let [subject-key (:subject-key (saved-test-spec model))
         id->changes (reduce (fn [acc row] (update acc (:id row) merge row)) {} updates)]
@@ -387,36 +384,49 @@
                      (some #(and (contains? changes %) (not= (get changes %) (get stored %))) [subject-key :name]))]
       (merge (select-keys stored [:id subject-key :name]) (select-keys changes [subject-key :name])))))
 
+(defn- check-renamed-tests
+  "Throw as [[check-unique-names]] does when `updates`, each the id of a saved test of `model` and the columns to
+  change, leave a test with the same name as another test of its subject. Reads nothing when no row sets the name or
+  the subject."
+  [model updates]
+  (let [subject-key (:subject-key (saved-test-spec model))]
+    (when (some #(or (contains? % :name) (contains? % subject-key)) updates)
+      (let [ids        (into [] (comp (map :id) (distinct)) updates)
+            id->stored (u/index-by :id (data-testing.db/saved-test-names-by-ids model subject-key ids))]
+        (check-unique-names model (renamed-tests model updates id->stored))))))
+
 (mu/defn create-saved-tests! :- [:sequential ::data-testing.schema/saved-test]
   "Insert the `rows` of the saved tests of `model` in one transaction, publishing their create event, and return the
-  inserted tests. Refused with a 400 when a test would have the name of another test of its subject; an import is not
-  checked, since the instance it comes from may hold such tests, and an import that swaps two names creates or renames
-  one before the other."
+  inserted tests. Refused with a 400 when a test would have the same name as another test of its subject. Not checked
+  when `opts` has `{:writer :import}`: the source may hold tests that share a name, and an import inserts its new
+  tests before it updates the stored ones, so a new test can take a name that a stored test gives up in the same
+  import."
   [model :- :keyword
    rows  :- [:sequential ::data-testing.schema/saved-test.create]
    opts  :- :metabase.events.schema/write-opts]
+  ;; Once for the whole call, not per batch, so a name repeated across batches is judged as the call leaves it.
+  (when-not (= :import (:writer opts))
+    (check-unique-names model rows))
   (mdb/create-batched! model rows
-                       {:before-create #(when-not (= :import (:writer opts))
-                                          (check-unique-names model %))
-                        :after-create  #(events/publish-event! (get-in saved-test-topics [model :create])
-                                                               (events/create-event %))}))
+                       {:after-create #(events/publish-event! (get-in saved-test-topics [model :create])
+                                                              (events/create-event %))}))
 
 (mu/defn update-saved-tests! :- :nil
   "Apply the changes in each of `rows`, the id of a test of `model` and the columns to change, in one transaction,
-  publishing their update event. Refused with a 400 when a test would take the name of another test of its subject,
-  except on import, as [[create-saved-tests!]] says."
+  publishing their update event. Refused with a 400 when a change of name or subject leaves a test with the same name
+  as another test of its subject. Not checked when `opts` has `{:writer :import}`, as for [[create-saved-tests!]]."
   [model :- :keyword
    rows  :- [:sequential ::data-testing.schema/saved-test.update]
    opts  :- :metabase.events.schema/write-opts]
+  ;; Once for the whole call, not per batch, so the rows of one test merge across batches as the update writes them.
+  (when-not (= :import (:writer opts))
+    (check-renamed-tests model rows))
   (mdb/update-batched! model rows
-                       {:reread?       true
-                        :before-update (fn [updates id->stored]
-                                         (when-not (= :import (:writer opts))
-                                           (check-unique-names model (renamed-tests model updates id->stored))))
-                        :after-update  (fn [updates id->stored id->updated]
-                                         (events/publish-event! (get-in saved-test-topics [model :update])
-                                                                (events/update-event id->stored updates
-                                                                                     (assoc opts :objects id->updated))))}))
+                       {:reread?      true
+                        :after-update (fn [updates id->stored id->updated]
+                                        (events/publish-event! (get-in saved-test-topics [model :update])
+                                                               (events/update-event id->stored updates
+                                                                                    (assoc opts :objects id->updated))))}))
 
 (defn- delete-and-publish!
   "Set the test id of the runs of the deleted `test-type` `tests` of `model` to nil and remove them from the suites, then

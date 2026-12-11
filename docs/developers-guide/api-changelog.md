@@ -37,11 +37,13 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 - `POST /api/ee/transform-test`, `POST /api/ee/card-test`, `POST /api/ee/segment-test`, `POST /api/ee/measure-test`
   and `POST /api/ee/action-test` return `400 Bad Request` when another test of the same transform, card, segment,
-  measure or action has the name. The response has the error code `<type>-test.duplicate-name`, for example
-  `card-test.duplicate-name`, and a message that names the other test and gives its id. `PUT` on the same endpoints
-  with `/:id` returns it when the update gives the test a new name or entity that another test of that entity has,
-  and `POST /api/revision/revert` returns it for a revert of a test that does so. Tests that already share a name are
-  kept, and an update that leaves the name and entity of such a test unchanged is accepted.
+  measure or action has the same name. The response has the error code `<type>-test.duplicate-name`, for example
+  `card-test.duplicate-name`, and a message that names the other test and gives its id. `PUT /api/ee/<type>-test/:id`
+  returns the same error when the update changes the test's name or its entity, and another test of the resulting
+  entity has the same name. `POST /api/revision/revert` returns it when the reverted test would have the same name as
+  another test of its entity. Tests that already share a name are kept, and an update that leaves their name and entity
+  unchanged is accepted. A client that gets this error must choose another name, or rename or delete the other test
+  first. There is no deprecation period.
 
 - `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`
   without it. Before, the Official collections feature alone was also accepted.

@@ -256,6 +256,66 @@
                                              {:entity "card-test" :id card-test-id :revision_id (:id creation)})))
                 (is (= "Renamed" (t2/select-one-fn :name :model/CardTest :id card-test-id)))))))))))
 
+(deftest transform-test-revert-to-a-taken-name-is-refused-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-basic :transforms-testing}
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (mt/with-temp [:model/Transform {transform-id :id} (data-testing.test-util/id-transform :people)]
+            (mt/with-model-cleanup [:model/TransformTest]
+              (let [{test-id :id} (transform-test! (merge revertible {:transform_id transform-id :name "Original"}))]
+                (data-testing.models/update-transform-tests! [{:id test-id :name "Renamed"}])
+                (let [{other-id :id} (transform-test! (merge revertible {:transform_id transform-id :name "Original"}))
+                      creation       (last (revisions/revisions :model/TransformTest test-id))]
+                  (testing "a revert that gives the test the name another test of the transform took since is refused"
+                    (is (= {:message    (format "This transform already has a test named \"Original\", with id %d." other-id)
+                            :error-code "transform-test.duplicate-name"}
+                           (mt/user-http-request :crowberto :post 400 "revision/revert"
+                                                 {:entity "transform-test" :id test-id :revision_id (:id creation)})))
+                    (is (= "Renamed" (t2/select-one-fn :name :model/TransformTest :id test-id)))))))))))))
+
+(deftest segment-test-revert-to-a-taken-name-is-refused-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/segment-on (mt/id :people) "A segment")]
+          (mt/with-model-cleanup [:model/SegmentTest]
+            (let [segment-test! #(first (data-testing.models.segment-test/create-segment-tests!
+                                         [(merge saved-test-defaults revertible {:segment_id segment-id
+                                                                                 :creator_id (mt/user->id :crowberto)
+                                                                                 :name       %})]))
+                  {test-id :id} (segment-test! "Original")]
+              (data-testing.models.segment-test/update-segment-tests! [{:id test-id :name "Renamed"}])
+              (let [{other-id :id} (segment-test! "Original")
+                    creation       (last (revisions/revisions :model/SegmentTest test-id))]
+                (testing "a revert that gives the test the name another test of the segment took since is refused"
+                  (is (= {:message    (format "This segment already has a test named \"Original\", with id %d." other-id)
+                          :error-code "segment-test.duplicate-name"}
+                         (mt/user-http-request :crowberto :post 400 "revision/revert"
+                                               {:entity "segment-test" :id test-id :revision_id (:id creation)})))
+                  (is (= "Renamed" (t2/select-one-fn :name :model/SegmentTest :id test-id))))))))))))
+
+(deftest measure-test-revert-to-a-taken-name-is-refused-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/measure-on (mt/id :people) "A measure")]
+          (mt/with-model-cleanup [:model/MeasureTest]
+            (let [measure-test! #(first (data-testing.models.measure-test/create-measure-tests!
+                                         [(merge saved-test-defaults revertible {:measure_id measure-id
+                                                                                 :creator_id (mt/user->id :crowberto)
+                                                                                 :name       %})]))
+                  {test-id :id} (measure-test! "Original")]
+              (data-testing.models.measure-test/update-measure-tests! [{:id test-id :name "Renamed"}])
+              (let [{other-id :id} (measure-test! "Original")
+                    creation       (last (revisions/revisions :model/MeasureTest test-id))]
+                (testing "a revert that gives the test the name another test of the measure took since is refused"
+                  (is (= {:message    (format "This measure already has a test named \"Original\", with id %d." other-id)
+                          :error-code "measure-test.duplicate-name"}
+                         (mt/user-http-request :crowberto :post 400 "revision/revert"
+                                               {:entity "measure-test" :id test-id :revision_id (:id creation)})))
+                  (is (= "Renamed" (t2/select-one-fn :name :model/MeasureTest :id test-id))))))))))))
+
 (deftest card-test-revision-revert-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}

@@ -57,6 +57,10 @@
                        :inputs       [{:format "rows" :rows [{:id 1 :source "Google"} {:id 2 :source "Twitter"}]}]
                        :expectations data-testing.test-util/google-measure-expectations}
                       created)))
+            (testing "POST of another test of the measure with the name is refused with a 400 naming the test"
+              (is (= {:message    (format "This measure already has a test named \"My test\", with id %d." (:id created))
+                      :error-code "measure-test.duplicate-name"}
+                     (mt/user-http-request :crowberto :post 400 "ee/measure-test" (body measure-id)))))
             (testing "GET returns the test with its newest run"
               (is (= (assoc created :last_run nil :can_run true) (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by measure"
@@ -71,6 +75,22 @@
               (mt/user-http-request :crowberto :delete 204 path)
               (is (not (t2/exists? :model/MeasureTest :id (:id created))))
               (mt/user-http-request :crowberto :get 404 path))))))))
+
+(deftest put-of-a-name-another-test-of-the-measure-has-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-temp [:model/Measure     {measure-id :id}         (data-testing.test-util/measure-on (mt/id :people) "A measure")
+                   :model/MeasureTest {a :id}                  {:measure_id measure-id :name "A"}
+                   :model/MeasureTest {b :id b-eid :entity_id} {:measure_id measure-id :name "B"}]
+      (let [refused {:message    (format "This measure already has a test named \"A\", with id %d." a)
+                     :error-code "measure-test.duplicate-name"}]
+        (testing "a rename onto the name of another test of the measure is refused, by id and by entity id"
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/measure-test/" b) {:name "A"})))
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/measure-test/" b-eid) {:name "A"}))))
+        (testing "and the refused requests renamed nothing"
+          (is (= "B" (t2/select-one-fn :name :model/MeasureTest :id b))))
+        (testing "control: a rename onto a free name is saved"
+          (is (=? {:id b :name "C"} (mt/user-http-request :crowberto :put 200 (str "ee/measure-test/" b) {:name "C"})))
+          (is (= "C" (t2/select-one-fn :name :model/MeasureTest :id b))))))))
 
 (defn- measure-tests-state
   "The id, name and measure of every MeasureTest, to compare before and after a refused request."

@@ -87,7 +87,7 @@
   conflict on, an id that the database generates is not filled in, and a write that breaks a constraint is not
   refused.
 
-  Refused with a 400 when another test of the action has its name."
+  Refused with a 400 when another test of the action has the same name as the new test."
   [_route-params
    _query-params
    {:keys [action_id] :as body} :- ::create-request]
@@ -100,7 +100,8 @@
   the updated test is checked as a new test is checked. The update is refused when it leaves the test on an archived
   action.
 
-  Refused with a 400 when it gives the test the name of another test of its action."
+  Refused with a 400 when the update changes the test's name or its action, and another test of the
+  resulting action has the same name."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params

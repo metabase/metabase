@@ -490,7 +490,7 @@
                                   (fn [subject-id]
                                     (:id (mt/user-http-request :crowberto :post 200 path
                                                                {subject-key   subject-id
-                                                                ;; Random: the test moved onto the other subject must not take a name it has.
+                                                                ;; Random: the moved test's name must differ from the names of the other subject's tests.
                                                                 :name         (mt/random-name)
                                                                 :inputs       inputs
                                                                 :expectations expectations}))))]
@@ -566,7 +566,7 @@
                               (:id (mt/user-http-request
                                     :crowberto :post 200 "ee/action-test"
                                     {:action_id    action-id
-                                     ;; Random: the test moved onto the other action must not take a name it has.
+                                     ;; Random: the moved test's name must differ from the names of the other action's tests.
                                      :name         (mt/random-name)
                                      :parameters   {"id" 1 "name" "Wood"}
                                      :inputs       [(data-testing.test-util/categories-input)]

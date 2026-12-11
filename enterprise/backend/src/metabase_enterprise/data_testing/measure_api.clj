@@ -86,7 +86,7 @@
   measure whose definition names no table, names a table that no longer exists, or has other than one aggregation is
   refused as one whose query cannot be compiled.
 
-  Refused with a 400 when another test of the measure has its name."
+  Refused with a 400 when another test of the measure has the same name as the new test."
   [_route-params
    _query-params
    {measure-id :measure_id :as body} :- ::create-request]
@@ -104,7 +104,8 @@
   impersonated. Any other update is refused when it leaves the test on an archived measure. `id` is a numeric id or an
   entity id.
 
-  Refused with a 400 when it gives the test the name of another test of its measure."
+  Refused with a 400 when the update changes the test's name or its measure, and another test of the
+  resulting measure has the same name."
   [{id-or-entity-id :id} :- [:map {:closed true}
                              [:id ms/IdOrEntityId]]
    _query-params

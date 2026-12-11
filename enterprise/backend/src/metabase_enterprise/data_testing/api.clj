@@ -62,7 +62,7 @@
   that the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such
   a statement names.
 
-  Refused with a 400 when another test of the transform has its name."
+  Refused with a 400 when another test of the transform has the same name as the new test."
   [_route-params
    _query-params
    {:keys [transform_id] :as body} :- ::create-request]
@@ -75,7 +75,8 @@
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/transform-test
   "Update a transform test. `id` is a numeric id or an entity id.
 
-  Refused with a 400 when it gives the test the name of another test of its transform."
+  Refused with a 400 when the update changes the test's name or its transform, and another test of the
+  resulting transform has the same name."
   [{id-or-entity-id :id} :- [:map {:closed true}
                              [:id ms/IdOrEntityId]]
    _query-params
