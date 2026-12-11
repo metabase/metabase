@@ -33,6 +33,7 @@ Different databases have different setups, so _what_ you can route between (data
 - Athena: Only routing between different connections is supported (e.g., different buckets, roles, or catalogs).
 - BigQuery: Only routing between databases in different projects is supported.
 - Databricks: When multi-catalog is not enabled, you can route between catalogs on the same host. If multi-catalog is enabled, then you can only route between databases on separate hosts.
+- Oracle: You can route between pluggable databases (PDBs) or between servers. In Oracle, a schema is the user that owns the tables, so the same user names must own the tables in each destination database, like `APP.ORDERS` in each PDB. Each destination database can connect as a different user, as long as that user can read those tables. In SQL queries, always include the owner (`APP.ORDERS`), because Oracle looks up a table name that has no owner in the schema of the user who's connected.
 
 ### Functionality limitations
 
@@ -59,6 +60,19 @@ With **guest embedding**, database queries will always be routed to the router d
 You connect Metabase to a database as normal. When you turn on database routing for that database, it becomes a **router database** - the main database that will handle routing queries to **destination databases**. You'll add these destination databases to this router database, with each destination database associated with a value for the user attribute you assign to the router database. You don't need to have your customer databases as separate connections.
 
 With the router database set up with its destination databases, an admin can then create questions that query the router database. When other people log in and view these questions, Metabase will route the queries to the destination database specified by the person's user attribute.
+
+## Metabase runs the same query on each destination database
+
+Metabase writes each query with the schema and table names from the router database, then runs that query over the destination database's connection. Routing changes the connection. The query stays the same.
+
+For routing to work:
+
+- **Each destination database has the same schema and table names as the router database**: If a question queries `analytics.orders`, each destination database needs its own `analytics.orders`. If the table is missing, the query returns an error.
+- **Each customer has their own database, not their own schema**: Metabase can't route between schemas in one database, like `acme.orders` and `globex.orders`, because every query names the router database's schema. A destination database that connects to the same database as the router database still queries the router database's schema, so people see the router database's data instead of their own, and Metabase doesn't show an error.
+
+### Include the schema name in SQL queries
+
+In SQL queries, write `analytics.orders`, not `orders`. Some databases look up a table name that has no schema based on the user who's connected. If your destination databases connect as different users, a SQL question can read a different table than a query builder question does.
 
 ## Setting up database routing
 
