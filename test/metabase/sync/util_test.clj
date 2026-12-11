@@ -449,7 +449,8 @@
             get-active-table   #(t2/select-one :model/Table :id active-table-id)
             get-inactive-table #(t2/select-one :model/Table :id inactive-table-id)]
         (mt/with-temp-vals-in-db :model/Table active-table-id {:initial_sync_status "complete" :active true}
-          (mt/with-temp-vals-in-db :model/Table inactive-table-id {:initial_sync_status "complete" :active false}
+          ;; `:deactivated_at` is listed so that it is restored too: making the table inactive sets it.
+          (mt/with-temp-vals-in-db :model/Table inactive-table-id {:initial_sync_status "complete" :active false :deactivated_at nil}
             (mt/with-temp [:model/Table {stale-table-id :id} {:db_id (mt/id) :name (mt/random-name) :active false}]
               (let [syncing-chan   (a/chan)
                     completed-chan (a/chan)]
