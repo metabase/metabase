@@ -11,6 +11,7 @@ import React, {
   type Ref,
   Suspense,
   forwardRef,
+  useMemo,
 } from "react";
 import { t } from "ttag";
 import _ from "underscore";
@@ -30,15 +31,13 @@ import type { Dispatch, State } from "metabase/redux/store";
 import type { Path } from "metabase/router";
 import { getTokenFeature } from "metabase/settings";
 import { getFont } from "metabase/styled-components/selectors";
-import { Box, Flex, type IconProps, Stack } from "metabase/ui";
+import { Flex, type IconProps, Stack } from "metabase/ui";
 import { isQuestionCard } from "metabase/utils/dashboard";
 import { formatNumber } from "metabase/utils/formatting";
 import { memoize } from "metabase/utils/memoize";
 import { getVisualizationComponent } from "metabase/visualizations";
-import ChartCaption from "metabase/visualizations/components/ChartCaption";
 import ChartTooltip from "metabase/visualizations/components/ChartTooltip";
 import { ConnectedClickActionsPopover } from "metabase/visualizations/components/ClickActions";
-import { getScalarSizeTier } from "metabase/visualizations/components/ScalarValue/sizing";
 import { performDefaultAction } from "metabase/visualizations/lib/action";
 import { hasNoResults } from "metabase/visualizations/lib/no-results";
 import {
@@ -84,12 +83,17 @@ import type {
 import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
 import { EmptyVizState } from "../EmptyVizState";
+import {
+  SmallMultiplesVisualization,
+  getSmallMultiplesCharts,
+} from "../SmallMultiplesVisualization";
 
 import ChartSettingsErrorButton from "./ChartSettingsErrorButton";
 import { ErrorView } from "./ErrorView";
 import LoadingView, { type LoadingViewProps } from "./LoadingView";
 import { DashCardLoadingView } from "./LoadingView/DashCardLoadingView";
 import NoResultsView from "./NoResultsView";
+import { VisualizationHeader } from "./VisualizationHeader";
 import { VisualizationRenderedWrapper } from "./VisualizationRenderedWrapper";
 import { VisualizationRunningState } from "./VisualizationRunningState";
 import { Watermark } from "./Watermark";
@@ -805,7 +809,6 @@ class Visualization extends PureComponent<
         {actionButtons}
       </Flex>
     );
-    const cardLevelFiltersOffset = getScalarSizeTier(width, height).menuOffset;
 
     let { gridSize, gridUnit } = this.props;
     if (
@@ -863,37 +866,23 @@ class Visualization extends PureComponent<
           data-viz-ui-name={visualization?.getUiName?.()}
           ref={this.props.forwardedRef}
         >
-          {cardLevelFilters && !replacementContent && (
-            <Box pos="relative" h={0} flex="0 0 auto">
-              <Box
-                pos="absolute"
-                top={cardLevelFiltersOffset.top}
-                left={cardLevelFiltersOffset.right}
-                style={{ zIndex: 1 }}
-                data-testid="card-level-filters"
-              >
-                {cardLevelFilters}
-              </Box>
-            </Box>
-          )}
-          {!!hasHeader && (
-            <Box pt="0.625rem" px="sm" pb="xs" flex="0 0 auto">
-              <ChartCaption
-                series={series}
-                visualizerRawSeries={visualizerRawSeries}
-                settings={settings}
-                icon={headerIcon}
-                actionButtons={extra}
-                hasInfoTooltip={!isDashboard || !isEditing}
-                titleMenuItems={titleMenuItems}
-                width={width}
-                getHref={getHref}
-                onChangeCardAndRun={
-                  canSelectTitle ? this.handleOnChangeCardAndRun : null
-                }
-              />
-            </Box>
-          )}
+          <VisualizationHeader
+            hasCaption={!!hasHeader}
+            cardLevelFilters={replacementContent ? null : cardLevelFilters}
+            width={width}
+            height={height}
+            series={series}
+            visualizerRawSeries={visualizerRawSeries}
+            settings={settings}
+            icon={headerIcon}
+            actionButtons={extra}
+            hasInfoTooltip={!isDashboard || !isEditing}
+            titleMenuItems={titleMenuItems}
+            getHref={getHref}
+            onChangeCardAndRun={
+              canSelectTitle ? this.handleOnChangeCardAndRun : null
+            }
+          />
           {replacementContent ? (
             replacementContent
           ) : (isDashboard || isMetricsViewer) && noResults ? (
@@ -1064,8 +1053,8 @@ class Visualization extends PureComponent<
   }
 }
 
-// eslint-disable-next-line import/no-default-export
-export default _.compose(
+// `_.compose` returns an untyped function.
+const CardVisualization = _.compose(
   connect(mapStateToProps),
   ExplicitSize<VisualizationProps>({
     selector: ".CardVisualization",
@@ -1100,3 +1089,32 @@ export default _.compose(
     },
   ),
 ) as ComponentType<VisualizationOwnProps>;
+
+const VisualizationOrSmallMultiples = (props: VisualizationOwnProps) => {
+  const {
+    rawSeries,
+    settings,
+    enableEntityNavigation,
+    error,
+    replacementContent,
+  } = props;
+  const smallMultiples = useMemo(
+    () =>
+      getSmallMultiplesCharts({ rawSeries, settings, enableEntityNavigation }),
+    [rawSeries, settings, enableEntityNavigation],
+  );
+
+  if (smallMultiples === null || error != null || replacementContent != null) {
+    return <CardVisualization {...props} />;
+  }
+  return (
+    <SmallMultiplesVisualization
+      {...props}
+      smallMultiples={smallMultiples}
+      chartComponent={CardVisualization}
+    />
+  );
+};
+
+// eslint-disable-next-line import/no-default-export
+export default VisualizationOrSmallMultiples;
