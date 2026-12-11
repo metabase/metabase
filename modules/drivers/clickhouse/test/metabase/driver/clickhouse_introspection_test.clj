@@ -444,7 +444,7 @@
    :json-unfolding             false
    :database-required          true})
 
-(deftest clickhouse-filtered-aggregate-functions-test-table-metadata
+(deftest ^:parallel clickhouse-filtered-aggregate-functions-test-table-metadata
   (mt/test-driver :clickhouse
     (mt/dataset introspection_db
       (is (=? {:name   "aggregate_functions_filter_test"
@@ -472,7 +472,7 @@
               (-> (driver/describe-table :clickhouse (lib.metadata/database (mt/metadata-provider)) {:name "aggregate_functions_filter_test"})
                   (update :fields (partial sort-by :database-position))))))))
 
-(deftest clickhouse-filtered-aggregate-functions-test-result-set
+(deftest ^:parallel clickhouse-filtered-aggregate-functions-test-result-set
   (mt/test-driver :clickhouse
     (mt/dataset introspection_db
       (is (= [[1 42 144 255255]]
