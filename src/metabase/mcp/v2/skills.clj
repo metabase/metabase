@@ -137,6 +137,7 @@
                      "a raw variable is a literal you wrap yourself (WHERE total > {{tag}}). "
                      "get_content's template_tags are accepted back verbatim; "
                      "snippet/card reference entries are ignored (the SQL configures them). "
+                     "On an update that keeps the database, a tag you leave out keeps its stored settings. "
                      "Full doc: learn(\"native-parameters\").")]))
 
 (def wire-target-grammar

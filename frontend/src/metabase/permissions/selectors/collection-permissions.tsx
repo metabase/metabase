@@ -22,7 +22,10 @@ import type {
   ExpandedCollection,
   State,
 } from "metabase/redux/store";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+} from "metabase/settings";
 import { isNotNull } from "metabase/utils/types";
 import {
   type Collection,
@@ -77,10 +80,13 @@ export const getCurrentCollectionId = (
     : parseInt(String(props.params.collectionId));
 };
 
-const getRootCollectionTreeItem = (isRemoteSyncEnabled: boolean) => {
-  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION, {
-    isRemoteSyncEnabled,
-  });
+type CollectionTreeOpts = {
+  isRemoteSyncEnabled: boolean;
+  isRemoteSyncMarkOfficial: boolean;
+};
+
+const getRootCollectionTreeItem = (opts: CollectionTreeOpts) => {
+  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION, opts);
   return {
     ...ROOT_COLLECTION,
     icon: rootCollectionIcon.name,
@@ -95,24 +101,25 @@ const getCollections = (state: State) => {
 };
 
 const getCollectionsTree = createSelector(
-  [getCollections, getIsRemoteSyncEnabled],
-  (collections, isRemoteSyncEnabled) => {
+  [getCollections, getIsRemoteSyncEnabled, getIsRemoteSyncMarkOfficial],
+  (collections, isRemoteSyncEnabled, isRemoteSyncMarkOfficial) => {
+    const opts = { isRemoteSyncEnabled, isRemoteSyncMarkOfficial };
     const libraryCollections = collections.filter(isLibraryRootOrSubCollection);
     const nonLibraryCollections = collections.filter(
       (collection: Collection) => !isLibraryRootOrSubCollection(collection),
     );
 
     return [
-      ...buildCollectionTree(libraryCollections, isRemoteSyncEnabled),
-      getRootCollectionTreeItem(isRemoteSyncEnabled),
-      ...buildCollectionTree(nonLibraryCollections, isRemoteSyncEnabled),
+      ...buildCollectionTree(libraryCollections, opts),
+      getRootCollectionTreeItem(opts),
+      ...buildCollectionTree(nonLibraryCollections, opts),
     ];
   },
 );
 
 export function buildCollectionTree(
   collections: Collection[] | null,
-  isRemoteSyncEnabled: boolean,
+  opts: CollectionTreeOpts,
 ): CollectionTreeItem[] {
   if (collections == null) {
     return [];
@@ -121,9 +128,9 @@ export function buildCollectionTree(
     return {
       id: collection.id,
       name: collection.name,
-      icon: getCollectionIcon(collection, { isRemoteSyncEnabled }),
+      icon: getCollectionIcon(collection, opts),
       children: collection?.children
-        ? buildCollectionTree(collection.children, isRemoteSyncEnabled)
+        ? buildCollectionTree(collection.children, opts)
         : [],
     };
   });

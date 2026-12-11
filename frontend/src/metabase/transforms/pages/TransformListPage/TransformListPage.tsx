@@ -21,7 +21,11 @@ import CS from "metabase/css/core/index.css";
 import { PLUGIN_REPLACEMENT, PLUGIN_TRANSFORMS_PYTHON } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
-import { getIsRemoteSyncEnabled, useSetting } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+  useSetting,
+} from "metabase/settings";
 import { LockedTransformsBanner } from "metabase/transforms/components/LockedTransformsBanner/LockedTransformsBanner";
 import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
 import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
@@ -162,10 +166,12 @@ export const TransformListPage = () => {
 
   const warningsByTransformId = useGetTransformWarnings(transforms);
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isRemoteSyncMarkOfficial = useSelector(getIsRemoteSyncMarkOfficial);
 
   const treeData = useMemo(() => {
     const data = buildTreeData(collections, transforms, {
       isRemoteSyncEnabled,
+      isRemoteSyncMarkOfficial,
     });
 
     // It will trigger the upsell modal if the feature isn't enabled.
@@ -189,6 +195,7 @@ export const TransformListPage = () => {
     collections,
     hasPythonTransformsFeature,
     isRemoteSyncEnabled,
+    isRemoteSyncMarkOfficial,
     shouldShowPythonTransformsUpsell,
     transforms,
     transformsDatabases.length,

@@ -9,8 +9,8 @@
 
   A sender and a receiver can be of different versions, so the maps are open: a receiver leaves out a key, a batch
   type or a link kind that it does not know, and a sender ignores a key of the request that it does not know. An
-  optional key can also be null. A receiver checks each entry of an answer by itself, against these schemas, and
-  leaves out one it cannot read."
+  optional key can also be null, except `receiver_database_id`. A receiver checks each entry of an answer by itself,
+  against these schemas, and leaves out one it cannot read."
   (:require
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.links :as links]
