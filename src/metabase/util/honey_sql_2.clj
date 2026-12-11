@@ -120,7 +120,7 @@
     ;; => [\"APPROX_PERCENTILE_DISC(0.9) within group (order by a)\"]"
   [_tag [fn-name expr p]]
   (when-not (and (string? fn-name)
-                 (re-matches #"\w+( \w+)*" fn-name))
+                 (re-matches #"\w+(?: \w+)*" fn-name))
     (throw (ex-info (str "Invalid function name: " (pr-str fn-name)) {:fn-name fn-name})))
   (let [p                      (if (number? p)
                                  [:inline p]

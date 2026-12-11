@@ -938,6 +938,7 @@
   [driver [_ _opts field]]
   [:avg [:cast (sql.qp/->honeysql driver field) :float]])
 
+;; https://learn.microsoft.com/en-us/sql/t-sql/functions/approx-percentile-disc-transact-sql
 (def ^:private approx-percentile-disc-types
   "The database types `APPROX_PERCENTILE_DISC` can order by. `decimal` and `numeric` are not among them."
   #{"bigint" "bigint identity" "bit" "float" "int" "int identity" "money" "real" "smallint" "smallint identity"
