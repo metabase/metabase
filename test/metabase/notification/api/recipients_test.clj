@@ -25,9 +25,8 @@
   [notification-id]
   (handler-recipients
    {:handlers [{:recipients (t2/select :model/NotificationRecipient
-                                       :notification_handler_id [:in {:select [:id]
-                                                                      :from   [:notification_handler]
-                                                                      :where  [:= :notification_id notification-id]}])}]}))
+                                       :notification_handler_id [:in (t2/select-pks-vec :model/NotificationHandler
+                                                                                        :notification_id notification-id)])}]}))
 
 (defmacro ^:private with-notification
   "Binds `binding` to a card notification of rasta with his, crowberto's, the `other-group-id` group's and a raw
@@ -90,7 +89,7 @@
         (is (= original (stored-recipients id))))
       (testing "what the caller can see they can still change, and the hidden recipients stay"
         (update! (fn [body]
-                   (update-in body [:handlers 0 :recipients]
+                   (update-in (update body :handlers vec) [:handlers 0 :recipients]
                               (fn [recipients]
                                 (-> (remove #(get-in % [:details :value]) recipients)
                                     vec
@@ -106,6 +105,7 @@
       (mt/user-http-request :rasta :put 200 url
                             (-> (mt/user-http-request :rasta :get 200 url)
                                 (dissoc :creator_id)
+                                (update :handlers vec)
                                 (update-in [:handlers 0 :recipients] (fn [rs] (filterv #(= (mt/user->id :rasta) (:user_id %)) rs)))))
       (is (= {:users #{(mt/user->id :rasta)} :groups #{} :raw #{}}
              (stored-recipients (:id notification)))))))

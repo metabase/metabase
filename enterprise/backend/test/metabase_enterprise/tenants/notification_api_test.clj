@@ -43,9 +43,7 @@
 (defn- stored-user-ids [notification-id]
   (t2/select-fn-set :user_id :model/NotificationRecipient
                     :type :notification-recipient/user
-                    :notification_handler_id [:in {:select [:id]
-                                                   :from   [:notification_handler]
-                                                   :where  [:= :notification_id notification-id]}]))
+                    :notification_handler_id [:in (t2/select-pks-vec :model/NotificationHandler :notification_id notification-id)]))
 
 (deftest tenant-users-only-see-same-tenant-recipients-test
   (testing "GET /api/notification and GET /api/notification/:id filter recipients to the caller's tenant"
