@@ -2213,7 +2213,7 @@
                                           (.await barrier 1 TimeUnit/SECONDS)
                                           (catch BrokenBarrierException _)
                                           (catch TimeoutException _))))]
-          (testing "concurrent calls that all read before any creates the Library: one creates it, the others get a 400"
+          (testing "concurrent calls: one creates the Library, the others get a 400"
             (is (= {collection/library-entity-id          1
                     [400 "Semantic layer already exists"] (dec calls)}
                    (frequencies (mapv #(deref % 60000 :timeout) (mapv (fn [_] (future (create!))) (range calls))))))))

@@ -279,8 +279,9 @@
   (perms/grant-collection-readwrite-permissions! (perms/data-analyst-group) collection))
 
 (defn create-library-collection!
-  "Creates the remote-synced Library Collection with its Data and Metrics Collections and returns it, throwing a 400
-  when a Library already exists; of concurrent calls, one creates it and the others throw."
+  "Creates the remote-synced Library Collection, with its Data and Metrics Collections, in the remote sync worktree
+  that this thread works in, and returns it. Throws a 400 when that worktree already has a Library: of concurrent
+  calls in one worktree, one creates the Library and the others throw."
   []
   (cluster-lock/with-cluster-lock ::create-library
     (t2/with-transaction [_conn]
