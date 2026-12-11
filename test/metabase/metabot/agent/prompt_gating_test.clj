@@ -505,8 +505,10 @@
     (let [rendered (render-template "sql-querying-only.selmer" all-yes-perms active-sql-tool-names)]
       (is (str/includes? rendered
                          "- Verify the format of categorical fields you will filter on (codes vs names, casing, etc.)"))
-      (is (str/includes? rendered (str "- Sample the values of categorical columns that you will filter on or write "
-                                       "into the query (for example in a CASE expression)")))
+      (testing "the values, not the columns, are what the query writes, so a group-by column needs no samples"
+        (is (str/includes? rendered (str "- Sample the values of categorical columns that you will filter on, or whose "
+                                         "values you will write into the query (for example in a CASE expression)")))
+        (is (not (str/includes? rendered "columns that you will filter on or write into the query"))))
       (is (str/includes? rendered (str "- **Always verify actual field values first** - never guess. Numeric amounts, "
                                        "ranges on date or timestamp columns and searches in free-text columns need "
                                        "no sample check.")))

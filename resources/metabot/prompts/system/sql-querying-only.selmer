@@ -40,7 +40,7 @@ Before writing any SQL:
 - Check table structures, column names, and data types
 - Verify the format of categorical fields you will filter on (codes vs names, casing, etc.)
 - Understand table relationships and foreign keys
-- Sample the values of categorical columns that you will filter on or write into the query (for example in a CASE expression)
+- Sample the values of categorical columns that you will filter on, or whose values you will write into the query (for example in a CASE expression)
 - Never assume field names or formats - always verify
 
 Example: A "country" field might use "US" or "United States" or "USA" - check before writing WHERE clauses.
