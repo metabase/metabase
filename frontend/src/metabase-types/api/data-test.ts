@@ -1,14 +1,22 @@
 import type { WritebackAction, WritebackActionId } from "./actions";
 import type { Card, CardId } from "./card";
 import type { DataTestRun } from "./data-test-run";
+import type { DatabaseId } from "./database";
 import type { Measure, MeasureId } from "./measure";
 import type { Segment, SegmentId } from "./segment";
+import type { SchemaName, TableId } from "./table";
 import type { Transform, TransformId } from "./transform";
 import type { UserId } from "./user";
 
 export type DataTestTable = {
   schema?: string | null;
   name: string;
+};
+
+export type DataTestSubjectTable = {
+  id: TableId;
+  db_id: DatabaseId;
+  schema: SchemaName | null;
 };
 
 export type DataTestColumn = {
