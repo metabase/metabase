@@ -180,31 +180,30 @@ describe("Notebook > custom column editor > list of expressions", () => {
     expect(updateQuestion).not.toHaveBeenCalled();
   });
 
-  it("shows a snippet that the database doesn't support as disabled, and doesn't insert it", async () => {
+  it("hides a snippet that the database doesn't support, in the list and in the search", async () => {
     await setup();
 
-    await typeText("1 + 2");
     await userEvent.click(
       screen.getByRole("button", { name: "Open list of expressions" }),
     );
     await openSnippetsTab();
-    const supported = getSnippet("Count characters");
-    expect(supported).toBeEnabled();
-    await userEvent.hover(supported);
-    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    const panel = getPanel();
+    expect(getSnippet("Count characters")).toBeEnabled();
+    expect(
+      within(panel).queryByRole("button", { name: /^Digits from text/ }),
+    ).not.toBeInTheDocument();
 
-    const unsupported = getSnippet("Digits from text");
-    expect(unsupported).toBeDisabled();
-    await userEvent.hover(unsupported);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      UNSUPPORTED_TOOLTIP,
+    await userEvent.type(
+      within(panel).getByRole("textbox", {
+        name: "Search the list of expressions",
+      }),
+      "digits",
     );
 
-    await userEvent.click(unsupported);
-    unsupported.focus();
-
-    expect(unsupported).not.toHaveFocus();
-    expect(getEditorValue()).toBe("1 + 2");
+    expect(
+      within(panel).queryByRole("button", { name: /^Digits from text/ }),
+    ).not.toBeInTheDocument();
+    expect(within(panel).getByText("Didn't find any results")).toBeVisible();
   });
 
   it("moves the focus to the details of a function, and back to the search", async () => {

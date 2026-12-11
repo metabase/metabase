@@ -4,7 +4,7 @@
   gap: var(--mantine-spacing-xxs);
   text-align: left;
 
-  &:hover:not(:disabled) {
+  &:hover {
     background-color: var(--mb-color-background_surface-primary-hover);
 
     .defaultIcon {
@@ -18,17 +18,6 @@
     .icon,
     .name {
       color: var(--mb-color-text-brand-strong);
-    }
-  }
-
-  &:disabled {
-    /* the hover goes to the wrapper with the tooltip */
-    pointer-events: none;
-
-    .icon,
-    .name,
-    .description {
-      color: var(--mb-color-text-disabled);
     }
   }
 }
