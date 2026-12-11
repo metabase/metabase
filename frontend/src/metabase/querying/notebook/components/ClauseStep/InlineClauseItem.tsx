@@ -1,10 +1,4 @@
-import {
-  type KeyboardEvent,
-  type MouseEvent,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, type MouseEvent, useId, useState } from "react";
 import { t } from "ttag";
 
 import { useClickOrDoubleClick } from "metabase/querying/common/hooks/use-click-or-double-click";
@@ -13,6 +7,7 @@ import type { ColorName } from "metabase/ui/colors/types";
 
 import { ExpressionNameInput } from "../ExpressionStep/ExpressionNameInput";
 import type { ExpressionPillRename } from "../ExpressionStep/ExpressionPill";
+import { useFocusAfterClose } from "../ExpressionStep/use-focus-after-close";
 import { NotebookCellItem } from "../NotebookCell";
 
 import { ClauseStepDndItem } from "./ClauseStepDnd";
@@ -56,7 +51,7 @@ export function InlineClauseItem({
   onOpen,
   onRemove,
 }: InlineClauseItemProps) {
-  const pillRef = useRef<HTMLDivElement>(null);
+  const pillRef = useFocusAfterClose<HTMLDivElement>(isActive);
   const descriptionId = useId();
   const [isRenaming, setIsRenaming] = useState(false);
   const delayedOpen = useClickOrDoubleClick(isRenaming ? undefined : onOpen);
