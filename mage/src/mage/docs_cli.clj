@@ -7,7 +7,7 @@
 
 (set! *warn-on-reflection* true)
 
-(def package-env-var
+(def ^:private package-env-var
   "The env var that names the package to copy the reference from, as `npm pack` takes it."
   "CLI_DOCS_PACKAGE")
 

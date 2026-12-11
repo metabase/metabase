@@ -32,8 +32,8 @@
     (if (= ["npm" "pack"] (take 2 command))
       (if tarball
         (do (fs/copy tarball (fs/path (last command) "cli.tgz"))
-            {:exit 0, :out [], :err []})
-        {:exit 1, :out [], :err []})
+            {:exit 0})
+        {:exit 1})
       (apply shell/sh* {:dir checkout, :quiet? true} command))))
 
 (defn- copy!
