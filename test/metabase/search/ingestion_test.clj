@@ -690,7 +690,8 @@
                  (search.ingestion/doc-id-selector "indexed-entity" [(str mi-id ":1")]))))
         (is (= #{(str mi-id ":1") (str mi-id ":2")}
                (search.ingestion/existing-doc-ids "indexed-entity" (map #(str mi-id ":" %) [1 2 3]))))
-        (testing "an id that does not split into integers falls back to the joined expression"
-          (is (= #{} (search.ingestion/existing-doc-ids "indexed-entity" [(str mi-id ":x")]))))
+        (testing "an id the expression never produces falls back to comparing it whole"
+          (doseq [suffix [":x" ":1:" ":01"]]
+            (is (= #{} (search.ingestion/existing-doc-ids "indexed-entity" [(str mi-id suffix)])))))
         (finally
           (t2/delete! :model/ModelIndex :id mi-id))))))

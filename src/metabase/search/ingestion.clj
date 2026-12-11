@@ -412,12 +412,15 @@
 
 (defn- compound-id-selector
   "A where-clause matching each of `ids` on the columns a `[:concat_ws separator & columns]` id joins, or nil when
-  an id does not split into one integer per column."
+  an id is not one integer per column, written as the database writes them."
   [[_ separator & columns] ids]
-  (let [parts (for [id ids]
-                (let [values (str/split (str id) (re-pattern (java.util.regex.Pattern/quote separator)))]
-                  (when (= (count columns) (count values))
-                    (mapv parse-long values))))]
+  (let [parts (for [id ids
+                    :let [id     (str id)
+                          values (str/split id (re-pattern (java.util.regex.Pattern/quote separator)) -1)
+                          longs  (when (= (count columns) (count values)) (mapv parse-long values))]]
+                ;; Rejoining rules out ids the expression never produces, such as `12:01`.
+                (when (and (every? some? longs) (= id (str/join separator longs)))
+                  longs))]
     (when (every? #(and % (every? some? %)) parts)
       (into [:or] (for [values (distinct parts)]
                     (into [:and] (map (fn [column value] [:= column value]) columns values)))))))
