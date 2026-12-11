@@ -171,20 +171,34 @@
       (= key-part ref-part)
       (= (ast/lower key-part) (ast/lower ref-part)))))
 
+(defn- stored-name
+  "The name of the object that `written` refers to, in the case the database stores it. `unquoted-case` is how the
+  database reads an unquoted name: \"lower\" for one that folds its ASCII letters to lower case, \"exact\" for one
+  that takes it as written. Port of `_stored_name`."
+  [written quoted? unquoted-case]
+  (if (and (seq written) (= unquoted-case "lower") (not quoted?))
+    (str/replace written #"[A-Z]+" ast/lower)
+    written))
+
 (defn- find-table-replacement
   "The replacement for the table `[db schema table]`, most specific key shape first. Each shape is tried as written
   before it is tried part by part, so an exact key wins, and keys that differ only in the case of an unquoted part
-  answer nothing rather than one of them arbitrarily. Port of `find_table_replacement` in `replace_names`."
-  [table-map db schema table quoted]
-  (let [shapes [[db schema table] [nil schema table] [nil nil table]]]
-    (or (some #(not-empty (get table-map %)) shapes)
-        (some (fn [shape]
-                (let [matched (for [[map-key v] table-map
-                                    :when (every? true? (map part-matches? map-key shape quoted))]
-                                v)]
-                  (when (seq matched)
-                    (if (apply = matched) (first matched) ::ambiguous))))
-              shapes))))
+  answer nothing rather than one of them arbitrarily. With an `unquoted-case`, only a key that is the stored name of the
+  reference matches, see [[stored-name]]. Port of `_find_table_replacement`."
+  ([table-map db schema table quoted]
+   (find-table-replacement table-map db schema table quoted nil))
+  ([table-map db schema table quoted unquoted-case]
+   (let [[db schema table] (map #(stored-name %1 %2 unquoted-case) [db schema table] quoted)
+         shapes            [[db schema table] [nil schema table] [nil nil table]]]
+     (or (some #(not-empty (get table-map %)) shapes)
+         (when-not unquoted-case
+           (some (fn [shape]
+                   (let [matched (for [[map-key v] table-map
+                                       :when (every? true? (map part-matches? map-key shape quoted))]
+                                   v)]
+                     (when (seq matched)
+                       (if (apply = matched) (first matched) ::ambiguous))))
+                 shapes))))))
 
 (defn- quoted-parts
   "Which parts of a table reference the query quoted, in replacement-key order.
@@ -272,18 +286,25 @@
 
 (defn- rewrite-statement
   "Port of `rewrite` and `rename_fn` in `replace_names`."
-  [stmt {:keys [schemas folded-schemas table-map column-map]} dialect]
-  ;; `exposed` holds what a column qualifier without a schema can name in each scope: scope -> lower-cased name -> the
+  [stmt {:keys [schemas folded-schemas table-map column-map unquoted-case]} dialect]
+  ;; `exposed` holds what a column qualifier without a schema can name in each scope: scope -> folded name -> the
   ;; replacement, or nil, of each table or alias of that name.
   (let [exposed             (IdentityHashMap.)
+        ;; The name under `arg` of `node`, equal for two names that refer to the same thing.
+        folded-name         (fn [node arg]
+                              (let [written (ast/text node arg)]
+                                (if unquoted-case
+                                  (stored-name written (ast/quoted? (ast/arg node arg)) unquoted-case)
+                                  (ast/lower written))))
         expose!             (fn [node exposed-name replacement]
                               (let [scope (enclosing-scope node)]
-                                (.put exposed scope (update (.get exposed scope) (ast/lower exposed-name)
+                                (.put exposed scope (update (.get exposed scope) exposed-name
                                                             (fnil conj []) replacement))))
-        ;; Make `written`, a name without a schema under `arg` of `node`, follow the table it refers to: that of the
+        ;; Make the name under `arg` of `node`, which has no schema, follow the table it refers to: that of the
         ;; innermost query that has the name, unless it has it twice, with different replacements.
-        rename-unqualified! (fn [node arg written]
-                              (let [named       (some #(get (.get exposed %) (ast/lower written)) (visible-scopes node))
+        rename-unqualified! (fn [node arg]
+                              (let [written     (folded-name node arg)
+                                    named       (some #(get (.get exposed %) written) (visible-scopes node))
                                     replacement (when (and (seq named) (apply = named))
                                                   (first named))
                                     new-name    (if (map? replacement) (get replacement "table") replacement)]
@@ -296,7 +317,7 @@
             :let        [alias-name (ast/node-name table-alias)
                          parent     (ast/parent table-alias)]
             :when       (and (seq alias-name) (not (instance? Expressions$CTE parent)))]
-      (expose! parent alias-name nil))
+      (expose! parent (folded-name table-alias "this") nil))
     ;; Mutated in place, not through a transform whose copy detaches a node from its parents: a CTE only shadows a
     ;; table for the query that declares it, which is a question about ancestors.
     (doseq [table (remove lock-target? tables)]
@@ -317,14 +338,14 @@
                                            (contains? (references/shadowing-cte-names table dialect)
                                                       (references/resolved-name table dialect)))
                               (usable (find-table-replacement table-map db schema table-name
-                                                              (quoted-parts table "this"))))]
+                                                              (quoted-parts table "this") unquoted-case)))]
             (when (empty? (ast/node-alias table))
-              (expose! table table-name replacement))
+              (expose! table (folded-name table "this") replacement))
             (when replacement
               (replace-table! table replacement "this" dialect))))))
     (doseq [lock-target (filter lock-target? tables)
             :when       (empty? (ast/text lock-target "db"))]
-      (rename-unqualified! lock-target "this" (ast/node-name lock-target)))
+      (rename-unqualified! lock-target "this"))
     (doseq [column (vec (ast/find-all stmt Expressions$Column))]
       (let [column-name (ast/node-name column)
             table-ref   (ast/text column "table")
@@ -338,11 +359,12 @@
 
           (seq column-db)
           (when-let [replacement (usable (find-table-replacement table-map (not-empty (ast/text column "catalog"))
-                                                                 column-db table-ref (quoted-parts column "table")))]
+                                                                 column-db table-ref (quoted-parts column "table")
+                                                                 unquoted-case))]
             (replace-table! column replacement "table" dialect))
 
           (empty? (references/temp-table-prefix column "table"))
-          (rename-unqualified! column "table" table-ref))
+          (rename-unqualified! column "table"))
         ;; A column key matches a column qualified by the key's table, or an unqualified column with any table. The
         ;; first matching key decides.
         (let [[_ new-column] (first (filter (fn [[[_ key-table key-column]]]
@@ -373,15 +395,19 @@
 
     {:schemas {old new}
      :tables  [[{:db? :schema? :table} new-name-or-parts] ...]
-     :columns [[{:schema? :table? :column} new-name] ...]}
+     :columns [[{:schema? :table? :column} new-name] ...]
+     :unquoted_case \"lower\" or \"exact\", how the database reads an unquoted table name}
 
-  with string keys, as `sql_tools.py` reads them. Replacement values become identifiers, and one that is not a
-  single identifier is quoted whole (see [[set-identifier!]]). Callers still pass system-generated names: the GraalPy
-  backend does not quote them. Port of `replace_names`."
+  with string keys, as `sql_tools.py` reads them. With an `:unquoted_case`, the keys of `:tables` are stored names, and
+  match only the references that name them (see [[stored-name]]). Without it, an unquoted name matches a key in any case.
+  Replacement values become identifiers, and one that is not a single identifier is quoted whole (see
+  [[set-identifier!]]). Callers still pass system-generated names: the GraalPy backend does not quote them.
+  Port of `replace_names`."
   [dialect sql replacements]
-  (let [{:strs [schemas columns]} replacements
+  (let [{:strs [schemas columns unquoted_case]} replacements
         schemas  (or schemas {})
         context  {:schemas        schemas
+                  :unquoted-case  unquoted_case
                   :folded-schemas (fold-keys (map (fn [[k v]] [[k] v]) schemas))
                   :table-map      (table-replacement-map replacements)
                   ;; (schema table column) -> new name, in the order the keys came: the first matching key wins

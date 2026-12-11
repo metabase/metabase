@@ -356,10 +356,18 @@
                          (str/join ", " (sort (map #(str (:schema %) "." (:table %)) from-specs))))
                     {:type qp.error-type/invalid-query}))))
 
+(def ^:private driver->unquoted-case
+  "How the warehouse of a driver reads an unquoted table name, as the `:unquoted-case` of [[sql-tools/replace-names]],
+  for the drivers where this is certain: Postgres folds the name to lower case, and ClickHouse takes it as written. For
+  the others it depends on a setting or on the collation of the server, so a name matches a copied table in any case."
+  {:postgres   :lower
+   :clickhouse :exact})
+
 (mu/defn rewrite-sql :- :string
   "Parse `sql` and replace every reference to a table that has a copy with the copy, as `replacements` of
   [[table-replacements]] say: a reference whose `(schema, table)`, in any catalog, is that of the table, and one without
-  a schema that resolves to the table. Returns the rewritten SQL.
+  a schema that resolves to the table. An unquoted name is compared as the warehouse reads it, see
+  [[driver->unquoted-case]]. Returns the rewritten SQL.
 
   Fail-closed, since a workspace child must not silently pass canonical refs through to the warehouse: throws `ex-info`
   with `:type qp.error-type/qp` on parse failure, and with `:type qp.error-type/invalid-query` when a reference without
@@ -368,7 +376,9 @@
    sql                         :- :string
    {:keys [tables unresolved]} :- ::replacements]
   (let [rewritten (try
-                    (sql-tools/replace-names driver sql {:tables tables} {:allow-unused? true})
+                    (sql-tools/replace-names driver sql {:tables tables}
+                                             {:allow-unused? true
+                                              :unquoted-case (driver->unquoted-case driver)})
                     (catch Exception e
                       (throw (ex-info "Workspace table remapping failed: cannot parse SQL"
                                       {:type   qp.error-type/qp

@@ -147,3 +147,17 @@
                (testing "other names, with or without a schema, still run"
                  (is (= 5 (native-value database "SELECT 5 AS v")))
                  (is (= 1 (native-value database (str "SELECT v FROM " (quoted default table))))))))))))))
+
+(deftest ^:synchronized native-sql-does-not-read-the-copy-of-a-table-whose-name-differs-in-case-test
+  (mt/test-drivers #{:postgres}
+    (mt/with-premium-features #{:workspaces}
+      (doseq [warehouse (warehouses)]
+        (do-with-namesakes!
+         warehouse
+         (fn [database {:keys [default table]}]
+           (ws.table-remapping/clear-mappings-for-db! (:id database))
+           (ws.table-remapping/add-transform-target-mapping!
+            (:id database) {:type :table :schema default :name (u/upper-case-en table)})
+           (doseq [written [table (u/upper-case-en table) (str default "." table) (quoted default table)]]
+             (testing written
+               (is (= 1 (native-value database (str "SELECT v FROM " written))))))))))))

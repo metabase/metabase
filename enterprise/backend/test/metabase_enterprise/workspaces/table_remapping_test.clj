@@ -1208,6 +1208,30 @@
             (is (= (format "SELECT * FROM \"ws\".\"%s__%s\"" schema table)
                    (rewritten database copies (format "SELECT * FROM \"%s\".\"%s\"" schema table))))))))))
 
+(deftest sql-that-names-a-table-differing-only-in-case-from-a-copied-one-is-not-rewritten-test
+  (testing "Orders is copied, and orders is another table, which Metabase may not know"
+    (doseq [[engine default sqls]
+            [[:postgres "public" ["SELECT * FROM orders" "SELECT * FROM Orders" "SELECT * FROM public.orders"
+                                  "SELECT * FROM public.Orders" "SELECT * FROM \"orders\""]]
+             [:clickhouse "default" ["SELECT * FROM orders" "SELECT * FROM default.orders" "SELECT * FROM ORDERS"
+                                     "SELECT * FROM \"orders\""]]]
+            :when (workspaces.tu/driver-loadable? engine)]
+      (testing engine
+        (mt/with-temp [:model/Database database {:engine engine :default_schema default}]
+          (doseq [sql sqls]
+            (is (= sql (rewritten database [[default "Orders"]] sql))))
+          (testing "the copied table is still replaced"
+            (doseq [table ["\"Orders\"" (str default ".\"Orders\"")]]
+              (is (= (format "SELECT * FROM \"ws\".\"%s__Orders\"" default)
+                     (str/replace (rewritten database [[default "Orders"]] (str "SELECT * FROM " table))
+                                  " ws." " \"ws\".")))))))))
+  (testing "where case does not always decide, a name in another case is still the copied table"
+    (doseq [engine [:mysql :redshift :sqlserver]
+            :when  (workspaces.tu/driver-loadable? engine)]
+      (testing engine
+        (mt/with-temp [:model/Database database {:engine engine :default_schema "dbo"}]
+          (is (str/includes? (rewritten database [["dbo" "Orders"]] "SELECT * FROM dbo.orders") "dbo__Orders")))))))
+
 (deftest a-copied-table-of-the-default-schema-written-in-another-case-is-refused-test
   (testing "on SQL Server and Redshift, dbo and DBO are one schema, so a known table dbo.kpi may be the copied DBO.kpi"
     (doseq [[engine default recorded] [[:redshift "public" "Public"] [:sqlserver "dbo" "DBO"]]

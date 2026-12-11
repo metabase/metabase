@@ -163,6 +163,53 @@
    :replacements {:tables [[{:table "Weird Name"} {:db nil :schema nil :table "TMP_T"}]]}
    :expected     "SELECT \"TMP_T\".\"Col A\" FROM \"TMP_T\""}
 
+  {:name         "with unquoted names in lower case, an unquoted name is not the table whose name has capitals"
+   :dialect      "postgres"
+   :sql          "SELECT * FROM orders, Orders AS o, public.ORDERS AS p"
+   :replacements {:unquoted_case "lower"
+                  :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
+                           [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
+   :expected     "SELECT * FROM orders, Orders AS o, public.ORDERS AS p"}
+
+  {:name         "with unquoted names in lower case, a quoted name is the table whose name has capitals"
+   :dialect      "postgres"
+   :sql          "SELECT \"Orders\".v FROM \"Orders\", PUBLIC.\"Orders\" AS o"
+   :replacements {:unquoted_case "lower"
+                  :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
+                           [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
+   :expected     "SELECT \"copy\".v FROM ws.\"copy\", ws.\"copy\" AS o"}
+
+  {:name         "with unquoted names in lower case, an unquoted name in any case is the table in lower case"
+   :dialect      "postgres"
+   :sql          "SELECT ORDERS.v FROM Orders, Public.ORDERS AS o, \"Orders\" AS p"
+   :replacements {:unquoted_case "lower"
+                  :tables [[{:schema "public" :table "orders"} {:schema "ws" :table "copy"}]
+                           [{:schema "" :table "orders"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT copy.v FROM ws.copy, ws.copy AS o, \"Orders\" AS p"}
+
+  {:name         "with unquoted names in lower case, two tables that differ only in case are told apart, and so are their qualifiers"
+   :dialect      "postgres"
+   :sql          "SELECT \"Orders\".v, orders.v FROM \"Orders\", ORDERS"
+   :replacements {:unquoted_case "lower"
+                  :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
+                           [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
+   :expected     "SELECT \"copy\".v, orders.v FROM ws.\"copy\", ORDERS"}
+
+  {:name         "with unquoted names in lower case, only ASCII letters change"
+   :dialect      "postgres"
+   :sql          "SELECT * FROM École AS e, ÉCOLE AS f, éCOLE AS g"
+   :replacements {:unquoted_case "lower"
+                  :tables [[{:schema "" :table "École"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT * FROM ws.copy AS e, ws.copy AS f, éCOLE AS g"}
+
+  {:name         "with unquoted names exact, a name is only the table of the same case"
+   :dialect      "clickhouse"
+   :sql          "SELECT Orders.v FROM Orders, orders, public.ORDERS AS o, Public.Orders AS p"
+   :replacements {:unquoted_case "exact"
+                  :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
+                           [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
+   :expected     "SELECT \"copy\".v FROM ws.\"copy\" CROSS JOIN orders CROSS JOIN public.ORDERS AS o CROSS JOIN Public.Orders AS p"}
+
   {:name         "a key with an empty schema replaces only a reference without a schema"
    :dialect      "postgres"
    :sql          "SELECT kpi.v, s.v FROM kpi JOIN sales.kpi AS s ON kpi.id = s.id"

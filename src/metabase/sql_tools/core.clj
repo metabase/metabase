@@ -51,7 +51,8 @@
 (mr/def ::replace-names-opts
   "Schema for replace-names options."
   [:map {:closed true}
-   [:allow-unused? {:optional true} :boolean]])
+   [:allow-unused? {:optional true} :boolean]
+   [:unquoted-case {:optional true} [:maybe [:enum :lower :exact]]]])
 
 (mr/def ::simple-query-result
   "Schema for simple-query? return value."
@@ -137,6 +138,10 @@
 
    `opts` is an optional map with:
    - :allow-unused? - if true, don't error when a replacement isn't used
+   - :unquoted-case - how the database reads an unquoted table name: `:lower` when it folds the name to lower case,
+     `:exact` when it takes the name as written. The keys of `:tables` are then the names that the database stores, and
+     each matches only the references that name it. Without this option, an unquoted name matches a key in any case.
+     The Macaw backend ignores it.
 
    Returns the modified SQL string.
 
