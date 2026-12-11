@@ -133,7 +133,8 @@
   :feature :database-routing
   [database-ids]
   (when (seq database-ids)
-    (delete-database-routers! (database-routing.db/router-ids-for-databases (vec database-ids)))))
+    (when-let [router-ids (database-routing.db/router-ids-for-databases (vec database-ids))]
+      (delete-database-routers! router-ids))))
 
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
