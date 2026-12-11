@@ -1,5 +1,5 @@
 (ns metabase.embedding.models.sdk-react-18-host
-  "Model for the host apps that use the React embedding SDK with React 18."
+  "Model for the host apps that use the React embedding SDK with React below 19.2."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.embedding.db :as embedding.db]

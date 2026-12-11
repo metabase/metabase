@@ -12,6 +12,7 @@ import {
   setupDatabaseListEndpoint,
   setupDatabaseUsageInfoEndpoint,
   setupEnginesEndpoint,
+  setupSdkReactVersionNoticeEndpoints,
   setupSettingEndpoint,
   setupUserAttributesEndpoint,
 } from "__support__/server-mocks";
@@ -111,6 +112,7 @@ async function setup({
   });
   setupSettingEndpoint({ settingKey: "version-info", settingValue: {} });
   setupEnginesEndpoint(createMockEngines());
+  setupSdkReactVersionNoticeEndpoints();
   setupDatabaseListEndpoint([OTHER_DATABASE, SAMPLE_DATABASE]);
   setupDatabaseEndpoints(SAMPLE_DATABASE);
   setupDatabaseUsageInfoEndpoint(SAMPLE_DATABASE, {

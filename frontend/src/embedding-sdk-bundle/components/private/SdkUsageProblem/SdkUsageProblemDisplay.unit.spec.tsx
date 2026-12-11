@@ -10,6 +10,7 @@ import { createMockState } from "__support__/state";
 import { act, screen, waitFor, within } from "__support__/ui";
 import { SdkUsageProblemDisplay } from "embedding-sdk-bundle/components/private/SdkUsageProblem";
 import * as IsLocalhostModule from "embedding-sdk-bundle/lib/get-is-localhost";
+import { getHostReactVersion } from "embedding-sdk-bundle/lib/host-react-version";
 import { initAuth } from "embedding-sdk-bundle/store/auth";
 import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui";
 import {
@@ -23,6 +24,8 @@ import {
 } from "embedding-sdk-bundle/test/mocks/state";
 import type { MetabaseAuthConfig } from "embedding-sdk-bundle/types";
 import type { LoginStatus } from "embedding-sdk-bundle/types/user";
+import * as IsHostAppInDevModeModule from "embedding-sdk-shared/lib/is-host-app-in-dev-mode";
+import * as EmbeddingSdkConfigModule from "metabase/embedding-sdk/config";
 import {
   createMockSettings,
   createMockTokenFeatures,
@@ -35,22 +38,37 @@ jest.mock("metabase/visualizations/register", () => ({
   registerVisualizations: jest.fn(),
 }));
 
+// The SDK hooks check the host React version when their modules load, so the
+// rest of the module has to stay real.
+jest.mock("embedding-sdk-bundle/lib/host-react-version", () => ({
+  ...jest.requireActual("embedding-sdk-bundle/lib/host-react-version"),
+  getHostReactVersion: jest.fn(),
+}));
+
+const DEPRECATED_REACT_VERSION = "19.1.0";
+const REACT_VERSION_WARNING =
+  "This application uses React 19.1.0, which Metabase 67 will no longer support. Please upgrade your application to React 19.2 or later.";
+
 interface Options {
   authConfig: MetabaseAuthConfig;
   hasEmbeddingFeature?: boolean;
   isEmbeddingSdkEnabled?: boolean;
   isDevelopmentMode?: boolean;
   hasExpirationClaim?: boolean;
+  hostReactVersion?: string;
   initStatus?: LoginStatus["status"];
   children?: ReactElement;
 }
 
 const setup = ({
   hasExpirationClaim = true,
+  hostReactVersion = "19.2.0",
   initStatus = "success",
   children = <div>hello!</div>,
   ...options
 }: Options) => {
+  jest.mocked(getHostReactVersion).mockReturnValue(hostReactVersion);
+
   const tokenFeatures = createMockTokenFeatures({
     embedding_sdk: options.hasEmbeddingFeature ?? true,
     development_mode: options.isDevelopmentMode ?? false,
@@ -326,39 +344,301 @@ describe("SdkUsageProblemDisplay", () => {
     );
   });
 
-  it("logs a usage problem to the console once the SDK has initialized", async () => {
-    const consoleWarnSpy = jest
-      .spyOn(console, "warn")
-      .mockImplementation(() => {});
-    const authConfig = createMockApiKeyConfig();
+  it("shows a warning when the host app runs React 19.1 on localhost", async () => {
+    expect(window.location.origin).toBe("http://localhost");
 
-    // The SDK test renderer turns console logging off for its own display.
-    const { store } = setup({
-      authConfig,
-      initStatus: "loading",
-      children: (
-        <SdkUsageProblemDisplay authConfig={authConfig} allowConsoleLog />
+    setup({
+      authConfig: createMockSdkConfig(),
+      hostReactVersion: DEPRECATED_REACT_VERSION,
+    });
+
+    await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
+
+    const card = screen.getByTestId(PROBLEM_CARD_TEST_ID);
+
+    expect(
+      within(card).getByText("This embed is powered by the Metabase SDK."),
+    ).toBeInTheDocument();
+
+    expect(within(card).getByText(REACT_VERSION_WARNING)).toBeInTheDocument();
+
+    const docsLink = within(card).getByRole("link", {
+      name: "Documentation",
+    });
+
+    expect(docsLink).toHaveAttribute(
+      "href",
+      "https://www.metabase.com/docs/latest/embedding/sdk/introduction#modular-embedding-sdk-prerequisites",
+    );
+  });
+
+  it("tells a host app on a React canary to upgrade to Next.js 16", async () => {
+    setup({
+      authConfig: createMockSdkConfig(),
+      hostReactVersion: "19.2.0-canary-0bdb9206-20250818",
+    });
+
+    await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
+
+    expect(
+      within(screen.getByTestId(PROBLEM_CARD_TEST_ID)).getByText(
+        "This application uses React 19.2.0-canary-0bdb9206-20250818, which Metabase 67 will no longer support. Please upgrade your application to React 19.2 or later. If it uses the Next.js App Router, upgrade to Next.js 16, because earlier versions bundle their own React canary.",
       ),
+    ).toBeInTheDocument();
+  });
+
+  it.each(["19.2.0", "unknown"])(
+    "does not show the React version warning when the host app runs React %s",
+    (hostReactVersion) => {
+      setup({ authConfig: createMockSdkConfig(), hostReactVersion });
+
+      expect(
+        screen.queryByTestId(PROBLEM_INDICATOR_TEST_ID),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("does not show the React version warning outside localhost", () => {
+    const mock = jest
+      .spyOn(IsLocalhostModule, "getIsLocalhost")
+      .mockImplementation(() => false);
+
+    setup({
+      authConfig: createMockSdkConfig(),
+      hostReactVersion: DEPRECATED_REACT_VERSION,
     });
 
     expect(
-      await screen.findAllByTestId(PROBLEM_INDICATOR_TEST_ID),
-    ).not.toHaveLength(0);
-    expect(consoleWarnSpy).not.toHaveBeenCalled();
+      screen.queryByTestId(PROBLEM_INDICATOR_TEST_ID),
+    ).not.toBeInTheDocument();
 
-    act(() => {
-      store.dispatch(initAuth.fulfilled(undefined, "test-request", authConfig));
-    });
-
-    await waitFor(() => {
-      expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
-    });
-    expect(String(consoleWarnSpy.mock.calls[0][0])).toContain(
-      "This embed is using API keys. This is intended for evaluation purposes and works only on localhost. To use on other sites, implement SSO.",
-    );
-
-    consoleWarnSpy.mockRestore();
+    mock.mockRestore();
   });
+
+  it("does not show the React version warning in a served data app, since it runs the React shipped by Metabase", () => {
+    expect(window.location.origin).toBe("http://localhost");
+
+    const mock = jest
+      .spyOn(EmbeddingSdkConfigModule, "isDataApp")
+      .mockImplementation(() => true);
+
+    setup({
+      authConfig: createMockSdkConfig(),
+      hostReactVersion: DEPRECATED_REACT_VERSION,
+    });
+
+    expect(
+      screen.queryByTestId(PROBLEM_INDICATOR_TEST_ID),
+    ).not.toBeInTheDocument();
+
+    mock.mockRestore();
+  });
+
+  it("shows the React version warning in the data app dev preview, since it runs the developer's own React", async () => {
+    const isDataAppMock = jest
+      .spyOn(EmbeddingSdkConfigModule, "isDataApp")
+      .mockImplementation(() => true);
+    const isDataAppDevMock = jest
+      .spyOn(EmbeddingSdkConfigModule, "isDataAppDev")
+      .mockImplementation(() => true);
+
+    setup({
+      authConfig: createMockSdkConfig(),
+      hostReactVersion: DEPRECATED_REACT_VERSION,
+    });
+
+    await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
+
+    expect(
+      within(screen.getByTestId(PROBLEM_CARD_TEST_ID)).getByText(
+        REACT_VERSION_WARNING,
+      ),
+    ).toBeInTheDocument();
+
+    isDataAppMock.mockRestore();
+    isDataAppDevMock.mockRestore();
+  });
+
+  it("shows the React version warning over the API key warning on localhost", async () => {
+    setup({
+      authConfig: createMockApiKeyConfig(),
+      hostReactVersion: DEPRECATED_REACT_VERSION,
+    });
+
+    await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
+
+    const card = screen.getByTestId(PROBLEM_CARD_TEST_ID);
+
+    expect(within(card).getByText(REACT_VERSION_WARNING)).toBeInTheDocument();
+
+    expect(
+      within(card).queryByText(
+        /This is intended for evaluation purposes and works only on localhost. To use on other sites, implement SSO./,
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the React version warning on a non-localhost host app in development mode", async () => {
+    const isLocalhostMock = jest
+      .spyOn(IsLocalhostModule, "getIsLocalhost")
+      .mockImplementation(() => false);
+    const isHostAppInDevModeMock = jest
+      .spyOn(IsHostAppInDevModeModule, "isHostAppInDevMode")
+      .mockImplementation(() => true);
+
+    setup({
+      authConfig: createMockSdkConfig(),
+      hostReactVersion: DEPRECATED_REACT_VERSION,
+    });
+
+    await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
+
+    expect(
+      within(screen.getByTestId(PROBLEM_CARD_TEST_ID)).getByText(
+        REACT_VERSION_WARNING,
+      ),
+    ).toBeInTheDocument();
+
+    isLocalhostMock.mockRestore();
+    isHostAppInDevModeMock.mockRestore();
+  });
+
+  it("shows the license error over the React version warning when JWT is used without a license", async () => {
+    setup({
+      authConfig: createMockSdkConfig(),
+      hasEmbeddingFeature: false,
+      hostReactVersion: DEPRECATED_REACT_VERSION,
+    });
+
+    await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
+
+    const card = screen.getByTestId(PROBLEM_CARD_TEST_ID);
+
+    expect(
+      within(card).getByText(
+        "Usage without a valid license for this feature is only allowed for evaluation purposes, using API keys and only on localhost. Attempting to use this in other ways is in breach of our usage policy.",
+      ),
+    ).toBeInTheDocument();
+
+    expect(
+      within(card).queryByText(/This application uses React/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the SDK disabled error over the React version warning on a host app in development mode", async () => {
+    const isLocalhostMock = jest
+      .spyOn(IsLocalhostModule, "getIsLocalhost")
+      .mockImplementation(() => false);
+    const isHostAppInDevModeMock = jest
+      .spyOn(IsHostAppInDevModeModule, "isHostAppInDevMode")
+      .mockImplementation(() => true);
+
+    setup({
+      authConfig: createMockSdkConfig(),
+      isEmbeddingSdkEnabled: false,
+      hostReactVersion: DEPRECATED_REACT_VERSION,
+    });
+
+    await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
+
+    const card = screen.getByTestId(PROBLEM_CARD_TEST_ID);
+
+    expect(
+      within(card).getByText(
+        "Embedding is not enabled for this instance. Please enable it in settings.",
+      ),
+    ).toBeInTheDocument();
+
+    expect(
+      within(card).queryByText(/This application uses React/),
+    ).not.toBeInTheDocument();
+
+    isLocalhostMock.mockRestore();
+    isHostAppInDevModeMock.mockRestore();
+  });
+
+  it("shows the API key error over the React version warning on a non-localhost host app in development mode", async () => {
+    const isLocalhostMock = jest
+      .spyOn(IsLocalhostModule, "getIsLocalhost")
+      .mockImplementation(() => false);
+    const isHostAppInDevModeMock = jest
+      .spyOn(IsHostAppInDevModeModule, "isHostAppInDevMode")
+      .mockImplementation(() => true);
+
+    setup({
+      authConfig: createMockApiKeyConfig(),
+      hostReactVersion: DEPRECATED_REACT_VERSION,
+    });
+
+    await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
+
+    const card = screen.getByTestId(PROBLEM_CARD_TEST_ID);
+
+    expect(within(card).getByText("Error")).toBeInTheDocument();
+    expect(
+      within(card).getByText(
+        "This embed is using API keys. This is intended for evaluation purposes and works only on localhost. To use on other sites, implement SSO.",
+      ),
+    ).toBeInTheDocument();
+
+    expect(
+      within(card).queryByText(/This application uses React/),
+    ).not.toBeInTheDocument();
+
+    isLocalhostMock.mockRestore();
+    isHostAppInDevModeMock.mockRestore();
+  });
+
+  it.each([
+    {
+      name: "the API key warning",
+      authConfig: createMockApiKeyConfig(),
+      hostReactVersion: "19.2.0",
+      message:
+        "This embed is using API keys. This is intended for evaluation purposes and works only on localhost. To use on other sites, implement SSO.",
+    },
+    {
+      name: "the React version warning",
+      authConfig: createMockSdkConfig(),
+      hostReactVersion: DEPRECATED_REACT_VERSION,
+      message: REACT_VERSION_WARNING,
+    },
+  ])(
+    "logs $name to the console once the SDK has initialized",
+    async ({ authConfig, hostReactVersion, message }) => {
+      const consoleWarnSpy = jest
+        .spyOn(console, "warn")
+        .mockImplementation(() => {});
+
+      // The SDK test renderer turns console logging off for its own display.
+      const { store } = setup({
+        authConfig,
+        hostReactVersion,
+        initStatus: "loading",
+        children: (
+          <SdkUsageProblemDisplay authConfig={authConfig} allowConsoleLog />
+        ),
+      });
+
+      expect(
+        await screen.findAllByTestId(PROBLEM_INDICATOR_TEST_ID),
+      ).not.toHaveLength(0);
+      expect(consoleWarnSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        store.dispatch(
+          initAuth.fulfilled(undefined, "test-request", authConfig),
+        );
+      });
+
+      await waitFor(() => {
+        expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(String(consoleWarnSpy.mock.calls[0][0])).toContain(message);
+
+      consoleWarnSpy.mockRestore();
+    },
+  );
 
   it("hides the problem when 'hide' is clicked", async () => {
     setup({

@@ -5,13 +5,20 @@ import type {
   SdkUsageProblem,
   SdkUsageProblemKey,
 } from "embedding-sdk-bundle/types/usage-problem";
+import { isHostAppInDevMode } from "embedding-sdk-shared/lib/is-host-app-in-dev-mode";
 import {
   EMBEDDING_SDK_CONFIG,
+  isDataApp,
+  isDataAppDev,
   isEmbeddingEajs,
 } from "metabase/embedding-sdk/config";
 import type { MetabaseEmbeddingSessionToken } from "metabase/embedding-sdk/types/refresh-token";
 
 import { getIsLocalhost } from "./get-is-localhost";
+import {
+  getHostReactVersion,
+  isDeprecatedReactVersion,
+} from "./host-react-version";
 
 interface SdkProblemOptions {
   authConfig: MetabaseAuthConfig;
@@ -41,6 +48,15 @@ export const USAGE_PROBLEM_MESSAGES = {
   // eslint-disable-next-line metabase/no-literal-metabase-strings -- only shown in development.
   DEVELOPMENT_MODE_CLOUD_INSTANCE: `This Metabase is in development mode intended exclusively for testing. Using this Metabase for everyday BI work or when embedding in production is considered unfair usage.`,
   JWT_EXP_NULL: `The JWT token is missing the "exp" (expiration) claim. We will disallow tokens without "exp" in a future release. Please add "exp" to the token payload.`,
+  get REACT_VERSION_DEPRECATED() {
+    const version = getHostReactVersion();
+    const release = version.startsWith("18.") ? 66 : 67;
+    const nextHint = version.includes("-")
+      ? " If it uses the Next.js App Router, upgrade to Next.js 16, because earlier versions bundle their own React canary."
+      : "";
+    // eslint-disable-next-line metabase/no-literal-metabase-strings -- only shown to developers of the host app.
+    return `This application uses React ${version}, which Metabase ${release} will no longer support. Please upgrade your application to React 19.2 or later.${nextHint}`;
+  },
 } as const;
 
 export const SDK_AUTH_DOCS_URL =
@@ -53,6 +69,10 @@ export const SDK_INTRODUCTION_DOCS_URL =
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- these links are used in the SDK banner which is only shown to developers
   "https://www.metabase.com/docs/latest/embedding/sdk/introduction#enable-the-sdk-in-metabase";
 
+const SDK_PREREQUISITES_DOCS_URL =
+  // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- these links are used in the SDK banner which is only shown to developers
+  "https://www.metabase.com/docs/latest/embedding/sdk/introduction#modular-embedding-sdk-prerequisites";
+
 /** Documentation for each kind of SDK usage problems */
 export const USAGE_PROBLEM_DOC_URLS: Record<SdkUsageProblemKey, string> = {
   API_KEYS_WITHOUT_LICENSE: METABASE_UPGRADE_URL,
@@ -61,6 +81,7 @@ export const USAGE_PROBLEM_DOC_URLS: Record<SdkUsageProblemKey, string> = {
   EMBEDDING_SDK_NOT_ENABLED: SDK_INTRODUCTION_DOCS_URL,
   DEVELOPMENT_MODE_CLOUD_INSTANCE: METABASE_UPGRADE_URL,
   JWT_EXP_NULL: SDK_AUTH_DOCS_URL,
+  REACT_VERSION_DEPRECATED: SDK_PREREQUISITES_DOCS_URL,
 } as const;
 
 /**
@@ -91,6 +112,8 @@ export function getSdkUsageProblem(
   // in case of a local app running a distant MB instance
   const isLocalhost = isLocalHost ?? getIsLocalhost();
 
+  const isDevelopmentHost = isLocalhost || isHostAppInDevMode();
+
   if (isDevelopmentMode) {
     return toWarning("DEVELOPMENT_MODE_CLOUD_INSTANCE");
   }
@@ -116,6 +139,10 @@ export function getSdkUsageProblem(
       isEnabled,
       session,
       isMcpApp,
+      isDevelopmentHost,
+      isReactVersionDeprecated: isDeprecatedReactVersion(getHostReactVersion()),
+      isEajs: isEmbeddingEajs(),
+      isServedDataApp: isDataApp() && !isDataAppDev(),
     })
       // MCP Apps uses temporary sessions created by MCP backend.
       .with({ isMcpApp: true }, () => null)
@@ -133,6 +160,16 @@ export function getSdkUsageProblem(
       // We do not allow using API keys in production.
       .with({ isApiKey: true, hasTokenFeature: true, isLocalhost: false }, () =>
         toError("API_KEYS_WITH_LICENSE"),
+      )
+      // The iframe embed and served data apps run Metabase's own React; the data app dev preview runs the developer's.
+      .with(
+        {
+          isReactVersionDeprecated: true,
+          isDevelopmentHost: true,
+          isEajs: false,
+          isServedDataApp: false,
+        },
+        () => toWarning("REACT_VERSION_DEPRECATED"),
       )
       // For API keys, we allow evaluation usage without a license in localhost.
       // This allows them to test-drive the SDK in development.
@@ -157,7 +194,7 @@ const toError = (type: SdkUsageProblemKey): SdkUsageProblem => ({
   documentationUrl: USAGE_PROBLEM_DOC_URLS[type],
 });
 
-const toWarning = (type: SdkUsageProblemKey): SdkUsageProblem => ({
+export const toWarning = (type: SdkUsageProblemKey): SdkUsageProblem => ({
   type,
   severity: "warning",
   title: getTitle(),
