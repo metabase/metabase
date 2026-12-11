@@ -74,6 +74,9 @@ export function AggregateStep({
   };
 
   const getInlineEditAction = (aggregation: Lib.AggregationClause) => {
+    if (isSavedAggregationReference(query, stageIndex, aggregation)) {
+      return undefined;
+    }
     const operators = Lib.selectedAggregationOperators(
       Lib.availableAggregationOperators(query, stageIndex),
       aggregation,
@@ -161,4 +164,17 @@ function AggregationPopover({
       readOnly={readOnly}
     />
   );
+}
+
+/**
+ * A saved metric or measure on its own, which its picker in the popover edits. For such
+ * a clause, `Lib.expressionParts` returns the metadata itself, which its type doesn't show.
+ */
+function isSavedAggregationReference(
+  query: Lib.Query,
+  stageIndex: number,
+  aggregation: Lib.AggregationClause,
+): boolean {
+  const parts: unknown = Lib.expressionParts(query, stageIndex, aggregation);
+  return Lib.isMetricMetadata(parts) || Lib.isMeasureMetadata(parts);
 }
