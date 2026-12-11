@@ -853,8 +853,8 @@
 (defn- metabot-metrics-and-models-query
   "Honey SQL query selecting the metric and model Cards in scope of the Metabot with `metabot-id` that are visible to
   the current user, ignoring analytics content. If the Metabot has `:use_verified_content` enabled, restricts to
-  verified-or-curated content (verified, official or remote-synced collection, or library-published). `limit`, if
-  given, caps the number of rows."
+  curated content (library-published, or official content of [[curation/official-signals]]). `limit`, if given, caps
+  the number of rows."
   [metabot-id limit]
   (let [metabot-instance       (metabot metabot-id)
         metabot-collection-id  (:collection_id metabot-instance)
@@ -868,8 +868,8 @@
         library-coll-ids (when library?
                            (let [roots (root-collections-of-types (mapv name collection.model/library-collection-types))]
                              (into (set (map :id roots)) (mapcat collection.model/descendant-ids roots))))
-        ;; Mirror collections.curation/curated? for card scope: verified, official or remote-synced collection, or
-        ;; library-published (under a Library root). Each disjunct is gated on its feature.
+        ;; Mirror collections.curation/curated? for card scope. Each disjunct is gated on its feature, and each
+        ;; official disjunct also on curation/official-signals.
         curated-conds (cond-> []
                         verified?      (conj [:= :mr.status "verified"])
                         official?      (conj [:= :c.authority_level "official"])

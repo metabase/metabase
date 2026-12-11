@@ -33,8 +33,8 @@
   false)
 
 (defenterprise synced-content-official?
-  "Whether synced content is the official content, in place of Official collections and verified content, which it never
-  is without remote sync."
+  "Whether synced content is the official content, in place of Official collections and verified content.
+  Without the `:remote-sync` feature it is false."
   metabase-enterprise.remote-sync.settings
   []
   false)

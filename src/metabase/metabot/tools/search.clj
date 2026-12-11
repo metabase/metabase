@@ -57,7 +57,7 @@
                        (or (boolean verified) (= moderated_status "verified")))
         collection-info (select-keys collection [:id :name :authority_level])
         ;; Curation signals beyond verified, so the LLM can see *why* content is curated. `:curated` is
-        ;; the precomputed rollup (present on the appdb/semantic engines); `:data_layer` is table-only.
+        ;; the query-time curated flag (present on the appdb/semantic engines); `:data_layer` is table-only.
         ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
         official? (and (contains? counted :official_collection)
                        (= "official" (:authority_level collection-info)))

@@ -1,8 +1,9 @@
 (ns metabase.collections.curation
   "Canonical definition of \"curated\" content, for the browse and search curated filters and Metabot's \"verified or
   curated content\" setting.
-  Curated content is verified cards/dashboards, official-collection or remote-synced collection content, or
-  library/published content.
+  Curated content is library/published content, and the official content in effect (see [[official-signals]]):
+  synced-collection content while synced content is official, and otherwise verified cards/dashboards and
+  Official-collection content.
   [[curated?]] and [[curated-honeysql]] apply the rule in Clojure and SQL.
   (The source-of-truth variant that reads signals from cards/dashboards/tables lives in
   `metabase.metabot.curation`, since this foundational module shouldn't reference those higher-level models.)"
@@ -27,13 +28,13 @@
   (or (true? v) (= 1 v)))
 
 (def all-official-signals
-  "The official signals of both kinds of official content, all of which the `curated` column of the search indexes
-  counts."
+  "The official signals of both kinds of official content: synced content, and verified and Official-collection
+  content."
   #{:verified :official_collection :is_remote_synced})
 
 (defn official-signals
-  "The official signals that count: the synced collection while synced content is official, and otherwise the Official
-  collection and verification."
+  "The official signals that count: `#{:is_remote_synced}` while synced content is official, and otherwise
+  `#{:verified :official_collection}`."
   []
   (if (remote-sync/synced-content-official?)
     #{:is_remote_synced}
@@ -61,7 +62,7 @@
   tables in metabase.warehouse-schema.models.table) and to metabase.search.spec attr-types, and reaches existing rows
   only on reindex / via the migration above. Only cards and dashboards carry `is_remote_synced`.
 
-  Of the official signals, only those in `counted` count, by default [[official-signals]]."
+  Of [[all-official-signals]], only those in `counted` count; `counted` defaults to [[official-signals]]."
   ([signals]
    (curated? signals (official-signals)))
   ([{:keys [model verified official_collection is_remote_synced is_published root_collection_type data_layer]} counted]
@@ -79,13 +80,14 @@
                  (= "final" (as-name data_layer))))))))
 
 (defn curated-honeysql
-  "HoneySQL mirror of [[curated?]] for SQL contexts, e.g. backfilling the precomputed `curated` column.
+  "HoneySQL mirror of [[curated?]] for SQL contexts, e.g. backfilling the precomputed `curated` column (with
+  [[all-official-signals]] as `counted`).
   Keep in sync with [[curated?]] (the authoritative rule).
   `col` resolves a signal key to a HoneySQL fragment for the target table; pass a constant for any
   column the table lacks (the semantic index has no `is_published`, so it leans on
   `root_collection_type`).
   A `col` that gives nil for a signal counts that signal as false.
-  Of the official signals, only those in `counted` count, by default [[official-signals]]."
+  Of [[all-official-signals]], only those in `counted` count; `counted` defaults to [[official-signals]]."
   ([col]
    (curated-honeysql col (official-signals)))
   ([col counted]
@@ -102,14 +104,14 @@
     false]))
 
 (defn- non-table-index-column
-  "Resolves `signal` with `col`, except `:is_published`, which only tables carry."
+  "Resolves `signal` with `col`, except that `:is_published`, which only tables carry, resolves to false."
   [col signal]
   (if (= signal :is_published) [:inline false] (col signal)))
 
 (defn curated-index-honeysql
-  "HoneySQL for the rows of a search index that stay curated with only [[official-signals]] counted, recomputed from the
-  index columns that `col` resolves, since its `curated` column counts [[all-official-signals]] and a table carries
-  none of them."
+  "HoneySQL that is true for the rows of a search index that are curated when, of the official signals, only
+  [[official-signals]] count. `col` resolves a column key, such as `:curated` or `:model`, to an index column. A row
+  of the `table` model keeps its stored `curated` value."
   [col]
   [:and
    [:= (col :curated) true]

@@ -80,8 +80,8 @@
                      nil)))))))
 
 (defn verified-review?
-  "Return true if the most recent ModerationReview for the given item id/type is verified, while verification is one of
-  the official signals that count."
+  "Return true if verification is one of the official signals that count and the most recent ModerationReview for the
+  given item id/type is verified."
   [id item-type]
   (and (contains? (collections.curation/official-signals) :verified)
        (= "verified" (:status (metabot.db/latest-review-status-row id item-type)))))

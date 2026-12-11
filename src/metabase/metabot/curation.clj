@@ -6,7 +6,7 @@
   present, fresh, or complete, and can't drift from the rule.
   Lives in metabot rather than collections.curation because it reads cards/dashboards/tables/reviews, which
   are higher-level models a foundational module shouldn't reference; a consistency test pins it to the
-  index's precomputed `curated` column."
+  `curated` flag of search results."
   (:require
    [clojure.set :as set]
    [metabase.audit-app.core :as audit-app]
@@ -77,10 +77,10 @@
    :remote-synced? :is_remote_synced})
 
 (defn- feature-gates
-  "Which curation signals the licence currently grants. The signals are read live from the source tables, where a
-  review, an official or remote-synced collection, or a Library stays after a downgrade, so each one counts only
-  while its feature is active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter. An
-  official signal counts only while it is one of [[curation/official-signals]]."
+  "Which curation signals count now: each whose feature the licence grants, and of the official signals, only those
+  in [[curation/official-signals]]. The signals are read live from the source tables, where a review, an official or
+  remote-synced collection, or a Library stays after a downgrade, so each one counts only while its feature is
+  active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter."
   []
   (let [counted (curation/official-signals)]
     (into {}

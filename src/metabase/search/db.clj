@@ -119,8 +119,8 @@
   (mdb/streaming-reducible-query (legacy/full-search-query search-ctx)))
 
 (mu/defn scored-search-rows
-  "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first, with `is_curated`, whether the
-  row is curated with only the official signals that count now.
+  "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first, with `is_curated`: whether the
+  row is curated when, of the official signals, only [[collections.curation/official-signals]] count.
   The prepared `scorers` map supplies each score's SQL expression."
   [index-table   :- [:or :keyword :string]
    search-ctx    :- search.config/SearchContext

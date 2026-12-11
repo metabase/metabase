@@ -212,7 +212,7 @@
           (testing "while synced content is official, remote-synced items score as official ones"
             (mt/with-temporary-setting-values [git-sync-mark-official true]
               (is (= {1 0, 2 1, 3 0, 4 1} (scores)))))
-          (testing "while it isn't, items in Official collections score as official ones"
+          (testing "while synced content isn't official, items in Official collections score as official ones"
             (mt/with-temporary-setting-values [git-sync-mark-official false]
               (is (= {1 0, 2 0, 3 1, 4 1} (scores))))))
         (testing "items in remote-synced collections score only with the remote sync feature"
@@ -269,7 +269,8 @@
         (testing "while synced content is official, in-place search scores a remote-synced item as an official one"
           (mt/with-temporary-setting-values [git-sync-mark-official true]
             (is (= [0 1 1 1 1 0 1 0] (mapv score items)))))
-        (testing "while it isn't, in-place search scores only an item in an Official collection as official"
+        (testing (str "while synced content isn't official, in-place search scores only an item in an Official"
+                      " collection as official")
           (mt/with-temporary-setting-values [git-sync-mark-official false]
             (is (= [0 0 0 0 0 1 1 0] (mapv score items)))))))
     (testing "an item in a remote-synced collection scores only with the remote sync feature"

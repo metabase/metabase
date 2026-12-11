@@ -394,7 +394,8 @@
     context))
 
 (defn- filter-recents-to-curated
-  "Keep only recents that are curated (verified, official or remote-synced collection, or library/published)."
+  "Keep only recents that are curated (library/published, or official content of
+  [[metabase.collections.curation/official-signals]])."
   [recents]
   ;; Delegates to `curation/curated-ids`, the source-of-truth check, so recent-view filtering can't drift from the
   ;; canonical rule and doesn't depend on the search index. A metric needs its own curation signal here, as in search
@@ -419,7 +420,8 @@
   (Excludes collections and documents for now, which aren't searchable by Metabot.)
 
   When the search of the profile returns only curated content (see [[curation/curated-search?]]), filters recents down
-  to curated content (verified, official or remote-synced collection, or library/published) before taking the top 5.
+  to curated content (library/published, or official content of [[metabase.collections.curation/official-signals]])
+  before taking the top 5.
 
   Skips recents entirely for profiles in [[profiles-excluding-recent-views]]."
   [context {:keys [metabot profile-id] :as _opts}]

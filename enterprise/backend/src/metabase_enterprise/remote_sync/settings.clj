@@ -121,7 +121,7 @@
   :audit :getter)
 
 (defsetting git-sync-mark-official
-  (deferred-tru "Whether git integration marks synced content as official. While it does, Official collections show as regular collections, content moderation is turned off, and search and Metabot count only synced content as official.")
+  (deferred-tru "Whether git integration marks synced content as official. While it does, Official collections show as regular collections, search and Metabot count only synced content as official, and the app hides content moderation.")
   :feature :remote-sync
   :type :boolean
   :visibility :admin-write-authed-read

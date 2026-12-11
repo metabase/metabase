@@ -221,8 +221,9 @@
    `metabot-scope` is `{:curated-only? <bool> :collection-id <nil|Long>}` describing how the internal
    Metabot narrows its retrieval further — it only adds filters, never widens.
    `:curated-only?` mirrors Metabot search's `use_verified_content` filter (see [[curation/curated?]]).
-   The caller owns the scope decision (Metabot row lookup); this namespace does not read settings,
-   premium-feature gates, or Metabot rows directly."
+   The caller owns the scope decision (Metabot row lookup); this namespace reads no Metabot rows, and reads settings
+   and premium-feature gates only through [[curation/official-signals]], which decides the official content that
+   `:curated-only?` keeps."
   [{:keys [curated-only? collection-id]}]
   ;; An earlier revision fetched the three catalogs separately, which duplicated DB work up to 3× per
   ;; scoring run — most expensively on [[table-field-counts]] and [[table-measure-names]], each a
@@ -573,9 +574,9 @@
                   :embedding-model {:provider ..., :model-name ..., :model-dimensions ...}
                   :text-variant :names-split}}
 
-  Pure: this fn does not read settings or feature flags. Callers (api / task) resolve the
-  synonym-axis source via [[metabase-enterprise.data-complexity-score.synonym-source]] and pass
-  the result here.
+  This fn reads settings and feature flags only through [[curation/official-signals]], for the curated content of
+  the Metabot catalog. Callers (api / task) resolve the synonym-axis source via
+  [[metabase-enterprise.data-complexity-score.synonym-source]] and pass the result here.
 
   Options:
     `:embedder`             — synonym-axis embedder. `nil` (or unset) disables synonym scoring.

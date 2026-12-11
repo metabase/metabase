@@ -323,8 +323,7 @@
   Empty (freshly migrated, not-yet-populated) index tables are skipped, since ingestion populates them.
   Known limitation: the backfill writes the `curated` column (used for filtering) but not `legacy_input`, from
   which results are reconstructed.
-  So migrated rows surface the new is_curated/data_layer LLM annotations only after their next reindex, while
-  the curated *filter* is correct immediately.
+  So migrated rows surface the new data_layer LLM annotation only after their next reindex.
   Changing the rule needs a new migration to recompute this, as [[uncurate-authoritative-tables!]] does; the
   `is_remote_synced` signal counts as false here, since [[add-is-remote-synced-column!]] adds that column and marks the
   rows of remote-synced collections curated."
