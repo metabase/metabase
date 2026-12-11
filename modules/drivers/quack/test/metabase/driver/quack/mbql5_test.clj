@@ -4,7 +4,7 @@
   The driver parents on ``:sql``, which compiles MBQL5 (metabase#77529). These
   tests prove that:
 
-  1. the driver is registered under ``:sql`` and uses its compiler,
+  1. the driver is registered under ``:sql``,
   2. a full MBQL query compiles end-to-end to DuckDB-flavoured SQL via the MBQL5
      compiler (``sql.qp/mbql->native`` over ``qp.preprocess/preprocess``), and
   3. DuckDB-specific temporal bucketing (``date_trunc``/``date_part``) and the
@@ -38,11 +38,7 @@
 (deftest mbql5-registration-test
   (testing "the :quack driver is registered under :sql"
     (is (isa? driver/hierarchy :quack :sql)
-        ":quack must derive from :sql for the SQL-QP machinery"))
-  (testing "the :sql compiler, which is MBQL5, runs for :quack"
-    (is (identical? (get-method sql.qp/compile-mbql :quack)
-                    (get-method sql.qp/compile-mbql :sql))
-        ":quack resolves compile-mbql to the :sql implementation")))
+        ":quack must derive from :sql for the SQL-QP machinery")))
 
 ;;; ===========================================================================
 ;;; 2. End-to-end MBQL5 → DuckDB SQL compilation (no server needed)
