@@ -158,6 +158,7 @@ export const getThemeOverrides = ({
   }),
   primaryColor: "core-brand",
   primaryShade: 0,
+  cursorType: "pointer",
   // Store colorScheme in other property for access later
   other: {
     ...DEFAULT_METABASE_COMPONENT_THEME,
