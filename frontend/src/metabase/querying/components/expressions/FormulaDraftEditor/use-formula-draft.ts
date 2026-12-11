@@ -216,6 +216,7 @@ export function useFormulaDraft({
         previewQuery,
       };
       setSource(display);
+      setError(null);
       setLastRun(run);
       return run;
     },
