@@ -59,6 +59,21 @@ describe("sampleRowIndexes", () => {
     expect(shownValues.filter((value) => value === null)).toHaveLength(1);
   });
 
+  it("spreads over different values when one value fills most rows", () => {
+    const rows: RowValues[] = [
+      ...Array.from({ length: 187 }, (_, index) => [index, 0]),
+      ...Array.from({ length: 12 }, (_, index) => [187 + index, index + 1]),
+      [199, null],
+    ];
+
+    const shownValues = sampleRowIndexes(rows, 1, COUNT).map(
+      (index) => rows[index][1],
+    );
+
+    expect(new Set(shownValues).size).toBe(COUNT);
+    expect(shownValues).toEqual(expect.arrayContaining([0, 12, null]));
+  });
+
   it("shows different outcomes of several calculated columns when there are more outcomes than the count", () => {
     const rows = Array.from({ length: 200 }, (_, index) => [
       index,

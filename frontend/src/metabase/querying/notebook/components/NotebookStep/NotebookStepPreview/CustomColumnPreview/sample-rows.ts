@@ -6,9 +6,9 @@ import type { RowValue, RowValues } from "metabase-types/api";
  * indexes, because the choice depends only on the values and their order.
  *
  * With `count` different results or fewer, every result shows, and each one repeats in
- * turn. With more, a single numeric result spreads from its smallest to its largest
- * value, with one empty result when there is one. Other results are taken at even steps
- * through the order in which they first appear.
+ * turn. With more, the different values of a single numeric result spread from the
+ * smallest to the largest, with one empty result when there is one. Other results are
+ * taken at even steps through the order in which they first appear.
  */
 export function sampleRowIndexes(
   rows: RowValues[],
@@ -35,7 +35,7 @@ function pickFromGroups(
     return pickInTurn(groups, count);
   }
   if (hasSingleNumericResult(rows, resultStart)) {
-    return pickNumericSpread(rows, resultStart, count);
+    return pickNumericSpread(rows, resultStart, groups, count);
   }
   return pickAtEvenSteps(groups, count).map(([firstIndex]) => firstIndex);
 }
@@ -76,25 +76,23 @@ function pickAtEvenSteps<T>(items: T[], count: number): T[] {
   return Array.from({ length: count }, (_, i) => items[Math.round(i * step)]);
 }
 
+/** One row per outcome, from the smallest to the largest value, and one empty result. */
 function pickNumericSpread(
   rows: RowValues[],
   resultIndex: number,
+  groups: number[][],
   count: number,
 ) {
-  const emptyIndexes: number[] = [];
-  const valueIndexes: number[] = [];
-  rows.forEach((row, index) => {
-    (row[resultIndex] === null ? emptyIndexes : valueIndexes).push(index);
-  });
-  const sortedIndexes = valueIndexes.sort(
-    (a, b) =>
-      Number(rows[a][resultIndex]) - Number(rows[b][resultIndex]) || a - b,
-  );
-  const spreadCount = emptyIndexes.length > 0 ? count - 1 : count;
+  const getValue = ([firstIndex]: number[]) => rows[firstIndex][resultIndex];
+  const emptyGroups = groups.filter((group) => getValue(group) === null);
+  const valueGroups = groups
+    .filter((group) => getValue(group) !== null)
+    .sort((a, b) => Number(getValue(a)) - Number(getValue(b)));
+  const spreadCount = emptyGroups.length > 0 ? count - 1 : count;
   return [
-    ...pickAtEvenSteps(sortedIndexes, spreadCount),
-    ...emptyIndexes.slice(0, 1),
-  ];
+    ...pickAtEvenSteps(valueGroups, spreadCount),
+    ...emptyGroups.slice(0, 1),
+  ].map(([firstIndex]) => firstIndex);
 }
 
 function hasSingleNumericResult(rows: RowValues[], resultStart: number) {

@@ -717,6 +717,26 @@ describe("Notebook > custom column preview > refresh", () => {
     expect(getRefreshButton()).toBeEnabled();
   });
 
+  it("should keep the preview stale after the formula is deleted, and ignore a pending response", async () => {
+    const responses = createPreviewResponses();
+    const { waitForSettledRequests } = setup({
+      query: createOrdersQuery(),
+      getDataset: responses.getDataset,
+    });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await screen.findByTestId("custom-column-preview-table");
+    await runFormula("[Tax plus one] * 4");
+    await userEvent.clear(await getFormulaInput());
+    await responses.respond(1, createOrdersPreviewDataset(101));
+    await waitForSettledRequests();
+
+    expect(getShownIds()).toEqual(["1", "2", "3"]);
+    expect(getRefreshButton()).toBeEnabled();
+  });
+
   it("should show the newest run when an older response arrives last", async () => {
     const responses = createPreviewResponses();
     setup({ query: createOrdersQuery(), getDataset: responses.getDataset });

@@ -290,8 +290,7 @@ export function useExpressionDraft({
   }, [draftPreview]);
 
   const shownSource = lastRun?.source ?? initialDraft?.source;
-  const isPreviewOutdated =
-    initialDraft !== null && source.trim() !== "" && source !== shownSource;
+  const isPreviewOutdated = initialDraft !== null && source !== shownSource;
   // the preview keeps one refresh while the formula changes, and it runs the latest one
   const runLatest = useLatest(() => run(source));
   const refreshPreview = useCallback(() => runLatest.current(), [runLatest]);
