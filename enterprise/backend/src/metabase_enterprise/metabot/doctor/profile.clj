@@ -36,6 +36,6 @@
                           #'doctor.warehouse/check-database-connection-tool
                           #'doctor.question/question-status-tool
                           #'metabot.tools/read-resource-tool
-                           #'doctor-search-tool
-                           #'doctor.docs/search-docs-tool
-                           #'doctor.docs/read-doc-tool]})
+                          #'doctor-search-tool
+                          #'doctor.docs/search-docs-tool
+                          #'doctor.docs/read-doc-tool]})
