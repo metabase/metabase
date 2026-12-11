@@ -112,19 +112,15 @@
 (mu/defn notifications-matching
   "Reducible Notifications, optionally narrowed to `creator-id`, `creator-or-recipient-id` (a User who is either the
   creator or a recipient), `recipient-id`, `card-id`, and `payload-type`; active Notifications only unless
-  `include-inactive?` or `legacy-active` (a boolean, overriding both) is given. `legacy-user-id` narrows to a User
-  who is either the creator or a recipient."
-  [{:keys [creator-id creator-or-recipient-id recipient-id card-id payload-type include-inactive? legacy-active
-           legacy-user-id]}
+  `include-inactive?` is given."
+  [{:keys [creator-id creator-or-recipient-id recipient-id card-id payload-type include-inactive?]}
    :- [:map {:closed true}
        [:creator-id               {:optional true} [:maybe ::lib.schema.id/user]]
        [:creator-or-recipient-id  {:optional true} [:maybe ms/PositiveInt]]
        [:recipient-id             {:optional true} [:maybe ms/PositiveInt]]
        [:card-id                  {:optional true} [:maybe ::lib.schema.id/card]]
        [:payload-type             {:optional true} [:maybe [:or :keyword :string]]]
-       [:include-inactive?        {:optional true} [:maybe :boolean]]
-       [:legacy-active            {:optional true} [:maybe :boolean]]
-       [:legacy-user-id           {:optional true} [:maybe ::lib.schema.id/user]]]]
+       [:include-inactive?        {:optional true} [:maybe :boolean]]]]
   (t2/reducible-select
    :model/Notification
    (cond-> {:select-distinct [:notification.*]
@@ -155,23 +151,11 @@
            [:= :notification.payload_type "notification/card"]])
          (sql.helpers/where [:= :nc.card_id card-id]))
 
-     (and (nil? legacy-active) (not (true? include-inactive?)))
+     (not (true? include-inactive?))
      (sql.helpers/where [:= :notification.active true])
 
      payload-type
-     (sql.helpers/where [:= :notification.payload_type (u/qualified-name payload-type)])
-
-     (some? legacy-active)
-     (sql.helpers/where [:= :notification.active legacy-active])
-
-     legacy-user-id
-     (-> (sql.helpers/left-join
-          [(t2/table-name :model/NotificationHandler) :nh] [:= :nh.notification_id :notification.id])
-         (sql.helpers/left-join
-          [(t2/table-name :model/NotificationRecipient) :nr] [:= :nr.notification_handler_id :nh.id])
-         (sql.helpers/where [:or
-                             [:= :nr.user_id legacy-user-id]
-                             [:= :notification.creator_id legacy-user-id]])))))
+     (sql.helpers/where [:= :notification.payload_type (u/qualified-name payload-type)]))))
 
 (mu/defn notifications-by-id
   "The Notifications with `notification-ids`."
