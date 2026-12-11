@@ -158,10 +158,17 @@
 
 ;; Verified filters
 
+(defn- verified-filter-applies?
+  "Whether the verified filter selects verified items: with the content verification feature, while verification is
+  one of the official signals that count."
+  []
+  (and (premium-features/has-feature? :content-verification)
+       (contains? (collections.curation/official-signals) :verified)))
+
 (defmethod build-optional-filter-query [:verified "card"]
   [_filter model query verified]
   (assert (true? verified) "filter for non-verified cards is not supported")
-  (if (premium-features/has-feature? :content-verification)
+  (if (verified-filter-applies?)
     (-> query
         (sql.helpers/join [(t2/table-name :model/ModerationReview) :vmr]
                           [:= :vmr.moderated_item_id
@@ -182,7 +189,7 @@
 (defmethod build-optional-filter-query [:verified "dashboard"]
   [_filter model query verified]
   (assert (true? verified) "filter for non-verified dashboards is not supported")
-  (if (premium-features/has-feature? :content-verification)
+  (if (verified-filter-applies?)
     (-> query
         (sql.helpers/join [(t2/table-name :model/ModerationReview) :vmr]
                           [:= :vmr.moderated_item_id

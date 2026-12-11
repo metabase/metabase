@@ -24,6 +24,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.util :as perms-util]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.revisions.test-util :as revisions.tu]
    [metabase.search.api :as search.api]
@@ -1734,6 +1735,30 @@
                 (mt/assert-has-premium-feature-error
                  "Content verification"
                  (mt/user-http-request :crowberto :get 402 "search" :q search-term :verified true))))))))))
+
+(deftest verified-filter-follows-official-signals-test
+  (mt/with-temp [:model/Collection {synced-id :id}   {:name "Synced" :is_remote_synced true}
+                 :model/Collection {plain-id :id}    {:name "Plain"}
+                 :model/Card       _                 {:name "verifiedsignal synced card" :collection_id synced-id}
+                 :model/Card       {verified-id :id} {:name "verifiedsignal verified card" :collection_id plain-id}
+                 :model/Card       _                 {:name "verifiedsignal plain card" :collection_id plain-id}]
+    (mt/with-verified! {:card [verified-id]}
+      (search.tu/with-appdb-search-and-legacy-search
+        (mt/with-premium-features #{:content-verification :remote-sync}
+          (let [search       (fn [& params]
+                               (apply mt/user-http-request :crowberto :get 200 "search"
+                                      :q "verifiedsignal" :models "card" params))
+                search-names #(set (map :name (:data (apply search %&))))]
+            (testing (:engine (search))
+              (testing "while synced content is official"
+                (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+                  (testing "the curated filter keeps only synced content"
+                    (is (= #{"verifiedsignal synced card"} (search-names :curated true))))
+                  (testing "the verified filter keeps no item, as verification doesn't count"
+                    (is (= #{} (search-names :verified true))))))
+              (testing "while it isn't, the verified filter keeps verified items"
+                (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+                  (is (= #{"verifiedsignal verified card"} (search-names :verified true))))))))))))
 
 (deftest created-at-api-test
   (let [search-term "created-at-filtering"]

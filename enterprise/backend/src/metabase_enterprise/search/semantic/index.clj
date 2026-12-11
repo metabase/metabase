@@ -663,7 +663,10 @@
    [[:personal-collection (personal-collection-filter search-context)]
     [:analytics-cards     (analytics-cards-filter search-context)]
     [:archived?           (when (some? archived?) [:= :archived archived?])]
-    [:verified            (when (some? verified) [:= :verified verified])]
+    [:verified            (when (some? verified)
+                            (if (contains? (collections.curation/official-signals) :verified)
+                              [:= :verified verified]
+                              [:= [:inline 1] [:inline 0]]))]
     ;; "Verified or curated content" — precomputed flag (collections.curation/curated?), narrowed to the official
     ;; signals that count now
     [:curated             (when curated? (collections.curation/curated-index-honeysql identity))]

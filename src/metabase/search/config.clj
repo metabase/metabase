@@ -309,7 +309,7 @@
     :last-edited-at          {:type :date-range}
     :last-editor-id          {:type :list, :context-key :last-edited-by}
     :native-query            {:type :native-query, :context-key :search-native-query}
-    :verified                {:type :single-value, :supported-value? #{true}, :required-feature :content-verification}
+    :verified                {:type :verified, :supported-value? #{true}, :required-feature :content-verification}
     ;; "Verified or curated content", the browse and search curated filters and Metabot's setting. Backed by the
     ;; precomputed `curated` index column (an OR over verified + official + remote-synced + library/published,
     ;; computed at ingestion), narrowed to the official signals that count now. No :required-feature: the column is

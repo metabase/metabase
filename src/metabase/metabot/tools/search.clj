@@ -55,12 +55,15 @@
         counted (collections.curation/official-signals)
         verified? (and (contains? counted :verified)
                        (or (boolean verified) (= moderated_status "verified")))
-        collection-info (select-keys collection [:id :name :authority_level])
+        collection-info (cond-> (select-keys collection [:id :name :authority_level])
+                          (not (contains? counted :official_collection))
+                          (m/update-existing :authority_level (constantly nil)))
         ;; Curation signals beyond verified, so the LLM can see *why* content is curated. `:curated` is
         ;; the query-time curated flag (present on the appdb/semantic engines); `:data_layer` is table-only.
         ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
-        official? (and (contains? counted :official_collection)
-                       (= "official" (:authority_level collection-info)))
+        official? (or (= "official" (:authority_level collection-info))
+                      (and (contains? counted :is_remote_synced)
+                           (true? (:is_remote_synced collection))))
         ;; Only the indexed engines score :official-collection, so only their results carry `:in_library`.
         indexed-engine? (u/seek #(= :official-collection (:name %)) scores)
         common-fields (m/assoc-some {:id          (:id result)
@@ -128,7 +131,22 @@
                   :collection  collection-info})
           (m/assoc-some :curated curated
                         :display (:display result)
-                        :moderated_status moderated_status)))))
+                        :moderated_status (when (contains? counted :verified) moderated_status))))))
+
+(defn- mark-synced-collections
+  "While synced content is official, set `:is_remote_synced` to true on the `:collection` of each of `results` that is
+  in a synced Collection."
+  [results]
+  (let [coll-ids   (when (contains? (collections.curation/official-signals) :is_remote_synced)
+                     (into #{} (comp (keep #(get-in % [:collection :id])) (filter pos-int?)) results))
+        synced-ids (when (seq coll-ids)
+                     (into #{}
+                           (keep (fn [[id coll]] (when (:is_remote_synced coll) id)))
+                           (metabot.db/collection-curation-info-by-id coll-ids)))]
+    (cond->> results
+      (seq synced-ids) (map #(cond-> %
+                               (synced-ids (get-in % [:collection :id]))
+                               (assoc-in [:collection :is_remote_synced] true))))))
 
 (defn- enrich-with-collection-descriptions
   "Fetch and merge collection descriptions for all search results that have collection IDs."
@@ -605,6 +623,7 @@
         ;; Live document validation can remove stale and unreadable hits from the ranked page.
         visible         (search/with-stage page-ctx :enrich
                           #(->> data
+                                mark-synced-collections
                                 (map postprocess-search-result)
                                 enrich-with-collection-descriptions
                                 enrich-with-database-engines

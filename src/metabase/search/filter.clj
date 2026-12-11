@@ -106,6 +106,11 @@
 
 (defmethod where-clause* ::single-value [_ k v] [:= k v])
 
+(defmethod where-clause* ::verified [_ k v]
+  (if (contains? (collections.curation/official-signals) :verified)
+    [:= k v]
+    [:= [:inline 0] [:inline 1]]))
+
 (defmethod where-clause* ::curated [_ _k _v]
   (collections.curation/curated-index-honeysql #(keyword (str "search_index." (name %)))))
 

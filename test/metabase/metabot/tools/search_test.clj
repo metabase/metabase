@@ -22,6 +22,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search-core]
    [metabase.search.engine :as search.engine]
    [metabase.search.test-util :as search.tu]
@@ -880,6 +881,49 @@
                     plain-doc-id   {:in_library false, :curated false}}
                    (u/for-map [hit (get-in result [:structured-output :data])]
                      [(:id hit) (select-keys hit [:in_library :curated])])))))))))
+
+(deftest search-tool-official-flag-follows-mark-official-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:official-collections :remote-sync :content-verification}
+      (search.tu/with-appdb-search-if-available-without-fallback
+        (mt/with-temp [:model/Collection {official-id :id} {:authority_level "official"}
+                       :model/Collection {synced-id :id}   {:is_remote_synced true}
+                       :model/Collection {plain-id :id}    {}]
+          (mt/with-model-cleanup [:model/Card]
+            (let [mp     (mt/metadata-provider)
+                  metric {:type                   :metric
+                          :creator_id             api/*current-user-id*
+                          :database_id            (mt/id)
+                          :display                :scalar
+                          :visualization_settings {}
+                          :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                      (lib/aggregate (lib/count)))}
+                  [official-metric synced-metric verified-metric]
+                  (card/create-cards! [(assoc metric :name "OfficialFlag Cedar" :collection_id official-id)
+                                       (assoc metric :name "OfficialFlag Maple" :collection_id synced-id)
+                                       (assoc metric :name "OfficialFlag Birch" :collection_id plain-id)])
+                  flags-by-id #(u/for-map [hit (get-in (invoke-search [#'search/search-tool]
+                                                                      {:keyword_queries ["OfficialFlag"]
+                                                                       :entity_types    ["metric"]})
+                                                       [:structured-output :data])]
+                                 [(:id hit) (assoc (select-keys hit [:official :verified :moderated_status])
+                                                   :authority_level (get-in hit [:collection :authority_level]))])]
+              (mt/with-verified! {:card [(:id verified-metric)]}
+                (testing "while synced content is official, only synced content is official, and nothing is verified"
+                  (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+                    (is (= {(:id official-metric) {:official false, :verified false, :authority_level nil}
+                            (:id synced-metric)   {:official true, :verified false, :authority_level nil}
+                            (:id verified-metric) {:official false, :verified false, :authority_level nil}}
+                           (flags-by-id)))))
+                (testing "while it isn't, content in Official collections is official, and verified content is verified"
+                  (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+                    (is (= {(:id official-metric) {:official true, :verified false, :authority_level "official"}
+                            (:id synced-metric)   {:official false, :verified false, :authority_level nil}
+                            (:id verified-metric) {:official         false
+                                                   :verified         true
+                                                   :moderated_status "verified"
+                                                   :authority_level  nil}}
+                           (flags-by-id)))))))))))))
 
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"

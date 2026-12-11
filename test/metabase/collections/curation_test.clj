@@ -35,7 +35,8 @@
     (is (collections.curation/curated? {:model "card" :is_remote_synced 1} collections.curation/all-official-signals))
     (is (not (collections.curation/curated? {:model "card" :verified 0})))
     (is (not (collections.curation/curated? {:model "card" :official_collection 0})))
-    (is (not (collections.curation/curated? {:model "card" :is_remote_synced 0})))
+    (is (not (collections.curation/curated? {:model "card" :is_remote_synced 0}
+                                            collections.curation/all-official-signals)))
     (is (not (collections.curation/curated? {:model "table" :is_published 0 :data_layer "final"})))))
 
 (deftest curated?-counts-only-counted-official-signals-test

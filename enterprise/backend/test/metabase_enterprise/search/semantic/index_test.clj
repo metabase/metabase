@@ -19,6 +19,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.queries.core :as queries]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [metabase.util :as u]
    [next.jdbc :as jdbc]
@@ -1146,3 +1147,12 @@
         (let [flat (conds {:archived? false})]
           (is (not-any? #(and (vector? %) (= [:in :model] (subvec % 0 (min 2 (count %))))) flat))
           (is (not-any? #{[:= [:inline 1] [:inline 0]]} flat)))))))
+
+(deftest ^:parallel filter-conditions-verified-follows-official-signals-test
+  (let [verified-clause #(:verified (into {} (#'semantic.index/filter-conditions {:verified true :models #{"card"}})))]
+    (testing "while synced content is official, the verified filter matches nothing, as verification doesn't count"
+      (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+        (is (= [:= [:inline 1] [:inline 0]] (verified-clause)))))
+    (testing "while it isn't, the verified filter keeps verified rows"
+      (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+        (is (= [:= :verified true] (verified-clause)))))))
