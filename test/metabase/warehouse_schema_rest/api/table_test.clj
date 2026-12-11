@@ -7,6 +7,7 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [metabase.api.response :as api.response]
+   [metabase.audit-app.core :as audit]
    [metabase.collections.core :as collections]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
@@ -28,6 +29,7 @@
    [metabase.util :as u]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema-rest.api.table :as api.table]
+   [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.table :as schema.table]
    [toucan2.core :as t2])
@@ -1634,6 +1636,189 @@
         (is (= 23 (:card_schema (t2/query-one {:select [:card_schema]
                                                :from   [(t2/table-name :model/Card)]
                                                :where  [:= :id metric-id]}))))))))
+
+(deftest table-by-name-test
+  (testing "GET /api/table/by-name returns the same Table as GET /api/table/:id"
+    (let [{table-schema :schema table-name :name} (t2/select-one :model/Table :id (mt/id :venues))]
+      (is (= (mt/user-http-request :crowberto :get 200 (str "table/" (mt/id :venues)))
+             (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                   :db (:name (mt/db)) :schema table-schema :table table-name)))
+      (testing "an unknown name is a 404"
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "table/by-name"
+                                     :db (:name (mt/db)) :schema table-schema :table "NO_SUCH_TABLE"))))
+      (testing "a db and a table are required"
+        (mt/user-http-request :crowberto :get 400 "table/by-name" :table table-name)
+        (mt/user-http-request :crowberto :get 400 "table/by-name" :db (:name (mt/db))))))
+  (mt/with-temp [:model/Database {db-id :id}      {:name "by-name tables" :engine :h2 :details {}}
+                 :model/Table    {schemaless :id} {:db_id db-id :schema nil :name "T"}
+                 :model/Table    {in-schema :id}  {:db_id db-id :schema "S" :name "T"}]
+    (testing "a missing schema param names the Table with no schema"
+      (is (=? {:id schemaless}
+              (mt/user-http-request :crowberto :get 200 "table/by-name" :db "by-name tables" :table "T"))))
+    (testing "PUT /api/table/by-name updates like PUT /api/table/:id"
+      (is (=? {:id in-schema :description "Updated by name"}
+              (mt/user-http-request :crowberto :put 200 "table/by-name" {:description "Updated by name"}
+                                    :db "by-name tables" :schema "S" :table "T")))
+      (is (= "Updated by name" (t2/select-one-fn :description :model/Table :id in-schema)))
+      (testing "and checks permissions"
+        (mt/user-http-request :rasta :put 403 "table/by-name" {:description "No"}
+                              :db "by-name tables" :schema "S" :table "T")))))
+
+(deftest table-by-name-twins-test
+  (mt/with-temp [:model/Database {older-db :id}  {:name "by-name twin tables" :engine :h2 :details {}}
+                 :model/Database {newer-db :id}  {:name "by-name twin tables" :engine :h2 :details {}}
+                 :model/Table    {only-newer :id} {:db_id newer-db :schema "S" :name "ONLY_NEWER"}
+                 ;; the Table of the newer Database is the older row, so the age of the row alone names the wrong one
+                 :model/Table    {newer-t :id}   {:db_id newer-db :schema "S" :name "T"}
+                 :model/Table    {older-t :id}   {:db_id older-db :schema "S" :name "T"}]
+    (testing "a Table name is looked up in every Database with the name, not only the oldest"
+      (is (=? {:id only-newer}
+              (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                    :db "by-name twin tables" :schema "S" :table "ONLY_NEWER"))))
+    (testing "GET names the Table of the oldest Database when several Databases with the name have it"
+      (is (=? {:id older-t}
+              (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                    :db "by-name twin tables" :schema "S" :table "T"))))
+    (testing "PUT refuses a name that several Tables the user can read share, and changes none of them"
+      (is (= "More than one Table has this name."
+             (mt/user-http-request :crowberto :put 409 "table/by-name" {:description "Ambiguous"}
+                                   :db "by-name twin tables" :schema "S" :table "T")))
+      (is (= #{nil} (t2/select-fn-set :description :model/Table :id [:in [older-t newer-t]]))))
+    (testing "a Table the user cannot read does not take the name from one they can"
+      (mt/with-no-data-perms-for-all-users!
+        (data-perms/set-database-permission! (perms-group/all-users) newer-db :perms/view-data :unrestricted)
+        (data-perms/set-database-permission! (perms-group/all-users) newer-db :perms/create-queries :query-builder)
+        (is (=? {:id newer-t}
+                (mt/user-http-request :rasta :get 200 "table/by-name"
+                                      :db "by-name twin tables" :schema "S" :table "T")))))))
+
+(deftest table-by-name-exact-name-test
+  (testing "a name names only the Table with exactly that Database name, schema and name, where the app DB's collation
+           ignores case and trailing spaces"
+    (mt/with-temp [:model/Database {upper-db :id} {:name "By-Name Exact Tables" :engine :h2 :details {}}
+                   :model/Database {lower-db :id} {:name "by-name exact tables" :engine :h2 :details {}}
+                   :model/Table    {upper-t :id}  {:db_id upper-db :schema "S" :name "T"}
+                   :model/Table    {lower-t :id}  {:db_id lower-db :schema "S" :name "T"}
+                   :model/Table    _              {:db_id lower-db :schema "" :name "NO_SCHEMA"}]
+      (let [params [:db "by-name exact tables" :schema "S" :table "T"]]
+        (is (=? {:id lower-t}
+                (apply mt/user-http-request :crowberto :get 200 "table/by-name" params)))
+        (testing "so a PUT changes that Table, and the one of the other Database does not make its name ambiguous"
+          (is (=? {:id lower-t}
+                  (apply mt/user-http-request :crowberto :put 200 "table/by-name" {:description "Exact"} params)))
+          (is (= {upper-t nil, lower-t "Exact"}
+                 (t2/select-pk->fn :description :model/Table :id [:in [upper-t lower-t]])))))
+      (are [schema table] (= "Not found."
+                             (mt/user-http-request :crowberto :get 404 "table/by-name"
+                                                   :db "by-name exact tables" :schema schema :table table))
+        "S"  "T "
+        "S " "T"
+        " "  "NO_SCHEMA"))))
+
+(deftest table-by-name-inexact-match-test
+  (testing "a Table is not found by a name that is not exactly its own, also when the app DB's collation matches the
+           two"
+    (mt/with-temp [:model/Database {db-id :id :as database} {:name "by-name table collation" :engine :h2 :details {}}
+                   :model/Table    {table-id :id :as table} {:db_id db-id :schema "S" :name "T"}]
+      (mt/with-dynamic-fn-redefs [warehouse-schema-rest.db/databases-named (constantly [database])
+                                  warehouse-schema-rest.db/tables-named    (constantly [table])]
+        (is (=? {:id table-id}
+                (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                      :db "by-name table collation" :schema "S" :table "T")))
+        (are [db schema table-name] (= "Not found."
+                                       (mt/user-http-request :crowberto :get 404 "table/by-name"
+                                                             :db db :schema schema :table table-name)
+                                       (mt/user-http-request :crowberto :put 404 "table/by-name" {:description "No"}
+                                                             :db db :schema schema :table table-name))
+          "By-Name Table Collation" "S"  "T"
+          "by-name table collation " "S"  "T"
+          "by-name table collation" "S " "T"
+          "by-name table collation" "S"  "T ")
+        (is (nil? (t2/select-one-fn :description :model/Table :id table-id)))))))
+
+(deftest table-by-name-unreadable-database-test
+  (testing "a Table of a Database the user cannot read is not found by name, as that Database is not"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "by-name hidden database" :engine :h2 :details {}}
+                   :model/Table    {table-id :id} {:db_id db-id :schema "S" :name "T"}]
+      (let [params [:db "by-name hidden database" :schema "S" :table "T"]]
+        (mt/with-premium-features #{}
+          (testing "the Table is found while the user can read the Database"
+            (is (=? {:id table-id}
+                    (apply mt/user-http-request :crowberto :get 200 "table/by-name" params))))
+          (testing "and not while it is the audit Database and the audit app is off"
+            (with-redefs [audit/audit-db-id db-id]
+              (is (= "Not found."
+                     (mt/user-http-request :crowberto :get 404 "database/by-name" :db "by-name hidden database")
+                     (apply mt/user-http-request :crowberto :get 404 "table/by-name" params)
+                     (apply mt/user-http-request :crowberto :put 404 "table/by-name" {:description "No"} params)))
+              (is (nil? (t2/select-one-fn :description :model/Table :id table-id))))))))))
+
+(deftest table-by-name-query-params-test
+  (testing "GET /api/table/by-name passes the query params of GET /api/table/:id on"
+    (let [{table-schema :schema table-name :name} (t2/select-one :model/Table :id (mt/id :venues))]
+      (is (= (mt/user-http-request :crowberto :get 200 (str "table/" (mt/id :venues))
+                                   :include_editable_data_model true)
+             (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                   :db (:name (mt/db)) :schema table-schema :table table-name
+                                   :include_editable_data_model true)))
+      (testing "for a user who may read the Table but not edit its metadata"
+        (is (= (mt/user-http-request :rasta :get 403 (str "table/" (mt/id :venues)) :include_editable_data_model true)
+               (mt/user-http-request :rasta :get 403 "table/by-name"
+                                     :db (:name (mt/db)) :schema table-schema :table table-name
+                                     :include_editable_data_model true)))))))
+
+(deftest table-by-name-unreadable-test
+  (let [{table-schema :schema table-name :name} (t2/select-one :model/Table :id (mt/id :venues))
+        params                                  [:db (:name (mt/db)) :schema table-schema :table table-name]]
+    (testing "a Table the user cannot read is a 404 by name, as an unknown one is, so a name reveals nothing"
+      (mt/with-no-data-perms-for-all-users!
+        (is (= "Not found." (apply mt/user-http-request :rasta :get 404 "table/by-name" params)))
+        (is (= "Not found." (apply mt/user-http-request :rasta :put 404 "table/by-name" {:description "No"} params)))))
+    (testing "a Table the user can read but not edit is a 403, as by id"
+      (apply mt/user-http-request :rasta :put 403 "table/by-name" {:description "No"} params))))
+
+(deftest table-by-name-empty-schema-test
+  (testing "a missing or empty schema param names the Table with no schema or an empty one, which are never both there"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "by-name empty schema" :engine :h2 :details {}}
+                   :model/Table    {empty-id :id} {:db_id db-id :schema "" :name "T"}]
+      (is (=? {:id empty-id}
+              (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                    :db "by-name empty schema" :schema "" :table "T")))
+      (is (=? {:id empty-id}
+              (mt/user-http-request :crowberto :get 200 "table/by-name" :db "by-name empty schema" :table "T"))))))
+
+(deftest table-by-name-whitespace-schema-test
+  (testing "a schema of whitespace names the Table with that schema, not the one with no schema, as in serialization"
+    ;; a Database for each Table: the unique key of a MySQL app DB takes no schema and a schema of whitespace as one
+    (mt/with-temp [:model/Database {schemaless-db :id} {:name "by-name schemaless" :engine :h2 :details {}}
+                   :model/Database {whitespace-db :id} {:name "by-name whitespace schema" :engine :h2 :details {}}
+                   :model/Table    {schemaless :id}    {:db_id schemaless-db :schema nil :name "T"}
+                   :model/Table    {whitespace :id}    {:db_id whitespace-db :schema " " :name "T"}
+                   :model/Field    {field-id :id}      {:table_id whitespace :name "F" :base_type :type/Integer}]
+      (is (=? {:id whitespace}
+              (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                    :db "by-name whitespace schema" :schema " " :table "T")))
+      (is (=? {:id schemaless}
+              (mt/user-http-request :crowberto :get 200 "table/by-name" :db "by-name schemaless" :table "T")))
+      (is (=? {:id field-id}
+              (mt/user-http-request :crowberto :get 200 "field/by-name" :db "by-name whitespace schema" :schema " "
+                                    :table "T" :field "F")))
+      (testing "and neither Table has the other's name"
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "table/by-name" :db "by-name whitespace schema" :table "T")))
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "table/by-name"
+                                     :db "by-name schemaless" :schema " " :table "T")))
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "field/by-name"
+                                     :db "by-name whitespace schema" :table "T" :field "F"))))
+      (testing "and a PUT changes that Table"
+        (is (=? {:id whitespace}
+                (mt/user-http-request :crowberto :put 200 "table/by-name" {:description "Whitespace"}
+                                      :db "by-name whitespace schema" :schema " " :table "T")))
+        (is (= {schemaless nil, whitespace "Whitespace"}
+               (t2/select-pk->fn :description :model/Table :id [:in [schemaless whitespace]])))))))
 
 (defn- insert-fk-star!
   "Inserts a Database with a center Table and `n` other Tables, each other Table with an FK Field to the center's PK

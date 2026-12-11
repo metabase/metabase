@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import type { StaleCollectionItem } from "metabase-enterprise/collection-cleanup/types";
 import type {
+  BaseEntityId,
   Collection,
   CollectionId,
   CollectionItem,
@@ -59,7 +60,6 @@ export function setupCollectionsEndpoints({
 
       const excludeOtherUserCollections =
         url.searchParams.get("exclude-other-user-collections") === "true";
-      const authorityLevel = url.searchParams.get("authority-level");
       const namespace = url.searchParams.get("namespace");
 
       return collections.filter((collection) => {
@@ -69,13 +69,6 @@ export function setupCollectionsEndpoints({
           excludeOtherUserCollections &&
           typeof collection.personal_owner_id === "number" &&
           collection.personal_owner_id !== currentUserId
-        ) {
-          return false;
-        }
-
-        if (
-          authorityLevel != null &&
-          collection.authority_level !== authorityLevel
         ) {
           return false;
         }
@@ -591,6 +584,13 @@ export function setupUnauthorizedCollectionEndpoints(
       body: PERMISSION_ERROR,
     });
   }
+}
+
+export function setupCollectionByEntityIdEndpoint(
+  entityId: BaseEntityId,
+  collection: Collection,
+) {
+  fetchMock.get(`path:/api/collection/${entityId}`, collection);
 }
 
 export function setupCollectionByIdEndpoint({

@@ -43,8 +43,9 @@
 (defenterprise published-table-clause
   "A HoneySQL clause holding when the Table aliased `table-alias` is published into a Collection the user of
   `user-info` can read, which grants `:perms/create-queries :query-builder`, or nil when nothing does.
-
-  OSS implementation returns nil — published tables only grant access in EE."
+  With `:use-grant-sets?`, it checks membership in the set of published Table IDs instead of using EXISTS, which
+  lowers the planner cost estimate.
+  The OSS implementation returns nil."
   metabase-enterprise.data-studio.permissions.published-tables
-  [_user-info _table-alias]
+  [_user-info _table-alias & _options]
   nil)

@@ -389,14 +389,14 @@ describe("scenarios > dashboard > subscriptions", () => {
           .click();
         cy.get("@subscriptionBar").findByText("Corbin Mertz").click();
 
-        H.popover().within(() => {
+        cy.findByTestId("parameter-value-dropdown").within(() => {
           cy.findByText("Corbin Mertz").click();
           cy.findByPlaceholderText("Search the list")
             .clear()
             .type("Sallie Flatley{enter}");
           cy.findByText("Sallie Flatley").should("be.visible");
+          cy.button("Update filter").click();
         });
-        H.popover().button("Update filter").click();
 
         cy.button("Save").click();
 
@@ -492,14 +492,14 @@ describe("scenarios > dashboard > subscriptions", () => {
           .findByText("Corbin Mertz")
           .click();
 
-        H.popover().within(() => {
+        cy.findByTestId("parameter-value-dropdown").within(() => {
           cy.findByText("Corbin Mertz").click();
           cy.findByPlaceholderText("Search the list")
             .clear()
             .type("Sallie Flatley{enter}");
           cy.findByText("Sallie Flatley").should("be.visible");
+          cy.button("Update filter").click();
         });
-        H.popover().button("Update filter").click();
         cy.button("Save").click();
 
         // verify existing subscription shows new default in UI

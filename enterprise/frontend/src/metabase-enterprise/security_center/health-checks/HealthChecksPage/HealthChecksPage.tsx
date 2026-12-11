@@ -3,6 +3,8 @@ import { c, t } from "ttag";
 
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { getUserIsAdmin } from "metabase/current-user";
+import { useSelector } from "metabase/redux";
 import { Button, Group, Icon, Stack, Text, Title } from "metabase/ui";
 import { getRelativeTime } from "metabase/utils/time-dayjs";
 import type { HealthCheck, HealthCheckStatus } from "metabase-types/api";
@@ -53,6 +55,7 @@ const HealthChecksContent = ({
 export const HealthChecksPage = () => {
   const { checks, isLoading, error, recheckAll, isRecheckingAll } =
     useHealthChecks();
+  const isAdmin = useSelector(getUserIsAdmin);
   const hasChecks = !error && checks.length > 0;
 
   useEffect(() => {
@@ -71,7 +74,7 @@ export const HealthChecksPage = () => {
             </Text>
           )}
         </Stack>
-        {hasChecks && (
+        {hasChecks && isAdmin && (
           <Button
             leftSection={<Icon name="sync" />}
             loading={isRecheckingAll}

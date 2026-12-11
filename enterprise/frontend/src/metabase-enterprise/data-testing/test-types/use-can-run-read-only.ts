@@ -1,8 +1,8 @@
-import type { CardTest, SegmentTest } from "metabase-types/api";
+import type { CardTest, MeasureTest, SegmentTest } from "metabase-types/api";
 
 import type { DataTestReadOnlyResult } from "../types";
 
-type RunnableTest = Pick<CardTest | SegmentTest, "can_run">;
+type RunnableTest = Pick<CardTest | MeasureTest | SegmentTest, "can_run">;
 
 export function useCanRunReadOnly({
   tests,

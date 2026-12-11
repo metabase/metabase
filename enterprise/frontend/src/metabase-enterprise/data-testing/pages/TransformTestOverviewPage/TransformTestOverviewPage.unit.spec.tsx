@@ -4,11 +4,13 @@ import fetchMock from "fetch-mock";
 import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
+  setupGetDataTestEndpoint,
   setupGetTransformEndpoint,
   setupGetTransformTestEndpoint,
   setupRunTransformTestEndpoint,
 } from "__support__/server-mocks";
 import {
+  act,
   getScrollIntoViewMock,
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -43,6 +45,9 @@ const QUERY_SOURCE: QueryTransformSource = {
   type: "query",
   query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
 };
+
+const SLOW_TEST_ID = 98;
+const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   test?: TransformTest;
@@ -82,13 +87,18 @@ function setup({
   });
   setupGetTransformEndpoint(transform);
   setupGetTransformTestEndpoint(test);
+  setupGetDataTestEndpoint(
+    "transform",
+    createMockTransformTest({ id: SLOW_TEST_ID, transform_id: 1 }),
+    { delay: SLOW_RESPONSE_DELAY },
+  );
   setupRunTransformTestEndpoint(test.id, {
     status: "passed",
     expectations: [],
     tables: {},
   });
 
-  renderWithProviders(
+  return renderWithProviders(
     <Route
       path="/data-studio/transforms/:transformId/tests/:testId"
       element={<TransformTestOverviewPage />}
@@ -114,6 +124,25 @@ describe("TransformTestOverviewPage", () => {
     expect(
       await screen.findByRole("link", { name: "Customer revenue" }),
     ).toHaveAttribute("href", Urls.transformTestList(1));
+  });
+
+  it("shows a loading indicator, not the previous test, while another test of the transform loads", async () => {
+    const { router } = setup();
+    expect(
+      await screen.findAllByText("Refunded orders are excluded"),
+    ).not.toHaveLength(0);
+
+    act(() => {
+      router?.navigate(Urls.transformTest(1, SLOW_TEST_ID));
+    });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("transform-test-overview"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Refunded orders are excluded"),
+    ).not.toBeInTheDocument();
   });
 
   it("says when the test has never run", async () => {

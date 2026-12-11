@@ -38,14 +38,9 @@ To open the chart settings, click on the **Gear** icon at the bottom left of the
 
 ### Formatting options
 
-You can use formatting options to do things like:
+In the **Formatting** tab, you can add a prefix or suffix, set the number of decimal places, multiply the number (for example, to convert units), and more. See [Formatting values on a chart](./visualization-settings/formatting.md#number-formatting-options).
 
-- **Adding character prefixes or suffixes** to it (so you can do things like put a currency symbol in front or a percent at the end),
-- **Setting the number of decimal places** you want to include
-- **Multiplying your result by a number** (like if you want to multiply a decimal by 100 to make it look like a percent). If you want to _divide_ by a number, then just multiply it by a decimal (e.g, if your result is `100`, but you want it to display as `1`, simply multiply it by 0.01).
-- ...and others:
-
-  ![Number format](https://cdn.metabase.com/docs/4ebe9643c584dd3ab9aa8ec89ea51938dee85cc05b7d439a0b0221d280822a0d/number-format.png)
+![Number format](https://cdn.metabase.com/docs/4ebe9643c584dd3ab9aa8ec89ea51938dee85cc05b7d439a0b0221d280822a0d/number-format.png)
 
 ### Conditional colors
 
