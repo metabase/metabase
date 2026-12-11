@@ -33,15 +33,15 @@ jobs:
       map: ${{ inputs.runner-map }}
 
   # A CI run is a smoke run -- Postgres Latest alone, to keep PRs cheap -- unless the whole suite is
-  # forced to run (master, release branches, `ci:run-all`).
+  # forced to run (master, release branches, `ci:run-all`) or shared backend dependencies changed.
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: backend_all
+      filters: backend_all backend_deps
 
   semantic-search-tests-h2:
     needs: [gate, runners]
-    if: ${{ needs.gate.outputs.force-run == 'true' }}
+    if: ${{ needs.gate.outputs.run == 'true' && (needs.gate.outputs.force-run == 'true' || contains(fromJSON(needs.gate.outputs.matched), 'backend_deps')) }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-h2'] }}
     timeout-minutes: 40
     strategy:
@@ -86,7 +86,7 @@ jobs:
 
   semantic-search-tests-mariadb:
     needs: [gate, runners]
-    if: ${{ needs.gate.outputs.force-run == 'true' }}
+    if: ${{ needs.gate.outputs.run == 'true' && (needs.gate.outputs.force-run == 'true' || contains(fromJSON(needs.gate.outputs.matched), 'backend_deps')) }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-mariadb'] }}
     timeout-minutes: 40
     strategy:
@@ -152,7 +152,7 @@ jobs:
 
   semantic-search-tests-mysql:
     needs: [gate, runners]
-    if: ${{ needs.gate.outputs.force-run == 'true' }}
+    if: ${{ needs.gate.outputs.run == 'true' && (needs.gate.outputs.force-run == 'true' || contains(fromJSON(needs.gate.outputs.matched), 'backend_deps')) }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-mysql'] }}
     timeout-minutes: 40
     strategy:
@@ -242,6 +242,7 @@ jobs:
             pgvector-image: pgvector/pgvector:pg17
         exclude: >-
           ${{ needs.gate.outputs.force-run != 'true'
+          && !contains(fromJSON(needs.gate.outputs.matched), 'backend_deps')
           && fromJSON('[{"version":{"name":"Postgres 14.x with pgvector pg17"}}]')
           || fromJSON('[]') }}
         job:
@@ -297,7 +298,7 @@ jobs:
   # appdb-pgvector-mode round trip (and the URL-independent unit tests) run for real.
   semantic-search-tests-appdb-mode:
     needs: [gate, runners]
-    if: ${{ needs.gate.outputs.force-run == 'true' }}
+    if: ${{ needs.gate.outputs.run == 'true' && (needs.gate.outputs.force-run == 'true' || contains(fromJSON(needs.gate.outputs.matched), 'backend_deps')) }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-appdb-mode'] }}
     timeout-minutes: 40
     strategy:

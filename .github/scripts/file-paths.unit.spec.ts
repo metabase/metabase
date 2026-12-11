@@ -404,4 +404,20 @@ describe("file-paths.yaml", () => {
   ])("lints and tests %s", (file) => {
     expect(matches("ci_scripts", file)).toBe(true);
   });
+
+  it.each([
+    "deps.edn",
+    "modules/drivers/deps.edn",
+    "modules/embedder/deps.edn",
+  ])("matches backend_deps when %s changes", (file) => {
+    expect(matches("backend_deps", file)).toBe(true);
+  });
+
+  it.each([
+    "src/metabase/api/card.clj",
+    "modules/drivers/oracle/deps.edn",
+    "bin/lint-migrations-file/deps.edn",
+  ])("does not match backend_deps when %s changes", (file) => {
+    expect(matches("backend_deps", file)).toBe(false);
+  });
 });
