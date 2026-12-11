@@ -345,7 +345,9 @@ export const CardEmbedComponent = memo(
     // standalone copy of it, which can have more series than the chart's one question. A saved
     // chart with such series gets its copy when it is shown.
     const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
-    const hasCardPanel = prototypeVersion === "b" && !isExternalDocument;
+    const hasCardPanel =
+      (prototypeVersion === "b" || prototypeVersion === "d") &&
+      !isExternalDocument;
     const standaloneCard = useStandaloneCardOfQuestion(
       hasCardPanel ? id : undefined,
     );
