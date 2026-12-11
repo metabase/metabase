@@ -27,7 +27,11 @@
 (defmethod specialization/batch-upsert! :postgres
   ([table entries] (specialization/batch-upsert! nil table entries))
   ([conn table entries]
-   (search.db/postgres-batch-upsert! conn table entries)))
+   (search.db/postgres-batch-upsert! conn table entries nil)))
+
+(defmethod specialization/batch-upsert-unless-newer! :postgres
+  [conn table entries since]
+  (search.db/postgres-batch-upsert! conn table entries since))
 
 (defmethod specialization/base-query :postgres
   [active-table search-term search-ctx select-items]

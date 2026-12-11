@@ -568,7 +568,9 @@
         (set/rename-keys {:id :model_id
                           :created_at :model_created_at
                           :updated_at :model_updated_at})
-        (assoc :updated_at [:now])
+        ;; The statement's own time, so a rebuild can tell a row written after it started even inside a transaction
+        ;; that began earlier.
+        (assoc :updated_at [:clock-timestamp])
         (update :display_data json/encode)
         ;; legacy_input is already JSON-encoded in ->document; encode only if it's still a map (e.g., in tests)
         (update :legacy_input #(if (string? %) % (json/encode %)))
@@ -597,13 +599,13 @@
         (and pending (not (exists? conn pending))) (dissoc :pending)))))
 
 (defn- safe-batch-upsert!
-  "Upsert a batch into `table-name`, calling `refresh-table-name!` once if that table is missing.
+  "Upsert a batch into `table-name` with `upsert!`, calling `refresh-table-name!` once if that table is missing.
 
   Returns the table name written, or nil if no table is tracked or the batch is skipped.
   Throws when the tracked table is missing and the refresh names the same table, when the retry hits a missing
   table again, and on interruption.
   Strict rebuild population propagates every failure; otherwise other failures are logged and the batch is skipped."
-  [conn table-type table-name refresh-table-name! entries]
+  [conn table-type table-name refresh-table-name! upsert! entries]
   (when table-name
     (let [upsert! (fn [t]
                     ;; A failed statement aborts the surrounding transaction on PostgreSQL. Isolate every attempt in
@@ -613,7 +615,7 @@
                      conn
                      {}
                      (fn [_]
-                       (specialization/batch-upsert! conn t entries)))
+                       (upsert! conn t entries)))
                     t)]
       (try
         (upsert! table-name)
@@ -652,14 +654,45 @@
   [status table]
   (mc/swap! indexes-component #(cond-> % (= table (get % status)) (assoc status nil))))
 
+(defn- remove-deleted-model-documents!
+  "Delete the rows of `table` for those of `model`'s `ids` that it no longer produces.
+  Leaves a row written after the check began, since that write saw the document exist again."
+  [conn table model ids]
+  (let [checked-at (search.db/current-timestamp conn)
+        ;; Nil means too many ids to check, which a single batch never reaches.
+        existing   (search.ingestion/existing-doc-ids model ids)
+        deleted    (when existing (remove existing ids))]
+    (when (seq deleted)
+      (search.db/delete-index-rows-written-before! conn table model (set (map str deleted)) checked-at))))
+
+(defn- remove-deleted-documents!
+  "Delete the rows of `table` for those of `documents` that their search model no longer produces.
+  Each model's cleanup runs in a savepoint of its own. Strict rebuild population propagates a failure; otherwise it
+  is logged and leaves that model's rows as written."
+  [conn table documents]
+  ;; Bind `conn` so the existence checks share it rather than checking out another connection.
+  (t2/with-connection [_ conn]
+    (doseq [[model ids] (u/group-by :model :id documents)]
+      (try
+        (t2.conn/do-with-transaction conn {} (fn [_] (remove-deleted-model-documents! conn table model ids)))
+        (catch InterruptedException ie
+          (.interrupt (Thread/currentThread))
+          (throw ie))
+        (catch Exception e
+          (when (true? search.ingestion/*fail-on-error*)
+            (throw e))
+          (log/warnf "Could not remove deleted %s documents from search index table %s: %s"
+                     model table (ex-message e)))))))
+
 (defn- batch-update!
   "Create the given search index entries in bulk.
   Commits after each batch.
 
-  A full reindex passes the `reindex-table` captured by [[index-docs!]] and writes only there.
+  A full reindex passes the `reindex-table` captured by [[index-docs!]] and writes only there, leaving any row an
+  incremental update wrote at or after `since`.
   Incremental updates pass nil and dual-write to the active and pending tables so an
   in-progress rebuild stays current."
-  [reindex-table documents]
+  [reindex-table since documents]
   ;; Protect against tests that nuke the appdb
   (when config/is-test?
     (when-let [table (active-table)]
@@ -679,33 +712,45 @@
                       (search.lease/throw-if-lost!)
                       (let [entries (map document->entry documents)
                             updated (if reindexing?
-                                      (safe-batch-upsert! conn :pending reindex-table (constantly reindex-table) entries)
+                                      (safe-batch-upsert! conn :pending reindex-table (constantly reindex-table)
+                                                          #(specialization/batch-upsert-unless-newer! %1 %2 %3 since)
+                                                          entries)
                                       ;; Read both names together. If publication commits after this read, the
                                       ;; table it promotes is already one of the destinations.
                                       (let [{:keys [active pending]} (incremental-write-tables conn)
-                                            active-updated          (safe-batch-upsert! conn :active active
-                                                                                        #(:active (incremental-write-tables conn)) entries)
-                                            pending-updated         (safe-batch-upsert! conn :pending pending
-                                                                                        #(:pending (incremental-write-tables conn)) entries)]
+                                            write!                   (fn [table-type table]
+                                                                       (safe-batch-upsert!
+                                                                        conn table-type table
+                                                                        #(table-type (incremental-write-tables conn))
+                                                                        specialization/batch-upsert! entries))
+                                            active-updated           (write! :active active)
+                                            pending-updated          (write! :pending pending)]
                                         (or active-updated pending-updated)))]
                         (when updated
                           (u/prog1 (->> entries (map :model) frequencies)
                             (log/trace "indexed documents for " <>)))))]
-    (cond
-      (or leased? search.ingestion/*force-sync*)
-      ;; Reuse the batch writer for both the ownership fence and write. This covers staged, force-sync, and in-place
-      ;; rebuilds without acquiring a third connection alongside the streaming reader and batch writer.
-      (search.lease/do-with-mutation-connection do-writes)
+    (letfn [(with-write-connection [f]
+              (cond
+                (or leased? search.ingestion/*force-sync*)
+                ;; Reuse the batch writer for both the ownership fence and write. This covers staged, force-sync, and
+                ;; in-place rebuilds without acquiring a third connection alongside the streaming reader and batch
+                ;; writer.
+                (search.lease/do-with-mutation-connection f)
 
-      reindexing?
-      ;; The ambient connection is the streaming reader's transaction, so write on a fresh connection to keep each
-      ;; batch committing on its own.
-      (t2/with-connection [conn (mdb/app-db)]
-        (do-writes conn))
+                reindexing?
+                ;; The ambient connection is the streaming reader's transaction, so write on a fresh connection to
+                ;; keep each batch committing on its own.
+                (t2/with-connection [conn (mdb/app-db)]
+                  (f conn))
 
-      :else
-      (t2/with-connection [conn]
-        (do-writes conn)))))
+                :else
+                (t2/with-connection [conn]
+                  (f conn))))]
+      (u/prog1 (with-write-connection do-writes)
+        (when reindexing?
+          ;; A document deleted after the rebuild read it may have had its row removed before this batch wrote it
+          ;; back. Its delete committed before that removal, so a check after this batch commits sees it.
+          (with-write-connection #(remove-deleted-documents! % reindex-table documents)))))))
 
 (defn clear-active-table!
   "Delete the active table's contents on the lease's mutation connection."
@@ -731,9 +776,11 @@
            ;; one, otherwise the active table (an initial build populates the freshly activated table directly).
            ;; Resolving it per batch is unsafe: a concurrent TTL resync can transiently blank :pending, which would
            ;; redirect writes to the live active table mid-rebuild and silently drop documents from the new index.
-           reindex-table (or (:table rebuild) (when reindexing? (or (pending-table) (active-table))))]
+           reindex-table (or (:table rebuild) (when reindexing? (or (pending-table) (active-table))))
+           ;; Read before the documents, so a row written at or after it is at least as new as the rebuild's copy.
+           since         (when reindex-table (search.db/current-timestamp))]
        (transduce (comp (partition-all insert-batch-size)
-                        (map (partial batch-update! reindex-table)))
+                        (map (partial batch-update! reindex-table since)))
                   (partial merge-with +)
                   {}
                   document-reducible)))))

@@ -673,3 +673,25 @@
                                 (constantly {:attrs {:size {:batch-fn (fn [_] (throw (ex-info "boom" {})))}}})]
       (is (= [{:size nil} {:size nil}]
              (#'search.ingestion/execute-batch-function-attrs [{:model "a" :id 1} {:model "a" :id 2}]))))))
+
+(deftest existing-doc-ids-matches-compound-ids-on-their-columns-test
+  (mt/with-temp [:model/Card {card-id :id} {:name "Indexed Model", :type :model}]
+    (let [mi-id (t2/insert-returning-pk! :model/ModelIndex {:model_id   card-id
+                                                            :pk_ref     (mt/$ids $venues.id)
+                                                            :value_ref  (mt/$ids $venues.name)
+                                                            :schedule   "0 0 0 * * ? *"
+                                                            :state      "indexed"
+                                                            :creator_id (mt/user->id :rasta)})]
+      (try
+        (t2/insert! :model/ModelIndexValue [{:model_index_id mi-id, :model_pk 1, :name "Red Medicine"}
+                                            {:model_index_id mi-id, :model_pk 2, :name "Stout Burgers"}])
+        (testing "the selector compares the columns, which the unique key covers"
+          (is (= [:or [:and [:= :model_index_id mi-id] [:= :model_pk 1]]]
+                 (search.ingestion/doc-id-selector "indexed-entity" [(str mi-id ":1")]))))
+        (is (= #{(str mi-id ":1") (str mi-id ":2")}
+               (search.ingestion/existing-doc-ids "indexed-entity" (map #(str mi-id ":" %) [1 2 3]))))
+        (testing "an id the expression never produces falls back to comparing it whole"
+          (doseq [suffix [":x" ":1:" ":01"]]
+            (is (= #{} (search.ingestion/existing-doc-ids "indexed-entity" [(str mi-id suffix)])))))
+        (finally
+          (t2/delete! :model/ModelIndex :id mi-id))))))
