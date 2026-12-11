@@ -39,6 +39,7 @@
                                 :mysql      true
                                 :sqlserver  true
                                 :motherduck true
+                                :quack      true
                                 :redshift   true}]
   (defmethod column-names-ignore-case? driver [_driver] ignores-case?))
 
