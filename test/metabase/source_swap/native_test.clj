@@ -587,3 +587,17 @@
       (binding [sql-tools.settings/*parser-backend-override* backend]
         (is (= sql (#'source-swap.native/replace-table-in-native-sql :postgres sql "orders" "t2"))
             backend)))))
+
+(deftest ^:parallel replace-table-renames-qualifiers-of-oracle-partitioned-table-test
+  (testing "On Oracle, the qualifiers of a table read with a PARTITION clause are renamed in place"
+    (doseq [backend [:sqlglot :sqlglot-java]
+            clause  ["PARTITION" "SUBPARTITION"]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (= (str "SELECT T2.id FROM T2 " clause " (p1) WHERE T2.status = 'x' [[AND T2.total > {{t}}]]")
+               (#'source-swap.native/replace-table-in-native-sql
+                :oracle
+                (str "SELECT orders.id FROM orders " clause " (p1) "
+                     "WHERE orders.status = 'x' [[AND orders.total > {{t}}]]")
+                "ORDERS"
+                "T2"))
+            [backend clause])))))

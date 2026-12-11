@@ -781,6 +781,19 @@ def _query_source(table):
     return isinstance(parent, (exp.From, exp.Join, exp.Subquery))
 
 
+def _partition_clause(table, dialect):
+    """Whether what the parser holds as the alias of `table` is Oracle's `PARTITION (...)` or `SUBPARTITION (...)`
+    clause, which SQLGlot reads as an alias with a column list. Oracle takes no column list after a table alias."""
+    alias = table.args.get("alias")
+    return (
+        dialect == "oracle"
+        and alias is not None
+        and bool(alias.args.get("columns"))
+        and not alias.this.quoted
+        and alias.name.lower() in ("partition", "subpartition")
+    )
+
+
 def _swapped_name(node, table_arg, replacement, dialect):
     """The name that `node`, a table reference or a column whose qualifier names a table, takes under `replacement`,
     as SQL in `dialect`. `node` keeps the table's name under `table_arg`."""
@@ -889,6 +902,8 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         and `UPDATE public.order SET n = 0 WHERE public.order.id = 1` both become
         `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`. When `alias?` is false, a replaced reference in FROM or a
         JOIN that has no alias is treated the same way.
+      - On Oracle, a replaced reference with a `PARTITION (...)` or `SUBPARTITION (...)` clause and no alias is
+        also given no alias, and its table name is renamed.
 
     A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
     A renamed name there becomes the replacement's name, as a column qualifier does.
@@ -930,10 +945,18 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             )
             if replacement:
                 replaced.append((table, replacement))
-        unaliased = [(table, replacement) for table, replacement in replaced if table.args.get("alias") is None]
+        unaliased = [
+            (table, replacement)
+            for table, replacement in replaced
+            if table.args.get("alias") is None or _partition_clause(table, dialect)
+        ]
         # The table names, folded, of the references that are given no alias. An alias on another reference of
         # that name would take over the qualifiers that name this one.
-        renamed = {table.name.lower() for table, _ in unaliased if not aliasing or not _query_source(table)}
+        renamed = {
+            table.name.lower()
+            for table, _ in unaliased
+            if not aliasing or not _query_source(table) or _partition_clause(table, dialect)
+        }
         for table, replacement in replaced:
             label = ".".join(part for part in table_parts(table) if part)
             try:
