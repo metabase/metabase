@@ -11,6 +11,8 @@ The golden rule (existing components): **build the Storybook showcase before cha
 
 This is a frontend task — also load **typescript-write** (and **typescript-review** before handing off).
 
+This skill changes the design system itself. To build a feature screen out of existing `metabase/ui` components, with or without a Figma spec, use **ui-compose** instead.
+
 ## Two modes
 
 The ticket is one of two shapes; identify which up front, because Phase 2 differs:
