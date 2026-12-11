@@ -157,3 +157,15 @@
   (is (= []
          (lint-ns '(ns example (:require [clojure.string :as str]) (:import (java.util UUID) (java.io File)))
                   {:linters {:metabase/single-import-clause {:level :warning}}}))))
+
+(deftest ^:parallel import-shape-checker-ignore-test
+  (is (= []
+         (lint-ns '(ns example (:import ^{:clj-kondo/ignore [:metabase/import-shape-checker]} [java.util UUID]))
+                  {:linters {:metabase/import-shape-checker {:level :warning}}}))))
+
+(deftest ^:parallel single-import-clause-ignore-test
+  (is (= []
+         (lint-ns '(ns example
+                     (:import (java.util UUID))
+                     ^{:clj-kondo/ignore [:metabase/single-import-clause]} (:import (java.io File)))
+                  {:linters {:metabase/single-import-clause {:level :warning}}}))))

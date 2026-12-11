@@ -131,7 +131,8 @@
 (defn- lint-single-import-clause
   "Report every `:import` clause of an `ns` form after the first."
   [ns-form-node]
-  (doseq [node (rest (ns-form-node->import-nodes ns-form-node))]
+  (doseq [node (rest (ns-form-node->import-nodes ns-form-node))
+          :when (not (contains? (hooks.common/ignored-linters node) :metabase/single-import-clause))]
     (hooks/reg-finding! (assoc (meta node)
                                :message "Merge this into the ns form's first :import clause [:metabase/single-import-clause]"
                                :type    :metabase/single-import-clause))))
@@ -141,7 +142,8 @@
   [ns-form-node]
   (doseq [import-node (ns-form-node->import-nodes ns-form-node)
           node (rest (:children import-node))
-          :when (not (hooks/list-node? node))]
+          :when (not (hooks/list-node? node))
+          :when (not (contains? (hooks.common/ignored-linters node) :metabase/import-shape-checker))]
     (hooks/reg-finding! (assoc (meta node)
                                :message "Write :import entries as lists, e.g. (java.util UUID) [:metabase/import-shape-checker]"
                                :type    :metabase/import-shape-checker))))
