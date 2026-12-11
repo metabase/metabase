@@ -1044,4 +1044,32 @@
    :sql          "WITH orders AS (SELECT id FROM public.orders) SELECT id FROM orders"
    :replacements {:alias? false
                   :tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
-   :expected     "WITH orders AS (SELECT id FROM mb_tmp) SELECT id FROM orders"}]}
+   :expected     "WITH orders AS (SELECT id FROM mb_tmp) SELECT id FROM orders"}
+
+  ;; SQLGlot reads Oracle's `[SUB]PARTITION (...)` after a table as an alias with a column list.
+  {:name         "with :alias? true, a table with a partition clause gets no alias, and its qualifiers are renamed"
+   :dialect      "oracle"
+   :sql          "SELECT orders.id FROM orders PARTITION (p1) WHERE orders.total > 0"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT mb_tmp.id FROM mb_tmp PARTITION (p1) WHERE mb_tmp.total > 0"}
+
+  {:name         "with :alias? false, the qualifiers of an Oracle table read with a partition clause are renamed"
+   :dialect      "oracle"
+   :sql          "SELECT orders.id FROM orders PARTITION (p1) WHERE orders.total > 0"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT mb_tmp.id FROM mb_tmp PARTITION (p1) WHERE mb_tmp.total > 0"}
+
+  {:name         "with :alias? false, the qualifiers of an Oracle table read with a subpartition clause are renamed"
+   :dialect      "oracle"
+   :sql          "SELECT orders.id FROM orders SUBPARTITION (p1) WHERE orders.total > 0"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT mb_tmp.id FROM mb_tmp SUBPARTITION (p1) WHERE mb_tmp.total > 0"}
+
+  {:name         "with :alias? false, an alias named partition, with no column list, stays an alias"
+   :dialect      "oracle"
+   :sql          "SELECT partition.id FROM orders partition"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT partition.id FROM mb_tmp partition"}]}
