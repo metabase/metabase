@@ -407,6 +407,10 @@
   "A stage carried a key the representations format does not define."
   [])
 
+(defpipeline-error conflicting-stage-keys!
+  "Two keys in a stage resolve to the same name after trimming whitespace."
+  [])
+
 (defn- structural-recovery
   [{:keys [paths]}]
   (if (seq paths)

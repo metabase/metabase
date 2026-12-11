@@ -105,8 +105,7 @@
         (jdbc/print-sql-exception-chain e)
         (throw e)))))
 
-;;; Each INSERT writes one file per Spark core, and each query starts one task per file. ORDERS gets 152 files.
-;;; `COALESCE(1)` writes the rows back as one file, in the same order.
+;;; The load writes many small files, which makes each query slow. Write each table again as one file.
 (defn- compact-table-sql
   [driver {:keys [database-name]} {:keys [table-name]}]
   (let [table (sql.tx/qualify-and-quote driver database-name table-name)]
