@@ -24,6 +24,7 @@
    [metabase.formatter.impl :as formatter]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.pulse.send :as pulse.send]
    [metabase.pulse.test-util :as pulse.test-util]
    [metabase.query-processor.pivot.test-util :as qp.pivot.test-util]
@@ -172,6 +173,25 @@
                 (slurp content)))
             msgs))))
 
+(defn- alert-attachment!
+  "The csv attached to the email of a card notification for `card`."
+  [card]
+  (let [csv-data (atom nil)]
+    (notification.tu/with-temp-notification
+      [notification {:notification {:payload      {:card_id (:id card)}
+                                    :payload_type :notification/card
+                                    :creator_id   (mt/user->id :crowberto)}
+                     :handlers     [@notification.tu/default-email-handler]}]
+      (notification.tu/test-send-notification!
+       notification
+       {:channel/email
+        (fn [[email]]
+          (reset! csv-data (some (fn [{:keys [type content-type content]}]
+                                   (when (and (= :attachment type) (= "text/csv" content-type))
+                                     (slurp content)))
+                                 (:message email))))}))
+    (process-results :csv @csv-data)))
+
 (defn- subscription-attachment!
   [card-or-dashcard {:keys [export-format format-rows pivot]}]
   (letfn [(subscription-attachment* [pulse]
@@ -271,6 +291,11 @@
              {:unsaved-card-download    (delay (unsaved-card-download card-or-dashcard opts))
               :public-question-download (delay (public-question-download card-or-dashcard opts))
               :card-download            (delay (card-download card-or-dashcard opts))})
+           ;; card notifications attach only a csv of the unpivoted result
+           (when (and (= :csv (:export-format opts))
+                      (not (:pivot opts))
+                      (not= (t2/model card-or-dashcard) :model/DashboardCard))
+             {:alert-attachment (delay (alert-attachment! card-or-dashcard))})
            {:dashcard-download        (delay (card-download card-or-dashcard opts))
             :public-dashcard-download (delay (public-dashcard-download card-or-dashcard opts))
             :subscription-attachment  (delay (subscription-attachment! card-or-dashcard opts))})
@@ -1117,6 +1142,7 @@
           (is (=? {:card-download            110
                    :unsaved-card-download    110
                    :dashcard-download        110
+                   :alert-attachment         110
                    :subscription-attachment  110
                    :public-question-download 110
                    :public-dashcard-download 110}
@@ -1132,6 +1158,7 @@
             (is (=? {:card-download            110
                      :unsaved-card-download    110
                      :dashcard-download        110
+                     :alert-attachment         110
                      :subscription-attachment  110
                      :public-question-download 110
                      :public-dashcard-download 110}
