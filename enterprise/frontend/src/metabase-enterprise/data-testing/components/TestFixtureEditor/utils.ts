@@ -46,6 +46,7 @@ const INTEGER_TEXT = /^-?\d+$/;
 const NUMBER_TEXT = /^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
 const BOOLEAN_TEXT = /^(true|false)$/i;
 const CSV_FIELD_COUNT_ERROR = "CSV_RECORD_INCONSISTENT_FIELDS_LENGTH";
+const EXPONENT_FORM_MIN_NUMBER = 1e21;
 const JSON_STRING_OR_NUMBER =
   /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/g;
 
@@ -280,7 +281,8 @@ function isUnsafeInteger(value: DataTestRowValue) {
   return (
     typeof value === "number" &&
     Number.isInteger(value) &&
-    !Number.isSafeInteger(value)
+    !Number.isSafeInteger(value) &&
+    Math.abs(value) < EXPONENT_FORM_MIN_NUMBER
   );
 }
 

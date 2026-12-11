@@ -467,7 +467,7 @@ describe("TestFixturePage", () => {
     setup({
       fixture: createMockTestFixture({
         ...FIXTURE,
-        rows: [{ id: 2 ** 53 + 2, total: 10.5 }],
+        rows: [{ id: Number("9007199254740993"), total: 10.5 }],
       }),
     });
 
@@ -481,6 +481,33 @@ describe("TestFixturePage", () => {
         "Integers smaller than -9007199254740991 or larger than 9007199254740991 can't be saved exactly. Write them as text.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("saves 1e+21 typed in a double precision cell", async () => {
+    const fixture = createMockTestFixture({
+      id: FIXTURE.id,
+      name: FIXTURE.name,
+      columns: [{ name: "total", cast_type: "double precision" }],
+      rows: [{ total: 10.5 }],
+    });
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: fixture.id,
+        name: fixture.name,
+        columns: fixture.columns,
+        rows: [{ total: 1e21 }],
+      },
+      fixture,
+    );
+    setup({ fixture });
+
+    const input = await startEditingTotal();
+    await userEvent.clear(input);
+    await userEvent.type(input, "1e+21{enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("update-test-fixture")).toBe(true);
   });
 
   it("cannot save a name made only of spaces", async () => {

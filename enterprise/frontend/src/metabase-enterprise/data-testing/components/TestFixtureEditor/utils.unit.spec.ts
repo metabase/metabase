@@ -415,6 +415,15 @@ describe("getDraftError", () => {
     expect(getDraftError(draft)).toBe(error);
   });
 
+  it("accepts numbers that are written with an exponent", () => {
+    expect(
+      getDraftError({
+        columns: [{ name: "total", cast_type: "double precision" }],
+        rows: [[1e21], [-1e21], [1.5e300]],
+      }),
+    ).toBeUndefined();
+  });
+
   it("accepts named, typed, unique columns", () => {
     expect(
       getDraftError({
