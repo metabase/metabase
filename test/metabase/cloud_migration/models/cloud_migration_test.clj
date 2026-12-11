@@ -268,6 +268,7 @@
           :model/ExplorationThreadTimeline
           :model/Field
           :model/FieldUserSettings
+          :model/FieldWorkspaceCopy
           :model/Glossary
           :model/ImplicitAction
           :model/McpFeedback
@@ -312,6 +313,7 @@
           :model/Segment
           :model/Table
           :model/TableUserSettings
+          :model/TableWorkspaceCopy
           :model/Timeline
           :model/TimelineEvent
           :model/Transform
@@ -343,7 +345,8 @@
            :model/TestSuiteRun
            :model/TransformTest
            :model/Workspace
-           :model/WorkspaceDatabase])))
+           :model/WorkspaceDatabase
+           :model/WorkspaceInstanceDatabase])))
 
 (def ^:private read-only-mode-blocked-columns
   "The set of columns explicitly blocked for a model when in read-only-mode.

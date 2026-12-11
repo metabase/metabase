@@ -181,10 +181,26 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
+(mu/defn fail-started-run! :- :int
+  "Mark the started active run as failed and inactive, without its message when the app DB refuses that, so that the run
+  does not block the next one."
+  [run-id     :- ms/PositiveInt
+   properties :- ::transforms.schema/transform-run.update]
+  (let [fail! #(transforms.db/finish-active-run! run-id (merge % {:status :failed, :is_active nil}))]
+    (u/prog1 (try
+               (fail! properties)
+               (catch Exception e
+                 (when-not (:message properties)
+                   (throw e))
+                 (log/warnf e "Run %d fails without its message, which could not be stored" run-id)
+                 (fail! (dissoc properties :message))))
+      (cancel/delete-cancelation! run-id))))
+
 (mu/defn start-run! :- ::transforms.schema/transform-run
   "Start a run. If `user_id` is provided in properties, it will be stored with the run
    and used for attribution in the audit log (avoiding 'External user' for scheduled runs).
-   Stores the transform's `transform_name`, `transform_entity_id` and `metered_as` with the run for historical reference."
+   Stores the transform's `transform_name`, `transform_entity_id` and `metered_as` with the run for historical reference.
+   When a handler of its start event throws, marks the run as failed and rethrows."
   ([transform-id :- ::lib.schema.id/transform]
    (start-run! transform-id {}))
   ([transform-id :- ::lib.schema.id/transform
@@ -198,10 +214,15 @@
                                                                  :transform_entity_id (:entity_id transform)
                                                                  :metered_as          (premium-features/transform-metered-as
                                                                                        (:source_type transform)))))]
-     ;; Pass user_id to the event so audit log properly attributes the run
-     (events/publish-event! :event/transform-run-start
-                            (cond-> {:object run}
-                              (:user_id run) (assoc :user-id (:user_id run))))
+     (try
+       ;; Pass user_id to the event so audit log properly attributes the run
+       (events/publish-event! :event/transform-run-start
+                              (cond-> {:object run}
+                                (:user_id run) (assoc :user-id (:user_id run))))
+       (catch Throwable t
+         ;; the caller does not get the run, and as long as it is active no other run of the transform can start
+         (fail-started-run! (:id run) {:message (ex-message t)})
+         (throw t)))
      run)))
 
 (mu/defn set-checkpoint-range! :- :int
@@ -241,16 +262,6 @@
                                                      {:status    :succeeded
                                                       :is_active nil}))
      (cancel/delete-cancelation! run-id))))
-
-(mu/defn fail-started-run! :- :int
-  "Mark the started active run as failed and inactive."
-  [run-id     :- ms/PositiveInt
-   properties :- ::transforms.schema/transform-run.update]
-  (u/prog1 (transforms.db/finish-active-run! run-id
-                                             (merge properties
-                                                    {:status    :failed
-                                                     :is_active nil}))
-    (cancel/delete-cancelation! run-id)))
 
 (mu/defn cancel-run! :- :int
   "Cancel a started run."

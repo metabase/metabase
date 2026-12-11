@@ -1114,7 +1114,9 @@
 ;; WARNING: Do NOT change this prefix. It is baked into existing workspace schemas in production databases.
 ;; Changing it would require extreme care for backwards compatibility. If you need to match against this
 ;; prefix, use [[workspace-isolated-schema?]] or [[workspace-isolated-schema-clause]] rather than hardcoding it.
-(def ^:private workspace-isolated-prefix "mb__isolation_")
+(def workspace-isolated-prefix
+  "What the name of every workspace isolation namespace starts with."
+  "mb__isolation_")
 ;; Escaped for SQL LIKE: underscores are wildcards, so we escape them with backslash.
 ;; The default escape character works across all supported app-database engines (H2, Postgres, MySQL, MariaDB),
 ;; so an explicit ESCAPE clause is not necessary.

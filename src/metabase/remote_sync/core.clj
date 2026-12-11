@@ -24,6 +24,7 @@
  [remote-sync.worktrees
   delete-checkouts!
   ensure-built-ins!
+  non-default-worktree-exists?
   user-worktree-id
   worktree
   worktrees

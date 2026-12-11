@@ -766,7 +766,7 @@
               (is (false? (:can_run (t2/hydrate transform :can_run)))))
             (testing "run that reaches executor is refused"
               (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                    #"Databases can only be written to in the default worktree"
+                                    #"only a transform can write to a database"
                                     (transforms.core/execute! transform {:run-method :manual}))))))))))
 
 (mt/when-ee-evailable

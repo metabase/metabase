@@ -345,4 +345,4 @@
                             (is (re-find (re-pattern (java.util.regex.Pattern/quote output-db)) from-text)
                                 (str "expected " (pr-str output-db) " in FROM; got: " from-text)))))))
                   (finally
-                    (ws/clear-instance-workspace!)))))))))))
+                    (ws/clear-current-workspace!)))))))))))

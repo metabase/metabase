@@ -8,12 +8,16 @@
    [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.app-db.core :as mdb]
    [metabase.dashboards.models.dashboard :as dashboard]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -412,3 +416,76 @@
                               (tasks/error-message e)))]
               (is (re-find #"does not match this Metabase's query schema" message))
               (is (not (re-find #"continue_on_error|MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION" message))))))))))
+
+(defn- do-with-synced-column!
+  "Call `f`, in the scope of a new remote sync worktree that syncs with a new repository, with a map of the `:url` of
+  the repository, a remote-synced `:collection`, a `:table-id`, a `:query` that filters the Table on its column
+  `TOTAL`, and `:copy!`, which records that the worktree has a copy of the Table whose column is named `Total`."
+  [f]
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database {database-id :id} {:name (mt/random-name)}
+                       :model/Table    {table-id :id}    {:db_id database-id :schema "PUBLIC" :name "ORDERS"}
+                       :model/Field    {field-id :id}    {:table_id      table-id
+                                                          :name          "TOTAL"
+                                                          :base_type     :type/Integer
+                                                          :database_type "INTEGER"}]
+          (mdb/with-worktree-scope worktree-id
+            (mt/with-temp [:model/Collection collection {:name "Synced" :is_remote_synced true :location "/"}]
+              (let [mp (lib-be/application-database-metadata-provider database-id)]
+                (f {:url        url
+                    :collection collection
+                    :table-id   table-id
+                    :query      (-> (lib/query mp (lib.metadata/table mp table-id))
+                                    (lib/filter (lib/> (lib.metadata/field mp field-id) 5)))
+                    :copy!      #(table-workspace-copy/replace-table-copy!
+                                  table-id
+                                  [{:field_id          field-id
+                                    :name              "Total"
+                                    :base_type         :type/Integer
+                                    :database_type     "INTEGER"
+                                    :database_position 0}])})))))))))
+
+(defn- column-names!
+  "The names of the column `TOTAL`, in any case, that the file of `card` at the tip of `main` of `url` holds."
+  [url card]
+  (set (re-seq #"(?i)\btotal\b" (remote-sync.tu/read-file! url "main" (remote-sync.tu/entity-path! url "main" card)))))
+
+(deftest push-names-copied-column-as-shared-field-test
+  (do-with-synced-column!
+   (fn [{:keys [url collection query copy!]}]
+     (mt/with-temp [:model/Card card {:name "Before the copy" :collection_id (:id collection) :dataset_query query}]
+       (let [{v1 :version} (remote-sync.tu/push! url nil)]
+         (testing "without a copy, a push names the column as the shared Field"
+           (is (= #{"TOTAL"} (column-names! url card))))
+         (copy!)
+         (mt/with-temp [:model/Card card {:name "After the copy" :collection_id (:id collection) :dataset_query query}]
+           (is (=? {:status :success} (remote-sync.tu/push! url v1)))
+           (testing "with a copy whose column differs in case, a push still names the column as the shared Field"
+             (is (= #{"TOTAL"} (column-names! url card))))))))))
+
+(deftest pull-finds-shared-field-of-copied-column-test
+  (do-with-synced-column!
+   (fn [{:keys [url collection table-id query copy!]}]
+     (mt/with-temp [:model/Card card {:name "Pushed" :collection_id (:id collection) :dataset_query query}]
+       (let [{v1 :version} (remote-sync.tu/push! url nil)
+             path          (remote-sync.tu/entity-path! url "main" card)
+             pull-renamed! (fn [base-version old-name new-name]
+                             (remote-sync.tu/commit! url "main"
+                                                     {path (str/replace (remote-sync.tu/read-file! url "main" path)
+                                                                        (str "name: " old-name)
+                                                                        (str "name: " new-name))})
+                             (remote-sync.tu/pull! url base-version {:force? true}))
+             result        (fn [pulled]
+                             {:status (:status pulled)
+                              :card   (t2/select-one-fn :name :model/Card :id (:id card))
+                              :fields (mdb/with-default-worktree-scope
+                                        (t2/select-fn-vec :name :model/Field :table_id table-id))})
+             {v2 :version :as pulled} (pull-renamed! v1 "Pushed" "Pulled")]
+         (testing "without a copy, a pull finds the Field that a card names"
+           (is (= {:status :success :card "Pulled" :fields ["TOTAL"]} (result pulled))))
+         (copy!)
+         (testing "with a copy whose column differs in case, a pull finds the same Field and inserts none"
+           (is (= {:status :success :card "Pulled again" :fields ["TOTAL"]}
+                  (result (pull-renamed! v2 "Pulled" "Pulled again"))))))))))

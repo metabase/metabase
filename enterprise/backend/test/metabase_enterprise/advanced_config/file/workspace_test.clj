@@ -30,7 +30,7 @@
         (try
           (thunk)
           (finally
-            (ws/clear-instance-workspace!)))))))
+            (ws/clear-current-workspace!)))))))
 
 (defn- load-fixture-by-driver [driver]
   (-> (str "metabase_enterprise/workspaces/resources/workspace_config_" (name driver) ".yml")
@@ -89,7 +89,7 @@
           (is (= 1 database-count))
           (testing "the settings hold the translated config; :name and :input_schemas are dropped"
             (is (= {:databases {db-id "mb__isolation_44490_1933"}}
-                   (ws/instance-workspace)))))))))
+                   (ws/current-workspace)))))))))
 
 (deftest re-apply-replaces-the-settings-test
   (testing "re-applying with a different config replaces the settings — no mismatch detection, file is the truth"
@@ -104,7 +104,7 @@
           (advanced-config.file.workspace/apply-workspace-section! section-1)
           (advanced-config.file.workspace/apply-workspace-section! section-2)
           (is (= {:databases {db-2-id "different_schema"}}
-                 (ws/instance-workspace))
+                 (ws/current-workspace))
               "settings reflect the new config, and the first database's schema is cleared"))))))
 
 (deftest unknown-database-name-throws-test
@@ -190,7 +190,7 @@
          {:version 1
           :config {:users [{:first_name "X" :last_name "Y"
                             :email "x@example.com" :password "pw"}]}})
-        (is (nil? (ws/instance-workspace))
+        (is (nil? (ws/current-workspace))
             "no workspace section means no workspace state was set")))))
 
 ;;; ----------------------------------------- per-driver shapes -----------------------------------------

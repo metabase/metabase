@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.api.common :as api]
+   [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -10,8 +11,11 @@
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.transforms.db :as transforms.db]
    [metabase.transforms.models.transform-run :as transform-run]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
@@ -45,6 +49,38 @@
                             count))]
             (counted 1)
             (is (= (counted 2) (counted 6)))))))))
+
+(defn- do-with-transform!
+  "Call `f` with the id of a Transform, and with a function that returns the status, whether it is active, and the
+  message of each of its runs."
+  [f]
+  (mt/with-temp [:model/Transform {transform-id :id} {}]
+    (mt/with-model-cleanup [:model/TransformRun]
+      (f transform-id #(t2/select-fn-vec (juxt :status (comp boolean :is_active) :message)
+                                         :model/TransformRun :transform_id transform-id {:order-by [[:id :asc]]})))))
+
+(deftest a-run-whose-start-event-fails-ends-test
+  (testing "a run whose start event throws does not block the next run of its transform"
+    (do-with-transform!
+     (fn [transform-id runs]
+       (with-redefs [events/publish-event! (fn [_topic _event] (throw (ex-info "The handler failed" {})))]
+         (is (thrown-with-msg? ExceptionInfo #"The handler failed"
+                               (transform-run/start-run! transform-id {:run_method :manual}))))
+       (is (= [[:failed false "The handler failed"]] (runs)))
+       (is (some? (transform-run/start-run! transform-id {:run_method :manual})))))))
+
+(deftest a-run-whose-message-cannot-be-stored-ends-test
+  (testing "a run ends without its message when the app DB refuses the message, as PostgreSQL does one with a NUL"
+    (do-with-transform!
+     (fn [transform-id runs]
+       (let [{run-id :id} (transform-run/start-run! transform-id {:run_method :manual})
+             finish!      (mt/original-fn #'transforms.db/finish-active-run!)]
+         (mt/with-dynamic-fn-redefs [transforms.db/finish-active-run! (fn [run-id changes]
+                                                                        (when (:message changes)
+                                                                          (throw (ex-info "invalid byte sequence" {})))
+                                                                        (finish! run-id changes))]
+           (transform-run/fail-started-run! run-id {:message "bad \u0000 byte"}))
+         (is (= [[:failed false nil]] (runs))))))))
 
 (defn- per-row-can-read?
   "The answer the per-row `:can_read` hydration of a TransformRun gave: its Transform loaded alone and asked."

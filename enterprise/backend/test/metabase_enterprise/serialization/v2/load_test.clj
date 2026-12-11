@@ -3712,7 +3712,7 @@
             (is (= 200 (current-status)))
             (is (= "ws_src" (get-in (t2/select-one :model/Database :id db-id) [:settings :database-workspace-schema]))))
           (finally
-            (ws/clear-instance-workspace!)))))))
+            (ws/clear-current-workspace!)))))))
 
 (deftest import-sets-a-setting-that-is-not-exported-test
   (testing "an import sets a setting that is not exported, other than workspaces-enabled"
@@ -3741,11 +3741,11 @@
                   (is (true? (ws/workspace-mode?)))
                   (is (t2/exists? :model/TableRemapping :database_id db-id)))
                 (testing "true over a stored false leaves workspace mode off"
-                  (ws/clear-instance-workspace!)
+                  (ws/clear-current-workspace!)
                   (import! "true")
                   (is (false? (ws/workspace-mode?))))
                 (finally
-                  (ws/clear-instance-workspace!))))))))))
+                  (ws/clear-current-workspace!))))))))))
 
 (deftest import-changing-workspace-schema-leaves-no-remap-row-to-another-schema-test
   (testing "an import does not change a database's database-workspace-schema, so no remap row points at another schema"

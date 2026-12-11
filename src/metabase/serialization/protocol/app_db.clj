@@ -8,6 +8,7 @@
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.util :as protocol.util]
    [metabase.serialization.spec :as serialization.spec]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -34,9 +35,26 @@
         ref-of   (fn [{:keys [db_id schema name]}] [(db-names db_id) schema name])]
     (protocol.util/rows-by-ref :model/Table refs ref-of rows)))
 
-(defn- select-fields-by-refs
-  "The map from each of the set `refs`, `[db-name schema table-name & field-names]`, to the oldest Field with that ref,
-  with one query per nesting level and batch."
+(def ^:private field-ref-columns
+  "The columns of Fields and their ancestors that make up the ref of a Field."
+  [:id :table_id :parent_id :name])
+
+(defn- call-with-shared-names
+  "Call `thunk`, which reads only the [[field-ref-columns]] of Fields, so that it reads the names of the shared rows. A
+  remote sync worktree whose own copy of a Table has a column in another case reads the copy's name of the Field, and a
+  ref must name the same Field in every worktree."
+  [thunk]
+  (if (mdb/non-default-worktree?)
+    (mdb/with-default-worktree-scope (thunk))
+    (thunk)))
+
+(defn- only-field-ref-columns?
+  "Whether `columns`, nil for every column, are all among the [[field-ref-columns]]."
+  [columns]
+  (and (some? columns) (every? (set field-ref-columns) columns)))
+
+(defn- select-fields-by-shared-refs
+  "[[select-fields-by-refs]] by the names that the worktree this thread works in reads."
   [refs columns]
   (let [cols       (protocol.util/select-columns columns [:id :table_id :parent_id :name])
         tables     (select-tables-by-refs (into #{} (map #(subvec % 0 3)) refs) [:id])
@@ -58,6 +76,19 @@
             (recur (inc depth)
                    (into {} (map (fn [[field-ref row]] [(:id row) field-ref])) level)
                    (merge found level))))))))
+
+(defn- select-fields-by-refs
+  "The map from each of the set `refs`, `[db-name schema table-name & field-names]`, to the oldest Field with that ref,
+  with one query per nesting level and batch, and one more per batch in a remote sync worktree other than the default
+  one for `columns` beyond the [[field-ref-columns]]."
+  [refs columns]
+  (if (or (only-field-ref-columns? columns) (not (mdb/non-default-worktree?)))
+    (call-with-shared-names #(select-fields-by-shared-refs refs columns))
+    (let [ref->id (update-vals (select-fields-by-refs refs [:id]) :id)
+          cols    (protocol.util/select-columns columns [:id])
+          id->row (u/index-by :id (protocol.util/in-batches (set (vals ref->id))
+                                                            #(serialization.db/rows-by-pks :model/Field % cols)))]
+      (into {} (keep (fn [[ref id]] (when-let [row (id->row id)] [ref row]))) ref->id))))
 
 (defn- rows-by-entity-ids
   "The map from each of the set `eids` to the oldest row of `model` in the app DB with that entity id, with only
@@ -197,8 +228,11 @@
   "The store of the application database."
   (reify protocol/Store
     (select-by-pks [_ model pks columns]
-      (let [cols (protocol.util/select-columns columns [(serialization.spec/primary-key model)])]
-        (protocol.util/in-batches pks #(serialization.db/rows-by-pks model % cols))))
+      (let [cols (protocol.util/select-columns columns [(serialization.spec/primary-key model)])
+            rows (fn [] (protocol.util/in-batches pks #(serialization.db/rows-by-pks model % cols)))]
+        (if (and (= :model/Field model) (only-field-ref-columns? columns))
+          (call-with-shared-names rows)
+          (rows))))
     (select-by-refs [_ model refs columns]
       (rows-by-refs model refs columns))
     (select-by-parent-pks [_ model parent-pks columns]

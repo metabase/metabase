@@ -4,6 +4,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.server.middleware.worktree :as mw.worktree]
    [metabase.test :as mt]))
 
@@ -68,3 +69,11 @@
               (is (= mdb/default-worktree-scope (run-middleware admin-id true "0"))))
             (testing "non-admin works in default worktree whatever they checked out"
               (is (= mdb/default-worktree-scope (run-middleware user-id false nil))))))))))
+
+(deftest request-does-not-read-every-worktree-test
+  (testing "a request only asks whether another worktree exists, since reading them all costs more with each worktree"
+    (when config/ee-available?
+      (mt/with-dynamic-fn-redefs [remote-sync/worktrees (fn [] (throw (ex-info "read every worktree" {})))]
+        (is (= {:type :all} (run-middleware (mt/user->id :rasta) false nil)))
+        (mt/with-temp [:model/RemoteSyncWorktree _ {:branch "test-branch"}]
+          (is (= mdb/default-worktree-scope (run-middleware (mt/user->id :rasta) false nil))))))))

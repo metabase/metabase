@@ -9,13 +9,16 @@
   about how the cache backends themselves."
   (:refer-clojure :exclude [get-in])
   (:require
+   [buddy.core.hash :as buddy-hash]
    [clojure.string :as str]
    [java-time.api :as t]
    [medley.core :as m]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.app-db.core :as mdb]
    [metabase.batch-processing.core :as grouper]
    [metabase.cache.core :as cache]
    [metabase.config.core :as config]
+   [metabase.driver.connection :as driver.conn]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
    [metabase.query-processor.middleware.cache-backend.db :as backend.db]
@@ -28,7 +31,9 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [get-in]])
+   [metabase.util.performance :refer [get-in]]
+   [metabase.workspaces.core :as workspaces]
+   [metabase.workspaces.table-remapping :as ws.table-remapping])
   (:import
    (org.eclipse.jetty.io EofException)))
 
@@ -359,6 +364,21 @@
           (fn [metadata]
             (save-results-xform start-time-ns metadata query-hash cache-strategy (rff metadata)))))))
 
+(defn- cache-key
+  "The cache key of `query`. This is the query's hash, unless the thread uses the workspace of a remote sync worktree
+  other than the default one for the query's Database. The key then also depends on the worktree's id, its connection
+  details and its copies of tables, since each of them can change the results."
+  ^bytes [{database-id :database, :as query}]
+  (let [query-hash  (qp.util/query-hash query)
+        worktree-id (when (pos-int? database-id)
+                      (workspaces/workspace-worktree-id database-id))]
+    (if (and worktree-id (not= worktree-id mdb/default-worktree-id))
+      (let [details-hash (hash (driver.conn/worktree-workspace-details database-id))
+            copies-hash  (hash (ws.table-remapping/hash-input-for-worktree-copies-in-database database-id))
+            worktree-key (str "worktree:" worktree-id ":" details-hash ":" copies-hash)]
+        (buddy-hash/sha3-256 (byte-array (concat query-hash (.getBytes worktree-key "UTF-8")))))
+      query-hash)))
+
 (mu/defn- run-query-with-cache :- :any
   [qp                                                 :- fn?
    {:keys [cache-strategy middleware], :as query} :- ::qp.schema/any-query
@@ -366,7 +386,7 @@
   ;; Query will already have `info.hash` if it's a userland query. It's not the same hash, because this is calculated
   ;; after normalization, instead of before. This is necessary to make caching work properly with sandboxed users, see
   ;; #14388.
-  (let [query-hash      (qp.util/query-hash query)
+  (let [query-hash      (cache-key query)
         ignore-cache?   (:ignore-cached-results? middleware)
         [status result] (maybe-serve-cached-results ignore-cache? query-hash cache-strategy rff)]
     (analytics/inc! :metabase-query-processor/cache-lookups

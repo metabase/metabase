@@ -256,7 +256,8 @@
         (mt/with-dynamic-fn-redefs [ssh/include-ssh-tunnel! (fn [details]
                                                               (u/prog1 (original details)
                                                                 (swap! clients conj (:tunnel-client <>))))]
-          (let [pool-spec (#'sql-jdbc.conn/create-pool! (driver.u/ensure-lib-database database))]
+          (let [database  (driver.u/ensure-lib-database database)
+                pool-spec (#'sql-jdbc.conn/create-pool! database (driver.conn/effective-details database))]
             (try
               (is (=? [#(SshClient/.isStarted %)] @clients))
               (#'sql-jdbc.conn/destroy-pool! (:id database) pool-spec)

@@ -2,6 +2,8 @@
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase-enterprise.workspaces.output-schemas :as output-schemas]
+   [metabase.app-db.core :as mdb]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru tru]]))
 
@@ -20,7 +22,7 @@
   :database-local :only)
 
 (defsetting workspaces-enabled
-  (deferred-tru "Whether this instance is a workspace. A transform on a database that has a `database-workspace-schema` writes to that schema instead of to its production table, and later reads of the production table read the workspace copy. A transform on a database that has no `database-workspace-schema` is refused. Not the per-database switch that a parent uses to offer workspaces (`database-enable-workspaces`). Turning this setting off through the settings API, `config.yml`, or `DELETE /api/ee/workspace-instance/current` deletes every table remapping (the record that sends reads to the workspace copy). Unsetting `MB_WORKSPACES_ENABLED` does not. While `MB_WORKSPACES_ENABLED` is set, a write of the other value is refused, a `config.yml` that sets the other value stops Metabase from starting, and `PUT /api/database/:id` and `POST /api/ee/workspace-instance/current` refuse to change a database''s `database-workspace-schema`.")
+  (deferred-tru "Whether this instance is a workspace. A transform on a database that has a `database-workspace-schema` writes to that schema instead of to its production table, and later reads of the production table read the workspace copy. A transform on a database that has no `database-workspace-schema` is refused. Not the per-database switch that a parent uses to offer workspaces (`database-enable-workspaces`). Turning this setting off through the settings API, `config.yml`, or `DELETE /api/ee/workspace-instance/current` deletes every table remapping (the record that sends reads to the workspace copy) of the default worktree. Unsetting `MB_WORKSPACES_ENABLED` does not. While `MB_WORKSPACES_ENABLED` is set, a write of the other value is refused, a `config.yml` that sets the other value stops Metabase from starting, and `PUT /api/database/:id` and `POST /api/ee/workspace-instance/current` refuse to change a database''s `database-workspace-schema`.")
   :type       :boolean
   :default    false
   :visibility :admin
@@ -40,12 +42,20 @@
                                     {:status-code 400})))
                   ;; Delete here, once, on the node that turns workspace mode off, and before the write: a delete that
                   ;; failed after it would leave the rows with workspace mode off. Not in :on-change, which runs on
-                  ;; every node inside whatever transaction first reads the new value.
+                  ;; every node inside whatever transaction first reads the new value. The rows are the default
+                  ;; worktree's: a worktree's own workspace keeps its remappings.
                   (when (and (nil? env-value)
                              (not (true? new-value))
                              (setting/get-value-of-type :boolean :workspaces-enabled))
-                    (table-remapping/delete-all-table-remappings!))
-                  (setting/set-value-of-type! :boolean :workspaces-enabled new-value)))
+                    (mdb/with-default-worktree-scope
+                      (table-remapping/delete-all-table-remappings!)))
+                  (if (and (true? new-value) (not (setting/get-value-of-type :boolean :workspaces-enabled)))
+                    ;; a worktree can have taken a schema of the instance while its workspace was off
+                    (output-schemas/do-with-output-schemas-lock
+                     (fn []
+                       (output-schemas/check-instance-output-schemas-free)
+                       (setting/set-value-of-type! :boolean :workspaces-enabled new-value)))
+                    (setting/set-value-of-type! :boolean :workspaces-enabled new-value))))
   ;; Outside workspace mode a node trusts its cache of the Databases with remappings, and rows may have changed
   ;; while it was in workspace mode. Fires on every node when its settings cache picks up the change.
   :on-change  (fn [_old-value _new-value]

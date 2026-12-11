@@ -25,6 +25,7 @@
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.premium-features.core :as premium-features]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.request.core :as request]
    [metabase.secrets.core :as secret]
    [metabase.settings.core :as setting :refer [defsetting]]
@@ -1354,6 +1355,22 @@
           (is (partial= {"FOO_TABLE.F_NAME" {:name "F_NAME" :display_name "user editable"
                                              :table_name "FOO_TABLE"}}
                         (f (mt/user-http-request :rasta :get 200 (format "database/%d/fields" (mt/id)))))))))))
+
+(deftest fetch-database-fields-active-only-test
+  (mt/with-temp [:model/Database {db-id :id}       {}
+                 :model/Table    {active-id :id}   {:db_id db-id :name "active_table" :active true}
+                 :model/Table    {inactive-id :id} {:db_id db-id :name "inactive_table" :active false}
+                 :model/Field    _                 {:table_id active-id :name "active_field" :active true}
+                 :model/Field    _                 {:table_id active-id :name "inactive_field" :active false}
+                 :model/Field    _                 {:table_id inactive-id :name "field_of_inactive_table" :active true}]
+    (let [field-names (into #{} (map :name) (mt/user-http-request :rasta :get 200 (format "database/%d/fields" db-id)))]
+      (testing "GET /api/database/:id/fields"
+        (testing "lists an active Field of an active Table"
+          (is (contains? field-names "active_field")))
+        (testing "leaves out an inactive Field"
+          (is (not (contains? field-names "inactive_field"))))
+        (testing "leaves out the Fields of an inactive Table"
+          (is (not (contains? field-names "field_of_inactive_table"))))))))
 
 (deftest fetch-database-metadata-include-hidden-test
   ;; NOTE: test for the exclude_uneditable parameter lives in metabase-enterprise.advanced-permissions.common-test
@@ -3961,3 +3978,51 @@
                          (request-statement-count :get 200 path)))]
           (is (= (counts ["S0" "S1"])
                  (counts ["S0" "S1" "S2" "S3" "S4" "S5" "S6" "S7"]))))))))
+
+(deftest a-refused-request-in-a-worktree-changes-and-schedules-nothing-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details (:details (mt/db)) :initial_sync_status "incomplete"}]
+        (let [scheduled (atom 0)
+              row       #(t2/select-one :model/Database :id db-id)
+              before    (row)]
+          (mt/with-dynamic-fn-redefs [quick-task/submit-task!      (fn [_] (swap! scheduled inc) nil)
+                                      sync/schedule-database-sync! (fn [& _] (swap! scheduled inc) nil)]
+            (doseq [action ["stub" "dismiss_spinner" "sync_schema" "rescan_values"]]
+              (testing action
+                (mt/user-http-request :crowberto :post 400 (format "database/%d/%s" db-id action)
+                                      (worktree.tu/worktree-request-options worktree-id) {})
+                (is (= before (row)))
+                (is (zero? @scheduled))))))))))
+
+(deftest database-changes-and-syncs-in-a-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id} {:name "Unchanged" :engine :h2 :details (:details (mt/db))}
+                     :model/Table    {table-id :id} {:db_id db-id}
+                     :model/Field    {field-id :id} {:table_id table-id}
+                     :model/FieldValues _ {:field_id field-id :values [1 2]}]
+        (mt/with-model-cleanup [:model/Database]
+          (let [opts       (worktree.tu/worktree-request-options worktree-id)
+                request    (fn [method url body]
+                             (mt/user-http-request :crowberto method 400 url opts body))
+                db-count   (t2/count :model/Database)
+                changed    "Databases can only be added, changed or deleted in the default worktree."
+                synced     "Syncs and field value scans can only be run in the default worktree."
+                discarded  "Field values can only be discarded in the default worktree."]
+            (testing "a worktree other than the default one can't add, change or delete a Database"
+              (is (= changed (request :post "database" {:name "New" :engine "h2" :details (:details (mt/db))})))
+              (is (= changed (request :post "database/sample_database" {})))
+              (is (= changed (request :put (str "database/" db-id) {:name "Changed"})))
+              (is (= changed (request :put "database/by-name?db=Unchanged" {:name "Changed"})))
+              (is (= changed (request :post (format "database/%d/stub" db-id) {})))
+              (is (= changed (request :post (format "database/%d/dismiss_spinner" db-id) {})))
+              (is (= changed (request :delete (str "database/" db-id) {})))
+              (is (= db-count (t2/count :model/Database)))
+              (is (= "Unchanged" (t2/select-one-fn :name :model/Database :id db-id))))
+            (testing "a worktree other than the default one can't sync or scan a Database"
+              (is (= synced (request :post (format "database/%d/sync_schema" db-id) {})))
+              (is (= synced (request :post (format "database/%d/rescan_values" db-id) {}))))
+            (testing "a worktree other than the default one can't discard field values"
+              (is (= discarded (request :post (format "database/%d/discard_values" db-id) {})))
+              (is (t2/exists? :model/FieldValues :field_id field-id)))))))))

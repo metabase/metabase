@@ -135,7 +135,7 @@
                                     :else                   "incomplete")}
       is-crufty? (assoc :data_layer :hidden))))
 
-(mu/defn- new-table-row :- :map
+(mu/defn new-table-row :- :map
   "The row of a new table in `database`, ready to be synced; `:sample?` is whether `database` is the Sample Database."
   [database          :- ::lib.schema.metadata/database
    table             :- ::sync.schema/table-metadata

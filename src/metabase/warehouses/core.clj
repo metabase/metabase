@@ -1,17 +1,21 @@
 (ns metabase.warehouses.core
   (:require
+   [metabase.warehouses.app-db-copy]
    [metabase.warehouses.db]
    [metabase.warehouses.provider-detection]
    [metabase.warehouses.settings]
    [metabase.warehouses.util]
    [potemkin :as p]))
 
-(comment metabase.warehouses.db/keep-me
+(comment metabase.warehouses.app-db-copy/keep-me
+         metabase.warehouses.db/keep-me
          metabase.warehouses.provider-detection/keep-me
          metabase.warehouses.settings/keep-me
          metabase.warehouses.util/keep-me)
 
 (p/import-vars
+ [metabase.warehouses.app-db-copy
+  transform-database]
  [metabase.warehouses.db
   non-audit-non-destination-databases]
  [metabase.warehouses.provider-detection

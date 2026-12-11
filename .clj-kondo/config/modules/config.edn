@@ -2165,7 +2165,8 @@
            query-processor
            util
            util.classloader
-           warehouses.schema}
+           warehouses.schema
+           workspaces}
    :model-imports #{:model/Card
                     :model/Dashboard
                     :model/Database
@@ -2994,7 +2995,8 @@
            tracing
            users
            util
-           util.config}
+           util.config
+           workspaces}
    :model-imports #{:model/ApiKey :model/User}}
 
   session
@@ -3232,7 +3234,8 @@
                     :model/FieldUserSettings
                     :model/FieldValues
                     :model/Table
-                    :model/TableUserSettings}}
+                    :model/TableUserSettings
+                    :model/TableWorkspaceCopy}}
 
   sync.analyze
   {:team "Querying"
@@ -3818,6 +3821,7 @@
           metabase.warehouse-schema.models.field-values
           metabase.warehouse-schema.models.table
           metabase.warehouse-schema.models.table-user-settings
+          metabase.warehouse-schema.models.table-workspace-copy
           metabase.warehouse-schema.schema
           metabase.warehouse-schema.table
           metabase.warehouse-schema.user-settings}
@@ -3860,7 +3864,8 @@
                     :model/FieldUserSettings
                     :model/FieldValues
                     :model/Table
-                    :model/TableUserSettings}
+                    :model/TableUserSettings
+                    :model/TableWorkspaceCopy}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Database
@@ -3921,7 +3926,7 @@
   workspaces
   {:team "Verification"
    :api #{metabase.workspaces.core metabase.workspaces.table-remapping}
-   :uses #{premium-features}}
+   :uses #{app-db premium-features}}
 
   xrays
   {:team "UX West"
@@ -4008,6 +4013,7 @@
            users
            util
            warehouses
+           workspaces
            enterprise/workspaces}
    :model-imports #{:model/ApiKey
                     :model/Database
@@ -4916,6 +4922,7 @@
            transforms.schema
            util
            warehouses.schema
+           workspaces
            enterprise/custom-viz-plugin
            enterprise/data-testing
            enterprise/dependencies
@@ -5299,8 +5306,10 @@
            sample-data
            settings
            sql-tools
+           transforms
            util
            warehouses
+           warehouses.schema
            warehouses.secrets
            workspaces}
    :model-exports #{:model/Workspace :model/WorkspaceDatabase}

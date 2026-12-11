@@ -8,6 +8,7 @@
    [metabase.config.core :as config]
    [metabase.models.resolution :as models.resolution]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -73,7 +74,13 @@
     :model/QueryExecution
     :model/RemoteSyncTask
     :model/TaskHistory
-    :model/TaskRun})
+    :model/TaskRun
+    ;; The connection details and output schema of a worktree that is a workspace of its own, and the copies its
+    ;; transforms wrote, with their metadata.
+    :model/FieldWorkspaceCopy
+    :model/TableRemapping
+    :model/TableWorkspaceCopy
+    :model/WorkspaceInstanceDatabase})
 
 (def ^:private unscoped-tables
   "The models of other tables, without `worktree_id` or the hook; leave instance-wide data unscoped."
@@ -145,7 +152,6 @@
     :model/SqlParsingShadowDifference
     :model/SsoRelayState
     :model/SupportAccessGrantLog
-    :model/TableRemapping
     :model/TransformJob
     :model/TransformJobRun
     :model/UserKeyValue
@@ -323,3 +329,30 @@
             (testing "entity id names default worktree row in default worktree"
               (is (= main-card-id (mdb/with-default-worktree-scope
                                     (t2/select-one-pk :model/Card :entity_id entity-id)))))))))))
+
+(deftest shared-rows-read-the-same-in-a-worktree-test
+  (testing "a Table and a Field that a worktree changed nothing of read there as in the default worktree, flags included"
+    (doseq [flag (when config/ee-available? [true false])]
+      (testing (str "flags " flag)
+        (mt/with-temp [:model/Table {table-id :id} {:active                  flag
+                                                    :show_in_getting_started flag
+                                                    :is_upload               flag
+                                                    :is_writable             flag
+                                                    :database_require_filter flag}
+                       :model/Field {field-id :id} {:table_id                   table-id
+                                                    :active                     flag
+                                                    :json_unfolding             flag
+                                                    :preview_display            flag
+                                                    :database_indexed           flag
+                                                    :database_is_auto_increment flag
+                                                    :database_is_generated      flag
+                                                    :database_is_nullable       flag
+                                                    :database_is_pk             flag
+                                                    :database_partitioned       flag
+                                                    :database_required          flag}]
+          (worktree.tu/with-worktree [worktree-id]
+            (doseq [[model id] {:model/Table table-id, :model/Field field-id}
+                    :let [in-default (into {} (t2/select-one model :id id))]]
+              (is (= in-default
+                     (select-keys (mdb/with-worktree-scope worktree-id (t2/select-one model :id id))
+                                  (keys in-default)))))))))))

@@ -74,6 +74,8 @@
     :model/Field                             metabase.warehouse-schema.models.field
     :model/FieldUserSettings                 metabase.warehouse-schema.models.field-user-settings
     :model/TableUserSettings                 metabase.warehouse-schema.models.table-user-settings
+    :model/TableWorkspaceCopy                metabase.warehouse-schema.models.table-workspace-copy
+    :model/FieldWorkspaceCopy                metabase.warehouse-schema.models.field-workspace-copy
     :model/FieldValues                       metabase.warehouse-schema.models.field-values
     :model/Glossary                          metabase.glossary.models.glossary
     :model/Sandbox                           metabase-enterprise.sandbox.models.sandbox
@@ -192,7 +194,8 @@
     :model/UserParameterValue                metabase.users.models.user-parameter-value
     :model/ViewLog                           metabase.view-log.models.view-log
     :model/Workspace                         metabase-enterprise.workspaces.models.workspace
-    :model/WorkspaceDatabase                 metabase-enterprise.workspaces.models.workspace-database})
+    :model/WorkspaceDatabase                 metabase-enterprise.workspaces.models.workspace-database
+    :model/WorkspaceInstanceDatabase         metabase-enterprise.workspaces.models.workspace-instance-database})
 
 ;;; !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ;;; !!                                                                                                !!

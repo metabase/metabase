@@ -6,6 +6,7 @@
    [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -71,6 +72,13 @@
   "Map of id to Database for the ids in `database-ids`."
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (app-db/select-batched-map #(t2/select-pk->fn identity :model/Database :id [:in %]) database-ids))
+
+(mu/defn table-id-by-schema-and-name :- [:maybe ::lib.schema.id/table]
+  "The id of the Table named `table-name` in `schema` of the Database with `database-id`, active or not, or nil."
+  [database-id :- ::lib.schema.id/database
+   schema      :- [:maybe :string]
+   table-name  :- :string]
+  (t2/select-one-pk :model/Table :db_id database-id :schema schema :name table-name))
 
 (mu/defn active-table-schemas
   "The set of schemas of the active Tables of the Database with `database-id`."
@@ -285,18 +293,83 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/WorkspaceDatabase :database_id [:in %] :status :unprovisioned) database-ids))
 
+;;; ----------------------------------------- WorkspaceInstanceDatabase -----------------------------------------
+
+(mr/def ::workspace-instance-database.create
+  "What creating a WorkspaceInstanceDatabase takes: its Database, the connection details used in place of the
+  Database's, the output schema, and the id, to keep that of the row it replaces. The sandbox writes the worktree."
+  [:map {:closed true}
+   [:id            {:optional true} pos-int?]
+   [:database_id   ::lib.schema.id/database]
+   [:details       ::warehouses.schema/database.connection-details]
+   [:output_schema ms/NonBlankString]])
+
+(mu/defn worktree-workspace-databases
+  "The WorkspaceInstanceDatabases of the remote sync worktree this thread works in, ordered by Database id."
+  []
+  (t2/select :model/WorkspaceInstanceDatabase {:order-by [[:database_id :asc]]}))
+
+(mu/defn output-schemas-of-other-worktrees :- [:maybe [:set [:tuple ::lib.schema.id/database :string]]]
+  "The `[database-id output-schema]` pairs of the WorkspaceInstanceDatabases of the Databases with `database-ids` in
+  every remote sync worktree but the one this thread works in, or nil when there are none."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (let [worktree-id (app-db/worktree-id)]
+    (app-db/with-all-worktrees-scope
+      (app-db/select-batched-set
+       #(t2/select-fn-set (juxt :database_id :output_schema)
+                          [:model/WorkspaceInstanceDatabase :database_id :output_schema]
+                          :database_id [:in %]
+                          :worktree_id [:not= worktree-id])
+       database-ids))))
+
+(mu/defn database-has-worktree-workspace-databases?
+  "Whether any remote sync worktree has a WorkspaceInstanceDatabase for the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (app-db/with-all-worktrees-scope
+    (t2/exists? :model/WorkspaceInstanceDatabase :database_id database-id)))
+
+(defn copy-worktree-workspace-databases-select
+  "The HoneySQL fragment by which copying the application database reads the WorkspaceInstanceDatabases, each with the
+  `engine` and `is_attached_dwh` of its Database."
+  []
+  {:select [:workspace.* :db.engine :db.is_attached_dwh]
+   :from   [[(t2/table-name :model/WorkspaceInstanceDatabase) :workspace]]
+   :join   [[(t2/table-name :model/Database) :db] [:= :db.id :workspace.database_id]]})
+
+(mu/defn insert-worktree-workspace-databases!
+  "Insert `rows` in the remote sync worktree this thread works in."
+  [rows :- [:sequential {:min 1} ::workspace-instance-database.create]]
+  (t2/insert! :model/WorkspaceInstanceDatabase rows))
+
+(mu/defn delete-worktree-workspace-databases!
+  "Delete the WorkspaceInstanceDatabases of the remote sync worktree this thread works in, returning the number of rows
+  deleted."
+  []
+  (t2/delete! :model/WorkspaceInstanceDatabase))
+
 ;;; ---------------------------------------------- TableRemapping ----------------------------------------------
 
 (mu/defn table-remappings
-  "Every TableRemapping, ordered by id."
+  "Every TableRemapping of the remote sync worktree this thread works in, ordered by id."
   []
   (t2/select :model/TableRemapping {:order-by [[:id :asc]]}))
 
-(mu/defn table-remapping-database-ids :- [:set ::lib.schema.id/database]
-  "The ids of the Databases that have a TableRemapping."
+(mu/defn table-remapping-worktrees :- [:map-of ::lib.schema.id/database [:set pos-int?]]
+  "The ids of the remote sync worktrees that have a TableRemapping of a Database, by the id of the Database."
   []
-  ;; `select-fn-set` returns nil, not #{}, when there are no rows
-  (set (t2/select-fn-set :database_id :model/TableRemapping)))
+  (app-db/with-all-worktrees-scope
+    (u/group-by :database_id :worktree_id conj #{}
+                ;; rows read through the model have no `worktree_id`
+                (t2/query {:select-distinct [:database_id :worktree_id]
+                           :from            [(t2/table-name :model/TableRemapping)]}))))
+
+(mu/defn table-remapping-targets-in-every-worktree :- [:set ::table-spec]
+  "The targets of the TableRemappings of the Database with `database-id`, in every remote sync worktree."
+  [database-id :- ::lib.schema.id/database]
+  (app-db/with-all-worktrees-scope
+    (into #{}
+          (map (fn [row] {:db (:to_db row) :schema (:to_schema row) :table (:to_table_name row)}))
+          (t2/select [:model/TableRemapping :to_db :to_schema :to_table_name] :database_id database-id))))
 
 (mu/defn table-remappings-exist?
   "Whether the Database with `database-id` has a TableRemapping."
@@ -321,8 +394,8 @@
 (mu/defn upsert-table-remapping!
   "Make the TableRemapping from `from-spec` point at `to-spec`: insert it, or update one that points elsewhere, such as
   a row left from an earlier workspace schema. Leaves a row that already points at `to-spec` untouched. Keyed on the
-  unique constraint `(database_id, from_db, from_schema, from_table_name)`: [[app-db/update-or-insert!]] retries the
-  lookup when a concurrent insert wins the race."
+  unique constraint `(database_id, from_db, from_schema, from_table_name, worktree_id)`, in the worktree this thread
+  works in: [[app-db/update-or-insert!]] retries the lookup when a concurrent insert wins the race."
   [database-id :- ::lib.schema.id/database
    from-spec   :- ::table-spec
    to-spec     :- ::table-spec]
@@ -369,6 +442,6 @@
   (t2/delete! :model/TableRemapping :database_id database-id :to_db to-db :to_schema to-schema))
 
 (mu/defn delete-all-table-remappings!
-  "Delete every TableRemapping."
+  "Delete every TableRemapping of the remote sync worktree this thread works in."
   []
   (t2/delete! :model/TableRemapping))

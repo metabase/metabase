@@ -1,5 +1,6 @@
 (ns metabase.transforms.execute
   (:require
+   [metabase.driver.connection :as driver.conn]
    [metabase.indexes.models.table-index :as table-index]
    [metabase.transforms-base.schema :as transforms-base.schema]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -56,12 +57,15 @@
                                     (on-start run-id)))})]
      (try
        ;; the executors log their own failures at ERROR; this one happens before any executor runs
-       (transforms.i/execute! (try (resolve-target transform)
-                                   (catch Throwable t
-                                     (log/errorf "Could not resolve the target of transform %s: %s"
-                                                 (pr-str (:id transform)) (ex-message t))
-                                     (throw t)))
-                              opts)
+       ;; In a remote sync worktree with connection details of its own for the target database, the run writes
+       ;; to it with those details.
+       (driver.conn/with-transform-run
+         (transforms.i/execute! (try (resolve-target transform)
+                                     (catch Throwable t
+                                       (log/errorf "Could not resolve the target of transform %s: %s"
+                                                   (pr-str (:id transform)) (ex-message t))
+                                       (throw t)))
+                                opts))
        (catch Throwable t
          ;; so a caller awaiting the start isn't left hanging on a pre-start failure;
          ;; a no-op when the run had already started and the promise was delivered

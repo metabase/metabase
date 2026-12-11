@@ -179,10 +179,13 @@
     :model/CloudMigration
     :model/Comment
     :model/CommentReaction
-    ;; Workspace and WorkspaceDatabase are runtime-only -- per-instance workspace
-    ;; provisioning state, not portable content. Same rationale as TableRemapping above.
+    ;; Workspace, WorkspaceDatabase, WorkspaceInstanceDatabase and the copy records are runtime-only -- per-instance
+    ;; workspace state, not portable content. Same rationale as TableRemapping above.
     :model/Workspace
     :model/WorkspaceDatabase
+    :model/WorkspaceInstanceDatabase
+    :model/TableWorkspaceCopy
+    :model/FieldWorkspaceCopy
     :model/WorkspaceInstance})
 
 (deftest ^:parallel comprehensive-entity-id-test

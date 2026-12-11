@@ -62,7 +62,7 @@
   (when (seq new-field-metadatas)
     (sync.db/inactive-fields-by-lower-name (u/the-id table) parent-id (map common/canonical-name new-field-metadatas))))
 
-(mu/defn- new-field-rows :- [:sequential :map]
+(mu/defn new-field-rows :- [:sequential :map]
   "The rows to insert for all the Fields of `table` described by `new-field-metadatas`, in database position order."
   [table               :- ::warehouse-schema.schema/table
    new-field-metadatas :- [:maybe [:sequential ::sync.schema/table-metadata-field]]

@@ -221,7 +221,7 @@
           [:model/Card          model      {:type :model :database_id (u/the-id db)}
            :model/PersistedInfo pmodel     {:card_id (u/the-id model) :database_id (u/the-id db) :state "off"}
            :model/Database      unpersisted {:engine :postgres}]
-          (let [refused "Model persistence is not supported on a workspace instance."
+          (let [refused "Model persistence is not supported in a workspace."
                 state   #(t2/select-one-fn :state :model/PersistedInfo :id (u/the-id pmodel))]
             (mt/with-dynamic-fn-redefs [workspaces/workspace-mode? (constantly true)]
               (testing "persisting a card"

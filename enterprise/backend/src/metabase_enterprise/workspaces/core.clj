@@ -1,7 +1,7 @@
 (ns metabase-enterprise.workspaces.core
   "Programmatic API for workspaces.
 
-   Two operational surfaces share this namespace:
+   Three operational surfaces share this namespace:
 
    - **Manager-side state.** Workspaces and their per-database configs live in the
      `:model/Workspace` and `:model/WorkspaceDatabase` rows. Mutations go through
@@ -18,8 +18,13 @@
      change `database-workspace-schema`. The
      `config.yml` `:workspace` section (`metabase-enterprise.advanced-config.file.workspace`)
      sets both from the format that came before these settings.
-     Workspace-aware code (transform target rewriting, table-remapping QP middleware)
-     reads them via [[workspace-mode?]] / [[db-workspace-namespace]].
+
+   - **Worktree-side state.** A remote sync worktree other than the default one has a workspace
+     for each Database it has a `:model/WorkspaceInstanceDatabase` row for. In such a worktree,
+     `POST /current` writes those rows, and neither setting.
+
+   Workspace-aware code (transform target rewriting, table-remapping QP middleware) reads the
+   state of the instance and that of the worktree via [[workspace-mode?]] / [[db-workspace-namespace]].
 
    Per-database lifecycle for the manager-side rows. A create inserts every row
    `provisioning`, and so does an add of one database to an existing workspace.
@@ -73,22 +78,32 @@
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase-enterprise.workspaces.models.workspace :as workspace]
    [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
+   [metabase-enterprise.workspaces.models.workspace-instance-database :as workspace-instance-database]
+   [metabase-enterprise.workspaces.output-schemas :as output-schemas]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase-enterprise.workspaces.settings :as ws.settings]
    [metabase.app-db.cluster-lock :as cluster-lock]
+   [metabase.app-db.core :as app-db]
    [metabase.app-db.sql-errors :as sql-errors]
    [metabase.driver :as driver]
+   [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql :as driver.sql]
+   [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting]
+   [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
+   [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
+   [metabase.warehouses.schema :as warehouses.schema]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -146,16 +161,6 @@
       (and (:db components) (not (:schema components)))
       (assoc :db schema))))
 
-(defn- database-workspace-schema
-  "The trimmed, non-blank `database-workspace-schema` database-local setting of `database`,
-   or nil. A value that is not a string counts as none."
-  [database]
-  ;; `PUT /api/database/:id` stores the value untrimmed. An edit of the app DB can store a value that is not a
-  ;; string.
-  (let [schema (get-in database [:settings :database-workspace-schema])]
-    (when (string? schema)
-      (not-empty (str/trim schema)))))
-
 (defn- workspace-schema-row
   "The update row of `database` that sets its `database-workspace-schema` to `schema`, or drops it for nil."
   [{:keys [id settings]} schema]
@@ -164,16 +169,31 @@
                (assoc settings :database-workspace-schema schema)
                (dissoc settings :database-workspace-schema))})
 
-(defn instance-workspace
-  "The workspace this instance is, as `{:databases {<db-id> <schema>}}`, or nil when
-   the `workspaces-enabled` setting is off."
+(defn- worktree-database
+  "The connection details and output schema that the remote sync worktree this thread works in has for the Database
+   with `db-id`, as `{:database_id :details :output_schema}`, or nil: always in the default worktree."
+  [db-id]
+  (get (workspace-instance-database/worktree-workspace-databases) db-id))
+
+(defn- instance-workspace-of-default-worktree
+  "The workspace of the default worktree, the instance's: see [[current-workspace]]."
   []
   (when (ws.settings/workspaces-enabled)
     {:databases (into {}
                       (keep (fn [database]
-                              (when-let [schema (database-workspace-schema database)]
+                              (when-let [schema (output-schemas/database-workspace-schema database)]
                                 [(:id database) schema])))
                       (ws.db/all-databases))}))
+
+(defn current-workspace
+  "The workspace this instance is, as `{:databases {<db-id> <schema>}}`, or nil when
+   the `workspaces-enabled` setting is off. In a remote sync worktree other than the
+   default one, the workspace of that worktree, or nil when it has none."
+  []
+  (if (app-db/non-default-worktree?)
+    (when-let [rows (not-empty (workspace-instance-database/worktree-workspace-databases))]
+      {:databases (update-vals rows :output_schema)})
+    (instance-workspace-of-default-worktree)))
 
 (defenterprise check-database-workspace-schema-write!
   "EE impl: throw a 400 when a write would change a database's `database-workspace-schema` from `stored-schema` to
@@ -194,9 +214,31 @@
    would change or clear any database's `database-workspace-schema`."
   [schemas]
   (doseq [database (ws.db/all-databases)]
-    (check-database-workspace-schema-write! (database-workspace-schema database)
+    (check-database-workspace-schema-write! (output-schemas/database-workspace-schema database)
                                             (some-> (get schemas (:id database)) str/trim)))
   nil)
+
+(defn- check-output-schemas
+  "Throw a 400 when the workspace of the remote sync worktree this thread works in, the instance's for the default one,
+  cannot write to one of `outputs`, a sequence of `[database-id schema]` pairs."
+  [outputs]
+  (output-schemas/check-output-schema-lengths outputs)
+  (output-schemas/check-output-schemas-free outputs))
+
+(defenterprise do-with-checked-database-settings
+  "EE impl. Ungated like [[workspace-mode?]]: a worktree's workspace writes to its schema whatever the token state."
+  :feature :none
+  [database settings write!]
+  (let [new-schema (output-schemas/normalize-schema (:database-workspace-schema settings))
+        settings   (cond-> settings
+                     new-schema (assoc :database-workspace-schema new-schema))]
+    (if (= new-schema (output-schemas/database-workspace-schema database))
+      (write! settings)
+      (output-schemas/do-with-output-schemas-lock
+       (fn []
+         (app-db/with-default-worktree-scope
+           (check-output-schemas (when new-schema [[(:id database) new-schema]])))
+         (write! settings))))))
 
 (mu/defn set-instance-workspace! :- :nil
   "Make this instance a workspace: set each database's `database-workspace-schema` from
@@ -208,24 +250,30 @@
    later than the flag. On this node, other threads see the flag before the commit.
    When the transaction rolls back, reloads this process's settings cache, so that
    [[workspace-mode?]] matches the stored flag.
-   Throws a 400 for an unknown database id, when this instance manages workspaces, or
-   while `MB_WORKSPACES_ENABLED=false`.
+   Throws a 400 for an unknown database id, for a schema that a remote sync worktree's
+   workspace writes to or whose name is longer than the warehouse keeps, when this
+   instance manages workspaces, or while `MB_WORKSPACES_ENABLED=false`.
    Trims each schema, so a repeat call with `\" ws \"` matches the stored `\"ws\"`
    and keeps the remap rows."
   [schemas :- [:map-of ::lib.schema.id/database ms/NonBlankString]]
   (try
-    (t2/with-transaction [_conn]
-      (let [schemas   (update-vals schemas str/trim)
-            databases (ws.db/all-databases)]
-        (when-let [unknown (seq (remove (set (map :id databases)) (keys schemas)))]
-          (throw (ex-info (str "Unknown database ids: " (pr-str (vec unknown)))
-                          {:status-code 400 :database_ids (vec unknown)})))
-        (let [changed (filterv #(not= (get schemas (:id %)) (database-workspace-schema %)) databases)]
-          (database/update-databases! (mapv #(workspace-schema-row % (get schemas (:id %))) changed) {:databases changed})
-          ;; Rows pointing at the old schema would keep redirecting reads there.
-          (when (seq changed)
-            (table-remapping/delete-table-remappings-of-databases! (mapv :id changed))))
-        (ws.settings/workspaces-enabled! true)))
+    (output-schemas/do-with-output-schemas-lock
+     (fn []
+       (let [schemas   (update-vals schemas str/trim)
+             databases (ws.db/all-databases)]
+         (when-let [unknown (seq (remove (set (map :id databases)) (keys schemas)))]
+           (throw (ex-info (str "Unknown database ids: " (pr-str (vec unknown)))
+                           {:status-code 400 :database_ids (vec unknown)})))
+         (app-db/with-default-worktree-scope
+           (check-output-schemas (seq schemas)))
+         (let [changed (filterv #(not= (get schemas (:id %)) (output-schemas/database-workspace-schema %)) databases)]
+           (database/update-databases! (mapv #(workspace-schema-row % (get schemas (:id %))) changed)
+                                       {:databases changed})
+           ;; Rows pointing at the old schema would keep redirecting reads there.
+           (when (seq changed)
+             (app-db/with-default-worktree-scope
+               (table-remapping/delete-table-remappings-of-databases! (mapv :id changed)))))
+         (ws.settings/workspaces-enabled! true))))
     (catch Throwable e
       ;; The setter puts the flag in this process's settings cache before the commit, and a rollback does not
       ;; undo that. Reload the cache from the app DB.
@@ -233,33 +281,135 @@
       (throw e)))
   nil)
 
+(mr/def ::worktree-workspace-database
+  "One Database of the workspace of a remote sync worktree: its id, the output schema, and the whole connection
+  details that the worktree uses in place of the Database's own."
+  [:map
+   [:database_id ::lib.schema.id/database]
+   [:schema      ms/NonBlankString]
+   [:details     ::warehouses.schema/database.connection-details]])
+
+(defn- check-worktree-details-connect!
+  "Throw a 400 with the driver's reason when `details` do not connect to the warehouse of `database`."
+  [{:keys [id engine]} details]
+  ;; the engine is the Database's own, so an H2 or SQLite one may be tested, as when its own details are edited
+  (when-let [{:keys [message]} (binding [driver.settings/*allow-testing-h2-connections*     true
+                                         driver.settings/*allow-testing-sqlite-connections* true]
+                                 (warehouses/test-database-connection engine details))]
+    (throw (ex-info (str message) {:status-code 400 :database_id id}))))
+
+(defn- close-worktree-pools!
+  "Close the connection pools to the Databases with `database-ids` that this node opened with the details of the remote
+   sync worktree this thread works in, after a write to those details."
+  [database-ids]
+  (sql-jdbc/invalidate-worktree-pools! (app-db/worktree-id) database-ids))
+
+(mu/defn set-worktree-workspace! :- :nil
+  "Give the remote sync worktree this thread works in, which must not be the default one, a workspace of its own for
+   each of `databases`, and for no other Database: it connects to one with those details in place of the Database's
+   own, and its transforms on it write to that output schema. Trims each schema.
+
+   Throws a 400, and changes nothing, in the default worktree, for an unknown database id, for a database named twice,
+   for a router or destination database of database routing, for a schema that another worktree or the instance's own
+   workspace writes to for the database, for a schema name longer than the warehouse keeps, for details that do not
+   connect, and when this instance manages workspaces.
+
+   For each database whose schema changes or that leaves the workspace, deletes the worktree's remappings and copy
+   records, and the checkpoints of its incremental transforms: they are of copies in a schema that the worktree no
+   longer writes to. Closes the worktree's connection pools of each database whose details change or that leaves."
+  [databases :- [:sequential ::worktree-workspace-database]]
+  (when-not (app-db/non-default-worktree?)
+    (throw (ex-info (tru "Only a remote sync worktree other than the default one has connection details of its own.")
+                    {:status-code 400})))
+  (when (ws.db/any-workspace-exists?)
+    (throw (ex-info (tru "This instance manages workspaces, so it can''t run in workspace mode.")
+                    {:status-code 400})))
+  (let [known (ws.db/database-id->database (mapv :database_id databases))]
+    (when-let [unknown (seq (remove known (map :database_id databases)))]
+      (throw (ex-info (str "Unknown database ids: " (pr-str (vec unknown)))
+                      {:status-code 400 :database_ids (vec unknown)})))
+    (when-let [repeated (seq (keep (fn [[id n]] (when (> n 1) id)) (frequencies (map :database_id databases))))]
+      (throw (ex-info (str "Database ids named more than once: " (pr-str (vec repeated)))
+                      {:status-code 400 :database_ids (vec repeated)})))
+    ;; a routed connection goes to the current user's destination, with that Database's own login
+    (doseq [{:keys [database_id]} databases
+            :when (workspace-database/database-routed? (known database_id))]
+      (throw (ex-info (tru
+                       "Database {0} is a router or a destination of database routing, so it can''t have a workspace."
+                       database_id)
+                      {:status-code 400 :database_id database_id})))
+    (doseq [{:keys [database_id details]} databases]
+      (check-worktree-details-connect! (known database_id) details)))
+  (let [rows           (mapv (fn [{:keys [database_id schema details]}]
+                               {:database_id database_id :output_schema (str/trim schema) :details details})
+                             databases)
+        id->row        (u/index-by :database_id rows)
+        changed-in-row (fn [stored column]
+                         (into []
+                               (comp (remove #(= (column %) (column (id->row (:database_id %)))))
+                                     (map :database_id))
+                               stored))]
+    (close-worktree-pools!
+     (output-schemas/do-with-worktree-workspace-lock
+      (fn []
+        (check-output-schemas (map (juxt :database_id :output_schema) rows))
+        (let [stored   (ws.db/worktree-workspace-databases)
+              ;; the remappings of a database name copies in its old schema, which the worktree no longer writes to
+              replaced (changed-in-row stored :output_schema)]
+          (when (seq replaced)
+            (table-remapping/delete-table-remappings-of-databases! replaced)
+            (table-workspace-copy/delete-copies-of-databases! replaced)
+            (transforms/forget-checkpoints! replaced))
+          (workspace-instance-database/replace-worktree-workspace-databases! rows)
+          (changed-in-row stored :details)))))))
+
 (defn delete-stale-table-remappings!
-  "Delete, in one statement, the remap rows of each Database of `changes`, `{:previous-object :object}` maps of its
-  row before and after a write, whose `database-workspace-schema` the write changed from one it had. Those rows point
-  at the old schema and would keep redirecting reads there. A database that had no schema has no rows of its own, and
-  keeps the ones an upgrade carried over."
+  "Delete, in one statement, the default worktree's remap rows of each Database of `changes`, `{:previous-object
+  :object}` maps of its row before and after a write, whose `database-workspace-schema` the write changed from one it
+  had. Those rows point at the old schema and would keep redirecting reads there. A database that had no schema has no
+  rows of its own, and keeps the ones an upgrade carried over."
   [changes]
-  (when-let [database-ids (not-empty (into []
-                                           (comp (filter (fn [{:keys [previous-object object]}]
-                                                           (and (some? (database-workspace-schema previous-object))
-                                                                (not= (database-workspace-schema previous-object)
-                                                                      (database-workspace-schema object)))))
-                                                 (map (comp :id :object)))
-                                           changes))]
-    (table-remapping/delete-table-remappings-of-databases! database-ids))
+  (when-let [database-ids (not-empty
+                           (into []
+                                 (keep (fn [{:keys [previous-object object]}]
+                                         (let [stored (output-schemas/database-workspace-schema previous-object)]
+                                           (when (and stored
+                                                      (not= stored (output-schemas/database-workspace-schema object)))
+                                             (:id object)))))
+                                 changes))]
+    (app-db/with-default-worktree-scope
+      (table-remapping/delete-table-remappings-of-databases! database-ids)))
   nil)
 
-(defn clear-instance-workspace!
-  "Turn `workspaces-enabled` off and delete every `:model/TableRemapping` row.
-   Leaves each database's `database-workspace-schema` in place; it has no effect
-   while the instance is not a workspace. Throws a 400 when `MB_WORKSPACES_ENABLED=true`,
-   since that value wins over the stored one."
+(defn- clear-instance-workspace-of-default-worktree!
+  "[[clear-current-workspace!]] in the default worktree."
   []
   (ws.settings/workspaces-enabled! false)
   ;; The setting's setter deletes the remap rows only when the value changes. Delete
   ;; them here too, so that rows left while the setting was already off also go.
-  (table-remapping/delete-all-table-remappings!)
+  (app-db/with-default-worktree-scope
+    (table-remapping/delete-all-table-remappings!))
   nil)
+
+(defn clear-current-workspace!
+  "Turn `workspaces-enabled` off and delete every `:model/TableRemapping` row of the default worktree.
+   Leaves each database's `database-workspace-schema` in place; it has no effect
+   while the instance is not a workspace. Throws a 400 when `MB_WORKSPACES_ENABLED=true`,
+   since that value wins over the stored one.
+
+   In a remote sync worktree other than the default one, deletes that worktree's workspace,
+   its remappings, its copy records and the checkpoints of its incremental transforms instead,
+   and leaves the instance's alone."
+  []
+  (if (app-db/non-default-worktree?)
+    (do (output-schemas/do-with-worktree-deletion-lock
+         (fn []
+           (table-remapping/delete-all-table-remappings!)
+           (table-workspace-copy/delete-all-copies!)
+           (transforms/forget-checkpoints! nil)
+           (workspace-instance-database/delete-worktree-workspace-databases!)))
+        (sql-jdbc/invalidate-worktree-pools! (app-db/worktree-id)))
+    (clear-instance-workspace-of-default-worktree!)))
 
 (defn translate-instance-workspace-setting!
   "Startup step for the removed `instance-workspace` setting, stored or set by
@@ -267,7 +417,8 @@
    stored nor set by its env var, store each of its databases' schemas as
    `database-workspace-schema`, skipping database ids that no longer exist, then turn
    `workspaces-enabled` on. The remap rows stay: they point at the schemas the old setting
-   named, which are the ones stored. Then delete the stored value, so that only the new
+   named, which are the ones stored. Throws a 400 when a remote sync worktree's workspace
+   writes to one of them. Then delete the stored value, so that only the new
    settings say whether this instance is a workspace. Without this step an upgraded sidecar
    leaves workspace mode, and its transforms write the production tables."
   []
@@ -290,39 +441,105 @@
   nil)
 
 (defenterprise workspace-mode?
-  "EE impl: true iff this instance is a workspace (the `workspaces-enabled` setting
-   is on). Single source of truth for gating features that conflict with workspace
-   remapping (DB routing, impersonation, writeback, CSV upload, model persistence).
-   Use [[db-workspace-namespace]] when you need per-database scoping.
+  "EE impl: true iff this instance is a workspace (the `workspaces-enabled` setting is on), or the remote sync
+   worktree this thread works in has a workspace of its own for any Database. Single source of truth for gating
+   features that conflict with workspace remapping (DB routing, impersonation, writeback, CSV upload, model
+   persistence). Use [[db-workspace-namespace]] when you need per-database scoping.
 
    Deliberately ungated on premium features: a workspace instance may boot from
    `config.yml` or env vars *before* its token is installed; if it is a workspace,
    we refuse incompatible features regardless of token state."
   :feature :none
   []
-  (ws.settings/workspaces-enabled))
+  (or (ws.settings/workspaces-enabled)
+      (boolean (seq (workspace-instance-database/worktree-workspace-databases)))))
 
 (defenterprise workspace-database-exists?
-  "EE impl: whether any WorkspaceDatabase row references the Database with `database-id`.
-   Ungated like [[workspace-mode?]]: rows outlive a lapsed token, and their teardown
-   still connects to the database."
+  "EE impl: whether any WorkspaceDatabase row, or the workspace of any remote sync worktree, references the Database
+   with `database-id`. Ungated like [[workspace-mode?]]: rows outlive a lapsed token, and their teardown still
+   connects to the database."
   :feature :none
   [database-id]
-  (ws.db/database-has-workspace-databases? database-id))
+  (or (ws.db/database-has-workspace-databases? database-id)
+      (ws.db/database-has-worktree-workspace-databases? database-id)))
+
+(defn db-workspace-namespace-of-worktree
+  "The output namespace map `{:db ?, :schema ?}` of the workspace that the remote sync
+   worktree this thread works in has for `db-id`, or nil when it has none: always in
+   the default worktree."
+  [db-id]
+  (when-let [{:keys [output_schema]} (worktree-database db-id)]
+    (when-let [database (ws.db/database db-id)]
+      (expand-output-namespace database output_schema))))
+
+(defn worktree-workspace-id
+  "A number that names the workspace that the remote sync worktree this thread works in has for `db-id`, or nil when it
+   has none. A workspace that is deleted or takes another output schema gives up its number for good."
+  [db-id]
+  ;; the stored row, not [[worktree-database]]: a request can hold the workspace as it was when the request began
+  (some #(when (= db-id (:database_id %)) (:id %)) (ws.db/worktree-workspace-databases)))
+
+(defn do-in-unchanged-worktree-workspace
+  "Call `thunk` in an app-DB transaction and return its value, if [[worktree-workspace-id]] for `db-id` is still
+   `workspace-id`. Throws a 409 otherwise. No write of that workspace commits while `thunk` runs, and runs of other
+   worktrees do not wait for it. Waits minutes when it must, and can call `thunk` again after its transaction rolled
+   back, so `thunk` must write to the app DB only."
+  [db-id workspace-id thunk]
+  (output-schemas/do-with-worktree-record-lock
+   (fn []
+     (when-not (and workspace-id (= workspace-id (worktree-workspace-id db-id)))
+       (throw (ex-info (tru
+                        "The workspace of this worktree changed during the run, so the run is not recorded. Run the transform again.")
+                       {:status-code 409 :database-id db-id})))
+     (thunk))))
+
+(defenterprise workspace-worktree-id
+  "EE impl: the id of the remote sync worktree whose workspace this thread uses for the Database with `db-id`: the
+   worktree it works in when that worktree has a workspace of its own for the Database, else the default worktree.
+   Ungated like [[workspace-mode?]]."
+  :feature :none
+  [db-id]
+  (if (worktree-database db-id)
+    (app-db/worktree-id)
+    app-db/default-worktree-id))
+
+(defenterprise worktrees-deleted!
+  "EE impl: drop the workspaces that the enclosing `with-workspace-cache` read, and close the connection pools of the
+   remote sync worktrees with `worktree-ids`. Ungated like [[workspace-mode?]]: the cleanup does not depend on the
+   token."
+  :feature :none
+  [worktree-ids]
+  (workspace-instance-database/drop-cache!)
+  (run! sql-jdbc/invalidate-worktree-pools! worktree-ids))
+
+(defenterprise worktree-workspace-details
+  "EE impl: the connection details that the remote sync worktree this thread works in uses in place of those of the
+   Database with `db-id`, or nil when it has no workspace of its own for it. Ungated like [[workspace-mode?]]: a
+   worktree's transforms must never write with the Database's own login."
+  :feature :none
+  [db-id]
+  (:details (worktree-database db-id)))
+
+(defn- db-workspace-namespace-of-default-worktree
+  "[[db-workspace-namespace]] of the instance's workspace."
+  [db-id]
+  (when (ws.settings/workspaces-enabled)
+    (when-let [database (ws.db/database db-id)]
+      (some->> (output-schemas/database-workspace-schema database)
+               (expand-output-namespace database)))))
 
 (defn db-workspace-namespace
   "Return the workspace output namespace map `{:db ?, :schema ?}` for `db-id`, or
    `nil` when this instance is not a workspace or the database has no
    `database-workspace-schema`. Either key may be absent depending on the driver's
-   `qualified-name-components`."
+   `qualified-name-components`. In a remote sync worktree with a workspace of its own
+   for `db-id`, the namespace of that workspace."
   [db-id]
-  (when (ws.settings/workspaces-enabled)
-    (when-let [database (ws.db/database db-id)]
-      (some->> (database-workspace-schema database)
-               (expand-output-namespace database)))))
+  (or (db-workspace-namespace-of-worktree db-id)
+      (db-workspace-namespace-of-default-worktree db-id)))
 
 (defn list-remappings
-  "Return all TableRemapping rows, ordered by id."
+  "Return the TableRemapping rows of the remote sync worktree this thread works in, ordered by id."
   []
   (ws.db/table-remappings))
 

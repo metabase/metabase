@@ -3,6 +3,7 @@
   initial sync of each Table."
   (:require
    [malli.util :as mut]
+   [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
    [metabase.util :as u]
@@ -11,6 +12,7 @@
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouse-schema.user-settings :as warehouse-schema.user-settings]
    [metabase.warehouses.models.database :as database]
@@ -31,15 +33,28 @@
   (when (not= (:initial_sync_status table) "complete")
     (table/update-tables! [{:id (u/the-id table) :initial_sync_status "complete"}])))
 
+;; Per-call context: every step of analysis saves the Fields it sampled on its own, with no argument in common.
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *sampled-copy-id*
+  "The id of the Table record of the copy that the analysis on this thread reads in a remote sync worktree other than
+  the default one, or nil when it reads none in particular. Every step of analysis saves through [[update-fields!]],
+  which must not save what it found in one copy to the records of a later one."
+  nil)
+
 (defn update-fields!
   "Apply the Field update `rows` with `opts` through [[field/update-fields!]] in a transaction that first locks their
-  Databases, as a Database delete does, so that sync never holds some of its Fields while waiting for that delete."
+  Databases, as a Database delete does, so that sync never holds some of its Fields while waiting for that delete.
+  In a remote sync worktree other than the default one, where only the analysis of the worktree's own copy of a table
+  runs, the rows go to the copy's records through [[table-workspace-copy/update-analysis!]], for the copy of
+  [[*sampled-copy-id*]]."
   ([rows]
    (update-fields! rows nil))
   ([rows opts]
    (let [rows (vec rows)]
-     (database/call-locking-databases #(when (seq rows) (sync.db/database-ids-of-fields (mapv :id rows)))
-                                      #(field/update-fields! rows opts)))))
+     (if (mdb/non-default-worktree?)
+       (table-workspace-copy/update-analysis! rows *sampled-copy-id*)
+       (database/call-locking-databases #(when (seq rows) (sync.db/database-ids-of-fields (mapv :id rows)))
+                                        #(field/update-fields! rows opts))))))
 
 (defn create-fields!
   "Insert the Field `rows` through [[field/create-fields!]] in a transaction that first locks their Databases, returning

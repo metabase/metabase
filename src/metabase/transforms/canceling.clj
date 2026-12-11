@@ -203,7 +203,7 @@
   "Cancel items that haven't been canceled in two minutes"
   {:saved-class "metabase.transforms.canceling.CancelOldTransformRuns"
    :concurrent? false
-   :worktree-scope :main}
+   :worktree-scope :each}
   [ctx]
   (cancel-old-transform-runs! ctx))
 
@@ -242,21 +242,28 @@
   [^Throwable e :- (ms/InstanceOfClass Throwable)]
   (boolean (some #(instance? TimeoutException %) (u/full-exception-chain e))))
 
+(mu/defn- cancel-requested-runs! :- :nil
+  "Cancel the runs that this process executes and that a request to cancel names, in the remote sync worktree this
+  thread works in."
+  []
+  (run! (fn [{id :run_id request-time :time}]
+          (try
+            ;; Skip silently if the run was deleted between cancelation insert and now
+            ;; — `chan-signal-cancel!` would be a no-op anyway in that case.
+            (when-let [run (transforms.db/run id)]
+              (cancel-run! run request-time))
+            (catch Throwable t
+              (log/error (str "Error canceling " id ": " (ex-message t))))))
+        (wr.cancelation/reducible-canceled-local-runs)))
+
 (defmethod task/init! ::CancelRuns [_]
   (log/info "Scheduling the cancelation background task.")
   ;; does not use the Quartz scheduler
   (.scheduleAtFixedRate scheduler
                         #(try
-                           (run! (fn [cancelation]
-                                   (let [{id :run_id request-time :time} cancelation]
-                                     (try
-                                       ;; Skip silently if the run was deleted between cancelation insert and now
-                                       ;; — `chan-signal-cancel!` would be a no-op anyway in that case.
-                                       (when-let [run (transforms.db/run id)]
-                                         (cancel-run! run request-time))
-                                       (catch Throwable t
-                                         (log/error (str "Error canceling " id ": " (ex-message t)))))))
-                                 (wr.cancelation/reducible-canceled-local-runs))
+                           ;; [[cancel-run!]] does nothing for a run that this process does not execute
+                           (when (seq @connections)
+                             (task/run-in-each-worktree cancel-requested-runs!))
                            (catch Throwable t
                              (if (app-db-checkout-timeout? t)
                                (log/warnf "Could not check for transform runs to cancel: %s" (ex-message t))

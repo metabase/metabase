@@ -9,6 +9,7 @@
    [metabase.collection-items.spec :as collection-items]
    [metabase.collections.models.collection :as collection]
    [metabase.dependencies.core :as dependencies]
+   [metabase.driver.connection :as driver.conn]
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.events.core :as events]
    [metabase.indexes.models.table-index :as table-index]
@@ -284,13 +285,20 @@
             (assoc transform k (boolean (pred transform models-cache db-perms)))))
         transforms))
 
+(defn- runs-in-this-worktree?
+  "Whether `transform` can run in the remote sync worktree this thread works in: the default one, or one with
+   connection details of its own for the transform's target Database, which it writes to its own output schema."
+  [{:keys [target_db_id]}]
+  (or (not (mdb/non-default-worktree?))
+      (boolean (some-> target_db_id driver.conn/connection-worktree-id))))
+
 (def ^:private permission-preds
   "The predicate each permission key of a transform is answered with."
   {:can_read    (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
    :can_write   transform-deletable?
    :can_query   (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
    :can_run     (fn [transform models-cache _db-perms]
-                  (and (not (mdb/non-default-worktree?))
+                  (and (runs-in-this-worktree? transform)
                        (transform-readable? transform models-cache)))})
 
 (mr/def ::permission-key
@@ -752,6 +760,14 @@
   of, a cache no rule reads and no event reports."
   [id->dependencies-json :- [:map-of ::lib.schema.id/transform :string]]
   (transforms.db/set-table-dependencies! id->dependencies-json))
+
+(mu/defn forget-checkpoints! :- :int
+  "Make the next run of every incremental Transform of the remote sync worktree this thread works in read its whole
+  source and write its target anew: those whose target is in one of the Databases with `database-ids`, or all when it is
+  nil. For when the targets are gone, so that a run from the checkpoint would write only the rows after it. Publishes no
+  event: the checkpoint is a state of the runs, not a part of the definition."
+  [database-ids :- [:maybe [:sequential ::lib.schema.id/database]]]
+  (transforms.db/forget-checkpoints-of-target-databases! database-ids))
 
 (defmethod database/delete-for-databases! :model/Transform
   [_model databases]

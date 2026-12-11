@@ -216,4 +216,7 @@
    :model/UserParameterValue
    :model/ViewLog
    :model/Workspace
-   :model/WorkspaceDatabase])
+   :model/WorkspaceDatabase
+   :model/WorkspaceInstanceDatabase
+   :model/TableWorkspaceCopy
+   :model/FieldWorkspaceCopy])

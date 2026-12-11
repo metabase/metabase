@@ -505,7 +505,10 @@
     :model/UserParameterValue
     :model/ViewLog
     :model/Workspace
-    :model/WorkspaceDatabase})
+    :model/WorkspaceDatabase
+    :model/WorkspaceInstanceDatabase
+    :model/TableWorkspaceCopy
+    :model/FieldWorkspaceCopy})
 
 (deftest tracked-models-test
   (let [models (set (spec-test-util/load-models!))]

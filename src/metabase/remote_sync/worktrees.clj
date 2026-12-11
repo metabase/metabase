@@ -30,6 +30,12 @@
   []
   [default-worktree])
 
+(defenterprise non-default-worktree-exists?
+  "Whether a worktree other than the default one exists, which none does without the enterprise code."
+  metabase-enterprise.remote-sync.models.remote-sync-worktree
+  []
+  false)
+
 (defenterprise worktree
   "The worktree with `worktree-id`, or nil."
   metabase-enterprise.remote-sync.models.remote-sync-worktree

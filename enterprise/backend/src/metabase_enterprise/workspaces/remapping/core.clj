@@ -3,10 +3,15 @@
 
    Access methods are defined as a protocol ([[RemappingStore]]). The default implementation
    reads from the `table_remapping` app-DB table via Toucan2. Tests can bind
-   [[*remapping-store*]] with a simple map-backed implementation to avoid DB access."
+   [[*remapping-store*]] with a simple map-backed implementation to avoid DB access.
+
+   A remapping belongs to a remote sync worktree. A read for a Database follows the remappings of the worktree whose
+   workspace this thread uses for it ([[ws/workspace-worktree-id]]): its own when it has a workspace of its own for the
+   Database, else the default worktree's. A write goes to the worktree this thread works in."
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase.app-db.core :as app-db]
    [metabase.workspaces.core :as ws]))
 
 (set! *warn-on-reflection* true)
@@ -21,7 +26,7 @@
    empty-string sentinel before invoking the store. The convenience writers in
    [[metabase-enterprise.workspaces.table-remapping]] do this normalization.
 
-   Writes are idempotent on the `(database_id, from_db, from_schema, from_table_name)`
+   Writes are idempotent on the `(database_id, from_db, from_schema, from_table_name, worktree_id)`
    unique key: duplicate inserts no-op, missing removes return 0."
   ;; reads
   (enabled-for-db?* [store db-id]
@@ -35,8 +40,11 @@
   (get-mapping* [store db-id from-spec]
     "Targeted lookup: return the to-side `::table-spec` for `from-spec`, or nil if no
      matching remap exists. AppDB impl uses an indexed select-one (matches the unique
-     constraint on `(database_id, from_db, from_schema, from_table_name)`); MapStore
+     constraint on `(database_id, from_db, from_schema, from_table_name, worktree_id)`); MapStore
      does a hash-map get. Hot path -- called per-table during sync, so stays O(1) per call.")
+  (targets-in-every-worktree* [store db-id]
+    "The set of to-side `::table-spec`s of the remappings of `db-id` in every remote sync worktree, the copies that
+     sync must never take for warehouse tables.")
   ;; writes
   (insert-mapping!* [store db-id from-spec to-spec]
     "Idempotently ensure the remapping from `from-spec` points at `to-spec`, replacing one that
@@ -61,9 +69,13 @@
    {:db (:to_db row)   :schema (:to_schema row)   :table (:to_table_name row)}])
 
 (defn- may-have-remappings?
-  "False when `db-id` has no TableRemapping as far as this process's cache of the Database ids with remappings
-  knows. Every QP run and every synced table asks, so on an instance without remappings the answer must usually cost
-  no query; see [[table-remapping/database-ids-with-remappings]] for when it queries.
+  "False when the remote sync worktree this thread works in follows no TableRemapping of `db-id`, as far as this
+  process's cache of the Database ids with remappings knows. Every QP run and every synced table asks, so on an
+  instance without remappings the answer must usually cost no query; see
+  [[table-remapping/worktrees-with-remappings-by-database]] for when it queries.
+
+  Outside workspace mode a worktree follows the remappings of the default worktree, so the copies of other worktrees
+  cost it no query.
 
   In workspace mode the answer is always true and the caller queries: transforms on any node insert rows, and a
   node does not see another node's write.
@@ -77,21 +89,31 @@
   `workspaces-enabled` setting that this node sees drops the cache."
   [db-id]
   (or (ws/workspace-mode?)
-      (contains? (table-remapping/database-ids-with-remappings) db-id)))
+      (contains? (get (table-remapping/worktrees-with-remappings-by-database) db-id) app-db/default-worktree-id)))
+
+(defn- do-in-worktree-of-db
+  "Call `thunk` in the remote sync worktree whose remappings a read for the Database with `db-id` follows."
+  [db-id thunk]
+  (app-db/do-with-worktree-scope {:type :worktree :worktree-id (ws/workspace-worktree-id db-id)} thunk))
 
 (defrecord AppDBRemappingStore []
   RemappingStore
   (enabled-for-db?* [_ db-id]
     (and (may-have-remappings? db-id)
-         (ws.db/table-remappings-exist? db-id)))
+         (do-in-worktree-of-db db-id #(ws.db/table-remappings-exist? db-id))))
   (remappings-for-db* [_ db-id]
     (if (may-have-remappings? db-id)
-      (into {} (map row->spec-pair) (ws.db/table-remappings-of-database db-id))
+      (into {} (map row->spec-pair) (do-in-worktree-of-db db-id #(ws.db/table-remappings-of-database db-id)))
       {}))
   (get-mapping* [_ db-id {:keys [db schema table]}]
     (when (may-have-remappings? db-id)
-      (when-let [row (ws.db/table-remapping db-id {:db db :schema schema :table table})]
+      (when-let [row (do-in-worktree-of-db db-id #(ws.db/table-remapping db-id {:db db :schema schema :table table}))]
         {:db (:to_db row) :schema (:to_schema row) :table (:to_table_name row)})))
+  (targets-in-every-worktree* [_ db-id]
+    (if (or (ws/workspace-mode?)
+            (contains? (table-remapping/worktrees-with-remappings-by-database) db-id))
+      (ws.db/table-remapping-targets-in-every-worktree db-id)
+      #{}))
   (insert-mapping!* [_ db-id from-spec to-spec]
     (table-remapping/upsert-table-remapping! db-id from-spec to-spec))
   (remove-mapping!* [_ db-id {:keys [db schema table]}]
@@ -121,6 +143,8 @@
     (get @!mappings db-id {}))
   (get-mapping* [_ db-id from-spec]
     (get-in @!mappings [db-id from-spec]))
+  (targets-in-every-worktree* [_ db-id]
+    (set (vals (get @!mappings db-id {}))))
   (insert-mapping!* [_ db-id from-spec to-spec]
     ;; Like the app-DB store: `from-spec` maps to `to-spec` afterwards, whatever it mapped to
     ;; before. Return the pair that's now in place so the caller sees a truthy result.
@@ -194,6 +218,11 @@
    matching remap exists. Hot path during sync -- O(1) per call."
   [db-id from-spec]
   (get-mapping* *remapping-store* db-id from-spec))
+
+(defn targets-in-every-worktree
+  "The set of to-side `::table-spec`s of the remappings of `db-id` in every remote sync worktree."
+  [db-id]
+  (targets-in-every-worktree* *remapping-store* db-id))
 
 (defn insert-mapping!
   "Idempotently ensure the remapping from `from-spec` points at `to-spec` in the active store. Specs MUST be

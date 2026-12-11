@@ -202,6 +202,11 @@
   []
   (t2/select :model/RemoteSyncWorktree :is_default false {:order-by [[:branch :asc] [:id :asc]]}))
 
+(mu/defn non-default-worktree-exists? :- :boolean
+  "Whether a worktree other than the default one exists."
+  []
+  (t2/exists? :model/RemoteSyncWorktree :is_default false))
+
 (mu/defn worktree-branch :- [:maybe :string]
   "The branch of the worktree with `worktree-id`, or nil."
   [worktree-id :- ms/PositiveInt]

@@ -81,6 +81,17 @@
   (sync.data-sensitivity/scan-table! table)
   (update-fields-last-analyzed! table))
 
+(mu/defn analyze-worktree-copy!
+  "Analyze the recorded copy of a Table in the remote sync worktree this thread works in, and save the results on the
+  copy's records. `table` is the shared Table row with the schema and name of the copy in place of its own. Leaves
+  out the steps of [[analyze-table!]] that save what every worktree reads: the entity type of the Table and the data
+  sensitivity of its Fields."
+  [table :- ::warehouse-schema.schema/table]
+  (sync.fingerprint/fingerprint-table! table)
+  (classify/classify-fields! table)
+  (sync.interestingness/score-fields! table)
+  (update-fields-last-analyzed! table))
+
 (defn- maybe-log-progress [progress-bar-fn]
   (fn [step table]
     (let [progress-bar-result (progress-bar-fn)]

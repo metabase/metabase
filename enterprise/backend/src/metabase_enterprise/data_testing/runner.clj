@@ -50,6 +50,7 @@
    [metabase-enterprise.data-testing.validator :as data-testing.validator]
    [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
@@ -390,9 +391,13 @@
 
   A data test runs on the database's default connection. An action runs on the writable connection, and falls back
   to the default one when none is configured: the login the test runs on is then one that can write to the real
-  tables. A workspace instance is not refused: it runs no action."
+  tables. Not refused when the default connection uses a workspace's login: on a workspace instance, and in a remote
+  sync worktree that has a workspace of its own for `database`. A worktree that has a workspace only for another
+  Database is refused: it connects to `database` with the Database's login, which can write to the real tables."
   [database :- ::lib.schema.metadata/database]
-  (when-not (or (workspaces/workspace-mode?)
+  (when-not (or (driver.conn/connection-worktree-id database)
+                ;; the instance's own workspace: the Database's login is the isolated one
+                (mdb/with-default-worktree-scope (workspaces/workspace-mode?))
                 (seq (driver.conn/details-for-exact-type database :write-data)))
     (throw (data-testing.errors/ex
             ::data-testing.errors/shared-write-login

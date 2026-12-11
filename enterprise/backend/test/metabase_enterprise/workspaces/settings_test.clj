@@ -21,25 +21,25 @@
                       (try
                         (thunk)
                         (finally
-                          (ws/clear-instance-workspace!)))))
+                          (ws/clear-current-workspace!)))))
 
 (deftest workspace-mode?-false-when-workspaces-enabled-is-off-test
   (testing "workspace-mode? is false when workspaces-enabled is off"
-    (ws/clear-instance-workspace!)
+    (ws/clear-current-workspace!)
     (is (false? (ws/workspace-mode?)))))
 
 (deftest workspace-mode?-true-when-workspaces-enabled-is-on-test
   (testing "workspace-mode? flips to true once workspaces-enabled is on"
-    (ws/clear-instance-workspace!)
+    (ws/clear-current-workspace!)
     (is (false? (ws/workspace-mode?)))
     (ws/set-instance-workspace! {})
     (is (true? (ws/workspace-mode?)))))
 
 (deftest workspace-mode?-flips-back-to-false-on-clear-test
-  (testing "workspace-mode? returns to false after clear-instance-workspace!"
+  (testing "workspace-mode? returns to false after clear-current-workspace!"
     (ws/set-instance-workspace! {})
     (is (true? (ws/workspace-mode?)))
-    (ws/clear-instance-workspace!)
+    (ws/clear-current-workspace!)
     (is (false? (ws/workspace-mode?)))))
 
 (deftest workspaces-enabled-refused-on-a-parent-test
@@ -67,11 +67,11 @@
       (is (nil? (ws/db-workspace-namespace other-id))))))
 
 (deftest workspaces-enabled-env-var-test
-  (testing "MB_WORKSPACES_ENABLED turns workspace mode on, and clear-instance-workspace! throws while it is set"
+  (testing "MB_WORKSPACES_ENABLED turns workspace mode on, and clear-current-workspace! throws while it is set"
     (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
       (is (true? (ws/workspace-mode?)))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"MB_WORKSPACES_ENABLED"
-                            (ws/clear-instance-workspace!))))))
+                            (ws/clear-current-workspace!))))))
 
 (deftest workspaces-enabled-env-var-false-refuses-set-test
   (testing "with MB_WORKSPACES_ENABLED=false, set-instance-workspace! refuses instead of reporting success"
@@ -79,7 +79,7 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"MB_WORKSPACES_ENABLED"
                             (ws/set-instance-workspace! {})))
       (testing "and clearing, which matches the env var, is allowed"
-        (is (nil? (ws/clear-instance-workspace!)))))))
+        (is (nil? (ws/clear-current-workspace!)))))))
 
 (deftest parent-guard-ignores-false-test
   (testing "on a parent, writing false (boolean or string) is not refused"
@@ -323,7 +323,7 @@
               (finally
                 (t2/delete! (t2/table-name :model/Setting) :key "instance-workspace")
                 (setting/restore-cache!)
-                (ws/clear-instance-workspace!)))))
+                (ws/clear-current-workspace!)))))
         (testing "MB_INSTANCE_WORKSPACE set, nothing stored"
           (try
             (t2/delete! (t2/table-name :model/Setting) :key "workspaces-enabled")
@@ -333,7 +333,7 @@
               (ws/translate-instance-workspace-setting!)
               (is (= ["ws_old" "PUBLIC__MODE_EXIT_T"] (transform-write-target!))))
             (finally
-              (ws/clear-instance-workspace!))))
+              (ws/clear-current-workspace!))))
         (testing "control: a stored workspaces-enabled wins over the old setting"
           (try
             (ws.settings/workspaces-enabled! false)
@@ -341,4 +341,4 @@
               (ws/translate-instance-workspace-setting!)
               (is (false? (ws/workspace-mode?))))
             (finally
-              (ws/clear-instance-workspace!))))))))
+              (ws/clear-current-workspace!))))))))

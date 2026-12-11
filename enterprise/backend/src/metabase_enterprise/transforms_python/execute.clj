@@ -107,6 +107,7 @@
   [transform {:keys [run-method on-start user-id parent-run]}]
   (try
     (let [message-log                                                (base/empty-message-log)
+          ex-message-fn                                              #(exceptional-run-message message-log %)
           {:keys [target owner_user_id creator_id] transform-id :id} transform
           {driver :engine :as db}                                    (driver.u/lib-database (transforms-base.i/target-db-id transform))
           run-user-id                                                (if (and (= run-method :manual) user-id)
@@ -114,42 +115,45 @@
                                                                        (or owner_user_id creator_id))
           {run-id :id}                                               (transforms.u/try-start-unless-already-running transform-id run-method run-user-id
                                                                                                                     :parent-run parent-run)]
-      (when on-start (on-start run-id))
-      (with-open [_ (open-python-message-update-future! run-id message-log)]
-        (driver.conn/with-write-connection
-          (let [target-type (keyword (:type target))]
-            (tracing/with-span :tasks "task.transform.python"
-              {:transform/id                   transform-id
-               :transform/target-type          (name target-type)
-               :transform/incremental          (transforms-base.u/incremental-target? transform)
-               :transform/full-incremental-run (transforms-base.u/full-incremental-run? transform)
-               :db/id                          (:id db)
-               :db/engine                      (name driver)}
-              (let [conn-spec         (driver/connection-spec driver db)
-                    transform-details {:db-id (:id db) :conn-spec conn-spec :output-schema (:schema target)}
-                    run-fn            (fn [cancel-chan source-range-params]
-                                        (let [result (transforms-base.i/execute-base!
-                                                      transform
-                                                      {:cancelled?           #(boolean (a/poll! cancel-chan))
-                                                       :cancel-chan          cancel-chan
-                                                       :run-id               run-id
-                                                       :source-range-params  source-range-params
-                                                       :message-log          message-log
-                                                       ;; the polling loop can miss a script that ends between polls
-                                                       :on-python-logs       #(save-log-to-transform-run-message! run-id message-log)
-                                                       :with-stage-timing-fn (fn [rid stage thunk]
-                                                                               (transforms.instrumentation/with-stage-timing [rid stage]
-                                                                                 (thunk)))})]
-                                          (save-log-to-transform-run-message! run-id message-log)
-                                          (when-not (= :succeeded (:status result))
-                                            (throw (or (:error result) (ex-info "Transform failed" {:status (:status result)}))))
-                                          result))
-                    ex-message-fn     #(exceptional-run-message message-log %)
-                    result            (transforms.instrumentation/with-stage-timing [run-id [:computation :python-execution]]
-                                        (transforms.u/run-cancelable-transform! run-id transform driver transform-details run-fn :ex-message-fn ex-message-fn))]
-                ;; Post-processing: sync, transform_id, events
-                (transforms-base.u/complete-execution! transform {})
-                {:run_id run-id :result result}))))))
+      (transforms.u/call-ending-run-on-throw!
+       run-id
+       (fn []
+         (when on-start (on-start run-id))
+         (with-open [_ (open-python-message-update-future! run-id message-log)]
+           (driver.conn/with-write-connection
+             (let [target-type (keyword (:type target))]
+               (tracing/with-span :tasks "task.transform.python"
+                 {:transform/id                   transform-id
+                  :transform/target-type          (name target-type)
+                  :transform/incremental          (transforms-base.u/incremental-target? transform)
+                  :transform/full-incremental-run (transforms-base.u/full-incremental-run? transform)
+                  :db/id                          (:id db)
+                  :db/engine                      (name driver)}
+                 (let [conn-spec         (driver/connection-spec driver db)
+                       transform-details {:db-id (:id db) :conn-spec conn-spec :output-schema (:schema target)}
+                       run-fn            (fn [cancel-chan source-range-params]
+                                           (let [result (transforms-base.i/execute-base!
+                                                         transform
+                                                         {:cancelled?           #(boolean (a/poll! cancel-chan))
+                                                          :cancel-chan          cancel-chan
+                                                          :run-id               run-id
+                                                          :source-range-params  source-range-params
+                                                          :message-log          message-log
+                                                          ;; the polling loop can miss a script that ends between polls
+                                                          :on-python-logs       #(save-log-to-transform-run-message! run-id message-log)
+                                                          :with-stage-timing-fn (fn [rid stage thunk]
+                                                                                  (transforms.instrumentation/with-stage-timing [rid stage]
+                                                                                    (thunk)))})]
+                                             (save-log-to-transform-run-message! run-id message-log)
+                                             (when-not (= :succeeded (:status result))
+                                               (throw (or (:error result) (ex-info "Transform failed" {:status (:status result)}))))
+                                             result))
+                       result            (transforms.instrumentation/with-stage-timing [run-id [:computation :python-execution]]
+                                           (transforms.u/run-cancelable-transform! run-id transform driver transform-details run-fn :ex-message-fn ex-message-fn))]
+                   ;; Post-processing: sync, transform_id, events
+                   (transforms-base.u/complete-execution! transform {})
+                   {:run_id run-id :result result}))))))
+       :ex-message-fn ex-message-fn))
     (catch Throwable t
       (log/errorf "Error executing Python transform %s: %s" (pr-str (:id transform)) (ex-message t))
       (throw t))))

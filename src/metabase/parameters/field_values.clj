@@ -2,11 +2,13 @@
   "Code related to fetching FieldValues for Fields to populate parameter widgets. Always used by the field
   values (`GET /api/field/:id/values`) endpoint; used by the chain filter endpoints under certain circumstances."
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.classloader.core :as classloader]
    [metabase.parameters.db :as parameters.db]
    [metabase.util :as u]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-values :as field-values]
+   [metabase.workspaces.table-remapping :as ws.table-remapping]
    [toucan2.core :as t2]))
 
 (declare get-or-create-field-values! get-or-create-field-values-with-hash-input!)
@@ -47,13 +49,24 @@
   (merge (field-values/hash-input-for-impersonation database-id)
          (field-values/hash-input-for-database-routing database-id)))
 
+(defn- worktree-copies-hash-input
+  "The part of the [[hash-input-for-field-values]] of `field`, in the Database with `database-id`, that names the copies
+  that the query for its values can read in the remote sync worktree this thread works in. The query reads the Table of
+  `field`, and with `constraints` also the Tables of those and the ones that join them."
+  [{:keys [table_id] :as _field} database-id constraints]
+  (if (and table_id (empty? constraints))
+    (get (field-values/hash-inputs-for-worktree-copies database-id [table_id]) table_id)
+    (ws.table-remapping/hash-input-for-worktree-copies-in-database database-id)))
+
 (defn- hash-input-in-database
-  "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database."
-  [field database-input constraints extra]
+  "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database
+  and `copies-input` its [[worktree-copies-hash-input]]."
+  [field database-input copies-input constraints extra]
   (let [hash-input (merge
                     {:field-id (u/the-id field)}
                     (field-values/hash-input-for-sandbox field)
                     database-input
+                    copies-input
                     (field-values/hash-input-for-linked-filters field constraints)
                     (when (seq extra) {:extra extra}))]
     (when (every? some? (vals hash-input))
@@ -70,6 +83,8 @@
     - impersonation context.
     - linked-filter constraints (optionally provided).
     - database routing context.
+    - the remote sync worktree and its copy of the field's table, when it has one. With constraints, the worktree and
+      all its copies in the database, when the worktree has a workspace of its own for the database.
     - `extra`, if any — a caller-supplied map whose entries affect query shape but aren't part of
       constraints (e.g. chain-filter's `:via-path`/`:fk-pairs` hints from the card's joins).
 
@@ -79,10 +94,12 @@
   be keyed, because its premium feature is unavailable or it can't be resolved. No cached FieldValues may be served to
   or created for such a user."
   [field & [constraints extra]]
-  (hash-input-in-database field
-                          (database-hash-input (field/field-id->database-id (u/the-id field)))
-                          constraints
-                          extra))
+  (let [database-id (field/field-id->database-id (u/the-id field))]
+    (hash-input-in-database field
+                            (database-hash-input database-id)
+                            (worktree-copies-hash-input field database-id constraints)
+                            constraints
+                            extra)))
 
 (defn- hash-inputs-by-table
   "A function from each of `fields` to its [[hash-input-for-field-values]], computed once per Table and its Database
@@ -98,16 +115,26 @@
         table-id->database-id (merge hydrated (parameters.db/table-database-ids missing))
         database-id->input    (into {} (map (juxt identity database-hash-input))
                                     (set (vals table-id->database-id)))
+        table-id->copies      (into {}
+                                    (mapcat (fn [[database-id table-ids]]
+                                              (field-values/hash-inputs-for-worktree-copies database-id table-ids)))
+                                    (u/group-by val key table-id->database-id))
         table-id->hash-input  (into {}
                                     (map (fn [[table-id table-fields]]
                                            [table-id (hash-input-in-database
                                                       (first table-fields)
                                                       (database-id->input (table-id->database-id table-id))
+                                                      (table-id->copies table-id)
                                                       nil
                                                       nil)]))
                                     table-id->fields)]
     (fn [{:keys [id table_id]}]
       (some-> (table-id->hash-input table_id) (assoc :field-id id)))))
+
+(defn hash-input->key
+  "The `:hash_key` of the advanced FieldValues stored under `hash-input`, a [[hash-input-for-field-values]]."
+  [hash-input]
+  (str (hash hash-input)))
 
 (defn- stored-advanced-field-values
   "A function of a Field id and a hash key that returns the stored advanced FieldValues of that pair, for the pairs of
@@ -118,7 +145,7 @@
                       :when (and input
                                  (not= input {:field-id (:id field)})
                                  (field-values/field-should-have-field-values? field))]
-                  [(:id field) (str (hash input))])
+                  [(:id field) (hash-input->key input)])
         by-pair (when (seq keyed)
                   (into {} (map (juxt (juxt :field_id :hash_key) identity))
                         (parameters.db/advanced-field-values-of-fields (vec (distinct (map first keyed)))
@@ -152,8 +179,19 @@
 ;;; |                                             Advanced FieldValues                                               |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(defn- scan-distinct-values
+  "The rows of `field-values/distinct-values` of `field`. When `hash-input`, the [[hash-input-for-field-values]] they
+  are stored under, names the remote sync worktree this thread works in, that worktree's connection scans them.
+  Otherwise every worktree reads the stored values, so the default worktree's connection scans them: a worktree's own
+  login may read other rows than the Database's."
+  [field hash-input]
+  (:values (if (or (:worktree-id hash-input) (not (mdb/non-default-worktree?)))
+             (field-values/distinct-values field)
+             (mdb/with-default-worktree-scope
+               (field-values/distinct-values field)))))
+
 (defn- fetch-advanced-field-values
-  [field constraints extra]
+  [field hash-input constraints extra]
   (let [{:keys [values has_more_values]}
         (if (seq constraints)
           (do
@@ -162,7 +200,7 @@
              (:id field) constraints (or extra {})))
           ;; No constraints: pull the raw distinct values. `distinct-values` row-caps at
           ;; `*distinct-limit*`; we treat hitting that as `has_more_values`.
-          (let [rows (-> (field-values/distinct-values field) :values)]
+          (let [rows (scan-distinct-values field hash-input)]
             {:values          rows
              :has_more_values (= (count rows) field-values/*distinct-limit*)}))
         ;; Apply the char-length cap and update `has_more_values` if it fires.
@@ -172,15 +210,17 @@
                           has_more_values)}))
 
 (defn prepare-advanced-field-values
-  "Fetch and construct the FieldValues for `field` with type `fv-type`. This does not do any insertion.
+  "Fetch and construct the advanced FieldValues for `field` stored under `hash-input`, its
+   [[hash-input-for-field-values]].
+   This does not do any insertion.
    The human_readable_values of Advanced FieldValues will be automatically fixed up based on the
    list of values and human_readable_values of the full FieldValues of the same field. `extra`, when
    supplied, is caller-side material (e.g. chain-filter's join hints) forwarded to the fetch."
-  ([field hash-key constraints]
-   (prepare-advanced-field-values field hash-key constraints nil))
-  ([field hash-key constraints extra]
+  ([field hash-input constraints]
+   (prepare-advanced-field-values field hash-input constraints nil))
+  ([field hash-input constraints extra]
    (let [{wrapped-values :values :keys [has_more_values]}
-         (fetch-advanced-field-values field constraints extra)
+         (fetch-advanced-field-values field hash-input constraints extra)
          ;; each value in `wrapped-values` is a 1-tuple, so unwrap the raw values for storage
          values                (map first wrapped-values)
          ;; If the full FieldValues of this field have human-readable-values, ensure that we reuse them
@@ -188,14 +228,14 @@
          human-readable-values (field-values/fixup-human-readable-values full-field-values values)]
      {:field_id              (:id field)
       :type                  :advanced
-      :hash_key              hash-key
+      :hash_key              (hash-input->key hash-input)
       :has_more_values       has_more_values
       :human_readable_values human-readable-values
       :values                values})))
 
 (defn- get-or-create-advanced-field-values!
   [field constraints hash-input extra stored]
-  (let [hash-key (str (hash hash-input))
+  (let [hash-key (hash-input->key hash-input)
         ;; look first on this thread: a hit is one SELECT, and handing that to a background
         ;; thread costs more than it saves. Only a miss is worth detaching, because only a
         ;; miss scans the warehouse.
@@ -204,7 +244,7 @@
                 [:advanced (:id field) hash-key]
                 (fn []
                   (field-values/create-advanced-field-values!
-                   (prepare-advanced-field-values field hash-key constraints extra)))))]
+                   (prepare-advanced-field-values field hash-input constraints extra)))))]
     ;; If it's expired, delete then try to re-create it
     (if (some-> fv field-values/advanced-field-values-expired?)
       (do

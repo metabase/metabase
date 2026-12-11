@@ -7,7 +7,10 @@
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.settings :as ws.settings]
    [metabase-enterprise.workspaces.test-util :as ws.tu]
+   [metabase-enterprise.workspaces.worktree-test-util :as ws.worktree.tu]
    [metabase.config.core :as config]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
@@ -20,7 +23,7 @@
       (try
         (thunk)
         (finally
-          (ws/clear-instance-workspace!))))))
+          (ws/clear-current-workspace!))))))
 
 (deftest current-superuser-only-test
   (testing "GET /ee/workspace-instance/current requires data analyst or superuser"
@@ -29,7 +32,7 @@
 
 (deftest current-empty-test
   (testing "GET /ee/workspace-instance/current returns {:data nil} when no workspace is loaded"
-    (mt/with-dynamic-fn-redefs [ws/instance-workspace (constantly nil)]
+    (mt/with-dynamic-fn-redefs [ws/current-workspace (constantly nil)]
       (is (= {:data nil}
              (mt/user-http-request :crowberto :get 200 "ee/workspace-instance/current"))))))
 
@@ -145,9 +148,9 @@
 (deftest delete-current-clears-workspace-test
   (testing "DELETE /ee/workspace-instance/current clears any installed workspace"
     (ws/set-instance-workspace! {})
-    (is (some? (ws/instance-workspace)))
+    (is (some? (ws/current-workspace)))
     (mt/user-http-request :crowberto :delete 204 "ee/workspace-instance/current")
-    (is (nil? (ws/instance-workspace)))))
+    (is (nil? (ws/current-workspace)))))
 
 (deftest delete-current-drops-table-remappings-test
   (testing "DELETE /ee/workspace-instance/current drops any TableRemapping rows"
@@ -174,6 +177,35 @@
         (mt/user-http-request :crowberto :delete 204 "ee/workspace-instance/current")
         (is (false? (ws.settings/workspaces-enabled)))
         (is (not (t2/exists? :model/TableRemapping :id remapping-id)))))))
+
+(deftest copies-left-in-former-output-schema-are-not-synced-test
+  (doseq [[change leave!] {"deletes its workspace"
+                           (fn [options _database]
+                             (mt/user-http-request :crowberto :delete 204 "ee/workspace-instance/current" options))
+                           "takes another output schema"
+                           (fn [options {:keys [id details]}]
+                             (mt/user-http-request :crowberto :post 200 "ee/workspace-instance/current" options
+                                                   {:databases [{:database_id id :schema "mb__isolation_b" :details details}]}))}]
+    (testing (str "a remote sync worktree that " change)
+      (ws.worktree.tu/do-with-warehouse!
+       ["CREATE TABLE PUBLIC.ORDERS (ID INT)"
+        "CREATE SCHEMA \"mb__isolation_a\""
+        "CREATE SCHEMA \"mb__isolation_b\""
+        "CREATE TABLE \"mb__isolation_a\".PUBLIC__ORDERS (ID INT)"]
+       (fn [database]
+         (worktree.tu/with-worktree [worktree-id]
+           (ws.worktree.tu/own-workspace! worktree-id database "mb__isolation_a")
+           (ws.worktree.tu/remap! worktree-id database "mb__isolation_a" "ORDERS")
+           (ws.worktree.tu/record-copy! worktree-id database "ORDERS")
+           (let [synced-tables (fn []
+                                 (sync/sync-database! (:id database))
+                                 (t2/select-fn-set (juxt :schema :name) :model/Table
+                                                   :db_id (:id database) :active true))]
+             (testing "before that, a sync leaves its copy out"
+               (is (= #{["PUBLIC" "ORDERS"]} (synced-tables))))
+             (leave! (worktree.tu/worktree-request-options worktree-id) database)
+             (testing "after that, a sync still leaves out the copy in the former output schema"
+               (is (= #{["PUBLIC" "ORDERS"]} (synced-tables)))))))))))
 
 (deftest post-current-repeat-with-padded-schema-keeps-table-remappings-test
   (testing "A repeat POST /ee/workspace-instance/current with a padded schema stores it trimmed and keeps the remap rows"
@@ -213,7 +245,7 @@
           tag       (:tag config/mb-version-info)]
       (is (string? tag) "premise: the build has a release tag")
       (testing "200"
-        (mt/with-dynamic-fn-redefs [ws/instance-workspace (constantly nil)]
+        (mt/with-dynamic-fn-redefs [ws/current-workspace (constantly nil)]
           (let [resp (mt/user-http-request-full-response :crowberto :get 200 "ee/workspace-instance/current")]
             (is (= tag (release resp)))
             (is (nil? (ws-header resp))))))
@@ -232,7 +264,7 @@
             (is (= (str "Unknown database ids: [" Integer/MAX_VALUE "]") (:body resp)))
             (is (= tag (release resp)))))
         (testing "500"
-          (mt/with-dynamic-fn-redefs [ws/instance-workspace (fn [] (throw (ex-info "boom" {})))]
+          (mt/with-dynamic-fn-redefs [ws/current-workspace (fn [] (throw (ex-info "boom" {})))]
             (let [resp (mt/user-http-request-full-response :crowberto :get 500 "ee/workspace-instance/current")]
               (is (=? {:message "boom"} (:body resp)))
               (is (= tag (release resp)))))))

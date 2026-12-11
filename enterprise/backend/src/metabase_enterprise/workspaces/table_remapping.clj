@@ -49,16 +49,21 @@
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping]
+   [metabase-enterprise.workspaces.output-schemas :as output-schemas]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
+   [metabase.app-db.core :as app-db]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
+   [metabase.workspaces.core :as workspaces]))
 
 (set! *warn-on-reflection* true)
 
@@ -363,6 +368,40 @@
   [db-id]
   (table-remapper db-id))
 
+;;; The physical table of a Table follows the remappings, not the copy records: a run writes the remapping first, and a
+;;; run that fails to describe its copy leaves no record. So the remappings decide whether FieldValues belong to the
+;;; worktree, and the ids of the records tell one state of the copies from the next.
+
+(defn- own-workspace?
+  "Whether the remote sync worktree this thread works in is not the default one and has a workspace of its own for the
+  Database with `database-id`, so that its remappings are no other worktree's."
+  [database-id]
+  (and (app-db/non-default-worktree?)
+       (= (app-db/worktree-id) (workspaces/workspace-worktree-id database-id))))
+
+(defn- worktree-copies-hash-input [copy-ids]
+  {:worktree-id (app-db/worktree-id), :table-copy-ids (set copy-ids)})
+
+(defenterprise hash-inputs-for-worktree-copies
+  "Enterprise impl. Ungated on premium features like [[workspace-remap-schema+name]]: the worktree reads its copies
+  whatever the token says."
+  :feature :none
+  [database-id table-ids]
+  (if-not (and (seq table-ids) (own-workspace? database-id))
+    {}
+    (let [remap (table-remapper database-id)]
+      (into {}
+            (for [{:keys [id copy_id] :as table} (table-workspace-copy/tables-with-copy-ids (vec table-ids))
+                  :when (remap (select-keys table [:schema :name]))]
+              [id (worktree-copies-hash-input (when copy_id [copy_id]))])))))
+
+(defenterprise hash-input-for-worktree-copies-in-database
+  "Enterprise impl. Ungated like [[hash-inputs-for-worktree-copies]]."
+  :feature :none
+  [database-id]
+  (when (own-workspace? database-id)
+    (worktree-copies-hash-input (table-workspace-copy/copy-ids-of-database database-id))))
+
 (defn all-mappings-for-db
   "Return all remappings for a given database as a map of `from-spec` to `to-spec`,
    each a `::table-spec` (`{:db :schema :table}`).
@@ -381,24 +420,41 @@
   ;; The store's `exists?` check, not [[ws.remapping/enabled-for-db?]]: sync must not honour `*skip-remapping?*`.
   (boolean (ws.remapping/enabled-for-db?* ws.remapping/*remapping-store* db-id)))
 
+(defn- other-workspace-schema?
+  "Whether `schema` has the name of a workspace's schema and is not `own-schema`, the one that the instance's own
+   workspace writes to. Ignores case in the comparison with `own-schema`, as a warehouse can."
+  [own-schema schema]
+  (and (driver.u/workspace-isolated-schema? schema)
+       (not= (u/lower-case-en schema) (some-> own-schema u/lower-case-en))))
+
 (defenterprise filter-workspace-side-tables
   "Enterprise impl of the table-list filter. Drops tuples whose `(schema, name)`
-   matches the to-side of any active `TableRemapping` row for `db-id`. Workspace
+   matches the to-side of a `TableRemapping` row for `db-id` in any remote sync worktree. Workspace
    isolation tables show up in `describe-database` because the connection has
    GRANT on the isolation schema, but they must not become `:model/Table` rows —
-   canonical Tables back them via remap. Like the read-side hook, deliberately
-   ungated on premium features: if rows exist, the filter must apply. See DEV-1898."
+   canonical Tables back them via remap. While the instance is a workspace, also drops the tuples in every
+   workspace schema but the Database's own: the copies of a worktree's workspace stay there after the workspace,
+   with its remappings, is gone. While it is not, `metabase.driver.sync/include-schema?` leaves all those schemas out.
+   Like the read-side hook, deliberately ungated on premium features: if rows exist, the filter must apply. See
+   DEV-1898."
   :feature :none
   [tuples db-id]
   ;; Storage rows carry the `""` sentinel for absent slots; sync tuples carry
   ;; `nil` (e.g. MySQL `:schema` is always nil). Denormalize both sides so the
   ;; comparison matches across the boundary.
-  (let [to-pairs (into #{}
-                       (map (fn [to-spec] [(denormalize-level (:schema to-spec)) (:table to-spec)]))
-                       (vals (all-mappings-for-db db-id)))]
-    (if (empty? to-pairs)
-      tuples
-      (into #{} (remove (fn [t] (contains? to-pairs [(denormalize-level (:schema t)) (:name t)]))) tuples))))
+  ;; The copies of every worktree: sync runs in the default worktree, and a worktree's copy is no warehouse table
+  ;; either.
+  (let [to-pairs   (into #{}
+                         (map (fn [to-spec] [(denormalize-level (:schema to-spec)) (:table to-spec)]))
+                         (ws.remapping/targets-in-every-worktree db-id))
+        own-schema (when (some #(driver.u/workspace-isolated-schema? (:schema %)) tuples)
+                     (output-schemas/database-workspace-schema (ws.db/database db-id)))
+        drop?      (fn [{:keys [schema name]}]
+                     (or (contains? to-pairs [(denormalize-level schema) name])
+                         (other-workspace-schema? own-schema schema)))]
+    (if (some drop? tuples)
+      (into #{} (remove drop?) tuples)
+      tuples)))
 
 (defenterprise expand-schema-names-with-workspace
   "Enterprise impl: augment a `:schema-names` list with `to_schema` values for
@@ -576,7 +632,7 @@
 (mu/defn add-mapping!
   "Idempotently ensure a remapping row exists, via the active store.
 
-   Idempotent on the unique key `(database_id, from_db, from_schema, from_table_name)`:
+   Idempotent on the unique key `(database_id, from_db, from_schema, from_table_name, worktree_id)`:
    a duplicate is a no-op, and a row from `from-spec` that points elsewhere is updated to
    `to-spec`, so a run repairs a row a schema change left behind. Concurrent-insert races
    are handled portably by [[metabase.app-db.core/update-or-insert!]]. Returns truthy when

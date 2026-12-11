@@ -400,7 +400,7 @@
                 (is (nil? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
               (testing "premise: the instance is in workspace mode, so running the action itself is refused"
                 (is (ws/workspace-mode?))
-                (is (= "Actions is not supported on a workspace instance."
+                (is (= "Actions is not supported in a workspace."
                        (mt/user-http-request :crowberto :post 400 (str "action/" action-id "/execute")
                                              {:parameters parameters}))))
               (let [created (mt/user-http-request :crowberto :post 200 "ee/action-test" (body action-id))]

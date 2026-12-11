@@ -284,7 +284,9 @@
                                    (< (:fingerprints-attempted stats-acc) max-refingerprint-field-count)))))
 
 (mu/defn refingerprint-field!
-  "Refingerprint a field"
-  [field :- ::warehouse-schema.schema/field]
-  (let [table (field/table field)]
-    (fingerprint-fields! table [field])))
+  "Refingerprint `field` from a sample of its Table, or of `table`, its Table under the schema and name of a copy."
+  ([field :- ::warehouse-schema.schema/field]
+   (refingerprint-field! field (field/table field)))
+  ([field :- ::warehouse-schema.schema/field
+    table :- ::warehouse-schema.schema/table]
+   (fingerprint-fields! table [field])))
