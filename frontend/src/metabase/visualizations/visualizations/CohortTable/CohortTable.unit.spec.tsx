@@ -70,26 +70,34 @@ const setup = ({
   > = jest.fn();
   const onRender: jest.MockedFunction<VisualizationProps["onRender"]> =
     jest.fn();
+  const visualizationIsClickable = jest.fn<
+    boolean,
+    Parameters<VisualizationProps["visualizationIsClickable"]>
+  >(() => isClickable);
   const series = createMockSingleSeries(
     createMockCard({ display: "cohort", visualization_settings: settings }),
     createMockDataset({ data: createMockDatasetData({ cols, rows }) }),
   );
 
-  const { unmount } = renderWithProviders(
-    <CohortTable
-      {...createMockVisualizationProps({
-        series: [series],
-        rawSeries: [series],
-        settings: getComputedSettingsForSeries([series]),
-        visualizationIsClickable: () => isClickable,
-        onRender,
-        onVisualizationClick,
-        onHoverChange,
-      })}
-    />,
-  );
+  const props = createMockVisualizationProps({
+    series: [series],
+    rawSeries: [series],
+    settings: getComputedSettingsForSeries([series]),
+    visualizationIsClickable,
+    onRender,
+    onVisualizationClick,
+    onHoverChange,
+  });
+  const { unmount, rerender } = renderWithProviders(<CohortTable {...props} />);
 
-  return { onVisualizationClick, onHoverChange, onRender, unmount };
+  return {
+    onVisualizationClick,
+    onHoverChange,
+    onRender,
+    visualizationIsClickable,
+    unmount,
+    rerender: () => rerender(<CohortTable {...props} />),
+  };
 };
 
 const getRow = (name: RegExp) => screen.getByRole("row", { name });
@@ -146,6 +154,23 @@ describe("CohortTable", () => {
     expect(screen.getByRole("rowheader", { name: "Pro" })).toBeInTheDocument();
   });
 
+  it("says there are no results for an empty result", () => {
+    setup({ rows: [] });
+
+    expect(screen.getByText("No results")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("doesn't render its cells again when the host renders it again", () => {
+    const { visualizationIsClickable, rerender } = setup();
+    // The table asks this once for each cell it renders.
+    visualizationIsClickable.mockClear();
+
+    rerender();
+
+    expect(visualizationIsClickable).not.toHaveBeenCalled();
+  });
+
   describe("warnings", () => {
     it("explains the blank cells of cohorts that haven't reached a period", () => {
       const { onRender } = setup();
@@ -154,6 +179,17 @@ describe("CohortTable", () => {
         warnings: [
           "Later cohorts have had less time to come back, so their later periods are blank. That is not missing data.",
         ],
+      });
+    });
+
+    it("reports them again on every render, since the host forgets them", () => {
+      const { onRender, rerender } = setup();
+      onRender.mockClear();
+
+      rerender();
+
+      expect(onRender).toHaveBeenLastCalledWith({
+        warnings: [expect.stringContaining("Later cohorts")],
       });
     });
 

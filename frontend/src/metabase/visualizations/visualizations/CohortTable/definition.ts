@@ -1,3 +1,4 @@
+import Color from "color";
 import { t } from "ttag";
 
 import { color } from "metabase/ui/colors";
@@ -35,6 +36,18 @@ const isTooltipColumn = (value: unknown): value is CohortTooltipColumn =>
   typeof value.name === "string" &&
   typeof value.title === "string";
 
+const isColor = (value: unknown): value is string => {
+  if (typeof value !== "string") {
+    return false;
+  }
+  try {
+    Color(value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export const COHORT_TABLE_SETTINGS: CompleteSettingDefinitions<
   Series,
   CohortTableSettings
@@ -69,8 +82,7 @@ export const COHORT_TABLE_SETTINGS: CompleteSettingDefinitions<
     },
     widget: "color",
     getDefault: () => color("core-brand"),
-    isValid: (_series, settings) =>
-      typeof settings["cohort.color"] === "string",
+    isValid: (_series, settings) => isColor(settings["cohort.color"]),
   },
   "cohort.color_scale": {
     getSection: () => t`Display`,
@@ -122,7 +134,6 @@ export const COHORT_TABLE_DEFINITION: VisualizationDefinition = {
   identifier: "cohort",
   iconName: "table2",
   hidden: true,
-  noHeader: true,
   disableVisualizer: true,
   // TODO: the download captures only the visible part of a grid that scrolls
   // inside its card. Turn it on once the full capture built for small

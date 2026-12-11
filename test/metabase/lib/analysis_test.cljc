@@ -282,7 +282,8 @@
       (is (=? {:joins       [{:alias      "starts"
                               :strategy   :inner-join
                               :fields     [[:field {:join-alias "starts"} (meta/id :orders :user-id)]]
-                              :stages     [{:aggregation [[:min {:name "cohort"}
+                              :stages     [{:filters     [[:not-null {} [:field {} (meta/id :orders :user-id)]]]
+                                            :aggregation [[:min {:name "cohort"}
                                                            [:field {:temporal-unit :week} (meta/id :orders :created-at)]]]
                                             :breakout    [[:field {} (meta/id :orders :user-id)]]}]
                               :conditions [[:>= {}
@@ -337,12 +338,12 @@
                                           :cohorts.start  {:name "Bought a widget", :conditions [is-widget]}
                                           :cohorts.return {:name nil, :conditions [over-ten]}))]
         (is (mr/validate ::lib.schema/query query))
-        (is (=? {:starts  {:filters [[:expression {} "cohorts.start"]]}
+        (is (=? {:starts  {:filters [[:expression {} "cohorts.start"] [:not-null {} some?]]}
                  :returns {:filters [[:expression {} "cohorts.return"]]}
                  :periods {:expressions absent, :filters absent}}
                 (stages query)))))
     (testing "an event that isn't set is any event"
-      (is (=? {:starts  {:filters [[:expression {} "cohorts.start"]]}
+      (is (=? {:starts  {:filters [[:expression {} "cohorts.start"] [:not-null {} some?]]}
                :returns {:filters absent}}
               (stages (analysis/->mbql (assoc analysis
                                               :cohorts.start  {:conditions [is-widget]}
@@ -350,7 +351,7 @@
     (testing "the base query's filters apply to starts, returns and periods"
       (let [query (analysis/->mbql (assoc analysis :base-query (lib/filter base is-widget)))]
         (is (mr/validate ::lib.schema/query query))
-        (is (=? {:starts  {:filters [[:= {} some? "Widget"]]}
+        (is (=? {:starts  {:filters [[:= {} some? "Widget"] [:not-null {} some?]]}
                  :returns {:filters [[:= {} some? "Widget"]]}
                  :periods {:filters [[:= {} some? "Widget"]]}}
                 (stages query)))))))

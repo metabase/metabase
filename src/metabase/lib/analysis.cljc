@@ -261,6 +261,9 @@
         ;; TODO: the queries below read the events once each, as joined sub-queries. Make them named CTEs once
         ;; every supported driver compiles them (`:stage-ctes`), so the database can read the events once.
         starts        (-> start-events
+                          ;; Events with no person would form one more person, who never comes back: a join
+                          ;; doesn't match a missing person to itself.
+                          (lib/filter (lib/not-null person-column))
                           (lib/aggregate (named (lib/min period) "cohort"))
                           (lib/breakout person-column))
         returns       (-> return-events

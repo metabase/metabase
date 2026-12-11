@@ -10,6 +10,7 @@ import type {
 import { isOneOf } from "metabase-types/guards";
 
 import { getTableQuery } from "../base-query";
+import { findColumnByUniqueKey } from "../columns";
 import { SegmentedControlWidget } from "../components/SegmentedControlWidget";
 import { EventDefinitionWidget } from "../components/event-definition/EventDefinitionWidget";
 import { isJsEventDefinition, readEventDefinition } from "../event-definition";
@@ -113,10 +114,20 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
   }),
   // The cohort table has its own base color, among its display settings.
   getColorSlots: () => [],
-  getDrillVizSettings: ({ granularity }) => {
-    const units = Lib.describeTemporalUnit(granularity, 2);
+  getDrillVizSettings: (settings, baseQuery) => {
+    const units = Lib.describeTemporalUnit(settings.granularity, 2);
+    const person = findColumnByUniqueKey(baseQuery, settings["columns.person"]);
+    const personInfo =
+      person !== undefined ? Lib.displayInfo(baseQuery, -1, person) : null;
     return {
       column_settings: {
+        // The planner joins the people in, and a joined column's own title
+        // starts with the name of its join.
+        ...(personInfo !== null && {
+          [getColumnKey({ name: personInfo.name })]: {
+            column_title: personInfo.displayName,
+          },
+        }),
         // A cohort is the start of a period, so its time of day says nothing.
         [getColumnKey({ name: COHORT_COLUMN })]: {
           column_title: t`Cohort`,

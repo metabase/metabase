@@ -119,6 +119,7 @@ describe("COHORTS_CONFIG.getDrillVizSettings", () => {
         ),
       ).toEqual({
         column_settings: {
+          [getColumnKey({ name: "USER_ID" })]: { column_title: "User ID" },
           [getColumnKey({ name: "cohort" })]: {
             column_title: "Cohort",
             time_enabled: null,

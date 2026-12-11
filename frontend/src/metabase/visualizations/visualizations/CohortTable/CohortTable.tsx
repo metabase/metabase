@@ -1,15 +1,21 @@
 import cx from "classnames";
-import { useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo } from "react";
 import { c, t } from "ttag";
 
 import { Box, UnstyledButton, useMantineTheme } from "metabase/ui";
 import { assignLazily } from "metabase/utils/merge-lazily";
+import NoResultsView from "metabase/visualizations/components/Visualization/NoResultsView";
 import type { VisualizationProps } from "metabase/visualizations/types";
 import type { ColumnSettings, DatasetColumn } from "metabase-types/api";
 
 import S from "./CohortTable.module.css";
 import { COHORT_TABLE_DEFINITION } from "./definition";
-import type { CohortCellColors, CohortTableSettings } from "./types";
+import type {
+  CohortCellColors,
+  CohortColumns,
+  CohortGrid,
+  CohortTableSettings,
+} from "./types";
 import {
   formatCellValue,
   formatCohortLabel,
@@ -34,30 +40,16 @@ const CohortTableComponent = ({
   onHoverChange,
 }: VisualizationProps) => {
   const [{ data }] = rawSeries;
-  // The computed settings are typed loosely. COHORT_TABLE_SETTINGS gives each
-  // of these keys a default and checks its stored value.
-  const cohortSettings = settings as CohortTableSettings;
-  const valueFormat = cohortSettings["cohort.value_format"];
-  const tooltipColumns = cohortSettings["cohort.tooltip_columns"];
-  const baseColor = cohortSettings["cohort.color"];
-  const colorScale = cohortSettings["cohort.color_scale"];
-  const showInitialCount = cohortSettings["cohort.show_initial_count"];
-  const density = cohortSettings["cohort.density"];
-
-  const surfaceColor = useMantineTheme().fn.themeColor(
-    "background_page-primary",
-  );
+  const tooltipColumns = getCohortSettings(settings)["cohort.tooltip_columns"];
   const columns = useMemo(() => getCohortColumns(data.cols), [data.cols]);
   const grid = useMemo(
     () => pivotCohorts(data, tooltipColumns),
     [data, tooltipColumns],
   );
-  const scaleMaxes = useMemo(
-    () => getScaleMaxes(grid, valueFormat, colorScale),
-    [grid, valueFormat, colorScale],
-  );
 
   const hasBlankCells = hasUnreachedPeriods(grid);
+  // With no dependencies: the host forgets its warnings whenever the series or
+  // the settings change, and only reports a change of them.
   useEffect(() => {
     onRender({
       warnings: hasBlankCells
@@ -66,11 +58,67 @@ const CohortTableComponent = ({
           ]
         : [],
     });
-  }, [onRender, hasBlankCells]);
+  });
 
   if (columns === null) {
     return null;
   }
+  if (grid.rows.length === 0) {
+    return <NoResultsView />;
+  }
+
+  return (
+    <CohortGridView
+      grid={grid}
+      columns={columns}
+      settings={settings}
+      visualizationIsClickable={visualizationIsClickable}
+      onVisualizationClick={onVisualizationClick}
+      onHoverChange={onHoverChange}
+    />
+  );
+};
+
+const getCohortSettings = (settings: VisualizationProps["settings"]) =>
+  // The computed settings are typed loosely. COHORT_TABLE_SETTINGS gives each
+  // of the cohort keys a default and checks its stored value.
+  settings as CohortTableSettings;
+
+type CohortGridViewProps = Pick<
+  VisualizationProps,
+  | "settings"
+  | "visualizationIsClickable"
+  | "onVisualizationClick"
+  | "onHoverChange"
+> & {
+  grid: CohortGrid;
+  columns: CohortColumns;
+};
+
+// Memoized because the host renders the chart again on every hover, and a
+// table by day has thousands of cells. None of these props change then.
+const CohortGridView = memo(function CohortGridView({
+  grid,
+  columns,
+  settings,
+  visualizationIsClickable,
+  onVisualizationClick,
+  onHoverChange,
+}: CohortGridViewProps) {
+  const cohortSettings = getCohortSettings(settings);
+  const valueFormat = cohortSettings["cohort.value_format"];
+  const baseColor = cohortSettings["cohort.color"];
+  const colorScale = cohortSettings["cohort.color_scale"];
+  const showInitialCount = cohortSettings["cohort.show_initial_count"];
+  const density = cohortSettings["cohort.density"];
+
+  const surfaceColor = useMantineTheme().fn.themeColor(
+    "background_page-primary",
+  );
+  const scaleMaxes = useMemo(
+    () => getScaleMaxes(grid, valueFormat, colorScale),
+    [grid, valueFormat, colorScale],
+  );
 
   const getColumnSettings = (column: DatasetColumn): ColumnSettings =>
     settings.column?.(column) ?? { column };
@@ -170,7 +218,7 @@ const CohortTableComponent = ({
       </Box>
     </Box>
   );
-};
+});
 
 const getCellLabel = (cohort: string, period: string, value: string) =>
   c(
