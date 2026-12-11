@@ -27,9 +27,10 @@ import {
   commitDraft,
   editPill,
   pickColumn,
+  pickExternalEditor,
   pickOperator,
 } from "./actions";
-import { getInputRange, readDraft } from "./read";
+import { getDraftRange, getInputRange, readDraft } from "./read";
 import type { DraftStep } from "./types";
 
 describe("addListValues", () => {
@@ -52,6 +53,7 @@ const SUBTOTAL: FilterColumn = {
   label: "Subtotal",
   icon: "int",
 };
+const COUNT: FilterColumn = { value: "count", label: "Count", icon: "sum" };
 const STATUS: FilterColumn = {
   value: "status",
   label: "Status",
@@ -145,10 +147,11 @@ describe("draft actions", () => {
       expect(getTokensByTree(editor)).toEqual([[]]);
     });
 
-    it("commits a filter with no values", () => {
+    it("commits a filter with no values at its operator step", () => {
       const filter = mockFilter("status", "is-empty");
-      const { editor, context } = setupPill(filter);
+      const { editor, context, read } = setupPill(filter);
       editPill(context, editor, 0);
+      expect(read()).toMatchObject({ step: "operator" });
       expect(commitDraft(context, editor, getCaretDraft(editor))).toBe(true);
       expect(findDraft(editor)).toBeNull();
       expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
@@ -346,6 +349,23 @@ describe("draft actions", () => {
         expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
       },
     );
+  });
+
+  describe("pick external editor", () => {
+    it("opens the editor where the draft was when its tree is left empty", () => {
+      const { editor, context, openExternalEditor } = setupEditor({
+        tokensByTree: [[mockPill(mockFilter("id", ">", "1"))]],
+      });
+      pickColumn(context, editor, { from: 1, to: 1 }, COUNT, 1);
+      const range = getDraftRange(getCaretDraft(editor));
+      pickExternalEditor(context, editor, range, "custom-expression", 1);
+      expect(editor.state.doc.content.size).toBe(1);
+      expect(openExternalEditor).toHaveBeenCalledWith({
+        editor: "custom-expression",
+        pos: 1,
+        targetTree: 1,
+      });
+    });
   });
 
   describe("pick operator", () => {

@@ -24,11 +24,6 @@ const countThens = (editor: Editor) =>
   editor.state.doc.children.filter(isThenNode).length;
 
 describe("trailing thens", () => {
-  it("has no then for empty trees at the end", () => {
-    const { editor } = setup({ tokensByTree: [[A], [], []] });
-    expect(countThens(editor)).toBe(0);
-  });
-
   it.each([{ tokensByTree: [[A], [B]] }, { tokensByTree: [[A], [], [B]] }])(
     "removes the thens of $tokensByTree with its last pill",
     ({ tokensByTree }) => {

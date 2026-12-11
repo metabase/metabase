@@ -157,7 +157,8 @@ export const pickExternalEditor = <F>(
   editor.commands.deleteRange(range);
   openExternalEditor({
     editor: externalEditor,
-    pos: range.from,
+    // not `range.from`: the deletion can also remove a `then` left at the end
+    pos: editor.state.selection.from,
     targetTree,
   });
 };
