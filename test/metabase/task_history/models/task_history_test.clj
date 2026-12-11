@@ -192,6 +192,16 @@
                     :fqns      string?
                     :exception (mt/malli=? [:sequential string?])}]
                   logs)))))
+    (testing "the innermost cause of a long exception chain is kept"
+      (let [task-name (mt/random-name)
+            chain     (reduce (fn [cause i] (Exception. (str "wrapper " i) cause))
+                              (Exception. "innermost cause")
+                              (range 15))]
+        (task-history/with-task-history {:task task-name}
+          (log/error chain "error message"))
+        (let [{[{:keys [exception]}] :logs} (t2/select-one :model/TaskHistory :task task-name)]
+          (is (some #(re-find #"^Caused by: java.lang.Exception: innermost cause" %) exception))
+          (is (some #(re-find #"more causes cut" %) exception)))))
     (testing "debug/trace are elided"
       (let [task-name (mt/random-name)]
         (task-history/with-task-history {:task task-name}
