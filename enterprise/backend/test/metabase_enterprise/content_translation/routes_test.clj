@@ -5,6 +5,7 @@
    [clojure.data.csv :as csv]
    [clojure.test :refer :all]
    [metabase-enterprise.content-translation.utils :as ct-utils]
+   [metabase.embedding.jwt-test :as jwt-test]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
    [metabase.util.random :as u.random]
@@ -216,3 +217,12 @@
         (mt/assert-has-premium-feature-error
          "Content translation"
          (mt/user-http-request :rasta :get 402 "ee/content-translation/dictionary?locale=sv"))))))
+
+(deftest dictionary-refuses-preview-token-test
+  (mt/with-premium-features #{:content-translation}
+    (mt/with-temporary-setting-values [embedding-secret-key (u.random/secure-hex 32)]
+      (doseq [token [(jwt-test/unsecured-token {:resource {:question 1} :params {}})
+                     (jwt/sign {:resource {:question 1} :params {}} (u.random/secure-hex 32))]]
+        (is (string?
+             (client/client :get 400 (str "ee/content-translation/dictionary/" token) :locale "de")))
+        (is (map? (mt/user-http-request :crowberto :get 200 "ee/content-translation/dictionary" :locale "de")))))))

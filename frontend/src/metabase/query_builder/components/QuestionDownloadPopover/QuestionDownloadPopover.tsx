@@ -45,6 +45,7 @@ const BaseQuestionDownloadPopover = ({
   variant = "subtle",
   floating,
   formatPreference,
+  params,
 }: BaseQuestionDownloadPopoverProps) => {
   const { uuid, token } = useEmbeddingEntityContext();
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
@@ -57,6 +58,7 @@ const BaseQuestionDownloadPopover = ({
     uuid,
     token,
     visualizationSettings,
+    params,
   });
 
   return (

@@ -1,6 +1,11 @@
 import { setupBasename } from "__support__/basename";
 import { createMockMetadata } from "__support__/metadata";
 import { mockIsEmbeddingSdk } from "metabase/embedding-sdk/mocks/config-mock";
+import * as embeddingConfig from "metabase/embedding/config";
+import {
+  overrideRequests,
+  rewriteEmbedPreviewUrl,
+} from "metabase/embedding/lib/override-requests-for-embeds";
 import Question from "metabase-lib/v1/Question";
 import type { EntityToken } from "metabase-types/api/entity";
 import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
@@ -72,6 +77,43 @@ describe("getDatasetParams - embed question (token-based)", () => {
   afterEach(() => {
     jest.restoreAllMocks();
     setLocationSearch("");
+  });
+
+  it.each(["guest", "static"] as const)(
+    "downloads %s preview questions through the authenticated endpoint",
+    async (embedType) => {
+      jest.spyOn(embeddingConfig, "isEmbedPreview").mockReturnValue(true);
+      await mockIsEmbeddingSdk(embedType === "guest");
+      setLocationSearch("?text=stale");
+      const params = getDatasetParams({
+        type: "csv",
+        question,
+        result,
+        token: TOKEN,
+        params: { text: "changed" },
+      });
+      expect(new URLSearchParams(params.params).get("parameters")).toBe(
+        JSON.stringify({ text: "changed" }),
+      );
+      const request = { method: "GET", url: params.url, data: {} } as const;
+      const transformed = await overrideRequests({ ...request, embedType });
+      expect(
+        await rewriteEmbedPreviewUrl({ ...request, ...transformed }),
+      ).toEqual({ url: `/api/preview_embed/card/${TOKEN}/query/csv` });
+    },
+  );
+
+  it("keeps public question downloads on the embed URL", () => {
+    jest.spyOn(embeddingConfig, "isEmbedPreview").mockReturnValue(false);
+    expect(
+      getDatasetParams({
+        type: "csv",
+        question,
+        result,
+        token: TOKEN,
+        params: {},
+      }).url,
+    ).toBe(`/embed/question/${TOKEN}.csv`);
   });
 
   it("uses caller-provided params for guest embeds (EMB-1549)", async () => {

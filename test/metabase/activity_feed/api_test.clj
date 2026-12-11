@@ -5,11 +5,15 @@
    [java-time.api :as t]
    [metabase.activity-feed.api :as activity-feed.api]
    [metabase.content-verification.models.moderation-review :as moderation-review]
+   [metabase.embedding.jwt-test :as jwt-test]
    [metabase.events.core :as events]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.query-processor.util :as qp.util]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.tiles.api-test :as tiles.api-test]
    [metabase.util :as u]
    [toucan2.core :as t2]))
 
@@ -435,7 +439,7 @@
     (mt/with-test-user :crowberto
       (mt/with-model-cleanup [:model/RecentViews]
         (mt/with-temp [:model/Card {card-id :id} {:creator_id (mt/user->id :crowberto)}]
-          (doseq [ctx [:dashboard :dashboard-subscription]]
+          (doseq [ctx [:dashboard :dashboard-subscription :embedded-dashboard]]
             (events/publish-event! :event/card-query {:user-id (mt/user->id :crowberto) :card-id card-id :context ctx}))
           (is (empty? (filter (comp #{card-id} :id)
                               (:recents (mt/user-http-request :crowberto :get 200 "activity/recents?context=views"))))))))))
@@ -450,6 +454,15 @@
                           {:collection_is_remote_synced 1}
                           {:authority_level "official"}
                           {:authority_level "official" :collection_is_remote_synced true}]))))))
+
+(deftest ordinary-map-tile-query-records-recent-test
+  (mt/with-test-user :crowberto
+    (mt/with-model-cleanup [:model/RecentViews]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (events/publish-event! :event/card-query {:user-id (mt/user->id :crowberto)
+                                                  :card-id card-id :context :map-tiles})
+        (is (some (comp #{card-id} :id)
+                  (:recents (mt/user-http-request :crowberto :get 200 "activity/recents?context=views"))))))))
 
 (deftest recent-views-verified-status-test
   (testing "moderated_status reflects a verified moderation review (metabase#18021)"
@@ -467,3 +480,18 @@
                        :recents
                        (filter (comp #{(:id card)} :id))
                        first))))))))
+
+(deftest preview-dashboard-tiles-excluded-from-recents-test
+  (mt/with-temporary-setting-values [enable-embedding-modular true synchronous-batch-updates true]
+    (mt/with-model-cleanup [:model/RecentViews]
+      (mt/with-temp [:model/Dashboard dashboard {}
+                     :model/Card card {:dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :people)))}
+                     :model/DashboardCard dashcard {:card_id (:id card) :dashboard_id (:id dashboard)}]
+        (let [before (:recents (mt/user-http-request :crowberto :get 200 "activity/recents?context=views"))
+              token (jwt-test/unsecured-token {:resource {:dashboard (:id dashboard)} :params {} :_embedding_params {}})]
+          (mt/user-http-request :crowberto :get 200
+                                (format "preview_embed/tiles/dashboard/%s/dashcard/%d/card/%d/1/1/1"
+                                        token (:id dashcard) (:id card))
+                                :latField (tiles.api-test/encoded-lat-field-ref)
+                                :lonField (tiles.api-test/encoded-lon-field-ref))
+          (is (= before (:recents (mt/user-http-request :crowberto :get 200 "activity/recents?context=views")))))))))

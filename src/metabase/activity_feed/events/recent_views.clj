@@ -52,7 +52,7 @@
       ;; we don't want to count dashboard or subscription card views, document cards, cards run as another chart's
       ;; dynamic goal, or Metabot reading a card
       (when (and user-id
-                 (not (#{:dashboard :dashboard-subscription :dynamic-goal :metabot} context))
+                 (not (#{:dashboard :dashboard-subscription :dynamic-goal :metabot :embedded-dashboard} context))
                  (not (activity-feed.db/card-document-id card-id)))
         (recent-views/update-users-recent-views! user-id :model/Card card-id :view)))
     (catch Throwable e

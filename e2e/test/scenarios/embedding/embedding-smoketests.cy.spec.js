@@ -219,11 +219,12 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
         cy.findByText("Preview").click();
       });
 
-      cy.document().then((doc) => {
-        const iframe = doc.querySelector("iframe");
-
+      H.getEmbeddedPageUrl({
+        resource: { question: ORDERS_QUESTION_ID },
+        params: {},
+      }).then(({ url, qs, onBeforeLoad }) => {
         cy.signOut();
-        cy.visit(iframe.src);
+        cy.visit(url, { qs, onBeforeLoad });
 
         cy.findByTestId("embed-frame").contains("37.65");
 
@@ -260,7 +261,7 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
         );
 
         cy.log("Visit the embedding url generated with the old token");
-        cy.visit(iframe.src);
+        cy.visit(url, { qs, onBeforeLoad });
         cy.findByTestId("embed-frame").findByText(
           "Message seems corrupt or manipulated",
         );
