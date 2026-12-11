@@ -133,6 +133,8 @@
    :model/McpQueryHandle
    :model/McpSessionLog
    :model/McpToolCallLog
+   :model/MetadataSyncHashCache
+   :model/MetadataSyncMergedHash
    :model/MetabotConversation
    :model/MetabotFeedback
    :model/MetabotGroupLimit

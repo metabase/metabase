@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
+  setupGetCardEndpoint,
   setupGetCardEndpointError,
   setupGetDataTestEndpoint,
   setupGetDataTestEndpointError,
@@ -44,6 +45,8 @@ const { trackSimpleEvent } = jest.requireMock<{
 
 const MISSING_TEST_ID = 99;
 const SLOW_TEST_ID = 98;
+const SLOW_CARD_ID = 5;
+const SLOW_CARD_TEST_ID = 97;
 const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
@@ -83,6 +86,19 @@ function setup({
     "card",
     createMockCardTest({ id: SLOW_TEST_ID, card_id: 1 }),
     { delay: SLOW_RESPONSE_DELAY },
+  );
+  setupGetCardEndpoint(
+    SLOW_CARD_ID,
+    createMockCard({ id: SLOW_CARD_ID, type: "metric", name: "Churn" }),
+    { delay: SLOW_RESPONSE_DELAY },
+  );
+  setupGetDataTestEndpoint(
+    "card",
+    createMockCardTest({
+      id: SLOW_CARD_TEST_ID,
+      card_id: SLOW_CARD_ID,
+      name: "Churn counts cancellations",
+    }),
   );
   if (runError) {
     setupRunDataTestEndpointError("card", test.id, runError);
@@ -192,6 +208,41 @@ describe("CardTestOverviewPage", () => {
 
     expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
     expect(screen.queryByTestId("card-test-overview")).not.toBeInTheDocument();
+  });
+
+  it("shows a loading indicator, not the previous test, while another test of the metric loads", async () => {
+    const { router } = setup();
+    expect(
+      await screen.findAllByText("Revenue ignores refunds"),
+    ).not.toHaveLength(0);
+
+    act(() => {
+      router?.navigate(Urls.dataStudioMetricTest(1, SLOW_TEST_ID));
+    });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Revenue ignores refunds"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a test of another metric with that metric, not the previous one, when the metric loads after the test", async () => {
+    const { router } = setup();
+    expect(await screen.findByRole("link", { name: "Revenue" })).toBeVisible();
+
+    act(() => {
+      router?.navigate(
+        Urls.dataStudioMetricTest(SLOW_CARD_ID, SLOW_CARD_TEST_ID),
+      );
+    });
+
+    expect(
+      await screen.findAllByText("Churn counts cancellations"),
+    ).not.toHaveLength(0);
+    expect(
+      screen.queryByRole("link", { name: "Revenue" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Churn" })).toBeInTheDocument();
   });
 
   it("says when the test has never run", async () => {

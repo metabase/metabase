@@ -44,6 +44,11 @@
   []
   (t2/select-fn-set :id :model/Collection :authority_level "official"))
 
+(mu/defn remote-synced-collection-ids
+  "The IDs of the remote-synced Collections."
+  []
+  (t2/select-fn-set :id :model/Collection :is_remote_synced true))
+
 (mu/defn routed-child-database-ids
   "The IDs of the Databases that are routing destinations."
   []

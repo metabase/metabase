@@ -3,11 +3,15 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
+   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.data-testing.validator :as data-testing.validator]
    [metabase.driver :as driver]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.sql-parsing.core :as sql-parsing]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.sql-tools.macaw.references]
+   [metabase.test :as mt]
    [metabase.util :as u])
   (:import
    (clojure.lang ExceptionInfo)))
@@ -215,6 +219,8 @@
                             :rows    [{"ID" 1}]}]
                           source))))))
 
+;;; ----------------------------------- Replacement-map construction -----------------------------------
+
 (deftest a-qualifier-that-names-no-table-of-the-query-is-refused-with-the-aliasing-advice-test
   (let [inputs       [(declared-input "PUBLIC" "PEOPLE") (declared-input "PUBLIC" "ORDERS")]
         expectations [{:type :empty :name "none" :sql "SELECT * FROM UNREFERENCED_TARGET"}]]
@@ -229,8 +235,6 @@
       (is (thrown-with-msg?
            ExceptionInfo #"^The test could not point the query under test at test tables; these reference\(s\) remain: CUSTOMERS\. A column qualifier must name a table or alias that the query reads in FROM or a JOIN\. Give each table an alias and qualify its columns by the alias"
            (validate inputs expectations "SELECT CUSTOMERS.ID FROM PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID"))))))
-
-;;; ----------------------------------- Replacement-map construction -----------------------------------
 
 (deftest same-table-name-in-two-schemas-test
   (let [inputs       [(declared-input "SALES" "ORDERS") (declared-input "ARCHIVE" "ORDERS")]
@@ -332,3 +336,61 @@
            (try (rewrite-fn "SELECT * FROM {{output}}")
                 nil
                 (catch Exception e e)))))))
+
+;;; ------------------------------------------- End to end -------------------------------------------
+
+(deftest ^:mb/driver-tests case-mismatched-run-must-not-report-on-real-data-test
+  (testing "a run whose rewrite misses must refuse rather than report a result read from real tables"
+    (mt/test-drivers (data-testing.test-util/data-test-drivers)
+      (let [mp                            (mt/metadata-provider)
+            {schema :schema, table :name} (lib.metadata/table mp (mt/id :people))
+            target                        "mb_remapping_probe_case_mismatch"]
+        (mt/with-temp [:model/Transform {transform-id :id :as transform}
+                       {:source {:type  :query
+                                 :query (lib/native-query
+                                         mp (str "SELECT id, name FROM " (data-testing.test-util/qualified schema (u/lower-case-en table))))}
+                        :target {:type     "table"
+                                 :schema   schema
+                                 :name     target
+                                 :database (mt/id)}}]
+          (mt/with-temp [:model/TransformTest transform-test
+                         {:transform_id transform-id
+                          :inputs       [{:table  {:schema schema :name table}
+                                          :format :sql
+                                          :sql    "SELECT -1 AS id, 'fixture' AS name"}]
+                          :expectations [{:type :empty
+                                          :name "the output holds only the fixture row"
+                                          :sql  (str "SELECT * FROM " (data-testing.test-util/qualified schema target) " WHERE id <> -1")}]}]
+            ;; The declared input names the table as sync reports it; the transform names it in
+            ;; lower case. Refusing the run is a fine answer. Reporting :failed is not — it means
+            ;; the fixture was ignored and the expectation was measured against real rows.
+            (let [outcome (try
+                            (data-testing.test-util/run-as-admin! :transform transform transform-test)
+                            (catch Exception e
+                              {:refused (ex-message e)}))]
+              (is (not= {:status :failed} outcome)
+                  (str "driver=" driver/*driver* " outcome=" (pr-str outcome))))))))))
+
+(deftest ^:mb/driver-tests target-table-is-never-created-test
+  (testing "a run leaves no trace in the warehouse: the transform's target is never materialized"
+    (mt/test-drivers (data-testing.test-util/data-test-drivers)
+      (let [mp                            (mt/metadata-provider)
+            {schema :schema, table :name} (lib.metadata/table mp (mt/id :people))
+            target                        "mb_remapping_probe_target"]
+        (mt/with-temp [:model/Transform {transform-id :id :as transform}
+                       {:source {:type  :query
+                                 :query (lib/native-query mp (str "SELECT id, name FROM " (data-testing.test-util/qualified schema table)))}
+                        :target {:type     "table"
+                                 :schema   schema
+                                 :name     target
+                                 :database (mt/id)}}
+                       :model/TransformTest transform-test
+                       {:transform_id transform-id
+                        :inputs       [{:table  {:schema schema :name table}
+                                        :format :sql
+                                        :sql    "SELECT -1 AS id, 'fixture' AS name"}]
+                        :expectations [{:type :empty
+                                        :name "the output holds only the fixture row"
+                                        :sql  (str "SELECT * FROM " (data-testing.test-util/qualified schema target) " WHERE id <> -1")}]}]
+          (is (= :passed (:status (data-testing.test-util/run-as-admin! :transform transform transform-test))))
+          (is (not (driver/table-exists? driver/*driver* (lib.metadata/database (mt/metadata-provider)) {:schema schema :name target}))))))))

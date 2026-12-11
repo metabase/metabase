@@ -1026,7 +1026,7 @@
        "/dashcard/" (u/the-id dashcard)
        "/card/" (:card_id dashcard)))
 
-(defn dashcard->dash-eid [dashcard]
+(defn- dashcard->dash-eid [dashcard]
   (t2/select-one-fn :entity_id :model/Dashboard :id (:dashboard_id dashcard)))
 
 (deftest it-should-be-possible-to-run-a-card-successfully-if-you-jump-through-the-right-hoops---
@@ -1780,11 +1780,49 @@
 
 ;; Pivot tables
 
-(defn pivot-card-query-url [card-or-id response-format & [additional-token-keys]]
+(defn- pivot-card-query-url [card-or-id response-format & [additional-token-keys]]
   (str "/embed/pivot/card/"
        (card-token card-or-id additional-token-keys)
        "/query"
        response-format))
+
+(deftest ^:mb/driver-tests pivot-embed-query-test
+  (mt/test-drivers (api.pivots/applicable-drivers)
+    (mt/dataset test-data
+      (testing "GET /api/embed/pivot/card/:token/query"
+        (testing "check that the endpoint doesn't work if embedding isn't enabled"
+          (mt/with-temporary-setting-values [enable-embedding-modular false]
+            (with-new-secret-key!
+              (with-temp-card [card (api.pivots/pivot-card)]
+                (is (= "Embedding is not enabled."
+                       (client/client :get 400 (pivot-card-query-url card ""))))))))
+        (with-embedding-enabled-and-new-secret-key!
+          (let [expected-status 202]
+            (testing "it should be possible to run a Card successfully if you jump through the right hoops..."
+              (with-temp-card [card (merge {:enable_embedding true} (api.pivots/pivot-card))]
+                (let [result (client/client :get expected-status (pivot-card-query-url card "") {:request-options nil})
+                      rows   (mt/rows result)]
+                  (is (nil? (:row_count result))) ;; row_count isn't included in public endpoints
+                  (is (= "completed" (:status result)))
+                  (is (= 6 (count (get-in result [:data :cols]))))
+                  (is (= 1144 (count rows))))
+                (let [eid-result (client/client :get expected-status
+                                                (pivot-card-query-url (:entity_id card) "")
+                                                {:request-options nil})
+                      eid-rows   (mt/rows eid-result)]
+                  (is (nil? (:row_count eid-result))) ;; row_count isn't included in public endpoints
+                  (is (= "completed" (:status eid-result)))
+                  (is (= 6 (count (get-in eid-result [:data :cols]))))
+                  (is (= 1144 (count eid-rows)))))))
+          (testing "check that if embedding *is* enabled globally but not for the Card the request fails"
+            (with-temp-card [card (api.pivots/pivot-card)]
+              (is (= "Embedding is not enabled for this object."
+                     (client/client :get 400 (pivot-card-query-url card ""))))))
+          (testing (str "check that if embedding is enabled globally and for the object that requests fail if they are "
+                        "signed with the wrong key")
+            (with-temp-card [card (merge {:enable_embedding true} (api.pivots/pivot-card))]
+              (is (= "Message seems corrupt or manipulated"
+                     (client/client :get 400 (with-new-secret-key! (pivot-card-query-url card ""))))))))))))
 
 (deftest embed-pivot-card-error-does-not-leak-query-test
   (testing "GET /api/embed/pivot/card/:token/query"
@@ -1823,12 +1861,32 @@
                      body))
               (is (not (str/includes? (pr-str body) "CANARY"))))))))))
 
-(defn pivot-dashcard-url
+(defn- pivot-dashcard-url
   ([dashcard] (pivot-dashcard-url dashcard (:dashboard_id dashcard)))
   ([dashcard dashboard-id & [additional-token-keys]]
    (str "embed/pivot/dashboard/" (dash-token dashboard-id additional-token-keys)
         "/dashcard/" (u/the-id dashcard)
         "/card/" (:card_id dashcard))))
+
+(deftest ^:mb/driver-tests pivot-dashcard-success-test
+  (mt/test-drivers (api.pivots/applicable-drivers)
+    (mt/dataset test-data
+      (with-embedding-enabled-and-new-secret-key!
+        (with-temp-dashcard [dashcard {:dash     {:enable_embedding true, :parameters []}
+                                       :card     (api.pivots/pivot-card)
+                                       :dashcard {:parameter_mappings []}}]
+          (let [result (client/client :get 202 (pivot-dashcard-url dashcard (:dashboard_id dashcard)))
+                rows   (mt/rows result)]
+            (is (nil? (:row_count result))) ;; row_count isn't included in public endpoints
+            (is (= "completed" (:status result)))
+            (is (= 6 (count (get-in result [:data :cols]))))
+            (is (= 1144 (count rows))))
+          (let [eid-result (client/client :get 202 (pivot-dashcard-url dashcard (dashcard->dash-eid dashcard)))
+                eid-rows   (mt/rows eid-result)]
+            (is (nil? (:row_count eid-result))) ;; row_count isn't included in public endpoints
+            (is (= "completed" (:status eid-result)))
+            (is (= 6 (count (get-in eid-result [:data :cols]))))
+            (is (= 1144 (count eid-rows)))))))))
 
 (deftest pivot-dashcard-embedding-disabled-test
   (mt/dataset test-data

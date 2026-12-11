@@ -26,6 +26,7 @@ import type {
 } from "metabase-types/api";
 import {
   createMockTokenFeatures,
+  createMockUser,
   createMockVersion,
 } from "metabase-types/api/mocks";
 import {
@@ -75,12 +76,14 @@ interface SetupOpts {
   checks: HealthCheck[];
   refreshing?: boolean;
   showMetabaseLinks?: boolean;
+  isAdmin?: boolean;
 }
 
 const setup = async ({
   checks,
   refreshing = false,
   showMetabaseLinks = true,
+  isAdmin = true,
 }: SetupOpts) => {
   setupHealthChecksEndpoint(checks, { refreshing });
 
@@ -101,7 +104,16 @@ const setup = async ({
         </>
       }
     />,
-    { withRouter: true, storeInitialState: { settings } },
+    {
+      withRouter: true,
+      storeInitialState: {
+        settings,
+        currentUser: createMockUser({
+          is_superuser: isAdmin,
+          permissions: { can_access_monitoring: !isAdmin },
+        }),
+      },
+    },
   );
 
   await waitForLoaderToBeRemoved();
@@ -262,6 +274,7 @@ describe("HealthChecksPage", () => {
   it("shows how to fix a failing check and that it needs a restart", async () => {
     await setup({ checks: [FAILING_CHECK] });
 
+    expect(screen.getByText("How to fix")).toBeInTheDocument();
     expect(screen.getByText("Set the encryption key.")).toBeInTheDocument();
     expect(screen.getByText("Requires a restart")).toBeInTheDocument();
   });
@@ -452,12 +465,24 @@ describe("HealthChecksPage", () => {
     );
   });
 
-  it("hides the docs link on white-label instances", async () => {
-    await setup({ checks: [FAILING_CHECK], showMetabaseLinks: false });
+  it("hides the docs link from non-admins on white-label instances", async () => {
+    await setup({
+      checks: [FAILING_CHECK],
+      showMetabaseLinks: false,
+      isAdmin: false,
+    });
 
     expect(
       screen.queryByRole("link", { name: "Read the docs" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps the docs link for admins on white-label instances", async () => {
+    await setup({ checks: [FAILING_CHECK], showMetabaseLinks: false });
+
+    expect(
+      screen.getByRole("link", { name: "Read the docs" }),
+    ).toBeInTheDocument();
   });
 
   it("lists every item even when several items name the same object", async () => {
@@ -606,5 +631,52 @@ describe("HealthChecksPage", () => {
     expect(
       screen.queryByRole("button", { name: "sync icon Refresh" }),
     ).not.toBeInTheDocument();
+  });
+
+  describe("for a non-admin with the monitoring permission", () => {
+    const ALL_USERS_CHECK: HealthCheck = {
+      ...FAILING_CHECK,
+      id: "all-users-permissions",
+      items: [
+        {
+          status: "fail",
+          entity_type: "database",
+          entity_id: 3,
+          entity_name: "Warehouse",
+        },
+      ],
+    };
+
+    it("shows the checks and who can fix a failing one", async () => {
+      await setup({ checks: [FAILING_CHECK], isAdmin: false });
+
+      expect(screen.getByText("Encryption key")).toBeInTheDocument();
+      expect(screen.getByText("How an admin can fix this")).toBeInTheDocument();
+      expect(screen.queryByText("How to fix")).not.toBeInTheDocument();
+      expect(screen.getByText("Set the encryption key.")).toBeInTheDocument();
+    });
+
+    it("hides Refresh and the links to admin settings", async () => {
+      await setup({
+        checks: [{ ...FAILING_CHECK, id: "https-site-url" }],
+        isAdmin: false,
+      });
+
+      expect(
+        screen.queryByRole("button", { name: "sync icon Refresh" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "Open settings" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("hides the links on the items of a check", async () => {
+      await setup({ checks: [ALL_USERS_CHECK], isAdmin: false });
+      await showDetails("all-users-permissions");
+
+      const row = screen.getByTestId("health-check-item");
+      expect(within(row).getByText("Warehouse")).toBeInTheDocument();
+      expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+    });
   });
 });

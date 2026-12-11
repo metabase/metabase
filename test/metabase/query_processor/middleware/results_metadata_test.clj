@@ -9,6 +9,8 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [malli.error :as me]
+   [metabase.analyze.query-results :as qr]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -17,6 +19,7 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as queries.card]
    [metabase.query-processor.card :as qp.card]
+   [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.middleware.results-metadata :as middleware.results-metadata]
    [metabase.query-processor.preprocess :as qp.preprocess]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
@@ -25,6 +28,7 @@
    [metabase.query-processor.util :as qp.util]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (defn- card-metadata [card]
@@ -318,8 +322,23 @@
                   card-metadata
                   round-to-2-decimals))))))
 
-(defn results-metadata [query]
+(defn- results-metadata [query]
   (-> (qp/process-query query) :data :results_metadata :columns))
+
+(deftest ^:parallel ^:mb/driver-tests valid-results-metadata-test
+  (mt/test-drivers (mt/normal-drivers)
+    (testing "MBQL queries should come back with valid results metadata"
+      (let [metadata (results-metadata (mt/query venues))]
+        (is (seq metadata))
+        (is (not (me/humanize (mr/explain qr/ResultsMetadata metadata))))))))
+
+(deftest ^:parallel ^:mb/driver-tests valid-results-metadata-test-2
+  (mt/test-drivers (mt/normal-drivers)
+    (testing "Native queries should come back with valid results metadata (#12265)"
+      (let [metadata (-> (mt/mbql-query venues) qp.compile/compile mt/native-query
+                         results-metadata)]
+        (is (seq metadata))
+        (is (not (me/humanize (mr/explain qr/ResultsMetadata metadata))))))))
 
 (deftest ^:parallel native-query-datetime-metadata-test
   (testing "Make sure base types inferred by the `annotate` middleware come back with the results metadata"

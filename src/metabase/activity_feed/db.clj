@@ -19,7 +19,7 @@
                                    :dataset_query :type :archived :card_schema
                                    ;; required alongside :card_schema for the Card schema upgrade
                                    :entity_id :result_metadata :dimensions :dimension_mappings
-                                   :collection.authority_level [:collection.name :collection_name]
+                                   :collection.authority_level [:collection.is_remote_synced :collection_is_remote_synced] [:collection.name :collection_name]
                                    [:dashboard.name :dashboard_name] :dashboard_id]
                                   {:where     [:in (u/qualified-key (t2/table-name :model/Card) :id) %]
                                    :left-join [[(t2/table-name :model/Collection) :collection] [:= :collection.id (u/qualified-key (t2/table-name :model/Card) :collection_id)]
@@ -32,7 +32,9 @@
   (mdb/select-batched #(t2/select [:model/Dashboard
                                    :id :name :collection_id :description
                                    :archived
-                                   (u/qualified-key (t2/table-name :model/Collection) :authority_level) [(u/qualified-key (t2/table-name :model/Collection) :name) :collection_name]]
+                                   (u/qualified-key (t2/table-name :model/Collection) :authority_level)
+                                   [(u/qualified-key (t2/table-name :model/Collection) :is_remote_synced) :collection_is_remote_synced]
+                                   [(u/qualified-key (t2/table-name :model/Collection) :name) :collection_name]]
                                   {:where     [:in (u/qualified-key (t2/table-name :model/Dashboard) :id) %]
                                    :left-join [(t2/table-name :model/Collection) [:= (u/qualified-key (t2/table-name :model/Collection) :id) (u/qualified-key (t2/table-name :model/Dashboard) :collection_id)]]})
                       ids))

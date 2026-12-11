@@ -476,6 +476,22 @@
             (is (= [[100]]
                    (mt/formatted-rows [int] (qp/process-query query))))))))))
 
+(defmethod driver/database-supports? [::driver/driver ::get-parameter-count]
+  [_driver _feature _database]
+  true)
+
+;;; These do not support ParameterMetadata.getParameterCount
+(doseq [driver #{:athena
+                 :bigquery-cloud-sdk
+                 :presto-jdbc
+                 :redshift
+                 :snowflake
+                 :sparksql
+                 :vertica}]
+  (defmethod driver/database-supports? [driver ::get-parameter-count]
+    [_driver _feature _database]
+    false))
+
 (deftest ^:parallel better-error-when-parameter-mismatch
   (mt/test-drivers (->> (mt/normal-drivers-with-feature :native-parameters ::get-parameter-count)
                         (filter #(isa? driver/hierarchy % :sql)))

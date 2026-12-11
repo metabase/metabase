@@ -14,6 +14,7 @@
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.options :as lib.options]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
@@ -30,9 +31,11 @@
    [metabase.query-processor.util.add-alias-info :as add]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
+   [metabase.test.data.env :as tx.env]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.date-2 :as u.date]
-   [metabase.util.honey-sql-2 :as h2x]))
+   [metabase.util.honey-sql-2 :as h2x]
+   [metabase.util.malli.registry :as mr]))
 
 (comment metabase.driver.sql.query-processor.deprecated/keep-me)
 
@@ -1202,6 +1205,25 @@
 
     [:or [:not= :state "OR"] [:= :state nil]] ["((\"state\" <> ?) OR (\"state\" IS NULL))" "OR"]))
 
+(deftest ^:mb/driver-tests day-of-week-inline-numbers-test
+  (testing "Numbers should be returned inline, even when targeting Honey SQL 2."
+    (mt/test-drivers (filter #(isa? driver/hierarchy (driver/the-driver %) :sql)
+                             (tx.env/test-drivers))
+      (mt/with-metadata-provider (mt/id)
+        (doseq [day [:sunday
+                     :monday
+                     :tuesday
+                     :wednesday
+                     :thursday
+                     :friday
+                     :saturday]]
+          (mt/with-temporary-setting-values [start-of-week day]
+            (let [sql-args (-> (sql.qp/format-honeysql driver/*driver* (sql.qp/date driver/*driver* :day-of-week :x))
+                               vec
+                               (update 0 #(str/split-lines (driver/prettify-native-form driver/*driver* %))))]
+              (testing "this query should not have any parameters"
+                (is (mr/validate [:cat [:sequential :string]] sql-args))))))))))
+
 (deftest ^:parallel binning-optimize-math-expressions-test
   (testing "Don't include nonsense like `+ 0.0` and `- 0.0` when generating expressions for binning"
     (is (= ["SELECT"
@@ -1397,6 +1419,15 @@
              (h2x/unwrap-typed-honeysql-form
               (sql.qp/coerce-integer :sql
                                      (h2x/with-database-type-info value type))))))))
+
+(deftest ^:parallel ^:mb/driver-tests uuid-value-honeysql-test
+  (testing "->honeysql for [:value <UUID> {:base_type :type/UUID}] handles UUID instances without throwing (#73758)"
+    (doseq [driver (mt/normal-drivers-with-feature :uuid-type)]
+      (testing driver
+        (let [uuid #uuid "4f01dcfd-13f7-430c-8e6f-e505c0851027"]
+          (is (= uuid
+                 (sql.qp/->honeysql driver
+                                    [:value {:base_type :type/UUID :effective_type :type/UUID} uuid]))))))))
 
 (deftest ^:parallel multiple-counts-test
   (testing "Count of count grouping works (#15074)"
@@ -1665,6 +1696,27 @@
                  :query
                  (->> (driver/prettify-native-form :h2))
                  str/split-lines))))))
+
+(deftest ^:parallel ^:mb/driver-tests order-by-aggregate-custom-expression-test
+  (mt/test-drivers (mt/normal-driver-select)
+    (let [mp (mt/metadata-provider)
+          orders-table (lib.metadata/table mp (mt/id :orders))
+          id-field (lib.metadata/field mp (mt/id :orders :id))
+          created-at (lib.metadata/field mp (mt/id :orders :created_at))
+          query (-> (lib/query mp orders-table)
+                    (lib/aggregate (lib.options/update-options
+                                    (lib/distinct id-field)
+                                    assoc :name "a b"))
+                    (lib/breakout (lib/with-temporal-bucket created-at :month))
+                    (as-> $query
+                          (lib/order-by $query
+                                        (m/find-first (comp #{"a b"} :name)
+                                                      (lib/orderable-columns $query))))
+                    (lib/limit 3))]
+      (is (= [1 19 37]
+             (->> (qp/process-query query)
+                  (mt/formatted-rows [identity int])
+                  (map second)))))))
 
 (deftest ^:parallel multiple-aggregations-on-the-same-column-test
   (testing "Multiple breakouts against the same column with different bucketing should produce correct SQL (#68701, QUE2-72)"

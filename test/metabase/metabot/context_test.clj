@@ -208,6 +208,8 @@
             ;; can share the same id). Identify items by [:type :id] pairs so cross-model collisions
             ;; don't mask filtering bugs.
             (let [as-pair (fn [type id] [type id])
+                  vq1*    (as-pair "question"  vq1)
+                  vq2*    (as-pair "question"  vq2)
                   vm1*    (as-pair "model"     vm1)
                   vm2*    (as-pair "model"     vm2)
                   vd*     (as-pair "dashboard" vd)
@@ -240,6 +242,15 @@
                           "Should keep 5 items even though 3 unverified items were ahead of older verified items")
                       (is (contains? ks vm2*))
                       (is (contains? ks vm1*))))))
+              (testing "the doctor's recents keep content that is not curated, as its search does"
+                (mt/with-premium-features #{:content-verification}
+                  (let [recents-of (fn [profile-id]
+                                     (-> (context/create-context {} {:metabot metabot :profile-id profile-id})
+                                         :user_recently_viewed
+                                         keys-of))]
+                    (is (= #{ud* um* uq* table* vd*} (recents-of :doctor)))
+                    (testing "a profile whose search is curated keeps curated recents"
+                      (is (= #{vq1* vq2* vm1* vm2* vd*} (recents-of :sql) (recents-of :internal)))))))
               (testing "filtering is gated on the setting, not the :content-verification feature — curated is
                     precomputed at ingestion, so recents still filter without the feature (matches search)"
                 (mt/with-premium-features #{}
