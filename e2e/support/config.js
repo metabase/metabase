@@ -195,6 +195,7 @@ const assetsResolverPlugin = {
 };
 
 const BACKEND_URL = `http://${BACKEND_HOST}:${BACKEND_PORT}`;
+const artifactDir = process.env["CYPRESS_ARTIFACT_DIR"]?.trim();
 
 const defaultConfig = {
   // Expose non-sensitive environment variables synchronously via Cypress.expose()
@@ -412,6 +413,13 @@ const defaultConfig = {
   // enable video recording in run mode
   video: process.env["CYPRESS_VIDEO"] !== "false",
   videoCompression: false,
+  ...(artifactDir
+    ? {
+        screenshotsFolder: `${artifactDir}/screenshots`,
+        videosFolder: `${artifactDir}/videos`,
+        downloadsFolder: `${artifactDir}/downloads`,
+      }
+    : {}),
 };
 
 const mainConfig = {
@@ -425,7 +433,9 @@ const mainConfig = {
     reporterEnabled: "mochawesome, mocha-junit-reporter",
     mochawesomeReporterOptions: {
       // https://github.com/adamgruber/mochawesome (NOT https://www.npmjs.com/package/cypress-mochawesome-reporter)
-      reportDir: "cypress/reports/mochareports",
+      reportDir: artifactDir
+        ? `${artifactDir}/reports/mochareports`
+        : "cypress/reports/mochareports",
       reportFilename: "[status]-[name]",
       quiet: true,
       html: true,

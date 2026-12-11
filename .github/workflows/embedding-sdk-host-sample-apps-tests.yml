@@ -485,7 +485,6 @@ jobs:
           environment: production
           port: "4401"
           chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
-          label: vite-6-host-app-e2e - production
 
       - name: Run vite-6 (development)
         if: ${{ matrix.group.name == 'standard' }}
@@ -497,7 +496,6 @@ jobs:
           environment: development
           port: "4402"
           chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
-          label: vite-6-host-app-e2e - development
 
       - name: Run next-16-app-router (production)
         if: ${{ matrix.group.name == 'standard' }}
@@ -509,7 +507,6 @@ jobs:
           environment: production
           port: "4403"
           chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
-          label: next-16-app-router-host-app-e2e - production
 
       - name: Run next-16-app-router (development)
         if: ${{ matrix.group.name == 'standard' }}
@@ -521,7 +518,6 @@ jobs:
           environment: development
           port: "4404"
           chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
-          label: next-16-app-router-host-app-e2e - development
 
       - name: Run next-16-pages-router (production)
         if: ${{ matrix.group.name == 'standard' }}
@@ -533,7 +529,6 @@ jobs:
           environment: production
           port: "4405"
           chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
-          label: next-16-pages-router-host-app-e2e - production
 
       - name: Run next-16-pages-router (development)
         if: ${{ matrix.group.name == 'standard' }}
@@ -545,7 +540,6 @@ jobs:
           environment: development
           port: "4406"
           chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
-          label: next-16-pages-router-host-app-e2e - development
 
       - name: Run angular-20 (production)
         if: ${{ matrix.group.name == 'standard' }}
@@ -557,7 +551,6 @@ jobs:
           environment: production
           port: "4407"
           chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
-          label: angular-20-host-app-e2e - production
 
       - name: Run angular-20 (development)
         if: ${{ matrix.group.name == 'standard' }}
@@ -569,7 +562,6 @@ jobs:
           environment: development
           port: "4408"
           chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
-          label: angular-20-host-app-e2e - development
 
       - name: Run vite-6-data-app (production)
         if: ${{ matrix.group.name == 'data-app' }}
