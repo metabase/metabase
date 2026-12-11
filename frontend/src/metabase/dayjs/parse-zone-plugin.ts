@@ -11,45 +11,6 @@ const parseOffset = (dateString: string): RegExpMatchArray | null =>
   dateString.match(REGEX_TIMEZONE_OFFSET_FORMAT);
 
 const MS_PER_MINUTE = 60 * 1000;
-const MS_PER_DAY = 24 * 60 * MS_PER_MINUTE;
-
-const clientTimezoneOffsetAt = (timestamp: number): number => {
-  const date = new Date(timestamp);
-  const localFieldsAsUtc = new Date(0);
-  localFieldsAsUtc.setUTCFullYear(
-    date.getFullYear(),
-    date.getMonth(),
-    date.getDate(),
-  );
-  localFieldsAsUtc.setUTCHours(
-    date.getHours(),
-    date.getMinutes(),
-    date.getSeconds(),
-    date.getMilliseconds(),
-  );
-  return (timestamp - localFieldsAsUtc.getTime()) / MS_PER_MINUTE;
-};
-
-const clientTimezoneOffsetForWallClock = (
-  instant: number,
-  offset: number,
-): number => {
-  const wallClockAsUtc = instant + offset * MS_PER_MINUTE;
-  const nearbyClientTimezoneOffsets = [
-    clientTimezoneOffsetAt(instant - 2 * MS_PER_DAY),
-    clientTimezoneOffsetAt(instant + 2 * MS_PER_DAY),
-  ];
-  const clientTimezoneOffsetShowingWallClock = nearbyClientTimezoneOffsets.find(
-    (clientTimezoneOffset) =>
-      clientTimezoneOffsetAt(
-        wallClockAsUtc + clientTimezoneOffset * MS_PER_MINUTE,
-      ) === clientTimezoneOffset,
-  );
-  return (
-    clientTimezoneOffsetShowingWallClock ??
-    Math.max(...nearbyClientTimezoneOffsets)
-  );
-};
 
 type PinnedWallClock = {
   storedTimestamp: number;
@@ -125,14 +86,11 @@ const pluginFunc: PluginFunc = (_option, dayjsClass, dayjsFactory) => {
     locale?: string,
   ): Dayjs => {
     const instant = wallClockAsUtc - offset * MS_PER_MINUTE;
-    const storedTimestamp =
-      wallClockAsUtc +
-      clientTimezoneOffsetForWallClock(instant, offset) * MS_PER_MINUTE;
-    return dayjsFactory(storedTimestamp, {
+    return dayjsFactory(instant, {
       locale,
       // @ts-expect-error OptionType has no $offset or x; the utc plugin reads $offset, and this plugin reads $x.pinnedWallClock
       $offset: offset,
-      x: { pinnedWallClock: { storedTimestamp, wallClockAsUtc } },
+      x: { pinnedWallClock: { storedTimestamp: instant, wallClockAsUtc } },
     });
   };
 
