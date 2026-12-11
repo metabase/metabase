@@ -379,6 +379,17 @@ describe("FilterBar", () => {
       );
     });
 
+    it("edits the values when their hidden count is clicked", async () => {
+      await setup({
+        value: [leaf(mockFilter("state", "=", "CA", "NY", "TX", "WA", "OR"))],
+      });
+
+      await click(screen.getByText("+2"));
+      await typeText("NV");
+      await userEvent.keyboard("{Enter}");
+
+      expect(getPillTexts()).toEqual(["StateisCA, NY, TX, …+3"]);
+    });
     it("does not call onChange while a filter is being typed", async () => {
       const { onChange } = await setup();
 
