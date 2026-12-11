@@ -177,6 +177,11 @@
     (is (not (t2/exists? :model/Database :id dest-db-id)))
     (is (not (t2/exists? :model/Database :id db-id)))))
 
+(deftest can-delete-databases-without-routers
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (mt/user-http-request :crowberto :delete 204 (str "database/" db-id))
+    (is (not (t2/exists? :model/Database :id db-id)))))
+
 (deftest destination-databases-are-hidden-from-regular-database-api
   (mt/with-temp [:model/Database {db-id :id} {}
                  :model/DatabaseRouter _ {:database_id db-id :user_attribute "foo"}

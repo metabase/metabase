@@ -53,6 +53,20 @@ const NeighbouringTargets = ({
   </div>
 );
 
+const setupNestedTargets = () => {
+  const user = setupUser();
+  render(
+    <Tooltip label="Container tooltip" yieldToOthers>
+      <div data-testid="container">
+        <Tooltip label="Content tooltip">
+          <button>Content</button>
+        </Tooltip>
+      </div>
+    </Tooltip>,
+  );
+  return { user };
+};
+
 const setupNeighbouringTargets = () => {
   const user = setupUser();
   let props: NeighbouringTargetsProps = {
@@ -270,6 +284,38 @@ describe("Tooltip", () => {
     await user.hover(screen.getByRole("button", { name: "Second" }));
     await screen.findByRole("tooltip", { name: "Second tooltip" });
     expect(pinnedTooltip).not.toHaveAttribute("data-replaced");
+  });
+
+  it("shows a tooltip of the content instead of a yielding one on its container when both open at once", async () => {
+    const { user } = setupNestedTargets();
+
+    await user.hover(screen.getByRole("button", { name: "Content" }));
+
+    expect(
+      await screen.findByRole("tooltip", { name: "Content tooltip" }),
+    ).not.toHaveAttribute("data-replaced");
+    expect(
+      screen.getByRole("tooltip", { name: "Container tooltip" }),
+    ).toHaveAttribute("data-replaced");
+  });
+
+  it("shows a yielding tooltip while no other tooltip is open", async () => {
+    const { user } = setupNestedTargets();
+
+    await user.hover(screen.getByTestId("container"));
+    const containerTooltip = await screen.findByRole("tooltip", {
+      name: "Container tooltip",
+    });
+    expect(containerTooltip).not.toHaveAttribute("data-replaced");
+
+    await user.hover(screen.getByRole("button", { name: "Content" }));
+    await screen.findByRole("tooltip", { name: "Content tooltip" });
+    expect(containerTooltip).toHaveAttribute("data-replaced");
+
+    await user.hover(screen.getByTestId("container"));
+    await waitFor(() => {
+      expect(containerTooltip).not.toHaveAttribute("data-replaced");
+    });
   });
 
   it("fades out a replacing tooltip that closes before it has finished appearing", async () => {

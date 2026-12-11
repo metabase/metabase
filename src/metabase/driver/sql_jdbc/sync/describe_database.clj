@@ -82,7 +82,12 @@
     ;; truthy whether or not it returns a ResultSet, but we can ignore that since we have enough info to proceed at
     ;; this point.
     (u.connection/set-query-timeout! stmt *select-probe-query-timeout-seconds*)
-    (.execute stmt)))
+    ;; Read the (empty) ResultSet to the end so the query completes before the statement closes. Presto cancels a
+    ;; query that is still running when its ResultSet closes, and that aborts the open transaction when autoCommit is
+    ;; off.
+    (when (.execute stmt)
+      (with-open [^ResultSet rs (.getResultSet stmt)]
+        (.next rs)))))
 
 (defn- pr-table [table-schema table-name]
   (str (when table-schema

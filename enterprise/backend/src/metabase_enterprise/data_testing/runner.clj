@@ -65,6 +65,7 @@
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -484,14 +485,12 @@
      :error-code (data-testing.errors/code (str (name subject-type) "-test") error-type)}))
 
 (mu/defn run-test! :- ::data-testing.schema/run-result
-  "Run `saved-test` against `subject`, a `subject-type`, on temp tables and report what each expectation found,
-  recording the run under the test with its result, or with the typed refusal that ended it, and sending the
-  `data_test_run_completed` Snowplow event with the status the run was recorded with. The optional last argument is a
-  map; its `:on-start`, when given, is called with the run's id once the run is recorded, and its `:suite-member?`,
-  true when the run is a member of a suite run, makes the event's `triggered_from` `suite` rather than `direct`.
+  "Run `saved-test` against `subject`, a `subject-type`, and return each expectation's result. Records the run and
+  sends the `data_test_run_completed` Snowplow event. Options: `:on-start`, called with the run's id once the run is
+  recorded; `:suite-member?`, true for a member of a suite run.
 
-  Throws a typed refusal from [[metabase-enterprise.data-testing.errors]] when the run cannot happen, and a 403, with
-  nothing recorded or sent, unless [[runnable-database-ids]] holds the database the subject runs against. A failing
+  Throws a 403, with nothing recorded or sent, unless [[runnable-database-ids]] holds the database the subject runs
+  against; throws a typed refusal from [[metabase-enterprise.data-testing.errors]] when the run cannot happen. A failing
   expectation is not a refusal: it rides back as that expectation's own result."
   ([subject-type :- ::data-testing.subject/subject-type
     subject      :- ::data-testing.subject/subject
@@ -539,11 +538,15 @@
          (throw e))
        (finally
          (let [finished (data-testing.run-tracking/finish-run! run-id @final-status @stored)]
-           (analytics/track-event! :snowplow/simple_event
-                                   {:event          "data_test_run_completed"
-                                    :target_id      test-id
-                                    :event_detail   (name subject-type)
-                                    ;; 0 rows finished: the reaper had already timed the run out
-                                    :result         (if (pos? finished) (name @final-status) "timeout")
-                                    :duration_ms    (long (u/since-ms timer))
-                                    :triggered_from (if suite-member? "suite" "direct")})))))))
+           ;; telemetry must not change the run's outcome: `track-event!` can throw before its own `try`
+           (try
+             (analytics/track-event! :snowplow/simple_event
+                                     {:event          "data_test_run_completed"
+                                      :target_id      test-id
+                                      :event_detail   (name subject-type)
+                                      ;; 0 rows finished: the reaper had already timed the run out
+                                      :result         (if (pos? finished) (name @final-status) "timeout")
+                                      :duration_ms    (long (u/since-ms timer))
+                                      :triggered_from (if suite-member? "suite" "direct")})
+             (catch Exception e
+               (log/warn e "Failed to send the data_test_run_completed Snowplow event")))))))))

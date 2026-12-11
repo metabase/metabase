@@ -128,6 +128,20 @@
 
 ;;; ------------------------------------------------ Arguments -----------------------------------------------------
 
+(def ^:private null-fields-transformer
+  "Runs the `:decode/llm-null-fields` decoder of each schema that declares one, and nothing else.
+
+  A model can send null for the fields it omits. A closed map refuses a key it does not know, even when its value is
+  null. A schema where null means \"omitted\" opts in with a decoder that removes those fields before the check.
+  Other schemas keep their nulls, because for some arguments null has a meaning of its own."
+  (mtx/transformer {:name :llm-null-fields}))
+
+(defn- remove-null-fields
+  "`arguments` with the null fields removed wherever `args-schema` declares a `:decode/llm-null-fields` decoder."
+  [args-schema arguments]
+  ;; Not caught as in `coerce-stringified-scalars`: a failing decoder must not let the raw arguments through.
+  (mc/decode args-schema arguments null-fields-transformer))
+
 (def ^:private stringified-scalar-transformer
   "Parses stringified numbers and booleans back into scalars, driven by the tool's own schema.
   Restricted to the types models get wrong — strings, keywords and enums are left alone."
@@ -478,10 +492,12 @@
                                  :data         {:tool-name tool-name :scope scope}})))
 
 (defn- validated-args
-  "`args` coerced and checked against the declaration's `:args` schema. Throws a validation error
-  otherwise."
+  "`arguments` without the null fields the declaration's `:args` schema removes, coerced, and checked against that
+  schema. Throws a validation error otherwise."
   [{:keys [args]} arguments]
-  (let [coerced (coerce-stringified-scalars args arguments)]
+  (let [coerced (->> arguments
+                     (remove-null-fields args)
+                     (coerce-stringified-scalars args))]
     (when-let [message (invalid-arguments-message args coerced)]
       (throw (validation-ex :invalid-arguments message)))
     coerced))
@@ -543,7 +559,8 @@
 
   In order:
   1. an unknown `tool-name` is a validation error listing what this profile does have;
-  2. stringified scalars are coerced, then the arguments are validated against `:args`;
+  2. null fields are removed where `:args` opts in, stringified scalars are coerced, then the arguments are
+     validated against `:args`;
   3. the scope is checked, and a denial is unrecoverable;
   4. the tool runs with the dynamic vars bound from `ctx`, through `tools.core/call`;
   5. its result is validated against `tools.core/result` and its `:output` rendered to a string;

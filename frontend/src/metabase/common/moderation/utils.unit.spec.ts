@@ -237,11 +237,7 @@ describe("moderation/utils", () => {
         createMockModerationReview({ status: "verified" }),
       ];
 
-      expect(
-        getModerationTimelineEvents(reviews, null, {
-          isRemoteSyncEnabled: false,
-        }),
-      ).toEqual([]);
+      expect(getModerationTimelineEvents(reviews, null)).toEqual([]);
     });
   });
 });

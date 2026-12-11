@@ -95,13 +95,8 @@
                :text "Ask the user for the channel's exact name, as it appears in Slack."}]})
 
 (def ^:private tool-description
-  (str "Create a dashboard subscription that sends regular updates to a Slack channel.\n"
-       "\n"
-       "Use when a user wants to receive or send regular updates on a dashboard's contents.\n"
-       "Requires a valid `dashboard_id`, a `slack_channel` name, and a `schedule`.\n"
-       "\n"
-       "Delivery is Slack-only, and Slack must be connected in Metabase settings. If the user asks to\n"
-       "be emailed a dashboard, tell them this tool can only deliver to Slack."))
+  (str "Send a dashboard to a Slack channel on a schedule. Slack must be connected in Metabase settings. "
+       "This tool cannot send email: say so if the user asks for it."))
 
 (defrecord CreateDashboardSubscriptionTool []
   tools/Tool

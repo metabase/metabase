@@ -1,6 +1,6 @@
 import {
   Tooltip as MantineTooltip,
-  type TooltipProps,
+  type TooltipProps as MantineTooltipProps,
   useProps,
 } from "@mantine/core";
 import {
@@ -13,6 +13,14 @@ import {
 
 import { useTooltipEventIsolation } from "./use-tooltip-event-isolation";
 import { useTooltipVisibility } from "./use-tooltip-visibility";
+
+export type TooltipProps = MantineTooltipProps & {
+  /**
+   * Shows the tooltip only while no other tooltip is open. For a tooltip on a
+   * container whose content has tooltips of its own.
+   */
+  yieldToOthers?: boolean;
+};
 
 const TooltipPortalTargetContext = createContext<HTMLElement | null>(null);
 
@@ -29,11 +37,14 @@ export function TooltipPortalTargetProvider({
 
 const TooltipImpl = forwardRef<HTMLDivElement, TooltipProps>(
   function TooltipImpl(props, ref) {
-    const { label, portalProps, transitionProps, mod, ...rest } = useProps(
-      "Tooltip",
-      {},
-      props,
-    );
+    const {
+      label,
+      portalProps,
+      transitionProps,
+      mod,
+      yieldToOthers = false,
+      ...rest
+    } = useProps("Tooltip", {}, props);
     const contextTarget = useContext(TooltipPortalTargetContext);
     const callerPortalTarget = props.portalProps?.target;
     const resolvedPortalProps = useMemo(
@@ -51,6 +62,7 @@ const TooltipImpl = forwardRef<HTMLDivElement, TooltipProps>(
       transitionProps: resolvedTransitionProps,
     } = useTooltipVisibility(transitionProps, {
       isControlled: rest.opened !== undefined,
+      yieldsToOthers: yieldToOthers,
     });
 
     const { tooltipProps, labelProps } = useTooltipEventIsolation(rest);

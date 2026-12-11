@@ -237,68 +237,174 @@ describe("Scalar", () => {
     expect(onChangeCardAndRun).not.toHaveBeenCalled();
   });
 
-  it.each([82, 126, 230])(
-    "should show the description on info icon hover at %i pixels wide",
-    async (width) => {
+  describe("title lines", () => {
+    interface TitleLinesSetupOpts {
+      width: number;
+      height: number;
+    }
+
+    const setupTitleLines = ({ width, height }: TitleLinesSetupOpts) => {
       renderWithProviders(
         <Scalar
           {...mockedProps}
           showTitle
           series={series(12345)}
           rawSeries={series(12345)}
-          settings={{ ...settings, "card.description": "Scalar description" }}
+          settings={settings}
           visualizationIsClickable={() => false}
           width={width}
-          height={150}
+          height={height}
         />,
       );
+      return screen.getByText("Scalar Title");
+    };
 
-      await userEvent.hover(screen.getByLabelText("info icon"));
+    it.each([
+      { width: 160, height: 120 },
+      { width: 345, height: 170 },
+      { width: 609, height: 345 },
+    ])(
+      "should clamp the title at two lines on a $width x $height card",
+      (size) => {
+        const title = setupTitleLines(size);
 
-      expect(await screen.findByText("Scalar description")).toBeInTheDocument();
-    },
-  );
-
-  it.each([82, 126, 230])(
-    "should open the description tooltip with keyboard navigation at %i pixels wide",
-    async (width) => {
-      renderWithProviders(
-        <Scalar
-          {...mockedProps}
-          showTitle
-          series={series(12345)}
-          rawSeries={series(12345)}
-          settings={{ ...settings, "card.description": "Scalar description" }}
-          visualizationIsClickable={() => false}
-          width={width}
-          height={150}
-        />,
-      );
-
-      // without a title link, the info icon is the first tabbable element
-      await userEvent.tab();
-
-      expect(await screen.findByText("Scalar description")).toBeInTheDocument();
-    },
-  );
-
-  it("should not show the info icon while editing a dashboard", () => {
-    renderWithProviders(
-      <Scalar
-        {...mockedProps}
-        showTitle
-        isDashboard
-        isEditing
-        series={series(12345)}
-        rawSeries={series(12345)}
-        settings={{ ...settings, "card.description": "Scalar description" }}
-        visualizationIsClickable={() => false}
-        width={230}
-        height={150}
-      />,
+        expect(title).toHaveAttribute("data-line-clamp", "true");
+        expect(title.style.getPropertyValue("--text-line-clamp")).toBe("2");
+      },
     );
 
-    expect(screen.queryByLabelText("info icon")).not.toBeInTheDocument();
+    it.each([
+      { width: 82, height: 82 },
+      { width: 126, height: 82 },
+      { width: 400, height: 82 },
+    ])(
+      "should keep the title on one line on a compact $width x $height card",
+      (size) => {
+        const title = setupTitleLines(size);
+
+        expect(title).toHaveAttribute("data-truncate", "end");
+        expect(title).not.toHaveAttribute("data-line-clamp");
+      },
+    );
+  });
+
+  describe("title and description tooltips", () => {
+    interface TooltipSetupOpts {
+      width?: number;
+      description?: string;
+      isEditingDashboard?: boolean;
+    }
+
+    const setupTooltips = ({
+      width = 230,
+      description,
+      isEditingDashboard = false,
+    }: TooltipSetupOpts = {}) => {
+      renderWithProviders(
+        <Scalar
+          {...mockedProps}
+          showTitle
+          isDashboard={isEditingDashboard}
+          isEditing={isEditingDashboard}
+          series={series(12345)}
+          rawSeries={series(12345)}
+          settings={{ ...settings, "card.description": description }}
+          visualizationIsClickable={() => false}
+          width={width}
+          height={150}
+        />,
+      );
+    };
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it.each([82, 126, 230])(
+      "should show the description on card hover at %i pixels wide",
+      async (width) => {
+        setupTooltips({ width, description: "Scalar description" });
+
+        await userEvent.hover(screen.getByTestId("scalar-root"));
+
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(
+          /^Scalar description$/,
+        );
+      },
+    );
+
+    it("should show only the description when hovering a title that fits", async () => {
+      setupTooltips({ description: "Scalar description" });
+
+      await userEvent.hover(screen.getByText("Scalar Title"));
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        /^Scalar description$/,
+      );
+    });
+
+    it("should show the full title and then the description on card hover when the title is truncated", async () => {
+      mockTextOverflow();
+      setupTooltips({ description: "Scalar description" });
+
+      await userEvent.hover(screen.getByTestId("scalar-root"));
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        /^Scalar Title\s*Scalar description$/,
+      );
+    });
+
+    it("should show only the full title on card hover when a truncated title has no description", async () => {
+      mockTextOverflow();
+      setupTooltips();
+
+      await userEvent.hover(screen.getByTestId("scalar-root"));
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        /^Scalar Title$/,
+      );
+    });
+
+    it("should not show a tooltip when the title fits and has no description", async () => {
+      setupTooltips();
+
+      await userEvent.hover(screen.getByText("Scalar Title"));
+
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    });
+
+    it.each([82, 126, 230])(
+      "should open the description tooltip with keyboard navigation at %i pixels wide",
+      async (width) => {
+        setupTooltips({ width, description: "Scalar description" });
+
+        await userEvent.tab();
+
+        expect(screen.getByTestId("scalar-root")).toHaveFocus();
+        expect(
+          await screen.findByText("Scalar description"),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it("should not make the card a tab stop without a description", async () => {
+      setupTooltips();
+
+      await userEvent.tab();
+
+      expect(screen.getByTestId("scalar-root")).not.toHaveFocus();
+    });
+
+    it("should not show the description while editing a dashboard", async () => {
+      setupTooltips({
+        description: "Scalar description",
+        isEditingDashboard: true,
+      });
+
+      await userEvent.hover(screen.getByTestId("scalar-root"));
+
+      expect(screen.queryByText("Scalar description")).not.toBeInTheDocument();
+    });
   });
 
   it("should render null", () => {

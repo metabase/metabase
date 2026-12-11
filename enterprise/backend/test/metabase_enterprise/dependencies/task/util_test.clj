@@ -154,42 +154,45 @@
   (testing "two runners on nodes that share the app DB but no JVM lock both read an entity without a status before
            either inserts one, and both claim it without failing"
     (mt/with-premium-features #{:dependencies}
-      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-query)}]
-        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
-          (let [pending-statuses (mt/original-fn #'dependencies.db/pending-statuses)
-                both-read        (CountDownLatch. 2)
-                arrivals         (atom 0)
-                has-status?      #(t2/exists? :model/DependencyStatus :entity_type "card" :entity_id card-id)
-                read-together    (fn [entity-type & args]
-                                   ;; only this test's card, so each runner reads it as missing
-                                   (let [statuses (filterv #(and (= :card entity-type) (= card-id (:entity_id %)))
-                                                           (apply pending-statuses entity-type args))]
-                                     (when (and (seq statuses) (pos? (.getCount both-read)))
-                                       (.countDown both-read)
-                                       (.await both-read 30 TimeUnit/SECONDS)
-                                       ;; the second runner to get here inserts only once the first one's status
-                                       ;; exists, so its insert always meets it
-                                       (when (= 2 (swap! arrivals inc))
-                                         (u/poll {:thunk has-status? :done? true? :timeout-ms 30000 :interval-ms 5})))
-                                     statuses))
-                run-in-place!    #(try
-                                    (task.util/run-batch-in-place! @#'task.dependency/job {})
-                                    (catch Throwable e e))]
-            (mt/with-dynamic-fn-redefs [;; each node has a lock of its own
-                                        task.util/batch-lock             (fn [_job] (ReentrantLock. true))
-                                        dependencies.db/pending-statuses read-together]
-              (let [runs (doall (repeatedly 2 #(future (run-in-place!))))]
-                (is (= [:worked :worked] (map #(deref % 60000 ::timed-out) runs))
-                    "both runners take the card without failing or hanging")
-                (is (= 0 (.getCount both-read)) "both runners read the card before either inserted its status"))
-              (testing "later batches compute the card until its count is clear"
-                (is (= :drained (task.util/drain! [run-in-place!])))))
-            (is (= [{:stale 0 :fail_count 0}]
-                   (t2/select [:model/DependencyStatus :stale :fail_count] :entity_type "card" :entity_id card-id))
-                "the card has one status, cleared")
-            (is (= [[:table (mt/id :venues)]]
-                   (t2/select-fn-vec (juxt :to_entity_type :to_entity_id) :model/Dependency
-                                     :from_entity_type "card" :from_entity_id card-id)))))))))
+      ;; Without this, the runners would share the `with-temp` transaction's connection, so they would not be separate
+      ;; sessions as on two nodes. The card is committed, and deleted after the test.
+      (mt/test-helpers-set-global-values!
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-query)}]
+          (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+            (let [pending-statuses (mt/original-fn #'dependencies.db/pending-statuses)
+                  both-read        (CountDownLatch. 2)
+                  arrivals         (atom 0)
+                  has-status?      #(t2/exists? :model/DependencyStatus :entity_type "card" :entity_id card-id)
+                  read-together    (fn [entity-type & args]
+                                     ;; only this test's card, so each runner reads it as missing
+                                     (let [statuses (filterv #(and (= :card entity-type) (= card-id (:entity_id %)))
+                                                             (apply pending-statuses entity-type args))]
+                                       (when (and (seq statuses) (pos? (.getCount both-read)))
+                                         (.countDown both-read)
+                                         (.await both-read 30 TimeUnit/SECONDS)
+                                         ;; the second runner to get here inserts only once the first one's status
+                                         ;; exists, so its insert always meets it
+                                         (when (= 2 (swap! arrivals inc))
+                                           (u/poll {:thunk has-status? :done? true? :timeout-ms 30000 :interval-ms 5})))
+                                       statuses))
+                  run-in-place!    #(try
+                                      (task.util/run-batch-in-place! @#'task.dependency/job {})
+                                      (catch Throwable e e))]
+              (mt/with-dynamic-fn-redefs [;; each node has a lock of its own
+                                          task.util/batch-lock             (fn [_job] (ReentrantLock. true))
+                                          dependencies.db/pending-statuses read-together]
+                (let [runs (doall (repeatedly 2 #(future (run-in-place!))))]
+                  (is (= [:worked :worked] (map #(deref % 60000 ::timed-out) runs))
+                      "both runners take the card without failing or hanging")
+                  (is (= 0 (.getCount both-read)) "both runners read the card before either inserted its status"))
+                (testing "later batches compute the card until its count is clear"
+                  (is (= :drained (task.util/drain! [run-in-place!])))))
+              (is (= [{:stale 0 :fail_count 0}]
+                     (t2/select [:model/DependencyStatus :stale :fail_count] :entity_type "card" :entity_id card-id))
+                  "the card has one status, cleared")
+              (is (= [[:table (mt/id :venues)]]
+                     (t2/select-fn-vec (juxt :to_entity_type :to_entity_id) :model/Dependency
+                                       :from_entity_type "card" :from_entity_id card-id))))))))))
 
 (deftest ^:synchronized jobs-run-in-every-worktree-test
   (worktree.tu/with-worktree [worktree-id]

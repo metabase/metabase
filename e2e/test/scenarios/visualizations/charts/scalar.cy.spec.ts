@@ -318,11 +318,10 @@ describe("scenarios > visualizations > trend chart on dashboards and public ques
     });
   });
 
-  it("should show the description icon and a focus ring on keyboard focus", () => {
+  it("should show a focus ring on the title link on keyboard focus", () => {
     H.createQuestionAndDashboard({
       questionDetails: {
         name: "Trend keyboard",
-        description: "Trend keyboard description",
         query: TREND_QUERY,
         display: "smartscalar",
         visualization_settings: {
@@ -338,19 +337,11 @@ describe("scenarios > visualizations > trend chart on dashboards and public ques
     });
 
     // The tab order and the tooltips are covered in SmartScalar.unit.spec.tsx.
-    // The checks here are CSS, which jsdom does not apply.
-    // the hover-hidden description icon is the next tab stop after the
-    // title link; focusing it reveals it
+    // The check here is CSS, which jsdom does not apply.
     cy.findByTestId("scalar-title").findByTestId("legend-label").focus();
     cy.realPress("Tab");
 
-    cy.focused().should("have.css", "opacity", "1");
-
-    // the comparison row is the tab stop after the icon
-    cy.realPress("Tab");
-
     // moving keyboard focus back to the title link shows a visible ring
-    cy.realPress(["Shift", "Tab"]);
     cy.realPress(["Shift", "Tab"]);
     cy.findByTestId("scalar-title")
       .findByTestId("legend-label")

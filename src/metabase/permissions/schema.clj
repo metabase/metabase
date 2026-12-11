@@ -319,10 +319,14 @@
 (mr/def ::table-filter-options
   "The options of the Table filters: with `:active-only?`, the rows of an inactive Table don't count, and with
   `:include-published-via-collection?`, a Table published into a Collection the user reads grants
-  `:perms/create-queries :query-builder` on EE."
+  `:perms/create-queries :query-builder` on EE.
+  With `:use-grant-sets?`, a grant is checked as membership in a set of IDs instead of with EXISTS. Both forms return
+  the same Tables, but the set form has a much lower planner cost estimate, which keeps PostgreSQL from JIT-compiling
+  the query."
   [:map {:closed true}
    [:active-only?                      :boolean]
-   [:include-published-via-collection? :boolean]])
+   [:include-published-via-collection? :boolean]
+   [:use-grant-sets? {:optional true} :boolean]])
 
 (mr/def ::permission-mapping
   "Map of permission type to the permission value the user needs, or a more permissive one."

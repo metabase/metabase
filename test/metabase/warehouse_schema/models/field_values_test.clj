@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouse-schema.models.field-values-test
+(ns metabase.warehouse-schema.models.field-values-test
   "Tests for specific behavior related to FieldValues and functions in
   the [[metabase.warehouse-schema.models.field-values]] namespace."
   (:require

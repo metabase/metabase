@@ -1,7 +1,17 @@
 import type {
   ChannelDetails,
   NotificationChannel,
+  NotificationChannelUsageInfo,
 } from "metabase-types/api/notification-channels";
+
+export const createMockChannelUsageInfo = (
+  opts: Partial<NotificationChannelUsageInfo> = {},
+): NotificationChannelUsageInfo => ({
+  notifications: 0,
+  notifications_with_no_other_destination: 0,
+  dashboard_subscriptions: 0,
+  ...opts,
+});
 
 export const createMockChannelDetails = (
   opts: Partial<ChannelDetails>,

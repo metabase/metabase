@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouses-rest.api-test
+(ns metabase.warehouses-rest.api-test
   "Tests for /api/database endpoints."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.warehouses-rest.api-test]}}}}}}
   (:require
@@ -664,7 +664,7 @@
         (is (partial= {:cache_ttl 13}
                       (create-db-via-api! {:cache_ttl 13})))))))
 
-(deftest create-db-succesful-track-snowplow-test
+(deftest ^:mb/driver-tests create-db-succesful-track-snowplow-test
   ;; h2 is no longer supported as a db source
   ;; the rests are disj because it's timeouted when adding it as a DB for some reasons
   ;;
@@ -1201,7 +1201,7 @@
                  (mt/user-http-request :crowberto :put 400 (format "database/%d" db-id)
                                        {:settings {:database-enable-actions true}}))))))))
 
-(deftest update-database-enable-actions-open-connection-test
+(deftest ^:mb/driver-tests update-database-enable-actions-open-connection-test
   (testing "Updating a database's `database-enable-actions` setting shouldn't close existing connections (metabase#27877)"
     (mt/test-drivers (filter #(isa? driver/hierarchy % :sql-jdbc)
                              (mt/normal-drivers-with-feature :actions :test/dynamic-dataset-loading))
@@ -1734,7 +1734,7 @@
                 (testing "DB should still come back, even though driver is invalid :shrug:"
                   (is (contains? db-ids db-id)))))))))))
 
-(deftest db-metadata-tables-have-non-nil-schemas
+(deftest ^:mb/driver-tests db-metadata-tables-have-non-nil-schemas
   (mt/test-drivers (mt/normal-drivers)
     (is (every? some?
                 (->> (mt/user-http-request :crowberto :get 200
@@ -2037,7 +2037,7 @@
       (is (not (contains? (mt/user-http-request :rasta :get 200 (format "database/%d" db-id))
                           :initial_sync_error))))))
 
-(deftest sync-schema-does-not-refetch-database-per-field-test
+(deftest ^:mb/driver-tests sync-schema-does-not-refetch-database-per-field-test
   (testing (str "GHY-3289: POST /api/database/:id/sync_schema must not read the Database row from the app DB once "
                 "per column. The Database does not change during a sync, so the number of reads should not grow "
                 "with the number of columns.")
@@ -3648,7 +3648,7 @@
       (is (not (t2/exists? :model/Card :id c)))
       (is (not (t2/exists? :model/Segment :id s))))))
 
-(deftest restore-sample-database-endpoint-test
+(deftest ^:mb/driver-tests restore-sample-database-endpoint-test
   (testing "POST /api/database/sample_database"
     (testing "requires a superuser"
       (is (= "You don't have permissions to do that."

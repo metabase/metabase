@@ -308,6 +308,56 @@
           (is (=? {:chart? true, :shown? true}
                   (construct! own readable {:show_chart false}))))))))
 
+(defn- published
+  "The provider-neutral declaration that `tool-var` publishes in the `:internal` profile."
+  [tool-var]
+  (let [entries (agent-tools/->entries [tool-var] (atom {}) nil :internal)]
+    (self.schema/tool-function (val (first entries)))))
+
+(deftest ^:parallel construct-notebook-query-hides-reasoning-test
+  (let [{:keys [description parameters]} (published #'agent-tools/construct-notebook-query-tool)]
+    (testing "the published parameters hold no `reasoning`, which no code reads"
+      (is (not (contains? (:properties parameters) :reasoning))))
+    (testing "the description holds no repository path"
+      (is (not (str/includes? description "resources/"))))
+    (testing "the description says that the tool takes an MBQL 5 query"
+      (is (str/includes? description "MBQL 5")))))
+
+(deftest ^:parallel construct-notebook-query-accepts-reasoning-test
+  (testing "a call that still sends `reasoning` passes the argument check"
+    (mt/with-dynamic-fn-redefs [construct/execute-representations-query
+                                (fn [_ & _]
+                                  {:structured-output {:query-id "q-1", :query {:database 1}, :result-columns []}})
+                                create-chart-tools/create-chart
+                                (fn [_] {:chart-id "c-1", :chart-type :table})]
+      (binding [scope/*current-user-scope* #{"*"}]
+        (is (nil? (test-util/tool-boundary-error
+                   "construct_notebook_query"
+                   #'agent-tools/construct-notebook-query-tool
+                   {:reasoning   "x"
+                    :query       {:lib/type "mbql/query", :stages []}
+                    :title       "Seat check"
+                    :description "Total order count."})))))))
+
+(deftest ^:parallel create-chart-asks-for-a-short-title-test
+  (testing "`create_chart` asks for a short `title`, which becomes the saved question's name; no skill says so"
+    (is (str/includes? (:description (published #'agent-tools/create-chart-tool)) "`title` is a short name"))))
+
+(deftest ^:parallel chart-tools-keep-if-the-chart-is-saved-test
+  (testing "the chart tools say that only a saved chart keeps its description (#86444)"
+    (doseq [tool-var [#'agent-tools/construct-notebook-query-tool
+                      #'agent-tools/create-chart-tool
+                      #'agent-tools/edit-chart-tool]]
+      (testing (str tool-var)
+        (is (str/includes? (:description (published tool-var)) "if the chart is saved"))))))
+
+(deftest ^:parallel subscription-description-keeps-slack-only-test
+  (let [description (:description (published #'agent-tools/create-dashboard-subscription-tool))]
+    (testing "the description says that Slack must be connected"
+      (is (str/includes? description "Slack must be connected")))
+    (testing "the description says that the tool cannot send email"
+      (is (str/includes? description "cannot send email")))))
+
 (defn- source-field-query-without-validation! [construct!]
   (let [resolved (atom nil)]
     (mt/with-dynamic-fn-redefs [construct/assert-source-fields-reach-their-tables! (fn [query] (reset! resolved query))]

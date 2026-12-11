@@ -93,7 +93,7 @@ export const ossRoutes: RouteMap = {
   },
   cloud: { path: "/cloud", testPattern: /Migrate to Metabase Cloud/i },
   remoteSync: {
-    path: "/remote-sync",
+    path: "/git-sync",
     testPattern: /Manage your Metabase content in Git/i,
   },
 };

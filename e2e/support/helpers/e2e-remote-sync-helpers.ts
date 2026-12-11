@@ -225,7 +225,7 @@ export const clickPullOption = () => getPullOption().click();
 export const clickPushOption = () => getPushOption().click();
 
 export const visitRemoteSyncSettings = () =>
-  cy.visit("/admin/settings/remote-sync");
+  cy.visit("/admin/settings/git-sync");
 
 export const pushChanges = (message = "Local changes") => {
   clickPushOption();

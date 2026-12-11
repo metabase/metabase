@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.advanced-permissions.common-test
+(ns metabase-enterprise.advanced-permissions.common-test
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.advanced-permissions.common :as advanced-permissions.common]
@@ -1052,7 +1052,7 @@
                   (mt/user-http-request :crowberto :put 204 "setting/" {:uploads-settings {:db_id db-id :schema_name nil :table_prefix nil}})
                   (mt/user-http-request :crowberto :put 204 "setting/" {:uploads-settings {}}))))))))))
 
-(deftest upload-csv-test
+(deftest ^:mb/driver-tests upload-csv-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads :schemas)
     (mt/dataset (mt/dataset-definition "advanced_permissions" [])
       (testing "Uploads should be blocked without data access"
@@ -1084,7 +1084,7 @@
                                                            :create-queries :query-builder-and-native}}
                 (is (some? (upload-csv!)))))))))))
 
-(deftest upload-csv-keeps-permissions-on-granted-schema-test
+(deftest ^:mb/driver-tests upload-csv-keeps-permissions-on-granted-schema-test
   (testing "Upload to fully `:unrestricted` schema doesn't get `:blocked`, so uploads keep working (UXW-3217)"
     (mt/test-drivers (mt/normal-drivers-with-feature :uploads :schemas)
       (mt/with-additional-premium-features #{:advanced-permissions}
@@ -1127,7 +1127,7 @@
                        (is (= :unrestricted
                               (data-perms/every-table-in-schema-permission-for-user (data-perms/user-info (mt/user->id :rasta)) :perms/view-data db-id uploaded-schema)))))))))))))))
 
-(deftest update-csv-data-perms-test
+(deftest ^:mb/driver-tests update-csv-data-perms-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
     (mt/dataset (mt/dataset-definition "advanced_permissions" [])
       (doseq [action [:metabase.upload/append :metabase.upload/replace]]
@@ -1157,7 +1157,7 @@
                                #"You don't have permissions to do that\."
                                (append-csv!))))))))))))))))
 
-(deftest update-csv-block-perms-test
+(deftest ^:mb/driver-tests update-csv-block-perms-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
     (mt/dataset (mt/dataset-definition "advanced_permissions" [])
       (doseq [action [:metabase.upload/append :metabase.upload/replace]]
@@ -1178,7 +1178,7 @@
                        #"You don't have permissions to do that\."
                        (append-csv!))))))))))))
 
-(deftest get-database-can-upload-test
+(deftest ^:mb/driver-tests get-database-can-upload-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads :schemas)
     (mt/dataset (mt/dataset-definition "advanced_permissions" [])
       (testing "GET /api/database and GET /api/database/:id responses should include can_upload depending on unrestricted data access to the upload schema"
