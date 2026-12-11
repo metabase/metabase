@@ -80,13 +80,15 @@
 (deftest create-session-id-length-test
   (testing "generated session ids fit the persisted mcp_query_handle.mcp_session_id column (254)"
     ;; Exhaustive, not a sample: the correlator is a fixed-width UUID and `create-session-id`
-    ;; reduces its argument to three flags, so these calls cover every payload the encoder can
+    ;; reduces its argument to four flags, so these calls cover every payload the encoder can
     ;; produce. Payload growth that breaks the column fails here.
     (doseq [metadata (cons nil (for [ui [true false]
                                      standard [true false]
+                                     query-json-text [true false]
                                      classic-copilot-studio [true false]]
                                  {:supports-mcp-ui?        ui
                                   :standard-input-schemas? standard
+                                  :query-json-text?        query-json-text
                                   :classic-copilot-studio? classic-copilot-studio}))]
       (is (<= (count (mcp.session/create! (mt/user->id :crowberto) metadata)) 254)
           (str "session id exceeds the column width for metadata " (pr-str metadata))))))

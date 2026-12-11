@@ -1,8 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
-import { Children, type ReactNode } from "react";
+import { Children, type ReactNode, useState } from "react";
 
+import { Markdown } from "metabase/common/components/Markdown";
 import { useTranslateContent } from "metabase/content-translation/hooks";
-import { Center, Stack } from "metabase/ui";
+import { Box, Stack, Tooltip } from "metabase/ui";
 import { getRootFontScale } from "metabase/visualizations/lib/scalar_utils";
 import type {
   VisualizationPassThroughProps,
@@ -12,13 +13,18 @@ import type {
 import { ScalarActionButtons } from "./ScalarActionButtons";
 import { ScalarTitle } from "./ScalarTitle";
 import { ScalarWrapper } from "./ScalarValue";
+import S from "./ScalarValue.module.css";
 import { type ScalarSizeTier, getScalarSizeTier } from "./sizing";
+
+const TOOLTIP_MAX_WIDTH = "22em";
+// The line height of the description's Markdown paragraphs.
+const DESCRIPTION_LINE_HEIGHT = "1.57em";
 
 type ScalarCardProps = VisualizationProps & VisualizationPassThroughProps;
 
 interface UseScalarCardShellOptions {
   hideTitle?: boolean;
-  shouldHideDescription?: (tier: ScalarSizeTier) => boolean;
+  wrapsTitle?: boolean;
 }
 
 export function useScalarCardShell(
@@ -37,18 +43,21 @@ export function useScalarCardShell(
     isDashboard,
     isEditing,
   }: ScalarCardProps,
-  { hideTitle = false, shouldHideDescription }: UseScalarCardShellOptions = {},
+  { hideTitle = false, wrapsTitle = false }: UseScalarCardShellOptions = {},
 ) {
   const tier = getScalarSizeTier(width, height);
+  const isCompact = tier.size < 200;
   const rootFontScale = getRootFontScale();
   const availableWidth = Math.max(width - 2 * tier.xPadding * rootFontScale, 0);
 
   const tc = useTranslateContent();
-  const title = showTitle && !hideTitle ? tc(settings["card.title"]) : null;
-  const description =
-    shouldHideDescription?.(tier) || (isDashboard && isEditing)
-      ? null
-      : settings["card.description"];
+  const title: string | null | undefined =
+    showTitle && !hideTitle ? tc(settings["card.title"]) : null;
+  const isEditingDashboard = isDashboard && isEditing;
+  const description: string | null | undefined =
+    title && !isEditingDashboard ? tc(settings["card.description"]) : null;
+
+  const [isTitleTruncated, setIsTitleTruncated] = useState(false);
 
   const canSelectTitle =
     onChangeCardAndRun != null &&
@@ -60,10 +69,12 @@ export function useScalarCardShell(
 
   const titleElement = title ? (
     <ScalarTitle
-      size={tier.size < 200 ? "sm" : "md"}
+      size={isCompact ? "sm" : "md"}
+      maxLines={wrapsTitle && !isCompact ? 2 : 1}
       icon={headerIcon}
       getHref={canSelectTitle ? getHref : undefined}
       onSelectTitle={canSelectTitle ? handleSelectTitle : undefined}
+      onTruncatedChange={setIsTitleTruncated}
     >
       {title}
     </ScalarTitle>
@@ -74,41 +85,65 @@ export function useScalarCardShell(
     rootFontScale,
     availableWidth,
     titleElement,
-    description: title ? description : null,
+    description,
+    truncatedTitle: isTitleTruncated ? title : null,
   };
 }
 
 interface ScalarCardShellProps {
   tier: ScalarSizeTier;
   actionButtons: ReactNode;
+  description?: string | null;
+  truncatedTitle?: string | null;
   children: ReactNode;
-  footer?: ReactNode;
 }
 
 export function ScalarCardShell({
   tier,
   actionButtons,
+  description,
+  truncatedTitle,
   children,
-  footer,
 }: ScalarCardShellProps) {
+  // A title above a description takes its line height, and a blank line apart.
+  const titleSpacing = description ? DESCRIPTION_LINE_HEIGHT : undefined;
+
   return (
-    <ScalarWrapper xPadding={tier.xPadding}>
-      <ScalarActionButtons tier={tier}>{actionButtons}</ScalarActionButtons>
-      <Stack
-        pos="relative"
-        align="center"
-        gap={tier.valueTitleGap}
-        w="100%"
-        data-testid="scalar-content"
+    <Tooltip
+      disabled={!truncatedTitle && !description}
+      yieldToOthers
+      maw={TOOLTIP_MAX_WIDTH}
+      label={
+        <>
+          {truncatedTitle && (
+            <Box lh={titleSpacing} mb={titleSpacing}>
+              {truncatedTitle}
+            </Box>
+          )}
+          {description && (
+            <Markdown dark compact disallowHeading unstyleLinks lineClamp={8}>
+              {description}
+            </Markdown>
+          )}
+        </>
+      }
+    >
+      <ScalarWrapper
+        className={S.describedCard}
+        xPadding={tier.xPadding}
+        tabIndex={description ? 0 : undefined}
       >
-        {children}
-        {/* Keep the footer out of flow so it cannot shift the centered content. */}
-        {footer && (
-          <Center pos="absolute" top="100%" mt={2} w="100%">
-            {footer}
-          </Center>
-        )}
-      </Stack>
-    </ScalarWrapper>
+        <ScalarActionButtons tier={tier}>{actionButtons}</ScalarActionButtons>
+        <Stack
+          pos="relative"
+          align="center"
+          gap={tier.valueTitleGap}
+          w="100%"
+          data-testid="scalar-content"
+        >
+          {children}
+        </Stack>
+      </ScalarWrapper>
+    </Tooltip>
   );
 }
