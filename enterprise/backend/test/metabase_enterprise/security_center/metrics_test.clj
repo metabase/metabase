@@ -6,6 +6,7 @@
    [metabase-enterprise.security-center.health-check.util :as health-check.util]
    [metabase-enterprise.security-center.metrics :as metrics]
    [metabase.analytics.core :as analytics.core]
+   [metabase.config.core :as config]
    [metabase.initialization-status.core :as init-status]
    [metabase.premium-features.core :as premium-features]
    [metabase.test :as mt]
@@ -66,6 +67,29 @@
                                         {:severity "medium" :acknowledged "false"})))
             (is (= 0.0 (mt/metric-value system :metabase-security-center/vulnerable-advisories
                                         {:severity "low" :acknowledged "false"})))))))))
+
+(deftest refresh-metrics!-reads-status-for-running-version-test
+  (testing "a stored active or error status outside the running version's ranges is not vulnerable (GDGT-3584)"
+    (mt/with-premium-features #{:admin-security-center}
+      (mt/with-prometheus-system! [_ system]
+        (let [ranges [{:min "1.52.0" :fixed "1.58.42"} {:min "1.59.0" :fixed "1.64.8"} {:min "1.65.0" :fixed "1.65.6"}]
+              count-of (fn [severity] (mt/metric-value system :metabase-security-center/vulnerable-advisories
+                                                       {:severity severity :acknowledged "false"}))]
+          (mt/with-temp [:model/SecurityAdvisory _ (advisory {:advisory_id       "SC-3584-ACTIVE"
+                                                              :severity          "critical"
+                                                              :affected_versions ranges
+                                                              :match_status      "active"})
+                         :model/SecurityAdvisory _ (advisory {:advisory_id       "SC-3584-ERROR"
+                                                              :severity          "high"
+                                                              :affected_versions ranges
+                                                              :match_status      "error"})]
+            (with-redefs [config/mb-version-info {:tag "v1.65.8"}]
+              (metrics/refresh-metrics!))
+            (is (= [0.0 0.0] [(count-of "critical") (count-of "high")]))
+            (testing "in range, both count"
+              (with-redefs [config/mb-version-info {:tag "v1.65.5"}]
+                (metrics/refresh-metrics!))
+              (is (= [1.0 1.0] [(count-of "critical") (count-of "high")])))))))))
 
 (deftest refresh-metrics!-clears-stale-counts-test
   (testing "set-gauge! is called for every (severity, acknowledged) pair so counts that drop to 0 are observable"

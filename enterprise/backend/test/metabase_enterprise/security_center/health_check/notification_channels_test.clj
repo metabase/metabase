@@ -8,6 +8,7 @@
    [metabase.channel.email :as email]
    [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as slack]
+   [metabase.config.core :as config]
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr])
@@ -171,3 +172,21 @@
       (mt/with-dynamic-fn-redefs [notification/channel-fingerprints (constantly {:channel/email "fp"})]
         (testing "counts open advisories only"
           (is (= 1 (get (#'notification-channels/undelivered-counts) "email"))))))))
+
+(deftest undelivered-counts-reads-status-for-running-version-test
+  (testing "a stored active or error status outside the running version's ranges is not open (GDGT-3584)"
+    (let [overrides (fn [status]
+                      {:notification_deliveries {:email "fp"}
+                       :affected_versions       [{:min "1.52.0" :fixed "1.58.42"}
+                                                 {:min "1.59.0" :fixed "1.64.8"}
+                                                 {:min "1.65.0" :fixed "1.65.6"}]
+                       :match_status            status})
+          email-count (fn [tag]
+                        (with-redefs [config/mb-version-info {:tag tag}]
+                          (get (#'notification-channels/undelivered-counts) "email" 0)))]
+      (mt/with-temp [:model/SecurityAdvisory _ (advisory "SC-3584-ACTIVE" (overrides "active"))
+                     :model/SecurityAdvisory _ (advisory "SC-3584-ERROR" (overrides "error"))]
+        (mt/with-dynamic-fn-redefs [notification/channel-fingerprints (constantly {:channel/email "fp"})]
+          (is (= 0 (email-count "v1.65.8")))
+          (testing "in range, both are open"
+            (is (= 2 (email-count "v1.65.5")))))))))
