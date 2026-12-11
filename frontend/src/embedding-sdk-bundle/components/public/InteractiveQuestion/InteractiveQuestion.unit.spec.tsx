@@ -7,7 +7,6 @@ import {
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupAdhocQueryMetadataEndpoint,
-  setupAlertsEndpoints,
   setupCardDataset,
   setupCardEndpoints,
   setupCardQueryEndpoints,
@@ -155,7 +154,6 @@ const setup = async ({
       tables: [TEST_TABLE],
     }),
   );
-  setupAlertsEndpoints(card, []);
   setupDatabaseEndpoints(TEST_DB);
   setupTableEndpoints(TEST_TABLE);
   setupCardQueryEndpoints(card, TEST_DATASET);

@@ -7,7 +7,6 @@ import { TestAppBarLayout } from "__support__/app-bar";
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupAdhocQueryMetadataEndpoint,
-  setupAlertsEndpoints,
   setupBookmarksEndpoints,
   setupCardDataset,
   setupCardQueryEndpoints,
@@ -353,7 +352,6 @@ export const setup = async ({
     setupCardQueryEndpoints(card, dataset, {
       echoParameters: echoQueryParameters,
     });
-    setupAlertsEndpoints(card, []);
   }
   if (isSavedCard(card)) {
     setupModelIndexEndpoints(card.id, []);

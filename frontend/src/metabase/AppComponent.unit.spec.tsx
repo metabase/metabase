@@ -4,7 +4,6 @@ import _ from "underscore";
 
 import {
   setupAdhocQueryEndpoint,
-  setupAlertsEndpoints,
   setupBookmarksEndpoints,
   setupBugReportingDetailsEndpoint,
   setupCardDashboardsEndpoint,
@@ -477,7 +476,6 @@ describe("App", () => {
         createMockCardQueryMetadata({ databases: [SAMPLE_DATABASE] }),
       );
       setupCardQueryEndpoints(CARD, createMockDataset());
-      setupAlertsEndpoints(CARD, []);
       setupModelIndexEndpoints(CARD.id, []);
       setupCardDashboardsEndpoint(CARD.id, []);
       setupCollectionByIdEndpoint({ collections: [] });
