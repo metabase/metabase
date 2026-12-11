@@ -127,7 +127,8 @@
         (t2/delete! :model/TaskHistory)
         (#'notification.send/send-notification-sync! n)
         (is (=? [{:task         "notification-send"
-                  :task_details {:notification_id (:id n)
+                  :task_details {:notification_id   (:id n)
+                                 :notification_type "notification/testing"
                                  :notification_handlers [{:id           (mt/malli=? :int)
                                                           :channel_type "channel/metabase-test"
                                                           :channel_id   (:id chn)
@@ -215,6 +216,7 @@
           (is (=? {:task         "channel-send"
                    :status       :failed
                    :task_details {:message           #"The channel this notification is set to send to no longer exists or is inactive\."
+                                  :original-info     {:channel_id (:id chn)}
                                   :attempted_retries 0}}
                   (latest-task-history-entry "channel-send"))))))))
 

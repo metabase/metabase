@@ -210,6 +210,14 @@
                  (dissoc channel :details))
                json-generator))
 
+;;; ------------------------------------------------------- Reads --------------------------------------------------------
+
+(mu/defn channels
+  "Every Channel, also the inactive ones, with its decrypted `:details`. It does not check the current user: the caller
+  makes sure that the user may read Channels, and keeps the secrets of the details, such as `:auth-info`, to itself."
+  []
+  (channel.db/channels))
+
 ;;; ------------------------------------------------------- Writes -------------------------------------------------------
 
 (defn- publish-channel-creates

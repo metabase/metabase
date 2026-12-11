@@ -31,6 +31,7 @@
 (mr/def ::task-details.notification-send
   [:map {:closed true}
    [:notification_id       [:maybe ms/PositiveInt]]
+   [:notification_type     {:optional true} :keyword]
    [:notification_handlers [:sequential [:map {:closed true}
                                          [:id           {:optional true} [:maybe ms/PositiveInt]]
                                          [:channel_type {:optional true} [:maybe :keyword]]
@@ -189,6 +190,21 @@
    [:last_sync_ended_at [:maybe ms/TemporalInstant]]
    [:failed_count       nat-int?]
    [:newest_failed_at   [:maybe ms/TemporalInstant]]])
+
+(mr/def ::task-history.filters
+  "What a read of TaskHistory rows narrows to. Each filter is optional, and the rows match all filters that are given.
+  `:since` and `:until` bound the start time: `:since` included, `:until` excluded. The run filters match the TaskRun of
+  a row, so a row with no run matches none of them."
+  [:map {:closed true}
+   [:tasks           {:optional true} [:maybe [:set ms/NonBlankString]]]
+   [:status          {:optional true} [:maybe ::task-history.status]]
+   [:since           {:optional true} [:maybe ms/TemporalInstant]]
+   [:until           {:optional true} [:maybe ms/TemporalInstant]]
+   [:run-id          {:optional true} [:maybe ms/PositiveInt]]
+   [:run-type        {:optional true} [:maybe [:enum :subscription :alert :sync :fingerprint]]]
+   [:entity-type     {:optional true} [:maybe [:enum :database :card :dashboard]]]
+   [:entity-id       {:optional true} [:maybe ms/PositiveInt]]
+   [:notification-id {:optional true} [:maybe ms/PositiveInt]]])
 
 (mr/def ::task-run.status
   [:enum {:decode/normalize keyword} :started :success :failed :abandoned])
