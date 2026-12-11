@@ -68,8 +68,11 @@
 (mu/defn create-card-tests! :- [:sequential ::data-testing.schema/card-test]
   "Insert the CardTests `rows`, returning the inserted tests, each row normalized and validated by the column
   transforms of the model."
-  [rows :- [:sequential ::data-testing.schema/card-test.create]]
-  (data-testing.models/create-saved-tests! :model/CardTest rows))
+  ([rows :- [:sequential ::data-testing.schema/card-test.create]]
+   (create-card-tests! rows nil))
+  ([rows :- [:sequential ::data-testing.schema/card-test.create]
+    opts :- :metabase.events.schema/write-opts]
+   (data-testing.models/create-saved-tests! :model/CardTest rows opts)))
 
 (mu/defn update-card-tests! :- :nil
   "Apply the changes in each of `rows`, the id of a CardTest and the columns to change, which the column transforms of
@@ -122,7 +125,7 @@
 
 (defmethod serialization/spec :model/CardTest [_]
   {:schema              ::data-testing.schema/external-card-test
-   :insert!             create-card-tests!
+   :insert!             #(create-card-tests! % {:writer :import})
    :update!             #(do (update-card-tests! % {:writer :import}) %)
    :delete!             delete-card-tests!
    :copy                [:entity_id :name :description :inputs :expectations]

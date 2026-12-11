@@ -10,9 +10,9 @@
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
    [metabase.events.test-util :as events.tu]
-   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.server.middleware.security :as security]
@@ -471,43 +471,47 @@
                (is (str/includes? contents "export const checkins = {"))))))))))
 
 (deftest generate-schema-metric-ids-statement-count-test
-  (testing "generating schema of many new metrics saves their dimensions with one write and reads them in as many statements as of few"
+  (testing (str "generating the schema of many metrics that store no dimensions stores none, and computes their "
+                "default dimensions in no more statements than for a few metrics")
     (mt/with-premium-features #{:data-apps}
       (data-apps.tu/do-with-library!
        (fn [{:keys [metrics-id]}]
          (mt/with-model-cleanup [:model/Card]
-           (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/enrich-columns-with-has-field-values identity]
-             (let [mp       (mt/metadata-provider)
-                   query    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))
-                   metrics! (fn [n]
-                              (vec (t2/insert-returning-pks! :model/Card
-                                                             (for [i (range n)]
-                                                               (assoc (mt/with-temp-defaults :model/Card)
-                                                                      :name          (str "Venue count " n " " i)
-                                                                      :type          :metric
-                                                                      :collection_id metrics-id
-                                                                      :database_id   (mt/id)
-                                                                      :dataset_query query)))))
-                   generate (fn [metric-ids]
-                              (let [[{:keys [contents]}] (apply mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema"
-                                                                (mapcat (fn [id] [:metric-ids id]) metric-ids))]
-                                (is (every? #(str/includes? contents (str "id: " % ",")) metric-ids))))
-                   saved?   (fn [metric-ids]
-                              (every? (comp some? :dimensions)
-                                      (t2/query {:select [:dimensions]
-                                                 :from   [(t2/table-name :model/Card)]
-                                                 :where  [:in :id metric-ids]})))]
-               (generate (metrics! 1))
-               (let [small (metrics! 2)
-                     large (metrics! 6)]
-                 (testing "the consumers of the dimension writes run once"
-                   (is (= (events.tu/delivery-statement-count! #(generate small))
-                          (events.tu/delivery-statement-count! #(generate large))))
-                   (is (saved? small))
-                   (is (saved? large)))
-                 (testing "metrics with saved dimensions"
-                   (is (= (t2/with-call-count [call-count] (generate small) (call-count))
-                          (t2/with-call-count [call-count] (generate large) (call-count))))))))))))))
+           (let [mp       (mt/metadata-provider)
+                 query    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))
+                 metrics! (fn [n]
+                            (vec (t2/insert-returning-pks! :model/Card
+                                                           (for [i (range n)]
+                                                             (assoc (mt/with-temp-defaults :model/Card)
+                                                                    :name          (str "Venue count " n " " i)
+                                                                    :type          :metric
+                                                                    :collection_id metrics-id
+                                                                    :database_id   (mt/id)
+                                                                    :dataset_query query)))))
+                 generate (fn [metric-ids]
+                            (let [[{:keys [contents]}] (apply mt/user-http-request
+                                                              :crowberto :get 200 "ee/apps/generate/schema"
+                                                              (mapcat (fn [id] [:metric-ids id]) metric-ids))]
+                              (is (every? #(str/includes? contents (str "id: " % ",")) metric-ids))
+                              contents))
+                 stored?  (fn [metric-ids]
+                            (some #(some? (:dimensions (metrics.tu/stored-dimension-list %))) metric-ids))]
+             (testing "the schema holds the default dimensions of the metric: the columns of its own table only"
+               (let [contents (generate (metrics! 1))]
+                 (is (str/includes? contents (str "venues: /* @__PURE__ */ pickFields(venues, [ "
+                                                  "\"categoryId\", \"id\", \"latitude\", "
+                                                  "\"longitude\", \"name\", \"price\" ])")))
+                 (is (not (str/includes? contents "categories")))))
+             (let [small (metrics! 2)
+                   large (metrics! 6)]
+               (testing "no dimension is written, and delivering events takes no more statements for more metrics"
+                 (is (= (events.tu/delivery-statement-count! #(generate small))
+                        (events.tu/delivery-statement-count! #(generate large))))
+                 (is (not (stored? small)))
+                 (is (not (stored? large))))
+               (testing "the default dimensions of more metrics take no more statements"
+                 (is (= (t2/with-call-count [call-count] (generate small) (call-count))
+                        (t2/with-call-count [call-count] (generate large) (call-count)))))))))))))
 
 (deftest generate-queries-test
   (mt/with-premium-features #{:data-apps}
