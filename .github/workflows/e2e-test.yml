@@ -145,6 +145,24 @@ jobs:
           java-version: "25"
           distribution: "temurin"
 
+      # run-tests.yml compiles this in parallel with the uberjar build. Downloading it is ~10x faster than compiling it here.
+      # Callers without that job (stress tests, coverage shards, cross-run re-runs) fall through to compiling before Metabase starts so shadow-cljs does not compete with the Metabase JVM for memory.
+      - name: Download pre-built CLJS
+        id: prebuilt-cljs
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: e2e-cljs-${{ github.event.pull_request.head.sha || github.sha }}
+          path: target/cljs_dev
+
+      - name: Prepare back-end environment
+        if: steps.prebuilt-cljs.outcome != 'success'
+        uses: ./.github/actions/prepare-backend
+
+      - name: Compile CLJS
+        if: steps.prebuilt-cljs.outcome != 'success'
+        run: bun run build-pure:cljs
+
       - name: Wait for Docker containers
         uses: ./.github/actions/e2e-prepare-containers
         # Same services as "Start Docker containers": these inputs pick the ports to wait on.
@@ -162,8 +180,8 @@ jobs:
           mongo: true
           mocksaml: true
 
-      # Metabase boots in the background while Cypress and the CLJS bundle are prepared. "Wait for
-      # Metabase" blocks on it before anything talks to the backend.
+      # Metabase boots in the background while Cypress is prepared. "Wait for Metabase" blocks on it
+      # before anything talks to the backend.
       - name: Start Metabase
         run: |
           mkdir -p target
@@ -197,24 +215,6 @@ jobs:
           else
             echo "No failed-spec list from attempt $RERUN_PREV_ATTEMPT; running the full suite."
           fi
-
-      # run-tests.yml compiles this in parallel with the uberjar build. Downloading it is ~10x faster than compiling it here.
-      # Callers without that job (stress tests, coverage shards, cross-run re-runs) fall through to compiling as before.
-      - name: Download pre-built CLJS
-        id: prebuilt-cljs
-        uses: actions/download-artifact@v8
-        continue-on-error: true
-        with:
-          name: e2e-cljs-${{ github.event.pull_request.head.sha || github.sha }}
-          path: target/cljs_dev
-
-      - name: Prepare back-end environment
-        if: steps.prebuilt-cljs.outcome != 'success'
-        uses: ./.github/actions/prepare-backend
-
-      - name: Compile CLJS
-        if: steps.prebuilt-cljs.outcome != 'success'
-        run: bun run build-pure:cljs
 
       # Export this job's numeric GitHub job id as $JOB_ID for the Cypress runs
       # below (ci-conductor failed-tests reporting reads it in after:spec).
@@ -260,13 +260,14 @@ jobs:
                 });
                 if (data.artifacts.some((artifact) => !artifact.expired)) {
                   console.log(`${name} is available`);
+                  core.setOutput("available", "true");
                   return;
                 }
               } catch (error) {
                 console.log(`Looking up ${name} failed, retrying: ${error.message}`);
               }
               if (Date.now() >= deadline) {
-                core.setFailed(`${name} is not available yet; generating the snapshots in this job instead`);
+                core.notice(`${name} is not available yet. Generating the snapshots in this job instead.`);
                 return;
               }
               await sleep(10_000);
@@ -274,7 +275,7 @@ jobs:
 
       - name: Download database snapshots
         id: snapshots
-        if: ${{ steps.wait-snapshots.outcome == 'success' }}
+        if: ${{ steps.wait-snapshots.outputs.available == 'true' }}
         uses: actions/download-artifact@v8
         continue-on-error: true
         with:
