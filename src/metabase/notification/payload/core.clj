@@ -188,6 +188,7 @@
 
 (def skip-reason->message
   "Warning message for why a notification send was skipped"
-  {:empty        (deferred-tru "No results")
-   :archived     (deferred-tru "Archived")
-   :goal-not-met (deferred-tru "Goal not met")})
+  {:empty         (deferred-tru "No results")
+   :archived      (deferred-tru "Archived")
+   :goal-not-met  (deferred-tru "Goal not met")
+   :no-recipients (deferred-tru "No recipients")})

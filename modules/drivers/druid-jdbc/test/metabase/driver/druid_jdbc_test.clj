@@ -248,7 +248,7 @@
 ;; Ported from [[druid/test/metabase/query_processor_test.clj]]
 ;;
 
-(deftest sum-aggregation-test
+(deftest ^:parallel sum-aggregation-test
   (tqpt/test-timeseries-drivers
     (testing "sum, *"
       (is (= [[1 110688]
@@ -261,7 +261,7 @@
                     :breakout    [$venue_price]})
                  mt/rows))))))
 
-(deftest min-aggregation-test
+(deftest ^:parallel min-aggregation-test
   (tqpt/test-timeseries-drivers
     (testing "min, +"
       (is (= [[1  4]
@@ -274,7 +274,7 @@
                     :breakout    [$venue_price]})
                  mt/rows))))))
 
-(deftest max-aggregation-test
+(deftest ^:parallel max-aggregation-test
   (tqpt/test-timeseries-drivers
     (testing "max, /"
       (is (= [[1 1000.0]
@@ -287,7 +287,7 @@
                     :breakout    [$venue_price]})
                  mt/rows))))))
 
-(deftest avg-aggregation-test
+(deftest ^:parallel avg-aggregation-test
   (tqpt/test-timeseries-drivers
     (testing "avg, -"
       (is (= [[1 500.85067873303166]
@@ -300,7 +300,7 @@
                     :breakout    [$venue_price]})
                  mt/rows))))))
 
-(deftest share-aggregation-test
+(deftest ^:parallel share-aggregation-test
   (mt/test-driver :druid-jdbc
     (testing "share"
       (is (= [[0.951]]
@@ -309,7 +309,7 @@
                    {:aggregation [[:share [:< $venue_price 4]]]})
                  mt/rows))))))
 
-(deftest count-where-aggregation-test
+(deftest ^:parallel count-where-aggregation-test
   (tqpt/test-timeseries-drivers
     (testing "count-where"
       (is (= [[951.0]]
@@ -318,7 +318,7 @@
                    {:aggregation [[:count-where [:< $venue_price 4]]]})
                  mt/rows))))))
 
-(deftest sum-where-aggregation-test
+(deftest ^:parallel sum-where-aggregation-test
   (tqpt/test-timeseries-drivers
     (testing "sum-where"
       (is (= [[1796.0]]
@@ -327,7 +327,7 @@
                    {:aggregation [[:sum-where $venue_price [:< $venue_price 4]]]})
                  mt/rows))))))
 
-(deftest count-aggregation-test
+(deftest ^:parallel count-aggregation-test
   (tqpt/test-timeseries-drivers
     (testing "aggregation w/o field"
       (is (= [[1 222]
@@ -340,7 +340,7 @@
                     :breakout    [$venue_price]})
                  mt/rows))))))
 
-(deftest expression-aggregations-test
+(deftest ^:parallel expression-aggregations-test
   (tqpt/test-timeseries-drivers
     (testing "post-aggregation math w/ 2 args: count + sum"
       (is (= [[1  442]
@@ -420,7 +420,7 @@
                     :breakout    [$venue_price]})
                  mt/rows))))))
 
-(deftest named-top-level-aggregation-test
+(deftest ^:parallel named-top-level-aggregation-test
   (tqpt/test-timeseries-drivers
     (testing "check that we can name an expression aggregation w/ aggregation at top-level"
       (is (= [[1  442]
@@ -433,7 +433,7 @@
                 {:aggregation [[:aggregation-options [:sum [:+ $venue_price 1]] {:name "New Price"}]]
                  :breakout    [$venue_price]})))))))
 
-(deftest named-expression-aggregations-test
+(deftest ^:parallel named-expression-aggregations-test
   (tqpt/test-timeseries-drivers
     (testing "check that we can name an expression aggregation w/ expression at top-level"
       (is (= {:rows    [[1  180]
@@ -446,7 +446,7 @@
                 {:aggregation [[:aggregation-options [:- [:sum $venue_price] 41] {:name "Sum-41"}]]
                  :breakout    [$venue_price]})))))))
 
-(deftest distinct-count-of-two-dimensions-test
+(deftest ^:parallel distinct-count-of-two-dimensions-test
   (tqpt/test-timeseries-drivers
     (is (= {:rows    [[731]]
             :columns ["count"]}
@@ -455,7 +455,7 @@
              (mt/mbql-query checkins
                {:aggregation [[:distinct [:+ $id $venue_price]]]})))))))
 
-(deftest order-by-aggregation-test
+(deftest ^:parallel order-by-aggregation-test
   (tqpt/test-timeseries-drivers
     (doseq [[direction expected-rows] {:desc [["Bar" "Felipinho Asklepios"      8]
                                               ["Bar" "Spiros Teofil"            8]
@@ -477,7 +477,7 @@
                       :limit       5})
                    mt/rows)))))))
 
-(deftest hll-count-test
+(deftest ^:parallel hll-count-test
   (tqpt/test-timeseries-drivers
     (testing "Do we generate the correct count clause for HLL fields?"
       (is (= [["Bar"      "Szymon Theutrich"    13]
@@ -493,7 +493,7 @@
                     :limit      5})
                  mt/rows))))))
 
-(deftest multiple-filters-test
+(deftest ^:parallel multiple-filters-test
   (mt/test-driver :druid-jdbc
     (testing "Should be able to filter by both a temporal and a non-temporal filter (#15903)"
       (tqpt/with-flattened-dbdef
@@ -505,7 +505,7 @@
                                  [:= $venue_category_name "Mexican"]
                                  [:= !month.__time "2015-09"]]}))))))))
 
-(deftest open-ended-temporal-filter-test
+(deftest ^:parallel open-ended-temporal-filter-test
   (mt/test-driver :druid-jdbc
     (testing "Should be able to filter by an open-ended absolute temporal moment (#15902)"
       (tqpt/with-flattened-dbdef
@@ -534,7 +534,7 @@
                                 "url=https://druid.example.com:8082/druid/v2/sql/avatica/;transparent_reconnection=true"]]]
       (is (= subname (:subname (sql-jdbc.conn/connection-details->spec :druid-jdbc details)))))))
 
-(deftest ssh-tunnel-test
+(deftest ^:parallel ssh-tunnel-test
   (mt/test-driver
     :druid-jdbc
     (is (thrown?
@@ -571,7 +571,7 @@
        (sort-by first)
        (take 5)))
 
-(deftest breakout-aggregation-unique-names-test
+(deftest ^:parallel breakout-aggregation-unique-names-test
   (testing "Breakouts must be unique from aggregation names (#10670)"
     (tqpt/test-timeseries-drivers
       (let [mp (lib.metadata.jvm/application-database-metadata-provider (mt/id))

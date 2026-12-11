@@ -572,7 +572,7 @@
                     (into #{} (map second)
                           (run-query :string/!=)))))))))))
 
-(deftest e2e-snippet-test
+(deftest ^:parallel e2e-snippet-test
   (mt/test-driver :mongo
     (mt/with-temp [:model/NativeQuerySnippet snippet {:name    "first 3 checkins"
                                                       :content (to-bson {:_id {:$in [1 2 3]}})}]

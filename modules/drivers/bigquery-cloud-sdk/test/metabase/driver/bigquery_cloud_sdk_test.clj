@@ -539,10 +539,12 @@
                                         :dataset-filters-type "inclusion"
                                         :dataset-filters-patterns "bls_qcew"))}]
       (mt/with-db db
-        (let [orig-describe-dataset-fields-reducible @#'bigquery/describe-dataset-fields-reducible]
+        ;; Each partition is one query. `bls_qcew` has ~120 tables, so 30 tables a partition gives a few queries.
+        (let [orig-describe-dataset-fields-reducible @#'bigquery/describe-dataset-fields-reducible
+              partition-size                         30]
           (testing "describe-fields queries tables on demand"
             (let [invocation-count (atom 0)]
-              (with-redefs [bigquery/num-table-partitions 4
+              (with-redefs [bigquery/num-table-partitions partition-size
                             bigquery/describe-dataset-fields-reducible
                             (fn [& args]
                               (swap! invocation-count inc)
@@ -551,13 +553,19 @@
                 (is (= 1 @invocation-count)))))
           (testing "describe-fields correctly partitions tables for a reducible result"
             (let [invocation-count (atom 0)]
-              (with-redefs [bigquery/num-table-partitions 4
+              (with-redefs [bigquery/num-table-partitions partition-size
                             bigquery/describe-dataset-fields-reducible
                             (fn [& args]
                               (swap! invocation-count inc)
                               (apply orig-describe-dataset-fields-reducible args))]
-                (is (<= 22000 (count (into [] (driver/describe-fields :bigquery-cloud-sdk (lib.metadata/database (mt/metadata-provider)))))))
-                (is (<= 20 @invocation-count))))))))))
+                (let [fields     (into [] (driver/describe-fields :bigquery-cloud-sdk (lib.metadata/database (mt/metadata-provider))))
+                      num-tables (count (distinct (map :table-name fields)))]
+                  (is (<= 22000 (count fields)))
+                  (is (< partition-size num-tables)
+                      "the dataset must have more tables than one partition holds")
+                  (testing "one query for each partition of tables"
+                    (is (= (long (Math/ceil (/ num-tables partition-size)))
+                           @invocation-count))))))))))))
 
 (deftest ^:parallel describe-fields-truncates-data-type-test
   (mt/test-driver :bigquery-cloud-sdk
