@@ -586,11 +586,11 @@
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit), so only the returned page is hydrated.
         page-ctx        (assoc (search/search-context (merge restrictions {:search-string   nil
-                                                                   :models          search-models
-                                                                   :current-user-id api/*current-user-id*
-                                                                   :is-superuser?   api/*is-superuser?*
-                                                                   :offset-int      (or offset 0)
-                                                                   :limit-int       limit}))
+                                                                           :models          search-models
+                                                                           :current-user-id api/*current-user-id*
+                                                                           :is-superuser?   api/*is-superuser?*
+                                                                           :offset-int      (or offset 0)
+                                                                           :limit-int       limit}))
                                :telemetry-caller telemetry-caller
                                :telemetry-query-length (reduce max 0 (map count (concat terms phrases)))
                                :telemetry-engine (case (count page-engines)
