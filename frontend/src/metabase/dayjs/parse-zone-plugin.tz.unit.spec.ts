@@ -63,12 +63,13 @@ describe("parse zone across daylight saving transitions", () => {
     { value: "2026-03-29T00:30:00-01:00" },
     { value: "1986-01-01T00:05:00+05:30" },
   ])(
-    "shows $value at the time the native date parser gives its wall-clock time in the client timezone",
+    "shows $value at its written wall-clock time, which some client timezones skip",
     ({ value }) => {
-      const wallClockInClientTimezone = dayjs(new Date(value.slice(0, 16)));
+      const parsed = dayjs.parseZone(value);
 
-      expect(dayjs.parseZone(value).format("YYYY-MM-DD HH:mm")).toBe(
-        wallClockInClientTimezone.format("YYYY-MM-DD HH:mm"),
+      expect(parsed.format("YYYY-MM-DDTHH:mm:ssZ")).toBe(value);
+      expect(parsed.hour(parsed.hour()).toISOString()).toBe(
+        new Date(value).toISOString(),
       );
     },
   );
@@ -177,6 +178,9 @@ describe("parse zone across daylight saving transitions", () => {
     expect(parsed.clone().toISOString()).toBe(instant);
     expect(dayjs(parsed).toISOString()).toBe(instant);
     expect(parsed.locale("en").toISOString()).toBe(instant);
+    expect(parsed.utcOffset(-360, true).toISOString()).toBe(
+      new Date(`${value.slice(0, 19)}-06:00`).toISOString(),
+    );
   });
 
   it.each([
