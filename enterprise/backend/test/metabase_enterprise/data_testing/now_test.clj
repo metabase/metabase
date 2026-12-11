@@ -286,7 +286,7 @@
                {:pinned   (run-transform-test! native {:now now} inputs (constantly (selects [1])))
                 :unpinned (run-transform-test! native {} inputs (constantly (selects [1])))}))))))
 
-(deftest validate-test-refuses-now-on-native-sql-test
+(deftest ^:parallel validate-test-refuses-now-on-native-sql-test
   (mt/test-drivers #{:postgres}
     (let [mp     (mt/metadata-provider)
           {:keys [schema], table-name :name} (lib.metadata/table mp (mt/id :orders))

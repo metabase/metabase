@@ -195,7 +195,7 @@
 (defmacro ^:private with-temp-native-card-with-params {:style/indent 1} [[db-binding card-binding] & body]
   `(do-with-temp-native-card-with-params (fn [~(or db-binding '_) ~(or card-binding '_)] ~@body)))
 
-(deftest blank-card-name-test
+(deftest ^:parallel blank-card-name-test
   (testing "a whitespace-only name is refused on create and update"
     (is (contains? (:errors (mt/user-http-request :crowberto :post 400 "card" {:name "   "})) :name))
     (mt/with-temp [:model/Card {:keys [id]} {}]
@@ -990,7 +990,7 @@
       (is (=? {:parameters [{:id "new-valid-id", :type "id"}]}
               (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:parameters [{:id "new-valid-id", :type "id"}]}))))))
 
-(deftest card-timeline-selection-validation-test
+(deftest ^:parallel card-timeline-selection-validation-test
   (testing "POST and PUT /api/card refuse timeline selections that are not sequences of positive ids"
     (mt/with-temp [:model/Card {card-id :id} {}]
       (doseq [invalid-ids [false 1 "1" [0] [-1] ["1"] [nil]]

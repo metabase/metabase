@@ -28,6 +28,7 @@ import {
 } from "metabase/dashboard/context";
 import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Stack, Text } from "metabase/ui";
 import type {
   Dashboard,
@@ -190,14 +191,16 @@ const History = ({
 }) => {
   const dispatch = useDispatch();
 
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
   const events = useMemo(
     () =>
       getActivityTimelineEvents({
         revisions,
         moderationReviews,
         currentUser,
+        isSyncedContentOfficial,
       }),
-    [moderationReviews, revisions, currentUser],
+    [moderationReviews, revisions, currentUser, isSyncedContentOfficial],
   );
 
   return (

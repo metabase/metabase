@@ -75,7 +75,7 @@
                 (is (partial= {:dashcards [{:action {:id action-id :can_write can-write?}}]}
                               (mt/user-http-request user :get 200 (format "dashboard/%s" dashboard-id))))))))))))
 
-(deftest uuid-id-column-is-not-implicitly-remapped-test
+(deftest ^:parallel uuid-id-column-is-not-implicitly-remapped-test
   (mt/test-drivers
     (mt/normal-drivers-with-feature :native-parameters :uuid-type
                                     :test/uuids-in-create-table-statements
@@ -107,7 +107,7 @@
                                                                 ;; a0 is part of first 2 rows of queried table
                                                                 "a0")))))))))
 
-(deftest field-filter-uuid-operator-dashboard-test
+(deftest ^:parallel field-filter-uuid-operator-dashboard-test
   (testing "Dashboard ID filter with operator parameter type on a UUID native field filter (#73758)"
     (mt/test-drivers (mt/normal-drivers-with-feature :native-parameters :uuid-type
                                                      :test/uuids-in-create-table-statements)
@@ -152,7 +152,7 @@
 (defn- dashcard-pivot-query-endpoint [dashboard-id card-id dashcard-id]
   (format "dashboard/pivot/%d/dashcard/%d/card/%d/query" dashboard-id dashcard-id card-id))
 
-(deftest dashboard-card-query-pivot-test
+(deftest ^:parallel dashboard-card-query-pivot-test
   (testing "POST /api/dashboard/pivot/:dashboard-id/dashcard/:dashcard-id/card/:card-id/query"
     (mt/test-drivers (api.pivots/applicable-drivers)
       (mt/dataset test-data

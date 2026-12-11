@@ -151,9 +151,8 @@
           (testing (format "extract %s function works as expected on %s column for driver %s" op col-type driver/*driver*)
             (is (= (set (expected-fn op)) (set (test-temporal-extract (query-fn op field-id)))))))))))
 
-(deftest extraction-function-literal-value-test
-  (mt/with-temporary-setting-values [start-of-week   :sunday
-                                     report-timezone "UTC"]
+(deftest ^:mb/report-timezone-parallel extraction-function-literal-value-test
+  (mt/with-report-timezone-id! "UTC"
     (mt/dataset times-mixed
       (mt/test-drivers (mt/normal-drivers-with-feature :temporal-extract)
         (let [datetime  "2022-10-03T07:10:20"
@@ -233,11 +232,10 @@
      :get-minute      19
      :get-second      9}))
 
-(deftest extraction-function-timestamp-with-time-zone-test
+(deftest ^:mb/report-timezone-parallel extraction-function-timestamp-with-time-zone-test
   (mt/dataset times-mixed
     (mt/test-drivers (mt/normal-drivers-with-feature :temporal-extract :test/timestamptz-type)
-      (mt/with-temporary-setting-values [start-of-week   :sunday
-                                         report-timezone "Asia/Kabul"]
+      (mt/with-report-timezone-id! "Asia/Kabul"
         (let [ops   [:get-year :get-quarter :get-month :get-day
                      :get-day-of-week :get-hour :get-minute :get-second]
               query (mt/mbql-query times {:expressions (into {"shifted-day"  [:datetime-subtract $dt_tz 78 :day]
@@ -444,9 +442,8 @@
           [normalize-timestamp-str])
          (map first))))
 
-(deftest datetime-math-tests
-  (mt/with-temporary-setting-values [start-of-week   :sunday
-                                     report-timezone "UTC"]
+(deftest ^:mb/report-timezone-parallel datetime-math-tests
+  (mt/with-report-timezone-id! "UTC"
     (mt/dataset times-mixed
       (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics)
         (testing "date arithmetic with datetime columns"
@@ -468,9 +465,8 @@
             (testing (format "%s %s function works as expected on %s column for driver %s" op unit col-type driver/*driver*)
               (is (= (set expected) (set (test-datetime-math query)))))))))))
 
-(deftest datetime-math-string-to-date-test
-  (mt/with-temporary-setting-values [start-of-week   :sunday
-                                     report-timezone "UTC"]
+(deftest ^:mb/report-timezone-parallel datetime-math-string-to-date-test
+  (mt/with-report-timezone-id! "UTC"
     (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics ::cast-string-to-date)
       (mt/dataset times-mixed
         (testing "date arithmetic with date columns"
@@ -512,9 +508,8 @@
                        [u.date/temporal-str->iso8601-str int]
                        (qp/process-query query))))))))))
 
-(deftest temporal-arithmetic-with-literal-date-test
-  (mt/with-temporary-setting-values [start-of-week   :sunday
-                                     report-timezone "UTC"]
+(deftest ^:mb/report-timezone-parallel temporal-arithmetic-with-literal-date-test
+  (mt/with-report-timezone-id! "UTC"
     (mt/dataset times-mixed
       (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics)
         (testing "date arithmetics with literal date"
@@ -531,7 +526,7 @@
   (and (t/before? (t/instant t1) (t/plus (t/instant t2) period))
        (t/after? (t/instant t1) (t/minus (t/instant t2) period))))
 
-(deftest now-test
+(deftest ^:mb/report-timezone-parallel now-test
   (mt/test-drivers (mt/normal-drivers-with-feature :now)
     (testing "should return the current time"
       ;; Allow a 30 second window for the current time to account for any difference between the time in Clojure and the DB
@@ -614,11 +609,11 @@
   (or (<= (mod (- b a) 24) 1)
       (<= (mod (- a b) 24) 1)))
 
-(deftest now-with-extract-test
+(deftest ^:mb/report-timezone-parallel now-with-extract-test
   (mt/test-drivers (mt/normal-drivers-with-feature :now :temporal-extract)
     (testing "now should work with temporal extract functions according to the report timezone"
       (doseq [timezone ["UTC" "Asia/Kathmandu"]] ; UTC+5:45 all year
-        (mt/with-temporary-setting-values [report-timezone timezone]
+        (mt/with-report-timezone-id! timezone
           (let [[minute hour] (->> (mt/run-mbql-query venues
                                      {:expressions {"minute" [:get-minute [:now]]
                                                     "hour" [:get-hour [:now]]}
@@ -633,9 +628,8 @@
             (is (true? (close-minute? minute (.getMinute now))))
             (is (true? (close-hour? hour (.getHour now))))))))))
 
-(deftest datetime-math-with-extract-test
-  (mt/with-temporary-setting-values [start-of-week   :sunday
-                                     report-timezone "UTC"]
+(deftest ^:mb/report-timezone-parallel datetime-math-with-extract-test
+  (mt/with-report-timezone-id! "UTC"
     (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics)
       (mt/dataset times-mixed
         (doseq [{:keys [title expected query]}
@@ -667,7 +661,7 @@
        mt/rows
        first))
 
-(deftest convert-timezone-test
+(deftest ^:mb/report-timezone-parallel convert-timezone-test
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/dataset times-mixed
       (testing "timestamp with out timezone columns"
@@ -679,7 +673,7 @@
                              $times.dt
                              [:convert-timezone $times.dt "Asia/Seoul" "Asia/Shanghai"]))))))))))
 
-(deftest convert-timezone-test-1b
+(deftest ^:mb/report-timezone-parallel convert-timezone-test-1b
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/dataset times-mixed
       (testing "timestamp with out timezone columns"
@@ -692,7 +686,7 @@
                            $times.dt
                            [:convert-timezone [:field (mt/id :times :dt) nil] "Asia/Seoul"]))))))))))
 
-(deftest convert-timezone-test-1c
+(deftest ^:mb/report-timezone-parallel convert-timezone-test-1c
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/dataset times-mixed
       (testing "timestamp with out timezone columns"
@@ -704,7 +698,7 @@
                                $times.dt
                                [:convert-timezone [:field (mt/id :times :dt) nil] "Asia/Seoul" "Europe/Rome"])))))))))))
 
-(deftest convert-timezone-test-2
+(deftest ^:mb/report-timezone-parallel convert-timezone-test-2
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/dataset times-mixed
       (testing "timestamp with time zone columns"
@@ -715,7 +709,7 @@
                              $times.dt_tz
                              [:convert-timezone [:field (mt/id :times :dt_tz) nil] "Asia/Seoul"]))))))))))
 
-(deftest convert-timezone-test-2b
+(deftest ^:mb/report-timezone-parallel convert-timezone-test-2b
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/dataset times-mixed
       (testing "timestamp with time zone columns"
@@ -730,7 +724,7 @@
                             "Asia/Seoul"
                             "UTC"]))))))))))
 
-(deftest convert-timezone-test-2c
+(deftest ^:mb/report-timezone-parallel convert-timezone-test-2c
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/dataset times-mixed
       (testing "timestamp with time zone columns"
@@ -742,7 +736,7 @@
                                $times.dt_tz
                                [:convert-timezone [:field (mt/id :times :dt_tz) nil] "Asia/Seoul"])))))))))))
 
-(deftest convert-timezone-test-3
+(deftest ^:mb/report-timezone-parallel convert-timezone-test-3
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/dataset times-mixed
       (testing "with literal datetime"
@@ -754,7 +748,7 @@
                       mt/rows
                       ffirst))))))))
 
-(deftest convert-timezone-date-column-test
+(deftest ^:mb/report-timezone-parallel convert-timezone-date-column-test
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/dataset times-mixed
       (testing "a DATE column should not be shifted by the report timezone when it's not part of the expression (#27186)"
@@ -780,7 +774,7 @@
                     [(midnight "2008-06-20") "2008-06-20T00:00:00Z"]]
                    (mt/rows (qp/process-query query))))))))))
 
-(deftest nested-convert-timezone-test
+(deftest ^:mb/report-timezone-parallel nested-convert-timezone-test
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/with-report-timezone-id! "UTC"
       (mt/dataset times-mixed
@@ -800,7 +794,7 @@
                        [str str int])
                       first))))))))
 
-(deftest nested-convert-timezone-test-2
+(deftest ^:mb/report-timezone-parallel nested-convert-timezone-test-2
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/with-report-timezone-id! "UTC"
       (mt/dataset times-mixed
@@ -823,7 +817,7 @@
                        [str str str int])
                       first))))))))
 
-(deftest nested-convert-timezone-test-3
+(deftest ^:mb/report-timezone-parallel nested-convert-timezone-test-3
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/with-report-timezone-id! "UTC"
       (mt/dataset times-mixed
@@ -841,7 +835,7 @@
                       (mt/formatted-rows
                        [str str int])))))))))
 
-(deftest nested-convert-timezone-test-4
+(deftest ^:mb/report-timezone-parallel nested-convert-timezone-test-4
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/with-report-timezone-id! "UTC"
       (mt/dataset times-mixed
@@ -861,7 +855,7 @@
                       mt/rows
                       first))))))))
 
-(deftest nested-convert-timezone-test-5
+(deftest ^:mb/report-timezone-parallel nested-convert-timezone-test-5
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/with-report-timezone-id! "UTC"
       (mt/dataset times-mixed
@@ -876,7 +870,7 @@
                       mt/rows
                       first))))))))
 
-(deftest nested-convert-timezone-test-5b
+(deftest ^:mb/report-timezone-parallel nested-convert-timezone-test-5b
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/with-report-timezone-id! "UTC"
       (mt/dataset times-mixed
@@ -904,7 +898,7 @@
   [_driver card-tag]
   (format "select * from {{%s}}" card-tag))
 
-(deftest nested-convert-timezone-test-6
+(deftest ^:mb/report-timezone-parallel nested-convert-timezone-test-6
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/with-report-timezone-id! "UTC"
       (mt/dataset times-mixed
@@ -949,7 +943,7 @@
                           mt/process-query
                           mt/rows))))))))))
 
-(deftest convert-timezone-native-query-test
+(deftest ^:mb/report-timezone-parallel convert-timezone-native-query-test
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
     (mt/dataset times-mixed
       (testing "MBQL query with native first stage and MBQL second stage can convert timezones without a src (#64705)"
@@ -1063,12 +1057,12 @@
   [_driver _feature _database]
   false)
 
-(deftest datetime-diff-mixed-types-test
+(deftest ^:mb/report-timezone-parallel datetime-diff-mixed-types-test
   (mt/test-drivers (mt/normal-drivers-with-feature :datetime-diff :test/timestamptz-type ::datetime-diff-mixed-types-test)
     (mt/dataset times-mixed
       (testing "Can compare across dates, datetimes with timezones from a table"
         ;; these particular numbers are not important, just that we can compare between dates, datetimes, etc.
-        (mt/with-temporary-setting-values [report-timezone "UTC"]
+        (mt/with-report-timezone-id! "UTC"
           (is (= [25200 -8349]
                  (->> (mt/run-mbql-query times
                         {:fields [[:expression "tz,dt"]
@@ -1108,10 +1102,10 @@
          (t/format :iso-offset-date-time a)       ; a_dt_tz_text
          (t/format :iso-offset-date-time b)]))]]) ; b_dt_tz_text
 
-(deftest single-time-zone-test
+(deftest ^:mb/report-timezone-parallel single-time-zone-test
   (mt/test-drivers (mt/normal-drivers-with-feature :datetime-diff :test/timestamptz-type)
     (mt/dataset diff-time-zones-cases
-      (mt/with-temporary-setting-values [report-timezone "Atlantic/Cape_Verde"] ; UTC-1 all year
+      (mt/with-report-timezone-id! "Atlantic/Cape_Verde" ; UTC-1 all year
         (is (partial= {:second 86400 :minute 1440 :hour 24 :day 1}
                       (let [a-str "2022-10-02T01:00:00+01:00"  ; 2022-10-01T23:00:00-01:00 <- datetime in report-timezone offset
                             b-str "2022-10-03T00:00:00Z"
@@ -1139,108 +1133,108 @@
     => `{:second 86400 :minute 1440 :hour 24 :day 1 :quarter 0 :month 0 :year 0}`)."
   [diffs]
   (testing "a day"
-    (mt/with-temporary-setting-values [report-timezone "Atlantic/Cape_Verde"] ; UTC-1 all year
+    (mt/with-report-timezone-id! "Atlantic/Cape_Verde" ; UTC-1 all year
       (is (partial= {:second 86400 :minute 1440 :hour 24 :day 1}
                     (diffs "2022-10-02T01:00:00+01:00"  ; 2022-10-01T23:00:00-01:00 <- datetime in report-timezone offset
                            "2022-10-03T00:00:00Z"))))   ; 2022-10-02T23:00:00-01:00
-    (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/with-report-timezone-id! "UTC"
       (is (partial= {:second 86400 :minute 1440 :hour 24 :day 1}
                     (diffs "2022-10-02T01:00:00+01:00" ; 2022-10-02T00:00:00Z
                            "2022-10-03T00:00:00Z"))))) ; 2022-10-03T00:00:00Z
   (testing "hour under a day"
-    (mt/with-temporary-setting-values [report-timezone "Atlantic/Cape_Verde"]
+    (mt/with-report-timezone-id! "Atlantic/Cape_Verde"
       (is (partial= (if (driver.u/supports? driver/*driver* :set-timezone (mt/db))
                       {:second 82800 :minute 1380 :hour 23 :day 1}
                       {:second 82800 :minute 1380 :hour 23 :day 0})
                     (diffs "2022-10-02T00:00:00Z"          ; 2022-10-01T23:00:00-01:00
                            "2022-10-03T00:00:00+01:00")))) ; 2022-10-02T22:00:00-01:00
-    (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/with-report-timezone-id! "UTC"
       (is (partial= {:second 82800 :minute 1380 :hour 23 :day 0}
                     (diffs "2022-10-02T00:00:00Z"           ; 2022-10-02T00:00:00Z
                            "2022-10-03T00:00:00+01:00"))))) ; 2022-10-02T23:00:00Z
   (testing "hour under a week"
-    (mt/with-temporary-setting-values [report-timezone "Atlantic/Cape_Verde"]
+    (mt/with-report-timezone-id! "Atlantic/Cape_Verde"
       (is (partial= (if (driver.u/supports? driver/*driver* :set-timezone (mt/db))
                       {:hour 167 :day 7 :week 1}
                       {:hour 167 :day 6 :week 0})
                     (diffs "2022-10-02T00:00:00Z"          ; 2022-10-01T23:00:00-01:00
                            "2022-10-09T00:00:00+01:00")))) ; 2022-10-08T22:00:00-01:00
-    (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/with-report-timezone-id! "UTC"
       (is (partial= {:hour 167 :day 6 :week 0}
                     (diffs "2022-10-02T00:00:00Z"           ; 2022-10-02T00:00:00Z
                            "2022-10-09T00:00:00+01:00"))))) ; 2022-10-08T23:00:00Z
   (testing "week"
-    (mt/with-temporary-setting-values [report-timezone "Atlantic/Cape_Verde"]
+    (mt/with-report-timezone-id! "Atlantic/Cape_Verde"
       (is (partial= {:hour 168 :day 7 :week 1}
                     (diffs "2022-10-02T01:00:00+01:00" ; 2022-10-01T23:00:00-01:00
                            "2022-10-09T00:00:00Z"))))  ; 2022-10-08T23:00:00-01:00
-    (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/with-report-timezone-id! "UTC"
       (is (partial= {:hour 168 :day 7 :week 1}
                     (diffs "2022-10-02T01:00:00+01:00" ; 2022-10-02T00:00:00Z
                            "2022-10-09T00:00:00Z"))))) ; 2022-10-09T00:00:00Z
   (testing "hour under a month"
-    (mt/with-temporary-setting-values [report-timezone "Atlantic/Cape_Verde"]
+    (mt/with-report-timezone-id! "Atlantic/Cape_Verde"
       (is (partial= (if (driver.u/supports? driver/*driver* :set-timezone (mt/db))
                       {:hour 743 :day 31 :week 4 :month 1}
                       {:hour 743 :day 30 :week 4 :month 0})
                     (diffs "2022-10-02T00:00:00Z"          ; 2022-10-01T23:00:00-01:00
                            "2022-11-02T00:00:00+01:00")))) ; 2022-11-01T22:00:00-01:00
-    (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/with-report-timezone-id! "UTC"
       (is (partial= {:hour 743 :day 30 :week 4 :month 0}
                     (diffs "2022-10-02T00:00:00Z"           ; 2022-10-02T00:00:00Z
                            "2022-11-02T00:00:00+01:00"))))) ; 2022-11-01T23:00:00Z
   (testing "month"
-    (mt/with-temporary-setting-values [report-timezone "Atlantic/Cape_Verde"]
+    (mt/with-report-timezone-id! "Atlantic/Cape_Verde"
       (is (partial= {:hour 744 :day 31 :month 1 :year 0}
                     (diffs "2022-10-02T01:00:00+01:00" ; 2022-10-01T23:00:00-01:00
                            "2022-11-02T00:00:00Z"))))  ; 2022-11-01T23:00:00-01:00
-    (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/with-report-timezone-id! "UTC"
       (is (partial= {:hour 744 :day 31 :month 1 :year 0}
                     (diffs "2022-10-02T01:00:00+01:00" ; 2022-10-02T00:00:00Z
                            "2022-11-02T00:00:00Z"))))) ; 2022-11-02T00:00:00Z
   (testing "hour under a quarter"
-    (mt/with-temporary-setting-values [report-timezone "Atlantic/Cape_Verde"]
+    (mt/with-report-timezone-id! "Atlantic/Cape_Verde"
       (is (partial= (if (driver.u/supports? driver/*driver* :set-timezone (mt/db))
                       {:month 3 :quarter 1}
                       {:month 2 :quarter 0})
                     (diffs "2022-10-02T00:00:00Z"          ; 2022-10-01T23:00:00-01:00
                            "2023-01-02T00:00:00+01:00")))) ; 2023-01-01T22:00:00-01:00
-    (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/with-report-timezone-id! "UTC"
       (is (partial= {:month 2 :quarter 0}
                     (diffs "2022-10-02T00:00:00Z"           ; 2022-10-02T00:00:00Z
                            "2023-01-02T00:00:00+01:00"))))) ; 2023-01-01T23:00:00Z
   (testing "quarter"
-    (mt/with-temporary-setting-values [report-timezone "Atlantic/Cape_Verde"]
+    (mt/with-report-timezone-id! "Atlantic/Cape_Verde"
       (is (partial= {:month 3 :quarter 1}
                     (diffs "2022-10-02T01:00:00+01:00" ; 2022-10-01T23:00:00-01:00
                            "2023-01-02T00:00:00Z"))))  ; 2023-01-01T23:00:00-01:00
-    (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/with-report-timezone-id! "UTC"
       (is (partial= {:month 3 :quarter 1}
                     (diffs "2022-10-02T01:00:00+01:00" ; 2022-10-02T00:00:00Z
                            "2023-01-02T00:00:00Z"))))) ; 2023-01-02T00:00:00Z
   (testing "year"
-    (mt/with-temporary-setting-values [report-timezone "Atlantic/Cape_Verde"]
+    (mt/with-report-timezone-id! "Atlantic/Cape_Verde"
       (is (partial= {:day 365, :week 52, :month 12, :year 1}
                     (diffs "2022-10-02T01:00:00+01:00"     ; 2022-10-01T23:00:00-01:00
                            "2023-10-02T00:00:00Z"))))      ; 2023-10-01T23:00:00-01:00
-    (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/with-report-timezone-id! "UTC"
       (is (partial= {:day 365, :week 52, :month 12, :year 1}
                     (diffs "2022-10-02T01:00:00+01:00" ; 2022-10-02T00:00:00Z
                            "2023-10-02T00:00:00Z"))))) ; 2023-10-02T00:00:00Z
   (testing "hour under a year"
-    (mt/with-temporary-setting-values [report-timezone "Atlantic/Cape_Verde"]
+    (mt/with-report-timezone-id! "Atlantic/Cape_Verde"
       (is (partial= (if (driver.u/supports? driver/*driver* :set-timezone (mt/db))
                       {:day 365 :month 12 :year 1}
                       {:day 364 :month 11 :year 0})
                     (diffs "2022-10-02T00:00:00Z"          ; 2022-10-01T23:00:00-01:00
                            "2023-10-02T00:00:00+01:00")))) ; 2023-10-01T22:00:00-01:00
-    (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/with-report-timezone-id! "UTC"
       (is (partial= {:day 364 :month 11 :year 0}
                     (diffs "2022-10-02T00:00:00Z"            ; 2022-10-02T00:00:00Z
                            "2023-10-02T00:00:00+01:00")))))) ; 2023-10-01T23:00:00Z
 
 ;;; there is an Athena version of this test in [[metabase.driver.athena-test/datetime-diff-time-zones-test]]
-(deftest datetime-diff-time-zones-test
+(deftest ^:mb/report-timezone-parallel datetime-diff-time-zones-test
   (mt/test-drivers (mt/normal-drivers-with-feature :datetime-diff :test/timestamptz-type)
     (mt/dataset diff-time-zones-cases
       (let [diffs (fn [a-str b-str]

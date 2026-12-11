@@ -43,7 +43,7 @@
   [_driver _database _db]
   false)
 
-(deftest sanity-check-test
+(deftest ^:mb/report-timezone-parallel sanity-check-test
   (mt/test-drivers (mt/normal-drivers-with-feature ::sanity-check-test)
     (testing "\nRegardless of report timezone, UNIX timestamps should always be interpreted a being in UTC."
       (doseq [timezone [:pacific :utc :eastern]]
@@ -76,13 +76,13 @@
    (mt/with-report-timezone-id! (date-bucketing-test/->timezone-id timezone-id)
      (sad-toucan-incidents-with-bucketing! unit))))
 
-(deftest group-by-default-test
+(deftest ^:mb/report-timezone-parallel group-by-default-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nPacific timezone"
       (is (= (date-bucketing-test/group-by-default-test-expected-rows driver/*driver*)
              (sad-toucan-incidents-with-bucketing! :default :pacific))))))
 
-(deftest group-by-default-test-2
+(deftest ^:mb/report-timezone-parallel group-by-default-test-2
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nEastern timezone"
       (is (= (date-bucketing-test/group-by-default-test-2-expected-rows driver/*driver*)
@@ -103,13 +103,13 @@
         (is (= (date-bucketing-test/group-by-default-test-3-expected-rows driver/*driver*)
                (sad-toucan-incidents-with-bucketing! :default :eastern)))))))
 
-(deftest group-by-minute-test
+(deftest ^:mb/report-timezone-parallel group-by-minute-test
   (testing "This dataset doesn't have multiple events in a minute, the results are the same as the default grouping"
     (mt/test-drivers (mt/normal-drivers)
       (is (= (date-bucketing-test/group-by-minute-test-expected-rows driver/*driver*)
              (sad-toucan-incidents-with-bucketing! :minute :pacific))))))
 
-(deftest group-by-minute-of-hour-test
+(deftest ^:mb/report-timezone-parallel group-by-minute-of-hour-test
   (testing "Grouping by minute of hour is not affected by timezones"
     (mt/test-drivers (mt/normal-drivers)
       (is (= [[0 5]
@@ -126,7 +126,7 @@
 
 ;; For this test, the results are the same for each database, but the formatting of the time for that given count is
 ;; different depending on whether the database supports a report timezone and what timezone that database is in
-(deftest group-by-hour-test
+(deftest ^:mb/report-timezone-parallel group-by-hour-test
   (mt/test-drivers (mt/normal-drivers)
     (is (= (date-bucketing-test/group-by-hour-test-expected-rows driver/*driver*)
            (sad-toucan-incidents-with-bucketing! :hour :pacific)))))
@@ -134,7 +134,7 @@
 ;; The counts are affected by timezone as the times are shifted back by 7 hours. These count changes can be validated
 ;; by matching the first three results of the pacific results to the last three of the UTC results (i.e. pacific is 7
 ;; hours back of UTC at that time)
-(deftest group-by-hour-of-day-test
+(deftest ^:mb/report-timezone-parallel group-by-hour-of-day-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "results in pacific timezone"
       (is (= (if (and (not (qp.test-util/tz-shifted-driver-bug? driver/*driver*))
@@ -147,19 +147,19 @@
              (sad-toucan-incidents-with-bucketing! :hour-of-day :utc))
           "With all databases in UTC, the results should be the same for all DBs"))))
 
-(deftest group-by-day-utc-test
+(deftest ^:mb/report-timezone-parallel group-by-day-utc-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nUTC timezone"
       (is (= (date-bucketing-test/group-by-day-utc-test-expected-rows driver/*driver*)
              (sad-toucan-incidents-with-bucketing! :day :utc))))))
 
-(deftest group-by-day-pacific-test
+(deftest ^:mb/report-timezone-parallel group-by-day-pacific-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nPacific timezone"
       (is (= (date-bucketing-test/group-by-day-pacific-test-expected-rows driver/*driver*)
              (sad-toucan-incidents-with-bucketing! :day :pacific))))))
 
-(deftest group-by-day-eastern-test
+(deftest ^:mb/report-timezone-parallel group-by-day-eastern-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nEastern timezone"
       (is (= (date-bucketing-test/group-by-day-eastern-test-expected-rows driver/*driver*)
@@ -183,7 +183,7 @@
              (mt/with-system-timezone-id! (date-bucketing-test/timezone :pacific)
                (sad-toucan-incidents-with-bucketing! :day :pacific)))))))
 
-(deftest group-by-day-of-week-test
+(deftest ^:mb/report-timezone-parallel group-by-day-of-week-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nPacific timezone"
       (is (= (if (and (not (qp.test-util/tz-shifted-driver-bug? driver/*driver*))
@@ -195,7 +195,7 @@
       (is (= [[1 28] [2 38] [3 29] [4 27] [5 24] [6 30] [7 24]]
              (sad-toucan-incidents-with-bucketing! :day-of-week :utc))))))
 
-(deftest group-by-day-of-month-test
+(deftest ^:mb/report-timezone-parallel group-by-day-of-month-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nPacific timezone"
       (is (= (if (and (not (qp.test-util/tz-shifted-driver-bug? driver/*driver*))
@@ -207,7 +207,7 @@
       (is (= [[1 6] [2 10] [3 4] [4 9] [5 9] [6 8] [7 8] [8 9] [9 7] [10 9]]
              (sad-toucan-incidents-with-bucketing! :day-of-month :utc))))))
 
-(deftest group-by-day-of-year-test
+(deftest ^:mb/report-timezone-parallel group-by-day-of-year-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nPacific timezone"
       (is (= (if (and (not (qp.test-util/tz-shifted-driver-bug? driver/*driver*))
@@ -219,19 +219,19 @@
       (is (= [[152 6] [153 10] [154 4] [155 9] [156 9] [157 8] [158 8] [159 9] [160 7] [161 9]]
              (sad-toucan-incidents-with-bucketing! :day-of-year :utc))))))
 
-(deftest group-by-week-utc-test
+(deftest ^:mb/report-timezone-parallel group-by-week-utc-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nUTC timezone"
       (is (= (date-bucketing-test/group-by-week-utc-test-expected-rows driver/*driver*)
              (sad-toucan-incidents-with-bucketing! :week :utc))))))
 
-(deftest group-by-week-pacific-test
+(deftest ^:mb/report-timezone-parallel group-by-week-pacific-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nPacific timezone"
       (is (= (date-bucketing-test/group-by-week-pacific-test-expected-rows driver/*driver*)
              (sad-toucan-incidents-with-bucketing! :week :pacific))))))
 
-(deftest group-by-week-eastern-test
+(deftest ^:mb/report-timezone-parallel group-by-week-eastern-test
   (mt/test-drivers (mt/normal-drivers)
     ;; Tests eastern timezone grouping by week, UTC databases don't change, databases with reporting timezones need to
     ;; account for the 4-5 hour difference
@@ -260,7 +260,7 @@
              (mt/with-database-timezone-id (date-bucketing-test/timezone :pacific)
                (sad-toucan-incidents-with-bucketing! :week :pacific)))))))
 
-(deftest group-by-week-of-year-test
+(deftest ^:mb/report-timezone-parallel group-by-week-of-year-test
   (mt/test-drivers (mt/normal-drivers)
     (is (= [[22 46] [23 47] [24 40] [25 60] [26 7]]
            (sad-toucan-incidents-with-bucketing! :week-of-year :utc)))))
@@ -318,37 +318,37 @@
                       (map first)
                       (take 3)))))))))
 
-(deftest group-by-month-pacific-test
+(deftest ^:mb/report-timezone-parallel group-by-month-pacific-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nPacific timezone"
       (is (= (date-bucketing-test/group-by-month-pacific-test-expected-rows driver/*driver*)
              (sad-toucan-incidents-with-bucketing! :month :pacific))))))
 
-(deftest group-by-month-eastern-test
+(deftest ^:mb/report-timezone-parallel group-by-month-eastern-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nEastern timezone"
       (mt/test-drivers (mt/normal-drivers)
         (is (= (date-bucketing-test/group-by-month-eastern-test-expected-rows driver/*driver*)
                (sad-toucan-incidents-with-bucketing! :month :eastern)))))))
 
-(deftest group-by-month-of-year-test
+(deftest ^:mb/report-timezone-parallel group-by-month-of-year-test
   (mt/test-drivers (mt/normal-drivers)
     (is (= [[6 200]]
            (sad-toucan-incidents-with-bucketing! :month-of-year :pacific)))))
 
-(deftest group-by-quarter-pacific-test
+(deftest ^:mb/report-timezone-parallel group-by-quarter-pacific-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nPacific timezone"
       (is (= (date-bucketing-test/group-by-quarter-pacific-test-expected-rows driver/*driver*)
              (sad-toucan-incidents-with-bucketing! :quarter :pacific))))))
 
-(deftest group-by-quarter-eastern-test
+(deftest ^:mb/report-timezone-parallel group-by-quarter-eastern-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nEastern timezone"
       (is (= (date-bucketing-test/group-by-quarter-eastern-test-expected-rows driver/*driver*)
              (sad-toucan-incidents-with-bucketing! :quarter :eastern))))))
 
-(deftest group-by-quarter-of-year-test
+(deftest ^:mb/report-timezone-parallel group-by-quarter-of-year-test
   (mt/test-drivers (mt/normal-drivers)
     (is (= [[2 200]]
            (sad-toucan-incidents-with-bucketing! :quarter-of-year :pacific)))))
@@ -365,7 +365,7 @@
               {:aggregation [[:count]]
                :breakout [!quarter-of-year.date]}))))))
 
-(deftest group-by-year-test
+(deftest ^:mb/report-timezone-parallel group-by-year-test
   (mt/test-drivers (mt/normal-drivers)
     (is (= (date-bucketing-test/group-by-year-test-expected-rows driver/*driver*)
            (sad-toucan-incidents-with-bucketing! :year :pacific)))))
@@ -697,7 +697,7 @@
       (mt/test-drivers (mt/normal-drivers)
         (doseq [[expected-count unit filter-value] addition-unit-filtering-vals]
           (doseq [tz [nil "UTC"]] ;iterate on at least two report time zones to suss out bugs related to that
-            (mt/with-temporary-setting-values [report-timezone tz]
+            (mt/with-report-timezone-id! tz
               (testing (format "\nunit = %s" unit)
                 (is (= expected-count (count-of-checkins unit filter-value))
                     (format
@@ -861,7 +861,7 @@
 ;; TODO -- is this really date BUCKETING? Does this BELONG HERE?!
 (deftest june-31st-test
   (testing "What happens when you try to add 3 months to March 31st? It should still work (#10072, #21968, #21969)"
-    (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/with-report-timezone-id! "UTC"
       ;; only testing the SQL drivers for now since I'm not 100% sure how to mock this for everyone else. Maybe one day
       ;; when we support expressions like `+` for temporal types we can do an `:absolute-datetime` plus
       ;; `:relative-datetime` expression and do this directly in MBQL.
