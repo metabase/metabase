@@ -470,6 +470,14 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        # MEASUREMENT ONLY (QUE-1385): each leg runs twice, with its usual app DB and with H2.
+        app-db:
+          - type: mysql
+            name-suffix: ''
+            artifact-suffix: ''
+          - type: h2
+            name-suffix: ' (H2 app DB)'
+            artifact-suffix: '-h2-app-db'
 
     services:
       mysql:
@@ -488,7 +496,7 @@ jobs:
       # actual serious env vars below
       CI: 'true'
       DRIVERS: mysql
-      MB_DB_TYPE: mysql
+      MB_DB_TYPE: ${{ matrix.app-db.type }}
       MB_DB_HOST: localhost
       MB_DB_PORT: 3306
       MB_DB_DBNAME: mb_test
@@ -519,7 +527,7 @@ jobs:
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_AURORA_IAM_SECRET_ACCESS_KEY }}
     # for historic reasons (I don't want to mess around with required jobs) the job name should be something like
     # "be-tests-mariadb-10-2-ee (0)"
-    name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
+    name: "${{ matrix.version.name }} ${{ matrix.job.name }}${{ matrix.app-db.name-suffix }}"
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Setup python-runner
@@ -532,7 +540,7 @@ jobs:
         uses: ./.github/actions/test-driver
         with:
           junit-name: ${{ matrix.version.junit-name }}
-          artifact-suffix: ${{ matrix.version.name }}-${{ matrix.job.name }}
+          artifact-suffix: ${{ matrix.version.name }}-${{ matrix.job.name }}${{ matrix.app-db.artifact-suffix }}
           job-timeout-minutes: 50
           test-args: >-
             ${{ matrix.job.test-args }}
@@ -542,7 +550,7 @@ jobs:
         uses: ./.github/actions/cleanup-python-runner
         with:
           upload-logs: ${{ steps.test-driver.outcome == 'failure' }}
-          logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
+          logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}${{ matrix.app-db.artifact-suffix }}
 
   be-tests-mongo:
     needs: [determine-driver-skips, runners]
@@ -875,7 +883,15 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
-    name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
+        # MEASUREMENT ONLY (QUE-1385): each leg runs twice, with its usual app DB and with H2.
+        app-db:
+          - type: postgres
+            name-suffix: ''
+            artifact-suffix: ''
+          - type: h2
+            name-suffix: ' (H2 app DB)'
+            artifact-suffix: '-h2-app-db'
+    name: "${{ matrix.version.name }} ${{ matrix.job.name }}${{ matrix.app-db.name-suffix }}"
     env:
       # __ADDITIONAL_EXCLUDED_TAG__: ${{ !inputs.force-run && ':mb/old-migrations-test' || '' }}
       # GDGT-3126: re-enable and properly fix old migrations tests
@@ -883,7 +899,7 @@ jobs:
       # actual serious env vars below
       CI: 'true'
       DRIVERS: postgres
-      MB_DB_TYPE: postgres
+      MB_DB_TYPE: ${{ matrix.app-db.type }}
       MB_DB_PORT: 5432
       MB_DB_HOST: localhost
       MB_DB_DBNAME: mb_test
@@ -924,7 +940,7 @@ jobs:
         uses: ./.github/actions/test-driver
         with:
           junit-name: 'be-tests-${{ matrix.version.junit-name }}'
-          artifact-suffix: ${{ matrix.version.name }}-${{ matrix.job.name }}
+          artifact-suffix: ${{ matrix.version.name }}-${{ matrix.job.name }}${{ matrix.app-db.artifact-suffix }}
           test-args: >-
             ${{ matrix.job.test-args }}
             :exclude-tags '[ ${{ matrix.job.exclude-tag }} ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]'
@@ -936,7 +952,7 @@ jobs:
         uses: ./.github/actions/cleanup-python-runner
         with:
           upload-logs: ${{ steps.test-driver.outcome == 'failure' }}
-          logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
+          logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}${{ matrix.app-db.artifact-suffix }}
 
   # The SQL parsing tests, and the features built on them, on the Java port of sqlglot. Postgres is
   # the app DB and the warehouse, so impersonation runs for real. Not in `drivers-tests-result`: the
