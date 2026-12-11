@@ -1,11 +1,11 @@
 (ns metabase.metabot.db-test
   (:require
    [clojure.test :refer :all]
+   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.util :as metabot.tools.u]
-   [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -49,8 +49,8 @@
               (t2/query-one {:update (t2/table-name :model/Card)
                              :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
                              :where  [:in :id metric-ids]})
-              (mt/with-dynamic-fn-redefs [metrics/compute-full-dimension-set
-                                          (fn [& _] (throw (ex-info "compute-full-dimension-set was armed" {})))]
+              (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
+                                          (fn [& _] (throw (ex-info "compute-dimension-pairs was armed" {})))]
                 (is (= {table-metric          {:kind :table, :table-id (mt/id :orders), :bare-table-only? false}
                         card-metric           {:kind :card, :card-id source-id}
                         ;; the QP reads the last stage, which carries no `:source-card`: only the base table works
