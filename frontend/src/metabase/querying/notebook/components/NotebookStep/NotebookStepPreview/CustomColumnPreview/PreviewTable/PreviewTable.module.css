@@ -1,0 +1,67 @@
+.container {
+  overflow-x: auto;
+  font-size: 12.5px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  background-color: var(--mb-color-background_surface-primary);
+  color: var(--mb-color-text-primary);
+}
+
+.cell {
+  height: 2.25rem;
+  max-width: 20rem;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.header {
+  height: 2.3125rem;
+  border-bottom: 1px solid var(--mb-color-border-neutral-subtle);
+  font-weight: normal;
+
+  [data-grid-header-cell-content] {
+    background-color: transparent;
+    cursor: default;
+  }
+}
+
+.bodyCell.bodyCell {
+  cursor: default;
+
+  &:hover {
+    background-color: transparent;
+  }
+
+  tbody tr:last-child & {
+    border-bottom: none;
+  }
+}
+
+.firstCalculated {
+  position: relative;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 1px;
+    background-image: repeating-linear-gradient(
+      to bottom,
+      var(--mb-color-border-neutral-strong) 0 1px,
+      transparent 1px 3px
+    );
+  }
+}
+
+.filler {
+  width: 100%;
+  padding: 0;
+  border-bottom: 1px solid var(--mb-color-border-neutral-subtle);
+
+  tbody tr:last-child & {
+    border-bottom: none;
+  }
+}

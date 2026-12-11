@@ -11,13 +11,18 @@ import {
 } from "metabase/metadata-store";
 import { Box, Button, Flex, Icon } from "metabase/ui";
 import { getScrollBarSize } from "metabase/utils/dom";
-import { checkNotNull } from "metabase/utils/types";
+import { checkNotNull, isNotNull } from "metabase/utils/types";
 import Visualization from "metabase/visualizations/components/Visualization";
 import * as Lib from "metabase-lib";
 import type { Dataset } from "metabase-types/api";
 
 import type { NotebookStep } from "../../../types";
 
+import {
+  CustomColumnPreview,
+  type CustomColumnPreviewSpec,
+  getCustomColumnPreview,
+} from "./CustomColumnPreview";
 import S from "./NotebookStepPreview.module.css";
 import type { QuestionResultLoaderChildrenProps } from "./QuestionResultLoader";
 import { QuestionResultLoader } from "./QuestionResultLoader";
@@ -26,8 +31,12 @@ const PREVIEW_ROWS_LIMIT = 10;
 
 const getPreviewQuestion = (
   step: NotebookStep,
+  customColumnPreview: CustomColumnPreviewSpec | null,
   buildQuestion: DraftQuestionBuilder,
 ) => {
+  if (customColumnPreview !== null) {
+    return buildTableQuestion(customColumnPreview.query, buildQuestion);
+  }
   const { stageIndex } = step;
   const previewQuery = checkNotNull(step.previewQuery);
   const limit = Lib.currentLimit(previewQuery, stageIndex);
@@ -36,10 +45,21 @@ const getPreviewQuestion = (
     ? previewQuery
     : Lib.limit(previewQuery, stageIndex, PREVIEW_ROWS_LIMIT);
 
-  return buildQuestion({ dataset_query: Lib.toJsQuery(queryWithLimit) })
+  return buildTableQuestion(queryWithLimit, buildQuestion);
+};
+
+const buildTableQuestion = (
+  query: Lib.Query,
+  buildQuestion: DraftQuestionBuilder,
+) =>
+  buildQuestion({ dataset_query: Lib.toJsQuery(query) })
     .setDisplay("table")
     .setSettings({ "table.pivot": false });
-};
+
+const getCustomColumnPreviewForStep = (step: NotebookStep) =>
+  step.type === "expression" && isNotNull(step.previewQuery)
+    ? getCustomColumnPreview(step.previewQuery, step.stageIndex)
+    : null;
 
 type NotebookStepPreviewProps = {
   step: NotebookStep;
@@ -51,9 +71,13 @@ export const NotebookStepPreview = ({
   onClose,
 }: NotebookStepPreviewProps) => {
   const buildQuestion = useQuestionFromOptsBuilder();
+  const customColumnPreview = useMemo(
+    () => getCustomColumnPreviewForStep(step),
+    [step],
+  );
   const previewQuestion = useMemo(
-    () => getPreviewQuestion(step, buildQuestion),
-    [step, buildQuestion],
+    () => getPreviewQuestion(step, customColumnPreview, buildQuestion),
+    [step, customColumnPreview, buildQuestion],
   );
   const [activeQuestion, setActiveQuestion] = useState(previewQuestion);
 
@@ -98,13 +122,22 @@ export const NotebookStepPreview = ({
         </Flex>
       ) : (
         <QuestionResultLoader question={activeQuestion}>
-          {({ rawSeries, result, error }) => (
-            <VisualizationPreview
-              rawSeries={rawSeries}
-              result={result}
-              error={error}
-            />
-          )}
+          {({ rawSeries, result, error }) =>
+            customColumnPreview !== null ? (
+              <CustomColumnPreview
+                preview={customColumnPreview}
+                rawSeries={rawSeries}
+                result={result}
+                error={error}
+              />
+            ) : (
+              <VisualizationPreview
+                rawSeries={rawSeries}
+                result={result}
+                error={error}
+              />
+            )
+          }
         </QuestionResultLoader>
       )}
     </Box>
