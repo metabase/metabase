@@ -133,9 +133,12 @@ export function useExpressionDraft({
   }, []);
 
   const run = useCallback(
-    async (source: string, generated?: { suggestedName?: string }) => {
+    async (
+      source: string,
+      generated?: { suggestedName?: string },
+    ): Promise<boolean> => {
       if (initialDraft == null) {
-        return;
+        return false;
       }
       // running the same formula again keeps the name that AI gave it
       const suggestedName =
@@ -146,7 +149,7 @@ export function useExpressionDraft({
       const { error, expressionClause } = compile(source);
       if (error != null || expressionClause == null) {
         setError(error);
-        return;
+        return false;
       }
 
       const [display, formula] = await formatClause(
@@ -159,7 +162,7 @@ export function useExpressionDraft({
         submission !== submissionRef.current ||
         !isSameQuery(query, queryRef.current);
       if (isStale) {
-        return;
+        return false;
       }
       const draft = getExpressionDraftQuery(
         query,
@@ -170,7 +173,7 @@ export function useExpressionDraft({
         customNameRef.current ?? suggestedName,
       );
       if (draft == null) {
-        return;
+        return false;
       }
 
       const previewQuery = Lib.previewQuery(
@@ -191,26 +194,32 @@ export function useExpressionDraft({
       if (previewQuery != null) {
         draftPreview?.show(previewQuery);
       }
+      return true;
     },
     [compile, query, stageIndex, target, initialDraft, lastRun, draftPreview],
   );
 
   /**
-   * A formula that doesn't compile in this step leaves the draft as it is, and its error
-   * is returned.
+   * Returns why the formula didn't run, or null. A formula that doesn't compile in this
+   * step, or that AI made for a question that has changed since, leaves the draft as it is.
    */
   const runGenerated = useCallback(
     async (source: string, name?: string): Promise<string | null> => {
-      const { error, expressionClause } = compile(source);
-      if (error !== null || expressionClause === null) {
-        return error?.message ?? t`Invalid expression`;
+      const questionChangedMessage = t`The question changed while AI was answering. Try again.`;
+      if (!isSameQuery(query, queryRef.current)) {
+        return questionChangedMessage;
       }
-      const suggestedName = name?.trim() || undefined;
+      const { error } = compile(source);
+      if (error !== null) {
+        return t`The generated expression doesn't work here: ${error.message}`;
+      }
       handleSourceChange(source);
-      await run(source, { suggestedName });
-      return null;
+      const hasRun = await run(source, {
+        suggestedName: name?.trim() || undefined,
+      });
+      return hasRun ? null : questionChangedMessage;
     },
-    [compile, handleSourceChange, run],
+    [query, compile, handleSourceChange, run],
   );
 
   const apply = useCallback(async () => {

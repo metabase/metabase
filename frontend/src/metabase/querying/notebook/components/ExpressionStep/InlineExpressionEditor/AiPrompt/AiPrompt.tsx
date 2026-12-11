@@ -2,6 +2,7 @@ import cx from "classnames";
 import { type KeyboardEvent, type RefObject, useEffect } from "react";
 import { jt, t } from "ttag";
 
+import visuallyHidden from "metabase/css/core/visually-hidden.module.css";
 import { Box, Flex, Icon, Textarea, UnstyledButton } from "metabase/ui";
 
 import S from "./AiPrompt.module.css";
@@ -77,10 +78,13 @@ export function AiPrompt({
           minRows={1}
           value={prompt}
           readOnly={isGenerating}
-          aria-label={t`Ask AI`}
+          aria-label={t`Prompt for AI`}
+          description={prompt === "" ? placeholder : undefined}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
           classNames={{
             root: S.root,
             wrapper: S.wrapper,
+            description: visuallyHidden.visuallyHidden,
             input: cx(S.input, { [S.isGenerating]: isGenerating }),
           }}
           autoFocus

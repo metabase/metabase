@@ -8,7 +8,10 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { act, renderHookWithProviders, waitFor } from "__support__/ui";
 import { FIXED_METABOT_ENTITY_IDS } from "metabase/metabot/constants";
-import type { FormulaGenerationRequest } from "metabase/querying/notebook/components/FormulaGeneratorProvider";
+import type {
+  FormulaGenerationRequest,
+  FormulaGenerationResult,
+} from "metabase/querying/notebook/components/FormulaGeneratorProvider";
 import { createMockUserMetabotPermissions } from "metabase-types/api/mocks";
 
 import { useNotebookFormulaGenerator } from "./use-notebook-formula-generator";
@@ -60,7 +63,7 @@ async function setup({
   return { result, generate };
 }
 
-function getRequestBody() {
+function getRequestBody(): unknown {
   const body = fetchMock.callHistory.lastCall(GENERATE_ROUTE)?.options.body;
   return typeof body === "string" ? JSON.parse(body) : undefined;
 }
@@ -99,6 +102,22 @@ describe("useNotebookFormulaGenerator", () => {
       status: "error",
       message: "You don't have access to AI features.",
     });
+  });
+
+  it("cancels a request that the signal aborts while it runs", async () => {
+    const { result } = await setup({ response: new Promise(() => {}) });
+    const controller = new AbortController();
+
+    let response: Promise<FormulaGenerationResult> | undefined;
+    await act(async () => {
+      response = result.current.generate(REQUEST, controller.signal);
+    });
+    await waitFor(() =>
+      expect(fetchMock.callHistory.called(GENERATE_ROUTE)).toBe(true),
+    );
+    await act(async () => controller.abort());
+
+    expect(await response).toEqual({ status: "cancelled" });
   });
 
   it("cancels an aborted request", async () => {

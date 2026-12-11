@@ -8,6 +8,11 @@
   width: 100%;
 }
 
+.root .wrapper {
+  /* Mantine adds a top margin for the description, which is visually hidden here */
+  margin-top: 0;
+}
+
 .input {
   min-height: 1.25rem;
   padding: 0;

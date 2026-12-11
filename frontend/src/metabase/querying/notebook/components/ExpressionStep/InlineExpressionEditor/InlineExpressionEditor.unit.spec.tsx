@@ -115,8 +115,8 @@ function Harness({
   // the notebook keeps the same draft preview across renders
   const [draftPreview] = useState(() => ({
     show: showPreview,
-    discard: jest.fn(),
-    commit: jest.fn(),
+    discard: jest.fn<void, []>(),
+    commit: jest.fn<void, []>(),
   }));
 
   useMount(() => openEditor(STEP_ID, target));
@@ -136,7 +136,7 @@ function Harness({
         reportTimezone="UTC"
         draftPreview={draftPreview}
         updateQuery={updateQuery}
-        onDraftNameChange={jest.fn()}
+        onDraftNameChange={jest.fn<void, [string | undefined]>()}
       />
     </>
   );
@@ -174,27 +174,33 @@ async function setup({
     ? { type: "edit", clause: Lib.expressions(query, 0)[0] }
     : { type: "new" };
 
-  const harness = (
-    <NotebookWithSidePanel>
-      <Harness
-        query={query}
-        target={target}
-        customName={customName}
-        updateQuery={updateQuery}
-        showPreview={showPreview}
-      />
-    </NotebookWithSidePanel>
-  );
-  renderWithProviders(
-    generator !== undefined ? (
+  const renderTree = (query: Lib.Query) => {
+    const harness = (
+      <NotebookWithSidePanel>
+        <Harness
+          query={query}
+          target={target}
+          customName={customName}
+          updateQuery={updateQuery}
+          showPreview={showPreview}
+        />
+      </NotebookWithSidePanel>
+    );
+    return generator !== undefined ? (
       <FormulaGeneratorProvider generator={generator}>
         {harness}
       </FormulaGeneratorProvider>
     ) : (
       harness
-    ),
-  );
+    );
+  };
+  const { rerender } = renderWithProviders(renderTree(query));
   await screen.findByTestId("expression-editor");
+
+  /** Changes the notebook query, as a change to another step or column does. */
+  function changeQuery(nextQuery: Lib.Query) {
+    rerender(renderTree(nextQuery));
+  }
 
   function getAddedExpressionNames() {
     expect(updateQuery).toHaveBeenCalled();
@@ -207,11 +213,11 @@ async function setup({
     );
   }
 
-  return { updateQuery, showPreview, getAddedExpressionNames };
+  return { updateQuery, showPreview, getAddedExpressionNames, changeQuery };
 }
 
 function getPromptInput() {
-  return screen.getByRole("textbox", { name: "Ask AI" });
+  return screen.getByRole("textbox", { name: "Prompt for AI" });
 }
 
 async function sendPrompt(prompt: string) {
@@ -233,6 +239,9 @@ describe("InlineExpressionEditor > Ask AI", () => {
     expect(
       screen.getByRole("radio", { name: "Ask AI", checked: true }),
     ).toBeInTheDocument();
+    expect(getPromptInput()).toHaveAccessibleDescription(
+      "Ask AI, or type = to write an expression",
+    );
     await sendPrompt("add tax to the subtotal");
 
     expect(calls).toHaveLength(1);
@@ -391,7 +400,7 @@ describe("InlineExpressionEditor > Ask AI", () => {
     );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The generated formula doesn't work here",
+      "The generated expression doesn't work here",
     );
     expect(getPromptInput()).toHaveValue("total of all orders");
     expect(getCode()).toBe("");
@@ -475,7 +484,7 @@ describe("InlineExpressionEditor > Ask AI", () => {
       screen.getByRole("radio", { name: "Write an expression", checked: true }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("textbox", { name: "Ask AI" }),
+      screen.queryByRole("textbox", { name: "Prompt for AI" }),
     ).not.toBeInTheDocument();
   });
 
@@ -488,8 +497,8 @@ describe("InlineExpressionEditor > Ask AI", () => {
     const props = {
       query,
       target: { type: "new" } as const,
-      updateQuery: jest.fn(async () => {}),
-      showPreview: jest.fn(),
+      updateQuery: jest.fn<Promise<void>, [Lib.Query]>(async () => {}),
+      showPreview: jest.fn<void, [Lib.Query]>(),
     };
     const { rerender } = renderWithProviders(
       <FormulaGeneratorProvider generator={loading.generator}>
@@ -523,11 +532,112 @@ describe("InlineExpressionEditor > Ask AI", () => {
 
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("textbox", { name: "Ask AI" }),
+      screen.queryByRole("textbox", { name: "Prompt for AI" }),
     ).not.toBeInTheDocument();
     expect(
       screen.getByTestId("custom-expression-query-editor"),
     ).toBeInTheDocument();
+  });
+
+  it("moves the keyboard focus to Stop during a request, and back to the prompt after it", async () => {
+    const { generator } = createGenerator();
+    await setup({ generator });
+
+    await userEvent.type(getPromptInput(), "add tax to the subtotal");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    const stopButton = await screen.findByRole("button", { name: "Stop" });
+    expect(stopButton).toHaveFocus();
+
+    await userEvent.click(stopButton);
+    await waitFor(() => expect(getPromptInput()).toHaveFocus());
+  });
+
+  it("applies the formula on Mod+Enter in the prompt when the button shows Done", async () => {
+    const { generator, calls } = createGenerator();
+    const { updateQuery, getAddedExpressionNames } = await setup({
+      generator,
+    });
+    await sendPrompt("add tax to the subtotal");
+    await act(async () =>
+      calls[0].respond({
+        status: "generated",
+        expression: "[Subtotal] + [Tax]",
+      }),
+    );
+    await waitFor(() => expect(getCode()).toBe("[Subtotal] + [Tax]"));
+
+    await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+    await userEvent.type(getPromptInput(), "{Control>}{Enter}{/Control}");
+
+    await waitFor(() => expect(updateQuery).toHaveBeenCalled());
+    expect(calls).toHaveLength(1);
+    expect(getAddedExpressionNames()).toEqual(["Subtotal + Tax"]);
+  });
+
+  it("runs the attached formula on Mod+Enter in an empty prompt", async () => {
+    const { generator, calls } = createGenerator();
+    const { showPreview } = await setup({
+      query: createOrdersQueryWithExpression(),
+      isEditing: true,
+      generator,
+    });
+    await waitFor(() => expect(getCode()).toBe("[Subtotal] + [Tax]"));
+
+    await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
+    await userEvent.type(getPromptInput(), "{Control>}{Enter}{/Control}");
+
+    await waitFor(() => expect(showPreview).toHaveBeenCalled());
+    expect(calls).toHaveLength(0);
+    expect(
+      screen.getByRole("radio", { name: "Write an expression", checked: true }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the prompt and the draft when the question changes while AI answers", async () => {
+    const { generator, calls } = createGenerator();
+    const { showPreview, changeQuery } = await setup({ generator });
+
+    await sendPrompt("add tax to the subtotal");
+    changeQuery(createOrdersQueryWithExpression());
+    await act(async () =>
+      calls[0].respond({
+        status: "generated",
+        expression: "[Subtotal] + [Tax]",
+        name: "Total with tax",
+      }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The question changed while AI was answering. Try again.",
+    );
+    expect(getPromptInput()).toHaveValue("add tax to the subtotal");
+    expect(getCode()).toBe("");
+    expect(showPreview).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(calls).toHaveLength(2);
+  });
+
+  it("switches the mode with the arrow keys, from one tab stop", async () => {
+    const { generator } = createGenerator();
+    await setup({ generator });
+    const aiRadio = screen.getByRole("radio", { name: "Ask AI" });
+    const codeRadio = screen.getByRole("radio", {
+      name: "Write an expression",
+    });
+    expect(aiRadio).toHaveAttribute("tabindex", "0");
+    expect(codeRadio).toHaveAttribute("tabindex", "-1");
+
+    act(() => aiRadio.focus());
+    await userEvent.keyboard("{ArrowDown}");
+    expect(codeRadio).toBeChecked();
+    expect(codeRadio).toHaveAttribute("tabindex", "0");
+    await waitFor(() => expect(getEditorView().contentDOM).toHaveFocus());
+
+    act(() => codeRadio.focus());
+    await userEvent.keyboard("{ArrowUp}");
+    expect(aiRadio).toBeChecked();
   });
 
   describe("list of expressions", () => {
@@ -614,6 +724,32 @@ describe("InlineExpressionEditor > Ask AI", () => {
       expect(calls).toHaveLength(0);
       expect(showPreview).not.toHaveBeenCalled();
       expect(updateQuery).not.toHaveBeenCalled();
+    });
+    it("stops a request when a snippet is inserted, and keeps the snippet", async () => {
+      const { generator, calls } = createGenerator();
+      await setup({ generator });
+      await userEvent.click(
+        screen.getByRole("radio", { name: "Write an expression" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Open list of expressions" }),
+      );
+      await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
+      await sendPrompt("count the characters");
+      const sidePanel = within(screen.getByTestId("side-panel"));
+
+      await userEvent.click(sidePanel.getByText("Snippets"));
+      await userEvent.click(sidePanel.getByText("Count characters"));
+      expect(calls[0].signal.aborted).toBe(true);
+      await act(async () =>
+        calls[0].respond({
+          status: "generated",
+          expression: "[Subtotal] + [Tax]",
+        }),
+      );
+
+      expect(getCode()).toBe("length([Text])");
+      expect(screen.getByRole("button", { name: "Run" })).toBeInTheDocument();
     });
   });
 });

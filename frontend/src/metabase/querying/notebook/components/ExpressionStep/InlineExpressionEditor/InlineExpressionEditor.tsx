@@ -50,6 +50,7 @@ import {
 import { useAskAi } from "./use-ask-ai";
 import { useExpressionDraft } from "./use-expression-draft";
 import { useExpressionList } from "./use-expression-list";
+import { useGenerationFocus } from "./use-generation-focus";
 
 const BASIC_SETUP = {
   lineNumbers: false,
@@ -148,18 +149,26 @@ export function InlineExpressionEditor({
   // only the first mode picks the focus; later switches to code go through focusCodeEnd
   const [isCodeAutoFocused] = useState(!isAiMode);
   const promptRef = useRef<HTMLTextAreaElement>(null);
+  const stopButtonRef = useRef<HTMLButtonElement>(null);
   const insertInCode = expressionList.insert;
+  const { isGenerating, stop: stopGeneration } = ai;
+
+  useGenerationFocus({ isGenerating, isAiMode, stopButtonRef, promptRef });
 
   // the list of expressions stays open in Ask AI mode, where its snippets go into the
   // hidden code while the user keeps typing the prompt
   const insertSnippet = useCallback(
     (code: string) => {
+      // the answer would replace the code, so the snippet that the user adds wins over it
+      if (isGenerating) {
+        stopGeneration();
+      }
       insertInCode(code);
       if (isAiMode) {
         promptRef.current?.focus();
       }
     },
-    [insertInCode, isAiMode],
+    [isGenerating, stopGeneration, insertInCode, isAiMode],
   );
 
   const closeList = expressionList.close;
@@ -268,6 +277,13 @@ export function InlineExpressionEditor({
       draft.run();
     }
   };
+  const handleSubmitShortcut = () => {
+    if (action === "run") {
+      handleRun();
+    } else if (action === "done") {
+      draft.apply();
+    }
+  };
   const errorMessage = isAiMode ? ai.error : draft.error?.message;
   const hasExpressionListButton = hasExpressionList && !isAiMode;
 
@@ -298,7 +314,7 @@ export function InlineExpressionEditor({
             attachment={ai.attachment}
             isGenerating={ai.isGenerating}
             onPromptChange={ai.changePrompt}
-            onSubmit={ai.submit}
+            onSubmit={handleSubmitShortcut}
             onEnterCode={ai.enterCode}
             onRemoveAttachment={ai.removeAttachment}
           />
@@ -341,7 +357,7 @@ export function InlineExpressionEditor({
             />
           )}
           {ai.isGenerating ? (
-            <StopGenerationButton onStop={ai.stop} />
+            <StopGenerationButton ref={stopButtonRef} onStop={ai.stop} />
           ) : (
             <DraftActionButton
               action={action}

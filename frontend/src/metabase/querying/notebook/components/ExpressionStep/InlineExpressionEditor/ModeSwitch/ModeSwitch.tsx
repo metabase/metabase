@@ -1,5 +1,5 @@
 import cx from "classnames";
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { t } from "ttag";
 
 import { Flex, Icon, Tooltip, UnstyledButton } from "metabase/ui";
@@ -10,6 +10,13 @@ import S from "./ModeSwitch.module.css";
 import AiSparkleIcon from "./ai-sparkle.svg?component";
 
 const ICON_SIZE = 12;
+
+const ARROW_KEY_STEPS: Record<string, number | undefined> = {
+  ArrowUp: -1,
+  ArrowLeft: -1,
+  ArrowDown: 1,
+  ArrowRight: 1,
+};
 
 type ModeSwitchProps = {
   mode: EditorMode;
@@ -32,6 +39,17 @@ export function ModeSwitch({ mode, disabled, onChange }: ModeSwitchProps) {
     },
   ];
 
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const step = ARROW_KEY_STEPS[event.key];
+    if (step === undefined) {
+      return;
+    }
+    event.preventDefault();
+    const index = options.findIndex((option) => option.value === mode);
+    const nextIndex = (index + step + options.length) % options.length;
+    onChange(options[nextIndex].value);
+  };
+
   return (
     <Flex
       className={S.modeSwitch}
@@ -49,8 +67,14 @@ export function ModeSwitch({ mode, disabled, onChange }: ModeSwitchProps) {
               role="radio"
               aria-label={option.label}
               aria-checked={isSelected}
+              tabIndex={isSelected ? 0 : -1}
               disabled={disabled}
-              onClick={() => !isSelected && onChange(option.value)}
+              onClick={() => {
+                if (!isSelected) {
+                  onChange(option.value);
+                }
+              }}
+              onKeyDown={handleKeyDown}
             >
               {option.icon}
             </UnstyledButton>

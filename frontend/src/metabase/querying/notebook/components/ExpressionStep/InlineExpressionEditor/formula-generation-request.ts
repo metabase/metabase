@@ -2,10 +2,9 @@ import { t } from "ttag";
 
 import { formatIdentifier } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
-import type {
-  GenerateCustomExpressionReference,
-  GenerateCustomExpressionRequest,
-} from "metabase-types/api";
+import type { GenerateCustomExpressionReference } from "metabase-types/api";
+
+import type { FormulaGenerationRequest } from "../../FormulaGeneratorProvider";
 
 const MAX_PROMPT_LENGTH = 500;
 const MAX_SOURCE_LENGTH = 2000;
@@ -16,10 +15,7 @@ const MAX_ERROR_MESSAGE_LENGTH = 200;
 type ColumnType = NonNullable<GenerateCustomExpressionReference["type"]>;
 
 export type FormulaGenerationRequestResult =
-  | {
-      status: "ok";
-      request: Omit<GenerateCustomExpressionRequest, "metabot_id">;
-    }
+  | { status: "ok"; request: FormulaGenerationRequest }
   | { status: "error"; message: string };
 
 type FormulaGenerationRequestOptions = {
@@ -60,13 +56,13 @@ export function getFormulaGenerationRequest({
   if (trimmedPrompt.length > MAX_PROMPT_LENGTH) {
     return {
       status: "error",
-      message: t`The request is longer than ${MAX_PROMPT_LENGTH} characters.`,
+      message: t`AI generation isn't available because the description is longer than ${MAX_PROMPT_LENGTH} characters.`,
     };
   }
   if (trimmedSource.length > MAX_SOURCE_LENGTH) {
     return {
       status: "error",
-      message: t`AI can't change a formula longer than ${MAX_SOURCE_LENGTH} characters.`,
+      message: t`AI can't change an expression longer than ${MAX_SOURCE_LENGTH} characters.`,
     };
   }
   if (databaseId === null || references.length === 0) {
@@ -81,13 +77,16 @@ export function getFormulaGenerationRequest({
       message: t`AI generation isn't available because there are more than ${MAX_COLUMNS} columns.`,
     };
   }
-  const isAnyNameTooLong =
-    references.some(({ name }) => name.length > MAX_NAME_LENGTH) ||
-    (tableName !== null && tableName.length > MAX_NAME_LENGTH);
-  if (isAnyNameTooLong) {
+  if (references.some(({ name }) => name.length > MAX_NAME_LENGTH)) {
     return {
       status: "error",
-      message: t`AI generation isn't available because a name is longer than ${MAX_NAME_LENGTH} characters.`,
+      message: t`AI generation isn't available because a column name is longer than ${MAX_NAME_LENGTH} characters.`,
+    };
+  }
+  if (tableName !== null && tableName.length > MAX_NAME_LENGTH) {
+    return {
+      status: "error",
+      message: t`AI generation isn't available because the table name is longer than ${MAX_NAME_LENGTH} characters.`,
     };
   }
 

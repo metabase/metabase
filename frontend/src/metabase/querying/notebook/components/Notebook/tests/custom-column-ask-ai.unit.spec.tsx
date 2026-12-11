@@ -88,7 +88,7 @@ async function setup() {
 }
 
 async function sendPrompt(prompt: string) {
-  const input = await screen.findByRole("textbox", { name: "Ask AI" });
+  const input = await screen.findByRole("textbox", { name: "Prompt for AI" });
   await userEvent.type(input, prompt);
   await userEvent.click(screen.getByRole("button", { name: "Run" }));
 }
@@ -192,7 +192,7 @@ describe("Notebook > custom column editor > Ask AI names", () => {
     });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The generated formula doesn't work here",
+      "The generated expression doesn't work here",
     );
     expect(screen.getByRole("group", { name: "Untitled" })).toBeInTheDocument();
     expect(updateQuestion).not.toHaveBeenCalled();

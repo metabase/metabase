@@ -49,7 +49,7 @@ function setup() {
     expression: "[Subtotal] + [Tax]",
     name: "Total",
   });
-  const onNotebookRender = jest.fn();
+  const onNotebookRender = jest.fn<void, []>();
 
   function Notebook() {
     onNotebookRender();

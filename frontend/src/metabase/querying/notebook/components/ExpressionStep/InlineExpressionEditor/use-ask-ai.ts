@@ -1,7 +1,6 @@
 import type { Extension } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { useCallback, useMemo, useState } from "react";
-import { t } from "ttag";
 
 import type * as Lib from "metabase-lib";
 
@@ -18,7 +17,7 @@ type UseAskAiOptions = {
   availableColumns: Lib.ColumnMetadata[];
   source: string;
   onSourceChange: (source: string) => void;
-  /** Returns why the generated formula can't run, or null. */
+  /** Returns the message that says why the generated formula didn't run, or null. */
   onGenerated: (expression: string, name?: string) => Promise<string | null>;
   onEnterCode: () => void;
 };
@@ -102,9 +101,9 @@ export function useAskAi({
       setError(result.message);
       return;
     }
-    const compileError = await onGenerated(result.expression, result.name);
-    if (compileError !== null) {
-      setError(t`The generated formula doesn't work here: ${compileError}`);
+    const runError = await onGenerated(result.expression, result.name);
+    if (runError !== null) {
+      setError(runError);
       return;
     }
     setLastRunPrompt(prompt);
