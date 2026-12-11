@@ -9,7 +9,7 @@ import {
   PaneHeader,
   PanelHeaderTitle,
 } from "metabase/common/data-studio/components/PaneHeader";
-import type { DataTestRun, DataTestType } from "metabase-types/api";
+import type { DataTestRun } from "metabase-types/api";
 
 import type { DataTest, DataTestTab } from "../../types";
 import {
@@ -18,23 +18,23 @@ import {
 } from "../DataTestRunTitle";
 
 type DataTestHeaderProps = {
-  readonly testType: DataTestType;
-  readonly test: DataTest;
+  readonly test: Pick<DataTest, "name">;
   readonly testUrl: string;
   readonly runsUrl: string;
   readonly selectedTab: DataTestTab;
-  readonly run?: DataTestRun;
+  readonly run?: Pick<DataTestRun, "start_time">;
   readonly renderBreadcrumbs: (testBreadcrumbs: ReactNode) => ReactNode;
+  readonly "data-testid": string;
 };
 
 export function DataTestHeader({
-  testType,
   test,
   testUrl,
   runsUrl,
   selectedTab,
   run,
   renderBreadcrumbs,
+  "data-testid": dataTestId,
 }: DataTestHeaderProps) {
   const tabs: PillTab[] = [
     {
@@ -72,7 +72,7 @@ export function DataTestHeader({
             })
           : test.name,
       )}
-      data-testid={`${testType}-test-header`}
+      data-testid={dataTestId}
     />
   );
 }

@@ -5,6 +5,7 @@ import {
   hasActionsEnabled,
   hasNativeWritePermissions,
 } from "metabase/common/utils/database";
+import { modelIconMap } from "metabase/common/utils/icon";
 import { useActionDatabase } from "metabase/data-studio/actions/hooks/use-action-database";
 import * as Urls from "metabase/urls";
 import {
@@ -67,6 +68,14 @@ const ACTION_TEST_URLS: DataTestUrls<ActionTest> = {
     Urls.dataStudioActionTestRuns(test.action_id, test.id, params),
 };
 
+function useListAllActionTestsQuery() {
+  return useListActionTestsQuery({ "include-archived": true });
+}
+
+function useActionName(test: ActionTest) {
+  return useGetActionQuery({ id: test.action_id }).data?.name;
+}
+
 export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   useGetTestQuery: useGetActionTestQuery,
   useListTestsQuery: useListActionTestsBySubjectQuery,
@@ -74,7 +83,12 @@ export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   useReadOnly: useActionReadOnly,
   getSubjectId: (test) => test.action_id,
   useTestUrls: () => ACTION_TEST_URLS,
+  useListAllTestsQuery: useListAllActionTestsQuery,
+  getTestUrlOutsideSubject: ACTION_TEST_URLS.getTestUrl,
+  useSubjectName: useActionName,
   testType: "action",
+  icon: modelIconMap.action,
+  getTypeLabel: () => t`Action test`,
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
     t`Runs the action on the test data, then checks the test tables. The run is rolled back, but SQL that a rollback can't undo can still change real data.`,
