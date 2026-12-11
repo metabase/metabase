@@ -346,7 +346,7 @@
   "The failing findings of `arity-schema`, which walks only the argument schemas that are not yet known to have none."
   [arity-schema]
   (let [args  (remove (:clean-args (current-results) #{}) (arity-args arity-schema))
-        walks (mapv #(walk-from-root % {}) args)]
+        walks (map #(walk-from-root % {}) args)]
     (if (some (comp seq failing :found) walks)
       (failing-findings arity-schema {})
       (when-let [clean (seq (keep (fn [[arg {:keys [unresolved?]}]] (when-not unresolved? arg))
