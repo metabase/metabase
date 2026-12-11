@@ -605,29 +605,43 @@
     (t2/update! model :entity_type entity-type :entity_id [:in batch] (assoc fresh-attempts :stale one-more-write))))
 
 (mu/defn- mark-dependents-stale!
-  "Count one more write in the statuses in the status `model` of the entities directly depending on the entities
-  `entity-type` `entity-ids`, in one UPDATE per 1,000 of them. With `dependent-type`, only the dependents of that type."
+  "Count one more write in the statuses in the status `model` of the dependents of the entities `entity-type`
+  `entity-ids`, in one UPDATE per 1,000 of `entity-ids`. A dependent is an entity that directly depends on one of the
+  entities `entity-ids`; with `via-type`, it is an entity that directly depends on an entity of `via-type` that
+  directly depends on one of the entities `entity-ids`. With `dependent-type`, only the dependents of that type."
   ([model       :- StatusModel
     entity-type :- ::dependencies.schema/entity-type
     entity-ids  :- [:set ms/PositiveInt]]
-   (mark-dependents-stale! model entity-type entity-ids nil))
+   (mark-dependents-stale! model entity-type entity-ids nil nil))
   ([model          :- StatusModel
     entity-type    :- ::dependencies.schema/entity-type
     entity-ids     :- [:set ms/PositiveInt]
-    dependent-type :- [:maybe ::dependencies.schema/entity-type]]
-   (let [table (t2/table-name model)]
+    dependent-type :- [:maybe ::dependencies.schema/entity-type]
+    via-type       :- [:maybe ::dependencies.schema/entity-type]]
+   (let [table      (t2/table-name model)
+         dependency (t2/table-name :model/Dependency)
+         ;; the edge that ends at one of `entity-ids`: the dependent's own `:d`, or with `via-type` the next one, `:via`
+         to-edge    (if via-type :via :d)]
      (doseq [batch (partition-all 1000 entity-ids)]
        (t2/query {:update table
                   :set    (assoc fresh-attempts :stale one-more-write)
                   :where  (cond-> [:and
-                                   [:exists ^:allow-subquery
-                                    {:select [1]
-                                     :from   [[(t2/table-name :model/Dependency) :d]]
-                                     :where  [:and
-                                              [:= :d.to_entity_type (name entity-type)]
-                                              [:in :d.to_entity_id batch]
-                                              [:= :d.from_entity_type (u/qualified-key table :entity_type)]
-                                              [:= :d.from_entity_id (u/qualified-key table :entity_id)]]}]]
+                                   [:exists
+                                    (cond-> ^:allow-subquery
+                                     {:select [1]
+                                      :from   [[dependency :d]]
+                                      :where  (cond-> [:and
+                                                       [:= (u/qualified-key to-edge :to_entity_type) (name entity-type)]
+                                                       [:in (u/qualified-key to-edge :to_entity_id) batch]
+                                                       [:= :d.from_entity_type (u/qualified-key table :entity_type)]
+                                                       [:= :d.from_entity_id (u/qualified-key table :entity_id)]]
+                                                via-type
+                                                (conj [:= :d.to_entity_type (name via-type)]))}
+                                      via-type
+                                      (assoc :join [[dependency :via]
+                                                    [:and
+                                                     [:= :via.from_entity_type :d.to_entity_type]
+                                                     [:= :via.from_entity_id :d.to_entity_id]]]))]]
                             dependent-type
                             (conj [:= (u/qualified-key table :entity_type) (name dependent-type)]))})))))
 
@@ -649,40 +663,18 @@
   (mark-stale! :model/DependencyStatus type->ids))
 
 (mu/defn mark-dependents-dependency-statuses-stale!
-  "Mark the DependencyStatuses of the entities of `dependent-type` directly depending on the entities `entity-type`
-  `entity-ids` stale."
-  [dependent-type :- ::dependencies.schema/entity-type
-   entity-type    :- ::dependencies.schema/entity-type
-   entity-ids     :- [:set ms/PositiveInt]]
-  (mark-dependents-stale! :model/DependencyStatus entity-type entity-ids dependent-type))
-
-(mu/defn mark-dependents-via-dependency-statuses-stale!
-  "Mark stale the DependencyStatuses of the entities of `dependent-type` that directly depend on an entity of
-  `via-type` that directly depends on one of the entities `entity-type` `entity-ids`, in one UPDATE per 1,000 of
-  `entity-ids`."
-  [dependent-type :- ::dependencies.schema/entity-type
-   via-type       :- ::dependencies.schema/entity-type
-   entity-type    :- ::dependencies.schema/entity-type
-   entity-ids     :- [:set ms/PositiveInt]]
-  (let [table (t2/table-name :model/DependencyStatus)]
-    (doseq [batch (partition-all 1000 entity-ids)]
-      (t2/query {:update table
-                 :set    (assoc fresh-attempts :stale one-more-write)
-                 :where  [:and
-                          [:= (u/qualified-key table :entity_type) (name dependent-type)]
-                          [:exists ^:allow-subquery
-                           {:select [1]
-                            :from   [[(t2/table-name :model/Dependency) :d]]
-                            :join   [[(t2/table-name :model/Dependency) :via]
-                                     [:and
-                                      [:= :via.from_entity_type :d.to_entity_type]
-                                      [:= :via.from_entity_id :d.to_entity_id]]]
-                            :where  [:and
-                                     [:= :d.from_entity_type (u/qualified-key table :entity_type)]
-                                     [:= :d.from_entity_id (u/qualified-key table :entity_id)]
-                                     [:= :d.to_entity_type (name via-type)]
-                                     [:= :via.to_entity_type (name entity-type)]
-                                     [:in :via.to_entity_id batch]]}]]}))))
+  "Mark stale the DependencyStatuses of the entities of `dependent-type` that directly depend on one of the entities
+  `entity-type` `entity-ids`, in one UPDATE per 1,000 of `entity-ids`. With `via-type`, mark instead those that
+  directly depend on an entity of `via-type` that directly depends on one of the entities `entity-ids`."
+  ([dependent-type :- ::dependencies.schema/entity-type
+    entity-type    :- ::dependencies.schema/entity-type
+    entity-ids     :- [:set ms/PositiveInt]]
+   (mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids nil))
+  ([dependent-type :- ::dependencies.schema/entity-type
+    entity-type    :- ::dependencies.schema/entity-type
+    entity-ids     :- [:set ms/PositiveInt]
+    via-type       :- [:maybe ::dependencies.schema/entity-type]]
+   (mark-dependents-stale! :model/DependencyStatus entity-type entity-ids dependent-type via-type)))
 
 (mu/defn mark-data-app-dependency-statuses-stale!
   "Mark the DependencyStatuses of the DataApps whose resource collection is one of the Collections with

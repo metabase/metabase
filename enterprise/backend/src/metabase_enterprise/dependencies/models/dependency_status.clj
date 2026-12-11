@@ -57,21 +57,18 @@
   (dependencies.db/mark-dependency-statuses-stale! type->ids))
 
 (mu/defn mark-dependents-dependency-statuses-stale!
-  "Mark the DependencyStatuses of the entities of `dependent-type` directly depending on the entities `entity-type`
-  `entity-ids` stale."
-  [dependent-type :- ::dependencies.schema/entity-type
-   entity-type    :- ::dependencies.schema/entity-type
-   entity-ids     :- [:set ms/PositiveInt]]
-  (dependencies.db/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids))
-
-(mu/defn mark-dependents-via-dependency-statuses-stale!
-  "Mark stale the DependencyStatuses of the entities of `dependent-type` that directly depend on an entity of
-  `via-type` that directly depends on one of the entities `entity-type` `entity-ids`."
-  [dependent-type :- ::dependencies.schema/entity-type
-   via-type       :- ::dependencies.schema/entity-type
-   entity-type    :- ::dependencies.schema/entity-type
-   entity-ids     :- [:set ms/PositiveInt]]
-  (dependencies.db/mark-dependents-via-dependency-statuses-stale! dependent-type via-type entity-type entity-ids))
+  "Mark stale the DependencyStatuses of the entities of `dependent-type` that directly depend on one of the entities
+  `entity-type` `entity-ids`. With `via-type`, mark instead those that directly depend on an entity of `via-type` that
+  directly depends on one of the entities `entity-ids`."
+  ([dependent-type :- ::dependencies.schema/entity-type
+    entity-type    :- ::dependencies.schema/entity-type
+    entity-ids     :- [:set ms/PositiveInt]]
+   (mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids nil))
+  ([dependent-type :- ::dependencies.schema/entity-type
+    entity-type    :- ::dependencies.schema/entity-type
+    entity-ids     :- [:set ms/PositiveInt]
+    via-type       :- [:maybe ::dependencies.schema/entity-type]]
+   (dependencies.db/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids via-type)))
 
 (mu/defn mark-data-app-dependency-statuses-stale!
   "Mark the DependencyStatuses of the DataApps whose resource collection is one of the Collections with

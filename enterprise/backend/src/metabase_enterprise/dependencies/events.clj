@@ -103,24 +103,16 @@
   [{:keys [object previous-object]}]
   (remove nil? [previous-object object]))
 
-(defn- dependency-columns-of
-  "The `:dependency-columns-of` of every spec, as `{entity-type {dependent-type columns}}`."
-  []
+(defn- dependency-columns
+  "The columns under `spec-key` of every entity spec, as `{entity-type {key columns}}`. Under `spec-key`, the spec of
+  `dependent-type` maps each entity type to a value: `(key-of dependent-type value)` is the key of its columns, and
+  `(columns-of value)` the columns."
+  [spec-key key-of columns-of]
   (reduce (fn [acc dependent-type]
-            (reduce-kv (fn [acc entity-type columns] (assoc-in acc [entity-type dependent-type] columns))
+            (reduce-kv (fn [acc entity-type value]
+                         (assoc-in acc [entity-type (key-of dependent-type value)] (columns-of value)))
                        acc
-                       (:dependency-columns-of (dependencies/entity-spec dependent-type))))
-          {}
-          (dependencies/entity-types)))
-
-(defn- dependency-columns-via
-  "The `:dependency-columns-via` of every spec, as `{entity-type {[dependent-type via-type] columns}}`."
-  []
-  (reduce (fn [acc dependent-type]
-            (reduce-kv (fn [acc entity-type {:keys [via columns]}]
-                         (assoc-in acc [entity-type [dependent-type via]] columns))
-                       acc
-                       (:dependency-columns-via (dependencies/entity-spec dependent-type))))
+                       (spec-key (dependencies/entity-spec dependent-type))))
           {}
           (dependencies/entity-types)))
 
@@ -148,8 +140,10 @@
     {:via                    via
      :field-tables           (if (seq field-ids) (dependencies.db/field-table-ids (vec field-ids)) {})
      :internal-remaps        (if (seq field-ids) (dependencies.db/internal-remap-field-ids (vec field-ids)) #{})
-     :dependency-columns-of  (dependency-columns-of)
-     :dependency-columns-via (dependency-columns-via)}))
+     :dependency-columns-of  (dependency-columns :dependency-columns-of (fn [dependent-type _] dependent-type) identity)
+     :dependency-columns-via (dependency-columns :dependency-columns-via
+                                                 (fn [dependent-type {:keys [via]}] [dependent-type via])
+                                                 :columns)}))
 
 (mu/defn- part-owner :- Node
   "The entity, as `[entity-type entity-id]`, that `row` of `model` is a part of, as the `:part-of` of its spec says,
@@ -377,8 +371,7 @@
     (models.dependency-status/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids))
   (doseq [[[dependent-type via-type] type->ids] dependents-via-changes
           [entity-type entity-ids]             type->ids]
-    (models.dependency-status/mark-dependents-via-dependency-statuses-stale! dependent-type via-type entity-type
-                                                                             entity-ids))
+    (models.dependency-status/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids via-type))
   (when (seq default-schema-databases)
     (doseq [entity-type (dependencies/entity-types)
             :let        [reads-default-schema-of (:reads-default-schema-of (dependencies/entity-spec entity-type))]
