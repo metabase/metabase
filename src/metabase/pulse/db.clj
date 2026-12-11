@@ -89,11 +89,6 @@
   []
   (t2/exists? :model/Channel :type :channel/http :active true))
 
-(mu/defn superusers
-  "The superusers."
-  []
-  (t2/select :model/User :is_superuser true))
-
 (mu/defn user-emails-by-id
   "A map of User id to email for the Users with `user-ids`."
   [user-ids :- [:set ::lib.schema.id/user]]
@@ -168,16 +163,6 @@
                                     [:= :p.creator_id user-id]
                                     [:= :pcr.user_id user-id]]])]
               :order-by        [[:lower-name :asc]]}))
-
-(mu/defn legacy-pulse-count
-  "The number of unarchived Pulses that are neither dashboard subscriptions nor alerts."
-  []
-  (t2/count :model/Pulse :dashboard_id nil :alert_condition nil :archived false))
-
-(mu/defn legacy-pulses
-  "The unarchived Pulses that are neither dashboard subscriptions nor alerts."
-  []
-  (t2/select :model/Pulse :dashboard_id nil :alert_condition nil :archived false))
 
 (mu/defn insert-pulses!
   "Insert the Pulse `pulses` with one statement per distinct set of columns and return the inserted instances in their
