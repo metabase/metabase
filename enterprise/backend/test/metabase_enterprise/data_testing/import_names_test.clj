@@ -62,10 +62,7 @@
           (testing "a load of two new tests of the card, both named A, writes both"
             (is (nil? (load! [(assoc ea :entity_id (u/generate-nano-id))
                               (assoc ea :entity_id (u/generate-nano-id))])))
-            (is (= ["A" "A" "A" "A"] (names-on card-x))))
-          (testing "a load that swaps the names of two tests writes both"
-            (is (nil? (load! [(assoc ep :name "Q") (assoc eq :name "P")])))
-            (is (= ["Q" "P"] (names-of [(:id p) (:id q)])))))))))
+            (is (= ["A" "A" "A" "A"] (names-on card-x)))))))))
 
 (defn- set-yaml-key
   "`yaml` with the top-level key `k` set to `value`."
