@@ -154,7 +154,7 @@ export function DataStudioLayout() {
         {PLUGIN_DATA_TESTING.isEnabled && (
           <AreaTab
             label={t`Test fixtures`}
-            icon="test_tube"
+            icon="table2"
             to={Urls.dataStudioTestFixtures()}
             isSelected={currentTab === "test-fixtures"}
             showLabel={isNavbarOpened}
