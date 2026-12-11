@@ -47,6 +47,36 @@
                                          handlers))))
             notifications))))
 
+(def ^:private caller-user-keys
+  "The keys of a hydrated User that a non-superuser sees."
+  [:id :email :first_name :last_name :common_name])
+
+(defn- trim-recipient [recipient]
+  (-> recipient
+      (m/update-existing :user #(some-> % (select-keys caller-user-keys)))
+      (m/update-existing :permissions_group #(some-> % (select-keys [:id :name])))))
+
+(defn trim-user-metadata
+  "`notifications`, hydrated, with the creator and the user recipients cut to [[caller-user-keys]] and the group
+  recipients to their id and name, unless the current caller is a superuser."
+  [notifications]
+  (if api/*is-superuser?*
+    notifications
+    (mapv (fn [notification]
+            (-> notification
+                (m/update-existing :creator #(some-> % (select-keys caller-user-keys)))
+                (m/update-existing :handlers
+                                   (fn [handlers]
+                                     (mapv #(m/update-existing % :recipients (fn [rs] (mapv trim-recipient rs)))
+                                           handlers)))))
+          notifications)))
+
+(defn for-caller
+  "`notifications`, hydrated, as the current caller may see them: [[hide-invisible-recipients]], then
+  [[trim-user-metadata]]."
+  [notifications]
+  (-> notifications hide-invisible-recipients trim-user-metadata))
+
 (defn restore-hidden-recipients
   "`body`, the update of the hydrated `existing` notification, with back in the handlers that carry `:recipients` the
   recipients of `existing` that [[hide-invisible-recipients]] hid from the current caller, so that a read followed by an

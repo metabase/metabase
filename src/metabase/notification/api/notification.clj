@@ -115,7 +115,7 @@
 (defn get-notification
   "Get a notification by id, without the recipients the current user may not see."
   [id]
-  (first (recipients/hide-invisible-recipients [(fetch-notification id)])))
+  (first (recipients/for-caller [(fetch-notification id)])))
 
 (defn- card-notification?
   [notification]
@@ -134,7 +134,7 @@
        (into [] (map t2.realize/realize))
        mi/readable
        models.notification/hydrate-notification
-       recipients/hide-invisible-recipients))
+       recipients/for-caller))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -176,7 +176,7 @@
   (-> (fetch-notification id)
       api/read-check
       vector
-      recipients/hide-invisible-recipients
+      recipients/for-caller
       first))
 
 (defn- email-recipients
@@ -240,12 +240,14 @@
 (api.macros/defendpoint :post "/" :- ::models.notification/FullyHydratedNotification
   "Create a new notification, return the created notification."
   [_route _query body :- ::CreateNotificationParams request]
-  (create-notification!
-   (-> body
-       (update :payload_type keyword)
-       (assoc :creator_id api/*current-user-id*)
-       (assoc-in [:payload :disable_links]
-                 (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)))))
+  (first
+   (recipients/for-caller
+    [(create-notification!
+      (-> body
+          (update :payload_type keyword)
+          (assoc :creator_id api/*current-user-id*)
+          (assoc-in [:payload :disable_links]
+                    (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))))])))
 
 (defn- notify-notification-updates!
   "Send notification emails based on changes between updated and existing notification"
@@ -314,7 +316,7 @@
       (models.notification/update-notification! id body {:notifications [existing-notification]})
       (let [updated (fetch-notification id)]
         (publish-notification-updates! [[updated existing-notification]])
-        (first (recipients/hide-invisible-recipients [updated]))))))
+        (first (recipients/for-caller [updated]))))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

@@ -123,3 +123,65 @@
       (mt/with-test-user :rasta
         (sandboxed
          (is (= #{(mt/user->id :rasta)} (users/visible-user-ids ids))))))))
+
+(def ^:private trimmed-user-keys #{:id :email :first_name :last_name :common_name})
+
+(defn- hydrated-users
+  "The creator and the `:user` of every user recipient of `notification`."
+  [notification]
+  (into [(:creator notification)]
+        (comp (mapcat :handlers) (mapcat :recipients) (keep :user))
+        [notification]))
+
+(defn- hydrated-groups [notification]
+  (into [] (comp (mapcat :handlers) (mapcat :recipients) (keep :permissions_group)) [notification]))
+
+(deftest non-superuser-gets-trimmed-user-metadata-test
+  (with-notification [notification group-id]
+    (mt/with-temp [:model/PermissionsGroupMembership _ {:group_id group-id :user_id (mt/user->id :crowberto)}]
+      (let [url     (str "notification/" (:id notification))
+            listed  (fn [user]
+                      (first (filter #(= (:id notification) (:id %))
+                                     (mt/user-http-request user :get 200 "notification" :creator_id (mt/user->id :rasta)))))
+            updated (fn [user]
+                      (mt/user-http-request user :put 200 url
+                                            (-> (mt/user-http-request user :get 200 url)
+                                                (dissoc :creator_id :creator)
+                                                (update :handlers (fn [hs] (mapv #(update % :recipients (fn [rs] (mapv (fn [r] (dissoc r :user :permissions_group)) rs))) hs))))))
+            reads   {"GET /:id" #(mt/user-http-request % :get 200 url)
+                     "GET /"    listed
+                     "PUT /:id" updated}]
+        (doseq [[label read] reads]
+          (testing label
+            (testing "a non-superuser sees only id, email, names on creator and user recipients, and no group members"
+              (let [n (read :rasta)]
+                (is (= 3 (count (hydrated-users n))))
+                (doseq [user (hydrated-users n)]
+                  (is (= trimmed-user-keys (set (keys user)))))
+                (let [groups (hydrated-groups n)]
+                  (is (= 1 (count groups)))
+                  (is (= #{:id :name} (set (keys (first groups))))))))
+            (testing "a superuser keeps the full objects"
+              (let [n (read :crowberto)]
+                (doseq [user (hydrated-users n)]
+                  (is (contains? user :is_superuser))
+                  (is (contains? user :last_login)))
+                (is (seq (:members (first (hydrated-groups n)))))))))))))
+
+(deftest create-response-trims-user-metadata-test
+  (mt/with-temp [:model/Card {card-id :id} {}]
+    (mt/with-model-cleanup [:model/Notification]
+      (let [create! (fn [user]
+                      (mt/user-http-request user :post 200 "notification"
+                                            {:payload_type "notification/card"
+                                             :creator_id   (mt/user->id user)
+                                             :payload      {:card_id card-id :send_condition "has_result" :send_once false}
+                                             :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 * * * ?"}]
+                                             :handlers     [{:channel_type "channel/email"
+                                                             :recipients   [{:type "notification-recipient/user" :user_id (mt/user->id :rasta)}]}]}))]
+        (testing "a non-superuser gets trimmed creator and recipient users"
+          (doseq [user (hydrated-users (create! :rasta))]
+            (is (= trimmed-user-keys (set (keys user))))))
+        (testing "a superuser gets the full objects"
+          (doseq [user (hydrated-users (create! :crowberto))]
+            (is (contains? user :is_superuser))))))))
