@@ -1098,8 +1098,11 @@
   (if config/ee-available? [:model/WorkspaceDatabase] []))
 
 (def ^:private follower-models
-  "The other models that implement [[delete-for-databases!]], in the order their rows are deleted."
-  [:model/Measure :model/Segment :model/Field :model/Action :model/Transform :model/CacheConfig :model/Card])
+  "The other models that implement [[delete-for-databases!]], in the order their rows are deleted. A Sandbox, which only
+  an EE build has, goes before the Cards, as its card references one."
+  (into [:model/Measure :model/Segment :model/Field :model/Action :model/Transform :model/CacheConfig]
+        (concat (when config/ee-available? [:model/Sandbox])
+                [:model/Card])))
 
 (defn- delete-followers!
   "Delete the rows of each of `models`, in order, that belong to the Database rows `databases`."

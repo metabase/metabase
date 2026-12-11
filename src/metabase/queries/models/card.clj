@@ -517,6 +517,13 @@
   [_card]
   true)
 
+(defenterprise check-cards-not-sandbox-cards
+  "Throws when one of the Cards with `card-ids` is the card of a sandbox, which goes only with the sandbox; OSS has no
+  sandboxes to protect beyond the foreign key."
+  metabase-enterprise.sandbox.models.sandbox
+  [_card-ids]
+  nil)
+
 (defn can-delete?
   "Whether the current user may hard delete `card`: they write it and sandboxing lets them."
   [card]
@@ -2749,9 +2756,21 @@
   (cache-config/delete-cache-configs! (cache-config/cache-config-ids-for-targets "question" card-ids))
   (delete-notifications-of-cards! card-ids))
 
-(defn- publish-and-delete-card-dependents!
-  "Publish the delete event of the Cards `cards` with `opts`, then delete the rows that depend on them."
+(defn- check-not-owned-sandbox-questions
+  "Throws a 400 when one of `cards` is a sandbox question that a sandbox owns, unless `opts` is a `:cascade` write,
+  which comes after the sandbox is deleted."
   [cards opts]
+  (when-not (= :cascade (:writer opts))
+    (when-let [card (first (filter :sandbox_id cards))]
+      (throw (ex-info (tru "Card {0} is a question of a sandbox; it is deleted only through its sandbox." (:id card))
+                      {:status-code 400 :card-id (:id card)})))))
+
+(defn- publish-and-delete-card-dependents!
+  "Throw a 400 when one of the Cards `cards` is the card of a sandbox, or, unless `opts` is a `:cascade` write, is
+  owned by a sandbox; then publish their delete event with `opts`, then delete the rows that depend on them."
+  [cards opts]
+  (check-not-owned-sandbox-questions cards opts)
+  (check-cards-not-sandbox-cards (mapv :id cards))
   (events/publish-event! :event/card-delete (events/delete-event cards opts))
   (run! delete-card-dependents! (map vec (partition-all mdb/delete-partition-size (map :id cards)))))
 

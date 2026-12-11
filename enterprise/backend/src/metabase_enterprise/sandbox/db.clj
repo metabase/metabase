@@ -43,6 +43,28 @@
                                            card-ids))
     {}))
 
+(mu/defn sandbox-question-ids :- [:sequential ::lib.schema.id/card]
+  "The ids of the sandbox questions of the Sandboxes with `sandbox-ids`."
+  [sandbox-ids :- [:sequential ::lib.schema.id/sandbox]]
+  (mdb/select-batched #(t2/select-pks-vec :model/Card :sandbox_id [:in %]) sandbox-ids))
+
+(mu/defn sandbox-ids-of-groups :- [:sequential ::lib.schema.id/sandbox]
+  "The ids of the Sandboxes of the groups with `group-ids`."
+  [group-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select-pks-vec :model/Sandbox :group_id [:in %]) group-ids))
+
+(mu/defn sandbox-ids-of-databases :- [:sequential ::lib.schema.id/sandbox]
+  "The ids of the Sandboxes on the Tables of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched
+   (fn [ids]
+     (mapv :id (mdb/query {:select [[(u/qualified-key (t2/table-name :model/Sandbox) :id) :id]]
+                           :from   [[(t2/table-name :model/Sandbox)]]
+                           :join   [[(t2/table-name :model/Table) :table]
+                                    [:= (u/qualified-key (t2/table-name :model/Sandbox) :table_id) :table.id]]
+                           :where  [:in :table.db_id ids]})))
+   database-ids))
+
 (mu/defn user-sandboxes-with-group-ids
   "The Sandboxes of the groups of the User with `user-id`, each with the `:group_id` of the membership."
   [user-id :- ::lib.schema.id/user]

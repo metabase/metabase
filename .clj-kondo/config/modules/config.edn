@@ -3767,6 +3767,7 @@
                     :model/DatabaseRouter
                     :model/Field
                     :model/Measure
+                    :model/Sandbox
                     :model/Segment
                     :model/Table
                     :model/Transform
@@ -4869,6 +4870,7 @@
            users.schema
            users.tenants
            util
+           warehouses
            warehouses.schema
            enterprise/api}
    :model-exports #{:model/Sandbox}
