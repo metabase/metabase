@@ -206,15 +206,17 @@
 
 (defn- with-stages-on-top
   "The card `query`, as the dashboard runs it, with `stages` appended to read its rows.
-   A native last stage gets the card's saved result metadata, without which the appended stages can't name its
-   columns.
+   A native last stage gets the card's saved result metadata, if it has any, without which the appended stages can't
+   name its columns.
    The model metadata in `:info` describes the card's own columns, which an aggregating stage replaces, so it goes."
   [query card stages]
   (let [native? (= :mbql.stage/native (:lib/type (peek (:stages query))))]
     (-> query
         absolute-parameter-stages
-        (cond-> native? (lib/update-query-stage -1 assoc :lib/stage-metadata
-                                                (lib/->normalized-stage-metadata (:result_metadata card))))
+        ;; a SQL card has no saved metadata until it first runs; then only stages that name no column can run
+        (cond-> (and native? (seq (:result_metadata card)))
+          (lib/update-query-stage -1 assoc :lib/stage-metadata
+                                  (lib/->normalized-stage-metadata (:result_metadata card))))
         (update :stages into stages)
         (update :info dissoc :metadata/model-metadata :metadata/own-model-query?))))
 
