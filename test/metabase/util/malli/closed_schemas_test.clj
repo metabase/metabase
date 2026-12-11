@@ -56,6 +56,25 @@
                           #"The arguments of metabase.util.malli.closed-schemas-test/f reach schemas that accept anything"
                           (mu.closed-schemas/check-args `f [[:cat :int] [:cat [:map [:a :any]]]])))))
 
+(deftest check-args-sees-later-definitions-test
+  (binding [mu.closed-schemas/*enabled* true]
+    (let [parent (keyword (str `parent) (str (gensym)))
+          child  (keyword (str `child) (str (gensym)))
+          args   [[:cat :int parent]]
+          error  #"reach schemas that accept anything"]
+      (mr/register! parent [:map [:child [:ref child]]])
+      (testing "an argument schema that reaches an unregistered schema passes"
+        (is (nil? (mu.closed-schemas/check-args `f args))))
+      (testing "and is walked again after that schema is registered"
+        (mr/register! child [:map [:a :any]])
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo error (mu.closed-schemas/check-args `f args))))
+      (testing "an argument schema that passed is walked again after a schema gets a different definition"
+        (mr/register! child [:map [:a :int]])
+        (is (nil? (mu.closed-schemas/check-args `f args)))
+        (is (nil? (mu.closed-schemas/check-args `f args)))
+        (mr/register! child [:map [:a :any]])
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo error (mu.closed-schemas/check-args `f args)))))))
+
 (defn- eval-error-message [form]
   (try
     (eval form)

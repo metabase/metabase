@@ -122,29 +122,32 @@
 (declare walk)
 
 (def ^:private results
-  "The result of each registry key walked so far, per leaf rule, for one state of the registry."
+  "The result of each registry key walked so far, per leaf rule. A schema that gets a different definition drops them
+  all. A schema registered for the first time keeps them, because nothing is kept from a walk that reached an
+  unregistered schema."
   (atom {}))
-
-(defn- registry-state
-  "An object that is replaced whenever a schema is registered."
-  []
-  (mr/cached ::registry-state ::registry-state #(Object.)))
 
 (defn- cached-result [cache-key registry-key]
   (let [{:keys [state by-key]} @results]
-    (when (identical? state (registry-state))
+    (when (identical? state (mr/definitions-state))
       (get by-key [cache-key registry-key]))))
 
 (defn- cache-result! [cache-key registry-key result]
-  (let [state (registry-state)]
+  (let [state (mr/definitions-state)]
     (swap! results (fn [{current :state, :keys [by-key]}]
                      {:state  state
                       :by-key (assoc (if (identical? current state) by-key {}) [cache-key registry-key] result)}))))
 
+(defn- unresolved
+  "The result of a schema that does not resolve yet, which stops the walk from caching what it finds from here on."
+  [{:keys [unresolved?]}]
+  (vreset! unresolved? true)
+  {:typed? true})
+
 (defn- walk-registry-key
   "The result of the schema registered as `registry-key`: walked once per walk, and cached across walks unless a
-  cycle cut it short."
-  [schema registry-key trail {:keys [in-progress cycles seen cut-short cache-key], :as state}]
+  cycle cut it short or the walk reached a schema that does not resolve yet."
+  [schema registry-key trail {:keys [in-progress cycles seen cut-short unresolved? cache-key], :as state}]
   (cond
     (external-registry-key? registry-key)
     {:typed? true}
@@ -163,16 +166,18 @@
                        (vswap! in-progress conj registry-key)
                        (let [result (-> (if-let [dereffed (deref-safe schema)]
                                           (walk dereffed [] state)
-                                          {:typed? true})
+                                          (unresolved state))
                                         (update :passes one-per-schema)
                                         (update :nested one-per-schema))]
                          (vswap! in-progress disj registry-key)
                          (vswap! cycles disj registry-key)
                          (vswap! seen assoc registry-key result)
-                         (if (empty? @cycles)
-                           (when (mr/registered-schema registry-key)
-                             (cache-result! cache-key registry-key result))
-                           (vswap! cut-short conj registry-key))
+                         (cond
+                           (seq @cycles)
+                           (vswap! cut-short conj registry-key)
+
+                           (and (not @unresolved?) (mr/registered-schema registry-key))
+                           (cache-result! cache-key registry-key result))
                          result)))]
       (under result (conj trail registry-key)))))
 
@@ -241,7 +246,7 @@
         (mc/-ref-schema? schema)
         (if-let [dereffed (deref-safe schema)]
           (walk dereffed trail state)
-          {:typed? true})
+          (unresolved state))
 
         (= schema-type :map)
         (walk-map schema trail state)
@@ -268,7 +273,7 @@
 
         :else
         (walk-leaf schema trail state)))
-    {:typed? true}))
+    (unresolved state)))
 
 (defn findings
   "Everything reachable from `schema` that lets a value through undeclared, each a map of `:kind` (`:any`,
@@ -284,6 +289,7 @@
                                                 :seen        (volatile! {})
                                                 :cut-short   (volatile! #{})
                                                 :cycles      (volatile! #{})
+                                                :unresolved? (volatile! false)
                                                 :any-schema? (or rule any-schema?)
                                                 :open-key?   (or key-rule (constantly false))
                                                 :guards?     (boolean guards?)
