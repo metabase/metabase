@@ -21,10 +21,14 @@ function getDataTestRunRouteName(runId: DataTestRunId) {
 export function setupGetDataTestRunEndpoint(
   run: DataTestRunDetail,
   response: MockResponse<DataTestRunDetail> = run,
+  { delay }: { delay?: number } = {},
 ) {
   const name = getDataTestRunRouteName(run.id);
   fetchMock.removeRoute(name);
-  fetchMock.get(`path:/api/ee/data-test-run/${run.id}`, response, { name });
+  fetchMock.get(`path:/api/ee/data-test-run/${run.id}`, response, {
+    name,
+    ...(delay != null ? { delay } : {}),
+  });
 }
 
 export function setupGetDataTestRunEndpointWithError(

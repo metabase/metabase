@@ -91,6 +91,6 @@ Get results via email or Slack, either on a schedule, or only when something int
 
 The different ways you can export the results of questions and dashboards.
 
-### [Tooltips](./visualizations/tooltips.md)
+### Visualization settings
 
-Customize tooltips on bar, line, and area charts.
+Settings that many charts share: [formatting](./visualizations/visualization-settings/formatting.md), [axes](./visualizations/visualization-settings/axes.md), [legends](./visualizations/visualization-settings/legend.md), [series](./visualizations/visualization-settings/series.md), [goal lines](./visualizations/visualization-settings/goal-lines.md), [trend lines](./visualizations/visualization-settings/trend-lines.md), and [tooltips](./visualizations/visualization-settings/tooltips.md).

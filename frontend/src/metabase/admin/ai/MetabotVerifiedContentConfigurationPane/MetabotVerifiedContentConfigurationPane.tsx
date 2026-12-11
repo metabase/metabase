@@ -35,7 +35,7 @@ export function MetabotVerifiedContentConfigurationPane({
       <SettingHeader
         id="verified-content"
         title={t`Verified or curated content`}
-        description={t`When enabled, Metabot will only use content that's verified, in an official collection, or published to the library. This setting doesn't apply to AI explorations or SQL generation.`}
+        description={t`When enabled, Metabot will only use content that's verified, in an official or synced collection, or published to the library. This setting doesn't apply to AI explorations or SQL generation.`}
       />
       <Switch
         label={t`Only use verified or curated content`}

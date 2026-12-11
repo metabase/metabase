@@ -1,5 +1,6 @@
 (ns metabase.notification.payload.impl.dashboard
   (:require
+   [medley.core :as m]
    [metabase.channel.email.result-attachment :as email.result-attachment]
    [metabase.channel.render.core :as channel.render]
    [metabase.events.core :as events]
@@ -9,6 +10,7 @@
    [metabase.notification.send :as notification.send]
    [metabase.parameters.shared :as shared.params]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.task-history.core :as task-history]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
@@ -117,7 +119,7 @@
                  (get-in % [:details :value])))))
 
 (defmethod notification.send/do-after-notification-sent :notification/dashboard
-  [{:keys [id creator_id handlers] :as notification-info} notification-payload skipped?]
+  [{:keys [id creator_id handlers] :as notification-info} notification-payload skipped? delivery-status]
   ;; clean up all the temp files that we created for this notification
   (try
     (notification.payload/cleanup-parts! (->> notification-payload :payload :dashboard_parts))
@@ -127,5 +129,8 @@
     (events/publish-event! :event/subscription-send
                            {:id      id
                             :user-id creator_id
-                            :object  {:recipients (handlers->audit-recipients handlers)
-                                      :filters    (-> notification-info :dashboard_subscription :parameters)}})))
+                            :object  (m/assoc-some
+                                      {:recipients (handlers->audit-recipients handlers)
+                                       :filters    (-> notification-info :dashboard_subscription :parameters)
+                                       :status     delivery-status}
+                                      :run_id (task-history/current-run-id))})))

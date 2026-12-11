@@ -343,6 +343,16 @@
   "The models of the saved tests."
   [:enum :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest])
 
+(mu/defn saved-test-count :- :int
+  "The number of saved tests of `model`."
+  [model :- saved-test-model]
+  (t2/count model))
+
+(mu/defn test-run-count-since :- :int
+  "The number of DataTestRuns started at or after `since`."
+  [since :- ms/TemporalInstant]
+  (t2/count :model/DataTestRun :start_time [:>= since]))
+
 (mu/defn saved-test-ids-of-subjects :- [:sequential ms/PositiveInt]
   "The ids of the tests of `model` whose `subject-column` holds one of `subject-ids`."
   [model          :- saved-test-model

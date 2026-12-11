@@ -9,6 +9,9 @@
     (is (collections.curation/curated? {:model "dashboard" :verified true})))
   (testing "official-collection content is curated"
     (is (collections.curation/curated? {:model "card" :official_collection true})))
+  (testing "remote-synced collection content is curated"
+    (is (collections.curation/curated? {:model "card" :is_remote_synced true}))
+    (is (collections.curation/curated? {:model "dashboard" :is_remote_synced true})))
   (testing "plain content is not curated"
     (is (not (collections.curation/curated? {:model "card"})))
     (is (not (collections.curation/curated? {:model "table"}))))
@@ -27,6 +30,8 @@
   (testing "boolean signals are coerced — only true/1 count, not numeric 0 (DB driver quirk)"
     (is (collections.curation/curated? {:model "card" :verified 1}))
     (is (collections.curation/curated? {:model "card" :official_collection 1}))
+    (is (collections.curation/curated? {:model "card" :is_remote_synced 1}))
     (is (not (collections.curation/curated? {:model "card" :verified 0})))
     (is (not (collections.curation/curated? {:model "card" :official_collection 0})))
+    (is (not (collections.curation/curated? {:model "card" :is_remote_synced 0})))
     (is (not (collections.curation/curated? {:model "table" :is_published 0 :data_layer "final"})))))

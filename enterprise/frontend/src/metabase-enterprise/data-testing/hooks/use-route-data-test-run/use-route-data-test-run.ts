@@ -21,21 +21,22 @@ export function useRouteDataTestRun(
 ) {
   const params = useParams<DataTestRunRouteParams>();
   const runId = Urls.extractEntityId(params.runId);
-  const { data: cachedRun, error: cachedError } =
+  const { currentData: cachedRun, error: cachedError } =
     dataTestRunApi.endpoints.getDataTestRun.useQueryState(runId ?? skipToken);
   const isCachedRunInProgress =
     cachedRun?.status === "started" &&
     !isRunOfAnotherTest(cachedRun, testType, testId) &&
     !isClientError(cachedError);
   const {
-    data: run,
-    isLoading,
+    currentData: run,
+    isFetching,
     error,
   } = useGetDataTestRunQuery(runId ?? skipToken, {
     pollingInterval: isCachedRunInProgress ? POLLING_INTERVAL : undefined,
     refetchOnMountOrArgChange: true,
   });
 
+  const isLoading = isFetching && run === undefined;
   const isMissing =
     runId === undefined || isRunOfAnotherTest(run, testType, testId);
   const notFoundError = !isLoading && isMissing ? t`Not found.` : undefined;

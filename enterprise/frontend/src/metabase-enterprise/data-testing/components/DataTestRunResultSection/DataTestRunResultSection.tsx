@@ -26,7 +26,6 @@ import type {
   TransformTestExpectationResult,
 } from "metabase-types/api";
 
-import { RESULT_ROW_CAP } from "../../constants";
 import {
   formatDataTestRunStatus,
   getExpectationAnchor,
@@ -70,11 +69,13 @@ type ExpectationResultProps = {
 function ExpectationResult({ expectation, testUrl }: ExpectationResultProps) {
   const { name, status } = expectation;
   const error = expectation.status === "error" ? expectation.error : undefined;
-  const { columns, rows, differingColumns, truncated, mayHaveMoreRows } =
-    useMemo(() => getFindings(expectation), [expectation]);
+  const { columns, rows, differingColumns, truncated } = useMemo(
+    () => getFindings(expectation),
+    [expectation],
+  );
   const rowCountLabel = getRowCountLabel(expectation);
   const mismatchLabel = getMismatchLabel(differingColumns);
-  const hiddenRowsNote = getHiddenRowsNote(truncated, mayHaveMoreRows);
+  const hiddenRowsNote = truncated > 0 ? t`Some rows are not shown.` : null;
   const hasShortenedText = rows.some(({ row }) =>
     Object.values(row).some(isShortenedText),
   );
@@ -153,7 +154,6 @@ type ExpectationFindings = {
   rows: DiffRow[];
   differingColumns: readonly string[];
   truncated: number;
-  mayHaveMoreRows: boolean;
 };
 
 const NO_FINDINGS: Readonly<ExpectationFindings> = {
@@ -161,7 +161,6 @@ const NO_FINDINGS: Readonly<ExpectationFindings> = {
   rows: [],
   differingColumns: [],
   truncated: 0,
-  mayHaveMoreRows: false,
 };
 
 function getFindings(
@@ -178,7 +177,6 @@ function getFindings(
       rows: getDiffRows("unexpected", sample),
       differingColumns: [],
       truncated,
-      mayHaveMoreRows: truncated === 0 && sample.length === RESULT_ROW_CAP,
     }))
     .with({ type: "equals" }, (findings) => ({
       columns: findings.columns,
@@ -190,7 +188,6 @@ function getFindings(
         (mismatch) => mismatch.column,
       ),
       truncated: findings.truncated,
-      mayHaveMoreRows: false,
     }))
     .exhaustive();
 }
@@ -230,13 +227,6 @@ function getMismatchLabel(differingColumns: readonly string[]) {
     `Columns that differ: ${columnNames}`,
     differingColumns.length,
   );
-}
-
-function getHiddenRowsNote(truncated: number, mayHaveMoreRows: boolean) {
-  if (truncated > 0) {
-    return t`Some rows are not shown.`;
-  }
-  return mayHaveMoreRows ? t`There may be more rows.` : null;
 }
 
 const DIFF_ROW_KINDS: Readonly<

@@ -3,6 +3,7 @@ import {
   setupAccessGrantsBackend,
   setupBugReportingDetailsEndpoint,
   setupTokenStatusEndpoint,
+  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -11,7 +12,7 @@ import { getRoutes } from "metabase/admin/routes";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { PLUGIN_IS_EE_BUILD } from "metabase/plugins";
 import { Outlet, type RouteObject, toRouteObjects } from "metabase/router";
-import type { TokenFeatures } from "metabase-types/api";
+import type { TokenFeatures, User } from "metabase-types/api";
 import {
   createMockTokenFeatures,
   createMockTokenStatus,
@@ -34,6 +35,7 @@ export type SetupOpts = {
   isEnterprise?: boolean;
   isPaidPlan?: boolean;
   tokenFeatures?: Partial<TokenFeatures>;
+  currentUser?: User;
 };
 
 const Guard = () => <Outlet />;
@@ -62,8 +64,10 @@ export function setup({
   isEnterprise = false,
   isPaidPlan = false,
   tokenFeatures = {},
+  currentUser = ADMIN,
 }: SetupOpts = {}) {
   setupBugReportingDetailsEndpoint({ "hosting-env": HOSTING_ENV });
+  setupUserMetabotPermissionsEndpoint();
   setupAccessGrantsBackend({
     createdGrantId: CREATED_GRANT_ID,
     creator: {
@@ -74,7 +78,7 @@ export function setup({
   });
 
   const state = createMockState({
-    currentUser: ADMIN,
+    currentUser,
     settings: mockSettings({
       version: createMockVersion({ tag: VERSION_TAG }),
       "token-features": createMockTokenFeatures(tokenFeatures),
