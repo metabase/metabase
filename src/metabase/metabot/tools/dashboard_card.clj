@@ -87,12 +87,12 @@
   ;; card's query is saved content. So `stages` stay within the columns the card already returns.
   {:payload [:map {:closed true} [:dashcard-id :int]]}
   [{:keys [dashcard-id]}]
-  {:message  (str "The `stages` for dashcard " dashcard-id " read data from outside the card. They can only filter,"
-                  " aggregate and sort the card's own columns: no joins, no `source-table` or `source-card`, no"
-                  " columns reached through a foreign key (`source-field`), and no saved segments, measures or"
-                  " metrics.")
+  {:message  (str "The `stages` for dashcard " dashcard-id " read data from outside the card. The first stage reads the"
+                  " card's columns, and each later stage reads the columns of the stage before it. They can't read"
+                  " anything else: no joins, no `source-table` or `source-card`, no columns reached through a foreign"
+                  " key (`source-field`), and no saved segments, measures or metrics.")
    :recovery [{:uses #{"run_dashboard_card"}
-               :text "Run it again with `stages` that use only the card's own columns."}]})
+               :text "Run it again with `stages` that read only those columns."}]})
 
 (tools/defrecoverable unordered-limit-stages!
   "A stage before the last has a `limit` but no `order-by`, so the stages after it read arbitrary rows."
@@ -268,13 +268,16 @@
                (some (comp seq :joins) (:stages query)))))
 
 (defn- unordered-limit-before-last?
-  "Whether a stage other than the last has a `limit` and no `order-by`, so the stages after it read arbitrary rows."
+  "Whether a stage other than the last has a `limit` and neither an `order-by` nor a `breakout`, so the stages after it
+   read arbitrary rows."
   [stages]
-  ;; A sorted limit before an aggregation, such as the sum of the five largest days, is a real question
-  (boolean (some #(and (contains? % "limit")
-                       (let [order-by (get % "order-by")]
-                         (not (and (sequential? order-by) (seq order-by)))))
-                 (butlast stages))))
+  ;; A sorted limit before an aggregation, such as the sum of the five largest days, is a real question. The query
+  ;; processor sorts a stage's rows by its breakouts, so those are sorted too.
+  (letfn [(given? [stage k] (let [v (get stage k)] (and (sequential? v) (seq v))))]
+    (boolean (some #(and (contains? % "limit")
+                         (not (given? % "order-by"))
+                         (not (given? % "breakout")))
+                   (butlast stages)))))
 
 (defn- string-keys
   "`x` with every map key a string, as the model wrote it."
@@ -283,13 +286,18 @@
   ;; `lib/type` or of a column named `Price/2`, so a key gets its qualified name.
   (perf/postwalk #(cond-> % (map? %) (update-keys (fn [k] (cond-> k (keyword? k) u/qualified-name)))) x))
 
+(defn- metric-card?
+  "Whether `card` is a metric, which `stages` can't run on."
+  [card]
+  (= :metric (keyword (:type card))))
+
 (defn- card-stages
   "The MBQL 5 stages the model wrote as `stages`, over the columns of the card on dashcard `dashcard-id`, repaired and
    checked as `construct_notebook_query` checks a query built on a saved question.
    Refuses stages on a metric card, stages that limit unsorted rows before the last, and stages that read anything
    but the card's own columns."
   [dashcard-id card stages]
-  (when (= :metric (keyword (:type card)))
+  (when (metric-card? card)
     (metric-card-stages! {:dashcard-id dashcard-id}))
   (let [[first-stage & more :as stages] (string-keys stages)]
     ;; The first stage gets the card as its source, which would replace a source the model gave it
@@ -351,7 +359,8 @@
                     (when (seq built-stages)
                       "These rows are those of the `stages` run on top of the card's rows, not the card's own rows.")
                     (format "Link to the %s as `metabase://%s/%d`." card-type card-type (:id card))]})]
-      {:output            (cond-> output (and truncated? (empty? built-stages)) (str "\n" stages-advice))
+      {:output            (cond-> output
+                            (and truncated? (empty? built-stages) (not (metric-card? card))) (str "\n" stages-advice))
        :structured-output {:dashcard-id dashcard_id
                            :card-id     (:id card)
                            :returned    returned

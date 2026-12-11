@@ -208,8 +208,8 @@
   "The card `query`, as the dashboard runs it, with `stages` appended to read its rows.
    A native last stage gets the card's saved result metadata, if it has any, and the model metadata in `:info` goes."
   [query card stages]
-  ;; The appended stages can't name a native stage's columns without its metadata. A SQL card has none until it first
-  ;; runs, and then only stages that name no column can run.
+  ;; The appended stages name a native stage's columns through the card's saved metadata. A SQL card saved and never
+  ;; run has none, and then only stages that name none of its columns can run.
   (let [native-cols (when (= :mbql.stage/native (:lib/type (peek (:stages query))))
                       (:result_metadata card))]
     (-> query
