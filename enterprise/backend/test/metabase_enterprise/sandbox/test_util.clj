@@ -7,6 +7,8 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.queries.models.card :as card]
+   [metabase.queries.test-util :as queries.tu]
+   [metabase.query-processor :as qp]
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.test.data :as data]
@@ -162,3 +164,20 @@
                 :fields       [$id
                                $name
                                $category_id]})})
+
+;;; ------------------------------------------------ Sandbox questions -------------------------------------------------
+
+(def price-1-venues
+  "The number of Venues of price 1."
+  22)
+
+(defn count-of
+  "The number of rows of the test Table `table-kw` that the current user gets."
+  [table-kw]
+  (ffirst (mt/rows (qp/process-query (lib/aggregate (queries.tu/table-query table-kw) (lib/count))))))
+
+(defn venue-count
+  "The number of Venues that Rasta gets, bound again so that Rasta's sandboxes are read afresh."
+  []
+  (mt/with-test-user :rasta
+    (count-of :venues)))
