@@ -11,6 +11,7 @@ import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { ListSearchField } from "metabase/common/components/ListSearchField";
 import { useConfirmRouteLeaveModal } from "metabase/common/hooks/use-confirm-route-leave-modal";
 import {
+  isV6OrLater,
   useDefinitionVariant,
   useIsReadOnly,
 } from "metabase/common/metrics/definition-prototype";
@@ -82,7 +83,7 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
   const lineIndex = isNoOpDrop ? null : dropIndex;
   const hasEmptyRow = dimensions.some(isEmpty);
   // Iteration 6: leaving with unnamed or partly mapped dimensions discards them.
-  const isV6 = useDefinitionVariant() === "v6";
+  const isV6 = isV6OrLater(useDefinitionVariant());
   const hasInvalidRows = dimensions.some(
     (dimension) =>
       !isEmpty(dimension) &&

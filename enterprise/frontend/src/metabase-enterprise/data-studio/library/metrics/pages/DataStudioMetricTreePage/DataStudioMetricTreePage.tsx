@@ -34,7 +34,7 @@ export function DataStudioMetricTreePage() {
             key={iteration}
             flex={1}
             mih={640}
-            simpleBreakouts={iteration === 6}
+            simpleBreakouts={iteration >= 6}
           />
           <TreeIterationBar />
         </PageContainer>

@@ -132,6 +132,7 @@ import {
 import { DefinitionEditor } from "./DefinitionEditor";
 import { MetricYamlTab } from "./MetricYamlTab";
 import { NewMeasureModal } from "./NewMeasureModal";
+import { INLINE_SEGMENT_PREFIX, withoutDrafts } from "./inlineCreate";
 import { metricTreeOf } from "./metricTree";
 
 const TABS = [
@@ -444,7 +445,7 @@ function SegmentsEditorPrototype({
             onCancelNew={() => setView("list")}
             segments={segments}
             onCreateSegment={(segment) =>
-              setSegments((prev) => [...prev, segment])
+              setSegments((prev) => upsertSegment(prev, segment))
             }
           />
         ) : (
@@ -458,6 +459,12 @@ function SegmentsEditorPrototype({
 }
 
 const DRAFTS = new SessionStore<MetricDraft>();
+
+/** Adds a segment, or replaces the one with its id, like after a rename. */
+const upsertSegment = (segments: Segment[], segment: Segment) =>
+  segments.some(({ id }) => id === segment.id)
+    ? segments.map((s) => (s.id === segment.id ? segment : s))
+    : [...segments, segment];
 const MATCH_STATES = new SessionStore<MatchState>();
 const REVISIONS = new SessionStore<number>();
 const NAME_TOUCHED = new SessionStore<boolean>();
@@ -527,7 +534,9 @@ export function FiltersInPillDefinition({
       onSave={() => undefined}
       onCancelNew={() => undefined}
       segments={segments}
-      onCreateSegment={(segment) => setSegments([...segments, segment])}
+      onCreateSegment={(segment) =>
+        setSegments(upsertSegment(segments, segment))
+      }
       sessionKey={sessionKey}
       fixedTab={tab}
       renderHeader={renderHeader}
@@ -590,7 +599,9 @@ export function FiltersInPillNewMetric({
       onSave={() => undefined}
       onCancelNew={onCancel}
       segments={segments}
-      onCreateSegment={(segment) => setSegments([...segments, segment])}
+      onCreateSegment={(segment) =>
+        setSegments(upsertSegment(segments, segment))
+      }
       sessionKey={sessionKey}
       fixedTab="Definition"
       renderHeader={renderHeader}
@@ -674,7 +685,7 @@ function MetricEditorPage({
 
   const isDirty = isNew || signature(draft) !== signature(base);
   const filterProblem = findFilterProblem(
-    expandSegments(draft, segments),
+    expandSegments(withoutDrafts(draft), segments),
     resolver,
   );
   const problem =
@@ -1040,7 +1051,9 @@ function EmbeddedExplorer({
 
   // Math over measures only: metrics that are math themselves are replaced
   // by their parts, and each measure carries every filter that applies to it.
-  const flat = flattenDraft(expandSegments(draft, segments), resolver);
+  // What's still being typed in the bar doesn't run yet.
+  const runnable = withoutDrafts(draft);
+  const flat = flattenDraft(expandSegments(runnable, segments), resolver);
   const sourceIds = [
     ...new Set(
       flat.flatMap((token) => (token.kind === "term" ? [token.measureId] : [])),
@@ -1050,8 +1063,8 @@ function EmbeddedExplorer({
     (id) => definitions[toSourceId(id)]?.definition != null,
   ).length;
   const isValid =
-    isComplete(draft.formula) &&
-    findProblem(draft.formula, nameOf) == null &&
+    isComplete(runnable.formula) &&
+    findProblem(runnable.formula, nameOf) == null &&
     filterProblem == null;
   const draftKey = JSON.stringify(flat.map(({ key: _, ...token }) => token));
   const hasFilters = flat.some(
@@ -1192,6 +1205,21 @@ function EmbeddedExplorer({
               }
               extraProblem={filterProblem}
               autoFocus={autoFocus}
+              inlineSegments={{
+                conditionsForTerm: filtersForTerm,
+                tableOf: (measureId) =>
+                  tableOfTerm(measureId) ?? nameOf(measureId),
+                create: (measureId, condition, name) => {
+                  const segment: Segment = {
+                    id: `${INLINE_SEGMENT_PREFIX}${newKey()}`,
+                    name,
+                    table: tableOfTerm(measureId) ?? nameOf(measureId),
+                    conditions: [condition],
+                  };
+                  onCreateSegment(segment);
+                  return segment.id;
+                },
+              }}
             />
           }
         </Box>

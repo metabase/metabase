@@ -4,6 +4,9 @@ import {
   type DefinitionVariant,
   V5Context,
   V6Context,
+  V7Context,
+  isV5OrLater,
+  isV6OrLater,
 } from "metabase/common/metrics/definition-prototype";
 import type { MetricPageParams } from "metabase/common/metrics/types";
 import { MetricPageCard } from "metabase/metrics/components/MetricPageCard";
@@ -56,15 +59,17 @@ export function PrototypeMetricDefinition({
             renderHeader={renderHeader}
           />
         ) : (
-          <V5Context.Provider value={variant === "v5" || variant === "v6"}>
-            <V6Context.Provider value={variant === "v6"}>
-              <FiltersInPillDefinition
-                card={card}
-                exampleId={exampleId}
-                sessionKey={sessionKey}
-                tab={tab}
-                renderHeader={renderHeader}
-              />
+          <V5Context.Provider value={isV5OrLater(variant)}>
+            <V6Context.Provider value={isV6OrLater(variant)}>
+              <V7Context.Provider value={variant === "v7"}>
+                <FiltersInPillDefinition
+                  card={card}
+                  exampleId={exampleId}
+                  sessionKey={sessionKey}
+                  tab={tab}
+                  renderHeader={renderHeader}
+                />
+              </V7Context.Provider>
             </V6Context.Provider>
           </V5Context.Provider>
         );

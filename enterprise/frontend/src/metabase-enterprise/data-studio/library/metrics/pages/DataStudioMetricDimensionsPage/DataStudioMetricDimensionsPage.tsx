@@ -1,4 +1,5 @@
 import {
+  isV5OrLater,
   useDefinitionVariant,
   useDimensionVariant,
 } from "metabase/common/metrics/definition-prototype";
@@ -18,7 +19,7 @@ export function DataStudioMetricDimensionsPage() {
     <>
       {dimensionVariant !== "none" ? (
         <SideBySideDimensions variant={dimensionVariant} />
-      ) : variant === "v5" || variant === "v6" ? (
+      ) : isV5OrLater(variant) ? (
         <SideBySideDimensions variant="v5-dimensions" />
       ) : variant === "filters-in-pill" ? (
         <PrototypeMetricDefinition variant={variant} tab="Dimensions" />

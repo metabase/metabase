@@ -69,6 +69,8 @@ export type BarItem = {
   info?: string;
   /** Shown like a button, in bold brand colour, like New segment. */
   isAction?: boolean;
+  /** Grey, like Back. */
+  isMuted?: boolean;
   /** The label is a symbol, like `(`: coloured like the other options' icons. */
   isSymbol?: boolean;
 };
@@ -598,7 +600,10 @@ function Gap({ order, onClick }: { order: number; onClick: () => void }) {
  */
 export function useSuggestionList(items: BarItem[], query: string) {
   const isSearching = query.trim() !== "";
-  const firstEnabled = items.findIndex((item) => !item.disabled);
+  // Typing picks the first match, not a Back above the matches.
+  const firstEnabled = items.findIndex(
+    (item) => !item.disabled && !item.isMuted,
+  );
   const [state, setState] = useState({ query, highlight: -1 });
   const highlight =
     state.query === query ? state.highlight : isSearching ? firstEnabled : -1;
@@ -695,6 +700,7 @@ export function SuggestionList({
             className={cx(S.option, {
               [S.optionActive]: index === highlight,
               [S.optionAction]: item.isAction,
+              [S.optionMuted]: item.isMuted,
             })}
             data-option-index={index}
             disabled={item.disabled}
@@ -749,7 +755,21 @@ export function InlineSuggest({
   onBackspaceEmpty,
   initialQuery = "",
   title,
+  selectOnFocus = false,
+  customDropdown,
+  onEnter,
 }: {
+  /** Selects the initial text, so typing replaces it, like a name. */
+  selectOnFocus?: boolean;
+  /**
+   * In place of the options when it returns something, like a histogram for
+   * a number; it can set the text. Enter then calls `onEnter`.
+   */
+  customDropdown?: (
+    query: string,
+    setQuery: (query: string) => void,
+  ) => ReactNode | null;
+  onEnter?: (query: string) => void;
   initialQuery?: string;
   title?: string;
   placeholder: string;
@@ -764,7 +784,8 @@ export function InlineSuggest({
   const shift = useAnchorShift(inputRef, () =>
     inputRef.current?.closest<HTMLElement>(`.${S.pill}, .${S.connector}`),
   );
-  const items = getItems(query);
+  const custom = customDropdown?.(query, setQuery) ?? null;
+  const items = custom == null ? getItems(query) : [];
   const list = useSuggestionList(items, query);
   const pick = (item: BarItem) =>
     item.id.startsWith(DRAFT_PREFIX)
@@ -789,8 +810,14 @@ export function InlineSuggest({
           placeholder={placeholder}
           size={Math.max(query.length, placeholder.length, 1)}
           onChange={(event) => setQuery(event.target.value)}
+          onFocus={(event) => selectOnFocus && event.target.select()}
           onBlur={() => onCancel(false)}
           onKeyDown={(event) => {
+            if (custom != null && event.key === "Enter") {
+              event.preventDefault();
+              onEnter?.(query);
+              return;
+            }
             if (list.handleKeyDown(event, pick)) {
               return;
             }
@@ -808,16 +835,22 @@ export function InlineSuggest({
           }}
         />
       </Popover.Target>
-      <Popover.Dropdown p={0} w={DROPDOWN_WIDTH} className={S.dropdown}>
-        <SuggestionList
-          items={items}
-          highlight={list.highlight}
-          isSearching={query.trim() !== ""}
-          onHover={list.setHighlight}
-          onPick={pick}
-          title={title}
-        />
-      </Popover.Dropdown>
+      {custom != null ? (
+        <Popover.Dropdown p={0} className={S.dropdown}>
+          {custom}
+        </Popover.Dropdown>
+      ) : (
+        <Popover.Dropdown p={0} w={DROPDOWN_WIDTH} className={S.dropdown}>
+          <SuggestionList
+            items={items}
+            highlight={list.highlight}
+            isSearching={query.trim() !== ""}
+            onHover={list.setHighlight}
+            onPick={pick}
+            title={title}
+          />
+        </Popover.Dropdown>
+      )}
     </Popover>
   );
 }

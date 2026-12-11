@@ -979,7 +979,13 @@ function SidePanel({
                     tab={tab}
                     status={breakdownStatusOf(tab.id)}
                     isOnly={onlyTab?.id === tab.id}
-                    onRun={() => onRunBreakdowns([tab.id])}
+                    onRun={() => {
+                      onRunBreakdowns([tab.id]);
+                      // Selected right away: it shows once its query is back.
+                      if (isSimple) {
+                        setOnlyTabId(tab.id);
+                      }
+                    }}
                     onCancel={() => onCancelBreakdowns([tab.id])}
                     onToggleOnly={() =>
                       setOnlyTabId(onlyTab?.id === tab.id ? null : tab.id)
@@ -999,6 +1005,9 @@ function SidePanel({
                 );
                 if (breakdownStatusOf(tabId) === undefined) {
                   onRunBreakdowns([tabId]);
+                }
+                if (isSimple) {
+                  setOnlyTabId(tabId);
                 }
               }}
             />

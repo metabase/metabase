@@ -593,3 +593,15 @@
 .readOnly .connector:hover {
   background: var(--mb-color-background_surface-secondary);
 }
+
+.optionMuted,
+.optionMuted .optionIcon {
+  color: var(--mb-color-text-secondary);
+}
+
+/* V7: a measure or segment being made: its input as small as the pill's text. */
+.draftPill .input {
+  height: auto;
+  font-size: 0.75rem;
+  line-height: 1.15;
+}

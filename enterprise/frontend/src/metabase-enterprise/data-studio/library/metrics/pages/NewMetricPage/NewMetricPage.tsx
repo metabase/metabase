@@ -7,6 +7,9 @@ import {
   NEW_METRIC_VARIANTS,
   V5Context,
   V6Context,
+  V7Context,
+  isV5OrLater,
+  isV6OrLater,
   setNewMetricVariant,
   useNewMetricVariant,
 } from "metabase/common/metrics/definition-prototype";
@@ -46,23 +49,25 @@ export function DataStudioNewMetricPage() {
           renderBreadcrumbs={() => breadcrumbs}
         />
       ) : (
-        <V5Context.Provider value={variant === "v5" || variant === "v6"}>
-          <V6Context.Provider value={variant === "v6"}>
-            <FiltersInPillNewMetric
-              key={`${variant}:${exampleId ?? ""}`}
-              exampleId={exampleId}
-              sessionKey={`new-metric:${variant}:${exampleId ?? ""}`}
-              onCancel={() => navigate(-1)}
-              renderHeader={(actions, nameInput) => (
-                <PaneHeader
-                  showAppSwitcher
-                  icon="metric"
-                  title={nameInput}
-                  breadcrumbs={breadcrumbs}
-                  actions={actions}
-                />
-              )}
-            />
+        <V5Context.Provider value={isV5OrLater(variant)}>
+          <V6Context.Provider value={isV6OrLater(variant)}>
+            <V7Context.Provider value={variant === "v7"}>
+              <FiltersInPillNewMetric
+                key={`${variant}:${exampleId ?? ""}`}
+                exampleId={exampleId}
+                sessionKey={`new-metric:${variant}:${exampleId ?? ""}`}
+                onCancel={() => navigate(-1)}
+                renderHeader={(actions, nameInput) => (
+                  <PaneHeader
+                    showAppSwitcher
+                    icon="metric"
+                    title={nameInput}
+                    breadcrumbs={breadcrumbs}
+                    actions={actions}
+                  />
+                )}
+              />
+            </V7Context.Provider>
           </V6Context.Provider>
         </V5Context.Provider>
       )}

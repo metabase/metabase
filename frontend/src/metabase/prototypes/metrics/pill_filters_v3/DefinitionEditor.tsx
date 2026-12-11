@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   useIsReadOnly,
   useIsV5,
+  useIsV7,
 } from "metabase/common/metrics/definition-prototype";
 import { Box, Group, Icon, Menu, Stack, Text } from "metabase/ui";
 
@@ -32,6 +33,12 @@ import {
 import { NEW_SEGMENT_PREFIX } from "../explorer_v3/segments";
 
 import { AddFilterPopover } from "./AddFilterPopover";
+import { DraftMeasure, DraftSegment } from "./V7Drafts";
+import {
+  DRAFT_MEASURE_ID,
+  DRAFT_SEGMENT_ID,
+  type InlineSegments,
+} from "./inlineCreate";
 
 /** Picking this opens New measure; what follows is the table, then a suggested name. */
 export const NEW_MEASURE_PREFIX = "new-measure:";
@@ -111,7 +118,10 @@ export function DefinitionEditor({
   onNewMeasure,
   extraProblem,
   autoFocus = false,
+  inlineSegments,
 }: {
+  /** V7: New measure and New segment are drafts in the bar, no modals. */
+  inlineSegments?: InlineSegments;
   /** Puts the caret in the bar on mount, with its suggestions open. */
   autoFocus?: boolean;
   draft: MetricDraft;
@@ -140,6 +150,7 @@ export function DefinitionEditor({
     onChange({ ...draft, formula: next });
 
   const isV5 = useIsV5();
+  const isV7 = useIsV7() && inlineSegments != null;
   const isReadOnly = useIsReadOnly();
   const formulaInput = useRef<HTMLInputElement>(null);
   const [filterHost, setFilterHost] = useState<string | null>(null);
@@ -191,6 +202,10 @@ export function DefinitionEditor({
 
   /** A segment picked for a pill: add it, or open New segment. */
   const addSegment = (termKey: string, item: BarItem) => {
+    if (isV7 && item.id.startsWith(NEW_SEGMENT_PREFIX)) {
+      updateTerm(termKey, (filters) => [...filters, DRAFT_SEGMENT_ID]);
+      return;
+    }
     if (item.id.startsWith(NEW_SEGMENT_PREFIX)) {
       onNewSegment(termKey, item.id.slice(NEW_SEGMENT_PREFIX.length));
       return;
@@ -297,6 +312,16 @@ export function DefinitionEditor({
       addSegment(host.key, item);
       setFilterHost(null);
       return caret;
+    }
+    if (isV7 && item.id.startsWith(NEW_MEASURE_PREFIX)) {
+      const result = insertOperand(formula, caret, {
+        key: newKey(),
+        kind: "term",
+        measureId: DRAFT_MEASURE_ID,
+        filters: [],
+      });
+      setFormula(result.tokens);
+      return result.caret;
     }
     if (item.id.startsWith(NEW_MEASURE_PREFIX)) {
       const { table, name } = parseNewMeasure(item.id);
@@ -420,6 +445,22 @@ export function DefinitionEditor({
     }
 
     const name = measureName(token.measureId);
+    if (token.measureId === DRAFT_MEASURE_ID) {
+      return (
+        <span className={cx(S.pill, S.draftPill)}>
+          <DraftMeasure
+            onCreated={(measureId) => {
+              replaceToken(token.key, { ...token, measureId });
+              finish();
+            }}
+            onCancel={(isEscape) => {
+              removeToken(token.key);
+              cancel(isEscape);
+            }}
+          />
+        </span>
+      );
+    }
     return (
       <span
         className={cx(S.pill, {
@@ -434,6 +475,14 @@ export function DefinitionEditor({
               placeholder={name}
               getItems={(query) => withNewMeasures(measureItems, query, isV5)}
               onPick={(item) => {
+                if (isV7 && item.id.startsWith(NEW_MEASURE_PREFIX)) {
+                  replaceToken(token.key, {
+                    ...token,
+                    measureId: DRAFT_MEASURE_ID,
+                  });
+                  setEditing(null);
+                  return;
+                }
                 if (item.id.startsWith(NEW_MEASURE_PREFIX)) {
                   const { table, name: suggested } = parseNewMeasure(item.id);
                   onNewMeasure(table, suggested, (measureId) =>
@@ -482,7 +531,25 @@ export function DefinitionEditor({
           </Menu>
         )}
         {token.filters.map((id) =>
-          isEditing(token.key, `filter:${id}`) ? (
+          id === DRAFT_SEGMENT_ID && inlineSegments ? (
+            <DraftSegment
+              key={id}
+              measureId={token.measureId}
+              inline={inlineSegments}
+              onCreated={(segmentId) => {
+                updateTerm(token.key, (filters) =>
+                  filters.map((f) => (f === id ? segmentId : f)),
+                );
+                finish();
+              }}
+              onCancel={(isEscape) => {
+                updateTerm(token.key, (filters) =>
+                  filters.filter((f) => f !== id),
+                );
+                cancel(isEscape);
+              }}
+            />
+          ) : isEditing(token.key, `filter:${id}`) ? (
             <span key={id} className={cx(S.seg, S.segEditing)}>
               <span className={S.pipe}>·</span>
               <InlineSuggest
@@ -496,6 +563,13 @@ export function DefinitionEditor({
                   )
                 }
                 onPick={(item) => {
+                  if (isV7 && item.id.startsWith(NEW_SEGMENT_PREFIX)) {
+                    updateTerm(token.key, (filters) =>
+                      filters.map((f) => (f === id ? DRAFT_SEGMENT_ID : f)),
+                    );
+                    setEditing(null);
+                    return;
+                  }
                   if (item.id.startsWith(NEW_SEGMENT_PREFIX)) {
                     updateTerm(token.key, (filters) =>
                       filters.filter((f) => f !== id),

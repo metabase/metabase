@@ -5,17 +5,17 @@ import { FixedSizeIcon, Group, Menu, Text, UnstyledButton } from "metabase/ui";
 import S from "./DefinitionVariantBar.module.css";
 
 /** The metric tree's own iterations, picked in the floating bar. */
-const TREE_ITERATIONS = [5, 6] as const;
+const TREE_ITERATIONS = [5, 6, 7] as const;
 
 type TreeIteration = (typeof TREE_ITERATIONS)[number];
 
-const STORAGE_KEY = "metabase.prototypes.metric-tree-iteration";
+const STORAGE_KEY = "metabase.prototypes.metric-tree-iteration-v7";
 const listeners = new Set<() => void>();
 
 const readIteration = (): TreeIteration =>
   TREE_ITERATIONS.find(
     (value) => String(value) === window.localStorage.getItem(STORAGE_KEY),
-  ) ?? 6;
+  ) ?? 7;
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);

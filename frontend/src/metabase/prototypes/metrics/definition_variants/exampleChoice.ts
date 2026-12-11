@@ -27,6 +27,7 @@ export const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
   "filters-in-pill": V3_EXAMPLES,
   v5: V3_EXAMPLES,
   v6: V3_EXAMPLES,
+  v7: V3_EXAMPLES,
   "v5-dimensions": V5_SIDE_BY_SIDE_EXAMPLES,
   current: [],
   "v3-side-by-side": SIDE_BY_SIDE_EXAMPLES,

@@ -5,6 +5,7 @@ import {
   DIMENSION_VARIANTS,
   type DefinitionVariant,
   ITERATIONS,
+  isV5OrLater,
   setDefinitionVariant,
   setDimensionVariant,
   useDefinitionVariant,
@@ -158,7 +159,7 @@ export function DefinitionVariantBar({
         <ExamplePicker
           key={variant}
           variant={
-            withDimensionVariants && (variant === "v5" || variant === "v6")
+            withDimensionVariants && isV5OrLater(variant)
               ? "v5-dimensions"
               : variant
           }
