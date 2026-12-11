@@ -417,6 +417,21 @@ export function setupCardQueryEndpoints(
   });
 }
 
+/**
+ * Answers `POST /api/card/:id/query` the way the query processor does when a
+ * query fails: the status code (500 by default) and a body with the error
+ * message.
+ */
+export function setupCardQueryErrorEndpoint(
+  card: Card,
+  { status = 500, error }: { status?: number; error: string },
+) {
+  fetchMock.post(`path:/api/card/${card.id}/query`, {
+    status,
+    body: { status: "failed", error },
+  });
+}
+
 type CardQueryRequest = {
   cardId: CardId;
   body: unknown;

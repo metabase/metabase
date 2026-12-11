@@ -20,9 +20,9 @@ import type {
 } from "embedding-sdk-bundle/types/question";
 import { isAbortError } from "metabase/api/client";
 import { isStaticEmbeddingEntityLoadingError } from "metabase/utils/errors/is-static-embedding-entity-loading-error";
+import type { StaticEmbeddingEntityError } from "metabase/utils/errors/types";
 import type Question from "metabase-lib/v1/Question";
 import type {
-  Dataset,
   ParameterValuesMap,
   QueryVisualizationDisplayType,
 } from "metabase-types/api";
@@ -134,21 +134,31 @@ export function useLoadQuestion({
 
     setIsLoadInFlight(true);
 
+    const questionState = await dispatch(
+      loadQuestionSdk({
+        options,
+        deserializedCard,
+        questionId,
+        token: tokenRef.current,
+        initialSqlParameters,
+        targetDashboardId,
+      }),
+    ).catch((error: unknown) => {
+      if (isStaticEmbeddingEntityLoadingError(error, { isGuestEmbed })) {
+        showGuestEmbedError(error);
+      }
+      clearQuestion();
+      return null;
+    });
+
+    if (!questionState) {
+      return {};
+    }
+
+    mergeQuestionState(questionState);
+    componentPerformance?.recordMark("metadata_end");
+
     try {
-      const questionState = await dispatch(
-        loadQuestionSdk({
-          options,
-          deserializedCard,
-          questionId,
-          token: tokenRef.current,
-          initialSqlParameters,
-          targetDashboardId,
-        }),
-      );
-
-      mergeQuestionState(questionState);
-      componentPerformance?.recordMark("metadata_end");
-
       const results = await runQuestionQuerySdk({
         question: questionState.question,
         isGuestEmbed,
@@ -167,34 +177,47 @@ export function useLoadQuestion({
 
       setIsLoadInFlight(false);
       return { ...results, originalQuestion };
-    } catch (err) {
+    } catch (error) {
       // Ignore cancelled requests (e.g. when the component unmounts, or when a
-      // controlled `sqlParameters` push cancels the in-flight load query via the
+      // controlled `sqlParameters` push cancels the in-flight query via the
       // shared `controllerRef`). React simulates unmounting on strict mode,
-      // therefore "Question not found" will be shown without this.
-      if (isAbortError(err)) {
+      // therefore the aborted query would be shown as an error without this.
+      if (isAbortError(error)) {
         setIsLoadInFlight(false);
         return {};
       }
 
-      if (isStaticEmbeddingEntityLoadingError(err, { isGuestEmbed })) {
-        dispatch(
-          setError({
-            status: err.status,
-            message: err.data,
-          }),
-        );
+      if (isStaticEmbeddingEntityLoadingError(error, { isGuestEmbed })) {
+        showGuestEmbedError(error);
+        clearQuestion();
+        return {};
       }
 
+      // A failed query keeps the question and shows the error as its result, as
+      // the query builder does.
+      finishSdkComponentPerformanceAtQueryEnd(componentPerformance, { error });
+      mergeQuestionState({ queryResults: [{ error }] });
+      setIsLoadInFlight(false);
+      return {};
+    }
+
+    function showGuestEmbedError(error: StaticEmbeddingEntityError) {
+      dispatch(
+        setError({
+          status: error.status,
+          message: error.data,
+        }),
+      );
+    }
+
+    function clearQuestion() {
+      setIsLoadInFlight(false);
       mergeQuestionState({
         question: undefined,
         originalQuestion: undefined,
         queryResults: undefined,
         parameterValues: undefined,
       });
-
-      setIsLoadInFlight(false);
-      return {};
     }
   }, [
     dispatch,
@@ -214,20 +237,31 @@ export function useLoadQuestion({
         return;
       }
 
-      const state = await runQuestionQuerySdk({
-        question,
-        isGuestEmbed,
-        token,
-        originalQuestion,
-        parameterValues,
-        signal: nextSignal(),
-        dispatch,
-        ignoreCache: options?.ignoreCache,
-      });
+      try {
+        const state = await runQuestionQuerySdk({
+          question,
+          isGuestEmbed,
+          token,
+          originalQuestion,
+          parameterValues,
+          signal: nextSignal(),
+          dispatch,
+          ignoreCache: options?.ignoreCache,
+        });
 
-      mergeQuestionState(state);
+        mergeQuestionState(state);
 
-      return state.question;
+        return state.question;
+      } catch (error) {
+        if (isAbortError(error)) {
+          return;
+        }
+
+        // A failed query keeps the question and shows the error as its result.
+        mergeQuestionState({ queryResults: [{ error }] });
+
+        return question;
+      }
     },
     [
       dispatch,
@@ -368,7 +402,7 @@ export function useLoadQuestion({
 // The query end is the last mark of the performance event, so we send the event there
 function finishSdkComponentPerformanceAtQueryEnd(
   componentPerformance: SdkComponentPerformance | null,
-  result: Dataset,
+  result: { error?: unknown },
 ) {
   componentPerformance?.recordMark("query_end");
   componentPerformance?.finish(
