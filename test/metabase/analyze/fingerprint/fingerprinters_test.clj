@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.analyze.fingerprint.fingerprinters-test
+(ns metabase.analyze.fingerprint.fingerprinters-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -21,7 +21,7 @@
    :type   {:type/DateTime (select-keys (get-in result [:type :type/DateTime])
                                         [:earliest :latest])}})
 
-(deftest fingerprint-temporal-values-test
+(deftest ^:mb/driver-tests fingerprint-temporal-values-test
   ;; we want to test h2 and postgres, because h2 doesn't
   ;; support overriding the timezone for a session / report
   (mt/test-drivers #{:h2 :postgres}
@@ -98,7 +98,7 @@
                                  (fingerprinters/fingerprinter (mi/instance :model/Field {:base_type :type/Text :effective_type :type/Temporal}))
                                  ["2007-12-03T10:15:30.00Z" "1970-01-01T00:00:01.234Z"])))))))))))
 
-(deftest fingerprint-temporal-ignores-non-temporal-values-test
+(deftest ^:mb/driver-tests fingerprint-temporal-ignores-non-temporal-values-test
   (mt/test-driver :h2
     (testing "booleans and other objects in a temporal field are skipped instead of throwing"
       (is (= {:global {:distinct-count 3
@@ -241,7 +241,7 @@
                       (fingerprinters/fingerprinter (mi/instance :model/Field {:base_type :type/Text}))
                       ["metabase" "more" "like" "metabae" truncated-json])))))
 
-(deftest ^:parallel fingerprints-in-db-test
+(deftest ^:parallel ^:mb/driver-tests fingerprints-in-db-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "Fingerprints should actually get saved with the correct values"
       (testing "Text fingerprints"
@@ -254,7 +254,7 @@
                                       :average-length #(< 15 % 16)}}}
                 (t2/select-one-fn :fingerprint :model/Field :id (mt/id :venues :name))))))))
 
-(deftest ^:parallel fingerprints-in-db-test-2
+(deftest ^:parallel ^:mb/driver-tests fingerprints-in-db-test-2
   (mt/test-drivers (mt/normal-drivers)
     (testing "Fingerprints should actually get saved with the correct values"
       (testing "date fingerprints"
@@ -266,7 +266,7 @@
                                           :latest   #(str/starts-with? % "2015-12-29")}}}
                 (t2/select-one-fn :fingerprint :model/Field :id (mt/id :checkins :date))))))))
 
-(deftest ^:parallel fingerprints-in-db-test-3
+(deftest ^:parallel ^:mb/driver-tests fingerprints-in-db-test-3
   (mt/test-drivers (mt/normal-drivers)
     (testing "Fingerprints should actually get saved with the correct values"
       (testing "number fingerprints"

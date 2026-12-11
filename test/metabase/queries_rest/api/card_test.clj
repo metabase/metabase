@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.queries-rest.api.card-test
+(ns metabase.queries-rest.api.card-test
   "Tests for /api/card endpoints."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.queries-rest.api.card-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.queries-rest.api.card-test]}}}}}}
@@ -4243,7 +4243,7 @@
                  (for [card (mt/user-http-request :crowberto :get 200 "card/embeddable")]
                    (m/map-vals boolean (select-keys card [:name :id]))))))))))
 
-(deftest ^:parallel pivot-card-test
+(deftest ^:parallel ^:mb/driver-tests pivot-card-test
   (mt/test-drivers (api.pivots/applicable-drivers)
     (mt/dataset test-data
       (testing "POST /api/card/pivot/:card-id/query"
@@ -5004,66 +5004,67 @@
 (defn run-based-on-upload-test!
   "Runs tests for based-on-upload `request` is a function that takes a card and returns a map which may have {:based_on_upload <table-id>}]
   This function exists to deduplicate test logic for all API endpoints that must return `based_on_upload`,
-  including GET /api/collection/:id/items and GET /api/card/:id"
+  including GET /api/collection/:id/items and GET /api/card/:id.
+  Call it inside [[mt/test-drivers]], for the drivers that support `:uploads`."
   [request]
-  (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
-    (mt/with-discard-model-updates! [:model/Database] ; to restore any existing metabase_database.uploads_enabled=true
-      (mt/with-model-cleanup [:model/Collection]
-        (let [{collection-id :id} (first (collection/create-collections! [{:name (mt/random-name) :location "/"}]))]
-          (mt/with-temp [:model/Database {db-id :id} {:engine driver/*driver* :dbms_version (:dbms_version (mt/db))}
-                         :model/Database {other-db-id :id} {:engine driver/*driver* :dbms_version (:dbms_version (mt/db))}
-                         :model/Table {table-id :id} {:db_id db-id, :is_upload true}]
-            (database/update-databases! [{:id other-db-id :uploads_enabled true}])
-            (let [card-defaults {:collection_id collection-id
-                                 :type          :model
-                                 :dataset_query {:type     :query
-                                                 :database db-id
-                                                 :query    {:source-table table-id}}}]
-              (mt/with-temp [:model/Card {card-id :id :as card} card-defaults]
-                (testing "\nCards based on uploads have based_on_upload=<table-id> if they meet all the criteria"
-                  (is (= table-id (:based_on_upload (request card)))))
-                (testing "If one of the criteria for appends is not met, based_on_upload should be nil."
-                  (testing "\nIf the card is based on another card, which is based on the table, based_on_upload should be nil"
-                    (mt/with-temp [:model/Card card' (assoc card-defaults
-                                                            :dataset_query
-                                                            {:type     :query
-                                                             :database db-id
-                                                             :query    {:source-table (str "card__" card-id)}})]
-                      (is (nil? (:based_on_upload (request card'))))))
-                  (testing "\nIf the card has a join in the query (even to itself), based_on_upload should be nil"
-                    (mt/with-temp [:model/Card card' (assoc card-defaults
-                                                            :dataset_query
-                                                            {:type     :query
-                                                             :database db-id
-                                                             :query    {:source-table table-id
-                                                                        :joins [{:fields       :all
-                                                                                 :source-table table-id
-                                                                                 :condition    [:= 1 2] ; field-ids don't matter
-                                                                                 :alias        "SomeAlias"}]}})]
-                      (is (nil? (:based_on_upload (request card'))))))
-                  (testing "\nIf the table is not based on uploads, based_on_upload should be nil"
-                    (t2/update! :model/Table :id table-id {:is_upload false})
-                    (is (nil? (:based_on_upload (request card))))
-                    (t2/update! :model/Table :id table-id {:is_upload true}))
-                  (testing "\nIf the user doesn't have data perms for the database, based_on_upload should be nil"
-                    (mt/with-temp-copy-of-db
-                      (mt/with-no-data-perms-for-all-users!
-                        (is (nil? (:based_on_upload (mt/user-http-request :rasta :get 200 (str "card/" card-id))))))))
-                  (testing "\nIf the card is not a model, based_on_upload should be nil"
-                    (mt/with-temp [:model/Card card' (assoc card-defaults :type :question)]
-                      (is (nil? (:based_on_upload (request card'))))))
-                  (testing "\nIf the card is a native query, based_on_upload should be nil"
-                    (mt/with-temp [:model/Card card' (assoc card-defaults
-                                                            :dataset_query (mt/native-query {:query "select 1"}))]
-                      (is (nil? (:based_on_upload (request card'))))))
-                  (testing "\nIf uploads are disabled on all databases, based_on_upload should be nil"
-                    (t2/update! :model/Database :id other-db-id {:uploads_enabled false})
-                    (is (nil? (:based_on_upload (request card))))))))))))))
+  (mt/with-discard-model-updates! [:model/Database] ; to restore any existing metabase_database.uploads_enabled=true
+    (mt/with-model-cleanup [:model/Collection]
+      (let [{collection-id :id} (first (collection/create-collections! [{:name (mt/random-name) :location "/"}]))]
+        (mt/with-temp [:model/Database {db-id :id} {:engine driver/*driver* :dbms_version (:dbms_version (mt/db))}
+                       :model/Database {other-db-id :id} {:engine driver/*driver* :dbms_version (:dbms_version (mt/db))}
+                       :model/Table {table-id :id} {:db_id db-id, :is_upload true}]
+          (database/update-databases! [{:id other-db-id :uploads_enabled true}])
+          (let [card-defaults {:collection_id collection-id
+                               :type          :model
+                               :dataset_query {:type     :query
+                                               :database db-id
+                                               :query    {:source-table table-id}}}]
+            (mt/with-temp [:model/Card {card-id :id :as card} card-defaults]
+              (testing "\nCards based on uploads have based_on_upload=<table-id> if they meet all the criteria"
+                (is (= table-id (:based_on_upload (request card)))))
+              (testing "If one of the criteria for appends is not met, based_on_upload should be nil."
+                (testing "\nIf the card is based on another card, which is based on the table, based_on_upload should be nil"
+                  (mt/with-temp [:model/Card card' (assoc card-defaults
+                                                          :dataset_query
+                                                          {:type     :query
+                                                           :database db-id
+                                                           :query    {:source-table (str "card__" card-id)}})]
+                    (is (nil? (:based_on_upload (request card'))))))
+                (testing "\nIf the card has a join in the query (even to itself), based_on_upload should be nil"
+                  (mt/with-temp [:model/Card card' (assoc card-defaults
+                                                          :dataset_query
+                                                          {:type     :query
+                                                           :database db-id
+                                                           :query    {:source-table table-id
+                                                                      :joins [{:fields       :all
+                                                                               :source-table table-id
+                                                                               :condition    [:= 1 2] ; field-ids don't matter
+                                                                               :alias        "SomeAlias"}]}})]
+                    (is (nil? (:based_on_upload (request card'))))))
+                (testing "\nIf the table is not based on uploads, based_on_upload should be nil"
+                  (t2/update! :model/Table :id table-id {:is_upload false})
+                  (is (nil? (:based_on_upload (request card))))
+                  (t2/update! :model/Table :id table-id {:is_upload true}))
+                (testing "\nIf the user doesn't have data perms for the database, based_on_upload should be nil"
+                  (mt/with-temp-copy-of-db
+                    (mt/with-no-data-perms-for-all-users!
+                      (is (nil? (:based_on_upload (mt/user-http-request :rasta :get 200 (str "card/" card-id))))))))
+                (testing "\nIf the card is not a model, based_on_upload should be nil"
+                  (mt/with-temp [:model/Card card' (assoc card-defaults :type :question)]
+                    (is (nil? (:based_on_upload (request card'))))))
+                (testing "\nIf the card is a native query, based_on_upload should be nil"
+                  (mt/with-temp [:model/Card card' (assoc card-defaults
+                                                          :dataset_query (mt/native-query {:query "select 1"}))]
+                    (is (nil? (:based_on_upload (request card'))))))
+                (testing "\nIf uploads are disabled on all databases, based_on_upload should be nil"
+                  (t2/update! :model/Database :id other-db-id {:uploads_enabled false})
+                  (is (nil? (:based_on_upload (request card)))))))))))))
 
-(deftest based-on-upload-test
-  (run-based-on-upload-test!
-   (fn [card]
-     (mt/user-http-request :crowberto :get 200 (str "card/" (:id card))))))
+(deftest ^:mb/driver-tests based-on-upload-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+    (run-based-on-upload-test!
+     (fn [card]
+       (mt/user-http-request :crowberto :get 200 (str "card/" (:id card)))))))
 
 (deftest save-mbql5-card-test
   (testing "POST /api/card"
@@ -6293,7 +6294,7 @@
         (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :no)
         (is (empty? (:databases (mt/user-http-request :rasta :get 200 (str "card/" card-id "/query_metadata")))))))))
 
-(deftest offset-card-save-and-query-test
+(deftest ^:mb/driver-tests offset-card-save-and-query-test
   (testing "POST /api/card + POST /api/card/:id/query with a saved :offset aggregation (#42323)"
     (mt/test-drivers (mt/normal-drivers-with-feature :window-functions/offset)
       (let [mp      (mt/metadata-provider)
