@@ -682,3 +682,52 @@
             (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                   #"Notifications can only be created in the default worktree"
                                   (models.notification/create-notifications! [notification])))))))))
+
+(deftest notification-dashboard-round-trip-test
+  (testing "NotificationDashboard and NotificationDashboardCard store a dashboard subscription and cascade from it"
+    (mt/with-temp [:model/Dashboard          {dashboard-id :id} {}
+                   :model/Card               {card-id :id}      {}
+                   :model/DashboardCard      {dashcard-id :id}  {:dashboard_id dashboard-id :card_id card-id}
+                   :model/NotificationDashboard {nd-id :id}     {:dashboard_id dashboard-id
+                                                                 :parameters   [{:id "p1" :type :category :value ["a"]}]
+                                                                 :legacy_pulse_id 42}
+                   :model/NotificationDashboardCard {ndc-id :id} {:notification_dashboard_id nd-id
+                                                                  :card_id                   card-id
+                                                                  :dashboard_card_id         dashcard-id
+                                                                  :position                  0}]
+      (testing "columns round trip, with the defaults of the table"
+        (is (=? {:id              nd-id
+                 :dashboard_id    dashboard-id
+                 :parameters      [{:id "p1" :type :category :value ["a"]}]
+                 :skip_if_empty   false
+                 :disable_links   false
+                 :legacy_pulse_id 42
+                 :created_at      some?
+                 :updated_at      some?}
+                (t2/select-one :model/NotificationDashboard nd-id)))
+        (is (=? {:id                        ndc-id
+                 :notification_dashboard_id nd-id
+                 :card_id                   card-id
+                 :dashboard_card_id         dashcard-id
+                 :position                  0
+                 :include_csv               false
+                 :include_xls               false
+                 :format_rows               true
+                 :pivot_results             false}
+                (t2/select-one :model/NotificationDashboardCard ndc-id))))
+      (testing "worktree_id is written by the sandbox and never read"
+        (is (not (contains? (t2/select-one :model/NotificationDashboard nd-id) :worktree_id)))
+        (is (= mdb/default-worktree-id
+               (:worktree_id (t2/query-one {:select [:worktree_id] :from [:notification_dashboard] :where [:= :id nd-id]})))))
+      (testing "parameters default to an empty vector"
+        (mt/with-temp [:model/NotificationDashboard {id :id} {:dashboard_id dashboard-id}]
+          (is (= [] (:parameters (t2/select-one :model/NotificationDashboard id))))))
+      (testing "deleting the notification_dashboard deletes its cards"
+        (mt/with-temp [:model/NotificationDashboard {id :id} {:dashboard_id dashboard-id}
+                       :model/NotificationDashboardCard {cid :id} {:notification_dashboard_id id :card_id card-id :position 0}]
+          (t2/delete! :model/NotificationDashboard id)
+          (is (nil? (t2/select-one :model/NotificationDashboardCard cid)))))
+      (testing "deleting the dashboard deletes its notification_dashboard and their cards"
+        (t2/delete! :model/Dashboard dashboard-id)
+        (is (nil? (t2/select-one :model/NotificationDashboard nd-id)))
+        (is (nil? (t2/select-one :model/NotificationDashboardCard ndc-id)))))))

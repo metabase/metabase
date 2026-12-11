@@ -18,6 +18,7 @@
    [metabase.notification.db :as notification.db]
    [metabase.notification.schema :as notification.schema]
    [metabase.notification.task.send-trigger :as notification.task.send-trigger]
+   [metabase.parameters.core :as parameters]
    [metabase.permissions.core :as perms]
    [metabase.permissions.schema :as permissions.schema]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
@@ -40,18 +41,24 @@
 (methodical/defmethod t2/table-name :model/NotificationHandler      [_model] :notification_handler)
 (methodical/defmethod t2/table-name :model/NotificationRecipient    [_model] :notification_recipient)
 (methodical/defmethod t2/table-name :model/NotificationCard         [_model] :notification_card)
+(methodical/defmethod t2/table-name :model/NotificationDashboard    [_model] :notification_dashboard)
+(methodical/defmethod t2/table-name :model/NotificationDashboardCard [_model] :notification_dashboard_card)
 
 (doseq [model [:model/Notification
                :model/NotificationSubscription
                :model/NotificationHandler
                :model/NotificationRecipient
-               :model/NotificationCard]]
+               :model/NotificationCard
+               :model/NotificationDashboard
+               :model/NotificationDashboardCard]]
   (doto model
     (derive :metabase/model)
-    (derive :hook/worktree-id)
-    (derive (if (= model :model/NotificationSubscription)
-              :hook/created-at-timestamped?
-              :hook/timestamped?))))
+    (derive :hook/worktree-id))
+  ;; a NotificationDashboardCard has no timestamps, like a PulseCard
+  (case model
+    :model/NotificationSubscription      (derive model :hook/created-at-timestamped?)
+    :model/NotificationDashboardCard     nil
+    (derive model :hook/timestamped?)))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                       :model/Notification                                       ;;
@@ -570,6 +577,19 @@
   [instance]
   (merge {:send_condition :has_result
           :send_once      false}
+         instance))
+
+;; ------------------------------------------------------------------------------------------------;;
+;;                                  :model/NotificationDashboard                                   ;;
+;; ------------------------------------------------------------------------------------------------;;
+
+(t2/deftransforms :model/NotificationDashboard
+  {:parameters parameters/transform-parameters})
+
+(t2/define-before-insert :model/NotificationDashboard
+  [instance]
+  (merge {:parameters    []
+          :skip_if_empty false}
          instance))
 
 ;; ------------------------------------------------------------------------------------------------;;
@@ -1327,4 +1347,19 @@
 
 (defmethod change-log/spec :model/NotificationCard [_model]
   {:track [:card_id :send_once :send_condition :disable_links]
+   :skip  []})
+
+(defmethod app-db-copy/spec :model/NotificationDashboard [_model]
+  {:skip? false})
+
+(defmethod change-log/spec :model/NotificationDashboard [_model]
+  {:track [:dashboard_id :parameters :skip_if_empty :disable_links :legacy_pulse_id]
+   :skip  []})
+
+(defmethod app-db-copy/spec :model/NotificationDashboardCard [_model]
+  {:skip? false})
+
+(defmethod change-log/spec :model/NotificationDashboardCard [_model]
+  {:track [:notification_dashboard_id :card_id :dashboard_card_id :position :include_csv :include_xls :format_rows
+           :pivot_results]
    :skip  []})

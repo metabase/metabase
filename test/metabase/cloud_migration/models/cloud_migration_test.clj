@@ -290,6 +290,8 @@
           :model/NativeQuerySnippet
           :model/Notification
           :model/NotificationCard
+          :model/NotificationDashboard
+          :model/NotificationDashboardCard
           :model/NotificationHandler
           :model/NotificationRecipient
           :model/NotificationSubscription

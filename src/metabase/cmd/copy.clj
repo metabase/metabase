@@ -119,6 +119,8 @@
     :model/NotificationHandler
     :model/NotificationRecipient
     :model/NotificationCard
+    :model/NotificationDashboard
+    :model/NotificationDashboardCard
     ;; 57+
     :model/Glossary
     ;; 58+

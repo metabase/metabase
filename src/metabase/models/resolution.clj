@@ -117,6 +117,8 @@
     :model/OAuthRefreshToken                 metabase.oauth-server.models.oauth-refresh-token
     :model/OsiAiContext                      metabase.osi.models.osi-ai-context
     :model/NotificationCard                  metabase.notification.models
+    :model/NotificationDashboard             metabase.notification.models
+    :model/NotificationDashboardCard         metabase.notification.models
     :model/NotificationHandler               metabase.notification.models
     :model/NotificationRecipient             metabase.notification.models
     :model/NotificationSubscription          metabase.notification.models

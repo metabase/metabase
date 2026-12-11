@@ -1,0 +1,316 @@
+## Adds notification_dashboard and notification_dashboard_card, the payload of a dashboard subscription as a notification
+## (notification.payload_type :notification/dashboard, payload_id the id of a notification_dashboard row), the way
+## notification_card is the payload of a card alert. Their columns copy those of pulse and pulse_card, so that a
+## subscription moves between the two shapes without loss. Both tables reach content by foreign key, so both carry
+## worktree_id. Nothing reads or writes them yet.
+
+databaseChangeLog:
+  - changeSet:
+      id: cm8boc
+      author: bronsa
+      comment: Add notification_dashboard
+      changes:
+        - createTable:
+            tableName: notification_dashboard
+            remarks: Dashboard subscription payload of a notification
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  remarks: Unique ID
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: dashboard_id
+                  type: int
+                  remarks: The dashboard the subscription sends
+                  constraints:
+                    nullable: false
+              - column:
+                  name: parameters
+                  type: ${text.type}
+                  remarks: JSON array of the dashboard parameters with the values the subscription sets
+                  constraints:
+                    nullable: false
+              - column:
+                  name: skip_if_empty
+                  type: ${boolean.type}
+                  remarks: Whether to send nothing when every card of the dashboard has no results
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+              - column:
+                  name: disable_links
+                  type: ${boolean.type}
+                  remarks: Whether to leave the links out of the emails
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: true
+              - column:
+                  name: legacy_pulse_id
+                  type: int
+                  remarks: The pulse this was migrated from, with no foreign key since the pulse tables are dropped later; not unique, since a pulse whose channels have different schedules becomes several notifications
+                  constraints:
+                    nullable: true
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp this row was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp this row was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: worktree_id
+                  type: int
+                  remarks: The remote sync worktree of the row; 1 is the main app
+                  defaultValueNumeric: 1
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: 3v7x01
+      author: bronsa
+      comment: Index notification_dashboard.dashboard_id
+      changes:
+        - createIndex:
+            tableName: notification_dashboard
+            indexName: idx_notification_dashboard_dashboard_id
+            columns:
+              - column:
+                  name: dashboard_id
+
+  - changeSet:
+      id: y47r8x
+      author: bronsa
+      comment: Add FK constraint on notification_dashboard.dashboard_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: notification_dashboard
+            baseColumnNames: dashboard_id
+            referencedTableName: report_dashboard
+            referencedColumnNames: id
+            constraintName: fk_notification_dashboard_dashboard_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: 7m8oyk
+      author: bronsa
+      comment: Index notification_dashboard.legacy_pulse_id
+      changes:
+        - createIndex:
+            tableName: notification_dashboard
+            indexName: idx_notification_dashboard_legacy_pulse_id
+            columns:
+              - column:
+                  name: legacy_pulse_id
+
+  - changeSet:
+      id: i5i0da
+      author: bronsa
+      comment: Index notification_dashboard.worktree_id, before its foreign key so that MySQL makes no index of its own
+      changes:
+        - createIndex:
+            tableName: notification_dashboard
+            indexName: idx_notification_dashboard_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: zlq4jx
+      author: bronsa
+      comment: Add FK constraint on notification_dashboard.worktree_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: notification_dashboard
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_notification_dashboard_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: wtnbe5
+      author: bronsa
+      comment: Add notification_dashboard_card
+      changes:
+        - createTable:
+            tableName: notification_dashboard_card
+            remarks: A card of a dashboard subscription and how it is sent
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  remarks: Unique ID
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: notification_dashboard_id
+                  type: int
+                  remarks: The subscription this card belongs to
+                  constraints:
+                    nullable: false
+              - column:
+                  name: card_id
+                  type: int
+                  remarks: The card to send
+                  constraints:
+                    nullable: false
+              - column:
+                  name: dashboard_card_id
+                  type: int
+                  remarks: The dashboard card the card is on, when it is sent as part of the dashboard
+                  constraints:
+                    nullable: true
+              - column:
+                  name: position
+                  type: int
+                  remarks: The order of the card in the subscription
+                  constraints:
+                    nullable: false
+              - column:
+                  name: include_csv
+                  type: ${boolean.type}
+                  remarks: Whether to attach the results as CSV
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+              - column:
+                  name: include_xls
+                  type: ${boolean.type}
+                  remarks: Whether to attach the results as XLSX
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+              - column:
+                  name: format_rows
+                  type: ${boolean.type}
+                  remarks: Whether the attachments apply the formatting of the card
+                  defaultValueBoolean: true
+                  constraints:
+                    nullable: true
+              - column:
+                  name: pivot_results
+                  type: ${boolean.type}
+                  remarks: Whether the attachments pivot the results
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: true
+              - column:
+                  name: worktree_id
+                  type: int
+                  remarks: The remote sync worktree of the row; 1 is the main app
+                  defaultValueNumeric: 1
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: q46f2a
+      author: bronsa
+      comment: Index notification_dashboard_card.notification_dashboard_id
+      changes:
+        - createIndex:
+            tableName: notification_dashboard_card
+            indexName: idx_notification_dashboard_card_notification_dashboard_id
+            columns:
+              - column:
+                  name: notification_dashboard_id
+
+  - changeSet:
+      id: c0qls6
+      author: bronsa
+      comment: Add FK constraint on notification_dashboard_card.notification_dashboard_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: notification_dashboard_card
+            baseColumnNames: notification_dashboard_id
+            referencedTableName: notification_dashboard
+            referencedColumnNames: id
+            constraintName: fk_notification_dashboard_card_notification_dashboard_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: 5842bo
+      author: bronsa
+      comment: Index notification_dashboard_card.card_id
+      changes:
+        - createIndex:
+            tableName: notification_dashboard_card
+            indexName: idx_notification_dashboard_card_card_id
+            columns:
+              - column:
+                  name: card_id
+
+  - changeSet:
+      id: okmd71
+      author: bronsa
+      comment: Add FK constraint on notification_dashboard_card.card_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: notification_dashboard_card
+            baseColumnNames: card_id
+            referencedTableName: report_card
+            referencedColumnNames: id
+            constraintName: fk_notification_dashboard_card_card_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: mdy21p
+      author: bronsa
+      comment: Index notification_dashboard_card.dashboard_card_id
+      changes:
+        - createIndex:
+            tableName: notification_dashboard_card
+            indexName: idx_notification_dashboard_card_dashboard_card_id
+            columns:
+              - column:
+                  name: dashboard_card_id
+
+  - changeSet:
+      id: almkzr
+      author: bronsa
+      comment: Add FK constraint on notification_dashboard_card.dashboard_card_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: notification_dashboard_card
+            baseColumnNames: dashboard_card_id
+            referencedTableName: report_dashboardcard
+            referencedColumnNames: id
+            constraintName: fk_notification_dashboard_card_dashboard_card_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: igdb5h
+      author: bronsa
+      comment: Index notification_dashboard_card.worktree_id, before its foreign key so that MySQL makes no index of its own
+      changes:
+        - createIndex:
+            tableName: notification_dashboard_card
+            indexName: idx_notification_dashboard_card_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: mhv5n1
+      author: bronsa
+      comment: Add FK constraint on notification_dashboard_card.worktree_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: notification_dashboard_card
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_notification_dashboard_card_worktree_id
+            onDelete: CASCADE
