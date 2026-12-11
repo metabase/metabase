@@ -33,8 +33,21 @@
       (is (= entity (serialization/restore-identity entity))))))
 
 (deftest schema-version-test
-  (.addMethod ^clojure.lang.MultiFn serialization.spec/spec :model/VersionedThing (constantly {:schema-version 2}))
+  (.addMethod ^clojure.lang.MultiFn serialization.spec/spec :model/VersionedThing
+              (constantly {:schema          [:map [:name :string] [:size {:optional true} :int]
+                                             [:color {:optional true} :string]]
+                           :schema-version  2
+                           :version-schemas {0 [:map {:closed true} [:serdes/meta any?] [:name :string]]
+                                             1 [:map {:closed true} [:serdes/meta any?] [:name :string]
+                                                [:size {:optional true} :int]]}}))
   (try
+    (testing "an exported entity gets the lowest version whose schema reads it, and no version for 0"
+      (are [entity expected] (= expected (serialization.entity/meta-of :model/VersionedThing
+                                                                       (assoc entity :serdes/meta
+                                                                              [{:model "VersionedThing"}])))
+        {:name "a"}                       [{:model "VersionedThing"}]
+        {:name "a" :size 1}               [{:model "VersionedThing" :schema_version 1}]
+        {:name "a" :size 1 :color "red"}  [{:model "VersionedThing" :schema_version 2}]))
     (testing "the meta of a model whose spec declares a schema version holds it, and a file keeps it"
       (is (= [{:model "VersionedThing" :schema_version 2}] (serialization.entity/meta-of :model/VersionedThing)))
       (is (= [{:model "VersionedThing" :schema_version 2}]

@@ -247,6 +247,40 @@
             (is (nil? (remote-sync.tu/read-file! url "main" stranded)))
             (is (= (test-yaml "keptkeptkeptkeptkept0" other) (remote-sync.tu/read-file! url "main" kept)))))))))
 
+(defn- do-with-card-test-at-version-1
+  "Calls `f` with the spec of CardTest at schema version 1, whose version 0 reads the entities `version-0-schema`
+  matches."
+  [version-0-schema f]
+  (let [original (get-method serialization/spec :model/CardTest)]
+    (.addMethod ^clojure.lang.MultiFn serialization/spec :model/CardTest
+                (fn [model] (assoc (original model) :schema-version 1 :version-schemas {0 version-0-schema})))
+    (try
+      (f)
+      (finally
+        (.addMethod ^clojure.lang.MultiFn serialization/spec :model/CardTest original)))))
+
+(deftest push-writes-lowest-schema-version-that-reads-entity-test
+  (doseq [[description version-0-schema expected-meta]
+          [["a push writes no schema version for a data test that version 0 reads"
+            :any
+            "serdes/meta:\n- model: CardTest\n"]
+           ["a push writes version 1 for a data test that version 0 does not read"
+            [:fn (constantly false)]
+            "serdes/meta:\n- model: CardTest\n  schema_version: 1\n"]]]
+    (testing description
+      (do-with-card-test-at-version-1
+       version-0-schema
+       (fn []
+         (remote-sync.tu/with-repository [url]
+           (remote-sync.tu/with-remote-sync [url :read-write]
+             (mt/with-temp [:model/Collection synced    {:name "Synced" :is_remote_synced true :location "/"}
+                            :model/Card       card      {:name "Synced card" :collection_id (:id synced)}
+                            :model/CardTest   card-test {:card_id (:id card) :name "Synced card test"}]
+               (remote-sync.tu/push! url nil)
+               (is (str/ends-with? (remote-sync.tu/read-file! url "main"
+                                                              (remote-sync.tu/entity-path! url "main" card-test))
+                                   expected-meta))))))))))
+
 (deftest forced-pull-without-changes-reports-no-changes-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-only]
