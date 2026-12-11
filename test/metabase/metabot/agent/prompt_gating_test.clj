@@ -477,7 +477,9 @@
   [rendered]
   (is (not (str/includes? rendered "filter or group by a categorical field")))
   (is (str/includes? rendered "A group-by alone needs no samples, because the database finds the values."))
-  (is (str/includes? rendered "For a group-by, read them only when several columns could match."))
+  (testing "the several-columns limit covers a group-by alone, not a field that is also filtered"
+    (is (str/includes? rendered "For a group-by alone, read them only when several columns could match."))
+    (is (not (str/includes? rendered "For a group-by, read them only"))))
   (is (str/includes? rendered (str "Before you filter on a categorical field, or write one of its values into a query "
                                    "(for example in a `case` expression), sample its values first")))
   (testing "the similar-columns rule, the exception and the reason stay"
