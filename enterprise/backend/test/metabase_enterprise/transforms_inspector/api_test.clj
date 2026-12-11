@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.transforms-inspector.api-test
+(ns metabase-enterprise.transforms-inspector.api-test
   "Tests for transform inspector endpoints at /api/ee/transforms/:id/inspect*."
   (:require
    [clojure.test :refer :all]
@@ -64,7 +64,7 @@
 
 ;;; -------------------------------------------------- Inspector Query API --------------------------------------------------
 
-(deftest inspect-query-execute-test
+(deftest ^:mb/driver-tests inspect-query-execute-test
   (mt/with-premium-features #{:advanced-permissions :transforms-basic :transforms-python :hosting}
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (testing "POST /api/ee/transforms/:id/inspect/:lens-id/query executes a query with inspector context"
@@ -83,7 +83,7 @@
                 (testing "context is set to transform-inspector"
                   (is (= "transform-inspector" (:context result))))))))))))
 
-(deftest inspect-query-with-lens-params-test
+(deftest ^:mb/driver-tests inspect-query-with-lens-params-test
   (mt/with-premium-features #{:advanced-permissions :transforms-basic :transforms-python :hosting}
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (testing "POST /api/ee/transforms/:id/inspect/:lens-id/query passes lens_params through to query execution"
