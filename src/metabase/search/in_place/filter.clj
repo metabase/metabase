@@ -1,4 +1,4 @@
-(ns metabase.search.in-place.filter
+(ns ^{:deprecated "0.67.0"} metabase.search.in-place.filter
   "Namespace that defines the filters that are applied to the search results.
 
   There are required filters and optional filters.

@@ -165,6 +165,9 @@
             (throw (ex-info msg {:env-var "MB_SEMANTIC_SEARCH_ENABLED"}))
             (log/warn msg)))))))
 
+(defmethod startup/def-startup-validation! ::check-for-deprecated-engine [_]
+  (search.engine/warn-in-place-configured!))
+
 (defmethod startup/def-startup-validation! ::check-for-removed-env-vars [_]
   (check-for-removed-env-vars!))
 

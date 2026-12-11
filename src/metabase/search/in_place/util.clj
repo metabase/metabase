@@ -1,4 +1,4 @@
-(ns metabase.search.in-place.util
+(ns ^{:deprecated "0.67.0"} metabase.search.in-place.util
   (:require
    [clojure.string :as str]
    [metabase.funnysql.util :as funnysql.util]

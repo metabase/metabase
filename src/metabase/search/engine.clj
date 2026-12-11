@@ -11,9 +11,10 @@
 (def ^:private default-engine-precedence
   "The engines to use as the default, in decreasing order of preference.
   The first supported one wins, unless overridden by the [[settings/search-engine]] setting."
+  ;; The deprecated in-place engine is not listed, so that nothing chooses it, as the default or as a fallback, unless
+  ;; the setting or a search asks for it.
   [:search.engine/semantic
-   :search.engine/appdb
-   :search.engine/in-place])
+   :search.engine/appdb])
 
 (defmulti supported-engine?
   "Can this instance run the given engine?
@@ -186,6 +187,17 @@
     (swap! warned-engine-values conj value)
     (log/warn message)))
 
+(def ^:private in-place-deprecation
+  "The notice that the in-place engine is deprecated."
+  "The in-place search engine is deprecated and will be removed in Metabase 68.")
+
+(defn warn-in-place-requested!
+  "Warn, once per process, that a search asked for the deprecated in-place engine."
+  []
+  (warn-once! [:deprecated :request]
+              (str in-place-deprecation " A search asked for it with the search_engine parameter, or the cookie that"
+                   " parameter sets. Searches that ask for no engine use the default one.")))
+
 (def ^:private legacy-engine-names
   "Renamed engines that may still arrive via old configuration or long-lived cookies."
   {"fulltext" "appdb"})
@@ -201,6 +213,12 @@
         stripped    (str/replace raw #"^search\.engine/" "")
         engine-name (if (str/blank? stripped) raw stripped)]
     (keyword "search.engine" (get legacy-engine-names engine-name engine-name))))
+
+(defn warn-in-place-configured!
+  "Warn when the search-engine setting names the deprecated in-place engine, in any spelling."
+  []
+  (when (= :search.engine/in-place (some-> (settings/configured-search-engine) canonical-engine))
+    (log/warn (str in-place-deprecation " Unset MB_SEARCH_ENGINE to use the default engine."))))
 
 (defn- validated-engine
   "Coerce a configured engine name to a known engine keyword.

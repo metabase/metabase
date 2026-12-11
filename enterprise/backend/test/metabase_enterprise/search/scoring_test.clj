@@ -12,6 +12,8 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.search.appdb.scoring-test :as appdb.scoring-test]
    [metabase.search.core :as search]
+   ;; tests the in-place engine's enterprise scoring, until the engine is removed in 0.68.0
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.scoring :as scoring]
    [metabase.search.scoring :as search.scoring]
    [metabase.search.test-util :as search.tu]
