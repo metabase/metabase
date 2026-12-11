@@ -245,6 +245,7 @@
     (testing "describe-database skips a view whose source table was dropped"
       (let [schema   "unreadable_schema"
             drop-all [(format "DROP VIEW IF EXISTS %s.broken_view" schema)
+                      (format "DROP VIEW IF EXISTS %s.readable_view" schema)
                       (format "DROP TABLE IF EXISTS %s.dropped_table" schema)
                       (format "DROP TABLE IF EXISTS %s.readable_table" schema)
                       (format "DROP SCHEMA IF EXISTS %s" schema)]]
@@ -253,13 +254,15 @@
           ;; The view still appears in SHOW TABLES, but SELECT on it fails.
           (execute-ddl! [(format "CREATE SCHEMA %s" schema)
                          (format "CREATE TABLE %s.readable_table (pk INTEGER)" schema)
+                         (format "CREATE VIEW %s.readable_view AS SELECT pk FROM %s.readable_table" schema schema)
                          (format "CREATE TABLE %s.dropped_table (pk INTEGER)" schema)
                          (format "CREATE VIEW %s.broken_view AS SELECT pk FROM %s.dropped_table" schema schema)
                          (format "DROP TABLE %s.dropped_table" schema)])
           (mt/with-temp [:model/Database db {:engine  :presto-jdbc
                                              :name    "Temp Presto JDBC unreadable tables DB"
                                              :details (assoc (clone-db-details) :schema schema)}]
-            (is (= #{{:name "readable_table", :schema schema}}
+            (is (= #{{:name "readable_table", :schema schema}
+                     {:name "readable_view", :schema schema}}
                    (:tables (driver/describe-database :presto-jdbc (driver.u/ensure-lib-database db))))))
           (finally
             (execute-ddl! drop-all)))))))
