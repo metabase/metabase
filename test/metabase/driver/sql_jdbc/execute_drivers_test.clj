@@ -150,7 +150,7 @@
                    (is (some #(= (first %) :setHoldability) calls))
                    (is (some #(= (first %) :setNetworkTimeout) calls))))))))))))
 
-(deftest statement-is-closed-test
+(deftest ^:parallel statement-is-closed-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
     (testing "can check isClosed on statement"
       (when (driver/database-supports? driver/*driver* :jdbc/statements nil)
@@ -193,7 +193,7 @@
                 (is (pos? (mt/metric-value system :metabase-db-connection/write-op
                                            {:connection-type "write-data"})))))))))))
 
-(deftest bad-connection-details-throw-client-error-test
+(deftest ^:parallel bad-connection-details-throw-client-error-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
     ;; needs a real Database row: the query goes through the HTTP API, not a metadata provider
     #_{:clj-kondo/ignore [:discouraged-var]}
@@ -214,7 +214,7 @@
               response (mt/user-http-request :crowberto :post 400 "dataset" query)]
           (is (= "unable-to-acquire-connection" (:error_type response))))))))
 
-(deftest connection-pool-checkout-timeout-returns-503-test
+(deftest ^:parallel connection-pool-checkout-timeout-returns-503-test
   (testing "A c3p0 checkout timeout (saturated pool) surfaces to the frontend as a retriable HTTP 503"
     (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
       ;; needs a real Database row: the query goes through the HTTP API, not a metadata provider
