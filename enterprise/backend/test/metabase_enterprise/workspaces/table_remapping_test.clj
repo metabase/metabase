@@ -12,6 +12,7 @@
    [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.driver :as driver]
    [metabase.driver.connection.workspaces :as driver.conn.w]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
    [metabase.events.test-util :as events.tu]
    [metabase.sync.fetch-metadata :as fetch-metadata]
@@ -19,6 +20,7 @@
    [metabase.sync.sync-metadata.fields :as sync-fields]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
+   [metabase.test.data.interface :as tx]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -236,6 +238,72 @@
       (sync-fields-statement-count! 2)
       (is (= (sync-fields-statement-count! 4)
              (sync-fields-statement-count! 16))))))
+
+(defn- do-with-copied-tables!
+  "Calls `f` with the id of a Database with the Tables `orders`, `new_table` and `plain`, the first two of which are
+  remapped to the tables `orders_copy` and `new_table_copy` of the workspace. The warehouse has no table `new_table`,
+  and the columns of `orders` and `orders_copy` differ."
+  [f]
+  (let [driver    driver/*driver*
+        source-db "mb_ws_full_sync_source"
+        copy-ns   "mb_ws_full_sync_copy"
+        schema    (when (= driver :postgres) "public")
+        details   (tx/dbdef->connection-details driver :db {:database-name source-db})
+        from-spec (fn [table]
+                    (if schema
+                      {:schema schema :table table}
+                      {:db source-db :schema nil :table table}))
+        to-spec   (fn [table]
+                    (if schema
+                      {:schema copy-ns :table table}
+                      {:db copy-ns :schema nil :table table}))]
+    (tx/with-temp-database! driver source-db
+      ;; on MySQL the copies are in this database, and on PostgreSQL in a schema of `source-db` with the same name
+      (tx/with-temp-database! driver copy-ns
+        (let [spec (sql-jdbc.conn/connection-details->spec driver details)]
+          (doseq [statement (cond->> ["CREATE TABLE orders (id INT PRIMARY KEY, only_source INT)"
+                                      "CREATE TABLE plain (id INT PRIMARY KEY, a INT)"
+                                      (format "CREATE TABLE %s.orders_copy (id INT PRIMARY KEY, only_copy INT)" copy-ns)
+                                      (format "CREATE TABLE %s.new_table_copy (id INT PRIMARY KEY, b INT)" copy-ns)]
+                              schema (cons (format "CREATE SCHEMA %s" copy-ns)))]
+            (jdbc/execute! spec [statement])))
+        (mt/with-temp [:model/Database {db-id :id} {:engine driver :details details}
+                       :model/Table    _           {:db_id db-id :schema schema :name "orders"}
+                       :model/Table    _           {:db_id db-id :schema schema :name "new_table"}
+                       :model/Table    _           {:db_id db-id :schema schema :name "plain"}]
+          (try
+            (doseq [table ["orders" "new_table"]]
+              (ws.table-remapping/add-mapping! db-id (from-spec table) (to-spec (str table "_copy"))))
+            (f db-id)
+            (finally
+              (sql-jdbc.conn/invalidate-pool-for-db! db-id)
+              (ws.table-remapping/clear-mappings-for-db! db-id))))))))
+
+(defn- active-field-names
+  "A map of the name of each Table of the Database with `db-id` to the names of its active Fields."
+  [db-id]
+  (into {}
+        (map (fn [{:keys [id name]}]
+               [name (t2/select-fn-set :name :model/Field :table_id id :active true)]))
+        (t2/select [:model/Table :id :name] :db_id db-id)))
+
+(deftest ^:synchronized sync-fields-reads-workspace-copies-test
+  (mt/test-drivers #{:mysql :postgres}
+    (do-with-copied-tables!
+     (fn [db-id]
+       (let [sync! #(sync-fields/sync-fields! (driver.u/lib-database db-id))]
+         (testing "a Fields sync of the whole Database reads the columns of a remapped Table from its copy"
+           (is (=? {:total-fields 6} (sync!)))
+           (is (= {"orders"    #{"id" "only_copy"}
+                   "new_table" #{"id" "b"}
+                   "plain"     #{"id" "a"}}
+                  (active-field-names db-id))))
+         (testing "a copy that is gone leaves the Fields of its Table as they are"
+           (jdbc/execute! (sql-jdbc.conn/connection-details->spec
+                           driver/*driver* (t2/select-one-fn :details :model/Database :id db-id))
+                          ["DROP TABLE mb_ws_full_sync_copy.orders_copy"])
+           (sync!)
+           (is (= #{"id" "only_copy"} (get (active-field-names db-id) "orders")))))))))
 
 (deftest fk-metadata-mysql-swaps-connection-to-iso-db-test
   (testing "fk-metadata on a MySQL workspace with a :db swap must run describe-fks under the iso DB.
