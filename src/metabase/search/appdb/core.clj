@@ -167,6 +167,10 @@
         (log/info "Forcing early reindex because existing index is old")
         (search.engine/reindex! :search.engine/appdb {}))
       (let [created? (search.index/ensure-ready! opts)]
+        (when created?
+          ;; A reset may have orphaned the pending table it replaced. Drop it before populating, so a node still
+          ;; writing to it finds it gone.
+          (search.index/delete-obsolete-tables!))
         (when (or created? re-populate?)
           (log/info "Populating index")
           (populate-index! (if created? :search/reindexing :search/updating)))))))
@@ -177,15 +181,21 @@
 (defmethod search.engine/reindex! :search.engine/appdb
   [_ {:keys [in-place?]}]
   (try
+    ;; Sweep before the readiness check too: a tracked table another node has retired is dropped here, so the check
+    ;; finds it missing and resets, instead of this rebuild using it after the sweep below drops it.
     (search.index/delete-obsolete-tables!)
     (search.index/ensure-ready!)
+    ;; A reset in the readiness check orphans the pending table it replaced. Drop it before populating, so a node
+    ;; still writing to it finds it gone.
+    (search.index/delete-obsolete-tables!)
     (if in-place?
       (when-let [table (search.index/active-table)]
         ;; keep the current table, just delete its contents
         (search.db/delete-all-rows! table))
       (search.index/maybe-create-pending!))
     (u/prog1 (populate-index! (if in-place? :search/updating :search/reindexing))
-      (search.index/activate-table!))
+      (search.index/activate-table!)
+      (search.index/delete-obsolete-tables!))
     (catch Throwable e
       (log/errorf "Error during reindexing: %s" (ex-message e))
       (throw e))))

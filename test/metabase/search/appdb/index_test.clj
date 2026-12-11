@@ -2,6 +2,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.search.appdb.index-test]}}}}}}
   (:require
    [clojure.core.memoize :as memoize]
+   [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
@@ -547,6 +548,8 @@
         (testing "Given various obsolete search indexes"
           (is (every? #'search.index/exists? (cons related-table obsolete-tables))))
         (search.index/reset-index!)
+        ;; Callers sweep once the reset has released the slot lock.
+        (search.index/delete-obsolete-tables!)
         (testing "We can create new index"
           (is (#'search.index/exists? (search.index/active-table))))
         (testing "... without destroying any related non-index tables"
@@ -985,3 +988,103 @@
               (search.db/drop-search-index-table-if-exists! pending)
               (t2/with-connection [conn (mdb/app-db)]
                 (search-index-metadata/delete-search-index-metadata-for-index! conn (name pending))))))))))
+
+(def ^:private waiting-drops-where
+  "Other sessions of this database waiting on a lock to drop a search index table."
+  "WHERE datname = current_database() AND pid <> pg_backend_pid()
+     AND wait_event_type = 'Lock' AND query ILIKE 'DROP TABLE%search_index%'")
+
+(defn- drop-waiting-on-lock? []
+  (seq (jdbc/query {:datasource (mdb/data-source)}
+                   [(str "SELECT pid FROM pg_stat_activity " waiting-drops-where)])))
+
+(defn- table-visible?
+  "Whether `table` exists for a connection of its own, which sees only committed DDL."
+  [table]
+  (some? (:r (first (jdbc/query {:datasource (mdb/data-source)}
+                                ["SELECT to_regclass(?)::text AS r" (name table)])))))
+
+(defn- cancel-waiting-drops!
+  "End a deadlock between an index drop and an index writer, so that it does not outlive a failing test."
+  []
+  (jdbc/query {:datasource (mdb/data-source)}
+              [(str "SELECT pg_cancel_backend(pid) FROM pg_stat_activity " waiting-drops-where)]))
+
+(defn- check-reset-drops-the-replaced-pending-table-first!
+  "Hold a transaction that wrote the pending table, as an incremental update does, while `run-reset!` replaces that
+  table. `prepare!` runs before the writer starts. Check that both finish and that the replaced table is gone for
+  other connections when population starts."
+  [prepare! run-reset!]
+  (with-temp-index-version "slot-lock-drop-test"
+    (mc/with-bindings {(search.index/indexes-handle) {:active nil, :pending nil}}
+      (search.index/reset-index!)
+      (let [pending (search.index/maybe-create-pending!)
+            entries (map (comp #'search.index/document->entry #'search.ingestion/->document)
+                         [{:model "card", :id 1, :name "slot lock probe"}])
+            wrote   (promise)
+            go      (promise)
+            _       (prepare!)
+            writer  (future
+                      ;; Like the ingestion worker: index writes inside the transaction that streams its rows.
+                      (t2/with-transaction [_]
+                        (specialization/batch-upsert! pending entries)
+                        (deliver wrote true)
+                        @go
+                        ;; A later batch finds the tracking state due a sync.
+                        (mc/swap! (search.index/indexes-handle) assoc :next-sync-at nil)
+                        (search.index/active-table)))]
+        (is (true? (deref wrote 10000 :timeout)))
+        (let [at-population (promise)
+              documents     (mt/original-fn #'search.ingestion/searchable-documents)
+              reset         (future
+                              (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
+                                                          (fn []
+                                                            (deliver at-population (table-visible? pending))
+                                                            (documents))]
+                                (run-reset!)))]
+          (try
+            ;; let the reset go as far as it can: it finishes, or its drop waits on the writer
+            (is (u/poll {:thunk       #(or (realized? reset) (drop-waiting-on-lock?))
+                         :done?       identity
+                         :timeout-ms  10000
+                         :interval-ms 100})
+                "the reset finished or reached the writer")
+            (deliver go true)
+            (is (not= ::timeout (deref reset 30000 ::timeout)) "the reset finished")
+            (is (not= ::timeout (deref writer 10000 ::timeout)) "the incremental update finished")
+            (is (false? (deref at-population 0 ::timeout))
+                "the replaced pending table is already gone for other connections when population starts")
+            (finally
+              (deliver go true)
+              (when-not (and (realized? reset) (realized? writer))
+                (cancel-waiting-drops!)
+                (deref reset 10000 nil)
+                (deref writer 10000 nil)))))))))
+
+(deftest ^:synchronized reset-does-not-drop-a-table-under-the-slot-lock-test
+  (when (= :postgres (mdb/db-type))
+    (testing "A reset while an incremental update holds a transaction that wrote the pending table: both finish"
+      (check-reset-drops-the-replaced-pending-table-first!
+       (constantly nil)
+       ;; Under the reindex lock, as the init job runs it.
+       #(#'search.task/do-with-index-lock
+         (fn [] (search.engine/init! :search.engine/appdb {:force-reset? true})))))
+    (testing "A reindex that finds no usable active table resets the index, and drops the pending table it replaced"
+      (check-reset-drops-the-replaced-pending-table-first!
+       ;; The tracked active table is gone, so the reindex's readiness check resets the index.
+       #(mc/swap! (search.index/indexes-handle) assoc :active :search_index__missing)
+       #(search.engine/reindex! :search.engine/appdb {})))))
+
+(deftest ^:synchronized in-place-reindex-replaces-a-tracked-table-without-metadata-test
+  (when (search/supports-index?)
+    (testing "An in-place rebuild whose tracked active table has lost its metadata resets instead of failing"
+      (let [orphan (search.index/gen-table-name)]
+        (search.index/create-table! orphan)
+        (try
+          ;; A sync that is not due leaves the tracked table as it is.
+          (mc/with-bindings {(search.index/indexes-handle) {:active orphan, :next-sync-at Long/MAX_VALUE}}
+            (search.engine/reindex! :search.engine/appdb {:in-place? true})
+            (is (not= orphan (search.index/active-table))))
+          (finally
+            (search.db/drop-search-index-table-if-exists! orphan)
+            (search.index/sync-from-restored-db!)))))))
