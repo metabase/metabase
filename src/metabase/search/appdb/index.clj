@@ -88,18 +88,23 @@
 
 (declare exists?)
 
+(defn- database-indexes
+  "The index tables of the worktree this thread works in that the database metadata names, by status.
+  A table missing from the database is keyed `:<status>/not-found`."
+  []
+  (u/for-map [[status table-name] (search-index-metadata/indexes :appdb (search.spec/index-version-hash))]
+    (if (exists? table-name)
+      [status (keyword table-name)]
+      ;; For debugging, make it clear why we are not tracking the given metadata.
+      [(keyword (name status) "not-found") (keyword table-name)])))
+
 (defn- sync-tracking-atoms!
   "Sync the tracked index tables of the worktree this thread works in with the current database metadata state.
   Returns the new state."
   []
   ;; Locks the indexes so the reset! doesn't lose data written to the db by a different thread between the read and write
   (mc/with-slot-lock indexes-component
-    (let [indexes (into {}
-                        (for [[status table-name] (search-index-metadata/indexes :appdb (search.spec/index-version-hash))]
-                          (if (exists? table-name)
-                            [status (keyword table-name)]
-                            ;; For debugging, make it clear why we are not tracking the given metadata.
-                            [(keyword (name status) "not-found") (keyword table-name)])))]
+    (let [indexes (database-indexes)]
       (log/debugf "Sync tracked index tables: %s" indexes)
       (track-tables! indexes))))
 
@@ -161,6 +166,19 @@
   []
   (sync-tracking-atoms-if-stale!)
   (:pending (tracked)))
+
+(defn tracks-a-table?
+  "Whether there is an active or pending index table of the worktree this thread works in.
+  When none is tracked, this reads the database first, since another node may have built one since the last sync."
+  []
+  (boolean (or (active-table)
+               (pending-table)
+               ;; Every worktree's writers share the slot lock and most worktrees have no index, so read without it, and
+               ;; sync only when the read finds a table.
+               (let [{:keys [active pending]} (database-indexes)]
+                 (when (or active pending)
+                   (let [{:keys [active pending]} (sync-tracking-atoms!)]
+                     (or active pending)))))))
 
 (defn gen-table-name
   "Generate a unique table name to use as a search index table. If no suffix is provided, none will be used"

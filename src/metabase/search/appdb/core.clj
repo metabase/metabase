@@ -172,6 +172,15 @@
           (log/info "Populating index")
           (populate-index! (if created? :search/reindexing :search/updating)))))))
 
+(defmethod search.engine/indexes-worktree? :search.engine/appdb [_]
+  (search.index/tracks-a-table?))
+
+(defmethod search.engine/build-worktree-index! :search.engine/appdb [_]
+  ;; The table becomes active only once it holds every document, so a search never reads a partial index.
+  (search.index/maybe-create-pending!)
+  (u/prog1 (populate-index! :search/reindexing)
+    (search.index/activate-table!)))
+
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
   (search.index/sync-from-restored-db!))
 
