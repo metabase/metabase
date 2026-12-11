@@ -256,18 +256,14 @@
    - If user-visibility is :none or the user is sandboxed, include only themselves."
   []
   ;; defining these functions so the branching logic below can be as clear as possible
-  (letfn [(recipient-tenant-filter [] (cond
-                                        (not api/*is-superuser?*) (:tenant_id @api/*current-user*)
-                                        (not (perms/use-tenants)) nil
-                                        :else                     :all))
-          (all [] (let [filters {:tenant-filter (recipient-tenant-filter)
+  (letfn [(all [] (let [filters {:tenant-filter (users/recipient-tenant-filter)
                                  :sort          :last-name}]
                     {:data   (users-rest.db/users-with-columns (user-visible-columns) filters)
                      :total  (users-rest.db/user-count filters)
                      :limit  (request/limit)
                      :offset (request/offset)}))
           (within-group [] (let [user-ids (user/same-groups-user-ids api/*current-user-id*)
-                                 filters  {:tenant-filter (recipient-tenant-filter)
+                                 filters  {:tenant-filter (users/recipient-tenant-filter)
                                            :user-ids      user-ids
                                            :sort          :last-name}]
                              {:data   (users-rest.db/users-with-columns (user-visible-columns) filters)

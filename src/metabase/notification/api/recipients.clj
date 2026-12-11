@@ -1,0 +1,71 @@
+(ns metabase.notification.api.recipients
+  "Which recipients of a notification the current caller may see, hiding the rest on read and restoring them on update."
+  (:require
+   [medley.core :as m]
+   [metabase.api.common :as api]
+   [metabase.permissions.core :as perms]
+   [metabase.users.core :as users]
+   [metabase.users.models.user :as user]))
+
+(set! *warn-on-reflection* true)
+
+(defn- group-restricted-caller?
+  "Whether the current caller sees only the group recipients of the groups they belong to: a sandboxed, impersonated or
+  tenant caller who is not a superuser."
+  []
+  (and (not api/*is-superuser?*)
+       (or (perms/sandboxed-or-impersonated-user?)
+           (some? (:tenant_id @api/*current-user*)))))
+
+(defn- hidden-recipient-fn
+  "A predicate on a recipient from `recipients`: true when the current caller may not see it. User recipients follow
+  [[users/visible-user-ids]], group recipients [[group-restricted-caller?]], raw values are always visible."
+  [recipients]
+  (let [visible-user-ids (users/visible-user-ids (into [] (comp (keep :user_id) (distinct)) recipients))
+        member-group-ids (when (group-restricted-caller?)
+                           (user/group-ids api/*current-user-id*))]
+    (fn hidden? [{:keys [user_id permissions_group_id] :as recipient}]
+      (case (keyword (:type recipient))
+        :notification-recipient/user  (not (contains? visible-user-ids user_id))
+        :notification-recipient/group (and (some? member-group-ids)
+                                           (not (contains? member-group-ids permissions_group_id)))
+        false))))
+
+(defn- all-recipients [notifications]
+  (into [] (comp (mapcat :handlers) (mapcat :recipients)) notifications))
+
+(defn hide-invisible-recipients
+  "`notifications`, hydrated, without the user and group recipients the current caller may not see."
+  [notifications]
+  (if api/*is-superuser?*
+    notifications
+    (let [hidden? (hidden-recipient-fn (all-recipients notifications))]
+      (mapv (fn [notification]
+              (m/update-existing notification :handlers
+                                 (fn [handlers]
+                                   (mapv #(m/update-existing % :recipients (fn [recipients] (into [] (remove hidden?) recipients)))
+                                         handlers))))
+            notifications))))
+
+(defn restore-hidden-recipients
+  "`body`, the update of the hydrated `existing` notification, with back in the handlers that carry `:recipients` the
+  recipients of `existing` that [[hide-invisible-recipients]] hid from the current caller, so that a read followed by an
+  update does not delete them."
+  [body existing]
+  (if api/*is-superuser?*
+    body
+    (let [hidden?        (hidden-recipient-fn (all-recipients [existing]))
+          id->hidden     (into {}
+                               (keep (fn [{:keys [id recipients]}]
+                                       (when-let [hidden (not-empty (filter hidden? recipients))]
+                                         [id (mapv #(select-keys % [:id :type :user_id :permissions_group_id :details]) hidden)])))
+                               (:handlers existing))]
+      (if (empty? id->hidden)
+        body
+        (m/update-existing body :handlers
+                           (fn [handlers]
+                             (mapv (fn [handler]
+                                     (if-let [hidden (and (contains? handler :recipients) (get id->hidden (:id handler)))]
+                                       (update handler :recipients #(into (vec %) hidden))
+                                       handler))
+                                   handlers)))))))

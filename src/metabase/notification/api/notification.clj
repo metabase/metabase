@@ -12,6 +12,7 @@
    [metabase.embedding.util :as embed.util]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
+   [metabase.notification.api.recipients :as recipients]
    [metabase.notification.core :as notification]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
@@ -104,12 +105,17 @@
                     {:status-code 400
                      :errors      (me/humanize error)}))))
 
-(defn get-notification
-  "Get a notification by id."
+(defn- fetch-notification
+  "Get a notification by id with every recipient, as the checks and the sends need it."
   [id]
   (-> (notification.db/notification id)
       api/check-404
       models.notification/hydrate-notification))
+
+(defn get-notification
+  "Get a notification by id, without the recipients the current user may not see."
+  [id]
+  (first (recipients/hide-invisible-recipients [(fetch-notification id)])))
 
 (defn- card-notification?
   [notification]
@@ -127,7 +133,8 @@
          :include-inactive?        include_inactive})
        (into [] (map t2.realize/realize))
        mi/readable
-       models.notification/hydrate-notification))
+       models.notification/hydrate-notification
+       recipients/hide-invisible-recipients))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -166,8 +173,11 @@
 (api.macros/defendpoint :get "/:id"
   "Get a notification by id."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
-  (-> (get-notification id)
-      api/read-check))
+  (-> (fetch-notification id)
+      api/read-check
+      vector
+      recipients/hide-invisible-recipients
+      first))
 
 (defn- email-recipients
   "The user and raw-value recipients of the email handlers of `notification`."
@@ -295,13 +305,16 @@
   [id   :- ms/PositiveInt
    body :- ::NotificationApiUpdateInput]
   (check-request-shape ::NotificationApiUpdateInput body)
-  (let [existing-notification (get-notification id)]
+  (let [existing-notification (fetch-notification id)]
     (api/update-check existing-notification body)
     (check-handler-templates! (:handlers body) (:handlers existing-notification))
-    (let [body (body-with-authoritative-ids body existing-notification)]
+    (let [body (-> body
+                   (body-with-authoritative-ids existing-notification)
+                   (recipients/restore-hidden-recipients existing-notification))]
       (models.notification/update-notification! id body {:notifications [existing-notification]})
-      (u/prog1 (get-notification id)
-        (publish-notification-updates! [[<> existing-notification]])))))
+      (let [updated (fetch-notification id)]
+        (publish-notification-updates! [[updated existing-notification]])
+        (first (recipients/hide-invisible-recipients [updated]))))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -324,7 +337,7 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query
    {:keys [handler_ids]} :- [:map {:closed true} [:handler_ids {:optional true} [:sequential ms/PositiveInt]]]]
-  (let [notification (cond-> (get-notification id)
+  (let [notification (cond-> (fetch-notification id)
                        (seq handler_ids)
                        (update :handlers (fn [handlers] (filter (comp (set handler_ids) :id) handlers))))]
     ;; sending runs the notification's payload as its creator, so gate on write access rather than read access
