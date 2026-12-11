@@ -378,18 +378,19 @@
   #{data-apps-ns transforms-ns snippets-ns data-actions-ns})
 
 (defn- remote-sync-writable?
-  "Whether remote sync leaves `collection` writable: any Collection unless synced content is read-only here, and then
-  one that isn't synced, which one of an always-synced namespace and one flagged `is_remote_synced`, as every
-  Collection under a synced top-level one is, are."
+  "Whether remote sync leaves `collection` writable: true unless synced content is read-only here and `collection` is
+  synced. A Collection is synced when remote sync always syncs its namespace, a root Collection included, or when it
+  is flagged `is_remote_synced`, as every Collection under a synced top-level one is."
   [{collection-namespace :namespace, :keys [is_remote_synced]}]
   (not (and (remote-sync/current-worktree-read-only?)
             (or (contains? remote-synced-namespaces (some-> collection-namespace keyword))
                 (boolean is_remote_synced)))))
 
 (defn remote-sync-writable-collection-ids
-  "The ids among `collection-ids` of the Collections whose content remote sync leaves writable, a nil id, the root,
-  included: all of them unless synced content is read-only here, and then, from one query, those of Collections that
-  aren't synced."
+  "The ids among `collection-ids` of the Collections whose content remote sync leaves writable: all of them unless
+  synced content is read-only here, and then, from one query, those of Collections that aren't synced. A nil id is
+  always kept, since this function does not know its namespace; the root of an always-synced namespace is not
+  writable where synced content is read-only, which the caller checks."
   [collection-ids]
   (let [ids (into #{} (remove nil?) collection-ids)]
     (cond-> (if (and (remote-sync/current-worktree-read-only?) (seq ids))
@@ -517,9 +518,10 @@
                                  (perms/collection-permission-at-least? (get permissions id) :read))))))))))
 
 (defn- hydrate-can-write
-  "Sets `:can_write` on each of `collections` to whether the current user writes it: not the
-  audit Collection, the trash or anything in it, with write permission or open to everyone, and not kept read-only by
-  remote sync. A root Collection among them answers for itself, read-only where remote sync syncs its namespace."
+  "Sets `:can_write` on each of `collections` to whether the current user writes it: not the audit Collection, the
+  trash or anything in it, with write permission or open to everyone, and not kept read-only by remote sync. A root
+  Collection among them answers for itself, and is read-only where synced content is read-only and remote sync always
+  syncs its namespace."
   [collections]
   (let [rows        (into [] (remove #(or (nil? %) (collection.root/is-root-collection? %))) collections)
         _           (run! check-can-write-keys rows)
@@ -580,7 +582,8 @@
   "The ids among `collection-ids`, a nil id for the root Collection of the `:root-namespace` option included, of the
   Collections whose content the current user writes, from one permission read and, where synced content is read-only,
   one more: those they write, that remote sync leaves writable and, with the `:audit-rules?` option, as for Cards and
-  Dashboards, that aren't the audit Collection."
+  Dashboards, that aren't the audit Collection. The nil id counts as left writable by remote sync for every
+  `:root-namespace`, an always-synced one included."
   [collection-ids {:keys [audit-rules?] :as options}]
   (let [permissions   (perms/collection-permissions-for-user (api/current-user-info) (vec collection-ids)
                                                              (select-keys options [:root-namespace]))
