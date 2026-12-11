@@ -580,7 +580,7 @@
    (streaming-response (merge {:content-type "application/json; charset=utf-8"
                                :status       200}
                               options)
-     [os canceled-chan]
+                       [os canceled-chan]
      (try
        (write-json-array! os canceled-chan reducible-rows)
        (catch clojure.lang.ExceptionInfo e
