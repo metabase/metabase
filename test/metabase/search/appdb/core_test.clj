@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.events.audit-log]
+   [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
    [metabase.lib.core :as lib]
@@ -13,6 +14,7 @@
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.search.permissions :as search.permissions]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -108,6 +110,18 @@
           (is (not (realized? reindex-connectable))))
         (is (nil? (deref reindex-connectable 5000 ::timed-out)))))))
 
+(deftest locale-change-in-a-worktree-reindexes-the-default-worktree-test
+  (when (and config/ee-available? (contains? #{:mysql :postgres} (mdb/db-type)))
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "locale-change-test-branch"}]
+      (let [reindexed-in-a-worktree? (promise)]
+        (with-redefs [search.engine/reindex! (fn [& _]
+                                               (deliver reindexed-in-a-worktree? (mdb/non-default-worktree?)))]
+          ;; synchronous, since the transaction of `mt/with-temp` rolls back, which drops an after-commit reindex
+          (binding [search.ingestion/*force-sync* true]
+            (mdb/with-worktree-scope worktree-id
+              (events/publish-event! :event/setting-update {:details {:key :site-locale}})))
+          (is (false? (deref reindexed-in-a-worktree? 5000 ::timed-out))))))))
+
 (deftest locale-change-rebuilds-the-index-in-the-new-language-test
   (when (= :postgres (mdb/db-type))
     (search.tu/with-temp-index-table
@@ -181,3 +195,23 @@
                                     (when-let [outcome (get attrs "search.outcome")]
                                       [name outcome])))
                          (tracing.tu/finished-spans exporter))))))))))
+
+(deftest rebuilds-in-a-worktree-index-main-rows-test
+  (when config/ee-available?
+    (search.tu/with-temp-index-table
+      (let [term "Worktree rebuild test card"]
+        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "rebuild-test-branch"}
+                       :model/Card               {main-card-id :id} {:name term}]
+          (let [indexed-cards (fn []
+                                (mdb/with-default-worktree-scope
+                                  (t2/select-fn-set :model_id (search.index/active-table)
+                                                    :model "card"
+                                                    :name  term)))]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Card _ {:name term}]
+                (testing "a reindex started in a worktree indexes the rows of the default worktree"
+                  @(search/reindex!)
+                  (is (= #{(str main-card-id)} (indexed-cards))))
+                (testing "a forced reset started in a worktree indexes the rows of the default worktree"
+                  (search/init-index! {:force-reset? true})
+                  (is (= #{(str main-card-id)} (indexed-cards))))))))))))
