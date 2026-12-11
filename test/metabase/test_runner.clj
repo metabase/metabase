@@ -8,6 +8,8 @@
    [clojure.java.io :as io]
    [clojure.set :as set]
    [clojure.string :as str]
+   [clojure.tools.namespace.file :as ns.file]
+   [clojure.tools.namespace.find :as ns.find]
    [hooks.common.modules :as hooks.modules]
    [humane-are.core :as humane-are]
    [mb.hawk.core :as hawk]
@@ -64,7 +66,43 @@
 (defn- excluded-drivers []
   (set/difference (all-drivers) (tx.env/test-drivers)))
 
-;;; replace the default method that finds all tests on the classpath with one that ignores driver directories
+;;; Hawk loads a test namespace before it reads its tags. With `:only-tags`, most test namespaces have none of the
+;;; tags, and loading them takes most of the time of "Finding tests". A test can have a tag only when its file contains
+;;; the text of the tag, so we skip the load of the other files.
+
+(defn- tag-text
+  "The text of `tag` in a source file, e.g. `mb/driver-tests` for `:mb/driver-tests`."
+  [tag]
+  (subs (str tag) 1))
+
+(defn may-have-only-tags?
+  "Whether the text of `file` contains each tag in `only-tags`. When it does not, no test in `file` can have all of
+  `only-tags`. A tag that a macro adds without its text in the file is not found."
+  [file only-tags]
+  (let [text (slurp file)]
+    (every? #(str/includes? text (tag-text %)) only-tags)))
+
+(defn- tagged-namespaces
+  "The namespaces in `directories` that Hawk would load and whose files may have all of `:only-tags`."
+  [directories {:keys [only-tags namespace-pattern exclude-directories]}]
+  (let [files      (for [dir   directories
+                         :when (not (some #(str/starts-with? (str dir) %) exclude-directories))
+                         file  (ns.find/find-sources-in-dir dir)
+                         :let  [[_ nom] (try (ns.file/read-file-ns-decl file)
+                                             (catch Exception _ nil))]
+                         :when (and (symbol? nom)
+                                    (or (nil? namespace-pattern)
+                                        (re-matches (re-pattern namespace-pattern) (name nom))))]
+                     [file nom])
+        namespaces (for [[file nom] files
+                         :when      (may-have-only-tags? file only-tags)]
+                     nom)]
+    (log/infof "Loading %d of %d test namespaces: the others do not contain the text of %s."
+               (count namespaces) (count files) (pr-str only-tags))
+    namespaces))
+
+;;; replace the default method that finds all tests on the classpath with one that ignores driver directories, and with
+;;; `:only-tags`, the namespaces that cannot have the tags
 (defmethod hawk/find-tests nil
   [_nil options]
   (let [excluded-driver-dirs (for [driver (excluded-drivers)]
@@ -79,7 +117,9 @@
                                    :when              (and (.isDirectory file)
                                                            (not (exclude-directory? file)))]
                                file)]
-    (hawk/find-tests directories options)))
+    (hawk/find-tests (cond-> directories
+                       (seq (:only-tags options)) (tagged-namespaces options))
+                     options)))
 
 (def ^:private excluded-directories
   [".clj-kondo/src"
