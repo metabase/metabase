@@ -2328,6 +2328,24 @@
     (is (=? {:id "root" :name "Data actions" :namespace "data-actions"}
             (mt/user-http-request :crowberto :get 200 "collection/root" :namespace "data-actions")))))
 
+(deftest data-apps-root-collection-name-test
+  (testing "the root of the data-apps namespace is named after data apps"
+    (mt/with-temp [:model/Collection {collection-id :id} {:namespace "data-apps" :location "/"}]
+      (testing "in GET /api/collection/root"
+        (is (=? {:id "root" :name "Data apps" :namespace "data-apps"}
+                (mt/user-http-request :crowberto :get 200 "collection/root" :namespace "data-apps"))))
+      (testing "in GET /api/collection"
+        (is (=? {:id "root" :name "Data apps"}
+                (first (mt/user-http-request :crowberto :get 200 "collection" :namespace "data-apps")))))
+      (testing "in the effective ancestors of a collection"
+        (is (=? [{:id "root" :name "Data apps"}]
+                (:effective_ancestors (mt/user-http-request :crowberto :get 200 (str "collection/" collection-id))))))
+      (testing "as the effective parent of a top-level collection"
+        (mt/with-test-user :crowberto
+          (is (=? {:id "root" :name "Data apps"}
+                  (:effective_parent (t2/hydrate (t2/select-one :model/Collection :id collection-id)
+                                                 :effective_parent)))))))))
+
 (deftest fetch-root-collection-permissions-test
   (testing "GET /api/collection/root"
     (testing "403s (not silently filters) for a user without root read perms"
