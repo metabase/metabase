@@ -718,8 +718,8 @@
                                                  :models               #{"card"}
                                                  :search-engine        "appdb"
                                                  :search-string        "ibis cap"
-                                                 :limit                1
-                                                 :offset               1})]
+                                                 :limit-int            1
+                                                 :offset-int           1})]
             (testing "The query returns the candidate window, independent of the requested page"
               (is (= [2 9 10] (mapv :id (search.engine/results ctx)))))
             (testing "The database query itself applies the cap"
@@ -773,8 +773,8 @@
                                                    :models               #{"card"}
                                                    :search-engine        "appdb"
                                                    :search-string        "ibis archived cap"
-                                                   :archived             true
-                                                   :limit                1})]
+                                                   :archived?            true
+                                                   :limit-int            1})]
               (testing "An archived card in a read-only collection does not consume a candidate slot"
                 (is (= [allowed-id next-allowed-id] (mapv :id (search.engine/results ctx)))))
               (testing "The total counts writable candidates and the page starts at the highest-ranked one"
@@ -814,7 +814,7 @@
                                              :search-engine             "appdb"
                                              :search-string             "countonlybenchmark"
                                              :models                    #{"card"}
-                                             :limit                     0})]
+                                             :limit-int                 0})]
         (mt/with-dynamic-fn-redefs [search.db/view-count-percentile-rows
                                     (fn [& _] (throw (ex-info "Unnecessary percentile read" {})))
                                     search.scoring/join-bookmarks
