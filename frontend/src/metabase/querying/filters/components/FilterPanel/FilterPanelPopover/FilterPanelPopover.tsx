@@ -14,7 +14,6 @@ interface FilterPanelPopoverProps {
   query: Lib.Query;
   stageIndex: number;
   filter: Lib.FilterClause;
-  filterIndex: number;
   onChange: (query: Lib.Query) => void;
 }
 
@@ -22,7 +21,6 @@ export function FilterPanelPopover({
   query,
   stageIndex,
   filter,
-  filterIndex,
   onChange,
 }: FilterPanelPopoverProps) {
   const [isOpened, setIsOpened] = useState(false);
@@ -44,14 +42,11 @@ export function FilterPanelPopover({
   };
 
   /** Pills are keyed by position, so the query can move another filter into this one. */
+  const openedFilterIndex = getFilterIndex(query, openedTarget);
+
   const handleChange = (newFilter: Lib.Clause | Lib.SegmentMetadata) => {
     const target = openedTarget;
-    const isTargetInQuery =
-      target.stageIndex < Lib.stageCount(query) &&
-      Lib.filters(query, target.stageIndex).some((clause) =>
-        Lib.isSameClause(clause, target.filter),
-      );
-    if (isTargetInQuery) {
+    if (openedFilterIndex >= 0) {
       onChange(
         Lib.replaceClause(query, target.stageIndex, target.filter, newFilter),
       );
@@ -84,7 +79,7 @@ export function FilterPanelPopover({
             query={query}
             stageIndex={openedTarget.stageIndex}
             filter={openedTarget.filter}
-            filterIndex={filterIndex}
+            filterIndex={openedFilterIndex >= 0 ? openedFilterIndex : undefined}
             withFormulaEditor
             onSelect={handleChange}
             onClose={() => setIsOpened(false)}
@@ -92,5 +87,17 @@ export function FilterPanelPopover({
         </Popover.Dropdown>
       </Popover>
     </PreventPopoverExitProvider>
+  );
+}
+
+function getFilterIndex(
+  query: Lib.Query,
+  { filter, stageIndex }: { filter: Lib.FilterClause; stageIndex: number },
+): number {
+  if (stageIndex >= Lib.stageCount(query)) {
+    return -1;
+  }
+  return Lib.filters(query, stageIndex).findIndex((clause) =>
+    Lib.isSameClause(clause, filter),
   );
 }
