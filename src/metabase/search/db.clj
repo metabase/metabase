@@ -225,41 +225,87 @@
                           [:= :table_schema [:database]]
                           [:= :table_name table-name]]}))
 
+(defn- unless-newer
+  "The value to assign a column of an existing row: `new`, unless `since` is given and the row's `updated_at` is at
+  or after it, in which case the row's `current` value."
+  [current new updated-at since]
+  (if since
+    [:case [:< updated-at since] new :else current]
+    new))
+
 (defn- postgres-batch-upsert-query
-  [table entries]
+  [table entries since]
   ;; The entries are not guaranteed to be homogeneous -- some may be missing nullable columns -- so
   ;; the updated columns come from the keys of *all* of them.
   (let [update-keys (vec (disj (set (mapcat keys entries)) :id :model :model_id))
-        excluded-kw (fn [column] (keyword (str "excluded." (name column))))]
+        qualified   (fn [prefix column] (keyword (str prefix "." (name column))))]
     {:insert-into   table
      :values        entries
      :on-conflict   [:model :model_id]
-     :do-update-set (with-meta (zipmap update-keys (map excluded-kw update-keys))
+     ;; PostgreSQL evaluates every assignment against the row as it was before the update.
+     :do-update-set (with-meta (into {}
+                                     (map (fn [column]
+                                            [column (unless-newer (qualified (name table) column)
+                                                                  (qualified "excluded" column)
+                                                                  (qualified (name table) :updated_at)
+                                                                  since)]))
+                                     update-keys)
                                {:allow-subquery true})}))
 
 (mu/defn postgres-batch-upsert!
   "Upsert `entries` into the search index `table` on `conn`, overwriting every other column on a
-  `(model, model_id)` conflict."
+  `(model, model_id)` conflict.
+  Given `since`, leave a conflicting row whose `updated_at` is at or after it."
   [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
    table   :- [:or :keyword :string]
-   entries :- [:sequential SearchIndexRow]]
+   entries :- [:sequential SearchIndexRow]
+   since   :- [:maybe (ms/InstanceOfClass java.time.temporal.Temporal)]]
   (when (seq entries)
-    (t2/query conn (postgres-batch-upsert-query table entries))))
+    (t2/query conn (postgres-batch-upsert-query table entries since))))
 
 (mu/defn mysql-batch-upsert!
-  "Upsert search index entries by `(model, model_id)`, replacing every other supplied column."
-  ([table   :- [:or :keyword :string]
-    entries :- [:sequential SearchIndexRow]]
-   (mysql-batch-upsert! nil table entries))
-  ([conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
-    table   :- [:or :keyword :string]
-    entries :- [:sequential SearchIndexRow]]
-   (when (seq entries)
-     (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)]
-       (t2/query conn {:insert-into             table
-                       :values                  entries
-                       :on-duplicate-key-update (with-meta (into {} (map (fn [column] [column [:values column]])) update-keys)
-                                                           {:allow-subquery true})})))))
+  "Upsert search index entries by `(model, model_id)`, replacing every other supplied column.
+  Given `since`, leave an existing row whose `updated_at` is at or after it."
+  [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   table   :- [:or :keyword :string]
+   entries :- [:sequential SearchIndexRow]
+   since   :- [:maybe (ms/InstanceOfClass java.time.temporal.Temporal)]]
+  (when (seq entries)
+    (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)
+          ;; MySQL applies the assignments in order, and each later one reads the values set before it. Assign
+          ;; `updated_at` last, so every column's condition reads the row's own time.
+          columns     (cond-> (vec (sort (disj update-keys :updated_at)))
+                        (contains? update-keys :updated_at) (conj :updated_at))
+          assignment  (fn [column] (unless-newer column [:values column] :updated_at since))]
+      (t2/query conn {:insert-into             table
+                      :values                  entries
+                      :on-duplicate-key-update (with-meta (apply array-map (mapcat (juxt identity assignment) columns))
+                                                          {:allow-subquery true})}))))
+
+(mu/defn index-keys-updated-since :- [:set [:tuple :string :string]]
+  "The `[model model_id]` keys of `entries` whose row in the search index `table` has an `updated_at` at or after
+  `since`."
+  [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   table   :- [:or :keyword :string]
+   entries :- [:sequential SearchIndexRow]
+   since   :- (ms/InstanceOfClass java.time.temporal.Temporal)]
+  (into #{}
+        (map (juxt :model :model_id))
+        (t2/query conn {:select [:model :model_id]
+                        :from   [(keyword table)]
+                        :where  [:and
+                                 [:>= :updated_at since]
+                                 (into [:or]
+                                       (for [[model model-entries] (group-by :model entries)]
+                                         [:and
+                                          [:= :model model]
+                                          [:in :model_id (mapv (comp str :model_id) model-entries)]]))]})))
+
+(defn current-timestamp
+  "The app DB's clock, on the same base as the `updated_at` of search index rows."
+  []
+  (t2/with-connection [conn (mdb/app-db)]
+    (:now (t2/query-one conn {:select [[[:clock-timestamp] :now]]}))))
 
 (mu/defn mysql-fulltext-options
   "The session stopword flag and server token-size limits for InnoDB full-text indexes."

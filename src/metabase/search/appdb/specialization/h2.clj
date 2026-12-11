@@ -35,6 +35,14 @@
            (search.db/delete-index-rows! conn table model ids)))
        (search.db/insert-rows! conn table entries)))))
 
+(defmethod specialization/batch-upsert-unless-newer! :h2
+  [conn table entries since]
+  ;; The lock keeps an incremental write from landing between the read and the upsert.
+  (locking upsert-lock
+    (when (seq entries)
+      (let [newer (search.db/index-keys-updated-since conn table entries since)]
+        (specialization/batch-upsert! conn table (remove #(newer [(:model %) (str (:model_id %))]) entries))))))
+
 (defn- wildcard-tokens [search-term]
   (->> (str/split search-term #"\s+")
        (map #(u/lower-case-en (str/trim %)))

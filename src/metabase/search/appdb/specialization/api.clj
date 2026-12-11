@@ -54,6 +54,11 @@
   {:arglists '([table-name entries] [conn table-name entries])}
   db-type)
 
+(defmulti batch-upsert-unless-newer!
+  "Like [[batch-upsert!]], but leave a row whose `updated_at` is at or after `since`."
+  {:arglists '([conn table-name entries since])}
+  db-type)
+
 (defmulti extra-entry-fields
   "Populate additional fields only present for this database driver's index table"
   {:arglists '([entity])}

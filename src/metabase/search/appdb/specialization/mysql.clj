@@ -112,24 +112,30 @@
 (defn- packet-too-large? [e]
   (boolean (some #(some->> (ex-message %) (re-find #"max_allowed_packet")) (take-while some? (iterate ex-cause e)))))
 
+(defn- upsert-in-packets!
+  [conn table entries since]
+  ;; The server rejects a statement larger than `max_allowed_packet`, 16 MiB by default on MariaDB, and the whole
+  ;; batch fails with it. A quarter of the limit leaves room for escaping and the rest of the statement.
+  (when (seq entries)
+    (doseq [batch (byte-batches (quot (max-allowed-packet) 4) entries)]
+      (try
+        (search.db/mysql-batch-upsert! conn table batch since)
+        (catch Exception e
+          ;; Population that may skip writes can leave out an oversized row and continue with subsequent documents.
+          (if (and (not (true? search.ingestion/*fail-on-error*)) (= 1 (count batch)) (packet-too-large? e))
+            (let [{:keys [model model_id]} (first batch)]
+              (log/warnf "Skipping search document %s %s: its index row is larger than max_allowed_packet"
+                         model model_id))
+            (throw e)))))))
+
 (defmethod specialization/batch-upsert! :mysql
   ([table entries] (specialization/batch-upsert! nil table entries))
   ([conn table entries]
-   ;; The server rejects a statement larger than `max_allowed_packet`, 16 MiB by default on MariaDB, and the whole
-   ;; batch fails with it. A quarter of the limit leaves room for escaping and the rest of the statement.
-   (when (seq entries)
-     (doseq [batch (byte-batches (quot (max-allowed-packet) 4) entries)]
-       (try
-         (if conn
-           (search.db/mysql-batch-upsert! conn table batch)
-           (search.db/mysql-batch-upsert! table batch))
-         (catch Exception e
-           ;; Population that may skip writes can leave out an oversized row and continue with subsequent documents.
-           (if (and (not (true? search.ingestion/*fail-on-error*)) (= 1 (count batch)) (packet-too-large? e))
-             (let [{:keys [model model_id]} (first batch)]
-               (log/warnf "Skipping search document %s %s: its index row is larger than max_allowed_packet"
-                          model model_id))
-             (throw e))))))))
+   (upsert-in-packets! conn table entries nil)))
+
+(defmethod specialization/batch-upsert-unless-newer! :mysql
+  [conn table entries since]
+  (upsert-in-packets! conn table entries since))
 
 (defn- normalize-text [text]
   (-> text u/lower-case-en (str/replace #"[_']" " ")))
