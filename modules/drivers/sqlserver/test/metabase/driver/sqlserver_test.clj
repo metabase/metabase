@@ -1973,10 +1973,11 @@
                 (sql-jdbc.conn/invalidate-pool-for-db! (:id low-db)))))
           (finally
             (jdbc/execute! admin-spec [(format (str "DECLARE @kill NVARCHAR(MAX) = ''; "
-                                                    "SELECT @kill += 'KILL ' + CAST(session_id AS VARCHAR(10)) + '; ' "
+                                                    "SELECT @kill += 'BEGIN TRY KILL ' + CAST(session_id AS VARCHAR(10)) + '; END TRY BEGIN CATCH END CATCH; ' "
                                                     "FROM sys.dm_exec_sessions WHERE login_name = '%s'; "
                                                     "EXEC sp_executesql @kill")
-                                               admin)])
+                                               admin)]
+                           {:transaction? false})
             (jdbc/execute! admin-spec [(format "IF USER_ID(N'%s') IS NOT NULL DROP USER [%s]" admin admin)])
             (jdbc/execute! admin-spec [(format "IF SUSER_ID(N'%s') IS NOT NULL DROP LOGIN [%s]" admin admin)])))))))
 
