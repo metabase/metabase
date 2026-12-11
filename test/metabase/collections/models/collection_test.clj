@@ -28,7 +28,11 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent BrokenBarrierException CyclicBarrier TimeUnit TimeoutException)))
+
+(set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db :test-users :test-users-personal-collections))
 
@@ -2185,6 +2189,39 @@
                                                     {:writer :import})]
       (mt/with-current-user (mt/user->id :rasta)
         (is (false? (mi/can-read? (t2/hydrate (t2/select-one :model/Collection :id (:id data)) :can_read))))))))
+
+(deftest concurrent-library-creations-create-library-once-test
+  (when config/ee-available?
+    (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+      (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch "concurrent-library-creations"})
+            calls       3
+            barrier     (CyclicBarrier. calls)
+            read-ids    (mt/original-fn #'collections.db/collection-ids-with-type)
+            create!     #(mdb/with-worktree-scope worktree-id
+                           (try
+                             (:entity_id (collection/create-library-collection!))
+                             (catch Exception e
+                               [(:status-code (ex-data e)) (ex-message e)])))]
+        (mdb/with-worktree-scope worktree-id
+          (remote-sync/ensure-built-ins!))
+        (testing "the calls run outside a transaction, so that each has a connection of its own"
+          (is (not (mdb/in-transaction?))))
+        (mt/with-dynamic-fn-redefs [collections.db/collection-ids-with-type
+                                    (fn [type]
+                                      (u/prog1 (read-ids type)
+                                        (try
+                                          (.await barrier 1 TimeUnit/SECONDS)
+                                          (catch BrokenBarrierException _)
+                                          (catch TimeoutException _))))]
+          (testing "concurrent calls: one creates the Library, the others get a 400"
+            (is (= {collection/library-entity-id          1
+                    [400 "Semantic layer already exists"] (dec calls)}
+                   (frequencies (mapv #(deref % 60000 :timeout) (mapv (fn [_] (future (create!))) (range calls))))))))
+        (testing "the worktree holds one Library, with its Data and Metrics"
+          (mdb/with-worktree-scope worktree-id
+            (let [libraries (t2/select :model/Collection :type collection/library-collection-type)]
+              (is (= 1 (count libraries)))
+              (is (= ["Data" "Metrics"] (sort (map :name (collection/descendants (first libraries)))))))))))))
 
 (deftest is-library-collection?
   (mt/with-temp [:model/Collection {library-id :id} {:name "Test Library" :type collection/library-collection-type}
