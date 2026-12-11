@@ -5,7 +5,6 @@
   over `apps/docs/.env`. So we pass the repo in the env, and leave the writer's `.env` as it is."
   (:require
    [babashka.fs :as fs]
-   [babashka.http-client :as http]
    [babashka.process :as p]
    [clojure.java.browse :as browse]
    [clojure.string :as str]
@@ -58,7 +57,7 @@
 
 (defn listening-host
   "The localhost address where a server listens on `port`, or nil. Astro can listen on IPv4 or IPv6 localhost, so we
-  try both. The IPv6 address is in brackets, so it also goes in a URL."
+  try both."
   [port]
   (some (fn [^String host]
           (try
@@ -91,7 +90,9 @@
     (if (str/blank? out) "(no branch)" out)))
 
 (defn- open-when-ready
-  "Opens the preview in the browser when the dev servers are up. Returns the future, to cancel it."
+  "Opens the preview in the browser as soon as the dev servers are up, when Astro prints that it's ready. The browser's
+  own request renders the page. Waiting for that render to finish first could take minutes, so the tab would open
+  long after the writer had opened the preview and moved on to another page. Returns the future, to cancel it."
   []
   (future
     (if (loop [tries 180]
@@ -99,14 +100,8 @@
             (every? listening? [site-port docs-port]) true
             (pos? tries)           (do (Thread/sleep 1000) (recur (dec tries)))
             :else                  false))
-      (do
-        ;; The first request renders the page, so the browser does not wait for it. Not to `localhost`: bb resolves
-        ;; it to IPv4, but Node can listen on IPv6 only.
-        (when-let [host (listening-host docs-port)]
-          (try (http/get (str "http://" host ":" docs-port "/docs/latest/") {:throw false :timeout 120000})
-               (catch Exception _ nil)))
-        (try (browse/browse-url preview-url)
-             (catch Exception _ (println "Open" (c/cyan preview-url)))))
+      (try (browse/browse-url preview-url)
+           (catch Exception _ (println "Open" (c/cyan preview-url))))
       (println (c/yellow "The dev servers did not start in 3 minutes.")))))
 
 (defn docs-preview!
