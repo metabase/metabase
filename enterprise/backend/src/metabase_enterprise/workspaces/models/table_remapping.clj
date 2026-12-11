@@ -115,15 +115,19 @@
 
 (mu/defn set-source-database!
   "Set the source database of the TableRemappings of the Database with `database-id` that were stored without one to
-  `source-database`. One that repeats a TableRemapping stored with it is deleted."
+  `source-database`. One that repeats a TableRemapping stored with it is deleted. A MySQL app DB ignores case in the
+  unique index of the sources, so there one that repeats it in another case is too."
   [database-id     :- ms/PositiveInt
    source-database :- :string]
   (t2/with-transaction [_conn]
-    (let [{nameless "" named source-database} (group-by :from_db (ws.db/table-remappings-of-database database-id))
-          source                              (juxt :from_schema :from_table_name)
-          named?                              (into #{} (map source) named)]
+    (let [fold    (if (= :mysql (app-db/db-type)) u/lower-case-en identity)
+          source  (fn [{:keys [from_db from_schema from_table_name]}]
+                    (mapv fold [from_db from_schema from_table_name]))
+          {nameless true named false} (group-by #(= "" (:from_db %)) (ws.db/table-remappings-of-database database-id))
+          named?  (into #{} (map source) named)
+          repeats (filter #(named? (source (assoc % :from_db source-database))) nameless)]
       (when (seq nameless)
-        (ws.db/delete-table-remappings-by-id! (into [] (comp (filter (comp named? source)) (map :id)) nameless))
+        (ws.db/delete-table-remappings-by-id! (mapv :id repeats))
         (ws.db/set-source-database-of-table-remappings! database-id source-database)
         (invalidate! [database-id])))))
 

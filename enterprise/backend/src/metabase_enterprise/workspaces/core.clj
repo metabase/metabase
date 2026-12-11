@@ -292,12 +292,18 @@
 (defn name-remapping-source-databases!
   "Startup step for TableRemappings stored without the name of their source database, which an earlier version did on a
   Database that names it `:dbname` in its details, such as a MySQL one made in the admin form. Store the name, so that
-  the remapping stands for that table only, and so that another run of the transform finds it."
+  the remapping stands for that table only, and so that another run of the transform finds it.
+
+  A Database for which this fails, such as one whose driver is not installed, keeps its remappings as they are: that is
+  logged, and does not stop the startup."
   []
-  (doseq [database (ws.db/databases (vec (ws.db/table-remapping-database-ids)))
-          :let     [source-database (:db (engine-namespace-positions database))]
-          :when    (not (str/blank? source-database))]
-    (table-remapping/set-source-database! (:id database) source-database)))
+  (doseq [database (ws.db/databases (vec (ws.db/table-remapping-database-ids)))]
+    (try
+      (let [source-database (:db (engine-namespace-positions database))]
+        (when-not (str/blank? source-database)
+          (table-remapping/set-source-database! (:id database) source-database)))
+      (catch Exception e
+        (log/warnf e "Cannot store the source database of the table remappings of Database %d" (:id database))))))
 
 (defenterprise workspace-mode?
   "EE impl: true iff this instance is a workspace (the `workspaces-enabled` setting

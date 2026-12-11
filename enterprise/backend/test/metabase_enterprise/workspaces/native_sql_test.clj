@@ -17,7 +17,9 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
 
@@ -53,9 +55,9 @@
     (try
       (execute! "CREATE SCHEMA " (quoted other))
       (execute! "CREATE SCHEMA " (quoted copy))
-      (doseq [[namespace table value] [[default table 1] [other table 2]]]
-        (execute! "CREATE TABLE " (quoted namespace table) " (v INTEGER)")
-        (execute! "INSERT INTO " (quoted namespace table) " VALUES (" value ")"))
+      (doseq [[table-schema value] [[default 1] [other 2]]]
+        (execute! "CREATE TABLE " (quoted table-schema table) " (v INTEGER)")
+        (execute! "INSERT INTO " (quoted table-schema table) " VALUES (" value ")"))
       (mt/with-temp [:model/Database {db-id :id :as database} {:engine driver/*driver* :details details}]
         (sync-default-schema/sync-default-schema! (driver.u/lib-database db-id))
         (workspaces.tu/with-workspace-db! db-id copy
@@ -66,10 +68,14 @@
               (execute! "INSERT INTO " (quoted copy (:name copied)) " VALUES (3)")
               (f database {:default default :other other :copy copy :table table})))))
       (finally
-        (doseq [sql [["DROP TABLE IF EXISTS " (quoted default table)]
-                     ["DROP SCHEMA IF EXISTS " (quoted other) (when-not (= :mysql driver/*driver*) " CASCADE")]
-                     ["DROP SCHEMA IF EXISTS " (quoted copy) (when-not (= :mysql driver/*driver*) " CASCADE")]]]
-          (apply execute! sql))))))
+        (doseq [sql (if (= :h2 driver/*driver*)
+                      [["SHUTDOWN"]]
+                      (let [cascade (when-not (= :mysql driver/*driver*) " CASCADE")]
+                        [["DROP TABLE IF EXISTS " (quoted default table)]
+                         ["DROP SCHEMA IF EXISTS " (quoted other) cascade]
+                         ["DROP SCHEMA IF EXISTS " (quoted copy) cascade]]))]
+          ;; one that fails must neither stop the others nor hide the failure of the test
+          (u/ignore-exceptions (apply execute! sql)))))))
 
 (defn- native-value
   "The one value that `sql`, run as a native query on `database`, returns."
@@ -106,7 +112,16 @@
                      (is (= 4 (value "WITH " (quoted table) " AS (SELECT 4 AS v) SELECT v FROM " (quoted table))))))
                  (testing "the table of that name in another namespace is not replaced"
                    (is (= 2 (value "SELECT v FROM " (quoted other table))))
-                   (is (= 2 (value "SELECT " (quoted table) ".v FROM " (quoted other table))))))))))))))
+                   (is (= 2 (value "SELECT " (quoted table) ".v FROM " (quoted other table)))))
+                 (testing "a column qualifier means the table of its own query"
+                   (is (= 3 (value "SELECT " (quoted table) ".v FROM " (quoted table)
+                                   " WHERE EXISTS (SELECT 1 FROM " (quoted other table)
+                                   " WHERE " (quoted table) ".v = 2)")))
+                   (is (= 3 (value "SELECT (SELECT MAX(" (quoted table) ".v) FROM " (quoted table) ")"
+                                   " FROM " (quoted other table))))
+                   (is (== 6 (value "SELECT SUM(u.v) FROM ("
+                                    "SELECT " (quoted table) ".v FROM " (quoted table) " UNION ALL "
+                                    "SELECT " (quoted table) ".v FROM " (quoted default table) ") u")))))))))))))
 
 (deftest ^:synchronized native-sql-without-a-schema-is-refused-when-it-may-name-a-copied-table-test
   (mt/test-drivers #{:h2 :postgres}
@@ -119,9 +134,9 @@
              (ws.table-remapping/clear-mappings-for-db! (:id database))
              (ws.table-remapping/add-transform-target-mapping! (:id database) {:type :table :schema other :name table})
              (let [sql (str "SELECT v FROM " (quoted table))]
-               (testing "the table of the other schema is copied, and Metabase knows none of that name in the default one"
+               (testing "the table of the other schema is copied, and Metabase knows none in the default schema"
                  (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                       (re-pattern (str "without its schema.*" other "\\." table))
+                                       (re-pattern (str "without its schema.*" (Pattern/quote (str other "." table))))
                                        (native-value database sql))))
                (testing "the table of the default schema is known, so the SQL names that one"
                  (mt/with-temp [:model/Table _ {:db_id (:id database) :schema default :name table :active true}]

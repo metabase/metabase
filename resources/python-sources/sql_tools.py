@@ -74,12 +74,13 @@ def parse_identifier(name: str, dialect: str = None):
         return ident
     return None
 
-def temp_table_prefix(table):
+def temp_table_prefix(node, arg="this"):
     """
-    The T-SQL temp table prefix of a table expression: "##" for a global temp table, "#" for a local one, and "" for
-    any other table. SQLGlot keeps the prefix as a flag on the identifier rather than in its name.
+    The T-SQL temp table prefix of the table name that `node` holds under `arg`: "this" for a table expression, "table"
+    for a column. "##" for a global temp table, "#" for a local one, and "" for any other table. SQLGlot keeps the
+    prefix as a flag on the identifier rather than in its name.
     """
-    identifier = table.this
+    identifier = node.args.get(arg)
     if not isinstance(identifier, exp.Identifier):
         return ""
     if identifier.args.get("global_"):
@@ -599,6 +600,30 @@ def _replace_table(node, replacement, catalog_arg, schema_arg, table_arg, dialec
             node.set(arg, None)
 
 
+# The expressions whose tables a column inside them can name.
+_SCOPES = (exp.Select, exp.Insert, exp.Update, exp.Delete, exp.Merge)
+
+
+def _visible_scopes(node):
+    """Each of `_SCOPES` around `node` whose tables a name at `node` can refer to, innermost first. A CTE, and a derived
+    table that is not lateral, do not see the tables of the query they stand in."""
+    hidden = False
+    while node.parent is not None:
+        child, node = node, node.parent
+        if isinstance(child, exp.CTE) or (
+            isinstance(child, exp.Subquery)
+            and isinstance(node, (exp.From, exp.Join))
+            and node.this is child
+            # not the parentheses of `FROM (a JOIN b ON a.id = b.id)`
+            and isinstance(child.unnest(), exp.Query)
+        ):
+            hidden = True
+        if isinstance(node, _SCOPES):
+            if not hidden:
+                yield node
+            hidden = False
+
+
 def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
     """
     Replace schema, table, and column names in a SQL query.
@@ -638,12 +663,33 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
     def rewrite(ast):
         """The statement `ast` with every replacement applied."""
 
-        # Names a bare column qualifier may refer to instead of a table: table and subquery aliases and CTE names. Folded,
-        # because a reference matches a name whatever its case.
-        aliases = {node.alias.lower() for node in ast.find_all(exp.Table, exp.Subquery, exp.CTE) if node.alias}
-        # The replacement, or None, of each table reference without an alias, by the folded table name: what a column
-        # qualifier without a schema names.
-        unaliased = {}
+        # What a column qualifier without a schema can name in each of `_SCOPES`, by the id of the scope and the folded
+        # name: the replacement, or None, of each table or alias of that name.
+        exposed = {}
+
+        def expose(node, name, replacement):
+            names = exposed.setdefault(id(node.find_ancestor(*_SCOPES)), {})
+            names.setdefault(name.lower(), []).append(replacement)
+
+        def exposed_replacement(node, name):
+            """The replacement of the table that `name`, written without a schema at `node`, refers to, or None. None
+            too when the innermost query that has the name has it twice, with different replacements."""
+            for scope in _visible_scopes(node):
+                named = exposed.get(id(scope), {}).get(name.lower())
+                if named:
+                    return named[0] if all(other == named[0] for other in named) else None
+            return None
+
+        def rename_unqualified(node, arg, name):
+            """Make `name`, written without a schema under `arg` of `node`, follow the table it refers to."""
+            replacement = exposed_replacement(node, name)
+            new_name = replacement.get("table") if isinstance(replacement, dict) else replacement
+            if new_name:
+                _set_identifier(node, arg, new_name, dialect)
+
+        for table_alias in ast.find_all(exp.TableAlias):
+            if table_alias.name and not isinstance(table_alias.parent, exp.CTE):
+                expose(table_alias.parent, table_alias.name, None)
 
         def rename_fn(node):
             if isinstance(node, exp.Table):
@@ -659,30 +705,28 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 # A CTE name shadows a real table of the same name, so an unqualified reference to one declared in an
                 # enclosing query names the CTE and must be left alone — renaming it would point the query at the
                 # replacement table and silently skip the CTE.
-                if not db and not schema and resolved_name(node, dialect) in shadowing_cte_names(node, dialect):
-                    return node
-                replacement = _find_table_replacement(table_map, db, schema, table, _quoted_parts(node, "this"))
+                replacement = None
+                if db or schema or resolved_name(node, dialect) not in shadowing_cte_names(node, dialect):
+                    replacement = _find_table_replacement(table_map, db, schema, table, _quoted_parts(node, "this"))
                 if not node.alias:
-                    unaliased.setdefault(table.lower(), []).append(replacement)
+                    expose(node, table, replacement)
                 if replacement:
                     _replace_table(node, replacement, "catalog", "db", "this", dialect)
 
             elif isinstance(node, exp.Column):
                 # SQLGlot uses "" (not None) for a missing qualifier part.
                 column, table = node.name, node.table
-                # A qualifier naming a replaced table (e.g. `public.orders.id`) follows the table. A qualifier without a
-                # schema follows the references to a table of that name, whatever their schema, when all of them are
-                # replaced alike. It may name an alias, or a nested column, instead, which is left alone.
-                replacement = None
+                # A qualifier naming a replaced table (e.g. `public.orders.id`) follows the table. One without a schema
+                # follows the table it names in its own query, and stays without one: BigQuery takes no dataset there.
+                # It may name an alias, a nested column or a T-SQL temp table instead, which is left alone.
                 if table and node.db:
                     replacement = _find_table_replacement(
                         table_map, node.catalog or None, node.db, table, _quoted_parts(node, "table")
                     )
-                elif table and table.lower() not in aliases:
-                    named = unaliased.get(table.lower()) or [None]
-                    replacement = named[0] if all(other == named[0] for other in named) else None
-                if replacement:
-                    _replace_table(node, replacement, "catalog", "db", "table", dialect)
+                    if replacement:
+                        _replace_table(node, replacement, "catalog", "db", "table", dialect)
+                elif table and not temp_table_prefix(node, "table"):
+                    rename_unqualified(node, "table", table)
                 # A column key matches a column qualified by the key's table, or an unqualified column with any table
                 # (the common case: "SELECT id FROM orders" with key {:table "orders" :column "id"}).
                 def column_matches(key_table, key_column):
@@ -701,8 +745,15 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
         # Mutated in place rather than through `ast.transform`, whose copy detaches a node from its parents while the
         # function runs — and a CTE only shadows a table for the query that declares it, which is a question about
         # ancestors.
-        for table_node in list(ast.find_all(exp.Table)):
-            rename_fn(table_node)
+        table_nodes = list(ast.find_all(exp.Table))
+        # `FOR UPDATE OF o` names a table or an alias of the query's FROM, as a column qualifier does.
+        lock_targets = [node for node in table_nodes if isinstance(node.parent, exp.Lock)]
+        for table_node in table_nodes:
+            if not isinstance(table_node.parent, exp.Lock):
+                rename_fn(table_node)
+        for lock_target in lock_targets:
+            if not lock_target.db:
+                rename_unqualified(lock_target, "this", lock_target.name)
         for column_node in list(ast.find_all(exp.Column)):
             rename_fn(column_node)
         return ast.sql(dialect=dialect)
