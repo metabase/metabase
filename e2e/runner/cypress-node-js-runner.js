@@ -1,24 +1,4 @@
-const fs = require("node:fs");
-const path = require("node:path");
-
 const cypress = require("cypress");
-
-function writeResultSummary(filePath, result) {
-  const hasSpecError =
-    Array.isArray(result.runs) &&
-    result.runs.some((run) => Boolean(run?.error));
-  const summary = {
-    status: result.status,
-    totalTests: result.totalTests ?? 0,
-    totalFailed: result.totalFailed ?? 0,
-    hasSpecError,
-  };
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmpFile = `${filePath}.tmp.${process.pid}`;
-  fs.writeFileSync(tmpFile, `${JSON.stringify(summary)}\n`);
-  fs.renameSync(tmpFile, filePath);
-}
 
 /**
  * Runs Cypress through the Module API and throws on any failure.
@@ -45,10 +25,6 @@ const runCypress = async (options) => {
   }
 
   const result = await cypress.run(options);
-
-  if (process.env.CYPRESS_RESULT_FILE) {
-    writeResultSummary(process.env.CYPRESS_RESULT_FILE, result);
-  }
 
   // Cypress failed to even run tests (e.g., config error, browser crash)
   if (result.status === "failed") {

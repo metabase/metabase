@@ -1,5 +1,5 @@
 name: Run Host App E2E suite
-description: Start an Embedding SDK host app on an isolated port, run its Cypress suite, isolate failure artifacts, and stop the app.
+description: Start an Embedding SDK host app on an isolated port, run its Cypress suite, stage failure artifacts, and stop the app.
 
 inputs:
   suite:
