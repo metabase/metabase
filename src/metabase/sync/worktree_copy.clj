@@ -52,17 +52,15 @@
         (recur (inc attempt))))))
 
 (defn- shared-table!
-  "The Table row of `target` in `database`, inserted inactive when there is none."
+  "The Table row of `target` in `database`, inserted inactive when there is none. The new row does not say that it is
+  the output of a transform, which could not be taken back: a table of that name that the warehouse gets later can be
+  any table. A transform run in the default worktree says it."
   [database {:keys [schema name]}]
   (insert-with-retries!
    #(or (sync.db/table-by-schema-and-name (:id database) schema name)
         (first (table/create-tables!
                 [(assoc (sync-metadata.tables/new-table-row database
-                                                            {:schema         schema
-                                                             :name           name
-                                                             :data_authority :computed
-                                                             :data_source    :metabase-transform
-                                                             :is_writable    false}
+                                                            {:schema schema, :name name, :is_writable false}
                                                             {:sample? false})
                         :active false
                         :initial_sync_status "complete")])))))

@@ -720,17 +720,20 @@
          (sync/sync-table! table)
          table)))))
 
+(def ^:private computed-marks
+  "The columns of a Table that say that it is the output of a transform."
+  {:data_authority :computed, :data_source :metabase-transform, :is_writable false})
+
 (mu/defn activate-table-and-mark-computed!
-  "Activate table for `target` in `database` in the app db."
+  "Activate the Table of `target` in `database` in the app db, and mark it as the output of a transform when it is new,
+  or was inactive with no data authority, as the row is that a remote sync worktree's run made for its copy."
   [database :- ::lib.schema.metadata/database
    target   :- ::transforms-base.schema/transform-target]
-  (when-let [table (sync-table! database (assoc target
-                                                :data_authority :computed
-                                                :data_source :metabase-transform
-                                                :is_writable false)
-                                {:create? true})]
+  (when-let [table (sync-table! database (merge target computed-marks) {:create? true})]
     (when-not (:active table)
-      (table/update-tables! [{:id (:id table) :active true}]))
+      (table/update-tables! [(merge {:id (:id table) :active true}
+                                    (when (= :unconfigured (:data_authority table))
+                                      computed-marks))]))
     table))
 
 (mu/defn sync-target!

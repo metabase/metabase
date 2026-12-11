@@ -110,11 +110,17 @@
       (finally
         (exec! details "SHUTDOWN")))))
 
+(defn own-workspaces!
+  "Give the worktree with `worktree-id` a workspace whose output schema in each of `databases` is `schema`."
+  [worktree-id databases schema]
+  (mdb/with-worktree-scope worktree-id
+    (ws/set-worktree-workspace! (for [{:keys [id details]} databases]
+                                  {:database_id id :schema schema :details details}))))
+
 (defn own-workspace!
   "Give the worktree with `worktree-id` a workspace whose output schema in `database` is `schema`."
   [worktree-id database schema]
-  (mdb/with-worktree-scope worktree-id
-    (ws/set-worktree-workspace! [{:database_id (:id database) :schema schema :details (:details database)}])))
+  (own-workspaces! worktree-id [database] schema))
 
 (defn remap!
   "Remap `PUBLIC.<table-name>` to `<schema>.PUBLIC__<table-name>` in the worktree with `worktree-id`."
