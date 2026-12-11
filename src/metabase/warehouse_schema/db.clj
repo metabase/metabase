@@ -820,6 +820,13 @@
   [table-id :- [:maybe ::lib.schema.id/table]]
   (t2/select-one :model/Table :id table-id))
 
+(mu/defn table-in-default-worktree
+  "The ::warehouse-schema.schema/table with `table-id` as the default remote sync worktree has it, whatever worktree
+  this thread works in, or nil. Sync runs in that worktree, so this is the Table as the newest sync left it."
+  [table-id :- [:maybe ::lib.schema.id/table]]
+  (app-db/with-default-worktree-scope
+    (table table-id)))
+
 (mu/defn table-ids-of-database :- [:set ::lib.schema.id/table]
   "The ids of the Tables of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]

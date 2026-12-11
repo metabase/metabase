@@ -10,7 +10,6 @@
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase.api.common :as api]
-   [metabase.app-db.core :as mdb]
    [metabase.metabot.tools.core :as tools]
    [metabase.queries.core :as queries]
    [metabase.task-history.core :as task-history]
@@ -42,9 +41,7 @@
   its tables in its SQL. A sync runs in the default worktree, and a remote sync worktree that has its own copy of the
   table reads that copy, so the line names both."
   [{:keys [table_id query_type]}]
-  (let [table (when table_id
-                (mdb/with-default-worktree-scope
-                  (warehouse-schema/table table_id)))]
+  (let [table (some-> table_id warehouse-schema/table-in-default-worktree)]
     (cond
       table
       (str "Source table: " (some-> (:schema table) (str ".")) (doctor.common/label table)
