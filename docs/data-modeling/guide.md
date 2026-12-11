@@ -213,7 +213,11 @@ Only admins and data analysts can publish tables and create segments and measure
 
 ### Limit Metabot to curated content
 
-To keep Metabot to your curated content, turn on its [Verified or curated content](../ai/settings.md#verified-or-curated-content) setting. Metabot will then only use content that's verified, in an official collection, or published. Published tables only count if their visibility layer is **Final**. The setting doesn't apply when Metabot writes or edits SQL. See also [Configure Metabot's context](../ai/configure-metabot-context.md).
+To keep Metabot to your curated content, turn on its [Verified or curated content](../ai/settings.md#verified-or-curated-content) setting. Metabot will then only use content that's verified, in an official collection, or published. Published tables only count if their visibility layer is **Final**. The setting doesn't apply when Metabot writes or edits SQL. 
+
+If you use Git integration with [Mark synced content as official](semantic-layer/git-integration.md#marking-synced-content-as-official) turned on, Metabot uses synced content and published content instead.
+
+See also [Configure Metabot's context](../ai/configure-metabot-context.md).
 
 ### Check dependencies before changing a definition
 

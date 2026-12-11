@@ -569,6 +569,7 @@ When you turn **Mark synced content as official** on:
 - Your synced collections appear in the **Official collections** section of the navigation sidebar.
 - Collections that admins mark as [Official](../../exploration-and-organization/collections.md#official-collections) appear as regular collections.
 - [Content verification](../../exploration-and-organization/content-verification.md) is hidden. Verified items lose their checkmark, and the **Verify this item** option is removed.
+- Search and Metabot treat synced content as your official content. Synced content is more likely to show up at the top of search results, and Metabot's [Verified or curated content](../../ai/settings.md#verified-or-curated-content) setting limits Metabot to synced content and the Library.
 
 When the setting is off, synced collections appear in the **Collections** section, and Official collections and content verification work as usual.
 
