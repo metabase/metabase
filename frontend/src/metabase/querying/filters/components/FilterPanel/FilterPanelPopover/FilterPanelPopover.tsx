@@ -41,7 +41,10 @@ export function FilterPanelPopover({
     setIsOpened(!isOpened);
   };
 
-  /** Pills are keyed by position, so the query can move another filter into this one. */
+  /**
+   * Pills are keyed by position, so another filter can take this pill's place while the
+   * popover is open. The opened filter is found by its clause.
+   */
   const openedFilterIndex = getFilterIndex(query, openedTarget);
 
   const handleChange = (newFilter: Lib.Clause | Lib.SegmentMetadata) => {
