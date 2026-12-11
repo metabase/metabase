@@ -263,12 +263,7 @@
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest limited-query-ends-its-own-cursor-chain-test
-  ;; The shape "the first N rows of X, by id" should run as: a PK-only projection ordered
-  ;; ascending with a stage limit, at a page size that divides it evenly. Every page but the
-  ;; last is truncated with a cursor and steers at both affordances — follow `cursor`, or bound
-  ;; with `limit` — and the last page fills exactly yet arrives complete, with no cursor and no
-  ;; steering, because the limit spent down across the chain leaves nothing for the probe row.
-  ;; An agent that paged the same query unbounded would still hold a live cursor at row N.
+  ;; The stage limit makes the last page complete even when it fills the page size exactly.
   (mt/with-current-user (mt/user->id :rasta)
     (mt/with-model-cleanup [:model/McpQueryHandle]
       (let [sid       (str (random-uuid))
@@ -279,14 +274,14 @@
             page1     (call! sid {:query query :row_limit page-size})
             page2     (call! sid {:cursor (:next_cursor (payload page1)) :row_limit page-size})
             page3     (call! sid {:cursor (:next_cursor (payload page2)) :row_limit page-size})]
-        (testing "pages before the limit are truncated, carry a cursor, and steer at both `cursor` and `limit`"
+        (testing "pages before the limit tell callers to continue with the cursor"
           (doseq [page [page1 page2]
                   :let [body (payload page)]]
             (is (= page-size (:returned body)))
             (is (true? (:truncated body)))
             (is (string? (:next_cursor body)))
             (is (str/includes? (steering-line page) "continue with \"cursor\""))
-            (is (str/includes? (steering-line page) "`limit: N`"))))
+            (is (not (str/includes? (steering-line page) "`limit: N`")))))
         (testing "the page that exhausts the limit fills exactly and is complete: no cursor, no steering"
           (let [body (payload page3)]
             (is (= page-size (:returned body)))
@@ -576,11 +571,15 @@
       (testing "GHY-4142: no query input at all is a teaching error naming the three options"
         (is (str/starts-with? (error-text (registry/call-tool execute-scope sid "execute_query" {}))
                               expected)))
-      (testing "GHY-4142: two query inputs at once is the same teaching error"
-        (is (str/starts-with? (error-text (registry/call-tool execute-scope sid "execute_query"
-                                                              {:query        (orders-query)
-                                                               :query_handle "some-handle"}))
-                              expected)))
+      (testing "A prompt and page size alone return instructions for a fresh query"
+        (let [result (registry/call-tool execute-scope sid "execute_query"
+                                         {:prompt "List orders", :row_limit 100})]
+          (is (str/includes? (error-text result) "put the complete MBQL, including its first stage, in \"query\""))))
+      (testing "GHY-4142: two inputs tell the caller to omit the extras"
+        (let [result (registry/call-tool execute-scope sid "execute_query"
+                                         {:query        (orders-query)
+                                          :query_handle "some-handle"})]
+          (is (= (str expected ". Omit the other two.") (error-text result)))))
       (testing "GHY-4142: the teaching error is a 400, not a downstream 500"
         (let [e (try
                   (tools.query/execute-query {} {:session-id sid})
@@ -1200,6 +1199,25 @@
                                                             (t2/query {:select [:no_such_column] :from [(t2/table-name :model/Field)]})))]
             (is (= {:result {:isError true :content [{:type "text" :text "Internal error"}]}}
                    (call! sid {:query_handle handle})))))))))
+
+(deftest execute-query-empty-input-test
+  (mt/with-current-user (mt/user->id :rasta)
+    (let [text (error-text (call! (str (random-uuid)) {:query {}}))]
+      (is (str/includes? text "The query arrived empty."))
+      (is (str/includes? text "\"source-table\"")))))
+
+(deftest execute-query-repairs-stage-key-whitespace-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-model-cleanup [:model/McpQueryHandle]
+      (let [sid    (str (random-uuid))
+            query  (orders-query {(keyword "limit ") 3})
+            first-page (call! sid {:query (json/encode query), :row_limit 2})
+            page   (payload first-page)
+            tail   (payload (call! sid {:cursor (:next_cursor page), :row_limit 2}))]
+        (is (str/includes? (steering-line first-page) "omit \"query\" and \"query_handle\""))
+        (is (not (str/includes? (steering-line first-page) "`limit: N`")))
+        (is (= [2 1] (mapv :returned [page tail])))
+        (is (= [true false] (mapv :truncated [page tail])))))))
 
 (deftest execute-query-json-text-test
   (mt/with-current-user (mt/user->id :rasta)

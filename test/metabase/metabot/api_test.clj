@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [compojure.response]
+   [java-time.api :as t]
    [metabase.api.common :as mb.api]
    [metabase.api.macros :as api.macros]
    [metabase.config.core :as config]
@@ -19,6 +20,7 @@
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.context :as metabot.context]
    [metabase.metabot.conversation-title :as conversation-title]
+   [metabase.metabot.db :as metabot.db]
    [metabase.metabot.feedback :as metabot.feedback]
    [metabase.metabot.persistence :as metabot.persistence]
    [metabase.metabot.scope :as scope]
@@ -212,6 +214,54 @@
                 (is (=? {:finish_reason "length" :context_tokens 15 :context_window_full true}
                         (t2/select-one :model/MetabotMessage
                                        :conversation_id conversation-id :role "assistant")))))))))))
+
+(deftest native-agent-streaming-elapsed-time-of-one-clock-test
+  (testing "with the app database's clock two days behind this server's, the finish event's elapsed time holds no part
+            of those days"
+    (mt/with-temporary-setting-values [llm.settings/llm-providers llm.tu/default-connections
+                                       metabot.settings/llm-metabot-provider test-provider]
+      (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+        (let [conversation-id (str (random-uuid))
+              app-db-now      (mt/original-fn #'metabot.db/app-db-now)
+              start-turn!     (mt/original-fn #'metabot.persistence/start-turn!)]
+          (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [_]
+                                                              (mut/mock-llm-response
+                                                               [{:type :start :id "msg-1"}
+                                                                {:type :text :text "Hello"}
+                                                                {:type  :usage       :usage {:promptTokens 10 :completionTokens 5}
+                                                                 :model "test-model" :id    "msg-1"}]))
+                                      conversation-title/ensure-title! (constantly {:status :missing})
+                                      ;; Both of the app database's times are two days behind: the time that it gives
+                                      ;; now, and the `created_at` that it stamped. Two days are more than the
+                                      ;; difference between any two zones, so no zone setting can hide them.
+                                      metabot.db/app-db-now #(t/minus (app-db-now) (t/days 2))
+                                      metabot.persistence/start-turn!
+                                      (fn [& args]
+                                        (let [turn       (apply start-turn! args)
+                                              created-at (t/minus (:assistant-created-at turn) (t/days 2))]
+                                          (t2/update! :model/MetabotMessage :id (:assistant-msg-id turn)
+                                                      {:created_at created-at})
+                                          (assoc turn :assistant-created-at created-at)))]
+            (mt/with-model-cleanup [:model/MetabotMessage
+                                    [:model/MetabotConversation :created_at]]
+              (let [response (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                   {:message         "Test one clock"
+                                                    :context         {}
+                                                    :conversation_id conversation-id
+                                                    :state           {}})
+                    elapsed  (->> (str/split-lines response)
+                                  (filter #(str/starts-with? % "data: "))
+                                  (remove #(= "data: [DONE]" %))
+                                  (map #(json/decode+kw (subs % 6)))
+                                  (u/seek #(= "finish" (:type %)))
+                                  :messageMetadata
+                                  :elapsedMs)
+                    reply    (t2/select-one :model/MetabotMessage :conversation_id conversation-id :role "assistant")]
+                (is (nat-int? elapsed))
+                (is (< elapsed 60000)
+                    "a time of this server's clock in the number makes it two days")
+                (is (= elapsed (metabot.persistence/elapsed-ms (:created_at reply) (:finished_at reply)))
+                    "the stored reply gives the same number")))))))))
 
 (deftest agent-streaming-offers-run-query-only-in-a-private-conversation-test
   (let [rasta (mt/user->id :rasta)]

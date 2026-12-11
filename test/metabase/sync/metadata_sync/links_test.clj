@@ -112,3 +112,14 @@
                  :target   {:schema "PUBLIC" :table "people" :field ["id"]}
                  :user_set true}]
                (get (links-by-key db-id) ["PUBLIC" "orders"])))))))
+
+(deftest ^:parallel links-hash-test
+  (let [link {:kind "fk" :field ["user_id"] :target {:schema "public" :table "users" :field ["id"]}}]
+    (testing "the hash of a Table's links depends on their content only"
+      (is (= (links/links-hash [link])
+             (links/links-hash [(update link :target #(into (sorted-map-by (fn [a b] (compare b a))) %))]))))
+    (testing "another target, or a link a user set, changes the hash"
+      (is (not= (links/links-hash [link]) (links/links-hash [(assoc-in link [:target :field] ["uid"])])))
+      (is (not= (links/links-hash [link]) (links/links-hash [(assoc link :user_set true)]))))
+    (testing "the hash is a lowercase hex SHA-256"
+      (is (re-matches #"[0-9a-f]{64}" (links/links-hash [link]))))))

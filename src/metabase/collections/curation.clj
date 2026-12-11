@@ -1,7 +1,8 @@
 (ns metabase.collections.curation
   "Canonical definition of \"curated\" content, for the browse and search curated filters and Metabot's \"verified or
   curated content\" setting.
-  Curated content is verified cards/dashboards, official-collection content, or library/published content.
+  Curated content is verified cards/dashboards, official-collection or remote-synced collection content, or
+  library/published content.
   [[curated?]] and [[curated-honeysql]] apply the rule in Clojure and SQL.
   (The source-of-truth variant that reads signals from cards/dashboards/tables lives in
   `metabase.metabot.curation`, since this foundational module shouldn't reference those higher-level models.)"
@@ -26,7 +27,8 @@
 
 (defn curated?
   "Whether the given curation-signal map is curated. THIS IS THE AUTHORITATIVE RULE.
-  Reads `:model` `:verified` `:official_collection` `:is_published` `:root_collection_type` `:data_layer`.
+  Reads `:model` `:verified` `:official_collection` `:is_remote_synced` `:is_published` `:root_collection_type`
+  `:data_layer`.
   Text signals may be strings or keywords.
 
   Several places re-encode or apply this rule and MUST be kept in sync when it changes:
@@ -43,14 +45,15 @@
   The signals above are populated at ingestion by the search specs, so a NEW signal must also be added to the spec
   of each model that carries it (cards in metabase.queries.search, dashboards in metabase.dashboards.models.dashboard,
   tables in metabase.warehouse-schema.models.table) and to metabase.search.spec attr-types, and reaches existing rows
-  only on reindex / via the migration above."
-  [{:keys [model verified official_collection is_published root_collection_type data_layer]}]
+  only on reindex / via the migration above. Only cards and dashboards carry `is_remote_synced`."
+  [{:keys [model verified official_collection is_remote_synced is_published root_collection_type data_layer]}]
   ;; No feature gate: the index stores this result at ingestion, and a signal stays set after its feature is gone
-  ;; (an official collection keeps its flag), so the stored flag can count content that the
+  ;; (an official or remote-synced collection keeps its flag), so the stored flag can count content that the
   ;; feature-gated checks no longer count.
   (boolean
    (or (as-bool verified)
        (as-bool official_collection)
+       (as-bool is_remote_synced)
        (and (or (as-bool is_published)
                 (contains? library-root-collection-types (as-name root_collection_type)))
             ;; published tables count only at the `final` layer; non-table library content has none
@@ -69,6 +72,7 @@
    [:or
     [:is (col :verified) true]
     [:is (col :official_collection) true]
+    [:is (col :is_remote_synced) true]
     [:and
      [:or [:is (col :is_published) true]
       [:in (col :root_collection_type) (vec library-root-collection-types)]]

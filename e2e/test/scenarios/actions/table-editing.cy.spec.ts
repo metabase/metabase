@@ -25,6 +25,8 @@ describe("scenarios > actions > table editing", () => {
     H.resyncDatabase({
       dbId: WRITABLE_DB_ID,
       tableName: "scoreboard_actions",
+      isWritable: true,
+      retrigger: true,
     });
 
     cy.intercept("GET", "/api/table/*/query_metadata").as("getTableMetadata");

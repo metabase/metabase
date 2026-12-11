@@ -355,7 +355,7 @@
 
 (deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-segment-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
       (mt/with-temp [:model/Segment     {one-test-segment-id :id}    (data-testing.test-util/from-google-segment)
                      :model/Segment     {three-tests-segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/TestFixture {eid-1 :entity_id}           (people-fixture "people 1")
@@ -365,21 +365,8 @@
                      :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-1)
                      :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-2)
                      :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-3)]
-        (let [calls (fn [segment-id]
-                      (t2/with-call-count [call-count]
-                        (let [listed (mt/user-http-request :crowberto :get 200 "ee/segment-test"
-                                                           :segment-id segment-id)]
-                          {:can-run (map :can_run listed)
-                           :calls   (call-count)})))]
-          (calls one-test-segment-id)
-          (let [one   (calls one-test-segment-id)
-                three (calls three-tests-segment-id)]
-            (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
-              (is (= [true] (:can-run one)))
-              (is (= [true true true] (:can-run three))))
-            (testing (str "GET /api/ee/segment-test of a segment with three tests sends as many statements as of a "
-                          "segment with one")
-              (is (= (:calls one) (:calls three))))))))))
+        (data-testing.test-util/check-list-statements-do-not-grow!
+         :segment one-test-segment-id three-tests-segment-id)))))
 
 (deftest tests-of-an-archived-segment-test
   (mt/test-driver :postgres

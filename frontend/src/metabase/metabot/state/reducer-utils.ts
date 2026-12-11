@@ -262,6 +262,9 @@ const conversationDefaultsByAgentId: Partial<
   ask: {
     profileOverride: METABOT_PROFILE_OVERRIDES.NLQ,
   },
+  doctor: {
+    profileOverride: METABOT_PROFILE_OVERRIDES.DOCTOR,
+  },
 };
 
 export const createConversation = (

@@ -1010,9 +1010,25 @@
    :name    agent-exit-namespaces}]
 
  :config-in-ns
- {doctor-namespaces
+ {;; Doctor tools read instance state only through the `:api` of the module that owns it, and they change nothing. The
+  ;; module lint does not stop a `metabase-enterprise.metabot.doctor.db` namespace with its own app-DB queries, so these
+  ;; linters do. They discourage all of `metabase.app-db.core`, not a list of its query functions, so that a new read
+  ;; or write function there is covered too. A harmless use, such as `mdb/db-type`, gets an inline ignore with a reason.
+  ;; The module lint does not check a var found at runtime. It also lets a quoted `requiring-resolve` through when the
+  ;; target is outside the module system (such as `toucan2.core`) or is in the doctor's `:uses` (such as
+  ;; `metabase.app-db.core`). So these linters stop `requiring-resolve`, `resolve`, `ns-resolve` and `find-var`.
+  ;; Doctor tools run no shell commands.
+  doctor-namespaces
   {:linters
-   {:discouraged-var           {clojure.core/defn {:message "Write a public function in doctor code with mu/defn and schemas"}}
+   {:discouraged-namespace    {toucan2.core         {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
+                               metabase.app-db.core {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
+                               clojure.java.shell   {:message "Doctor tools run no shell commands"}
+                               clojure.java.process {:message "Doctor tools run no shell commands"}}
+    :discouraged-var          {clojure.core/defn              {:message "Write a public function in doctor code with mu/defn and schemas"}
+                               clojure.core/requiring-resolve {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}
+                               clojure.core/resolve           {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}
+                               clojure.core/ns-resolve        {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}
+                               clojure.core/find-var          {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}}
     :metabase/mu-defn-schemas {:level :warning}}}
 
   dev.search-semantics-report
