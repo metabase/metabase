@@ -173,7 +173,8 @@ export function useLoadQuestion({
       // Ignore cancelled requests (e.g. when the component unmounts, or when a
       // controlled `sqlParameters` push cancels the in-flight load query via the
       // shared `controllerRef`). React simulates unmounting on strict mode,
-      // therefore "Question not found" will be shown without this.
+      // therefore the aborted query would be shown as a query error without
+      // this.
       if (isAbortError(err)) {
         setIsLoadInFlight(false);
         return {};
@@ -184,8 +185,9 @@ export function useLoadQuestion({
         { isGuestEmbed },
       );
 
-      // The question exists but its query failed on the server (a 5xx): show
-      // the query error, as the query builder does, not "Question not found".
+      // The question loaded, so running its query failed (for example a 5xx,
+      // which `run-query.ts` re-throws): store the error as the query result,
+      // as the query builder does, rather than clear the question.
       if (isQuestionLoaded && !isGuestEmbedLoadingError) {
         componentPerformance?.recordMark("query_end");
         componentPerformance?.finish({ result: "failure", error: "query" });
