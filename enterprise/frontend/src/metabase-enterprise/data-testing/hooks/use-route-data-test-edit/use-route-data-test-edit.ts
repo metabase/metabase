@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 import { useParams } from "metabase/router";
 import type { DataTestType } from "metabase-types/api";
 
@@ -14,15 +16,22 @@ export function useRouteDataTestEdit<K extends DataTestType>(
 ) {
   const { testId } = useParams<DataTestEditRouteParams>();
   const isNew = testId === undefined;
-  const { test, isLoading, error } = useRouteDataTest(
+  const { test, isLoading, isFetching, error } = useRouteDataTest(
     testType,
     isNew ? undefined : subjectId,
   );
+  const [hasFetchedFreshTest, setHasFetchedFreshTest] = useState(!isFetching);
+
+  useEffect(() => {
+    if (!isFetching) {
+      setHasFetchedFreshTest(true);
+    }
+  }, [isFetching]);
 
   return {
     isNew,
     test: isNew ? undefined : test,
-    isLoading: isNew ? false : isLoading,
+    isLoading: isNew ? false : isLoading || !hasFetchedFreshTest,
     error: isNew ? undefined : error,
   };
 }

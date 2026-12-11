@@ -83,10 +83,19 @@ const transformTestMutations = getDataTestMutationHooks({
 function useTransformCanEditTests(
   transformId: TransformId | typeof skipToken,
 ): DataTestCanEditResult {
-  const { readOnly, isLoading, error } = useTransformReadOnly({
-    subjectId: transformId,
-  });
-  return { canEdit: !readOnly, isLoading, error };
+  const {
+    data: transform,
+    isLoading: isLoadingTransform,
+    error: transformError,
+  } = useGetTransformQuery(transformId);
+  const { readOnly, isLoadingDatabases, databasesError } =
+    useTransformPermissions({ transform });
+
+  return {
+    canEdit: readOnly === false,
+    isLoading: isLoadingTransform || isLoadingDatabases,
+    error: transformError ?? databasesError,
+  };
 }
 
 export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
@@ -106,14 +115,14 @@ export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   ...transformTestMutations,
   editor: {
     getNowDescription: () =>
-      t`The transform reads this as the current time, so relative dates, such as "last 30 days", count from it. SQL written in this test reads the real current time.`,
+      t`The transform reads this as the current time, so relative dates, such as "last 30 days", count from it. Transforms written in SQL can't use it. SQL in this test's inputs and checks reads the real current time.`,
     hasParameters: false,
     checkKinds: ["rows", "sql", "empty"],
     getInputsDescription: () =>
       t`The transform reads this test data instead of the real tables.`,
     getChecksLabel: () => t`Output`,
     getChecksDescription: () =>
-      t`Checks on the table this transform writes. In SQL, name that table as the transform names it.`,
+      t`Checks on the table this transform writes. In SQL, refer to it by the transform's target table name.`,
     getDefaultCheckColumns: () => [{ name: "id", cast_type: "integer" }],
     getCheckSqlPlaceholder: () =>
       "SELECT * FROM orders_summary WHERE id IS NULL",

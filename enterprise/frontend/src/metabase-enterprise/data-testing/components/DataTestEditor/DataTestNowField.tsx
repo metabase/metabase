@@ -4,6 +4,7 @@ import { useSetting } from "metabase/settings";
 import { Card, DateTimePicker, Stack, Switch, Text } from "metabase/ui";
 
 import {
+  NOW_PICKER_FORMAT,
   getCurrentNow,
   getNowFromPickerValue,
   getNowPickerValue,
@@ -27,11 +28,7 @@ export function DataTestNowField({ now, onChange }: DataTestNowFieldProps) {
           label={t`Use a fixed current time`}
           checked={isFixed}
           onChange={(event) =>
-            onChange(
-              event.currentTarget.checked
-                ? getCurrentNow(systemTimezone)
-                : null,
-            )
+            onChange(event.currentTarget.checked ? getCurrentNow() : null)
           }
         />
         {isFixed && (
@@ -39,7 +36,7 @@ export function DataTestNowField({ now, onChange }: DataTestNowFieldProps) {
             <DateTimePicker
               label={t`Current time`}
               withSeconds
-              valueFormat="YYYY-MM-DD HH:mm:ss"
+              valueFormat={NOW_PICKER_FORMAT}
               value={getNowPickerValue(now, systemTimezone)}
               onChange={(value) => {
                 const newNow =
@@ -52,7 +49,7 @@ export function DataTestNowField({ now, onChange }: DataTestNowFieldProps) {
               }}
             />
             <Text c="text-secondary" fz="sm">
-              {t`In the ${timezone} time zone.`}
+              {t`In the ${timezone} timezone.`}
             </Text>
           </Stack>
         )}

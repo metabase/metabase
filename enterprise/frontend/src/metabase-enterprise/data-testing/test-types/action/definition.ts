@@ -96,10 +96,13 @@ const actionTestMutations = getDataTestMutationHooks({
 function useActionCanEditTests(
   actionId: WritebackActionId | typeof skipToken,
 ): DataTestCanEditResult {
+  const { data: action } = useGetActionQuery(
+    actionId === skipToken ? skipToken : { id: actionId },
+  );
   const { readOnly, isLoading, error } = useActionReadOnly({
     subjectId: actionId,
   });
-  return { canEdit: !readOnly, isLoading, error };
+  return { canEdit: !readOnly && action?.can_write === true, isLoading, error };
 }
 
 export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {

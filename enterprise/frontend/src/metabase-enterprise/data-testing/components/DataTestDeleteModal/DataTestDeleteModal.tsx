@@ -55,7 +55,7 @@ export function DataTestDeleteModal({
     <ConfirmModal
       opened={opened}
       title={t`Delete ${test.name}?`}
-      message={t`Its runs won't be shown anymore, and test suites that include it will list it as missing.`}
+      message={t`Its runs won't be shown anymore, and it will be removed from the test suites that include it.`}
       confirmButtonText={t`Delete`}
       errorMessage={deleteError}
       onConfirm={handleDelete}

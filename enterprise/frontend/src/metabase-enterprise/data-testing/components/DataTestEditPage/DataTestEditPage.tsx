@@ -9,8 +9,9 @@ import { Center } from "metabase/ui";
 import type { DataTestType } from "metabase-types/api";
 
 import { useCanEditDataTests } from "../../hooks/use-can-edit-data-tests";
+import { useRouteDataTestEdit } from "../../hooks/use-route-data-test-edit";
 import { getDataTestTypeDefinition } from "../../test-types";
-import type { DataTestByType, DataTestSubjectId } from "../../types";
+import type { DataTestSubjectId } from "../../types";
 import {
   DataTestEditor,
   type DataTestParametersEditorProps,
@@ -20,8 +21,6 @@ type DataTestEditPageProps<K extends DataTestType, S> = {
   readonly testType: K;
   readonly subject: S | undefined;
   readonly subjectId: DataTestSubjectId | undefined;
-  readonly isNew: boolean;
-  readonly test: DataTestByType[K] | undefined;
   readonly isLoading: boolean;
   readonly error: unknown;
   readonly renderBreadcrumbs: (
@@ -38,28 +37,31 @@ export function DataTestEditPage<K extends DataTestType, S>({
   testType,
   subject,
   subjectId,
-  isNew,
-  test,
-  isLoading: isLoadingPage,
-  error: pageError,
+  isLoading: isLoadingSubject,
+  error: subjectError,
   renderBreadcrumbs,
   renderParameters,
 }: DataTestEditPageProps<K, S>) {
   const definition = getDataTestTypeDefinition(testType);
   const { getTestUrl } = definition.useTestUrls();
   const {
+    isNew,
+    test,
+    isLoading: isLoadingTest,
+    error: testError,
+  } = useRouteDataTestEdit(testType, subjectId);
+  const {
     canEdit,
     isLoading: isLoadingCanEdit,
     error: canEditError,
   } = useCanEditDataTests(testType, subjectId ?? skipToken);
 
-  const isLoading = isLoadingPage || isLoadingCanEdit;
-  const error = pageError ?? canEditError;
-  const editedTest = isNew ? undefined : test;
+  const isLoading = isLoadingSubject || isLoadingTest || isLoadingCanEdit;
+  const error = subjectError ?? testError ?? canEditError;
   const isLoaded =
     subject !== undefined &&
     subjectId !== undefined &&
-    (isNew || editedTest !== undefined);
+    (isNew || test !== undefined);
 
   if (!isLoaded || isLoading || error != null) {
     return (
@@ -77,7 +79,7 @@ export function DataTestEditPage<K extends DataTestType, S>({
       <Center h="100%">
         <LoadingAndErrorWrapper
           loading={false}
-          error={t`You don't have permission to edit tests here.`}
+          error={t`You can't edit tests here.`}
         />
       </Center>
     );
@@ -86,17 +88,17 @@ export function DataTestEditPage<K extends DataTestType, S>({
   return (
     <PageContainer data-testid={`${testType}-test-editor`}>
       <DataTestEditor
-        key={editedTest?.id ?? "new"}
+        key={test?.id ?? "new"}
         testType={testType}
         subjectId={subjectId}
-        test={editedTest}
+        test={test}
         breadcrumbs={renderBreadcrumbs(
           subject,
-          editedTest === undefined
+          test === undefined
             ? t`New test`
             : [
-                <Link key="test" to={getTestUrl(editedTest)}>
-                  {editedTest.name}
+                <Link key="test" to={getTestUrl(test)}>
+                  {test.name}
                 </Link>,
                 <span key="edit">{t`Edit`}</span>,
               ],

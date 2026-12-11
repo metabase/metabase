@@ -80,10 +80,6 @@ function getFormatOptions(): { value: DataTestInputFormat; label: string }[] {
   ];
 }
 
-function isInputFormat(value: string): value is DataTestInputFormat {
-  return value === "rows" || value === "sql" || value === "fixture";
-}
-
 function DataTestInputEditor({
   input,
   index,
@@ -130,11 +126,7 @@ function DataTestInputEditor({
             aria-label={t`Data source of ${label}`}
             data={getFormatOptions()}
             value={input.format}
-            onChange={(value) => {
-              if (isInputFormat(value)) {
-                onChange({ ...input, format: value });
-              }
-            }}
+            onChange={(format) => onChange({ ...input, format })}
           />
         </Group>
         {input.format === "fixture" && (

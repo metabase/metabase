@@ -1,1 +1,4 @@
-export { DataTestActionsMenu } from "./DataTestActionsMenu";
+export {
+  DataTestActionsMenu,
+  DataTestEditMenuItems,
+} from "./DataTestActionsMenu";

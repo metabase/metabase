@@ -85,7 +85,7 @@ export const measureTestDefinition: DataTestTypeDefinition<MeasureTest> = {
       t`The measure reads this test data instead of the real tables.`,
     getChecksLabel: () => t`Output`,
     getChecksDescription: () =>
-      t`Checks on the value the measure computes: one row with one column, result. In SQL, write {{output}} for that row.`,
+      t`Checks on the value the measure computes: one row with one column named "result". In SQL, write {{output}} for that row.`,
     getDefaultCheckColumns: () => [{ name: "result", cast_type: "numeric" }],
     getCheckSqlPlaceholder: () => "SELECT * FROM {{output}} WHERE result < 0",
   },

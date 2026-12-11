@@ -7,19 +7,24 @@ import {
   setupCreateDataTestEndpointError,
   setupDatabasesEndpoints,
   setupGetDataTestEndpoint,
+  setupGetDataTestEndpointError,
   setupGetTransformEndpoint,
   setupListTestFixturesEndpoint,
+  setupListTestFixturesEndpointError,
   setupUpdateDataTestEndpoint,
+  setupUpdateDataTestEndpointError,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
   within,
 } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import * as Lib from "metabase-lib";
@@ -37,12 +42,11 @@ import {
 
 import { TransformTestEditPage } from "./TransformTestEditPage";
 
-const { trackSimpleEvent } = jest.requireMock<{
-  trackSimpleEvent: jest.Mock;
-}>("metabase/analytics");
+const trackSimpleEvent = jest.mocked(Analytics.trackSimpleEvent);
 
 const TRANSFORM_ID = 1;
 const TEST_ID = 2;
+const TEST_PATH = `path:/api/ee/transform-test/${TEST_ID}`;
 
 const QUERY_SOURCE: QueryTransformSource = {
   type: "query",
@@ -78,6 +82,11 @@ type SetupOpts = {
   canWrite?: boolean;
   createdTest?: TransformTest;
   createError?: string;
+  updatedTest?: TransformTest;
+  updateError?: string;
+  testStatus?: number;
+  hasFixturesError?: boolean;
+  refetchedTest?: Promise<TransformTest>;
 };
 
 function setup({
@@ -88,6 +97,11 @@ function setup({
     transform_id: TRANSFORM_ID,
   }),
   createError,
+  updatedTest = EXISTING_TEST,
+  updateError,
+  testStatus,
+  hasFixturesError = false,
+  refetchedTest,
 }: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
@@ -106,11 +120,32 @@ function setup({
       source: QUERY_SOURCE,
     }),
   );
-  setupGetDataTestEndpoint("transform", EXISTING_TEST);
-  setupUpdateDataTestEndpoint("transform", EXISTING_TEST);
-  setupListTestFixturesEndpoint([
-    createMockTestFixture({ entity_id: "fixture-orders", name: "Orders" }),
-  ]);
+  if (testStatus !== undefined) {
+    setupGetDataTestEndpointError("transform", TEST_ID, {
+      status: testStatus,
+      body: { message: "Test unavailable" },
+    });
+  } else if (refetchedTest !== undefined) {
+    setupGetDataTestEndpoint("transform", EXISTING_TEST, { repeat: 1 });
+    fetchMock.get(TEST_PATH, () => refetchedTest);
+  } else {
+    setupGetDataTestEndpoint("transform", EXISTING_TEST);
+  }
+  if (updateError !== undefined) {
+    setupUpdateDataTestEndpointError("transform", TEST_ID, {
+      status: 400,
+      body: { message: updateError },
+    });
+  } else {
+    setupUpdateDataTestEndpoint("transform", updatedTest);
+  }
+  if (hasFixturesError) {
+    setupListTestFixturesEndpointError(500);
+  } else {
+    setupListTestFixturesEndpoint([
+      createMockTestFixture({ entity_id: "fixture-orders", name: "Orders" }),
+    ]);
+  }
   if (createError !== undefined) {
     setupCreateDataTestEndpointError("transform", {
       status: 400,
@@ -124,7 +159,7 @@ function setup({
     settings: mockSettings({ "system-timezone": "UTC" }),
   });
 
-  renderWithProviders(
+  return renderWithProviders(
     <>
       <Route
         path="/data-studio/transforms/:transformId/tests/new"
@@ -152,8 +187,23 @@ const EDIT_TEST_URL = Urls.dataTestEdit(
   Urls.transformTest(TRANSFORM_ID, TEST_ID),
 );
 
+const SAVED_TEST = { ...EXISTING_TEST, name: "Refunds are dropped" };
+
 function getSaveButton() {
   return screen.getByRole("button", { name: "Save" });
+}
+
+async function saveNewName() {
+  const nameInput = await screen.findByLabelText("Name");
+  await userEvent.clear(nameInput);
+  await userEvent.type(nameInput, SAVED_TEST.name);
+  await userEvent.click(getSaveButton());
+  expect(await screen.findByText("Test page")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(TEST_PATH, { method: "GET" }),
+    ).toHaveLength(2),
+  );
 }
 
 describe("TransformTestEditPage", () => {
@@ -219,6 +269,50 @@ describe("TransformTestEditPage", () => {
       result: "success",
       event_detail: "transform",
     });
+  });
+
+  it("creates a test from an SQL input and an 'equals a query' check", async () => {
+    setup({ initialRoute: NEW_TEST_URL });
+
+    await userEvent.type(await screen.findByLabelText("Name"), "From SQL");
+    await userEvent.type(screen.getByLabelText("Table"), "orders");
+    await userEvent.click(screen.getByRole("radio", { name: "SQL" }));
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Query of orders" }),
+      "SELECT 1 AS id",
+    );
+    await userEvent.click(
+      screen.getByRole("radio", { name: "Equals a query" }),
+    );
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Query of Output" }),
+      "SELECT 2 AS id",
+    );
+    await userEvent.click(getSaveButton());
+
+    expect(await screen.findByText("Test page")).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/transform-test", {
+        method: "POST",
+        body: {
+          transform_id: TRANSFORM_ID,
+          name: "From SQL",
+          description: null,
+          now: null,
+          inputs: [
+            { table: { name: "orders" }, format: "sql", sql: "SELECT 1 AS id" },
+          ],
+          expectations: [
+            {
+              type: "equals",
+              name: "Output",
+              format: "sql",
+              sql: "SELECT 2 AS id",
+            },
+          ],
+        },
+      }),
+    ).toBe(true);
   });
 
   it("explains why a test can't be saved yet", async () => {
@@ -305,7 +399,7 @@ describe("TransformTestEditPage", () => {
       "Only paid orders count",
     );
     expect(screen.getByLabelText("Schema")).toHaveValue("public");
-    expect(screen.getByText("In the UTC time zone.")).toBeInTheDocument();
+    expect(screen.getByText("In the UTC timezone.")).toBeInTheDocument();
 
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Refunds are dropped");
@@ -324,6 +418,49 @@ describe("TransformTestEditPage", () => {
         },
       }),
     ).toBe(true);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_updated",
+      target_id: TEST_ID,
+      result: "success",
+      event_detail: "transform",
+    });
+  });
+
+  it("shows why the server refused an edit and keeps the draft", async () => {
+    setup({ initialRoute: EDIT_TEST_URL, updateError: "Name is taken" });
+
+    const nameInput = await screen.findByLabelText("Name");
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Refunds are dropped");
+    await userEvent.click(getSaveButton());
+
+    expect(await screen.findByText("Name is taken")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toHaveValue("Refunds are dropped");
+    expect(screen.queryByText("Test page")).not.toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "data_test_updated",
+        result: "failure",
+      }),
+    );
+  });
+
+  it("shows the error when the test can't be loaded", async () => {
+    setup({ initialRoute: EDIT_TEST_URL, testStatus: 500 });
+
+    expect(await screen.findByText("Test unavailable")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+  });
+
+  it("says when the test fixtures can't be loaded", async () => {
+    setup({ initialRoute: NEW_TEST_URL, hasFixturesError: true });
+
+    await userEvent.type(await screen.findByLabelText("Table"), "orders");
+    await userEvent.click(screen.getByRole("radio", { name: "Test fixture" }));
+
+    expect(
+      await screen.findByText("Couldn't load the test fixtures"),
+    ).toBeInTheDocument();
   });
 
   it("clears the fixed current time of a test", async () => {
@@ -345,11 +482,53 @@ describe("TransformTestEditPage", () => {
     );
   });
 
+  it("re-opens the editor with the saved test while the refetch after a save is in flight", async () => {
+    let releaseRefetch: (test: TransformTest) => void = () => undefined;
+    const refetchedTest = new Promise<TransformTest>((resolve) => {
+      releaseRefetch = resolve;
+    });
+    const { router } = setup({
+      initialRoute: EDIT_TEST_URL,
+      updatedTest: SAVED_TEST,
+      refetchedTest,
+    });
+
+    await saveNewName();
+    await act(async () => {
+      await router?.navigate(EDIT_TEST_URL);
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("Test page")).not.toBeInTheDocument(),
+    );
+    await act(async () => {
+      releaseRefetch(SAVED_TEST);
+    });
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Name")).toHaveValue(SAVED_TEST.name),
+    );
+  });
+
+  it("re-opens the editor with the saved test once the refetch after a save is done", async () => {
+    const { router } = setup({
+      initialRoute: EDIT_TEST_URL,
+      updatedTest: SAVED_TEST,
+      refetchedTest: Promise.resolve(SAVED_TEST),
+    });
+
+    await saveNewName();
+    await act(async () => {
+      await router?.navigate(EDIT_TEST_URL);
+    });
+
+    expect(await screen.findByLabelText("Name")).toHaveValue(SAVED_TEST.name);
+  });
+
   it("refuses to edit tests of a transform the user can't edit", async () => {
     setup({ initialRoute: NEW_TEST_URL, canWrite: false });
 
     expect(
-      await screen.findByText("You don't have permission to edit tests here."),
+      await screen.findByText("You can't edit tests here."),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
   });

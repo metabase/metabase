@@ -308,7 +308,7 @@ describe("CardTestListPage", () => {
     ).toHaveAttribute("href", Urls.dataStudioMetricTestRuns(CARD_ID, 5));
   });
 
-  it("edits and deletes a test from the row menu", async () => {
+  it("links to editing a test and deletes it from the row menu", async () => {
     setup({
       tests: [createMockCardTest({ id: 5, card_id: CARD_ID, name: "Refunds" })],
     });

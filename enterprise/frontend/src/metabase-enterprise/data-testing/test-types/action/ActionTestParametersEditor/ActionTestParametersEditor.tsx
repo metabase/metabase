@@ -2,6 +2,7 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import { getOrGenerateFieldSettings } from "metabase/actions/hooks/use-action-form/utils";
+import { sortActionParams } from "metabase/actions/utils";
 import { Card, Group, Stack, Switch, Text, TextInput } from "metabase/ui";
 import type {
   ActionTestParameterValue,
@@ -10,6 +11,7 @@ import type {
   WritebackParameter,
 } from "metabase-types/api";
 
+import { parseNumberText } from "../../../components/DataTestEditor";
 import { DataTestSection } from "../../../components/DataTestSection";
 
 type ActionTestParametersEditorProps = {
@@ -60,7 +62,7 @@ export function ActionTestParametersEditor({
                   <TextInput
                     flex={1}
                     aria-label={t`Value of ${entry.name}`}
-                    placeholder={isSet ? t`null` : t`Default`}
+                    placeholder={isSet ? "null" : t`Default`}
                     disabled={!isSet}
                     value={getParameterText(parameters[entry.key])}
                     onChange={(event) =>
@@ -88,9 +90,9 @@ function getParameterEntries(
     actionParameters,
     action.visualization_settings?.fields,
   );
-  const visibleParameters = actionParameters.filter(
-    (parameter) => !fieldSettings[parameter.id]?.hidden,
-  );
+  const visibleParameters = actionParameters
+    .filter((parameter) => !fieldSettings[parameter.id]?.hidden)
+    .sort(sortActionParams({ fields: fieldSettings }));
   const knownKeys = new Set(
     visibleParameters.flatMap((parameter) => [parameter.id, parameter.slug]),
   );
@@ -126,9 +128,5 @@ function parseParameterValue(
   if (text === "") {
     return null;
   }
-  if (entry.isNumber) {
-    const number = Number(text);
-    return String(number) === text ? number : text;
-  }
-  return text;
+  return (entry.isNumber ? parseNumberText(text) : undefined) ?? text;
 }

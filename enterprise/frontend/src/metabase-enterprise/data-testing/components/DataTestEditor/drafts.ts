@@ -17,6 +17,9 @@ import type {
   DataTestEditorOptions,
   DataTestValues,
 } from "../../types";
+import { getTableName } from "../../utils";
+
+import { isNowInRange } from "./now";
 
 export type DataTestRowsDraft = {
   columns: DataTestColumn[];
@@ -165,13 +168,13 @@ function getInputDraft(input: DataTestInput): DataTestInputDraft {
 
 function getCheckDraft(
   expectation: DataTestExpectation,
-  options: DataTestEditorOptions,
+  defaultColumns: DataTestColumn[],
 ): DataTestCheckDraft {
   const draft: DataTestCheckDraft = {
     key: getKey("check-"),
     name: expectation.name,
     kind: "empty",
-    rows: getEmptyRowsDraft(options.getDefaultCheckColumns()),
+    rows: getEmptyRowsDraft(defaultColumns),
     sql: "",
   };
   return match(expectation)
@@ -211,7 +214,7 @@ export function getDataTestDraft(
     parameters: source.parameters ?? {},
     inputs: source.inputs.map(getInputDraft),
     checks: source.expectations.map((expectation) =>
-      getCheckDraft(expectation, options),
+      getCheckDraft(expectation, options.getDefaultCheckColumns()),
     ),
   };
 }
@@ -274,9 +277,7 @@ export function getDataTestValues(
 }
 
 export function getInputTableName({ schema, tableName }: DataTestInputDraft) {
-  const name = tableName.trim();
-  const schemaName = schema.trim();
-  return schemaName !== "" ? `${schemaName}.${name}` : name;
+  return getTableName({ schema: schema.trim(), name: tableName.trim() });
 }
 
 function getRowsError({ columns }: DataTestRowsDraft, label: string) {
@@ -289,8 +290,7 @@ function getRowsError({ columns }: DataTestRowsDraft, label: string) {
   if (columns.some(({ cast_type }) => cast_type.trim() === "")) {
     return t`Every column of ${label} needs a type.`;
   }
-  const names = columns.map(({ name }) => name.trim());
-  if (new Set(names).size !== names.length) {
+  if (hasDuplicates(columns.map(({ name }) => name.trim()))) {
     return t`The column names of ${label} must be unique.`;
   }
   return undefined;
@@ -352,6 +352,9 @@ export function getDataTestDraftError(draft: DataTestDraft) {
   if (hasDuplicates(draft.checks.map(({ name }) => name.trim()))) {
     return t`Check names must be unique.`;
   }
+  if (draft.now !== null && !isNowInRange(draft.now)) {
+    return t`The current time must be between 1970 and 2038.`;
+  }
   return undefined;
 }
 
@@ -362,16 +365,24 @@ export function parseCellText(
   if (text === "") {
     return null;
   }
-  if (
-    NUMERIC_CAST_TYPE_PATTERN.test(castType) &&
-    String(Number(text)) === text
-  ) {
-    return Number(text);
+  const isNumericColumn = NUMERIC_CAST_TYPE_PATTERN.test(castType);
+  const number = parseNumberText(text);
+  if (isNumericColumn && number !== undefined) {
+    return number;
   }
-  if (BOOLEAN_CAST_TYPE_PATTERN.test(castType) && BOOLEAN_TEXT.test(text)) {
+  const isBooleanText =
+    BOOLEAN_CAST_TYPE_PATTERN.test(castType) && BOOLEAN_TEXT.test(text);
+  if (isBooleanText) {
     return text.toLowerCase() === "true";
   }
   return text;
+}
+
+export function parseNumberText(text: string) {
+  const number = Number(text);
+  return Number.isFinite(number) && String(number) === text
+    ? number
+    : undefined;
 }
 
 export function getCellText(value: DataTestRowValue) {

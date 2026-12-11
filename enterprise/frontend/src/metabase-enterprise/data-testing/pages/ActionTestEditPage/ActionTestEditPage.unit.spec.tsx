@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupActionEndpoints,
   setupCollectionByIdEndpoint,
+  setupCreateDataTestEndpoint,
   setupDatabasesEndpoints,
   setupGetDataTestEndpoint,
   setupListTestFixturesEndpoint,
@@ -33,6 +34,7 @@ import { ActionTestEditPage } from "./ActionTestEditPage";
 
 const ACTION_ID = 1;
 const TEST_ID = 2;
+const CREATED_TEST_ID = 3;
 
 const ORDER_ID_PARAMETER = createMockActionParameter({
   id: "order-id-param",
@@ -57,6 +59,7 @@ const ACTION = createMockQueryAction({
   id: ACTION_ID,
   name: "Refund order",
   database_id: 1,
+  can_write: true,
   parameters: [ORDER_ID_PARAMETER, STATUS_PARAMETER, HIDDEN_PARAMETER],
   visualization_settings: {
     fields: {
@@ -102,7 +105,11 @@ const TEST = createMockActionTest({
   ],
 });
 
-function setup({ initialRoute }: { initialRoute: string }) {
+type SetupOpts = {
+  initialRoute: string;
+};
+
+function setup({ initialRoute }: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
     createMockDatabase({
@@ -117,6 +124,10 @@ function setup({ initialRoute }: { initialRoute: string }) {
   setupActionEndpoints(ACTION);
   setupGetDataTestEndpoint("action", TEST);
   setupUpdateDataTestEndpoint("action", TEST);
+  setupCreateDataTestEndpoint(
+    "action",
+    createMockActionTest({ id: CREATED_TEST_ID, action_id: ACTION_ID }),
+  );
   setupListTestFixturesEndpoint([]);
 
   renderWithProviders(
@@ -189,6 +200,56 @@ describe("ActionTestEditPage", () => {
           parameters: { order_id: 7, status: "refunded" },
           inputs: TEST.inputs,
           expectations: TEST.expectations,
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it("creates a test with the action's parameter values", async () => {
+    setup({
+      initialRoute: Urls.newDataTest(Urls.dataStudioActionTestList(ACTION_ID)),
+    });
+
+    await userEvent.type(await screen.findByLabelText("Name"), "Refund one");
+    await userEvent.type(screen.getByLabelText("Table"), "orders");
+    const parameters = screen.getByRole("region", { name: "Parameters" });
+    await userEvent.click(
+      within(parameters).getByRole("switch", { name: "Order ID" }),
+    );
+    await userEvent.type(
+      within(parameters).getByLabelText("Value of Order ID"),
+      "7",
+    );
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Query of Output" }),
+      "SELECT * FROM orders WHERE id <> 7 AND status = 'refunded'",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test page")).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/action-test", {
+        method: "POST",
+        body: {
+          action_id: ACTION_ID,
+          name: "Refund one",
+          description: null,
+          parameters: { order_id: 7 },
+          inputs: [
+            {
+              table: { name: "orders" },
+              format: "rows",
+              columns: [{ name: "id", cast_type: "integer" }],
+              rows: [],
+            },
+          ],
+          expectations: [
+            {
+              type: "empty",
+              name: "Output",
+              sql: "SELECT * FROM orders WHERE id <> 7 AND status = 'refunded'",
+            },
+          ],
         },
       }),
     ).toBe(true);

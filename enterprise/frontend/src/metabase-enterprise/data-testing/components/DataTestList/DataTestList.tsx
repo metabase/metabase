@@ -35,6 +35,7 @@ import type {
   DataTestTypeDefinition,
 } from "../../types";
 import { getRunErrorMessage, isFailedDataTestRunStatus } from "../../utils";
+import { DataTestEditMenuItems } from "../DataTestActionsMenu";
 import { DataTestDeleteModal } from "../DataTestDeleteModal";
 
 type DataTestListProps<K extends DataTestType> = {
@@ -293,22 +294,10 @@ function DataTestMenu<T extends DataTest>({
           {t`View runs`}
         </Menu.Item>
         {canEdit && (
-          <>
-            <Menu.Item
-              component={ForwardRefLink}
-              to={getEditTestUrl(test)}
-              leftSection={<Icon name="pencil" />}
-            >
-              {t`Edit test`}
-            </Menu.Item>
-            <Menu.Item
-              c="feedback-negative"
-              leftSection={<Icon name="trash" />}
-              onClick={() => onDelete(test)}
-            >
-              {t`Delete test`}
-            </Menu.Item>
-          </>
+          <DataTestEditMenuItems
+            editTestUrl={getEditTestUrl(test)}
+            onDelete={() => onDelete(test)}
+          />
         )}
       </Menu.Dropdown>
     </Menu>

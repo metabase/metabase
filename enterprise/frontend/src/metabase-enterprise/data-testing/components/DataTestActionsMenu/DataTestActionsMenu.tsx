@@ -40,20 +40,10 @@ export function DataTestActionsMenu<K extends DataTestType>({
           <MoreMenuButton aria-label={t`Test options`} />
         </Menu.Target>
         <Menu.Dropdown>
-          <Menu.Item
-            component={ForwardRefLink}
-            to={getEditTestUrl(test)}
-            leftSection={<Icon name="pencil" />}
-          >
-            {t`Edit test`}
-          </Menu.Item>
-          <Menu.Item
-            c="feedback-negative"
-            leftSection={<Icon name="trash" />}
-            onClick={openDeleteModal}
-          >
-            {t`Delete test`}
-          </Menu.Item>
+          <DataTestEditMenuItems
+            editTestUrl={getEditTestUrl(test)}
+            onDelete={openDeleteModal}
+          />
         </Menu.Dropdown>
       </Menu>
       <DataTestDeleteModal
@@ -63,6 +53,35 @@ export function DataTestActionsMenu<K extends DataTestType>({
         onClose={closeDeleteModal}
         onDeleted={() => navigate(getTestListUrl(subjectId))}
       />
+    </>
+  );
+}
+
+type DataTestEditMenuItemsProps = {
+  editTestUrl: string;
+  onDelete: () => void;
+};
+
+export function DataTestEditMenuItems({
+  editTestUrl,
+  onDelete,
+}: DataTestEditMenuItemsProps) {
+  return (
+    <>
+      <Menu.Item
+        component={ForwardRefLink}
+        to={editTestUrl}
+        leftSection={<Icon name="pencil" />}
+      >
+        {t`Edit test`}
+      </Menu.Item>
+      <Menu.Item
+        c="feedback-negative"
+        leftSection={<Icon name="trash" />}
+        onClick={onDelete}
+      >
+        {t`Delete test`}
+      </Menu.Item>
     </>
   );
 }

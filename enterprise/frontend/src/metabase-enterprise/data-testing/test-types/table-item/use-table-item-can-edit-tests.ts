@@ -21,7 +21,7 @@ export function useTableItemCanEditTests(
 
   return useDatabaseCanEditTests({
     databaseId: table?.db_id,
-    isArchived: item?.archived ?? false,
+    canWriteSubject: item !== undefined && !item.archived,
     isLoading: isLoadingItem || isLoadingTable,
     error: itemError ?? tableError,
   });

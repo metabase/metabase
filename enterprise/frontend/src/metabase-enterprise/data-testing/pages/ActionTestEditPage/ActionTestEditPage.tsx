@@ -5,7 +5,6 @@ import { useParams } from "metabase/router";
 import * as Urls from "metabase/urls";
 
 import { DataTestEditPage } from "../../components/DataTestEditPage";
-import { useRouteDataTestEdit } from "../../hooks/use-route-data-test-edit";
 import { ActionTestParametersEditor } from "../../test-types/action/ActionTestParametersEditor";
 
 type ActionTestEditPageParams = {
@@ -20,22 +19,14 @@ export function ActionTestEditPage() {
     isLoading: isLoadingAction,
     error: actionError,
   } = useRouteAction();
-  const {
-    isNew,
-    test,
-    isLoading: isLoadingTest,
-    error: testError,
-  } = useRouteDataTestEdit("action", actionId);
 
   return (
     <DataTestEditPage
       testType="action"
       subject={action}
       subjectId={actionId}
-      isNew={isNew}
-      test={test}
-      isLoading={isLoadingAction || isLoadingTest}
-      error={actionError ?? testError}
+      isLoading={isLoadingAction}
+      error={actionError}
       renderBreadcrumbs={(action, testBreadcrumbs) => (
         <ActionBreadcrumbs action={action}>
           <Link to={Urls.dataStudioActionTestList(action.id)}>

@@ -70,7 +70,7 @@ function useCardCanEditTests(
   } = useGetCardQuery(cardId === skipToken ? skipToken : { id: cardId });
   return useDatabaseCanEditTests({
     databaseId: card?.database_id,
-    isArchived: card?.archived ?? false,
+    canWriteSubject: card !== undefined && !card.archived && card.can_write,
     isLoading,
     error,
   });
@@ -93,7 +93,7 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   ...cardTestMutations,
   editor: {
     getNowDescription: () =>
-      t`The query reads this as the current time, so relative dates, such as "last 30 days", count from it. SQL written in this test reads the real current time.`,
+      t`The query reads this as the current time, so relative dates, such as "last 30 days", count from it. Queries written in SQL, or built on a SQL question, can't use it. SQL in this test's inputs and checks reads the real current time.`,
     hasParameters: false,
     checkKinds: ["rows", "sql", "empty"],
     getInputsDescription: () =>

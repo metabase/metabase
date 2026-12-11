@@ -2,14 +2,12 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
-import { getErrorMessage } from "metabase/api/utils";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import {
   PaneHeader,
   PaneHeaderActions,
   PanelHeaderTitle,
 } from "metabase/common/data-studio/components/PaneHeader";
-import { useMetadataToasts } from "metabase/common/hooks";
 import { useNavigate } from "metabase/router";
 import {
   Alert,
@@ -22,7 +20,6 @@ import {
 } from "metabase/ui";
 import type { ActionTestParameters, DataTestType } from "metabase-types/api";
 
-import { trackDataTestSaved } from "../../analytics";
 import { getDataTestTypeDefinition } from "../../test-types";
 import type { DataTestByType, DataTestSubjectId } from "../../types";
 import { DataTestSection } from "../DataTestSection";
@@ -34,8 +31,8 @@ import {
   type DataTestDraft,
   getDataTestDraft,
   getDataTestDraftError,
-  getDataTestValues,
 } from "./drafts";
+import { useDataTestSave } from "./use-data-test-save";
 
 export type DataTestParametersEditorProps = {
   parameters: ActionTestParameters;
@@ -61,56 +58,17 @@ export function DataTestEditor<K extends DataTestType>({
   const { editor } = definition;
   const navigate = useNavigate();
   const { getTestUrl, getTestListUrl } = definition.useTestUrls();
-  const { sendSuccessToast } = useMetadataToasts();
-  const [createTest, { isLoading: isCreating }] =
-    definition.useCreateTestMutation();
-  const [updateTest, { isLoading: isUpdating }] =
-    definition.useUpdateTestMutation();
+  const { saveTest, saveError, clearSaveError, isSaving, isSaved } =
+    useDataTestSave({ testType, subjectId, test });
   const [initialDraft] = useState(() => getDataTestDraft(test, editor));
   const [draft, setDraft] = useState(initialDraft);
-  const [saveError, setSaveError] = useState<string>();
-  const [savedTestUrl, setSavedTestUrl] = useState<string>();
-  const errorRef = useRef<HTMLDivElement>(null);
 
   const isNew = test === undefined;
-  const isSaving = isCreating || isUpdating;
   const isDirty = !_.isEqual(draft, initialDraft);
   const draftError = getDataTestDraftError(draft);
 
-  useEffect(() => {
-    if (savedTestUrl !== undefined) {
-      navigate(savedTestUrl);
-    }
-  }, [savedTestUrl, navigate]);
-
-  useEffect(() => {
-    if (saveError !== undefined) {
-      errorRef.current?.scrollIntoView({ block: "center" });
-    }
-  }, [saveError]);
-
   const updateDraft = (changes: Partial<DataTestDraft>) =>
     setDraft((current) => ({ ...current, ...changes }));
-
-  const handleSave = async () => {
-    const values = getDataTestValues(draft, editor);
-    const { data: savedTest, error } = isNew
-      ? await createTest(subjectId, values)
-      : await updateTest(test.id, values);
-    trackDataTestSaved({
-      testType,
-      testId: savedTest?.id ?? test?.id ?? null,
-      isNew,
-      result: savedTest !== undefined ? "success" : "failure",
-    });
-    if (savedTest === undefined) {
-      setSaveError(getErrorMessage(error, t`Failed to save the test`));
-      return;
-    }
-    setSaveError(undefined);
-    sendSuccessToast(isNew ? t`Test created` : t`Test saved`);
-    setSavedTestUrl(getTestUrl(savedTest));
-  };
 
   const handleCancel = () =>
     navigate(isNew ? getTestListUrl(subjectId) : getTestUrl(test));
@@ -132,7 +90,7 @@ export function DataTestEditor<K extends DataTestType>({
             isDirty={isNew || isDirty}
             isSaving={isSaving}
             alwaysVisible
-            onSave={handleSave}
+            onSave={() => saveTest(draft)}
             onCancel={handleCancel}
           />
         }
@@ -140,38 +98,9 @@ export function DataTestEditor<K extends DataTestType>({
       />
       <Stack gap="xl" maw={1200} data-testid="data-test-editor">
         {saveError !== undefined && (
-          <Box ref={errorRef}>
-            <Alert
-              color="error"
-              icon={<Icon name="warning" />}
-              title={t`The test wasn't saved`}
-              withCloseButton
-              onClose={() => setSaveError(undefined)}
-            >
-              {saveError}
-            </Alert>
-          </Box>
+          <DataTestSaveError message={saveError} onClose={clearSaveError} />
         )}
-        <Card withBorder px="lg" py="md">
-          <Stack gap="md">
-            <TextInput
-              label={t`Name`}
-              placeholder={t`Keeps only paid orders`}
-              value={draft.name}
-              onChange={(event) => updateDraft({ name: event.target.value })}
-            />
-            <Textarea
-              label={t`Description`}
-              placeholder={t`What this test checks`}
-              autosize
-              minRows={2}
-              value={draft.description}
-              onChange={(event) =>
-                updateDraft({ description: event.target.value })
-              }
-            />
-          </Stack>
-        </Card>
+        <DataTestNameFields draft={draft} onChange={updateDraft} />
         {editor.getNowDescription !== null && (
           <DataTestSection
             label={t`Current time`}
@@ -199,9 +128,64 @@ export function DataTestEditor<K extends DataTestType>({
           onChange={(checks) => updateDraft({ checks })}
         />
       </Stack>
-      <LeaveRouteConfirmModal
-        isEnabled={isDirty && !isSaving && savedTestUrl === undefined}
-      />
+      <LeaveRouteConfirmModal isEnabled={isDirty && !isSaving && !isSaved} />
     </>
+  );
+}
+
+function DataTestSaveError({
+  message,
+  onClose,
+}: {
+  message: string;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: "center" });
+  }, [message]);
+
+  return (
+    <Box ref={ref}>
+      <Alert
+        color="error"
+        icon={<Icon name="warning" />}
+        title={t`The test wasn't saved`}
+        withCloseButton
+        onClose={onClose}
+      >
+        {message}
+      </Alert>
+    </Box>
+  );
+}
+
+function DataTestNameFields({
+  draft,
+  onChange,
+}: {
+  draft: DataTestDraft;
+  onChange: (changes: Partial<DataTestDraft>) => void;
+}) {
+  return (
+    <Card withBorder px="lg" py="md">
+      <Stack gap="md">
+        <TextInput
+          label={t`Name`}
+          placeholder={t`Keeps only paid orders`}
+          value={draft.name}
+          onChange={(event) => onChange({ name: event.target.value })}
+        />
+        <Textarea
+          label={t`Description`}
+          placeholder={t`What this test checks`}
+          autosize
+          minRows={2}
+          value={draft.description}
+          onChange={(event) => onChange({ description: event.target.value })}
+        />
+      </Stack>
+    </Card>
   );
 }

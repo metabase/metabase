@@ -66,7 +66,7 @@ describe(
         .should("have.length", 2);
     });
 
-    it("creates, edits and deletes a test from the Tests tab", () => {
+    it("creates a test from the Tests tab, then edits and deletes it from its menu", () => {
       cy.get<number>("@transformId").then((transformId) =>
         cy.visit(`/data-studio/transforms/${transformId}/tests`),
       );
@@ -78,14 +78,20 @@ describe(
       H.main().findByLabelText("Name").type("Keeps the duck");
       H.main().findByLabelText("Schema").type(TARGET_SCHEMA);
       H.main().findByLabelText("Table").type(SOURCE_TABLE);
-      fillRows(H.main().findAllByTestId("data-test-input").first(), [
-        "Duck",
-        "20",
-      ]);
-      fillRows(H.main().findAllByTestId("data-test-check").first(), [
-        "Duck",
-        "20",
-      ]);
+      fillRows(
+        H.main()
+          .findAllByTestId("data-test-input")
+          .should("have.length", 1)
+          .first(),
+        ["Duck", "20"],
+      );
+      fillRows(
+        H.main()
+          .findAllByTestId("data-test-check")
+          .should("have.length", 1)
+          .first(),
+        ["Duck", "20"],
+      );
       H.main().findByRole("button", { name: "Save" }).click();
       H.undoToast().should("contain.text", "Test created");
       H.expectUnstructuredSnowplowEvent({
@@ -111,6 +117,11 @@ describe(
       H.main().findByLabelText("Name").clear().type("Keeps only the duck");
       H.main().findByRole("button", { name: "Save" }).click();
       H.undoToast().should("contain.text", "Test saved");
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_test_updated",
+        event_detail: "transform",
+        result: "success",
+      });
       H.main().findAllByText("Keeps only the duck").should("not.be.empty");
 
       cy.log("delete the test");
@@ -119,8 +130,9 @@ describe(
         .findByRole("menuitem", { name: /Delete test/ })
         .click();
       H.modal().findByRole("button", { name: "Delete" }).click();
-      H.main().findByText("Keeps only the duck").should("not.exist");
-      H.main().findByText(TEST_NAME).should("be.visible");
+      H.main()
+        .should("contain", TEST_NAME)
+        .and("not.contain", "Keeps only the duck");
       H.expectUnstructuredSnowplowEvent({
         event: "data_test_deleted",
         event_detail: "transform",

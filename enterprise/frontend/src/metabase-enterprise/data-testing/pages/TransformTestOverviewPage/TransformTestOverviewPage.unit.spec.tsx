@@ -280,7 +280,7 @@ describe("TransformTestOverviewPage", () => {
   });
 
   it("keeps the test and shows why it couldn't be deleted", async () => {
-    setup();
+    const { router } = setup();
     setupDeleteDataTestEndpointError("transform", 2, {
       status: 400,
       body: { message: "The test is locked" },
@@ -300,6 +300,10 @@ describe("TransformTestOverviewPage", () => {
     expect(
       await within(modal).findByText("The test is locked"),
     ).toBeInTheDocument();
+    expect(router?.location.pathname).toBe(Urls.transformTest(1, 2));
+    expect(
+      screen.getAllByText("Refunded orders are excluded"),
+    ).not.toHaveLength(0);
   });
 
   it("doesn't offer to edit tests of a transform the user can't edit", async () => {

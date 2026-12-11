@@ -6,12 +6,12 @@ import type { DataTestCanEditResult } from "../types";
 
 export function useDatabaseCanEditTests({
   databaseId,
-  isArchived,
+  canWriteSubject,
   isLoading: isLoadingSubject,
   error: subjectError,
 }: {
   databaseId: DatabaseId | undefined;
-  isArchived: boolean;
+  canWriteSubject: boolean;
   isLoading: boolean;
   error?: unknown;
 }): DataTestCanEditResult {
@@ -24,8 +24,8 @@ export function useDatabaseCanEditTests({
 
   return {
     canEdit:
+      canWriteSubject &&
       database !== undefined &&
-      !isArchived &&
       hasNativeWritePermissions(database),
     isLoading: isLoadingSubject || isLoadingDatabases,
     error: subjectError ?? databasesError,

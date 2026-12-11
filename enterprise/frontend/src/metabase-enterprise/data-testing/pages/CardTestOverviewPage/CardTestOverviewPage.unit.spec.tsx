@@ -5,6 +5,7 @@ import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
+  setupDeleteDataTestEndpoint,
   setupGetCardEndpoint,
   setupGetCardEndpointError,
   setupGetDataTestEndpoint,
@@ -59,6 +60,7 @@ type SetupOpts = {
     body: { message: string; "error-code": string };
   };
   isTransformsMeterLocked?: boolean;
+  canWriteCard?: boolean;
 };
 
 function setup({
@@ -70,6 +72,7 @@ function setup({
   initialRoute = Urls.dataStudioMetricTest(1, test.id),
   runError,
   isTransformsMeterLocked = false,
+  canWriteCard = true,
 }: SetupOpts = {}) {
   let currentTest = test;
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -77,7 +80,13 @@ function setup({
     collections: [createMockCollection({ id: "root" })],
   });
   setupCardEndpoints(
-    createMockCard({ id: 1, type: "metric", name: "Revenue", database_id: 1 }),
+    createMockCard({
+      id: 1,
+      type: "metric",
+      name: "Revenue",
+      database_id: 1,
+      can_write: canWriteCard,
+    }),
   );
   setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupGetDataTestEndpointWithResponse("card", test.id, () => currentTest);
@@ -431,6 +440,65 @@ describe("CardTestOverviewPage", () => {
     expect(
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
+  });
+
+  it("links to editing and deleting the test from the test menu", async () => {
+    setup();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Test options" }),
+    );
+
+    expect(
+      await screen.findByRole("menuitem", { name: /Edit test/ }),
+    ).toHaveAttribute(
+      "href",
+      Urls.dataTestEdit(Urls.dataStudioMetricTest(1, 2)),
+    );
+    expect(
+      screen.getByRole("menuitem", { name: /Delete test/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("deletes the test from the test menu and goes back to the metric tests", async () => {
+    const { router } = setup();
+    setupDeleteDataTestEndpoint("card", 2);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Test options" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Delete test/ }),
+    );
+    const modal = await screen.findByRole("dialog", {
+      name: "Delete Revenue ignores refunds?",
+    });
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Delete" }),
+    );
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(Urls.dataStudioMetricTestList(1)),
+    );
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/card-test/2", {
+        method: "DELETE",
+      }),
+    ).toBe(true);
+  });
+
+  it("doesn't offer to edit tests of a metric the user can't edit", async () => {
+    setup({ canWriteCard: false });
+
+    expect(
+      await screen.findByRole("link", { name: "Revenue" }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(fetchMock.callHistory.called("path:/api/database")).toBe(true),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Test options" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the rows that stand in for the input tables", async () => {

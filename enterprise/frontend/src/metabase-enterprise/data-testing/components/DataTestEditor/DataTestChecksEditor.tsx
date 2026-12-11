@@ -80,9 +80,9 @@ function getCheckKindLabel(kind: DataTestCheckKind) {
 function getCheckKindDescription(kind: DataTestCheckKind) {
   switch (kind) {
     case "rows":
-      return t`The output must hold exactly these rows, in any order.`;
+      return t`In the columns listed here, the output must hold exactly these rows, in any order. Other columns aren't compared.`;
     case "sql":
-      return t`The output must hold exactly the rows this query returns, in any order.`;
+      return t`In the columns this query returns, the output must hold exactly the rows it returns, in any order. Other columns aren't compared.`;
     case "empty":
       return t`This query must return no rows.`;
   }
@@ -138,14 +138,7 @@ function DataTestCheckEditor({
                 label: getCheckKindLabel(kind),
               }))}
               value={check.kind}
-              onChange={(value) => {
-                const kind = checkKinds.find(
-                  (checkKind) => checkKind === value,
-                );
-                if (kind !== undefined) {
-                  onChange({ ...check, kind });
-                }
-              }}
+              onChange={(kind) => onChange({ ...check, kind })}
             />
           </Group>
         )}
