@@ -1,3 +1,4 @@
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
 import { renameFormula } from "metabase/querying/components/FormulaEditor";
 import { Ellipsified, FixedSizeIcon } from "metabase/ui";
 import type * as Lib from "metabase-lib";
@@ -44,10 +45,14 @@ export function ValueChip({
   onRemove,
 }: ValueChipProps) {
   const wellFieldRef = useWellFieldRef();
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const isFormula = isFormulaValue(item);
   const handleRename = async (name: string) => {
     trackSummaryItemRenamed("values");
     const result = await renameFormula(query, stageIndex, item.clause, name);
+    if (!isCurrentQuery()) {
+      return;
+    }
     onChange(result.query, {
       isInPlaceColumnChange: true,
       renamedFormulas: result.renamedExpressions,

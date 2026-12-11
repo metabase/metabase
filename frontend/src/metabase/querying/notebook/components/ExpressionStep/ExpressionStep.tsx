@@ -1,6 +1,7 @@
 import { type JSX, useMemo } from "react";
 
 import { useTranslateContent } from "metabase/content-translation/hooks";
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
 import * as Lib from "metabase-lib";
 import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expression";
 
@@ -20,6 +21,7 @@ export const ExpressionStep = ({
   step,
 }: NotebookStepProps): JSX.Element => {
   const { query, stageIndex } = step;
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const tc = useTranslateContent();
 
   // A new custom column opens its popover as soon as the step appears. The
@@ -69,6 +71,7 @@ export const ExpressionStep = ({
             expressionIndex={expressionIndex}
             reportTimezone={reportTimezone}
             updateQuery={updateQuery}
+            isCurrentQuery={isCurrentQuery}
             onClose={onClose}
             readOnly={readOnly}
           />
@@ -88,6 +91,7 @@ type ExpressionPopoverProps = {
   expressionIndex: number | undefined;
   reportTimezone: string;
   updateQuery: (query: Lib.Query) => Promise<void>;
+  isCurrentQuery: () => boolean;
   onClose: () => void;
   readOnly?: boolean;
 };
@@ -99,6 +103,7 @@ function ExpressionPopover({
   expressionIndex,
   reportTimezone,
   updateQuery,
+  isCurrentQuery,
   onClose,
   readOnly,
 }: ExpressionPopoverProps) {
@@ -143,6 +148,9 @@ function ExpressionPopover({
           ? { type: "expression", index: expressionIndex }
           : undefined,
       );
+      if (!isCurrentQuery()) {
+        return;
+      }
       updateQuery(result.query);
     } else {
       const nextQuery = Lib.expression(

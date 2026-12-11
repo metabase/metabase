@@ -5,6 +5,7 @@ import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
 import { AggregationPicker } from "metabase/querying/common/components/AggregationPicker";
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
 import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
@@ -19,6 +20,7 @@ export function AggregateStep({
   updateQuery,
 }: NotebookStepProps) {
   const { question, stageIndex } = step;
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const isMetric = question.type() === "metric";
   const tc = useTranslateContent();
   const { locale } = useLocale();
@@ -73,6 +75,7 @@ export function AggregateStep({
           clause={aggregation}
           clauseIndex={index}
           onQueryChange={updateQuery}
+          isCurrentQuery={isCurrentQuery}
           onClose={onClose}
           readOnly={readOnly}
         />
@@ -90,6 +93,7 @@ interface AggregationPopoverProps {
   clause?: Lib.AggregationClause;
   clauseIndex?: number;
   onQueryChange: (query: Lib.Query) => void;
+  isCurrentQuery: () => boolean;
   onClose: () => void;
   readOnly?: boolean;
 }
@@ -100,6 +104,7 @@ function AggregationPopover({
   clause,
   clauseIndex,
   onQueryChange,
+  isCurrentQuery,
   onClose,
   readOnly,
 }: AggregationPopoverProps) {
@@ -134,6 +139,9 @@ function AggregationPopover({
       type: "aggregation",
       index: clauseIndex,
     });
+    if (!isCurrentQuery()) {
+      return;
+    }
     onQueryChange(result.query);
   };
 

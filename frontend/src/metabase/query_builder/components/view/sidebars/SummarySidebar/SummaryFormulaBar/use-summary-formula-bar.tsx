@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import { hasFeature } from "metabase/databases";
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
 import {
   type NamedExpression,
   isDefaultFormulaName,
@@ -39,6 +40,7 @@ export function useSummaryFormulaBar({
   onEdit,
 }: SummaryFormulaBarOptions) {
   const slot = useFormulaBarSlot();
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const draftChipRef = useRef<DraftFormulaChipHandle>(null);
   const editorSource = useEditorSource();
   const { draft, isActive, open, close, isCurrent, updateEditOriginal } =
@@ -75,6 +77,9 @@ export function useSummaryFormulaBar({
   );
 
   const handleSubmit = (expression: NamedExpression) => {
+    if (!isCurrentQuery()) {
+      return;
+    }
     if (openDraft?.kind === "new") {
       onAdd(
         addSummaryFormula(query, stageIndex, openDraft.wellId, expression),
@@ -94,7 +99,11 @@ export function useSummaryFormulaBar({
           openFormula,
           expression,
           original.hasCustomName,
-        ).then((result) => onEdit(result.query, result.options));
+        ).then((result) => {
+          if (isCurrentQuery()) {
+            onEdit(result.query, result.options);
+          }
+        });
       }
     }
     close();
