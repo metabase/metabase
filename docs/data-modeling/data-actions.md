@@ -138,6 +138,7 @@ Only admins can create, edit, move, archive, or unarchive data actions and their
 
 - [Data Studio](./data-studio.md)
 - [Data apps](../data-apps/start.md)
+- [Data tests](./tools/data-tests.md)
 - [Introduction to model actions](./models/actions/introduction.md)
 - [Basic actions](./models/actions/basic.md)
 - [Custom actions](./models/actions/custom.md)
