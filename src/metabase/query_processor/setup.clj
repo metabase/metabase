@@ -199,6 +199,17 @@
         (setting/with-database db
           (f query))))))
 
+(mu/defn- do-with-database-log-context :- fn?
+  "Puts the id and the name of the database of the query in the log context, so each event that the query logs on
+  this thread names it. That includes the query error that
+  [[metabase.query-processor.middleware.catch-exceptions/catch-exceptions]] logs."
+  [f :- fn?]
+  (fn [query]
+    (if (= (query-type query) :internal)
+      (f query)
+      (driver.u/with-database-log-context (lib.metadata/database (qp.store/metadata-provider))
+        (f query)))))
+
 (defonce ^:private query-timeout-executor
   ;; one daemon thread for the whole JVM; the scheduled work is a single non-blocking `a/put!`.
   ;; `setRemoveOnCancelPolicy` makes cancelled tasks leave the queue immediately instead of at their deadline.
@@ -264,6 +275,7 @@
     (middleware (f query)) => (f query)"
   [#'do-with-canceled-chan
    #'do-with-database-local-settings
+   #'do-with-database-log-context
    #'do-with-driver
    #'do-with-metadata-provider
    #'do-with-resolved-database])

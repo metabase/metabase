@@ -66,6 +66,7 @@
   (:import
    (java.sql Connection)
    (java.util.concurrent CountDownLatch Executors)
+   (org.apache.logging.log4j ThreadContext)
    (org.quartz JobDetail TriggerKey)))
 
 (set! *warn-on-reflection* true)
@@ -3961,3 +3962,31 @@
                          (request-statement-count :get 200 path)))]
           (is (= (counts ["S0" "S1"])
                  (counts ["S0" "S1" "S2" "S3" "S4" "S5" "S6" "S7"]))))))))
+
+(deftest connection-test-log-context-test
+  (testing "each connection test of an endpoint runs with the database in the log context"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
+      (let [seen    (atom [])
+            in-db   {"mb-db-id" (str db-id), "mb-db-name" "Remote"}
+            request (fn [& args]
+                      (reset! seen [])
+                      (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details?
+                                                  (fn [& _]
+                                                    (swap! seen conj (select-keys (ThreadContext/getImmutableContext)
+                                                                                  ["mb-db-id" "mb-db-name"]))
+                                                    (throw (Exception. "connection refused")))]
+                        (apply mt/user-http-request :crowberto args))
+                      (distinct @seen))]
+        (testing "GET /api/database/:id/healthcheck"
+          (is (= [in-db] (request :get 200 (format "database/%d/healthcheck" db-id)))))
+        (testing "POST /api/database/:id/sync_schema"
+          (is (= [in-db] (request :post 422 (format "database/%d/sync_schema" db-id)))))
+        (testing "POST /api/database/validate with the id of a database"
+          (is (= [in-db] (request :post 200 "database/validate"
+                                  {:details {:engine "h2", :details {:db "mem:other"}, :id db-id}}))))
+        (testing "PUT /api/database/:id with new details"
+          (is (= [in-db] (request :put 400 (format "database/%d" db-id) {:details {:db "mem:other"}}))))
+        (testing "POST /api/database, before the database has an id"
+          (mt/with-model-cleanup [:model/Database]
+            (is (= [{"mb-db-name" "New"}]
+                   (request :post 400 "database" {:name "New", :engine "h2", :details {:db "mem:new"}})))))))))

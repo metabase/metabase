@@ -750,7 +750,8 @@
     (api/check (premium-features/enable-cache-granular-controls?)
                [402 (tru (str "The cache TTL database setting is only enabled if you have a premium token with the "
                               "cache granular controls feature."))]))
-  (let [details-or-error (warehouses/test-connection-details engine details)
+  (let [details-or-error (driver.u/with-database-log-context {:name name}
+                           (warehouses/test-connection-details engine details))
         valid?           (not= (:valid details-or-error) false)]
     (if valid?
       ;; no error, proceed with creation. If record is inserted successfully, publish a `:database-create` event.
@@ -824,7 +825,8 @@
                                                                      driver.settings/*allow-testing-h2-connections*)
               driver.settings/*allow-testing-sqlite-connections* (or (not engine-changed?)
                                                                      driver.settings/*allow-testing-sqlite-connections*)]
-      (redact-sensitive-details database (warehouses/test-connection-details engine details)))))
+      (redact-sensitive-details database (driver.u/with-database-log-context database
+                                           (warehouses/test-connection-details engine details))))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -982,23 +984,26 @@
         details-changed?                (some-> details-with-secrets (not= (:details existing-database)))
         write-details-changed?          (some-> write-data-details-with-secrets (not= (:write_data_details existing-database)))
         admin-details-changed?          (some-> admin-details-with-secrets (not= (:admin_details existing-database)))
+        test-connection                 (fn [engine details]
+                                          (driver.u/with-database-log-context existing-database
+                                            (warehouses/test-database-connection engine details)))
         main-conn-error                 (when (or details-changed? engine-changed?)
-                                          (warehouses/test-database-connection (or engine (:engine existing-database))
-                                                                               (or details-with-secrets (driver.conn/default-details existing-database))))
+                                          (test-connection (or engine (:engine existing-database))
+                                                           (or details-with-secrets (driver.conn/default-details existing-database))))
         write-conn-error                (when (or write-details-changed? engine-changed?)
                                           (let [would-be-database (cond-> existing-database
                                                                     details-with-secrets            (assoc :details details-with-secrets)
                                                                     write-data-details-with-secrets (assoc :write_data_details write-data-details-with-secrets))]
-                                            (warehouses/test-database-connection (or engine (:engine would-be-database))
-                                                                                 (merge (driver.conn/details-for-exact-type would-be-database :default)
-                                                                                        (driver.conn/details-for-exact-type would-be-database :write-data)))))
+                                            (test-connection (or engine (:engine would-be-database))
+                                                             (merge (driver.conn/details-for-exact-type would-be-database :default)
+                                                                    (driver.conn/details-for-exact-type would-be-database :write-data)))))
         admin-conn-error                (when (or admin-details-changed? engine-changed?)
                                           (let [would-be-database (cond-> existing-database
                                                                     details-with-secrets       (assoc :details details-with-secrets)
                                                                     admin-details-with-secrets (assoc :admin_details admin-details-with-secrets))]
-                                            (warehouses/test-database-connection (or engine (:engine would-be-database))
-                                                                                 (merge (driver.conn/details-for-exact-type would-be-database :default)
-                                                                                        (driver.conn/details-for-exact-type would-be-database :admin)))))
+                                            (test-connection (or engine (:engine would-be-database))
+                                                             (merge (driver.conn/details-for-exact-type would-be-database :default)
+                                                                    (driver.conn/details-for-exact-type would-be-database :admin)))))
         full-sync?                      (some-> is_full_sync boolean)
         on-demand?                      (boolean is_on_demand)]
     (if-let [conn-error (or main-conn-error write-conn-error admin-conn-error)]
@@ -1138,7 +1143,8 @@
                   ;; purposes of creating a new H2 database.
                   (binding [driver.settings/*allow-testing-h2-connections* true
                             driver.settings/*allow-testing-sqlite-connections* true]
-                    (driver.u/can-connect-with-details? (:engine db) (driver.conn/default-details db) :throw-exceptions))
+                    (driver.u/with-database-log-context db
+                      (driver.u/can-connect-with-details? (:engine db) (driver.conn/default-details db) :throw-exceptions)))
                   nil
                   (catch Throwable e
                     e))]
@@ -1377,7 +1383,8 @@
       ;; we only want to prevent creating new H2 databases. Testing the existing database is fine.
       (binding [driver.settings/*allow-testing-h2-connections* true
                 driver.settings/*allow-testing-sqlite-connections* true]
-        (if-let [err-map (warehouses/test-database-connection engine connection-details)]
+        (if-let [err-map (driver.u/with-database-log-context database
+                           (warehouses/test-database-connection engine connection-details))]
           (merge err-map {:status "error"})
           {:status "ok"})))))
 
