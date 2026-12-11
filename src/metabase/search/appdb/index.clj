@@ -204,20 +204,42 @@
    (when table
      (search.db/table-exists? conn (table-name table)))))
 
+(def ^:private late-initializations
+  (system/mutable-component-handle ::late-initializations (constantly {})))
+
+(defn- schedule-late-initialization!
+  []
+  (let [coordinate (search.lease/coordinates :search.engine/appdb)
+        key        [(mdb/unique-identifier) coordinate]
+        now-ns     (System/nanoTime)
+        [before]   (mc/swap-vals! late-initializations
+                                  (fn [attempts]
+                                    (let [recent (into {} (filter (fn [[_ retry-at]]
+                                                                    (or (nil? retry-at) (> retry-at now-ns))))
+                                                       attempts)]
+                                      (if (contains? recent key)
+                                        recent
+                                        (assoc recent key nil)))))]
+    (when-not (when-let [[_ retry-at] (find before key)]
+                (or (nil? retry-at) (> retry-at now-ns)))
+      (future
+        (try
+          (when-not (:active (sync-tracking-atoms!))
+            (log/warn "Triggering a late initialization of the appdb search index.")
+            (search.lease/do-with-lease coordinate
+                                        #(search.engine/init! :search.engine/appdb {:force-reset? false})
+                                        {:wait? false}))
+          (catch Exception e
+            (log/error e "The late initialization of the appdb search index failed"))
+          (finally
+            (mc/swap! late-initializations assoc key (+ (System/nanoTime) (* 5 1000000000)))))))))
+
 (defn- index-not-found!
   "Throw because no search index can serve queries. `index-state` is the tracking state before the last sync, and
   `cause` is the query failure that showed the index was gone, if any. In prod, also start to build the index."
   [index-state cause]
   (when config/is-prod?
-    (log/warn "Triggering a late initialization of the appdb search index.")
-    (future
-      (try
-        (search.lease/do-with-lease
-         (search.lease/coordinates :search.engine/appdb)
-         #(search.engine/init! :search.engine/appdb {:force-reset? false})
-         {:wait? false})
-        (catch Exception e
-          (log/error e "The late initialization of the appdb search index failed")))))
+    (schedule-late-initialization!))
   (throw (ex-info "Search Index not found."
                   {:search/index-not-found? true
                    :search-engine           :search.engine/appdb
@@ -226,8 +248,7 @@
                    :lang_code               (i18n/site-locale-string)
                    :forced-init?            config/is-prod?
                    :index-state-before      index-state
-                   :index-state-after       @indexes-component
-                   :index-metadata          (search.db/index-metadata-for-engine :appdb)}
+                   :index-state-after       @indexes-component}
                   cause)))
 
 (defn- synced-active-table!
@@ -264,9 +285,12 @@
   Inside a transaction, each call of `f` runs in its own savepoint on PostgreSQL, so a query of a missing table does not
   abort the caller's transaction before the sync and the retry."
   [f]
-  (let [table (or (active-table)
-                  (u/prog1 (synced-active-table! nil)
-                    (log/warn "The appdb search index was found only after a sync of the tracking state.")))]
+  (let [table (if (and config/is-prod? (nil? (:active @indexes-component)))
+                ;; The builder can hold the tracking lock across DDL and ANALYZE. Fail fast instead of queueing behind it.
+                (index-not-found! @indexes-component nil)
+                (or (active-table)
+                    (u/prog1 (synced-active-table! nil)
+                      (log/warn "The appdb search index was found only after a sync of the tracking state."))))]
     (try
       (isolate-read #(f table))
       (catch Exception e
@@ -438,6 +462,35 @@
     (catch Exception e
       (log/warnf "Failed to analyze index table %s: %s" table-name (ex-message e)))))
 
+(defn active-index-complete?
+  "Whether the current active index has a recorded successful population."
+  []
+  (or *mocking-tables*
+      (some? (search.db/active-index-completion
+              {:engine :appdb, :lang-code (i18n/site-locale-string), :version (index-version)}))))
+
+(mu/defn invalidate-completion! :- :boolean
+  "Invalidate prior completion before changing an already-active destination."
+  [rebuild :- ::search.schema/rebuild-context]
+  (if *mocking-tables*
+    true
+    (search.lease/do-with-mutation-connection
+     (fn [conn]
+       (when-not (= 1 (search.db/invalidate-active-completion! conn rebuild))
+         (throw (ex-info "Rebuild destination is no longer active" {:rebuild rebuild, :type ::destination-replaced})))
+       true))))
+
+(mu/defn complete-rebuild! :- :boolean
+  "Record successful initial or in-place population while verifying ownership and the active destination."
+  [rebuild :- ::search.schema/rebuild-context]
+  (if *mocking-tables*
+    true
+    (search.lease/do-with-mutation-connection
+     (fn [conn]
+       (when-not (= 1 (search.db/complete-rebuild! conn rebuild))
+         (throw (ex-info "Rebuild destination is no longer active" {:rebuild rebuild, :type ::destination-replaced})))
+       true))))
+
 (defn- activate-pending-table!
   [{:keys [coordinate table] :as rebuild}]
   (when (and rebuild (mdb/in-transaction?) (not *mocking-tables*))
@@ -467,9 +520,15 @@
           (when pending
             (analyze-table! pending)
             (let [active (search.lease/do-with-ddl-connection
-                          #(some-> (search-index-metadata/activate-named-pending!
-                                    % :appdb (index-version) pending)
-                                   keyword))]
+                          (fn [conn]
+                            (let [active (some-> (search-index-metadata/activate-named-pending!
+                                                  conn :appdb (index-version) pending)
+                                                 keyword)]
+                              (when rebuild
+                                (when-not (and (= active pending)
+                                               (= 1 (search.db/complete-rebuild! conn rebuild)))
+                                  (throw (ex-info "Rebuild destination is no longer pending" {:rebuild rebuild, :type ::destination-replaced}))))
+                              active)))]
               (when-not (= active pending)
                 ;; Another process replaced or retired our pending metadata between the sync and the fenced
                 ;; transaction; the table we built is left for orphan cleanup.
@@ -598,7 +657,7 @@
   Commits after each batch.
 
   A full reindex passes the `reindex-table` captured by [[index-docs!]] and writes only there.
-  Incremental and in-place updates pass nil and dual-write to the active and pending tables so an
+  Incremental updates pass nil and dual-write to the active and pending tables so an
   in-progress rebuild stays current."
   [reindex-table documents]
   ;; Protect against tests that nuke the appdb
@@ -676,6 +735,7 @@
        (transduce (comp (partition-all insert-batch-size)
                         (map (partial batch-update! reindex-table)))
                   (partial merge-with +)
+                  {}
                   document-reducible)))))
 
 (defmethod search.engine/update! :search.engine/appdb [_engine document-reducible]
@@ -737,9 +797,9 @@
   ;; Be extra careful against races on initializing the setting
   (mc/with-slot-lock indexes-component
     (when-not *mocking-tables*
-      ;; A lease covers one locale and version, while the table cache is shared by the process.
-      (when (or (search.lease/leased?) (nil? (active-table)))
-        (sync-tracking-atoms!)))
+      ;; A rebuild writes to the table this returns, and checks the metadata says it is still active.
+      ;; The tracked state can lag the metadata for minutes, so read the metadata.
+      (sync-tracking-atoms!))
     (when (or force-reset? (not (exists? (active-table))))
       (reset-index!))))
 

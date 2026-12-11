@@ -5,11 +5,17 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.schema-migrations-test.impl :as migrations.impl]
+   [metabase.config.core :as config]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.search.appdb.index :as search.index]
+   [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.search.lease :as lease]
    [metabase.search.models.search-index-metadata :as search-index-metadata]
+   [metabase.search.spec :as search.spec]
    [metabase.test :as mt]
    [metabase.test.util :as tu]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
@@ -1081,6 +1087,119 @@
     (testing "an initialization without a reset keeps the active engines' order"
       (is (nil? (init! nil)))
       (is (= [[:search.engine/semantic false] [:search.engine/appdb false]] @inits)))))
+
+(defn- find-lease-test-collection [collection-id]
+  (some #(when (= collection-id (:id %)) %)
+        (:data (mt/user-http-request :crowberto :get 200 "search"
+                                     :q "lease baseline" :models ["collection"] :search_engine "appdb"))))
+
+(deftest ^:synchronized live-lease-contention-and-staged-recovery-test
+  (when (= :postgres (mdb/db-type))
+    (let [handle (search.index/indexes-handle)
+          sweep! (mt/original-fn #'search.index/delete-obsolete-tables!)]
+      (mc/with-bindings {handle nil}
+        (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
+                                    search.index/delete-obsolete-tables!
+                                    (fn []
+                                      (is (not (Thread/holdsLock (mc/slot-lock handle)))
+                                          "orphan cleanup leaves the index tracking lock available")
+                                      (sweep!))]
+          (let [collection-id (binding [search.ingestion/*disable-updates* true]
+                                (t2/insert-returning-pk! :model/Collection
+                                                         {:location "/", :name "lease baseline"}))]
+            (search/init-index!)
+            (is (some? (find-lease-test-collection collection-id)))
+            (let [active-table (search.index/active-table)
+                  {:keys [coordinate]} (search.index/rebuild-context active-table)
+                  completed-at (search.db/active-index-completion coordinate)
+                  claim (lease/try-acquire! (lease/coordinates :search.engine/appdb))]
+              (try
+                (is (some? claim))
+                (is (= "search-index-busy"
+                       (:error-code (u/with-timeout (u/seconds->ms 15)
+                                      (mt/user-http-request :crowberto :post 409 "search/re-init")))))
+                (is (= completed-at (search.db/active-index-completion coordinate)))
+                (finally
+                  (when claim
+                    (lease/release! claim))))
+              (let [activate! (mt/original-fn #'search.index/activate-table!)]
+                (mt/with-dynamic-fn-redefs [search.index/activate-table!
+                                            (fn [rebuild]
+                                              (is (= active-table (search.index/active-table)))
+                                              (is (some? (find-lease-test-collection collection-id)))
+                                              (activate! rebuild))]
+                  (is (map? @(search/reindex! {:async? false})))))
+              (is (not= active-table (search.index/active-table)))
+              (is (t/before? completed-at (search.db/active-index-completion coordinate)))
+              (is (some? (find-lease-test-collection collection-id))))))))))
+
+(deftest ^:synchronized first-build-publishes-only-a-complete-index-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (let [handle (search.index/indexes-handle)]
+      (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
+        (mc/with-bindings {handle nil}
+          (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])]
+            (let [version       (search.index/index-version)
+                  title         "First build fixture"
+                  collection-id (binding [search.ingestion/*disable-updates* true]
+                                  (t2/insert-returning-pk! :model/Collection {:location "/", :name title}))]
+              (try
+                (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
+                                            (fn []
+                                              (is (nil? (search.index/active-table)))
+                                              (is (some? (#'search.index/pending-table)))
+                                              (throw (ex-info "First population interrupted" {})))]
+                  (is (thrown-with-msg? Exception #"First population interrupted" (search/init-index!))))
+                (is (nil? (search.index/active-table)))
+                (with-redefs [specialization/table-complete? (constantly false)]
+                  (is (thrown-with-msg? Exception #"could not be activated" (search/init-index!))))
+                (is (nil? (search.index/active-table)))
+                (let [abandoned (#'search.index/pending-table)]
+                  (is (some? abandoned))
+                  (search/init-index!)
+                  (is (not (search.index/exists? abandoned))))
+                (let [active (search.index/active-table)
+                      {:keys [coordinate]} (search.index/rebuild-context active)
+                      response (mt/user-http-request :crowberto :get 200 "search"
+                                                     :q title :models ["collection"] :search_engine "appdb")]
+                  (is (some? (search.db/active-index-completion coordinate)))
+                  (is (= "search.engine/appdb" (:engine response)))
+                  (is (= [collection-id] (mapv :id (:data response)))))
+                (finally
+                  (binding [search.ingestion/*disable-updates* true]
+                    (t2/delete! :model/Collection :id collection-id))
+                  (search-index-metadata/delete-search-index-metadata-for-version! version)
+                  (search.index/delete-obsolete-tables!))))))))))
+
+(deftest ^:synchronized missing-active-index-does-not-block-or-repeat-refresh-test
+  (let [attempts (atom 0)
+        entered  (promise)
+        finished (promise)
+        release  (promise)]
+    (mc/with-bindings {(search.index/indexes-handle)     nil
+                       @#'search.index/late-initializations {}}
+      (with-redefs [config/is-prod? true]
+        (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms!
+                                    (fn [& _]
+                                      (swap! attempts inc)
+                                      (deliver entered true)
+                                      (deref release 10000 nil)
+                                      (deliver finished true)
+                                      {:active :ready})]
+          (try
+            (let [requests (doall
+                            (repeatedly 5
+                                        #(future
+                                           (try
+                                             (search.index/do-with-active-table identity)
+                                             (catch Exception e
+                                               (:search/index-not-found? (ex-data e)))))))]
+              (is (true? (deref entered 5000 false)))
+              (is (= (repeat 5 true) (mapv #(deref % 5000 ::blocked) requests)))
+              (is (= 1 @attempts)))
+            (finally
+              (deliver release true)
+              (deref finished 5000 nil))))))))
 
 (deftest release-restore-wait-is-bounded-test
   (let [coordinate (coordinate)

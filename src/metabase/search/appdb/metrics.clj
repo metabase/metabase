@@ -1,11 +1,50 @@
 (ns metabase.search.appdb.metrics
   "Prometheus instrumentation for the appdb search engine."
   (:require
+   [java-time.api :as t]
    [metabase.analytics-interface.core :as analytics.interface]
    [metabase.analytics.core :as analytics]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.appdb.specialization.api :as specialization]
-   [metabase.search.engine :as search.engine]))
+   [metabase.search.db :as search.db]
+   [metabase.search.engine :as search.engine]
+   [metabase.util.i18n :as i18n]))
+
+(set! *warn-on-reflection* true)
+
+(defn- collect-freshness! []
+  ;; Resolving the engines and the version reads settings, which can fail like the completion read.
+  (let [{:keys [coordinate error]} (try
+                                     {:coordinate (when (some #{:search.engine/appdb} (search.engine/active-engines))
+                                                    {:engine    :appdb
+                                                     :lang-code (i18n/site-locale-string)
+                                                     :version   (search.index/index-version)})}
+                                     (catch Exception e
+                                       {:error e}))
+        lookup                     (when coordinate
+                                     (try
+                                       {:completed (search.db/active-index-completion coordinate)}
+                                       (catch Exception e
+                                         {:error e})))]
+    ;; Keep the previous samples visible while the database read is in flight.
+    (analytics.interface/clear! :metabase-search/last-successful-reindex-timestamp-seconds)
+    (analytics.interface/clear! :metabase-search/appdb-freshness-lookup-success)
+    ;; Without a coordinate there are no labels to report the failure under, so its samples are just gone.
+    (when error
+      (throw error))
+    (when coordinate
+      (let [labels {:engine "appdb", :locale (:lang-code coordinate), :version (:version coordinate)}
+            {:keys [completed error]} lookup]
+        (when completed
+          (analytics.interface/set-gauge! :metabase-search/last-successful-reindex-timestamp-seconds
+                                          labels
+                                          (/ (.toEpochMilli ^java.time.Instant (t/instant completed)) 1000.0)))
+        (analytics.interface/set-gauge! :metabase-search/appdb-freshness-lookup-success labels (if error 0 1))
+        (when error
+          (throw error))))))
+
+(defmethod analytics/pull-collector ::freshness [_]
+  {:f collect-freshness!, :min-interval-s 60})
 
 (defn- active-index-size
   []

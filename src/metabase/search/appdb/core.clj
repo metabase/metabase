@@ -171,28 +171,42 @@
   [search-ctx model id]
   (appdb-diagnose search-ctx model id))
 
-(defn- populate-index!
-  [context rebuild failure-policy]
+(defn- populate-index! [rebuild failure-policy]
   (binding [search.ingestion/*fail-on-error* failure-policy]
-    (search.index/index-docs! context (search.ingestion/searchable-documents) rebuild)))
+    (search.index/index-docs! :search/reindexing (search.ingestion/searchable-documents) rebuild)))
 
 (defmethod search.engine/init! :search.engine/appdb
-  [_ {:keys [re-populate?] :as opts}]
+  [_ {:keys [force-reset? re-populate?] :as opts}]
   (let [index-created (search.index/when-index-created)]
-    (if (and index-created (< 3 (t/time-between (t/instant index-created) (t/instant) :days)))
+    (cond
+      (and index-created (< 3 (t/time-between (t/instant index-created) (t/instant) :days)))
       (do
         (log/info "Forcing early reindex because existing index is old")
         (search.engine/reindex! :search.engine/appdb {}))
+
+      (search.lease/leased?)
+      (when (or force-reset? re-populate?
+                (not (search.index/exists? (search.index/active-table)))
+                (not (search.index/active-index-complete?)))
+        (search.engine/reindex! :search.engine/appdb {}))
+
+      :else
       (let [created? (search.index/ensure-ready! opts)]
         (when created?
           ;; A reset may have orphaned the pending table it replaced. Drop it before populating, so a node still
           ;; writing to it finds it gone.
           (search.index/delete-obsolete-tables!))
-        (when (or created? re-populate?)
+        (when (or created? re-populate? (not (search.index/active-index-complete?)))
           (log/info "Populating index")
-          ;; The table is already active, so aborting on a batch that can never be written would only leave search on
-          ;; a partly filled index.
-          (populate-index! (if created? :search/reindexing :search/updating) nil :except-writes))))))
+          ;; Skip a batch that can never be written, so the later batches are indexed and completion is recorded; the
+          ;; skipped-batch counter reports the gap. Aborting would leave search querying a partly filled active table,
+          ;; and each later initialization would retry and stop at the same batch.
+          (let [rebuild (search.index/rebuild-context (search.index/active-table))]
+            (search.index/invalidate-completion! rebuild)
+            (when-not created?
+              (search.index/clear-active-table! (:table rebuild)))
+            (u/prog1 (populate-index! rebuild :except-writes)
+              (search.index/complete-rebuild! rebuild))))))))
 
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
   (search.index/sync-from-restored-db!))
@@ -200,22 +214,28 @@
 (defmethod search.engine/reindex! :search.engine/appdb
   [_ {:keys [in-place?]}]
   (try
-    (search.index/ensure-ready!)
-    (let [table (if in-place?
-                  (search.index/active-table)
-                  (search.index/maybe-create-pending!))]
+    (let [leased-staged? (and (search.lease/leased?) (not in-place?))
+          _              (when-not leased-staged?
+                           (search.index/ensure-ready!))
+          table          (if in-place?
+                           (search.index/active-table)
+                           (search.index/maybe-create-pending!))]
       (when-not table
         (throw (ex-info "No destination for search rebuild" {})))
       ;; A reset, or the fresh pending table a leased rebuild always creates, orphans the pending table it replaced.
       ;; Drop it before populating, so a node still writing to it finds it gone.
       (search.index/delete-obsolete-tables!)
-      (when in-place?
-        (search.index/clear-active-table! table))
       (let [rebuild (search.index/rebuild-context table)]
-        (u/prog1 (populate-index! :search/reindexing rebuild true)
-          (when-not in-place?
-            (search.index/activate-table! rebuild)
-            (search.index/delete-obsolete-tables!)))))
+        (when in-place?
+          (search.index/invalidate-completion! rebuild)
+          (search.index/clear-active-table! table))
+        (u/prog1 (populate-index! rebuild true)
+          (if in-place?
+            (search.index/complete-rebuild! rebuild)
+            (do
+              (when-not (search.index/activate-table! rebuild)
+                (throw (ex-info "Search rebuild destination could not be activated" {:rebuild rebuild})))
+              (search.index/delete-obsolete-tables!))))))
     (catch Throwable e
       (if (search.lease/expected-abort? e)
         (log/infof "App-db reindex stopped safely: %s" (ex-message e))
