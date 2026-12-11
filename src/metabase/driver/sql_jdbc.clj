@@ -165,6 +165,10 @@
   [driver database table]
   (sql-jdbc.sync/describe-table-indexes driver database table))
 
+(defmethod driver/describe-table-constraints :sql-jdbc
+  [driver database & {:as options}]
+  (sql-jdbc.sync/describe-table-constraints driver database options))
+
 (defmethod sql.qp/cast-temporal-string [:sql-jdbc :Coercion/ISO8601->DateTime]
   [_driver _semantic_type expr]
   (h2x/->timestamp expr))

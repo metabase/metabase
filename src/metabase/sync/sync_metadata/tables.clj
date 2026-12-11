@@ -113,7 +113,13 @@
    [:initial_sync_status     {:optional true} [:maybe :string]]
    [:field_order             {:optional true} [:maybe :keyword]]
    [:data_source             {:optional true} [:maybe :keyword]]
-   [:data_authority          {:optional true} [:maybe :keyword]]])
+   [:data_authority          {:optional true} [:maybe :keyword]]
+   [:table_type              {:optional true} [:maybe [:enum "table" "view" "materialized_view" "dynamic_table" "external_table" "foreign_table" "other"]]]
+   [:view_definition         {:optional true} [:maybe :string]]
+   [:estimated_bytes         {:optional true} [:maybe :int]]
+   [:table_last_altered_at   {:optional true} [:maybe ms/TemporalInstant]]
+   [:partition_by            {:optional true} [:maybe :string]]
+   [:clustering_columns      {:optional true} [:maybe [:sequential :string]]]])
 
 (def ^:private TableMetadataOrInstance
   "Either a [[TableMetadata]] fresh from the driver or a Table row."
@@ -169,6 +175,8 @@
                                        (warehouse-schema.humanization/name->human-readable-name (:name table)))
           :name                    (:name table)
           :is_writable             (:is_writable table)}
+         (u/select-keys-when table :non-nil #{:estimated_row_count :table_type :view_definition :estimated_bytes
+                                              :table_last_altered_at :partition_by :clustering_columns})
          (when (:field_order table)
            {:field_order (:field_order table)})
          (when (:data_source table)
@@ -286,7 +294,14 @@
     (table/update-tables! (for [id (vec table-ids)] {:id id :active false}))))
 
 (def ^:private keys-to-update
-  [:description :database_require_filter :estimated_row_count :visibility_type :initial_sync_status :is_writable])
+  [:description :database_require_filter :estimated_row_count :visibility_type :initial_sync_status :is_writable
+   :table_type :view_definition :estimated_bytes :table_last_altered_at :partition_by :clustering_columns])
+
+(defn- temporal-epoch-ms [v]
+  (when v
+    (try
+      (.toEpochMilli (t/instant v))
+      (catch Exception _ nil))))
 
 (mu/defn- table-metadata-changes
   "The changes to make to the table metadata if it has changed, as a pair of `metabase-table` and its changes, or nil
@@ -300,7 +315,21 @@
                                            (cruft-dependent-cols metabase-table metabase-database
                                                                  ::update))
                                     (select-keys keys-to-update))
-        [_ changes _]           (data/diff old-table new-table)
+        ;; clojure.data/diff diffs sequential values element-by-element ([nil "b"]), so compare clustering_columns and
+        ;; temporal instants explicitly and replace whole values when changed.
+        scalar-keys             (remove #{:clustering_columns :table_last_altered_at} keys-to-update)
+        [_ changes _]           (data/diff (select-keys old-table scalar-keys)
+                                           (select-keys new-table scalar-keys))
+        old-clustering          (some-> (:clustering_columns old-table) vec)
+        new-clustering          (some-> (:clustering_columns new-table) vec)
+        old-altered-ms          (temporal-epoch-ms (:table_last_altered_at old-table))
+        new-altered-ms          (temporal-epoch-ms (:table_last_altered_at new-table))
+        changes                 (cond-> (or changes {})
+                                  (not= old-clustering new-clustering)
+                                  (assoc :clustering_columns new-clustering)
+
+                                  (not= old-altered-ms new-altered-ms)
+                                  (assoc :table_last_altered_at (:table_last_altered_at new-table)))
         changes                 (cond-> changes
                                   ;; we only update the description if the initial state is nil
                                   ;; because don't want to override the user edited description if it exists:

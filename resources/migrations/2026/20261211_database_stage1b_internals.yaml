@@ -1,0 +1,219 @@
+## Creates metabase_database_internals, metabase_table_internals, and metabase_field_internals to store Stage 1B
+## zero-data-scan warehouse catalog internals: capability availability status, 30-day native usage, query digest joins
+## and filter columns, native table lineage, governance tags, dynamic masking policies, row-level security policies,
+## and precomputed column optimizer statistics and native enum definitions.
+
+databaseChangeLog:
+  - changeSet:
+      id: create_metabase_database_internals
+      author: salsakran
+      comment: Create metabase_database_internals for Stage 1B capability status and collection timestamp per Database
+      changes:
+        - createTable:
+            tableName: metabase_database_internals
+            remarks: Stage 1B warehouse system-catalog capability status per Database
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  remarks: Primary key of the Stage 1B Database internals record
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: db_id
+                  type: int
+                  remarks: Foreign key to metabase_database.id
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uq_metabase_database_internals_db_id
+              - column:
+                  name: capabilities
+                  type: ${text.type}
+                  remarks: JSON map of capability key to availability status, source view, and unavailability reason
+              - column:
+                  name: collected_at
+                  type: ${timestamp_type}
+                  remarks: Timestamp when Stage 1B internals were last collected for this Database
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: Timestamp when the Database internals row was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: Timestamp when the Database internals row was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+      rollback:
+        - dropTable:
+            tableName: metabase_database_internals
+
+  - changeSet:
+      id: fk_metabase_database_internals_db_id
+      author: salsakran
+      comment: Cascade delete metabase_database_internals rows when metabase_database is deleted
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_database_internals
+            baseColumnNames: db_id
+            referencedTableName: metabase_database
+            referencedColumnNames: id
+            constraintName: fk_metabase_database_internals_db_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: create_metabase_table_internals
+      author: salsakran
+      comment: Create metabase_table_internals for Stage 1B table usage, lineage, governance, and physical stats
+      changes:
+        - createTable:
+            tableName: metabase_table_internals
+            remarks: Stage 1B zero-data-scan usage, lineage, governance, and physical stats per Table
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  remarks: Primary key of the Stage 1B Table internals record
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: table_id
+                  type: int
+                  remarks: Foreign key to metabase_table.id
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uq_metabase_table_internals_table_id
+              - column:
+                  name: table_stats
+                  type: ${text.type}
+                  remarks: JSON map of engine-specific physical or optimizer table statistics
+              - column:
+                  name: usage_metadata
+                  type: ${text.type}
+                  remarks: JSON map of 30-day native read counts, distinct query users, and observed join/filter digests
+              - column:
+                  name: lineage_metadata
+                  type: ${text.type}
+                  remarks: JSON map of upstream and downstream tables reported by native warehouse lineage views
+              - column:
+                  name: governance_metadata
+                  type: ${text.type}
+                  remarks: JSON map of table governance tags and row-level security policies
+              - column:
+                  name: collected_at
+                  type: ${timestamp_type}
+                  remarks: Timestamp when Stage 1B internals were last collected for this Table
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: Timestamp when the Table internals row was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: Timestamp when the Table internals row was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+      rollback:
+        - dropTable:
+            tableName: metabase_table_internals
+
+  - changeSet:
+      id: fk_metabase_table_internals_table_id
+      author: salsakran
+      comment: Cascade delete metabase_table_internals rows when metabase_table is deleted
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_internals
+            baseColumnNames: table_id
+            referencedTableName: metabase_table
+            referencedColumnNames: id
+            constraintName: fk_metabase_table_internals_table_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: create_metabase_field_internals
+      author: salsakran
+      comment: Create metabase_field_internals for Stage 1B precomputed column stats, native enums, and masking policies
+      changes:
+        - createTable:
+            tableName: metabase_field_internals
+            remarks: Stage 1B zero-data-scan optimizer column statistics, native enums, and governance per Field
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  remarks: Primary key of the Stage 1B Field internals record
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: field_id
+                  type: int
+                  remarks: Foreign key to metabase_field.id
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uq_metabase_field_internals_field_id
+              - column:
+                  name: column_stats
+                  type: ${text.type}
+                  remarks: JSON map of precomputed null fraction, NDV estimate, MCVs, min/max, native enums, and defaults
+              - column:
+                  name: governance_metadata
+                  type: ${text.type}
+                  remarks: JSON map of column governance tags, policy tags, and dynamic masking policy metadata
+              - column:
+                  name: collected_at
+                  type: ${timestamp_type}
+                  remarks: Timestamp when Stage 1B internals were last collected for this Field
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: Timestamp when the Field internals row was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: Timestamp when the Field internals row was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+      rollback:
+        - dropTable:
+            tableName: metabase_field_internals
+
+  - changeSet:
+      id: fk_metabase_field_internals_field_id
+      author: salsakran
+      comment: Cascade delete metabase_field_internals rows when metabase_field is deleted
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_field_internals
+            baseColumnNames: field_id
+            referencedTableName: metabase_field
+            referencedColumnNames: id
+            constraintName: fk_metabase_field_internals_field_id
+            onDelete: CASCADE

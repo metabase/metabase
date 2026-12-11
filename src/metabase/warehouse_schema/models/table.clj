@@ -160,7 +160,8 @@
                              (partial mi/assert-optional-enum data-sources)
                              (some-fn keyword identity))
    ;; Warning: by using a transform to handle unexpected enum values, serialization becomes lossy
-   :data_authority          transform-data-authority})
+   :data_authority          transform-data-authority
+   :clustering_columns      mi/transform-json})
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
@@ -661,7 +662,8 @@
            :caveats :show_in_getting_started :field_order :is_upload :database_require_filter :deactivated_at
            :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
            :transform_target]
-   :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper]})
+   :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper
+           :table_type :view_definition :estimated_bytes :table_last_altered_at :partition_by :clustering_columns]})
 
 (defmethod serialization/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table
@@ -671,7 +673,9 @@
                          :database_require_filter :is_writable :data_authority :data_source :data_layer
                          :owner_email]
    :skip                [:estimated_row_count :initial_sync_status :view_count :transform_target
-                         :is_defective_duplicate :unique_table_helper]
+                         :is_defective_duplicate :unique_table_helper
+                         :table_type :view_definition :estimated_bytes :table_last_altered_at
+                         :partition_by :clustering_columns]
    :transform           {:archived_at    serialization/date-transform
                          :deactivated_at serialization/date-transform
                          :db_id          serialization/database-transform
@@ -692,7 +696,8 @@
                     :is_upload :is_writable :owner_email :owner_user_id :points_of_interest :schema
                     :show_in_getting_started :transform_target :unique_table_helper
                     :visibility_type]
-   :skip           [:view_count]
+   :skip           [:view_count :table_type :view_definition :estimated_bytes :table_last_altered_at
+                    :partition_by :clustering_columns]
    :topics         {}})
 
 (defmethod search/spec :model/Table

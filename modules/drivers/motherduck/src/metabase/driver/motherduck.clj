@@ -930,3 +930,106 @@
        (perf/mapv (fn [[column type]]
                     (apply sql-jdbc.sync/alter-table-columns-sql driver table-name {column type} opts)))
        (execute-ddl! db-id)))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                     Stage 1B Zero-Data-Scan Engine Internals                                   |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn- parse-duckdb-enum-labels
+  [raw]
+  (cond
+    (sequential? raw)
+    (into [] (map str) raw)
+
+    (instance? java.sql.Array raw)
+    (into [] (map str) (.getArray ^java.sql.Array raw))
+
+    (and (string? raw) (str/starts-with? (str/trim raw) "[") (str/ends-with? (str/trim raw) "]"))
+    (let [inner (subs (str/trim raw) 1 (dec (count (str/trim raw))))]
+      (if (str/blank? inner)
+        []
+        (->> (str/split inner #",\s*")
+             (map #(-> % str/trim (str/replace #"^'+|'+$" "") (str/replace "''" "'")))
+             vec)))
+
+    (and (string? raw) (str/starts-with? (str/trim raw) "{"))
+    (metabase.driver.postgres/parse-pg-array-literal (str/trim raw) "S")
+
+    :else nil))
+
+(defn motherduck-columns-and-enums->entries
+  "Pure helper converting DuckDB `duckdb_columns()` and `duckdb_types()` rows into Stage 1B column stats entries."
+  [col-rows enum-type-rows]
+  (let [enums-by-type (into {}
+                            (keep (fn [{:keys [schema_name type_name labels]}]
+                                    (let [parsed (parse-duckdb-enum-labels labels)]
+                                      (when (and (not (str/blank? type_name)) (seq parsed))
+                                        [[schema_name type_name] parsed]))))
+                            enum-type-rows)
+        enums-by-bare (into {}
+                            (keep (fn [[[_ tname] parsed]]
+                                    [tname parsed]))
+                            enums-by-type)]
+    (->> col-rows
+         (keep (fn [{:keys [schema_name table_name column_name data_type column_default]}]
+                 (when (and (not (str/blank? table_name)) (not (str/blank? column_name)))
+                   (let [inline-enum (when (and (string? data_type)
+                                                (re-find #"(?i)^ENUM\s*\(" (str/trim data_type)))
+                                       (let [inner (second (re-find #"(?is)^ENUM\s*\((.*)\)$" (str/trim data_type)))]
+                                         (when-not (str/blank? inner)
+                                           (->> (re-seq #"'(?:''|[^'])*'" inner)
+                                                (map #(-> % (subs 1 (dec (count %))) (str/replace "''" "'")))
+                                                vec))))
+                         enum-vals   (or (not-empty inline-enum)
+                                         (get enums-by-type [schema_name data_type])
+                                         (get enums-by-bare data_type))
+                         default-exp (not-empty (some-> column_default str str/trim))]
+                     (when (or (seq enum-vals) default-exp)
+                       (cond-> {:table-schema (not-empty schema_name)
+                                :table-name   table_name
+                                :column-name  column_name}
+                         (seq enum-vals) (assoc :native-enum-values (vec enum-vals))
+                         default-exp     (assoc :default-expression default-exp)))))))
+         vec)))
+
+(defmethod driver/describe-column-stats :motherduck
+  [driver database & {:keys [schema-names table-names]}]
+  (let [schema-allow (when (seq (remove nil? schema-names)) (set (remove nil? schema-names)))
+        table-allow  (when (seq (remove nil? table-names)) (set (remove nil? table-names)))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver database nil
+     (fn [^Connection conn]
+       (let [cols  (driver.s/collect-capability
+                    "duckdb_columns"
+                    #(jdbc/query
+                      {:connection conn}
+                      [(str "SELECT schema_name, table_name, column_name, data_type, column_default"
+                            " FROM duckdb_columns()"
+                            " WHERE database_name = current_database()")]))
+             enums (driver.s/collect-capability
+                    "duckdb_types"
+                    #(jdbc/query
+                      {:connection conn}
+                      [(str "SELECT schema_name, type_name, labels"
+                            " FROM duckdb_types()"
+                            " WHERE database_name = current_database() AND logical_type = 'ENUM'")]))
+             filtered-cols (filter (fn [{:keys [schema_name table_name]}]
+                                     (and (or (nil? schema-allow) (contains? schema-allow schema_name))
+                                          (or (nil? table-allow) (contains? table-allow table_name))))
+                                   (:rows cols))]
+         {:capabilities {"column_defaults" (:capability cols)
+                         "native_enums"    (:capability enums)}
+          :columns      (motherduck-columns-and-enums->entries filtered-cols (:rows enums))})))))
+
+;; Override inherited :postgres usage and governance hooks so MotherDuck/DuckDB does not query pg_stat_user_tables or
+;; pg_policy compatibility views.
+(defmethod driver/describe-usage-and-lineage :motherduck
+  [_driver _database & _options]
+  {:capabilities {"table_usage" {:status "unsupported"}}
+   :tables       []})
+
+(defmethod driver/describe-governance :motherduck
+  [_driver _database & _options]
+  {:capabilities {"row_access_policies" {:status "unsupported"}}
+   :tables       []
+   :columns      []})

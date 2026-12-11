@@ -23,6 +23,7 @@
   database-type->base-type
   db-default-timezone
   describe-nested-field-columns
+  enrich-active-tables
   excluded-schemas
   fallback-metadata-query
   filtered-syncable-schemas
@@ -38,10 +39,12 @@
   describe-indexes
   describe-indexes-sql
   describe-table
+  describe-table-constraints
   describe-table-fields
   describe-table-fields-xf
   describe-table-indexes
   get-catalogs
+  jdbc-table-constraints
   pattern-based-database-type->base-type
   reducible-fks-for-tables-matching-options
   reducible-table-fks-from-jdbc-metadata

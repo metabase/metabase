@@ -263,7 +263,7 @@
                          (comp (filter #(privilege-fn % :select))
                                (map (fn [table]
                                       (-> table
-                                          (dissoc :type)
+                                          driver.s/with-normalized-table-type
                                           (assoc :is_writable (privilege-fn table :write))))))
                          (sql-jdbc.sync.interface/db-tables driver metadata schema db-name-or-nil))))
               syncable-schemas)))
@@ -287,9 +287,23 @@
                        (privilege-fn table :select)))))
       (map (fn [table]
              (-> table
-                 (dissoc :type)
+                 driver.s/with-normalized-table-type
                  (assoc :is_writable (privilege-fn table :write))))))
      (sql-jdbc.sync.interface/db-tables driver (.getMetaData conn) nil db-name-or-nil))))
+
+(defn- safe-enrich-active-tables
+  [driver ^Connection conn tables]
+  (if (= (get-method sql-jdbc.sync.interface/enrich-active-tables driver)
+         (get-method sql-jdbc.sync.interface/enrich-active-tables :sql-jdbc))
+    tables
+    (let [realized (into [] tables)]
+      (if (empty? realized)
+        realized
+        (try
+          (sql-jdbc.sync.interface/enrich-active-tables driver conn realized)
+          (catch Throwable e
+            (log/debugf e "Optional Stage 1A table catalog enrichment skipped for %s: %s" driver (ex-message e))
+            realized))))))
 
 (mu/defn describe-database
   "Default implementation of [[metabase.driver/describe-database]] for SQL JDBC drivers. Uses JDBC DatabaseMetaData.
@@ -313,4 +327,7 @@
                 [inclusion-patterns
                  exclusion-patterns] (when (some? schema-filter-prop)
                                        (driver.s/db-details->schema-filter-patterns (:name schema-filter-prop) database))]
-            (reduce rf init (sql-jdbc.sync.interface/active-tables driver conn inclusion-patterns exclusion-patterns)))))))})
+            (reduce rf init (safe-enrich-active-tables
+                             driver
+                             conn
+                             (sql-jdbc.sync.interface/active-tables driver conn inclusion-patterns exclusion-patterns))))))))})

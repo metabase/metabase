@@ -126,14 +126,15 @@
 (defn- table-defaults []
   (merge
    (mt/object-defaults :model/Table)
-   {:created_at  true
-    :db_id       true
-    :entity_type :entity/GenericTable
-    :id          true
-    :archived_at false
-    :deactivated_at false
-    :updated_at  true
-    :owner_user_id false}))
+   {:created_at            true
+    :db_id                 true
+    :entity_type           :entity/GenericTable
+    :id                    true
+    :archived_at           false
+    :deactivated_at        false
+    :table_last_altered_at false
+    :updated_at            true
+    :owner_user_id         false}))
 
 (defn- field-defaults []
   (merge

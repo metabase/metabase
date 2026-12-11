@@ -224,16 +224,33 @@
                                                               :database_is_pk true}
                                                              {:name "email", :base_type "Text"}]}]}]}
               (:structure result))))
-    (testing "a column has :database_is_pk only when the database declares it the primary key"
+    (testing "a column has :database_is_pk only when the database declares it the primary key, and :pk_enforced when known"
       (let [columns (fn [fields]
                       (-> (inventory/inventory "db" [{:schema "s", :name "t", :fields fields}] :structure? true)
                           (get-in [:structure :schema_groups 0 :families 0 :columns])))]
         (is (= [{:name "id", :base_type "BigInteger", :semantic_type "PK", :pk true}
                 {:name "code", :base_type "Text", :pk true, :database_is_pk true}
+                {:name "strict_id", :base_type "Integer", :pk true, :database_is_pk true, :pk_enforced true}
+                {:name "soft_id", :base_type "Integer", :pk true, :database_is_pk true, :pk_enforced false}
                 {:name "note", :base_type "Text"}]
                (columns [{:name "id", :base_type :type/BigInteger, :semantic_type :type/PK, :database_is_pk false}
                          {:name "code", :base_type :type/Text, :database_is_pk true}
+                         {:name "strict_id", :base_type :type/Integer, :database_is_pk true, :pk_enforced true}
+                         {:name "soft_id", :base_type :type/Integer, :database_is_pk true, :pk_enforced false}
                          {:name "note", :base_type :type/Text, :database_is_pk nil}])))))
+    (testing "a family carries :table_type, summed :estimated_bytes, and :database_require_filter when present"
+      (let [family (-> (inventory/inventory
+                        "db"
+                        [{:schema "s", :name "events_2026_01", :table_type "table", :estimated_bytes 1024
+                          :database_require_filter true, :fields events}
+                         {:schema "s", :name "events_2026_02", :table_type "table", :estimated_bytes 2048
+                          :database_require_filter true, :fields events}]
+                        :structure? true)
+                       (get-in [:structure :schema_groups 0 :families 0]))]
+        (is (=? {:table_type              "table"
+                 :estimated_bytes         3072
+                 :database_require_filter true}
+                family))))
     (testing "the families of the structure are the entries of the text"
       (is (= (:entries result)
              (count (mapcat :families (:schema_groups (:structure result)))))))
