@@ -6,7 +6,6 @@
    [metabase-enterprise.mfa.recovery-codes :as recovery-codes]
    [metabase-enterprise.mfa.totp :as totp]
    [metabase-enterprise.mfa.verification :as verification]
-   [metabase.app-db.core :as mdb]
    [metabase.test :as mt]
    [metabase.test.util :as tu]
    [metabase.util :as u]
@@ -165,8 +164,7 @@
 
 (deftest key-rollover-test
   ;; isolated app DB: runs with an encryption key active, so nothing here may touch the shared test DB
-  (mt/with-temp-empty-app-db [_conn :h2]
-    (mdb/setup-db! :create-sample-content? false)
+  (mt/with-empty-h2-app-db!
     (testing "an enrollment written under key A verifies after the column is rotated to key B"
       ;; The full `rotate-encryption-key` walk over `encrypted-columns` (which includes
       ;; [:auth_identity :credentials]) is exercised by metabase.cmd.rotate-encryption-key-test;
@@ -203,8 +201,7 @@
 
 (deftest lost-encryption-key-fails-closed-test
   ;; isolated app DB: runs with an encryption key active, so nothing here may touch the shared test DB
-  (mt/with-temp-empty-app-db [_conn :h2]
-    (mdb/setup-db! :create-sample-content? false)
+  (mt/with-empty-h2-app-db!
     (testing "an instance started with the wrong key: verify errors (no bypass, no session), and
             admin removal — which never decrypts — still recovers the account"
       (let [secret (totp/generate-secret)

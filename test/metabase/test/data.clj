@@ -53,6 +53,7 @@
    [metabase.test.data.impl :as data.impl]
    [metabase.test.data.interface :as tx]
    [metabase.test.data.mbql-query-impl :as mbql-query-impl]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [next.jdbc]))
@@ -298,6 +299,8 @@
     ;; since the actual group defs are not dynamic, we need with-redefs to change them here
     (with-redefs [perms-group/all-users (#'perms-group/magic-group perms-group/all-users-magic-group-type)
                   perms-group/admin     (#'perms-group/magic-group perms-group/admin-magic-group-type)]
+      (when-not create-sample-content?
+        (initialize.db/load-snapshot-if-empty!))
       (mdb/setup-db! :create-sample-content? create-sample-content?)
       ;; setup-db! writes through the encrypting transforms, so with MB_ENCRYPTION_SECRET_KEY set the dump would
       ;; carry rows only that key can read. A test that binds a key of its own then sees rows it cannot decrypt.

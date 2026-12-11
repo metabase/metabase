@@ -16,6 +16,7 @@
    [metabase.setup.core :as setup]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
@@ -127,7 +128,9 @@
     (testing "Database can start with no encryption"
       (encryption-test/with-secret-key nil
         (mt/with-temp-empty-app-db [_conn driver/*driver*]
-          (mdb/setup-db! :create-sample-content? true)
+          (initialize.db/load-snapshot-if-empty!)
+          (mdb/setup-db! :create-sample-content? false)
+          (t2/insert! :model/Database {:engine "h2", :name "test-db", :details {:db "/tmp/test.db"}})
           (let [cache-backend (i/cache-backend :db)]
             (i/save-results! cache-backend (codecs/to-bytes "cache-key") (codecs/to-bytes "cache-value"))
             (is (nil? (t2/select-one-fn :value "setting" :key "encryption-check")))
@@ -190,9 +193,9 @@
 
 (deftest sentinel-state-never-triggers-encryption-test
   (testing "a restart must never encrypt a pre-existing plaintext row, whatever state the sentinel is in"
-    (mt/with-temp-empty-app-db [_conn :h2]
+    (mt/with-sample-h2-app-db!
       (encryption-test/with-secret-key "sentinel-state-key-1"
-        (mdb/setup-db! :create-sample-content? true)
+        (mdb/encrypt-db :h2 (mdb/data-source) nil)
         (let [db-id      (t2/select-one-fn :id (t2/table-name :model/Database))
               plaintext  "{\"host\":\"example.com\"}"
               raw-detail #(t2/select-one-fn :details (t2/table-name :model/Database) :id db-id)

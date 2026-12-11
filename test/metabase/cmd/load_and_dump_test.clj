@@ -7,7 +7,6 @@
    [metabase.app-db.test-util :as mdb.test-util]
    [metabase.cmd.compare-h2-dbs-test-util :as compare-h2-dbs]
    [metabase.cmd.copy :as copy]
-   [metabase.cmd.copy.h2 :as copy.h2]
    [metabase.cmd.dump-to-h2 :as dump-to-h2]
    [metabase.cmd.load-from-h2 :as load-from-h2]
    [metabase.cmd.test-util :as cmd.test-util]
@@ -15,6 +14,7 @@
    [metabase.driver :as driver]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util.i18n.impl :as i18n.impl]))
 
 (set! *warn-on-reflection* true)
@@ -29,7 +29,7 @@
           h2-file            (abs-path "/tmp/out.db")
           db-name            "dump-test"]
       (mt/test-drivers #{:mysql :postgres :h2}
-        (copy.h2/delete-existing-h2-database-files! h2-file)
+        (cmd.test-util/seed-h2-dump-file! h2-file)
         (let [data-source (mdb.test-util/->ClojureJDBCSpecDataSource
                            (if (= driver/*driver* :h2)
                              {:subprotocol "h2"
@@ -42,9 +42,10 @@
               (mt/with-dynamic-fn-redefs [i18n.impl/site-locale-from-setting (constantly nil)]
                 (when-not (= driver/*driver* :h2)
                   (tx/create-db! driver/*driver* {:database-name db-name}))
+                (initialize.db/load-snapshot-if-empty!)
                 (binding [copy/*copy-h2-database-details* true]
                   (load-from-h2/load-from-h2! h2-fixture-db-file)
-                  (dump-to-h2/dump-to-h2! h2-file))
+                  (dump-to-h2/dump-to-h2! h2-file {:keep-existing? true}))
                 (is (not (compare-h2-dbs/different-contents?
                           h2-file
                           h2-fixture-db-file)))))))))))
