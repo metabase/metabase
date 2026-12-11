@@ -28,7 +28,8 @@
    :card_id              true
    :table_id             true
    :group_id             true
-   :attribute_remappings {:foo 1}})
+   :attribute_remappings {:foo 1}
+   :upgrade_failure      nil})
 
 (defmacro ^:private with-gtap-cleanup!
   "Invokes `body` ensuring any `Sandbox` created will be removed afterward. Leaving behind a GTAP can

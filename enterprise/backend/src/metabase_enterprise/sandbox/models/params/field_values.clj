@@ -59,21 +59,24 @@
   And users with login-attributes {\"State\" \"CA\"}
 
   ;; (field-id->gtap-attributes-for-current-user (t2/select-one Field :id 3))
-  ;; -> [1, {\"State\" \"CA\"}]"
+  ;; -> [1, {\"State\" \"CA\"}]
+
+  nil for a sandbox that failed its upgrade, so that no cached FieldValues are shared with its users."
   [{table-id :table_id, :as _field}]
   (when-let [sandbox (table-id->sandbox table-id)]
-    (let [login-attributes     (api/current-user-attributes)
-          attribute-remappings (:attribute_remappings sandbox)]
-      [(:card_id sandbox)
-       (-> sandbox :card :updated_at)
-       (if (= :native (get-in sandbox [:card :query_type]))
-         ;; For sandbox that uses native query, we can't narrow down to the exact attribute
-         ;; that affect the current table. So we just hash the whole login-attributes of users.
-         ;; This makes hashing a bit less efficient but it ensures that user get a new hash
-         ;; if they change login attributes
-         login-attributes
-         (into {} (for [k (keys attribute-remappings)]
-                    [k (get login-attributes k)])))])))
+    (when-not (:upgrade_failure sandbox)
+      (let [login-attributes     (api/current-user-attributes)
+            attribute-remappings (:attribute_remappings sandbox)]
+        [(:card_id sandbox)
+         (-> sandbox :card :updated_at)
+         (if (= :native (get-in sandbox [:card :query_type]))
+           ;; For sandbox that uses native query, we can't narrow down to the exact attribute
+           ;; that affect the current table. So we just hash the whole login-attributes of users.
+           ;; This makes hashing a bit less efficient but it ensures that user get a new hash
+           ;; if they change login attributes
+           login-attributes
+           (into {} (for [k (keys attribute-remappings)]
+                      [k (get login-attributes k)])))]))))
 
 (defenterprise hash-input-for-sandbox
   "Returns a hash-input for FieldValues if the field is sandboxed.
