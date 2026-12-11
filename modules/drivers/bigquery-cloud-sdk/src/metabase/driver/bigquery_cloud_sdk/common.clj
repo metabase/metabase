@@ -47,30 +47,29 @@
   (service-account-json->service-account-credential service-account-json))
 
 ;; disabled since we haven't been able to confirm it actually works.
-#_
-(defn credential-config-json->credentials
-  "Returns `GoogleCredentials` (not scoped) for a credential configuration file: the JSON that
+#_(defn credential-config-json->credentials
+    "Returns `GoogleCredentials` (not scoped) for a credential configuration file: the JSON that
   `GOOGLE_APPLICATION_CREDENTIALS` could point at, most usefully an `external_account` one for Workload Identity
   Federation. Throws when the file can't be read or names an executable credential source."
-  ^GoogleCredentials [^String credential-config-json]
-  (let [config (try
-                 (json/decode credential-config-json)
-                 (catch Exception e
-                   (throw (ex-info (tru "The credential configuration file is not valid JSON.")
-                                   {:type :invalid-credential-config}
-                                   e))))]
-    ;; Pluggable auth fetches the subject token by running a command on the Metabase server. The Google library only
-    ;; allows that with `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` in the environment; refuse it here outright so
-    ;; connection details can never opt in.
-    (when (perf/some #(and (map? %) (contains? % "executable")) (tree-seq coll? seq config))
-      (throw (ex-info (tru "Credential configuration files with an executable credential source are not supported.")
-                      {:type :invalid-credential-config})))
-    (try
-      (GoogleCredentials/fromStream (ByteArrayInputStream. (.getBytes credential-config-json StandardCharsets/UTF_8)))
-      (catch IOException e
-        (throw (ex-info (tru "Could not read the credential configuration file: {0}" (ex-message e))
-                        {:type :invalid-credential-config}
-                        e))))))
+    ^GoogleCredentials [^String credential-config-json]
+    (let [config (try
+                   (json/decode credential-config-json)
+                   (catch Exception e
+                     (throw (ex-info (tru "The credential configuration file is not valid JSON.")
+                                     {:type :invalid-credential-config}
+                                     e))))]
+      ;; Pluggable auth fetches the subject token by running a command on the Metabase server. The Google library only
+      ;; allows that with `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` in the environment; refuse it here outright so
+      ;; connection details can never opt in.
+      (when (perf/some #(and (map? %) (contains? % "executable")) (tree-seq coll? seq config))
+        (throw (ex-info (tru "Credential configuration files with an executable credential source are not supported.")
+                        {:type :invalid-credential-config})))
+      (try
+        (GoogleCredentials/fromStream (ByteArrayInputStream. (.getBytes credential-config-json StandardCharsets/UTF_8)))
+        (catch IOException e
+          (throw (ex-info (tru "Could not read the credential configuration file: {0}" (ex-message e))
+                          {:type :invalid-credential-config}
+                          e))))))
 
 (defn- application-default-credentials
   ^GoogleCredentials []

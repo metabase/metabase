@@ -2376,7 +2376,6 @@
                                           (:archived item)
                                           (get can-write [(t2/model item) (:id item)]))))))))
 
-
 ;;; ---------------------------------------------- SerDes dependencies -------------------------------------------------
 
 (defn- import-dependencies
