@@ -242,6 +242,7 @@
     0 0 0 2px var(--mb-color-core-filter);
   clip-path: inset(-3px -3px -3px 0);
   font-size: 0.75rem;
+  line-height: 1.15;
 }
 
 .draftSeg .input {
