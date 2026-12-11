@@ -1,4 +1,4 @@
-import { getSaveDomImageStyles } from "./image-exports";
+import { getSaveDomImageStyles, waitForStylesheets } from "./image-exports";
 
 const parseSelectors = (css: string) => {
   const style = document.createElement("style");
@@ -32,5 +32,58 @@ describe("getSaveDomImageStyles", () => {
         expect.stringMatching(/^\.mb-wrapper \.saving-dom-image /),
       ),
     );
+  });
+});
+
+describe("waitForStylesheets", () => {
+  const createDocument = (linkCount: number) => {
+    const doc = document.implementation.createHTMLDocument();
+    const links = Array.from({ length: linkCount }, () => {
+      const link = doc.createElement("link");
+      link.rel = "stylesheet";
+      doc.head.appendChild(link);
+      return link;
+    });
+    return { doc, links };
+  };
+
+  const isSettled = async (promise: Promise<void>) => {
+    let settled = false;
+    promise.then(() => (settled = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    return settled;
+  };
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("resolves at once when no stylesheet is loading", async () => {
+    const { doc } = createDocument(0);
+
+    await expect(waitForStylesheets(doc)).resolves.toBeUndefined();
+  });
+
+  it("waits until every stylesheet has loaded or failed", async () => {
+    const { doc, links } = createDocument(2);
+    const promise = waitForStylesheets(doc);
+
+    links[0].dispatchEvent(new Event("load"));
+    expect(await isSettled(promise)).toBe(false);
+
+    links[1].dispatchEvent(new Event("error"));
+    await expect(promise).resolves.toBeUndefined();
+  });
+
+  it("gives up on a stylesheet that never loads", async () => {
+    jest.useFakeTimers();
+    const { doc } = createDocument(1);
+    const promise = waitForStylesheets(doc);
+    expect(await isSettled(promise)).toBe(false);
+
+    jest.advanceTimersByTime(5000);
+
+    await expect(promise).resolves.toBeUndefined();
   });
 });

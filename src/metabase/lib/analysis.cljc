@@ -30,12 +30,13 @@
    [:kind         [:ref ::lib.schema.common/keyword]]
    [:granularity  [:ref ::lib.schema.common/keyword]]
    [:drill        {:optional true} [:maybe [:ref ::drill]]]
+   [:breakout     {:optional true} ::lib.schema/breakout]
    [:habit.values {:optional true} [:ref ::lib.schema.common/keyword]]
    [:habit.active {:optional true} [:maybe [:map {:decode/normalize lib.schema.common/normalize-map}
                                             [:conditions [:sequential [:ref ::lib.schema.expression/boolean]]]]]]])
 
-(defn- named [aggregation column-name]
-  (lib.options/update-options aggregation assoc :name column-name))
+(defn- named [clause column-name]
+  (lib.options/update-options clause assoc :name column-name))
 
 (defn- event-condition
   "`conditions`, ANDed into one boolean expression."
@@ -94,6 +95,27 @@
                            visible)]
     (lib/with-fields query -1 kept)))
 
+(defn- add-breakout-window [query breakout person-column timestamp-column]
+  ;; Any temporal bucket or binning on `breakout` should applied downstream where the actors stage groups by the
+  ;; window's column, not inside the "breakout" expression.
+  (let [raw (-> breakout (lib/with-temporal-bucket nil) (lib/with-binning nil))
+        window (lib/window (lib/first-value raw)
+                           {:partition-by [(lib/ref person-column)]
+                            :order-by [[(lib/is-null (lib/fresh-uuids raw)) :asc]
+                                       [(lib/ref timestamp-column) :asc]]})]
+    (-> query
+        (lib/expression "breakout" window)
+        (lib/append-stage))))
+
+(defn- add-breakout [query column-name source-ref]
+  (let [[col]   (filter #(= column-name (:lib/original-name %))
+                        (lib/breakoutable-columns query))
+        bucket  (some-> source-ref lib/temporal-bucket)
+        binning (some-> source-ref lib/binning)]
+    (lib/breakout query (cond-> col
+                          bucket  (lib/with-temporal-bucket bucket)
+                          binning (lib/with-binning binning)))))
+
 (defn- drill->mbql
   "The query `drill` asks for, from `actors-query`, whose last stage has a row per actor and the columns the drill's
   dimensions name."
@@ -103,26 +125,29 @@
     (throw (ex-info "unsupported drill type" {:type drill-type}))))
 
 (defmethod ->mbql :habit
-  [{:keys [base-query granularity drill]
+  [{:keys [base-query granularity drill breakout]
     habit-values :habit.values
     habit-active :habit.active
     person-column-key :columns.person timestamp-column-key :columns.timestamp}]
-  (let [base-query (add-events base-query
+  (let [timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
+        person-column (column/column-with-unique-key base-query person-column-key)
+        base-query (add-events base-query
                                (cond-> {}
                                  habit-active (assoc "habit.active" (:conditions habit-active))))
-        timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
-        person-column (column/column-with-unique-key base-query person-column-key)
         actors-query (-> base-query
                          (cond-> habit-active
                            (lib/filter (lib/expression-ref base-query "habit.active")))
+                         (cond-> breakout (add-breakout-window breakout person-column
+                                                               timestamp-column))
                          (lib/aggregate (named (lib/distinct
                                                 (lib/with-temporal-bucket timestamp-column granularity))
                                                "periods"))
                          (lib/breakout person-column)
+                         (cond-> breakout (add-breakout "breakout" breakout))
                          lib/append-stage)]
     (if drill
       (drill->mbql actors-query drill)
-      (let [query (lib/aggregate actors-query (named (habit-period-aggregation habit-values) "people"))
-            [periods-col] (filter #(= "periods" (:lib/original-name %))
-                                  (lib/breakoutable-columns query -1))]
-        (lib/breakout query periods-col)))))
+      (-> actors-query
+          (lib/aggregate (named (habit-period-aggregation habit-values) "people"))
+          (cond-> breakout (add-breakout "breakout" breakout))
+          (add-breakout "periods" nil)))))

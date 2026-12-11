@@ -3,9 +3,13 @@ import { c, t } from "ttag";
 
 import { EditableText } from "metabase/common/components/EditableText";
 import { QUESTION_NAME_MAX_LENGTH } from "metabase/common/utils/card";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { getAnalysisKindInfo } from "metabase/product-analytics-core";
-import { Title } from "metabase/ui";
-import type { ProductAnalyticsKind } from "metabase-types/api";
+import { Flex, Title } from "metabase/ui";
+import type {
+  ModerationReview,
+  ProductAnalyticsKind,
+} from "metabase-types/api";
 
 // EditableText's padding and border, so its text lines up with a plain title.
 const EDITABLE_TEXT_INSET = "calc(-0.25rem - 1px)";
@@ -16,6 +20,7 @@ type AnalysisTitleProps = {
   tableName: string | undefined;
   /** A saved analysis shows its name. */
   savedName?: string;
+  moderationReviews?: ModerationReview[];
   /**
    * Makes a saved analysis's name editable, as in the query builder. Resolves
    * to whether the name was saved; the title goes back to the saved name when
@@ -32,17 +37,22 @@ export const AnalysisTitle = ({
   kind,
   tableName,
   savedName,
+  moderationReviews,
   onRename,
-}: AnalysisTitleProps) => {
-  if (savedName !== undefined && onRename !== undefined) {
-    return <EditableTitle savedName={savedName} onRename={onRename} />;
-  }
-  return (
-    <Title order={3} fw="normal">
-      {savedName ?? getNewAnalysisTitle(kind, tableName)}
-    </Title>
-  );
-};
+}: AnalysisTitleProps) => (
+  <Flex align="center" gap="sm">
+    {savedName !== undefined && onRename !== undefined ? (
+      <EditableTitle savedName={savedName} onRename={onRename} />
+    ) : (
+      <Title order={3} fw="normal">
+        {savedName ?? getNewAnalysisTitle(kind, tableName)}
+      </Title>
+    )}
+    <PLUGIN_CONTENT_VERIFICATION.EntityModerationIcon
+      moderationReviews={moderationReviews}
+    />
+  </Flex>
+);
 
 type EditableTitleProps = {
   savedName: string;
@@ -69,8 +79,6 @@ const EditableTitle = ({ savedName, onRename }: EditableTitleProps) => {
       fz="h3"
       lh="h3"
       m={EDITABLE_TEXT_INSET}
-      // Only as wide as the name, so the hover border hugs the text.
-      style={{ alignSelf: "flex-start" }}
       onChange={handleChange}
     />
   );

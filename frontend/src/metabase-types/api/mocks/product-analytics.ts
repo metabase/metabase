@@ -28,6 +28,7 @@ export const createMockProductAnalysis = (
   "display.colors": {},
   "habit.active": null,
   "habit.values": "count",
+  breakout: null,
   ...opts,
 });
 

@@ -6,6 +6,7 @@ import {
   resolveSvgVarPaint,
   restoreNestedSvgOverflow,
   runWithinExportGrant,
+  waitForStylesheets,
 } from "metabase/viz-core";
 
 import {
@@ -57,7 +58,9 @@ const renderChartCanvas = async ({
       useCORS: true,
       cspNonce: window.MetabaseNonce,
       height: canvasHeight,
-      onclone: (_doc: Document, node: HTMLElement) => {
+      onclone: async (doc: Document, node: HTMLElement) => {
+        await waitForStylesheets(doc);
+
         node.classList.add(SAVING_DOM_IMAGE_CLASS);
         node.classList.add(EmbedFrameS.WithThemeBackground);
 

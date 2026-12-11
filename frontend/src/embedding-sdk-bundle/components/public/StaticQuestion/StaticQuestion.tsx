@@ -175,6 +175,7 @@ const StaticQuestionInner = (
       deserializedCard={deserializedCard}
       clickActionMode={staticClickActionMode}
       navigateToNewCard={null}
+      canShowProductAnalysis
       initialSqlParameters={initialSqlParameters}
       sqlParameters={sqlParameters}
       onSqlParametersChange={onSqlParametersChange}

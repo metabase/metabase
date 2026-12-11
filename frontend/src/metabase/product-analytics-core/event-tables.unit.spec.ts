@@ -63,45 +63,45 @@ describe("getColumnRoleValue", () => {
     const table = createTable({
       eventSettings: { "columns.person": "user_id" },
     });
-    expect(getColumnRoleValue(table, "person")).toBe("user_id");
+    expect(getColumnRoleValue(table, "columns.person")).toBe("user_id");
   });
 
   it("returns null when no column is set", () => {
-    expect(getColumnRoleValue(createTable(), "person")).toBeNull();
+    expect(getColumnRoleValue(createTable(), "columns.person")).toBeNull();
   });
 
   it("returns null when the column is no longer in the table", () => {
     const table = createTable({
       eventSettings: { "columns.person": "dropped_column" },
     });
-    expect(getColumnRoleValue(table, "person")).toBeNull();
+    expect(getColumnRoleValue(table, "columns.person")).toBeNull();
   });
 
   it("returns null for a timestamp column that isn't a date", () => {
     const table = createTable({
       eventSettings: { "columns.timestamp": "user_id" },
     });
-    expect(getColumnRoleValue(table, "timestamp")).toBeNull();
+    expect(getColumnRoleValue(table, "columns.timestamp")).toBeNull();
   });
 
   it("returns null for a nested column", () => {
     const table = createTable({
       eventSettings: { "columns.person": "properties_user_id" },
     });
-    expect(getColumnRoleValue(table, "person")).toBeNull();
+    expect(getColumnRoleValue(table, "columns.person")).toBeNull();
   });
 
   it("returns null for a sensitive column", () => {
     const table = createTable({
       eventSettings: { "columns.person": "email" },
     });
-    expect(getColumnRoleValue(table, "person")).toBeNull();
+    expect(getColumnRoleValue(table, "columns.person")).toBeNull();
   });
 });
 
 describe("getColumnRoleFields", () => {
   it("leaves out sensitive, retired and nested columns", () => {
-    const fieldNames = getColumnRoleFields(createTable(), "person").map(
+    const fieldNames = getColumnRoleFields(createTable(), "columns.person").map(
       (field) => field.name,
     );
     expect(fieldNames).toEqual(["created_at", "user_id"]);

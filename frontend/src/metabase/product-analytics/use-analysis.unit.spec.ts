@@ -17,18 +17,18 @@ import type { CardId, Dataset, RawSeries, Table } from "metabase-types/api";
 import {
   createMockCard,
   createMockDataset,
-  createMockField,
   createMockHabitDatasetData,
 } from "metabase-types/api/mocks";
 import {
   ORDERS,
   ORDERS_ID,
+  PRODUCTS_ID,
   createOrdersTable,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
 import { getTableQuery } from "./base-query";
-import { getHabitDrill } from "./test-utils";
+import { getColumnUniqueKey, getHabitDrill } from "./test-utils";
 import { useAnalysis } from "./use-analysis";
 
 const EVENT_TABLE = createOrdersTable({
@@ -119,6 +119,7 @@ describe("useAnalysis", () => {
       card: { name: "How many days did people show up?", display: "bar" },
       data: { rows: [[1, 10]] },
     });
+    expect(result.current.dataset?.data.rows).toEqual([[1, 10]]);
     expect(result.current.error).toBeUndefined();
     expect(getRunRequests()).toHaveLength(1);
     expect(await getRunRequests()[0].request?.json()).toMatchObject({
@@ -131,23 +132,16 @@ describe("useAnalysis", () => {
     const { result } = setup({ storedSettings: { granularity: "week" } });
 
     const tableQuery = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
-    const getColumnKey = (columnName: string) =>
-      Lib.columnUniqueKey(
-        checkNotNull(
-          Lib.returnedColumns(tableQuery, -1).find(
-            (column) =>
-              Lib.displayInfo(tableQuery, -1, column).name === columnName,
-          ),
-        ),
-      );
     const { drill: _drill, ...settings } = checkNotNull(
       result.current.settings,
     );
     expect(result.current.productAnalysis).toEqual({
       kind: "habit",
       ...settings,
-      "columns.person": getColumnKey("USER_ID"),
-      "columns.timestamp": getColumnKey("CREATED_AT"),
+    });
+    expect(result.current.productAnalysis).toMatchObject({
+      "columns.person": getColumnUniqueKey(tableQuery, "USER_ID"),
+      "columns.timestamp": getColumnUniqueKey(tableQuery, "CREATED_AT"),
     });
   });
 
@@ -171,6 +165,7 @@ describe("useAnalysis", () => {
 
     await waitFor(() => expect(getCardRunRequests()).toHaveLength(1));
     expect(result.current.rawSeries).toBeNull();
+    expect(result.current.dataset).toBeUndefined();
 
     rerender({ table: EVENT_TABLE, storedSettings: {}, cardId: CARD_ID });
 
@@ -300,6 +295,8 @@ describe("useAnalysis", () => {
 
     expect(result.current.settings).toEqual({
       base_query: expect.anything(),
+      "columns.person": expect.any(String),
+      "columns.timestamp": expect.any(String),
       date_range: "past90days",
       counting: "person",
       granularity: "week",
@@ -308,6 +305,7 @@ describe("useAnalysis", () => {
       drill: null,
       "habit.active": null,
       "habit.values": "count",
+      breakout: null,
     });
     await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
     expect(result.current.rawSeries?.[0].card.name).toBe(
@@ -487,35 +485,22 @@ describe("useAnalysis", () => {
   });
 
   it("gives an error, without running, when the query can't be built", () => {
-    // The table's settings name a column its metadata doesn't have.
-    const table = createOrdersTable({
-      ...EVENT_TABLE,
-      fields: [
-        ...(EVENT_TABLE.fields ?? []),
-        createMockField({ table_id: ORDERS_ID, name: "VISITOR_ID" }),
-      ],
-      event_settings: {
-        "columns.timestamp": "CREATED_AT",
-        "columns.person": "VISITOR_ID",
-      },
+    const personColumnKey = getColumnUniqueKey(
+      getTableQuery(SAMPLE_PROVIDER, PRODUCTS_ID),
+      "CATEGORY",
+    );
+    const { result } = setup({
+      storedSettings: { "columns.person": personColumnKey },
     });
-    const { result } = setup({ table });
 
     expect(result.current.query).toBeUndefined();
     expect(result.current.title).toBeUndefined();
-    expect(result.current.settings).toEqual({
-      base_query: expect.anything(),
-      date_range: "past90days",
-      counting: "person",
+    expect(result.current.settings).toMatchObject({
+      "columns.person": personColumnKey,
       granularity: "day",
-      "display.settings": {},
-      "display.colors": {},
-      drill: null,
-      "habit.active": null,
-      "habit.values": "count",
     });
     expect(result.current.isRunning).toBe(false);
-    expect(result.current.error).toMatch(/No person column/);
+    expect(result.current.error).toBe("Couldn't find the Person column");
     expect(getRunRequests()).toHaveLength(0);
   });
 });

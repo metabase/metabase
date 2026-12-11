@@ -41,6 +41,7 @@ import {
   createMockDataset,
   createMockField,
   createMockProductAnalysis,
+  createMockSegment,
   createMockTable,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -105,6 +106,12 @@ const createFields = (tableId: number, userIdOpts?: Partial<Field>) => [
   }),
 ];
 
+const SIGNED_UP_SEGMENT = createMockSegment({
+  id: 1,
+  table_id: 1,
+  name: "Signed up",
+});
+
 const SET_UP_TABLE = createMockTable({
   id: 1,
   db_id: 1,
@@ -122,6 +129,7 @@ const SET_UP_TABLE = createMockTable({
     fk_target_field_id: PEOPLE_ID_FIELD.id,
     target: PEOPLE_ID_FIELD,
   }),
+  segments: [SIGNED_UP_SEGMENT],
 });
 
 const PAGE_VIEWS_TABLE = createMockTable({
@@ -328,6 +336,38 @@ describe("NewAnalysisPage", () => {
     expect(
       await screen.findByRole("button", { name: "by day" }),
     ).toBeInTheDocument();
+  });
+
+  it("asks to discard the changes to a new analysis when leaving", async () => {
+    const { router } = setup({
+      initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({ granularity: "week" })}`,
+    });
+    expect(
+      await screen.findByRole("button", { name: "by week" }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      router?.navigate("/");
+    });
+
+    expect(
+      await screen.findByText("Discard your changes?"),
+    ).toBeInTheDocument();
+    expect(router?.location.pathname).toBe("/product-analysis/new");
+  });
+
+  it("leaves a new analysis without changes without asking", async () => {
+    const { router } = setup({ initialRoute: SET_UP_TABLE_ROUTE });
+    expect(
+      await screen.findByRole("button", { name: "by day" }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      router?.navigate("/");
+    });
+
+    await waitFor(() => expect(router?.location.pathname).toBe("/"));
+    expect(screen.queryByText("Discard your changes?")).not.toBeInTheDocument();
   });
 
   it("links someone who can set up a table to its Events tab", async () => {
@@ -635,6 +675,67 @@ describe("NewAnalysisPage", () => {
     });
   });
 
+  describe("segments", () => {
+    it("shows and hides the event table's segments", async () => {
+      setup({ initialRoute: SET_UP_TABLE_ROUTE });
+      const segmentsButton = await screen.findByRole("button", {
+        name: "Event segments",
+      });
+      await waitFor(() => expect(segmentsButton).toBeEnabled());
+      expect(segmentsButton).toHaveAttribute("aria-pressed", "false");
+      expect(
+        screen.queryByRole("region", { name: "Event segments" }),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(segmentsButton);
+
+      expect(segmentsButton).toHaveAttribute("aria-pressed", "true");
+      expect(
+        within(
+          screen.getByRole("region", { name: "Event segments" }),
+        ).getByRole("listitem", { name: "Signed up" }),
+      ).toBeInTheDocument();
+
+      await userEvent.click(segmentsButton);
+
+      expect(
+        screen.queryByRole("region", { name: "Event segments" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("reruns the analysis filtered by a segment from the panel, and shows the filters", async () => {
+      setup({ initialRoute: SET_UP_TABLE_ROUTE });
+      const segmentsButton = await screen.findByRole("button", {
+        name: "Event segments",
+      });
+      await waitFor(() => expect(segmentsButton).toBeEnabled());
+      await waitFor(() => expect(getRunRequests()).toHaveLength(1));
+
+      await userEvent.click(segmentsButton);
+      await userEvent.click(
+        within(screen.getByRole("listitem", { name: "Signed up" })).getByRole(
+          "button",
+          { name: "Segment actions" },
+        ),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", {
+          name: /Filter by this segment/,
+        }),
+      );
+
+      expect(
+        await screen.findByRole("button", { name: "1 filter" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      expect(
+        within(screen.getByTestId("analysis-filters"))
+          .getAllByTestId("filter-pill")
+          .map((pill) => pill.textContent),
+      ).toEqual(["Signed up"]);
+      await waitFor(() => expect(getRunRequests()).toHaveLength(2));
+    });
+  });
+
   describe("drill", () => {
     const DRILL = getHabitDrill(
       getHabitQuery(SET_UP_TABLE, METADATA_PROVIDER),
@@ -642,28 +743,39 @@ describe("NewAnalysisPage", () => {
     );
     const DRILL_LABEL = "People active on 6 days";
     const DRILLED_ROUTE = `${SET_UP_TABLE_ROUTE}#${encodeSettings({ drill: DRILL })}`;
+    // The modal's title reads the clicked value from the chart's result, and
+    // the page answers every query with the same result.
+    const PERIODS_COLUMN = createMockColumn({
+      name: "periods",
+      base_type: "type/Integer",
+    });
+    const DRILL_DATASET = createMockDataset({
+      data: { cols: [PERIODS_COLUMN] },
+    });
 
-    it("lists the drilled cell's people in a modal named for the cell", async () => {
+    it("lists the drilled cell's people in a modal named for the cell, with their days active", async () => {
       setup({
         initialRoute: DRILLED_ROUTE,
         dataset: createMockDataset({
           data: {
             cols: [
+              PERIODS_COLUMN,
               createMockColumn({ name: "user_id", display_name: "User ID" }),
             ],
-            rows: [["user_42"]],
+            rows: [[6, "user_42"]],
           },
         }),
       });
       const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
 
       expect(await within(dialog).findByText("user_42")).toBeInTheDocument();
+      expect(within(dialog).getByText("Days active")).toBeInTheDocument();
     });
 
     it("says how many people it shows, and when there are more", async () => {
       setup({
         initialRoute: DRILLED_ROUTE,
-        dataset: createMockDataset({ row_count: 2000 }),
+        dataset: { ...DRILL_DATASET, row_count: 2000 },
       });
       const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
 
@@ -673,7 +785,10 @@ describe("NewAnalysisPage", () => {
     });
 
     it("goes back to the result when the modal closes, and comes back with browser back", async () => {
-      const { router } = setup({ initialRoute: DRILLED_ROUTE });
+      const { router } = setup({
+        initialRoute: DRILLED_ROUTE,
+        dataset: DRILL_DATASET,
+      });
       const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
 
       await userEvent.click(
@@ -694,7 +809,10 @@ describe("NewAnalysisPage", () => {
     });
 
     it("opens the drilled people as a SQL question", async () => {
-      const { router } = setup({ initialRoute: DRILLED_ROUTE });
+      const { router } = setup({
+        initialRoute: DRILLED_ROUTE,
+        dataset: DRILL_DATASET,
+      });
       const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
       const button = within(dialog).getByRole("button", {
         name: "Open as a SQL question",
@@ -711,25 +829,6 @@ describe("NewAnalysisPage", () => {
       expect(card.dataset_query).toMatchObject({
         stages: [{ native: NATIVE_QUERY }],
       });
-    });
-
-    it("ignores a drill Habit can't describe", async () => {
-      const { router } = setup({
-        initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({
-          drill: {
-            ...DRILL,
-            dimensions: [{ ...DRILL.dimensions[0], value: "6" }],
-          },
-        })}`,
-      });
-
-      expect(
-        await screen.findByRole("heading", {
-          name: "How many days did people show up?",
-        }),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      expect(router?.location.pathname).toBe("/product-analysis/new");
     });
   });
 
