@@ -8,15 +8,20 @@ import { Select as MantineSelect, defaultOptionsFilter } from "@mantine/core";
 import { mergeRefs } from "@mantine/hooks";
 import { type Ref, forwardRef, useCallback, useMemo, useRef } from "react";
 
+import type { IconComponent } from "metabase/ui/icons/StaticIcon";
 import type { IconName } from "metabase-types/api/icon";
 
 export type { DataAttributes, InputDescriptionProps } from "@mantine/core";
 export * from "./SelectItem";
 
-export type SelectOption<Value = string | null> = ComboboxItem & {
+type SelectOptionBase<Value> = ComboboxItem & {
   value: Value;
-  icon?: IconName;
-} & Record<string, any>;
+  icon?: IconName | IconComponent;
+};
+
+export type SelectOption<Value = string | null> =
+  | SelectOptionBase<Value>
+  | (SelectOptionBase<Value> & Record<string, unknown>);
 
 export type SelectData<Value extends string | null> =
   | SelectOption<Value>[]
