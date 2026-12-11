@@ -11,8 +11,8 @@
   }
 
   th {
-    padding: var(--mantine-spacing-sm) var(--mantine-spacing-sm)
-      var(--mantine-spacing-xs);
+    background-color: var(--mb-color-background_page-secondary);
+    padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
     vertical-align: top;
   }
 
@@ -32,14 +32,22 @@
   opacity: 0;
 }
 
-.table tr:hover .revealed,
+.table tbody tr:hover .revealed,
 .table th:hover .revealed,
+.table tbody tr:focus-within > .actionCell .revealed,
+.table th:focus-within .revealed,
 .revealed:focus-visible {
   opacity: 1;
 }
 
+@media (hover: none) {
+  .revealed {
+    opacity: 1;
+  }
+}
+
 .cellInput {
-  height: 40px;
+  height: 36px;
   padding: 0 var(--mantine-spacing-md);
   border-radius: 0;
 }

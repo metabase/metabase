@@ -36,7 +36,20 @@ export function DataTestInputsEditor({
     onChange(inputs.map((current) => (current.key === key ? input : current)));
 
   return (
-    <DataTestSection label={t`Inputs`} description={description}>
+    <DataTestSection
+      label={t`Inputs`}
+      description={description}
+      action={
+        <DataTestEditorAddMenu
+          label={t`Add input`}
+          choicesLabel={t`Data from`}
+          choices={formatChoices}
+          onAdd={(format) =>
+            onChange([...inputs, { ...getNewInputDraft(), format }])
+          }
+        />
+      }
+    >
       {inputs.map((input, index) => (
         <DataTestInputEditor
           key={input.key}
@@ -49,14 +62,6 @@ export function DataTestInputsEditor({
           }
         />
       ))}
-      <DataTestEditorAddMenu
-        label={t`Add input`}
-        choicesLabel={t`Data from`}
-        choices={formatChoices}
-        onAdd={(format) =>
-          onChange([...inputs, { ...getNewInputDraft(), format }])
-        }
-      />
     </DataTestSection>
   );
 }
@@ -99,7 +104,13 @@ function DataTestInputEditor({
   const label = tableName !== "" ? tableName : t`Input ${index + 1}`;
 
   return (
-    <Card withBorder p={0} aria-label={label} data-testid="data-test-input">
+    <Card
+      shadow="none"
+      withBorder
+      p={0}
+      aria-label={label}
+      data-testid="data-test-input"
+    >
       <DataTestEditorCardHeader
         icon="table2"
         label={label}
@@ -111,6 +122,7 @@ function DataTestInputEditor({
         onRemove={onRemove}
       >
         <TextInput
+          maw={360}
           aria-label={t`Table`}
           placeholder={t`schema.table`}
           fw="bold"

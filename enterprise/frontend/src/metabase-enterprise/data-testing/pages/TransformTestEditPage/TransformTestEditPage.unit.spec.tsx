@@ -196,7 +196,7 @@ function getSaveButton() {
 }
 
 async function saveNewName() {
-  const nameInput = await screen.findByTestId("data-test-name-input");
+  const nameInput = await screen.findByRole("textbox", { name: "Test name" });
   await userEvent.clear(nameInput);
   await userEvent.type(nameInput, SAVED_TEST.name);
   await userEvent.click(getSaveButton());
@@ -446,7 +446,7 @@ describe("TransformTestEditPage", () => {
 
     const nameInput = await screen.findByTestId("data-test-name-input");
     expect(nameInput).toHaveValue("Refunds are excluded");
-    expect(screen.getByTestId("data-test-description-input")).toHaveValue(
+    expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue(
       "Only paid orders count",
     );
     expect(screen.getByLabelText("Table")).toHaveValue("public.orders");

@@ -3,7 +3,7 @@ import _ from "underscore";
 
 import { getOrGenerateFieldSettings } from "metabase/actions/hooks/use-action-form/utils";
 import { sortActionParams } from "metabase/actions/utils";
-import { Card, Stack, Text, TextInput } from "metabase/ui";
+import { Group, Text, TextInput } from "metabase/ui";
 import type {
   ActionTestParameterValue,
   ActionTestParameters,
@@ -47,44 +47,41 @@ export function ActionTestParametersEditor({
   return (
     <DataTestSection
       label={t`Parameters`}
-      description={t`The action runs with these values. Leave one empty to use its default. To add a parameter, add it to the action's query.`}
+      description={t`Leave a field blank to use its default. Add parameters in the action's query.`}
     >
-      <Card withBorder px="lg" py="md">
-        {entries.length > 0 ? (
-          <Stack gap="md">
-            {entries.map((entry) => (
-              <TextInput
-                key={entry.key}
-                w={320}
-                label={
-                  entry.isOptional ? (
-                    <>
-                      {entry.name}{" "}
-                      <Text
-                        component="span"
-                        c="text-secondary"
-                        fz="sm"
-                        lh="inherit"
-                      >
-                        {t`(optional)`}
-                      </Text>
-                    </>
-                  ) : (
-                    entry.name
-                  )
-                }
-                placeholder={t`Default`}
-                value={getCellText(parameters[entry.key] ?? null)}
-                onChange={(event) =>
-                  handleValueChange(entry, event.target.value)
-                }
-              />
-            ))}
-          </Stack>
-        ) : (
-          <Text c="text-secondary">{t`This action takes no parameters.`}</Text>
-        )}
-      </Card>
+      {entries.length > 0 ? (
+        <Group align="flex-start">
+          {entries.map((entry) => (
+            <TextInput
+              key={entry.key}
+              w={280}
+              maw="100%"
+              label={
+                entry.isOptional ? (
+                  <>
+                    {entry.name}{" "}
+                    <Text
+                      component="span"
+                      c="text-secondary"
+                      fz="sm"
+                      lh="inherit"
+                    >
+                      {t`(optional)`}
+                    </Text>
+                  </>
+                ) : (
+                  entry.name
+                )
+              }
+              placeholder={t`Default`}
+              value={getCellText(parameters[entry.key] ?? null)}
+              onChange={(event) => handleValueChange(entry, event.target.value)}
+            />
+          ))}
+        </Group>
+      ) : (
+        <Text c="text-secondary">{t`This action takes no parameters.`}</Text>
+      )}
     </DataTestSection>
   );
 }

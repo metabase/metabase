@@ -15,7 +15,6 @@ import type { ActionTestParameters, DataTestType } from "metabase-types/api";
 
 import { getDataTestTypeDefinition } from "../../test-types";
 import type { DataTestByType, DataTestSubjectId } from "../../types";
-import { DataTestSection } from "../DataTestSection";
 
 import { DataTestChecksEditor } from "./DataTestChecksEditor";
 import { DataTestInputsEditor } from "./DataTestInputsEditor";
@@ -71,6 +70,7 @@ export function DataTestEditor<K extends DataTestType>({
       <PaneHeader
         title={
           <PaneHeaderInput
+            inputLabel={t`Test name`}
             initialValue={draft.name}
             placeholder={t`New test`}
             isOptional={isNew}
@@ -80,6 +80,7 @@ export function DataTestEditor<K extends DataTestType>({
         }
         tabs={
           <EditableText
+            inputLabel={t`Description`}
             initialValue={draft.description}
             placeholder={t`Add a description`}
             isMultiline
@@ -125,16 +126,11 @@ export function DataTestEditor<K extends DataTestType>({
           onChange={(checks) => updateDraft({ checks })}
         />
         {editor.getNowNote !== null && (
-          <DataTestSection
-            label={t`Current time`}
-            description={t`Fix the current time so relative dates, such as "last 30 days", give the same result on every run.`}
-          >
-            <DataTestNowField
-              now={draft.now}
-              note={editor.getNowNote()}
-              onChange={(now) => updateDraft({ now })}
-            />
-          </DataTestSection>
+          <DataTestNowField
+            now={draft.now}
+            note={editor.getNowNote()}
+            onChange={(now) => updateDraft({ now })}
+          />
         )}
       </Stack>
       <LeaveRouteConfirmModal isEnabled={isDirty && !isSaving && !isSaved} />

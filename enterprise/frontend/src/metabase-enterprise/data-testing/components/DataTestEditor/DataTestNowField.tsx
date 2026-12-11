@@ -1,7 +1,7 @@
 import { t } from "ttag";
 
 import { useSetting } from "metabase/settings";
-import { Card, DateTimePicker, Stack, Switch, Text } from "metabase/ui";
+import { DateTimePicker, Divider, Stack, Switch, Text } from "metabase/ui";
 
 import {
   NOW_PICKER_FORMAT,
@@ -24,23 +24,28 @@ export function DataTestNowField({
 }: DataTestNowFieldProps) {
   const systemTimezone = useSetting("system-timezone");
   const timezone = getNowTimezone(systemTimezone);
+  const label = t`Use a fixed current time`;
   const isFixed = now !== null;
 
   return (
-    <Card withBorder px="lg" py="md">
+    <Stack gap="lg" component="section" aria-label={t`Current time`}>
+      <Divider />
       <Stack gap="md">
         <Switch
-          label={t`Use a fixed current time`}
+          label={label}
+          aria-label={label}
+          description={t`Keep relative dates like “last 30 days” the same across test runs.`}
           checked={isFixed}
           onChange={(event) =>
             onChange(event.currentTarget.checked ? getCurrentNow() : null)
           }
         />
         {isFixed && (
-          <Stack gap="xs">
+          <Stack gap="xs" ps="2.75rem">
             <DateTimePicker
               aria-label={t`Current time`}
               w={260}
+              maw="100%"
               withSeconds
               valueFormat={NOW_PICKER_FORMAT}
               value={getNowPickerValue(now, systemTimezone)}
@@ -60,6 +65,6 @@ export function DataTestNowField({
           </Stack>
         )}
       </Stack>
-    </Card>
+    </Stack>
   );
 }

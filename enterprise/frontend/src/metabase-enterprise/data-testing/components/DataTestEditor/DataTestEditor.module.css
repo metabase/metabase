@@ -18,6 +18,11 @@
 
 .secondaryInlineInput {
   composes: inlineInput;
+}
+
+.secondaryInlineInput.secondaryInlineInput {
+  font-weight: normal;
+  font-size: var(--mantine-font-size-sm);
   color: var(--mb-color-text-secondary);
 }
 

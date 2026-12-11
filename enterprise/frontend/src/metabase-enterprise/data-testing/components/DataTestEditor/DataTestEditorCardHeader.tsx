@@ -38,13 +38,13 @@ export function DataTestEditorCardHeader<T extends string>({
   const currentChoice = choices.find((choice) => choice.value === value);
 
   return (
-    <Group gap="sm" px="lg" py="md" wrap="nowrap">
+    <Group gap="xs" px="md" py="sm" wrap="nowrap">
       <Icon name={icon} c="core-brand" />
       <Box flex={1} miw={0}>
         {children}
       </Box>
       {currentChoice !== undefined && (
-        <Text c="text-secondary" style={{ whiteSpace: "nowrap" }}>
+        <Text c="text-secondary" fz="sm" maw="50%" ta="right">
           {currentChoice.label}
         </Text>
       )}
@@ -100,7 +100,8 @@ export function DataTestEditorAddMenu<T extends string>({
   const [onlyChoice] = choices;
   const button = (
     <Button
-      variant="subtle"
+      variant="default"
+      style={{ flexShrink: 0 }}
       leftSection={<Icon name="add" />}
       onClick={
         choices.length === 1 && onlyChoice !== undefined
@@ -113,27 +114,25 @@ export function DataTestEditorAddMenu<T extends string>({
   );
 
   if (choices.length === 1) {
-    return <Group>{button}</Group>;
+    return button;
   }
 
   return (
-    <Group>
-      <Menu position="bottom-start">
-        <Menu.Target>{button}</Menu.Target>
-        <Menu.Dropdown maw={360}>
-          <Menu.Label>{choicesLabel}</Menu.Label>
-          {choices.map((choice) => (
-            <Menu.Item
-              key={choice.value}
-              leftSection={<Icon name={choice.icon} />}
-              onClick={() => onAdd(choice.value)}
-            >
-              <DataTestEditorChoiceText choice={choice} />
-            </Menu.Item>
-          ))}
-        </Menu.Dropdown>
-      </Menu>
-    </Group>
+    <Menu position="bottom-end">
+      <Menu.Target>{button}</Menu.Target>
+      <Menu.Dropdown maw={360}>
+        <Menu.Label>{choicesLabel}</Menu.Label>
+        {choices.map((choice) => (
+          <Menu.Item
+            key={choice.value}
+            leftSection={<Icon name={choice.icon} />}
+            onClick={() => onAdd(choice.value)}
+          >
+            <DataTestEditorChoiceText choice={choice} />
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
   );
 }
 

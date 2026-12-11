@@ -34,6 +34,19 @@ export function DataTestChecksEditor({
     <DataTestSection
       label={options.getChecksLabel()}
       description={options.getChecksDescription()}
+      action={
+        <DataTestEditorAddMenu
+          label={t`Add check`}
+          choicesLabel={t`Check type`}
+          choices={kindChoices}
+          onAdd={(kind) =>
+            onChange([
+              ...checks,
+              { ...getNewCheckDraft(options, checks.length), kind },
+            ])
+          }
+        />
+      }
     >
       {checks.map((check, index) => (
         <DataTestCheckEditor
@@ -48,17 +61,6 @@ export function DataTestChecksEditor({
           }
         />
       ))}
-      <DataTestEditorAddMenu
-        label={t`Add check`}
-        choicesLabel={t`Check type`}
-        choices={kindChoices}
-        onAdd={(kind) =>
-          onChange([
-            ...checks,
-            { ...getNewCheckDraft(options, checks.length), kind },
-          ])
-        }
-      />
     </DataTestSection>
   );
 }
@@ -112,7 +114,13 @@ function DataTestCheckEditor({
   const label = check.name.trim() !== "" ? check.name : t`Check ${index + 1}`;
 
   return (
-    <Card withBorder p={0} aria-label={label} data-testid="data-test-check">
+    <Card
+      shadow="none"
+      withBorder
+      p={0}
+      aria-label={label}
+      data-testid="data-test-check"
+    >
       <DataTestEditorCardHeader
         icon="list"
         label={label}
