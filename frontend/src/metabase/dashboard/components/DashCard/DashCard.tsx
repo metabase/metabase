@@ -1,5 +1,7 @@
+import { useMergedRef } from "@mantine/hooks";
 import cx from "classnames";
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import type { MouseEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMount, useUpdateEffect } from "react-use";
 
 import { isActionCard } from "metabase/actions/utils";
@@ -25,14 +27,20 @@ import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { StoreDashcard } from "metabase/redux/store";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
 import { Box } from "metabase/ui";
-import { isQuestionCard, isQuestionDashCard } from "metabase/utils/dashboard";
+import {
+  isQuestionCard,
+  isQuestionDashCard,
+  isVirtualDashCard,
+} from "metabase/utils/dashboard";
 import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
 import type { CardSlownessStatus } from "metabase/visualizations/types";
 import {
+  getCardIdsFromColumnValueMappings,
   getInitialStateForCardDataSource,
   getInitialStateForMultipleSeries,
   getInitialStateForVisualizerCard,
@@ -41,6 +49,7 @@ import {
   extendCardWithDashcardSettings,
   getVisualizationRaw,
 } from "metabase/viz-core";
+import * as Lib from "metabase-lib";
 import type {
   Card,
   DashCardId,
@@ -51,10 +60,22 @@ import type {
 } from "metabase-types/api";
 import {
   isDashCardDataSeries,
+  isRestrictedLinkEntity,
   isVisualizerDashboardCard,
 } from "metabase-types/guards/dashboard";
 
+import { useClickToEdit } from "../../visualizations/use-click-to-edit";
+import { CardStyleBar, editCardQuery, isAdhocCard } from "../CardQuerySidebar";
+import { useDashboardMode } from "../DashboardMode";
+import { useDashCardQuestionDrop } from "../QuestionDrag/DashCardDropTarget";
+import { DropConfirmation } from "../QuestionDrag/DropConfirmation";
+import { useIsConfirmingDrop } from "../QuestionDrag/PendingDrop";
+
 import S from "./DashCard.module.css";
+import {
+  CardContextMenu,
+  type ContextMenuPosition,
+} from "./DashCardActionsPanel/CardContextMenu";
 import { DashCardActionsPanel } from "./DashCardActionsPanel/DashCardActionsPanel";
 import { DashCardVisualization } from "./DashCardVisualization";
 import type {
@@ -62,6 +83,25 @@ import type {
   DashCardOnChangeCardAndRunHandler,
 } from "./types";
 import { useAutoScrollIntoView } from "./use-auto-scroll-into-view";
+
+function canEditQuery(query: Lib.Query) {
+  const { isNative, isEditable } = Lib.queryDisplayInfo(query);
+  return !isNative && isEditable;
+}
+
+/** The questions a dashboard card shows already */
+function getUsedCardIds(dashcard: StoreDashcard) {
+  if (isVisualizerDashboardCard(dashcard)) {
+    return getCardIdsFromColumnValueMappings(
+      dashcard.visualization_settings.visualization.columnValuesMapping,
+    );
+  }
+  if (dashcard.card_id == null) {
+    return [];
+  }
+  const series = isQuestionDashCard(dashcard) ? (dashcard.series ?? []) : [];
+  return [dashcard.card_id, ...series.map((card) => card.id)];
+}
 
 function preventDragging(event: React.SyntheticEvent) {
   event.stopPropagation();
@@ -127,6 +167,7 @@ function DashCardInner({
     navigateToNewCardFromDashboard,
     reportAutoScrolledToDashcard,
     isGuestEmbed,
+    sidebar,
   } = useDashboardContext();
 
   const dashcardData = useSelector((state) =>
@@ -359,6 +400,183 @@ function DashCardInner({
       isQuestionCard(dashcard.card) ? dashcard.card : undefined,
     ) ?? null;
 
+  // PROTOTYPE: in edit mode, a click on a question card opens the side panel
+  // on its query. Not for SQL questions or models. A card that the visualizer
+  // combined opens too: the panel reads its questions as its series.
+  const mode = useDashboardMode();
+  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const canBuildQuery =
+    isEditing &&
+    // a filter's columns are being linked to the cards
+    !isEditingParameter &&
+    question != null &&
+    isQuestionDashCard(dashcard) &&
+    // a metric opens as a new series that uses it (see restoreCardDraft)
+    (isAdhocCard(dashcard.card) ||
+      question.type() === "question" ||
+      question.type() === "metric") &&
+    // Version B and later edit a SQL card's SQL in the panel
+    (canEditQuery(question.query()) ||
+      (prototypeVersion !== "a" &&
+        Lib.queryDisplayInfo(question.query()).isNative));
+  // In "Style", a card shows its essential style choices on hover, in place
+  // of the card's own buttons, which belong to "Build"
+  const showsStyleBar =
+    isEditing &&
+    mode === "style" &&
+    isQuestionDashCard(dashcard) &&
+    !isVisualizerDashboardCard(dashcard);
+  const isBuildingQuery =
+    sidebar.name === "cardQuery" && sidebar.props.dashcardId === dashcard.id;
+  // PROTOTYPE ("Drop confirmation"): a card that waits for a drop's confirmation takes no other
+  const isConfirmingDrop = useIsConfirmingDrop(dashcard.id);
+  // a question dragged from the "Add" side panel onto the card becomes one of
+  // its series
+  const {
+    setNodeRef: setQuestionDropRef,
+    isDragging: isDraggingFromPanel,
+    isDimmed,
+    isDropTarget,
+  } = useDashCardQuestionDrop({
+    dashcardId: dashcard.id,
+    isEnabled:
+      isEditingDashboardLayout &&
+      !isLoading &&
+      !hasError &&
+      canBuildQuery &&
+      !isConfirmingDrop,
+    usedCardIds: getUsedCardIds(dashcard),
+  });
+  const rootRef = useMergedRef(cardRootRef, setQuestionDropRef);
+
+  // PROTOTYPE (Version B): in "Build", a card shows nothing on hover. What its toolbar had is in
+  // the menu that a right-click on the card opens.
+  const hasContextMenu =
+    prototypeVersion !== "a" && isEditingDashboardLayout && !showsStyleBar;
+  const [contextMenuPosition, setContextMenuPosition] =
+    useState<ContextMenuPosition | null>(null);
+  const handleContextMenu = (event: MouseEvent) => {
+    // not for a right-click in the menu itself, which is drawn outside the card
+    const cardElement = cardRootRef.current;
+    const isOnCard =
+      event.target instanceof Node &&
+      cardElement?.contains(event.target) === true;
+    if (hasContextMenu && cardElement != null && isOnCard) {
+      event.preventDefault();
+      const { left, top } = cardElement.getBoundingClientRect();
+      setContextMenuPosition({
+        x: event.clientX - left,
+        y: event.clientY - top,
+      });
+    }
+  };
+
+  // PROTOTYPE (Version B): with no toolbar on hover, a click on an embed or a link card starts
+  // editing it, as the pencil of its toolbar did. Its right-click menu has "Edit" too. When the
+  // focus goes elsewhere, the card shows its content again.
+  const link = isVirtualDashCard(dashcard)
+    ? dashcard.visualization_settings.link
+    : undefined;
+  const linkEntity = link?.entity;
+  // the item that a link card pointed to before its text was edited
+  const [linkEntityBeforeEdit, setLinkEntityBeforeEdit] =
+    useState<typeof linkEntity>(undefined);
+  const editContent =
+    prototypeVersion === "a" || !isEditingDashboardLayout
+      ? null
+      : supportPreviewing && isPreviewingCard
+        ? () => setIsPreviewingCard(false)
+        : linkEntity != null && !isRestrictedLinkEntity(linkEntity)
+          ? () => {
+              setLinkEntityBeforeEdit(linkEntity);
+              onUpdateVisualizationSettings(dashcard.id, {
+                link: { url: linkEntity.name },
+              });
+            }
+          : null;
+  const clickToEdit = useClickToEdit(() => editContent?.());
+
+  const isEditingEmbed =
+    prototypeVersion !== "a" &&
+    isEditing &&
+    supportPreviewing &&
+    !isPreviewingCard;
+  const isEditingLink = linkEntityBeforeEdit != null && linkEntity == null;
+  const stopEditingContentRef = useRef(() => {});
+  stopEditingContentRef.current = () => {
+    if (isEditingEmbed) {
+      setIsPreviewingCard(true);
+    }
+    if (linkEntityBeforeEdit != null) {
+      // the text wasn't changed: the card points to its item again
+      if (
+        linkEntity == null &&
+        !isRestrictedLinkEntity(linkEntityBeforeEdit) &&
+        (link?.url ?? "") === linkEntityBeforeEdit.name
+      ) {
+        onUpdateVisualizationSettings(dashcard.id, {
+          link: { entity: linkEntityBeforeEdit },
+        });
+      }
+      setLinkEntityBeforeEdit(undefined);
+    }
+  };
+  const isEditingContent = isEditingEmbed || isEditingLink;
+  useEffect(() => {
+    if (!isEditingContent) {
+      return;
+    }
+    // the card itself, and what it opens over the page (the link card's search results)
+    const isOnCard = (target: EventTarget | null) =>
+      target instanceof Node &&
+      (cardRootRef.current?.contains(target) === true ||
+        (target instanceof Element &&
+          target.closest(
+            "[role='dialog'], [role='menu'], .mantine-Popover-dropdown",
+          ) != null));
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!isOnCard(event.target)) {
+        stopEditingContentRef.current();
+      }
+    };
+    const handleFocusIn = (event: FocusEvent) => {
+      if (!isOnCard(event.target)) {
+        stopEditingContentRef.current();
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    document.addEventListener("focusin", handleFocusIn, true);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      document.removeEventListener("focusin", handleFocusIn, true);
+    };
+  }, [isEditingContent]);
+  useEffect(() => {
+    // a new item was picked for the link
+    if (linkEntityBeforeEdit != null && linkEntity != null) {
+      setLinkEntityBeforeEdit(undefined);
+    }
+  }, [linkEntity, linkEntityBeforeEdit]);
+
+  const handleBuilderClick = (event: MouseEvent) => {
+    // the card's own buttons (remove, replace…) keep doing only their job
+    const isButtonClick =
+      event.target instanceof Element &&
+      event.target.closest("button, a, input, textarea") != null;
+    // a click in a popover that the card opened (a filter's column picker) comes here too
+    const isOnCard =
+      event.target instanceof Node &&
+      cardRootRef.current?.contains(event.target) === true;
+    if (isButtonClick || !isOnCard) {
+      return;
+    }
+    if (canBuildQuery) {
+      dispatch(editCardQuery(dashcard.id));
+    } else if (editContent != null) {
+      clickToEdit.onClick(event);
+    }
+  };
+
   return (
     <ErrorBoundary>
       <GoalSourcesScopeProvider scope={goalSourcesScope}>
@@ -380,6 +598,10 @@ function DashCardInner({
               [S.shouldForceHiddenBackground]: shouldForceHiddenBackground,
               [S.isEmbeddingSdk]: isEmbeddingSdk(),
               [S.isAction]: isAction,
+              [S.isBuilderCard]: isEditingDashboardLayout,
+              [S.isBuildingQuery]: isBuildingQuery || isDropTarget,
+              [S.isDimmed]: isDimmed,
+              [S.isDraggedOver]: isDraggingFromPanel,
             },
             className,
           )}
@@ -389,9 +611,31 @@ function DashCardInner({
               return { border };
             }
           }}
-          ref={cardRootRef}
+          ref={rootRef}
+          onMouseDown={clickToEdit.onMouseDown}
+          onClick={handleBuilderClick}
+          onContextMenu={handleContextMenu}
         >
-          {isEditingDashboardLayout && (
+          {showsStyleBar && (
+            <CardStyleBar dashcard={dashcard} cardRef={cardRootRef} />
+          )}
+          {hasContextMenu && (
+            <CardContextMenu
+              position={contextMenuPosition}
+              series={series}
+              dashcard={dashcard}
+              question={question}
+              isLoading={isLoading}
+              isTrashedOnRemove={isTrashedOnRemove}
+              onClose={() => setContextMenuPosition(null)}
+              onDuplicate={handleDuplicateDashcard}
+              onRemove={onRemove}
+              onAddClickBehavior={handleShowClickBehaviorSidebar}
+              onAddParameter={handleAddParameter}
+              onEditContent={editContent ?? undefined}
+            />
+          )}
+          {isEditingDashboardLayout && !showsStyleBar && !hasContextMenu && (
             <DashCardActionsPanel
               className={S.DashCardActionsPanel}
               onMouseDown={preventDragging}
@@ -416,6 +660,7 @@ function DashCardInner({
               onEditVisualization={handleEditVisualization}
             />
           )}
+          <DropConfirmation dashcardId={dashcard.id} />
           <DashCardVisualization
             dashcard={dashcard}
             question={question}

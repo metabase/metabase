@@ -1,0 +1,517 @@
+/*
+ * PROTOTYPE: drag questions from the "Add questions" sidebar onto the
+ * dashboard. The list copies the style of the Summarize sidebar's field list.
+ */
+
+/* The sidebar around the list: a grey panel, as around the field list */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: var(--mantine-spacing-lg);
+  background-color: var(--mb-color-background_page-secondary);
+}
+
+/* The "Card builder" side panel: flat, with its own title bar above the list */
+.addPanel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 22.5rem;
+  min-height: 0;
+  border-left: 1px solid var(--mb-color-border-neutral);
+  background-color: var(--mb-color-background_surface-primary);
+}
+
+.addPanelHeader {
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--mantine-spacing-lg);
+}
+
+.listCard {
+  --list-gutter: var(--mantine-spacing-xs);
+
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/*
+ * The title bar at the top of the card, like the visualization editor's
+ * ("Card", Save, close): it spans the card's width, over the card's padding.
+ */
+.listHeader {
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  margin: calc(-1 * var(--mantine-spacing-md))
+    calc(-1 * var(--mantine-spacing-md)) var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+}
+
+.listTitle {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  color: var(--mb-color-text-primary);
+}
+
+/* As tall as the editor's Save button (32px) */
+.listClose {
+  width: 2rem;
+  height: 2rem;
+  color: var(--mb-color-text-primary);
+}
+
+.searchField {
+  flex-shrink: 0;
+  margin-bottom: var(--mantine-spacing-xs);
+}
+
+.searchField .searchInput {
+  padding-inline: 1.5rem;
+  border-width: 0;
+  font-size: var(--mantine-font-size-md);
+  background-color: transparent;
+}
+
+.searchField .searchFieldSection {
+  color: var(--mb-color-text-secondary);
+  transition: color 120ms ease-out;
+
+  &[data-position="left"] {
+    inset-inline-start: 0;
+    justify-content: flex-start;
+  }
+
+  &[data-position="right"] {
+    inset-inline-end: 0;
+    justify-content: flex-end;
+  }
+}
+
+.searchField:focus-within .searchFieldSection {
+  color: var(--mb-color-text-primary);
+}
+
+.listScroll {
+  flex: 1;
+  min-height: 0;
+  margin-inline: calc(-1 * var(--list-gutter));
+}
+
+/* What a click does while a card's editor is open */
+.editorNote {
+  flex: none;
+  margin-bottom: var(--mantine-spacing-sm);
+}
+
+/* A question that can't be added to the chart in the open editor */
+.item.isDisabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+
+  &:hover {
+    background-color: transparent;
+  }
+
+  & .grabber {
+    display: none;
+  }
+}
+
+/* The loader in the middle of the list */
+.listLoader {
+  padding: var(--mantine-spacing-xl) 0;
+}
+
+.sectionToggle {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  width: 100%;
+  padding: 0.75rem var(--list-gutter) 0.25rem;
+  font-size: 0.75rem;
+  font-weight: bold;
+  text-transform: uppercase;
+  color: var(--mb-color-text-secondary);
+  transition: color 120ms ease-out;
+
+  &:hover:not(:disabled) {
+    color: var(--mb-color-text-primary);
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.sectionName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sectionChevron {
+  flex-shrink: 0;
+  transition: rotate 150ms ease-out;
+}
+
+.sectionToggle[aria-expanded="true"] .sectionChevron {
+  rotate: 90deg;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sectionChevron {
+    transition: none;
+  }
+}
+
+.items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.375rem var(--list-gutter) 0.375rem
+    calc(var(--list-gutter) + 12px + 0.375rem);
+  border-radius: 10px;
+  color: var(--mb-color-text-primary);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+
+  &:hover {
+    background-color: var(--mb-color-background_surface-hover);
+  }
+
+  &:hover .grabber,
+  &:focus-visible .grabber {
+    opacity: 1;
+  }
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
+.itemIcon {
+  flex-shrink: 0;
+}
+
+.grabber {
+  flex-shrink: 0;
+  margin-left: auto;
+  opacity: 0;
+  color: var(--mb-color-text-secondary);
+  transition: opacity 100ms ease-out;
+}
+
+.isDragging {
+  opacity: 0.4;
+}
+
+.listEmpty {
+  padding: var(--mantine-spacing-sm) var(--list-gutter);
+  text-wrap: pretty;
+}
+
+/* The question under the pointer while it is dragged */
+.dragPreview {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 20rem;
+  padding: 0.375rem 0.625rem;
+  border-radius: var(--mantine-radius-sm);
+  font-weight: bold;
+  color: var(--mb-color-text-primary-inverse);
+  background-color: var(--mb-color-core-brand);
+  box-shadow: var(--mantine-shadow-sm_outline);
+  cursor: grabbing;
+  white-space: nowrap;
+}
+
+/* The place on the grid where the dragged question will become a card */
+.dropGhost {
+  position: absolute;
+  z-index: 3;
+  border: 2px solid var(--mb-color-core-brand);
+  border-radius: 0.75rem;
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-core-brand) 8%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+/* A card under the dragged question: blue when the two can be combined */
+.cardDropTarget {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-lg);
+  border-radius: 0.75rem;
+  outline: 2px solid var(--mb-color-core-brand);
+  font-weight: bold;
+  color: var(--mb-color-core-brand);
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-background_surface-primary) 70%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+/* Red when the card can't take the question */
+.cardDropTarget.isBlocked {
+  outline-color: var(--mb-color-feedback-negative-strong);
+  color: var(--mb-color-feedback-negative-strong);
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-background_surface-error-subtle) 85%,
+    transparent
+  );
+}
+
+/*
+ * PROTOTYPE: the list in the "Card builder" side panel. Figma: "Replace the
+ * visualizer", nodes 132:7472 (the panel) and 93:8399 (a list item).
+ */
+.isFlat .searchField {
+  margin: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+}
+
+.isFlat .listScroll {
+  margin-inline: 0;
+}
+
+/* A section: its name, then its items, with a line below it */
+.isFlat .listScroll section {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--mantine-spacing-lg);
+}
+
+.isFlat .listScroll section:not(:last-child) {
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+}
+
+.isFlat .sectionToggle {
+  gap: var(--mantine-spacing-sm);
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  line-height: 1.15;
+  text-transform: none;
+  color: var(--mb-color-text-primary);
+}
+
+/* The chevron is 12px, in the 16px column of the item icons */
+.isFlat .sectionChevron {
+  margin-inline: 2px;
+}
+
+.isFlat .items {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* The collections of a section come first, with room between them and what is next to them */
+.isFlat .items + .items {
+  margin-top: var(--mantine-spacing-lg);
+}
+
+/*
+ * PROTOTYPE: collections, tables and breadcrumbs in the "Add" side panel. Figma: "Replace the
+ * visualizer", nodes 202:23953, 202:24948, 202:24635 and 202:24388.
+ */
+
+/* A collection or a table: it is opened, not dragged */
+.item.isFolder {
+  cursor: pointer;
+  touch-action: auto;
+}
+
+/* The arrow at the right end of a collection or a table */
+.folderChevron {
+  flex: none;
+  margin-left: auto;
+}
+
+/* What is in an opened collection or table: a line closes it, as it does a section */
+.isFlat .listScroll section.placeSection {
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+}
+
+/* Where the list is, under the search field; `gap` is the space around the arrows */
+.breadcrumbs {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-xl)
+    var(--mantine-spacing-lg);
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
+}
+
+/* A place to go back to; a long name is cut with "…" */
+.crumb,
+.crumbCurrent {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: inherit;
+  line-height: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumb {
+  color: var(--mb-color-text-secondary);
+
+  &:hover,
+  &:focus-visible {
+    color: var(--mb-color-text-primary);
+  }
+}
+
+/* The place that is shown */
+.crumbCurrent {
+  font-weight: bold;
+  color: var(--mb-color-text-primary);
+}
+
+.crumbSeparator {
+  flex: none;
+}
+
+.isFlat .item,
+.dragPreviewItem {
+  gap: var(--mantine-spacing-sm);
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
+}
+
+.isFlat .grabber,
+.dragPreviewItem .grabber {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.isFlat .listEmpty {
+  padding: 0 var(--mantine-spacing-lg);
+}
+
+/* A measure: listed, but it can't be dragged or picked yet */
+.item.isUnavailable {
+  cursor: default;
+}
+
+/* The item under the pointer while it is dragged: the item itself, lifted */
+.dragPreviewItem {
+  display: flex;
+  align-items: center;
+  width: 20.5rem;
+  color: var(--mb-color-text-primary);
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow: var(--mantine-shadow-sm_outline);
+  cursor: grabbing;
+  white-space: nowrap;
+}
+
+.dragPreviewItem .grabber {
+  opacity: 1;
+}
+
+.dragPreviewLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/*
+ * PROTOTYPE: a question that can be opened. Figma: "Replace the visualizer", nodes 164:15024,
+ * 164:15385, 164:15723 and 164:16139.
+ */
+.itemRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mantine-spacing-sm);
+}
+
+.itemRow .item {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Hovering the button highlights the question too */
+.itemRow:hover .item {
+  background-color: var(--mb-color-background_surface-primary-hover);
+}
+
+/* The button that opens the question: shown while the pointer is on the row */
+.expandButton {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--mantine-radius-xs);
+  background-color: var(--mb-color-background_surface-primary-hover);
+  opacity: 0;
+  transition: opacity 100ms ease-out;
+}
+
+.itemRow:hover .expandButton,
+.expandButton:focus-visible {
+  opacity: 1;
+}
+
+/* The arrow points down to open, up to close */
+.expandIcon {
+  rotate: 90deg;
+}
+
+.expandButton[aria-expanded="true"] .expandIcon {
+  rotate: -90deg;
+}
+
+/* The columns and aggregations of an opened question */
+.isFlat .parts {
+  padding: var(--mantine-spacing-lg) 0 var(--mantine-spacing-lg)
+    var(--mantine-spacing-xl);
+}
+
+.partsNote {
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-sm)
+    var(--mantine-spacing-sm) var(--mantine-spacing-xl);
+  font-size: var(--mantine-font-size-sm);
+  text-wrap: pretty;
+}

@@ -1,0 +1,103 @@
+/* An invisible line along the top edge of the card; the bar opens above its middle */
+.Anchor {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+/* The bar: dark, like the toolbar of a card in "Build" */
+.Bar {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding: 0;
+  border: none;
+  border-radius: var(--mantine-radius-lg);
+  background-color: var(--mb-color-background_surface-primary-inverse);
+  box-shadow: var(--mantine-shadow-sm);
+  color: var(--mb-color-text-primary-inverse);
+  cursor: default;
+}
+
+/* A part of the bar; a thin line separates it from the part before it */
+.Segment {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 2rem;
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
+  white-space: nowrap;
+  color: var(--mb-color-text-primary-inverse);
+}
+
+.Segment + .Segment {
+  border-left: 0.5px solid var(--mb-color-border-on_dark);
+}
+
+.Segment.isButton:hover,
+.Segment.isButton[aria-expanded="true"] {
+  background-color: var(--mb-color-background_surface-primary-inverse-hover);
+}
+
+.Segment.isButton:active {
+  background-color: var(--mb-color-background_surface-primary-inverse-pressed);
+}
+
+.ChartType {
+  gap: var(--mantine-spacing-xxs);
+  padding: 0 var(--mantine-spacing-lg);
+}
+
+/* The icon files are dark; on the bar they are white */
+img.ChartTypeIcon {
+  filter: brightness(0) invert(1);
+}
+
+.ExpandIcon {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  background-color: var(--mb-color-icon-secondary-inverse);
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+.Colors {
+  gap: var(--mantine-spacing-sm);
+  padding: 0 var(--mantine-spacing-lg);
+}
+
+/* The color of a series, as a round button */
+.Color {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+}
+
+.ColorCount {
+  color: var(--mb-color-text-secondary-inverse);
+}
+
+.Legend {
+  gap: var(--mantine-spacing-xxs);
+  padding: 0 var(--mantine-spacing-md);
+}
+
+.LegendLabel {
+  color: var(--mb-color-text-secondary-inverse);
+}
+
+.LegendValue {
+  font-weight: 700;
+}
+
+.MenuItemSelected {
+  background-color: var(--mb-color-background_surface-selected);
+}

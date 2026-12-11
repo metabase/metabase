@@ -1,0 +1,78 @@
+/*
+ * PROTOTYPE ("Drop confirmation"): what a card asks, over its blurred chart, before it merges
+ * with what was dropped on it.
+ * Figma: "Replace the visualizer", node 205:26826.
+ */
+
+/* Covers the card: the chart shows through, blurred; the form is in its middle */
+.Overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: inherit;
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-background_surface-primary) 70%,
+    transparent
+  );
+  backdrop-filter: blur(7.5px);
+  cursor: default;
+}
+
+/* The field, then "Done"; `gap` is the space between them */
+.Form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  width: 12.5rem;
+  max-width: calc(100% - 2 * var(--mantine-spacing-md));
+}
+
+/* The label above its select; `gap` is the space between them */
+.Field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+}
+
+.Label {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1.22;
+  color: var(--mb-color-text-primary);
+}
+
+/* The select: the icon of the grouping's kind, its name, and the up and down arrows; `gap` is the space between them */
+.Select {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border: 0.5px solid var(--mb-color-border-neutral-strongest);
+  border-radius: var(--mantine-radius-xs);
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow: 0 1px 3px 0 rgb(0 0 0 / 7%);
+
+  &:focus-visible,
+  &[data-active] {
+    border-color: var(--mb-color-core-brand);
+  }
+}
+
+/* The name of the grouping; a long one is cut with "…" */
+.SelectValue {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.25rem;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mb-color-text-primary);
+}

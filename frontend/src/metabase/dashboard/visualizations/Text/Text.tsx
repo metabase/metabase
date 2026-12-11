@@ -28,6 +28,8 @@ import type {
   VisualizationSettings,
 } from "metabase-types/api";
 
+import { useClickToEdit } from "../use-click-to-edit";
+
 import S from "./Text.module.css";
 
 type TextProps = {
@@ -87,6 +89,7 @@ export function Text({
   const isPreviewing = !isFocused;
 
   const preventDragging = (e: React.MouseEvent) => e.stopPropagation();
+  const clickToEdit = useClickToEdit(toggleFocusOn);
 
   const isSingleRow = gridSize?.height === 1;
   const isCompact = isSingleRow && !isMobile;
@@ -144,7 +147,7 @@ export function Text({
       justify="center"
       w="100%"
       h="100%"
-      onClick={isEditing ? toggleFocusOn : undefined}
+      {...(isEditing ? clickToEdit : {})}
     >
       {isTyping ? (
         <Box
@@ -175,7 +178,6 @@ export function Text({
           w="100%"
           h="100%"
           pl="xxxs"
-          onMouseDown={isEditing ? preventDragging : undefined}
         >
           <ReactMarkdown
             remarkPlugins={REMARK_PLUGINS}

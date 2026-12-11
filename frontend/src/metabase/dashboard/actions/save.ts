@@ -6,7 +6,10 @@ import { createThunkAction } from "metabase/redux";
 import { UPDATE_DASHBOARD_AND_CARDS } from "metabase/redux/dashboard";
 import type { StoreDashboard, StoreDashcard } from "metabase/redux/store";
 import type { Location } from "metabase/router";
+import { isQuestionDashCard } from "metabase/utils/dashboard";
 import type {
+  Card,
+  CardId,
   ClickBehavior,
   DashCardId,
   Dashboard,
@@ -16,6 +19,11 @@ import type {
 import { clickBehaviorIsValid } from "metabase-types/guards";
 
 import { trackDashboardSaved } from "../analytics";
+import {
+  hasUnsavedQuery,
+  isAdhocCard,
+} from "../components/CardQuerySidebar/adhoc-card";
+import { forgetCardDrafts } from "../components/CardQuerySidebar/card-drafts";
 import { getDashboardBeforeEditing } from "../selectors";
 import { getDashcardClickBehavior, getInlineParameterTabMap } from "../utils";
 
@@ -227,6 +235,74 @@ export const updateDashboardAndCards = createThunkAction(
           hasParameter,
         );
       });
+
+      // PROTOTYPE: questions built on the dashboard, one per series of a card, become dashboard
+      // questions: the dashboard owns them, and they don't show in collections
+      const saveBuiltCard = async (card: Card): Promise<Card> => {
+        const { id, name, dataset_query, display, visualization_settings } =
+          card;
+        if (
+          !hasUnsavedQuery(card) ||
+          dataset_query == null ||
+          !("database" in dataset_query)
+        ) {
+          return card;
+        }
+        if (!isAdhocCard(card)) {
+          // a question built here earlier and edited since: it follows the card
+          return dispatch(
+            cardApi.endpoints.updateCard.initiate({
+              id,
+              name,
+              dataset_query,
+              display,
+              visualization_settings,
+            }),
+          ).unwrap();
+        }
+        return dispatch(
+          cardApi.endpoints.createCard.initiate({
+            name,
+            dataset_query,
+            display,
+            visualization_settings,
+            type: "question",
+            collection_id: dashboard.collection_id,
+            dashboard_id: dashboard.id,
+          }),
+        ).unwrap();
+      };
+      dashboard.dashcards = await Promise.all(
+        dashboard.dashcards.map(async (dc): Promise<StoreDashcard> => {
+          if (dc.isRemoved || !isQuestionDashCard(dc)) {
+            return dc;
+          }
+          const card = await saveBuiltCard(dc.card);
+          const series = await Promise.all(
+            (dc.series ?? []).map(saveBuiltCard),
+          );
+          // the filter mappings of a built series follow it to its saved card
+          const savedIds = new Map<CardId, CardId>([
+            [dc.card.id, card.id],
+            ...(dc.series ?? []).map((seriesCard, index): [CardId, CardId] => [
+              seriesCard.id,
+              series[index].id,
+            ]),
+          ]);
+          const parameter_mappings = (dc.parameter_mappings ?? []).map(
+            (mapping) =>
+              "card_id" in mapping && typeof mapping.card_id === "number"
+                ? {
+                    ...mapping,
+                    card_id: savedIds.get(mapping.card_id) ?? mapping.card_id,
+                  }
+                : mapping,
+          );
+          return { ...dc, card, card_id: card.id, series, parameter_mappings };
+        }),
+      );
+      // the saved questions have new ids: the series are read back from them from now on
+      forgetCardDrafts();
 
       // update modified cards
       await Promise.all(

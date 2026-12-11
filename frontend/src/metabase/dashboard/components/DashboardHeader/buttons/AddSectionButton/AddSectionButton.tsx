@@ -5,6 +5,7 @@ import { addSectionToDashboard } from "metabase/dashboard/actions";
 import { SectionLayoutPreview } from "metabase/dashboard/components/DashboardHeader/SectionLayoutPreview";
 import { useDashboardContext } from "metabase/dashboard/context/context";
 import { type SectionLayout, layoutOptions } from "metabase/dashboard/sections";
+import { PrototypeIcon } from "metabase/prototype";
 import { useDispatch } from "metabase/redux";
 import { Flex, Menu } from "metabase/ui";
 
@@ -13,7 +14,6 @@ import AddSectionButtonS from "./AddSectionButton.module.css";
 export const AddSectionButton = () => {
   const { dashboard, selectedTabId } = useDashboardContext();
   const dispatch = useDispatch();
-
   const onAddSection = (sectionLayout: SectionLayout) => {
     if (dashboard) {
       dispatch(
@@ -32,7 +32,10 @@ export const AddSectionButton = () => {
           tooltipLabel={t`Add section`}
           aria-label={t`Add section`}
           icon="section"
-        />
+        >
+          {/* PROTOTYPE: "Card builder" tries its own icons */}
+          <PrototypeIcon name="section" />
+        </ToolbarButton>
       </Menu.Target>
       <Menu.Dropdown miw="100px">
         <Flex

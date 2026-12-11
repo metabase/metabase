@@ -1,26 +1,12 @@
-import cx from "classnames";
 import type { MouseEvent } from "react";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback } from "react";
 import { t } from "ttag";
 
-import { isActionDashCard } from "metabase/actions/utils";
-import { AddFilterParameterMenu } from "metabase/dashboard/components/AddFilterParameterMenu";
-import {
-  isHeadingDashCard,
-  isLinkDashCard,
-  supportsInlineParameters,
-} from "metabase/dashboard/utils";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
-import { Box, Icon } from "metabase/ui";
-import {
-  isQuestionDashCard,
-  isVirtualDashCard,
-} from "metabase/utils/dashboard";
-import {
-  isDisabledForVisualizer,
-  isVisualizerSupportedVisualization,
-} from "metabase/visualizer/utils";
-import { getVisualizationRaw } from "metabase/viz-core";
+import { PrototypeIcon, type PrototypeIconName } from "metabase/prototype";
+import { Tooltip, UnstyledButton } from "metabase/ui";
+import { isQuestionDashCard } from "metabase/utils/dashboard";
+import { isCartesianChart } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
 import type {
   DashCardId,
@@ -28,17 +14,11 @@ import type {
   DashboardCard,
   VisualizationSettings,
 } from "metabase-types/api";
-import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
-import { canEditQuestion } from "../DashCardMenu/utils";
-
-import { ActionSettingsButtonConnected } from "./ActionSettingsButton/ActionSettingsButton";
-import { ChartSettingsButton } from "./ChartSettingsButton/ChartSettingsButton";
-import { DashCardActionButton } from "./DashCardActionButton/DashCardActionButton";
+import { BuilderToolbar } from "./BuilderToolbar";
+import { BuilderToolbarMoreMenu } from "./BuilderToolbarMoreMenu";
+import { BuilderToolbarTimeControls } from "./BuilderToolbarTimeControls";
 import S from "./DashCardActionsPanel.module.css";
-import { DashCardTabMenu } from "./DashCardTabMenu/DashCardTabMenu";
-import { LinkCardEditButton } from "./LinkCardEditButton/LinkCardEditButton";
-import { trackVisualizeAnotherWayClicked } from "./analytics";
 
 interface Props {
   series: DashCardSeries;
@@ -68,282 +48,96 @@ interface Props {
   onEditVisualization?: () => void;
 }
 
+/**
+ * PROTOTYPE: while editing, a card has a dark toolbar above it: the dates and the time unit of a
+ * chart over time, then "Duplicate", "Delete" and a menu with the rest. The card's other settings
+ * are in the card builder's side panel. The props stay those of the panel this replaces.
+ * Figma: "Replace the visualizer", nodes 156:25031, 156:25176 and 156:24942.
+ */
 function DashCardActionsPanelInner({
   series,
   dashcard,
   question,
   isLoading,
-  isPreviewing,
-  hasError,
   isTrashedOnRemove,
   onDuplicate,
   onRemove,
-  onReplaceCard,
-  onReplaceAllDashCardVisualizationSettings,
-  onUpdateVisualizationSettings,
   showClickBehaviorSidebar,
-  onPreviewToggle,
-  onLeftEdge,
-  onMouseDown,
-  className,
   onAddParameter,
-  onEditVisualization,
+  onMouseDown,
 }: Props) {
-  const { disableSettingsConfig, supportPreviewing, disableClickBehavior } =
-    getVisualizationRaw(series) ?? {};
-
-  const buttons = [];
-
-  const [isDashCardTabMenuOpen, setIsDashCardTabMenuOpen] = useState(false);
-
-  const handleOnUpdateVisualizationSettings = useCallback(
-    (settings: VisualizationSettings) => {
-      if (!dashcard) {
-        return;
-      }
-
-      onUpdateVisualizationSettings(dashcard.id, settings);
-    },
-    [dashcard, onUpdateVisualizationSettings],
-  );
-
-  const handleOnReplaceAllVisualizationSettings = useCallback(
-    (settings: VisualizationSettings) => {
-      if (!dashcard) {
-        return;
-      }
-
-      onReplaceAllDashCardVisualizationSettings(dashcard.id, settings);
-    },
-    [dashcard, onReplaceAllDashCardVisualizationSettings],
-  );
-
-  const handleReplaceCard = useCallback(() => {
-    if (!dashcard) {
-      return;
-    }
-
-    onReplaceCard(dashcard);
-  }, [dashcard, onReplaceCard]);
-
   const handleRemoveCard = useCallback(() => {
-    if (!dashcard) {
-      return;
+    if (dashcard) {
+      onRemove(dashcard);
     }
-
-    onRemove(dashcard);
   }, [dashcard, onRemove]);
 
-  if (dashcard) {
-    buttons.push(
-      <DashCardTabMenu
-        key="tabs"
-        dashCardId={dashcard.id}
-        onClose={() => setIsDashCardTabMenuOpen(false)}
-        onOpen={() => setIsDashCardTabMenuOpen(true)}
-      />,
-    );
-  }
-
-  const canAddFilter = useMemo(() => {
-    if (!dashcard || !supportsInlineParameters(dashcard)) {
-      return false;
-    }
-
-    return isQuestionDashCard(dashcard)
-      ? question != null && canEditQuestion(question)
-      : isHeadingDashCard(dashcard);
-  }, [dashcard, question]);
-
-  if (canAddFilter) {
-    buttons.push(
-      <AddFilterParameterMenu key="add-filter" onAdd={onAddParameter}>
-        <DashCardActionButton
-          tooltip={t`Add a filter`}
-          aria-label={t`Add a filter`}
-        >
-          <DashCardActionButton.Icon name="filter" />
-        </DashCardActionButton>
-      </AddFilterParameterMenu>,
-    );
-  }
-
-  if (supportPreviewing && isPreviewing) {
-    buttons.push(
-      <DashCardActionButton
-        key="preview"
-        onClick={onPreviewToggle}
-        tooltip={t`Edit`}
-        aria-label={t`Edit card`}
-      >
-        {isPreviewing ? <DashCardActionButton.Icon name="pencil" /> : null}
-      </DashCardActionButton>,
-    );
-  }
-
-  if (!isLoading && !hasError) {
-    if (
-      (isVisualizerDashboardCard(dashcard) ||
-        isVisualizerSupportedVisualization(dashcard?.card.display)) &&
-      onEditVisualization
-    ) {
-      const label = isVisualizerDashboardCard(dashcard)
-        ? t`Edit visualization`
-        : t`Visualize another way`;
-
-      buttons.push(
-        <DashCardActionButton
-          key="visualizer-button"
-          tooltip={label}
-          aria-label={label}
-          onClick={onEditVisualization}
-        >
-          <DashCardActionButton.Icon name="lineandbar" />
-        </DashCardActionButton>,
-      );
-    }
-
-    if (
-      !disableSettingsConfig &&
-      !isVisualizerDashboardCard(dashcard) &&
-      !isVisualizerSupportedVisualization(dashcard?.card.display)
-    ) {
-      buttons.push(
-        <ChartSettingsButton
-          key="chart-settings-button"
-          series={series}
-          dashcard={dashcard}
-          onReplaceAllVisualizationSettings={
-            handleOnReplaceAllVisualizationSettings
-          }
-        />,
-      );
-    }
-
-    if (
-      dashcard &&
-      !isVisualizerDashboardCard(dashcard) &&
-      !isVisualizerSupportedVisualization(dashcard?.card.display) &&
-      !isVirtualDashCard(dashcard) &&
-      !isDisabledForVisualizer(dashcard?.card.display) &&
-      onEditVisualization
-    ) {
-      buttons.push(
-        <DashCardActionButton
-          key="visualizer-button"
-          tooltip={t`Visualize another way`}
-          aria-label={t`Visualize another way`}
-          onClick={() => {
-            trackVisualizeAnotherWayClicked();
-            onEditVisualization();
-          }}
-        >
-          <DashCardActionButton.Icon name="lineandbar" />
-        </DashCardActionButton>,
-      );
-    }
-
-    if (dashcard && !isVirtualDashCard(dashcard) && !disableClickBehavior) {
-      buttons.push(
-        <DashCardActionButton
-          key="click-behavior-tooltip"
-          aria-label={t`Click behavior`}
-          tooltip={t`Click behavior`}
-          onClick={showClickBehaviorSidebar}
-        >
-          <Icon name="click" />
-        </DashCardActionButton>,
-      );
-    }
-  }
-
-  if (!isLoading && dashcard && !isVirtualDashCard(dashcard)) {
-    buttons.push(
-      <DashCardActionButton
-        key="replace-question"
-        aria-label={t`Replace`}
-        tooltip={t`Replace`}
-        onClick={handleReplaceCard}
-      >
-        <Icon name="refresh_downstream" />
-      </DashCardActionButton>,
-    );
-  }
-
-  if (!isLoading && dashcard) {
-    buttons.push(
-      <DashCardActionButton
-        key="duplicate-question"
-        aria-label={t`Duplicate`}
-        tooltip={t`Duplicate`}
-        onClick={onDuplicate}
-      >
-        <Icon name="copy" />
-      </DashCardActionButton>,
-    );
-  }
-
-  if (!isLoading && !hasError) {
-    if (dashcard && isActionDashCard(dashcard)) {
-      buttons.push(
-        <ActionSettingsButtonConnected
-          key="action-settings-button"
-          dashcard={dashcard}
-        />,
-      );
-    }
-
-    if (dashcard && isLinkDashCard(dashcard)) {
-      buttons.push(
-        <LinkCardEditButton
-          key="link-edit-button"
-          dashcard={dashcard}
-          onUpdateVisualizationSettings={handleOnUpdateVisualizationSettings}
-        />,
-      );
-    }
-  }
-
-  if (isTrashedOnRemove) {
-    buttons.push(
-      <DashCardActionButton
-        onClick={handleRemoveCard}
-        tooltip={t`Remove and trash`}
-        key="remove"
-      >
-        <DashCardActionButton.Icon name="trash" />
-      </DashCardActionButton>,
-    );
-  } else {
-    buttons.push(
-      <DashCardActionButton
-        onClick={handleRemoveCard}
-        tooltip={t`Remove`}
-        key="remove"
-      >
-        <DashCardActionButton.Icon name="close" />
-      </DashCardActionButton>,
-    );
-  }
+  const display = series[0]?.card.display ?? dashcard?.card.display;
+  // A saved metric is stored as a number, and the dashboard draws it as a line over its default
+  // time grouping; a number with no time grouping gets no time controls anyway.
+  const hasTimeAxis =
+    display != null && (isCartesianChart(display) || display === "scalar");
 
   return (
-    <Box
-      className={cx(
-        S.DashCardActionsPanelContainer,
-        {
-          [S.isDashCardTabMenuOpen]: isDashCardTabMenuOpen,
-          [S.onLeftEdge]: onLeftEdge,
-        },
-        className,
+    <BuilderToolbar onMouseDown={onMouseDown}>
+      {dashcard != null && isQuestionDashCard(dashcard) && hasTimeAxis && (
+        <BuilderToolbarTimeControls dashcard={dashcard} />
       )}
-      data-testid="dashboardcard-actions-panel"
-      data-dontdrag // allows to interact with the actions panel while in the edit mode
-      onMouseDown={onMouseDown}
-    >
-      <Box className={S.DashCardActionButtonsContainer} component="span">
-        {buttons}
-      </Box>
-    </Box>
+      {/* The actions are always there; one that can't be used says why */}
+      <BuilderToolbarButton
+        label={t`Duplicate`}
+        icon="copy"
+        disabledReason={
+          isLoading || dashcard == null
+            ? t`Wait for the card to load`
+            : undefined
+        }
+        onClick={onDuplicate}
+      />
+      <BuilderToolbarButton
+        label={isTrashedOnRemove ? t`Remove and trash` : t`Delete`}
+        icon="trash"
+        onClick={handleRemoveCard}
+      />
+      {dashcard != null && (
+        <BuilderToolbarMoreMenu
+          series={series}
+          dashcard={dashcard}
+          question={question}
+          onAddClickBehavior={showClickBehaviorSidebar}
+          onAddParameter={onAddParameter}
+        />
+      )}
+    </BuilderToolbar>
+  );
+}
+
+interface BuilderToolbarButtonProps {
+  label: string;
+  icon: PrototypeIconName;
+  /** Why the action can't be used now; the button is then disabled */
+  disabledReason?: string;
+  onClick: () => void;
+}
+
+function BuilderToolbarButton({
+  label,
+  icon,
+  disabledReason,
+  onClick,
+}: BuilderToolbarButtonProps) {
+  return (
+    <Tooltip label={disabledReason ? `${label}: ${disabledReason}` : label}>
+      <UnstyledButton
+        className={S.BuilderToolbarButton}
+        aria-label={label}
+        aria-disabled={disabledReason != null}
+        data-disabled={disabledReason != null || undefined}
+        onClick={disabledReason == null ? onClick : undefined}
+      >
+        <PrototypeIcon name={icon} className={S.BuilderToolbarIcon} />
+      </UnstyledButton>
+    </Tooltip>
   );
 }
 

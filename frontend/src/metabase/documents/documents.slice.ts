@@ -54,6 +54,7 @@ const documentsSlice = createSlice({
     setSidebarEmbedIndex: (state, action: PayloadAction<number>) => {
       if (
         state.sidebar?.mode === "viz-settings" ||
+        state.sidebar?.mode === "card-panel" ||
         state.sidebar?.mode === "timeline-events"
       ) {
         if (state.sidebar.embedIndex === action.payload) {
@@ -73,6 +74,15 @@ const documentsSlice = createSlice({
     ) => {
       state.sidebar = {
         mode: "viz-settings",
+        embedIndex: action.payload.embedIndex,
+      };
+    },
+    openCardPanelSidebar: (
+      state,
+      action: PayloadAction<{ embedIndex: number }>,
+    ) => {
+      state.sidebar = {
+        mode: "card-panel",
         embedIndex: action.payload.embedIndex,
       };
     },
@@ -217,6 +227,7 @@ const documentsSlice = createSlice({
 export const {
   setSidebarEmbedIndex,
   openVizSettingsSidebar,
+  openCardPanelSidebar,
   openTimelineEventsSidebar,
   openCommentsSidebar,
   openHistorySidebar,

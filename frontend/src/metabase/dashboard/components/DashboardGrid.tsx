@@ -2,6 +2,7 @@
 import cx from "classnames";
 import type { ComponentType, ForwardedRef } from "react";
 import { Component, forwardRef } from "react";
+import type { ItemCallback } from "react-grid-layout";
 import type { ConnectedProps } from "react-redux";
 import { t } from "ttag";
 import _ from "underscore";
@@ -20,6 +21,7 @@ import { ContentViewportContext } from "metabase/common/context/ContentViewportC
 import DashboardS from "metabase/css/dashboard.module.css";
 import { getVisibleCardIds } from "metabase/dashboard/utils";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { connect } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import { addUndo } from "metabase/redux/undo";
@@ -40,6 +42,7 @@ import type {
   BaseDashboardCard,
   Card,
   CardId,
+  DashCardId,
   Dashboard,
   DashboardCard,
   DashboardTabId,
@@ -49,6 +52,8 @@ import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
 import type { SetDashCardAttributesOpts } from "../actions";
 import {
+  addCardToDashboard,
+  duplicateCard,
   fetchCardData,
   markNewCardSeen,
   removeCardFromDashboard,
@@ -72,6 +77,11 @@ import { DashCard } from "./DashCard/DashCard";
 import DashCardS from "./DashCard/DashCard.module.css";
 import { FIXED_WIDTH } from "./Dashboard/DashboardComponents";
 import S from "./DashboardGrid.module.css";
+import {
+  type GridCell,
+  QuestionGridDropZone,
+} from "./QuestionDrag/QuestionGridDropZone";
+import type { DraggedQuestion } from "./QuestionDrag/types";
 import { GridLayout } from "./grid/GridLayout";
 
 type GridBreakpoint = "desktop" | "mobile";
@@ -105,12 +115,17 @@ type LastProps = {
   selectedTabId: DashboardTabId | null;
 };
 
+// Every width is a desktop width
+const EDITING_GRID_BREAKPOINTS = { desktop: 0, mobile: -1 };
+
 const mapStateToProps = (state: State) => ({
   dashcards: getDashcards(state),
   dashcardData: getDashcardDataMap(state),
 });
 
 const mapDispatchToProps = {
+  addCardToDashboard,
+  duplicateCard,
   addUndo,
   removeCardFromDashboard,
   trashDashboardQuestion,
@@ -161,7 +176,12 @@ type DashboardGridForwardedRefProps = Required<DashboardGridProps> &
   } & Pick<FlexProps, "className" | "style" | "p">;
 
 type DashboardGridInnerProps = DashboardGridForwardedRefProps &
-  DashboardGridContext;
+  DashboardGridContext & {
+    /** PROTOTYPE: draws dots behind the cards, not the grid's cells */
+    hasDotBackground: boolean;
+    /** PROTOTYPE: dragging a card with Alt (Option) held drops a copy of it */
+    canCopyByDragging: boolean;
+  };
 
 class DashboardGridInner extends Component<
   DashboardGridInnerProps,
@@ -429,15 +449,112 @@ class DashboardGridInner extends Component<
     );
   }
 
-  // we need to track whether or not we're dragging so we can disable pointer events on action buttons :-/
-  onDrag = () => {
-    if (!this.state.isDragging) {
-      this.setState({ isDragging: true });
+  // The card that is dragged, and its picture that stays in its place while Alt (Option) is held:
+  // then the drop makes a copy of the card. Pressing or releasing Alt during the drag switches.
+  copyDrag: {
+    id: DashCardId;
+    element: HTMLElement;
+    // made when copying starts: a press without a drag changes nothing on the page
+    ghost: HTMLElement | null;
+    isCopy: boolean;
+  } | null = null;
+
+  setCopyMode = (isCopy: boolean) => {
+    const copyDrag = this.copyDrag;
+    if (copyDrag == null || copyDrag.isCopy === isCopy) {
+      return;
+    }
+    copyDrag.isCopy = isCopy;
+    if (isCopy && copyDrag.ghost == null) {
+      const ghost = copyDrag.element.cloneNode(true);
+      if (ghost instanceof HTMLElement) {
+        ghost.classList.add(DashCardS.CopyDragGhost);
+        copyDrag.element.before(ghost);
+        copyDrag.ghost = ghost;
+      }
+    }
+    if (copyDrag.ghost != null) {
+      copyDrag.ghost.style.display = isCopy ? "" : "none";
+    }
+    // styles, not classes: the grid sets the classes of its items on each render
+    copyDrag.element.style.cursor = isCopy ? "copy" : "";
+  };
+
+  onCopyKey = (event: KeyboardEvent) => {
+    if (event.key === "Alt") {
+      event.preventDefault();
+      this.setCopyMode(event.type === "keydown");
     }
   };
 
-  onDragStop = () => {
+  onDragStart: ItemCallback = (
+    _layout,
+    oldItem,
+    _newItem,
+    _placeholder,
+    event,
+    element,
+  ) => {
+    const dashcard = this.getVisibleCards().find(
+      (card) => String(card.id) === oldItem.i,
+    );
+    // a drag that never stopped leaves nothing behind
+    this.copyDrag?.ghost?.remove();
+    this.copyDrag = null;
+    if (!this.props.canCopyByDragging || dashcard == null) {
+      return;
+    }
+    this.copyDrag = { id: dashcard.id, element, ghost: null, isCopy: false };
+    this.setCopyMode(event.altKey);
+    window.addEventListener("keydown", this.onCopyKey);
+    window.addEventListener("keyup", this.onCopyKey);
+  };
+
+  // we need to track whether or not we're dragging so we can disable pointer events on action buttons :-/
+  onDrag: ItemCallback = (_layout, _oldItem, _newItem, _placeholder, event) => {
+    if (!this.state.isDragging) {
+      this.setState({ isDragging: true });
+    }
+    this.setCopyMode(event.altKey);
+  };
+
+  onDragStop: ItemCallback = (_layout, oldItem, newItem) => {
     this.setState({ isDragging: false });
+    const copyDrag = this.copyDrag;
+    if (copyDrag == null) {
+      return;
+    }
+    this.copyDrag = null;
+    window.removeEventListener("keydown", this.onCopyKey);
+    window.removeEventListener("keyup", this.onCopyKey);
+    const { element, ghost } = copyDrag;
+    element.style.cursor = "";
+    if (
+      !copyDrag.isCopy ||
+      (oldItem.x === newItem.x && oldItem.y === newItem.y)
+    ) {
+      ghost?.remove();
+      return;
+    }
+    // The dragged card is hidden and goes back to its place at once, under its picture. The copy
+    // appears where it was dropped. Then the picture gives way to the card.
+    element.style.visibility = "hidden";
+    element.style.transition = "none";
+    setTimeout(() => {
+      this.props.setDashCardAttributes({
+        id: copyDrag.id,
+        attributes: { col: oldItem.x, row: oldItem.y },
+      });
+      this.props.duplicateCard({
+        id: copyDrag.id,
+        position: { col: newItem.x, row: newItem.y },
+      });
+      setTimeout(() => {
+        ghost?.remove();
+        element.style.visibility = "";
+        element.style.transition = "";
+      }, 150);
+    });
   };
 
   onDashCardRemove = (dc: DashboardCard) => {
@@ -521,6 +638,16 @@ class DashboardGridInner extends Component<
     });
 
     this.onVisualizerModalClose();
+  };
+
+  // PROTOTYPE: a question dragged from the "Add" side panel onto the grid
+  onDropQuestionOnGrid = (question: DraggedQuestion, cell: GridCell) => {
+    this.props.addCardToDashboard({
+      dashId: this.props.dashboard.id,
+      tabId: this.props.selectedTabId,
+      cardId: question.cardId,
+      position: cell,
+    });
   };
 
   onVisualizerModalClose = () => {
@@ -625,16 +752,23 @@ class DashboardGridInner extends Component<
           [DashCardS.DashboardCardRootDragging]: this.state.isDragging,
         })}
         layouts={layouts}
-        breakpoints={GRID_BREAKPOINTS}
+        // PROTOTYPE: in edit mode the grid keeps its desktop layout when the
+        // side panel makes it narrow. Going to the mobile layout and back
+        // moves the cards around.
+        breakpoints={
+          this.isEditingLayout ? EDITING_GRID_BREAKPOINTS : GRID_BREAKPOINTS
+        }
         cols={GRID_COLUMNS}
         width={width}
         margin={GRID_MARGINS}
         containerPadding={[0, 0]}
         rowHeight={rowHeight}
         onLayoutChange={this.onLayoutChange}
+        onDragStart={this.onDragStart}
         onDrag={this.onDrag}
         onDragStop={this.onDragStop}
         isEditing={this.isEditingLayout && !visualizerModalStatus}
+        hasDotBackground={this.props.hasDotBackground}
         compactType="vertical"
         items={this.getVisibleCards()}
         itemRenderer={this.renderGridItem}
@@ -663,7 +797,19 @@ class DashboardGridInner extends Component<
         }}
         p={p}
       >
-        {width > 0 ? this.renderGrid() : <div />}
+        {width > 0 ? (
+          <QuestionGridDropZone
+            width={width}
+            rowHeight={this.getRowHeight()}
+            layout={this.state.layouts.desktop}
+            isEnabled={this.isEditingLayout}
+            onAddCard={this.onDropQuestionOnGrid}
+          >
+            {this.renderGrid()}
+          </QuestionGridDropZone>
+        ) : (
+          <div />
+        )}
         {this.renderReplaceCardModal()}
         {this.renderVisualizerModal()}
       </Flex>
@@ -714,6 +860,7 @@ const DashboardGrid = forwardRef<
     onReplaceAllDashCardVisualizationSettings,
     onUpdateDashCardVisualizationSettings,
   } = useDashboardContext();
+  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
 
   if (!dashboard) {
     return null;
@@ -743,6 +890,8 @@ const DashboardGrid = forwardRef<
       }
       {...restProps}
       forwardedRef={ref}
+      hasDotBackground
+      canCopyByDragging={prototypeVersion !== "a"}
     />
   );
 });

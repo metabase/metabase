@@ -328,7 +328,8 @@ describe("series", () => {
           legacySeriesSettingsObjectKey: {
             card: { _seriesKey: "breakout card: type1" },
           },
-          name: "breakout card: type1",
+          // PROTOTYPE: the only broken-out card of the chart: named after the value alone
+          name: "type1",
           tooltipName: breakoutColumns.metric.column.display_name,
           vizSettingsKey: "breakout card: type1",
         });
@@ -340,7 +341,8 @@ describe("series", () => {
           legacySeriesSettingsObjectKey: {
             card: { _seriesKey: "breakout card: type2" },
           },
-          name: "breakout card: type2",
+          // PROTOTYPE: the only broken-out card of the chart: named after the value alone
+          name: "type2",
           tooltipName: breakoutColumns.metric.column.display_name,
           vizSettingsKey: "breakout card: type2",
         });
@@ -371,7 +373,7 @@ describe("series", () => {
         });
         expect(result[1]).toMatchObject({
           dataKey: "2:count:type1",
-          name: "breakout card: type1",
+          name: "type1",
           tooltipName: breakoutColumns.metric.column.display_name,
         });
         expect(result[2]).toMatchObject({
@@ -379,6 +381,26 @@ describe("series", () => {
           name: "bar",
           tooltipName: breakoutColumns.metric.column.display_name,
         });
+      });
+
+      it("should name breakout series after their card too when several cards are broken out", () => {
+        const otherBreakoutSeries: SingleSeries = {
+          ...breakoutSeries,
+          card: { ...breakoutSeries.card, id: 3, name: "other card" },
+        };
+        const result = getCardsSeriesModels(
+          [breakoutSeries, otherBreakoutSeries],
+          [breakoutColumns, breakoutColumns],
+          [],
+          createMockComputedVisualizationSettings(),
+        );
+
+        expect(result.map((seriesModel) => seriesModel.name)).toEqual([
+          "breakout card: type1",
+          "breakout card: type2",
+          "other card: type1",
+          "other card: type2",
+        ]);
       });
     });
 

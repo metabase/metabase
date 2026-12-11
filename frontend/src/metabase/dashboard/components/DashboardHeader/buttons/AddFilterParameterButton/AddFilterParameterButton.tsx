@@ -5,6 +5,7 @@ import { AddFilterParameterMenu } from "metabase/dashboard/components/AddFilterP
 import { useDashboardContext } from "metabase/dashboard/context";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
+import { PrototypeIcon } from "metabase/prototype";
 
 export const AddFilterParameterButton = () => {
   const {
@@ -13,7 +14,6 @@ export const AddFilterParameterButton = () => {
     hideAddParameterPopover,
     showAddParameterPopover,
   } = useDashboardContext();
-
   const handleAddParameter = (options: NewParameterOpts) => {
     addParameter({ options });
   };
@@ -44,7 +44,10 @@ export const AddFilterParameterButton = () => {
         }
         aria-label={t`Add a filter or parameter`}
         tooltipLabel={t`Add a filter or parameter`}
-      />
+      >
+        {/* PROTOTYPE: "Card builder" tries its own icons */}
+        <PrototypeIcon name="filter" />
+      </ToolbarButton>
     </AddFilterParameterMenu>
   );
 };

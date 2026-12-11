@@ -15,6 +15,7 @@ export const SIDEBAR_NAME: Record<DashboardSidebarName, DashboardSidebarName> =
     settings: "settings",
     info: "info",
     events: "events",
+    cardQuery: "cardQuery",
   };
 
 export const INITIAL_DASHBOARD_STATE: DashboardState = {
