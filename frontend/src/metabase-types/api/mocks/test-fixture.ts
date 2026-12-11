@@ -1,7 +1,11 @@
 import type {
   TestFixture,
-  TestFixtureTest,
+  TestFixtureActionTest,
+  TestFixtureCardTest,
+  TestFixtureMeasureTest,
+  TestFixtureSegmentTest,
   TestFixtureTests,
+  TestFixtureTransformTest,
 } from "metabase-types/api";
 
 export function createMockTestFixture(
@@ -21,14 +25,65 @@ export function createMockTestFixture(
   };
 }
 
-export function createMockTestFixtureTest(
-  opts?: Partial<TestFixtureTest>,
-): TestFixtureTest {
+export function createMockTestFixtureTransformTest(
+  opts?: Partial<TestFixtureTransformTest>,
+): TestFixtureTransformTest {
   return {
     test_type: "transform",
     id: 1,
     name: "Keeps only paid orders",
     subject_id: 1,
+    ...opts,
+  };
+}
+
+export function createMockTestFixtureActionTest(
+  opts?: Partial<TestFixtureActionTest>,
+): TestFixtureActionTest {
+  return {
+    test_type: "action",
+    id: 1,
+    name: "Inserts an order",
+    subject_id: 1,
+    ...opts,
+  };
+}
+
+export function createMockTestFixtureCardTest(
+  opts?: Partial<TestFixtureCardTest>,
+): TestFixtureCardTest {
+  return {
+    test_type: "card",
+    id: 1,
+    name: "Counts paid orders",
+    subject_id: 1,
+    card_type: "metric",
+    ...opts,
+  };
+}
+
+export function createMockTestFixtureSegmentTest(
+  opts?: Partial<TestFixtureSegmentTest>,
+): TestFixtureSegmentTest {
+  return {
+    test_type: "segment",
+    id: 1,
+    name: "Keeps refunded orders",
+    subject_id: 1,
+    table: { id: 1, db_id: 1, schema: "PUBLIC" },
+    ...opts,
+  };
+}
+
+export function createMockTestFixtureMeasureTest(
+  opts?: Partial<TestFixtureMeasureTest>,
+): TestFixtureMeasureTest {
+  return {
+    test_type: "measure",
+    id: 1,
+    name: "Sums the totals",
+    subject_id: 1,
+    table: { id: 1, db_id: 1, schema: "PUBLIC" },
     ...opts,
   };
 }

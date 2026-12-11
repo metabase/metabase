@@ -1,25 +1,34 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupGetTestFixtureEndpoint,
   setupGetTestFixtureEndpointError,
   setupListTestFixtureTestsEndpoint,
   setupListTestFixtureTestsEndpointError,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
+import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { TestFixture, TestFixtureTests } from "metabase-types/api";
 import {
   createMockTestFixture,
-  createMockTestFixtureTest,
+  createMockTestFixtureActionTest,
+  createMockTestFixtureCardTest,
+  createMockTestFixtureMeasureTest,
+  createMockTestFixtureSegmentTest,
   createMockTestFixtureTests,
+  createMockTestFixtureTransformTest,
+  createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
 import { TestFixturePage, TestFixtureTestsPage } from "./TestFixturePage";
@@ -43,33 +52,54 @@ const FIXTURE_WITH_BLANKS = createMockTestFixture({
   columns: [...FIXTURE.columns, { name: "note", cast_type: "text" }],
 });
 
+const PUBLIC_TABLE = { db_id: 1, schema: "PUBLIC" };
+
 const FIXTURE_TESTS = createMockTestFixtureTests({
   tests: [
-    createMockTestFixtureTest({
-      test_type: "card",
+    createMockTestFixtureCardTest({
       id: 3,
       name: "Counts only paid orders",
       subject_id: 30,
+      card_type: "metric",
     }),
-    createMockTestFixtureTest({
-      test_type: "measure",
+    createMockTestFixtureMeasureTest({
       id: 4,
       name: "Sums the totals",
       subject_id: 40,
-      table_id: 400,
+      table: { ...PUBLIC_TABLE, id: 400 },
     }),
-    createMockTestFixtureTest({
-      test_type: "segment",
+    createMockTestFixtureSegmentTest({
       id: 5,
       name: "Keeps refunded orders",
       subject_id: 50,
-      table_id: 500,
+      table: { ...PUBLIC_TABLE, id: 500 },
     }),
-    createMockTestFixtureTest({
-      test_type: "transform",
+    createMockTestFixtureActionTest({
+      id: 7,
+      name: "Inserts an order",
+      subject_id: 70,
+    }),
+    createMockTestFixtureTransformTest({
       id: 6,
       name: "Keeps only paid orders",
       subject_id: 60,
+    }),
+  ],
+});
+
+const UNLINKED_FIXTURE_TESTS = createMockTestFixtureTests({
+  tests: [
+    createMockTestFixtureCardTest({
+      id: 8,
+      name: "Lists paid orders",
+      subject_id: 80,
+      card_type: "question",
+    }),
+    createMockTestFixtureSegmentTest({
+      id: 9,
+      name: "Keeps orders of a deleted table",
+      subject_id: 90,
+      table: null,
     }),
   ],
 });
@@ -212,17 +242,39 @@ describe("TestFixturePage", () => {
         expect.stringMatching(/Counts only paid orders.*Metric test/),
         expect.stringMatching(/Sums the totals.*Measure test/),
         expect.stringMatching(/Keeps refunded orders.*Segment test/),
+        expect.stringMatching(/Inserts an order.*Action test/),
         expect.stringMatching(/Keeps only paid orders.*Transform test/),
       ]);
     });
 
     it.each([
       ["Counts only paid orders", Urls.dataStudioMetricTest(30, 3)],
+      ["Inserts an order", Urls.dataStudioActionTest(70, 7)],
+      ["Keeps only paid orders", Urls.transformTest(60, 6)],
       [
         "Keeps refunded orders",
-        Urls.dataStudioPublishedTableSegmentTest(500, 50, 5),
+        Urls.dataTest(
+          Urls.dataStudioDataModelSegment({
+            databaseId: 1,
+            schemaName: "PUBLIC",
+            tableId: 500,
+            segmentId: 50,
+          }),
+          5,
+        ),
       ],
-      ["Keeps only paid orders", Urls.transformTest(60, 6)],
+      [
+        "Sums the totals",
+        Urls.dataTest(
+          Urls.dataStudioDataModelMeasure({
+            databaseId: 1,
+            schemaName: "PUBLIC",
+            tableId: 400,
+            measureId: 40,
+          }),
+          4,
+        ),
+      ],
     ])("opens %s", async (testName, url) => {
       const { router } = setup({
         fixtureTests: FIXTURE_TESTS,
@@ -234,16 +286,85 @@ describe("TestFixturePage", () => {
       expect(router?.location.pathname).toBe(url);
     });
 
-    it("does not open a measure test, which has no page here", async () => {
-      const { router } = setup({
+    describe("with the library", () => {
+      beforeEach(() => {
+        mockSettings({
+          "token-features": createMockTokenFeatures({ library: true }),
+        });
+        setupEnterpriseOnlyPlugin("library");
+      });
+
+      afterEach(() => {
+        reinitialize();
+      });
+
+      it.each([
+        [
+          "Keeps refunded orders",
+          Urls.dataTest(Urls.dataStudioPublishedTableSegment(500, 50), 5),
+        ],
+        [
+          "Sums the totals",
+          Urls.dataTest(Urls.dataStudioPublishedTableMeasure(400, 40), 4),
+        ],
+      ])("opens %s in the published table", async (testName, url) => {
+        const { router } = setup({
+          fixtureTests: FIXTURE_TESTS,
+          initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
+        });
+
+        await userEvent.click(await screen.findByText(testName));
+
+        expect(router?.location.pathname).toBe(url);
+      });
+    });
+
+    it.each([
+      ["Lists paid orders", "Question test"],
+      ["Keeps orders of a deleted table", "Segment test"],
+    ])(
+      "does not open %s, which has no page in Data Studio",
+      async (testName, typeLabel) => {
+        const { router } = setup({
+          fixtureTests: UNLINKED_FIXTURE_TESTS,
+          initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
+        });
+
+        const row = await screen.findByRole("row", {
+          name: new RegExp(testName),
+        });
+        expect(row).toHaveTextContent(typeLabel);
+        expect(row).toHaveAttribute("data-disabled", "true");
+
+        await userEvent.click(within(row).getByText(testName));
+
+        expect(router?.location.pathname).toBe(
+          Urls.dataStudioTestFixtureTests(FIXTURE.id),
+        );
+      },
+    );
+
+    it("loads the tests again when the tab is opened again", async () => {
+      setup({
         fixtureTests: FIXTURE_TESTS,
         initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
       });
+      const testsUrl = `path:/api/ee/test-fixture/${FIXTURE.id}/tests`;
 
-      await userEvent.click(await screen.findByText("Sums the totals"));
+      expect(
+        await screen.findByText("Keeps only paid orders"),
+      ).toBeInTheDocument();
+      expect(fetchMock.callHistory.calls(testsUrl)).toHaveLength(1);
 
-      expect(router?.location.pathname).toBe(
-        Urls.dataStudioTestFixtureTests(FIXTURE.id),
+      await userEvent.click(screen.getByRole("tab", { name: "Rows" }));
+      expect(await screen.findByRole("grid")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("tab", { name: "Used by" }));
+
+      expect(
+        await screen.findByText("Keeps only paid orders"),
+      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls(testsUrl)).toHaveLength(2),
       );
     });
 
@@ -254,7 +375,9 @@ describe("TestFixturePage", () => {
       });
 
       expect(
-        await screen.findByText("2 tests that you can't see use this fixture."),
+        await screen.findByText(
+          "2 tests that you can't read use this fixture.",
+        ),
       ).toBeInTheDocument();
       expect(screen.getByText("Keeps only paid orders")).toBeInTheDocument();
     });
@@ -266,7 +389,9 @@ describe("TestFixturePage", () => {
       });
 
       expect(
-        await screen.findByText("1 test that you can't see uses this fixture."),
+        await screen.findByText(
+          "1 test that you can't read uses this fixture.",
+        ),
       ).toBeInTheDocument();
       expect(
         screen.queryByText("No tests use this fixture"),

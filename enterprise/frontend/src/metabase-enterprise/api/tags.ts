@@ -406,5 +406,6 @@ export function provideTestFixtureTestsTags(
     listTag("card-test"),
     listTag("segment-test"),
     listTag("action-test"),
+    listTag("measure-test"),
   ];
 }

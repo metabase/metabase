@@ -1,10 +1,11 @@
 import type { Row } from "@tanstack/react-table";
 import { useCallback, useMemo } from "react";
-import { match } from "ts-pattern";
+import { P, match } from "ts-pattern";
 import { msgid, ngettext, t } from "ttag";
 
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { modelIconMap } from "metabase/common/utils/icon";
 import { useNavigate } from "metabase/router";
 import type { TreeTableColumnDef } from "metabase/ui";
 import {
@@ -25,12 +26,16 @@ import type {
   TestFixtureTests,
 } from "metabase-types/api";
 
+import { getTableItemTestUrlOutsideSubject } from "../../table-items";
+
 type TestFixtureTestListProps = {
   fixtureId: TestFixtureId;
 };
 
 export function TestFixtureTestList({ fixtureId }: TestFixtureTestListProps) {
-  const { data, isLoading, error } = useListTestFixtureTestsQuery(fixtureId);
+  const { data, isLoading, error } = useListTestFixtureTestsQuery(fixtureId, {
+    refetchOnMountOrArgChange: true,
+  });
 
   if (data === undefined) {
     return <LoadingAndErrorWrapper loading={isLoading} error={error} />;
@@ -93,8 +98,8 @@ function TestFixtureTestTable({ fixtureTests }: TestFixtureTestTableProps) {
 
 function getUnreadableLabel(count: number) {
   return ngettext(
-    msgid`${count} test that you can't see uses this fixture.`,
-    `${count} tests that you can't see use this fixture.`,
+    msgid`${count} test that you can't read uses this fixture.`,
+    `${count} tests that you can't read use this fixture.`,
     count,
   );
 }
@@ -105,19 +110,36 @@ type TestTypeDisplay = {
 };
 
 function getTestTypeDisplay(test: TestFixtureTest): TestTypeDisplay {
-  return match(test.test_type)
+  return match(test)
     .returnType<TestTypeDisplay>()
-    .with("transform", () => ({
+    .with({ test_type: "transform" }, () => ({
       label: t`Transform test`,
-      icon: "transform",
+      icon: modelIconMap.transform,
     }))
-    .with("card", () => ({ label: t`Metric test`, icon: "metric" }))
-    .with("segment", () => ({
+    .with({ test_type: "card", card_type: "metric" }, () => ({
+      label: t`Metric test`,
+      icon: modelIconMap.metric,
+    }))
+    .with({ test_type: "card", card_type: "model" }, () => ({
+      label: t`Model test`,
+      icon: modelIconMap.model,
+    }))
+    .with({ test_type: "card", card_type: P.union("question", null) }, () => ({
+      label: t`Question test`,
+      icon: modelIconMap.question,
+    }))
+    .with({ test_type: "segment" }, () => ({
       label: t`Segment test`,
-      icon: "segment",
+      icon: modelIconMap.segment,
     }))
-    .with("action", () => ({ label: t`Action test`, icon: "bolt" }))
-    .with("measure", () => ({ label: t`Measure test`, icon: "ruler" }))
+    .with({ test_type: "action" }, () => ({
+      label: t`Action test`,
+      icon: modelIconMap.action,
+    }))
+    .with({ test_type: "measure" }, () => ({
+      label: t`Measure test`,
+      icon: modelIconMap.measure,
+    }))
     .exhaustive();
 }
 
@@ -126,18 +148,21 @@ function getTestUrl(test: TestFixtureTest): string | undefined {
     .with({ test_type: "transform" }, ({ subject_id, id }) =>
       Urls.transformTest(subject_id, id),
     )
-    .with({ test_type: "card" }, ({ subject_id, id }) =>
+    .with({ test_type: "card", card_type: "metric" }, ({ subject_id, id }) =>
       Urls.dataStudioMetricTest(subject_id, id),
     )
+    .with({ test_type: "card" }, () => undefined)
     .with({ test_type: "action" }, ({ subject_id, id }) =>
       Urls.dataStudioActionTest(subject_id, id),
     )
-    .with({ test_type: "segment" }, ({ table_id, subject_id, id }) =>
-      table_id != null
-        ? Urls.dataStudioPublishedTableSegmentTest(table_id, subject_id, id)
-        : undefined,
+    .with({ test_type: P.union("segment", "measure") }, (tableItemTest) =>
+      getTableItemTestUrlOutsideSubject(
+        tableItemTest.test_type,
+        tableItemTest.table,
+        tableItemTest.subject_id,
+        tableItemTest.id,
+      ),
     )
-    .with({ test_type: "measure" }, () => undefined)
     .exhaustive();
 }
 

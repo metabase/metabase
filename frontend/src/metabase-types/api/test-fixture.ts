@@ -1,6 +1,14 @@
-import type { DataTestColumn, DataTestRow } from "./data-test";
+import type { WritebackActionId } from "./actions";
+import type { CardId, CardType } from "./card";
+import type {
+  DataTestColumn,
+  DataTestRow,
+  DataTestSubjectTable,
+} from "./data-test";
 import type { DataTestId } from "./data-test-run";
-import type { TableId } from "./table";
+import type { MeasureId } from "./measure";
+import type { SegmentId } from "./segment";
+import type { TransformId } from "./transform";
 import type { UserId } from "./user";
 
 export type TestFixtureId = number;
@@ -17,20 +25,45 @@ export type TestFixture = {
   updated_at: string;
 };
 
-export type TestFixtureTestType =
-  | "transform"
-  | "card"
-  | "segment"
-  | "action"
-  | "measure";
-
-export type TestFixtureTest = {
-  test_type: TestFixtureTestType;
+type TestFixtureTestCommon = {
   id: DataTestId;
   name: string;
-  subject_id: number;
-  table_id?: TableId | null;
 };
+
+export type TestFixtureTransformTest = TestFixtureTestCommon & {
+  test_type: "transform";
+  subject_id: TransformId;
+};
+
+export type TestFixtureActionTest = TestFixtureTestCommon & {
+  test_type: "action";
+  subject_id: WritebackActionId;
+};
+
+export type TestFixtureCardTest = TestFixtureTestCommon & {
+  test_type: "card";
+  subject_id: CardId;
+  card_type: CardType | null;
+};
+
+export type TestFixtureSegmentTest = TestFixtureTestCommon & {
+  test_type: "segment";
+  subject_id: SegmentId;
+  table: DataTestSubjectTable | null;
+};
+
+export type TestFixtureMeasureTest = TestFixtureTestCommon & {
+  test_type: "measure";
+  subject_id: MeasureId;
+  table: DataTestSubjectTable | null;
+};
+
+export type TestFixtureTest =
+  | TestFixtureTransformTest
+  | TestFixtureActionTest
+  | TestFixtureCardTest
+  | TestFixtureSegmentTest
+  | TestFixtureMeasureTest;
 
 export type TestFixtureTests = {
   tests: TestFixtureTest[];
