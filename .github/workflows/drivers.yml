@@ -413,7 +413,7 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-mysql-mariadb:
-    needs: [determine-driver-skips, runners]
+    needs: [gate, determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mysql-mariadb-should-run == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mysql-mariadb'] }}
     # On slow runners MySQL Driver Tests run past 40 minutes and time out a few namespaces short of the end.
@@ -465,16 +465,12 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
-        # Run Transforms Python on one version per engine (MariaDB Latest + MySQL 9)
-        exclude:
-          - version:
-              name: MariaDB 10.6
-            job:
-              name: Transforms Python Tests
-          - version:
-              name: MySQL 8
-            job:
-              name: Transforms Python Tests
+        # Run older versions on master, release branches, and force-run PRs only
+        exclude: >-
+          ${{ needs.gate.outputs.force-run != 'true'
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-all-drivers')
+          && fromJSON('[{"version":{"name":"MariaDB 10.6"},"job":{"name":"Transforms Python Tests"}},{"version":{"name":"MySQL 8"},"job":{"name":"Transforms Python Tests"}}]')
+          || fromJSON('[]') }}
 
     services:
       mysql:
@@ -550,7 +546,7 @@ jobs:
           logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-mongo:
-    needs: [determine-driver-skips, runners]
+    needs: [gate, determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-should-run == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo'] }}
     timeout-minutes: 40
@@ -573,12 +569,12 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
-        # Run Transforms Python on MongoDB Latest only
-        exclude:
-          - version:
-              name: MongoDB 6.0
-            job:
-              name: Transforms Python Tests
+        # Run older version on master, release branches, and force-run PRs only
+        exclude: >-
+          ${{ needs.gate.outputs.force-run != 'true'
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-all-drivers')
+          && fromJSON('[{"version":{"name":"MongoDB 6.0"},"job":{"name":"Transforms Python Tests"}}]')
+          || fromJSON('[]') }}
     env:
       CI: 'true'
       DRIVERS: mongo
@@ -846,7 +842,7 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-postgres:
-    needs: [determine-driver-skips, runners]
+    needs: [gate, determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.postgres-should-run == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-postgres'] }}
     timeout-minutes: 50
@@ -886,12 +882,12 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
-        # Run Transforms Python on Postgres Latest only
-        exclude:
-          - version:
-              name: Postgres 14.x
-            job:
-              name: Transforms Python Tests
+        # Run older version on master, release branches, and force-run PRs only
+        exclude: >-
+          ${{ needs.gate.outputs.force-run != 'true'
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-all-drivers')
+          && fromJSON('[{"version":{"name":"Postgres 14.x"},"job":{"name":"Transforms Python Tests"}}]')
+          || fromJSON('[]') }}
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     env:
       # __ADDITIONAL_EXCLUDED_TAG__: ${{ !inputs.force-run && ':mb/old-migrations-test' || '' }}
