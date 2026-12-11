@@ -233,20 +233,31 @@ export function useLoadQuestion({
         return;
       }
 
-      const state = await runQuestionQuerySdk({
-        question,
-        isGuestEmbed,
-        token,
-        originalQuestion,
-        parameterValues,
-        signal: nextSignal(),
-        dispatch,
-        ignoreCache: options?.ignoreCache,
-      });
+      try {
+        const state = await runQuestionQuerySdk({
+          question,
+          isGuestEmbed,
+          token,
+          originalQuestion,
+          parameterValues,
+          signal: nextSignal(),
+          dispatch,
+          ignoreCache: options?.ignoreCache,
+        });
 
-      mergeQuestionState(state);
+        mergeQuestionState(state);
 
-      return state.question;
+        return state.question;
+      } catch (error) {
+        if (isAbortError(error)) {
+          return;
+        }
+
+        // As on the first load: show the error as the query result, keeping the question
+        mergeQuestionState({ queryResults: [{ error }] });
+
+        return question;
+      }
     },
     [
       dispatch,
