@@ -24,6 +24,7 @@
    [metabase.parameters.params :as params]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.util.performance :as perf]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -270,9 +271,8 @@
   "Whether a stage other than the last has a `limit` and no `order-by`, so the stages after it read arbitrary rows.
    A sorted limit before an aggregation, such as the sum of the five largest days, is a real question."
   [stages]
-  (boolean (some #(and (map? %)
-                       (or (contains? % "limit") (contains? % :limit))
-                       (let [order-by (or (get % "order-by") (get % :order-by))]
+  (boolean (some #(and (contains? % "limit")
+                       (let [order-by (get % "order-by")]
                          (not (and (sequential? order-by) (seq order-by)))))
                  (butlast stages))))
 
@@ -280,11 +280,7 @@
   "`x` with every map key a string, as the model wrote it: the agent loop makes the keys of tool arguments keywords,
    and `name` would drop the part before a slash, of `lib/type` or of a column named `Price/2`."
   [x]
-  (cond
-    (map? x)        (u/for-map [[k v] x]
-                      [(cond-> k (keyword? k) u/qualified-name) (string-keys v)])
-    (sequential? x) (mapv string-keys x)
-    :else           x))
+  (perf/postwalk #(cond-> % (map? %) (update-keys (fn [k] (cond-> k (keyword? k) u/qualified-name)))) x))
 
 (defn- card-stages
   "The MBQL 5 stages the model wrote as `stages`, over the columns of the card on dashcard `dashcard-id`, repaired and
@@ -292,13 +288,12 @@
    The stages may read only the card's own columns, checked on the built query, since repair can add a column reached
    through a foreign key."
   [dashcard-id card stages]
-  (let [stages (string-keys stages)]
-    (when (= :metric (keyword (:type card)))
-      (metric-card-stages! {:dashcard-id dashcard-id}))
+  (when (= :metric (keyword (:type card)))
+    (metric-card-stages! {:dashcard-id dashcard-id}))
+  (let [[first-stage & more :as stages] (string-keys stages)]
     (when (unordered-limit-before-last? stages)
       (unordered-limit-stages! {:dashcard-id dashcard-id}))
-    (let [[first-stage & more]       stages
-          query                      {"lib/type" "mbql/query"
+    (let [query                      {"lib/type" "mbql/query"
                                       "stages"   (into [(assoc first-stage
                                                                "lib/type" "mbql.stage/mbql"
                                                                "source-card" (:entity_id card))]

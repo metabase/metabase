@@ -210,13 +210,13 @@
    name its columns.
    The model metadata in `:info` describes the card's own columns, which an aggregating stage replaces, so it goes."
   [query card stages]
-  (let [native? (= :mbql.stage/native (:lib/type (peek (:stages query))))]
+  ;; a SQL card has no saved metadata until it first runs; then only stages that name no column can run
+  (let [native-cols (when (= :mbql.stage/native (:lib/type (peek (:stages query))))
+                      (not-empty (:result_metadata card)))]
     (-> query
         absolute-parameter-stages
-        ;; a SQL card has no saved metadata until it first runs; then only stages that name no column can run
-        (cond-> (and native? (seq (:result_metadata card)))
-          (lib/update-query-stage -1 assoc :lib/stage-metadata
-                                  (lib/->normalized-stage-metadata (:result_metadata card))))
+        (cond-> native-cols
+          (lib/update-query-stage -1 assoc :lib/stage-metadata (lib/->normalized-stage-metadata native-cols)))
         (update :stages into stages)
         (update :info dissoc :metadata/model-metadata :metadata/own-model-query?))))
 
