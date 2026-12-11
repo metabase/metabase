@@ -90,6 +90,10 @@
                                           :parameters   {:id 1 :name "Wood"}
                                           :expectations (expectations)}
                                          created)))
+                               (testing "POST of another test of the action with the name is refused with a 400 naming the test"
+                                 (is (= {:message    (format "This action already has a test named \"My test\", with id %d." (:id created))
+                                         :error-code "action-test.duplicate-name"}
+                                        (mt/user-http-request :crowberto :post 400 "ee/action-test" (body action-id)))))
                                (testing "GET returns the test with its newest run"
                                  (is (= (assoc created :last_run nil) (mt/user-http-request :crowberto :get 200 path))))
                                (testing "GET / filters by action"
@@ -105,6 +109,22 @@
                                  (mt/user-http-request :crowberto :get 404 path))
                                (finally
                                  (t2/delete! :model/ActionTest :id (:id created)))))))))
+
+(deftest put-of-a-name-another-test-of-the-action-has-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (do-with-action! nil (fn [action-id]
+                           (mt/with-temp [:model/ActionTest {a :id} {:action_id action-id :name "A"}
+                                          :model/ActionTest {b :id} {:action_id action-id :name "B"}]
+                             (let [path (str "ee/action-test/" b)]
+                               (testing "a rename onto the name of another test of the action is refused"
+                                 (is (= {:message    (format "This action already has a test named \"A\", with id %d." a)
+                                         :error-code "action-test.duplicate-name"}
+                                        (mt/user-http-request :crowberto :put 400 path {:name "A"}))))
+                               (testing "and the refused request renamed nothing"
+                                 (is (= "B" (t2/select-one-fn :name :model/ActionTest :id b))))
+                               (testing "control: a rename onto a free name is saved"
+                                 (is (=? {:id b :name "C"} (mt/user-http-request :crowberto :put 200 path {:name "C"})))
+                                 (is (= "C" (t2/select-one-fn :name :model/ActionTest :id b))))))))))
 
 (deftest write-endpoints-refuse-a-test-that-could-not-run-test
   (mt/with-premium-features #{:transforms-testing}
