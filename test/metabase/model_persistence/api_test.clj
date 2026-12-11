@@ -2,7 +2,10 @@
   (:require
    [clojure.test :refer :all]
    [clojurewerkz.quartzite.scheduler :as qs]
+   [metabase.config.core :as config]
+   [metabase.model-persistence.settings :as model-persistence.settings]
    [metabase.model-persistence.task.persist-refresh :as task.persist-refresh]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.task.impl :as task]
    [metabase.test :as mt]
@@ -295,3 +298,36 @@
                                         :id db-id))))
           (testing "it's okay to unpersist even though the database is not persisted"
             (mt/user-http-request :crowberto :post 204 (str "persist/database/" db-id "/unpersist"))))))))
+
+(deftest turning-persistence-on-or-off-in-a-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (with-setup! db
+        (let [off-id    (u/the-id db)
+              enabled?  #(:persist-models-enabled (t2/select-one-fn :settings :model/Database :id off-id))
+              refused   #(mt/user-http-request :crowberto :post 400 (str "persist/" %)
+                                               (worktree.tu/worktree-request-options worktree-id))
+              accepted  #(mt/user-http-request :crowberto :post 204 (str "persist/" %))
+              unpersist (format "database/%d/unpersist" off-id)
+              message   "Model persistence can only be turned on or off in the default worktree."]
+          (testing "a worktree other than the default one can't turn model persistence on or off"
+            (mt/with-temp [:model/Database {on-id :id} {}]
+              (is (= message (refused (format "database/%d/persist" on-id))))
+              (is (nil? (:persist-models-enabled (t2/select-one-fn :settings :model/Database :id on-id)))))
+            (is (= message (refused unpersist)))
+            (is (= message (refused "disable")))
+            (is (true? (enabled?)))
+            (is (true? (model-persistence.settings/persisted-models-enabled)))
+            (mt/with-temporary-setting-values [:persisted-models-enabled false]
+              (is (= message (refused "enable")))
+              (is (false? (model-persistence.settings/persisted-models-enabled)))))
+          (testing "the default worktree can"
+            (accepted unpersist)
+            (is (not (enabled?)))
+            ;; the scheduler of this test has no job that prunes persisted models
+            (mt/with-dynamic-fn-redefs [task.persist-refresh/enable-persisting!  (constantly nil)
+                                        task.persist-refresh/disable-persisting! (constantly nil)]
+              (accepted "disable")
+              (is (false? (model-persistence.settings/persisted-models-enabled)))
+              (accepted "enable")
+              (is (true? (model-persistence.settings/persisted-models-enabled))))))))))

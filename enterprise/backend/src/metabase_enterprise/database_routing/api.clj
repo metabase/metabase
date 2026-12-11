@@ -6,16 +6,24 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.settings.core :as setting]
    [metabase.sync.core :as sync]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.schema :as warehouses.schema]
    [metabase.workspaces.core :as workspaces]))
+
+(defn- check-default-worktree
+  "Throws a 400 in a remote sync worktree other than the default one: Databases and their routing belong to every
+  worktree."
+  []
+  (mdb/check-default-worktree (tru "Database routing can only be changed in the default worktree.")))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -42,6 +50,7 @@
                                                     [:name               ms/NonBlankString]
                                                     [:details            ::warehouses.schema/database.connection-details]]]]]]
   (workspaces/check-not-in-workspace-mode! "Database routing")
+  (check-default-worktree)
   (api/check-400 (database-routing.db/router-exists? router_database_id))
   (api/check-400 (not (database-routing.db/destination-name-exists? router_database_id (map :name destinations)))
                  "A destination database with that name already exists.")
@@ -120,6 +129,7 @@
        [:user_attribute           {:optional true} [:maybe ::database-routing.schema/database-router.user-attribute]]
        [:anonymous_access_granted {:optional true} :boolean]]]
   (workspaces/check-not-in-workspace-mode! "Database routing")
+  (check-default-worktree)
   (let [db (database-routing.db/database id)]
     (api/check-404 db)
     (api/check-400 (not (:router_database_id db)) "Cannot make a destination database a router database")

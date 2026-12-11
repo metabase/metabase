@@ -13,6 +13,7 @@
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -461,3 +462,30 @@
       (testing "and for a reader of the router, with the same 404 as for a name no Database has"
         (is (= (mt/user-http-request :rasta :get 404 "database/by-name" :db (str destination-name " missing"))
                (mt/user-http-request :rasta :get 404 "database/by-name" :db destination-name)))))))
+
+(deftest routing-changes-in-a-worktree-test
+  (worktree.tu/with-worktree [worktree-id]
+    (mt/with-temp [:model/Database {db-id :id} {}]
+      (mt/with-model-cleanup [:model/Database :model/DatabaseRouter]
+        (let [destinations   "ee/database-routing/destination-database"
+              router         (str "ee/database-routing/router-database/" db-id)
+              db-name        (str (random-uuid))
+              body           {:router_database_id (mt/id)
+                              :destinations       [{:name db-name :details (:details (mt/db))}]}
+              refused        (fn [method url body]
+                               (mt/user-http-request :crowberto method 400 url
+                                                     (worktree.tu/worktree-request-options worktree-id) body))
+              destination?   #(t2/exists? :model/Database :name db-name :router_database_id (mt/id))
+              router?        #(t2/exists? :model/DatabaseRouter :database_id db-id)
+              message        "Database routing can only be changed in the default worktree."]
+          (testing "a worktree other than the default one can't add a destination Database"
+            (is (= message (refused :post destinations body)))
+            (is (not (destination?))))
+          (testing "a worktree other than the default one can't make a Database a router"
+            (is (= message (refused :put router {:user_attribute "foo"})))
+            (is (not (router?))))
+          (testing "the default worktree can do both"
+            (mt/user-http-request :crowberto :post 200 destinations body)
+            (is (destination?))
+            (mt/user-http-request :crowberto :put 200 router {:user_attribute "foo"})
+            (is (router?))))))))

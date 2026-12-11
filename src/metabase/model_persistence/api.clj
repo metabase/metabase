@@ -4,6 +4,7 @@
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.app-db.core :as mdb]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.driver.util :as driver.u]
@@ -112,11 +113,18 @@
   (task.persist-refresh/reschedule-refresh!)
   api/generic-204-no-content)
 
+(defn- check-default-worktree
+  "Throws a 400 in a remote sync worktree other than the default one: whether models persist is stored on the instance
+  and its Databases, which belong to every worktree."
+  []
+  (mdb/check-default-worktree (tru "Model persistence can only be turned on or off in the default worktree.")))
+
 (api.macros/defendpoint :post "/enable" :- ::api/generic-204-no-content
   "Enable global setting to allow databases to persist models."
   []
   (workspaces/check-not-in-workspace-mode! "Model persistence")
   (perms/check-has-application-permission :setting)
+  (check-default-worktree)
   (log/info "Enabling model persistence")
   (model-persistence.settings/persisted-models-enabled! true)
   (task.persist-refresh/enable-persisting!)
@@ -142,6 +150,7 @@
   that option from databases which might have it enabled, and delete all cached tables."
   []
   (perms/check-has-application-permission :setting)
+  (check-default-worktree)
   (when (model-persistence.settings/persisted-models-enabled)
     (try (model-persistence.settings/persisted-models-enabled! false)
          (disable-persisting)
@@ -222,6 +231,7 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (workspaces/check-not-in-workspace-mode! "Model persistence")
+  (check-default-worktree)
   (api/check (model-persistence.settings/persisted-models-enabled)
              400
              (tru "Persisting models is not enabled."))
@@ -248,6 +258,7 @@
   "Attempt to disable model persistence for a database. If already not enabled, just returns a generic 204."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (check-default-worktree)
   (api/let-404 [database (model-persistence.db/database id)]
     (api/write-check database)
     (if (-> database :settings :persist-models-enabled)
