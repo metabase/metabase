@@ -44,7 +44,7 @@ Connect with a host name.
 
 You can get your host name by going to Admin > Accounts. The Account name will be under Accounts. Click on the account you want to use, and click on the link icon to copy the host URL: that's your host name. In the image below, Metabot is discreetly covering sensitive info. The "Copy account URL" link on the right is what you're looking for:
 
-![Snowflake copy account URL](../images/snowflake-copy-account-url.png)
+![Snowflake copy account URL](https://cdn.metabase.com/docs/46e26170467e096f42ec3ab71874a2c5bf4f61f06b4e6f84ed963b56e0a720f9/snowflake-copy-account-url.png)
 
 Learn more about [Account Identifiers in Snowflake](https://docs.snowflake.com/en/user-guide/admin-account-identifier).
 

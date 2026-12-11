@@ -78,6 +78,7 @@
                         host-up?
                         ip-address?
                         sorted-take
+                        thread-factory
                         varargs
                         with-timeout
                         with-us-locale]

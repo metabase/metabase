@@ -152,6 +152,23 @@
                                      :message "Don't import net.sf.jsqlparser classes directly. This code should be agnostic to the parsing library. [:metabase/no-jsqlparser-imports]"
                                      :type    :metabase/no-jsqlparser-imports)))))))
 
+(defn- lint-basic-thread-factory-imports
+  "Report an import of commons-lang3 `BasicThreadFactory` or its `Builder`, which `metabase.util/thread-factory` replaces."
+  [ns-form-node]
+  (when-let [import-node (ns-form-node->import-node ns-form-node)]
+    (doseq [node (rest (:children import-node))
+            :when (not (contains? (hooks.common/ignored-linters node) :metabase/discourage-thread-factory))
+            :let  [classes (if (hooks/list-node? node)
+                             (let [[package & names] (map hooks/sexpr (:children node))]
+                               (map #(str package "." %) names))
+                             [(str (hooks/sexpr node))])]
+            :when (some #{"org.apache.commons.lang3.concurrent.BasicThreadFactory"
+                          "org.apache.commons.lang3.concurrent.BasicThreadFactory$Builder"}
+                        classes)]
+      (hooks/reg-finding! (assoc (meta node)
+                                 :message "Use metabase.util/thread-factory instead of BasicThreadFactory. [:metabase/discourage-thread-factory]"
+                                 :type    :metabase/discourage-thread-factory)))))
+
 (defn lint-ns [x]
   (doto (:node x)
     lint-require-shapes
@@ -159,7 +176,8 @@
     (lint-modules (modules/config x))
     lint-namespace-name
     lint-test-parallel-metadata
-    lint-jsqlparser-imports)
+    lint-jsqlparser-imports
+    lint-basic-thread-factory-imports)
   x)
 
 (comment

@@ -23,7 +23,9 @@
    [metabase.util.retry :as retry]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
-   [toucan2.pipeline :as t2.pipeline]))
+   [toucan2.pipeline :as t2.pipeline])
+  (:import
+   (java.util.concurrent CountDownLatch TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -182,20 +184,28 @@
 
 (deftest concurrent-refreshes-share-one-fetch-test
   (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
-    (let [fetching (promise)
-          release  (promise)]
-      (with-store [calls (fn []
-                           (deliver fetching true)
-                           @release
-                           good-status)]
-        (let [first-refresh (future (token-check/refresh-now!))
-              _             (deref fetching 5000 :timeout)
-              others        (mapv (fn [_] (future (token-check/refresh-now!))) (range 7))]
-          (Thread/sleep 100)
-          (deliver release true)
-          (is (every? #(= (assoc good-status :canonical? true) (deref % 5000 :timeout))
-                      (cons first-refresh others)))
-          (is (= 1 @calls)))))))
+    (let [n-others 7
+          fetching (promise)
+          release  (promise)
+          joined   (CountDownLatch. n-others)
+          box      @(token-check/state-handle)]
+      ;; a refresh that joins the fetch in flight swaps the state to an equal value
+      (add-watch box ::joined (fn [_ _ old new] (when (= old new) (.countDown joined))))
+      (try
+        (with-store [calls (fn []
+                             (deliver fetching true)
+                             @release
+                             good-status)]
+          (let [first-refresh (future (token-check/refresh-now!))
+                _             (is (true? (deref fetching 5000 :timeout)) "the first refresh starts the fetch")
+                others        (mapv (fn [_] (future (token-check/refresh-now!))) (range n-others))]
+            (is (.await joined 5 TimeUnit/SECONDS) "every other refresh joins the fetch in flight")
+            (deliver release true)
+            (is (every? #(= (assoc good-status :canonical? true) (deref % 5000 :timeout))
+                        (cons first-refresh others)))
+            (is (= 1 @calls))))
+        (finally
+          (remove-watch box ::joined))))))
 
 (deftest grace-period-test
   (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]

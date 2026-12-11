@@ -21,10 +21,7 @@ import {
   getIsShowDashboardSettingsSidebar,
   getIsSidebarOpen,
 } from "metabase/dashboard/selectors";
-import {
-  PLUGIN_COLLECTION_COMPONENTS,
-  PLUGIN_MODERATION,
-} from "metabase/plugins";
+import { PLUGIN_AUDIT, PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { FullWidthContainer } from "metabase/styled-components/layout/FullWidthContainer";
 import { Box, Flex } from "metabase/ui";
@@ -151,11 +148,11 @@ export function DashboardHeaderView({
                       // intentionally misaligned: https://github.com/metabase/metabase/pull/63871#pullrequestreview-3259596723
                       top={2}
                     >
-                      <PLUGIN_MODERATION.EntityModerationIcon
+                      <PLUGIN_CONTENT_VERIFICATION.EntityModerationIcon
                         moderationReviews={dashboard.moderation_reviews}
                       />
                       {!!collection && (
-                        <PLUGIN_COLLECTION_COMPONENTS.CollectionInstanceAnalyticsIcon
+                        <PLUGIN_AUDIT.CollectionInstanceAnalyticsIcon
                           c="core-brand"
                           collection={collection}
                           entity="dashboard"

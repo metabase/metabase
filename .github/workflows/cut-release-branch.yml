@@ -102,20 +102,6 @@ jobs:
           git push -u origin "$BRANCH"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      # CURRENT_VERSION is an org-level variable — that's the canonical one,
-      # shared across repos. A repo-level variable of the same name would
-      # shadow it (repo vars override org vars), so we deliberately update
-      # the org-level value here and rely on no repo-level override existing.
-      - name: Bump vars.CURRENT_VERSION
-        id: bump
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
-        run: |
-          gh variable set CURRENT_VERSION \
-            --body "${{ steps.preflight.outputs.next }}" \
-            --org "${{ github.repository_owner }}"
-
       # Pre-create the milestone for the version AFTER this cut, so it's
       # already open when next time's backfill needs somewhere to assign
       # issues. The milestone for THIS cut (0.{next}) is expected to exist
@@ -174,6 +160,16 @@ jobs:
               throw err;
             }
 
+      - name: Configure Tailscale
+        continue-on-error: true
+        uses: tailscale/github-action@306e68a486fd2350f2bfc3b19fcd143891a4a2d8 # v4.1.2
+        with:
+          oauth-client-id: ${{ secrets.PR_ENV_TAILSCALE_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.PR_ENV_TAILSCALE_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.50.1
+          sha256sum: d9fe6b480fb5078f0aa57dace686898dda7e2a768884271159faa74846bfb576
+
       # Log the cut on stats.metabase.com so the release timeline picks it up.
       # timeline_id 14 = the major releases timeline.
       - name: Create stats Timeline event
@@ -224,7 +220,6 @@ jobs:
             const branch = '${{ steps.preflight.outputs.branch }}';
             const next = '${{ steps.preflight.outputs.next }}';
             const sha = '${{ steps.cut.outputs.sha }}';
-            const bumpFailed = '${{ steps.bump.outcome }}' === 'failure';
             const milestoneFailed = '${{ steps.milestone.outcome }}' === 'failure';
             const labelFailed = '${{ steps.label.outcome }}' === 'failure';
             const timelineFailed = '${{ steps.timeline.outcome }}' === 'failure';
@@ -239,9 +234,6 @@ jobs:
             const embeddingChecklist = 'https://www.notion.so/metabase/Embedding-Checklist-What-to-do-after-cutting-a-new-release-branch-20269354c90180808329eab86e59f20d';
 
             const notes = [
-              bumpFailed
-                ? `:warning: Auto-bump of \`CURRENT_VERSION\` to *${next}* failed — please update it manually: <https://github.com/organizations/${owner}/settings/variables/actions|Org Actions variables>`
-                : `\`CURRENT_VERSION\` bumped to *${next}*.`,
               milestoneFailed
                 ? `:warning: Pre-creating milestone \`0.${{ steps.preflight.outputs.nextMilestone }}\` (for the next cut) failed — please create it manually: <https://github.com/${owner}/${repo}/milestones|Repository milestones>`
                 : null,
@@ -292,9 +284,9 @@ jobs:
 
       # `failure()` fires when any previous step without continue-on-error
       # fails — preflight, the cut itself, or the surrounding setup steps.
-      # The post-cut steps (bump, milestone, label, timeline) set
-      # continue-on-error and surface their own failures as warnings in
-      # the happy-path message above.
+      # The post-cut steps (milestone, label, Tailscale, timeline) set
+      # continue-on-error. Milestone, label and timeline failures show as
+      # warnings in the happy-path message above.
       - name: Notify Slack on cut failure
         if: failure()
         uses: actions/github-script@v9

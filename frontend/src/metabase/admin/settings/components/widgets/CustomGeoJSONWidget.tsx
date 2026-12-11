@@ -260,11 +260,15 @@ interface GeoJsonPropertySelectProps {
   dataTestId: string;
 }
 
-const SampleValues = ({ values }: { values: string[] }) => (
-  <Ellipsified fz="0.75rem" fw="bold">
-    {t`Sample values:`} {values.join(", ")}
-  </Ellipsified>
-);
+const SampleValues = ({ values }: { values: string[] }) => {
+  const text = values.join(", ");
+
+  return (
+    <Ellipsified key={text} fz="0.75rem" fw="bold" lh="md">
+      {t`Sample values:`} {text}
+    </Ellipsified>
+  );
+};
 
 const GeoJsonPropertySelect = ({
   value,
@@ -320,11 +324,13 @@ const GeoJsonPropertySelect = ({
           </SelectItem>
         )}
       />
-      {selectedValues && (
-        <Box w={0} miw="100%">
-          <SampleValues values={selectedValues} />
-        </Box>
-      )}
+      <Box
+        w={0}
+        miw="100%"
+        style={selectedValues ? undefined : { visibility: "hidden" }}
+      >
+        <SampleValues values={selectedValues ?? []} />
+      </Box>
     </Stack>
   );
 };

@@ -7,7 +7,8 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.performance :refer [empty? not-empty]])
   (:import
-   (com.mongodb ConnectionString)))
+   (com.mongodb ConnectionString)
+   (com.mongodb.spi.dns DnsClient)))
 
 (set! *warn-on-reflection* true)
 
@@ -17,11 +18,19 @@
   [host]
   (<= 2 (-> host frequencies (get \. 0))))
 
-(defn- validate-db-details! [{:keys [use-conn-uri conn-uri use-srv host] :as _db-details}]
+(def ^DnsClient no-op-dns-client
+  "A `DnsClient` that finds no records, so parsing a `mongodb+srv://` connection string looks nothing up; the client
+  resolves the records itself when it connects."
+  (reify DnsClient
+    (getResourceRecordData [_ _ _] [])))
+
+(defn validate-db-details!
+  "Throw when `db-details` use DNS SRV on a host that is not fully qualified, or a connection URI with no database."
+  [{:keys [use-conn-uri conn-uri use-srv host] :as _db-details}]
   (when (and use-srv (not (fqdn? host)))
     (throw (ex-info (tru "Using DNS SRV requires a FQDN for host")
                     {:host host})))
-  (when (and use-conn-uri (empty? (-> (ConnectionString. conn-uri) .getDatabase)))
+  (when (and use-conn-uri (empty? (-> (ConnectionString. conn-uri no-op-dns-client) .getDatabase)))
     (throw (ex-info (tru "No database name specified in URI.")
                     {:host host}))))
 

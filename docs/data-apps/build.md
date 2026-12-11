@@ -5,7 +5,7 @@ summary: Data apps are custom apps that an AI coding agent builds on your semant
 
 # Data apps (beta)
 
-![An example data app: a sales overview of a storefront](./images/example-data-app.png)
+![An example data app: a sales overview of a storefront](https://cdn.metabase.com/docs/a48e3eb34be4b7dcb9939c731414a17aa2f0e231ae75b8fafc6c0582974bb808/example-data-app.png)
 
 > **Beta:** Data apps are in beta.
 
@@ -38,7 +38,7 @@ Your agent builds and ships each app from a Metabase that it logs in to. You can
 
 The rest of this page uses a development Metabase and a production Metabase. Here's how an app gets from your agent to the people who open it:
 
-![A flow diagram of the development to production workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through a development Metabase. The agent also pushes the app to a Git repository. If the development Metabase has changes to tables or metrics, it pushes those changes to the repository too. First, the development Metabase, in Read-write mode, pulls the app's branch, and you check the app. Then you merge the branch, and a production Metabase, in Read-only mode, pulls the app. You set permissions on the production Metabase, and people open the app.](./images/data-app-flow.png)
+![A flow diagram of the development to production workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through a development Metabase. The agent also pushes the app to a Git repository. If the development Metabase has changes to tables or metrics, it pushes those changes to the repository too. First, the development Metabase, in Read-write mode, pulls the app's branch, and you check the app. Then you merge the branch, and a production Metabase, in Read-only mode, pulls the app. You set permissions on the production Metabase, and people open the app.](https://cdn.metabase.com/docs/332e1f560fd194c5618cb88f672ff9f34e113b00bcabf0e2a4f7f3136bf4bbd8/data-app-flow.png)
 
 To see how this works with only one Metabase, check out the [single Metabase workflow](./getting-started.md).
 
@@ -99,7 +99,7 @@ To build, preview, and ship the app, the agent runs commands on your computer, l
 
 To let other people open the app, [add their groups](./manage.md#choose-who-can-open-an-app). To take an app offline, [make it a draft](./manage.md#make-an-app-live-or-a-draft).
 
-![The Permissions tab of the Store Explorer app, with two groups that can open the app, and an Add groups button](./images/data-app-permissions.png)
+![The Permissions tab of the Store Explorer app, with two groups that can open the app, and an Add groups button](https://cdn.metabase.com/docs/089546e29ff783ebbd2f7975fb1d26f74bed39071a0cf2ef1853a5cf15d24043/data-app-permissions.png)
 
 ## Preview the app on your computer
 
@@ -211,4 +211,4 @@ Requests to external sites goes from the browser of the person who opens the app
 
 Ask your agent for any style you like. You can even travel through time:
 
-![A data app styled like a retro black-and-white desktop app, with a File menu and a table of products](./images/data-app-retro.png)
+![A data app styled like a retro black-and-white desktop app, with a File menu and a table of products](https://cdn.metabase.com/docs/2f496b490e3d01c60877418ee3c9d6d7429d966e33904a8fcfc1a9781102c370/data-app-retro.png)

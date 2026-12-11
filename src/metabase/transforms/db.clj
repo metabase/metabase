@@ -3,6 +3,7 @@
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
   and transactions."
   (:require
+   [java-time.api :as t]
    [malli.core :as mc]
    [malli.transform :as mtx]
    [malli.util :as mut]
@@ -18,11 +19,14 @@
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.util :as u]
+   [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.time OffsetDateTime)))
 
 (defn- no-active-run-clause
   "Honey SQL clause matching TransformRunCancelation rows whose run is no longer active."
@@ -623,6 +627,16 @@
              0
              (u/group-by val key id->dependencies-json)))
 
+(mu/defn forget-checkpoints-of-target-databases!
+  "Clear the last checkpoint value of every Transform whose target is in one of the Databases with `database-ids`, with
+  statements against their table that publish no event. Returns the number updated."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! (t2/table-name :model/Transform)
+                                {:target_db_id [:in %], :last_checkpoint_value [:not= nil]}
+                                {:last_checkpoint_value nil})
+                   database-ids))
+
 (mu/defn cancel-active-runs!
   "Mark the active TransformRuns among `run-ids` canceled because the user asked but the run could not be stopped."
   [run-ids :- [:sequential ms/PositiveInt]]
@@ -977,10 +991,12 @@
                 where (assoc :where where))]
     (:count (first (t2/query (merge base {:select [[[:count :*] :count]]}))))))
 
-(mu/defn app-db-now
+(mu/defn app-db-now :- (ms/InstanceOfClass OffsetDateTime)
   "The current time according to the application database."
   []
-  (:now (t2/query-one {:select [[[:current-timestamp] :now]]})))
+  (-> (t2/query-one {:select [[[:current-timestamp] :now]]})
+      :now
+      (u.date/with-time-zone-same-instant (t/zone-id))))
 
 ;;; ----------------------------------------------- Other models -----------------------------------------------
 

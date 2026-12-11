@@ -8,7 +8,7 @@ import { useGetFieldQuery } from "metabase/api";
 import { SelectButton } from "metabase/common/components/SelectButton";
 import CS from "metabase/css/core/index.css";
 import { SchemaTableAndFieldDataSelector } from "metabase/querying/common/components/DataSelector";
-import { Text } from "metabase/ui";
+import { Input } from "metabase/ui";
 import type { FieldId } from "metabase-types/api";
 
 import MappedFieldPickerS from "./MappedFieldPicker.module.css";
@@ -91,9 +91,7 @@ export function MappedFieldPicker({
 
   return (
     <>
-      <Text fw="bold" c="text-secondary">
-        {label}
-      </Text>
+      <Input.Label>{label}</Input.Label>
       <SchemaTableAndFieldDataSelector
         className={cx(
           CS.flex,

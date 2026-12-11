@@ -9,7 +9,7 @@ Treemap visualizations display hierarchical data (a tree) as nested rectangles. 
 
 When you group by two dimensions, the first dimension determines the parent categories. The second dimension nests inside the parent categories as leaves.
 
-![Treemap](../images/treemap.png)
+![Treemap](https://cdn.metabase.com/docs/c2a9fd59b0409a0d788884c1535ce1defe90d57b97d433c77e53e411a094b752/treemap.png)
 
 This treemap groups a metric, the count of orders, by two dimensions. The first dimension is product category (the larger rectangles), and the second is vendor (the nested leaves within each category).
 
@@ -34,7 +34,7 @@ When you group a metric by one dimension, the treemap shows a flat set of leaves
 | Gizmo     | 491   |
 | Doohickey | 462   |
 
-![Treemap grouped by one dimension](../images/treemap-one-dimension.png)
+![Treemap grouped by one dimension](https://cdn.metabase.com/docs/c9f2bb563b41f2d4c1e18f6bd7c4b5a4f37ac8be83fd3a16e67938a0f8f84e1f/treemap-one-dimension.png)
 
 When you group a metric by two dimensions, the treemap nests the second dimension inside the first. The first dimension determines the outer rectangles and their colors. The second dimension determines the leaves nested inside the outer rectangles. The value of the metric determines each leaf's size.
 
@@ -49,7 +49,7 @@ Here's the data shape for a treemap of order count by category (the parent categ
 | Gizmo     | Mr. Tanya Stracke and Sons | 30    |
 | Doohickey | Kuhn-O'Reilly              | 27    |
 
-![Treemap grouped by two dimensions](../images/treemap.png)
+![Treemap grouped by two dimensions](https://cdn.metabase.com/docs/c2a9fd59b0409a0d788884c1535ce1defe90d57b97d433c77e53e411a094b752/treemap.png)
 
 ## Build a query for a treemap
 
@@ -82,7 +82,7 @@ In chart settings, click the **Data** tab to configure the chart's groupings and
 
 - **Grouping:** The dimension that determines the parent categories. To set a custom color for a parent category, click the color swatch next to the category's name. To rename a parent category, click the **...** next to the category's name.
 - **Sub-grouping:** The dimension that nests inside each parent category as leaves. Requires a query with at least two dimensions.
-- **Value:** The metric that determines the size of each leaf. To format the value, click the **...** to open the formatting menu. You can set the number style, separator style, number of decimal places, a multiplier, and a prefix or suffix.
+- **Value:** The metric that determines the size of each leaf. To format the value, click the **...** to open the formatting menu. You can set the number style, separator style, number of decimal places, a multiplier, and a prefix or suffix. See [Formatting values on a chart](./visualization-settings/formatting.md#number-formatting-options).
 
 ### Display
 

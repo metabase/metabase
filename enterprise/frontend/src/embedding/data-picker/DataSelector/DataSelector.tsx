@@ -237,7 +237,7 @@ export function DataSourceSelector(props: DataSourceSelectorProps) {
   // `{ data: null }`), or when the user can't read it. `allLoading` makes the
   // picker wait for it.
   const { data: libraryCollection, isLoading: isLibraryLoading } =
-    PLUGIN_LIBRARY.useGetLibraryCollection({
+    PLUGIN_LIBRARY.useGetLibraryQuery({
       skip: !props.canSelectSemanticLayer,
     });
 

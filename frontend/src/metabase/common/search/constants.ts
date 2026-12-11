@@ -2,7 +2,7 @@ import type { EnabledSearchModel } from "metabase-types/api";
 
 export const SearchFilterKeys = {
   Type: "type",
-  Verified: "verified",
+  Curated: "curated",
   CreatedBy: "created_by",
   CreatedAt: "created_at",
   LastEditedBy: "last_edited_by",

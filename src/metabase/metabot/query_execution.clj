@@ -12,7 +12,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.quoting :as quoting])
   (:import
-   (java.util.concurrent ScheduledFuture ScheduledThreadPoolExecutor ThreadFactory TimeUnit)))
+   (java.util.concurrent ScheduledFuture ScheduledThreadPoolExecutor TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -47,11 +47,7 @@
 
 (defonce ^:private time-limit-executor
   (delay
-    (doto (ScheduledThreadPoolExecutor. 1
-                                        (reify ThreadFactory
-                                          (newThread [_ r]
-                                            (doto (Thread. ^Runnable r "metabot-query-time-limit")
-                                              (.setDaemon true)))))
+    (doto (ScheduledThreadPoolExecutor. 1 (u/thread-factory "metabot-query-time-limit"))
       (.setRemoveOnCancelPolicy true))))
 
 (defn- schedule-time-limit!

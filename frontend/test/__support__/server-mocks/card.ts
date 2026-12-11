@@ -41,14 +41,28 @@ export function setupCardEndpoints(card: Card) {
 /**
  * Answers `GET /api/card/:id` with `response`. A function can hold the answer
  * until the test resolves a promise, and a number answers with that status.
+ * With `delay`, it answers after that many milliseconds.
  */
 export function setupGetCardEndpoint(
   cardId: CardId,
   response: MockResponse<Card | number>,
+  { delay }: { delay?: number } = {},
 ) {
   fetchMock.get(`path:/api/card/${cardId}`, response, {
     name: `card-${cardId}-get-response`,
+    ...(delay != null ? { delay } : {}),
   });
+}
+
+export function setupGetCardEndpointError(
+  cardId: CardId,
+  { status, message }: { status: number; message: string },
+) {
+  fetchMock.get(
+    `path:/api/card/${cardId}`,
+    { status, body: message },
+    { name: `card-${cardId}-get-error` },
+  );
 }
 
 export function setupCardSeriesEndpoint(cardId: CardId, series: Card[] = []) {

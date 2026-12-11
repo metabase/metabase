@@ -37,7 +37,7 @@ import { SnippetListPage } from "./SnippetListPage";
 type SetupOpts = {
   isEnterprise?: boolean;
   user?: Partial<User>;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
   extraCollections?: Collection[];
   isEmpty?: boolean;
 };
@@ -91,8 +91,8 @@ function setup({
   });
   const state = createMockState({
     settings: mockSettings({
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": remoteSyncType != null,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": remoteSyncType != null,
       "token-features": createMockTokenFeatures({
         snippet_collections: isEnterprise,
         remote_sync: remoteSyncType != null,

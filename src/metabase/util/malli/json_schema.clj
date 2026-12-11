@@ -334,7 +334,7 @@
               (seq descriptions) (assoc :description (str/join " " descriptions))))))
       schema))
 
-(defn- nullable
+(defn nullable
   "The JSON Schema accepting `null` or whatever JSON Schema `schema` accepts.
   Where `schema`, or its [[flatten-union]], has a `:type` and otherwise only [[type-array-keys]], returns it with
   `null` added to that type and to any `:enum`.

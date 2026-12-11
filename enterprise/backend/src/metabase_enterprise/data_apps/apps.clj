@@ -12,6 +12,6 @@
    enterprise remote-sync module; returns nil when that module (and its setting)
    isn't loaded."
   []
-  (let [url (try (setting/get :remote-sync-url) (catch Throwable _ nil))]
+  (let [url (try (setting/get :git-sync-url) (catch Throwable _ nil))]
     (when-not (str/blank? url)
       url)))

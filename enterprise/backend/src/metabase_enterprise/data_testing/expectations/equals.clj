@@ -66,7 +66,8 @@
   `:extra-rows`, `:missing-rows` and `:cell-mismatches` come back empty rather than missing.
   `:row-counts` sets the output's row count against the number of expected rows.
   `:cell-mismatches` is filled only when exactly one row is missing and exactly one is extra.
-  `:extra-rows` and `:missing-rows` are capped; `:truncated` is how many rows that cap dropped."
+  `:extra-rows` and `:missing-rows` are capped; `:truncated` is positive whenever the result leaves out any
+  differing row, and is a lower bound on how many."
   [:multi {:dispatch (comp keyword :status)}
    [:error  base]
    [:passed findings]
@@ -183,6 +184,12 @@
             {:expectation expectation-name :column reserved :columns [reserved]})))
   nil)
 
+(def ^:private comparison-row-limit
+  "How many rows the comparison probe reads: one more than the most that a result reports, `row-cap` extra rows and
+  `row-cap` missing rows. A comparison row stands for at least one differing row, so a probe that reads this many
+  always leaves some out of the result, and `:truncated` says so."
+  (inc (* 2 expectations.report/row-cap)))
+
 (defn- comparison-probes
   "The comparison of `output-table` with `expected-table` and the row count of `output-table`, as probes. The columns
   compared are `output-names` as the output spells them and `expected-names` as the expected table spells them, paired
@@ -191,7 +198,7 @@
   (check-compared-columns! expectation-name column-names output-names)
   {:comparison   (assoc (data-testing.compile/comparison-query driver output-table expected-table
                                                                output-names expected-names)
-                        :max-rows (inc expectations.report/row-cap))
+                        :max-rows comparison-row-limit)
    :actual-count (assoc (data-testing.compile/row-count-query driver output-table) :max-rows 1)})
 
 (defn- probe-count

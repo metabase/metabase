@@ -4,18 +4,16 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import { skipToken, useListRecentsQuery } from "metabase/api";
+import { filterOutItemsFromInstanceAnalytics } from "metabase/common/collections/utils";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useDocsUrl } from "metabase/common/hooks";
+import { isCuratedFilterEnabled } from "metabase/common/moderation/utils";
 import {
   canUserCreateNativeQueries,
   canUserCreateQueries,
 } from "metabase/current-user";
-import {
-  PLUGIN_COLLECTIONS,
-  PLUGIN_CONTENT_VERIFICATION,
-} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   ActionIcon,
@@ -35,22 +33,18 @@ import S from "../components/BrowseContainer.module.css";
 
 import { ModelsVideo } from "./EmptyStates";
 import { ModelExplanationBanner } from "./ModelExplanationBanner";
+import { ModelFilterControls } from "./ModelFilterControls";
 import { ModelsTable } from "./ModelsTable";
 import { RecentModels } from "./RecentModels";
 import { trackNewModelInitiated } from "./analytics";
+import { getDefaultModelFilters } from "./selectors";
 import type { ModelFilterSettings, ModelResult } from "./types";
 import { useFetchModels } from "./use-fetch-models";
 import { getMaxRecentModelCount, isRecentModel } from "./utils";
 
-const {
-  contentVerificationEnabled,
-  ModelFilterControls,
-  getDefaultModelFilters,
-} = PLUGIN_CONTENT_VERIFICATION;
-
 export const BrowseModels = () => {
   const [modelFilters, setModelFilters] = useModelFilterSettings();
-  const { isLoading, error, models, recentModels, hasVerifiedModels } =
+  const { isLoading, error, models, recentModels, hasCuratedModels } =
     useFilteredModels(modelFilters);
 
   const { showMetabaseLinks, url } = useDocsUrl("data-modeling/models/models");
@@ -108,7 +102,7 @@ export const BrowseModels = () => {
                   </ActionIcon>
                 </Tooltip>
               )}
-              {hasVerifiedModels && (
+              {hasCuratedModels && (
                 <ModelFilterControls
                   modelFilters={modelFilters}
                   setModelFilters={setModelFilters}
@@ -179,19 +173,20 @@ function useModelFilterSettings() {
   return useState(defaultModelFilters);
 }
 
-function useHasVerifiedModels() {
+function useHasCuratedModels() {
+  const curatedFilterEnabled = isCuratedFilterEnabled();
   const result = useFetchModels(
-    contentVerificationEnabled
+    curatedFilterEnabled
       ? {
           filter_items_in_personal_collection: "exclude",
           model_ancestors: false,
           limit: 0,
-          verified: true,
+          curated: true,
         }
       : skipToken,
   );
 
-  if (!contentVerificationEnabled) {
+  if (!curatedFilterEnabled) {
     return {
       isLoading: false,
       error: null,
@@ -209,12 +204,12 @@ function useHasVerifiedModels() {
 }
 
 function useFilteredModels(modelFilters: ModelFilterSettings) {
-  const hasVerifiedModels = useHasVerifiedModels();
+  const hasCuratedModels = useHasCuratedModels();
 
-  const filters = cleanModelFilters(modelFilters, hasVerifiedModels.result);
+  const filters = cleanModelFilters(modelFilters, hasCuratedModels.result);
 
   const modelsResult = useFetchModels(
-    hasVerifiedModels.isLoading || hasVerifiedModels.error
+    hasCuratedModels.isLoading || hasCuratedModels.error
       ? skipToken
       : {
           filter_items_in_personal_collection: "exclude",
@@ -225,6 +220,7 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
 
   // Unjustified type cast. FIXME
   const models = modelsResult.data?.data as ModelResult[] | undefined;
+  const modelIds = new Set(models?.map((model) => model.id));
 
   const recentsCap = getMaxRecentModelCount(models?.length ?? 0);
 
@@ -234,39 +230,35 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
   });
 
   const isLoading =
-    hasVerifiedModels.isLoading ||
+    hasCuratedModels.isLoading ||
     modelsResult.isLoading ||
     recentModelsResult.isLoading;
 
   const error =
-    hasVerifiedModels.error || modelsResult.error || recentModelsResult.error;
+    hasCuratedModels.error || modelsResult.error || recentModelsResult.error;
 
   return {
     isLoading,
     error,
-    hasVerifiedModels: hasVerifiedModels.result,
-    models: PLUGIN_COLLECTIONS.filterOutItemsFromInstanceAnalytics(
-      models ?? [],
-    ),
+    hasCuratedModels: hasCuratedModels.result,
+    models: filterOutItemsFromInstanceAnalytics(models ?? []),
 
     recentModels: (recentModelsResult.data ?? [])
       .filter(isRecentModel)
-      .filter(
-        (model) => !filters.verified || model.moderated_status === "verified",
-      )
+      .filter((model) => !filters.curated || modelIds.has(model.id))
       .slice(0, recentsCap),
   };
 }
 
 function cleanModelFilters(
   modelFilters: ModelFilterSettings,
-  hasVerifiedModels: boolean,
+  hasCuratedModels: boolean,
 ) {
   const filters = { ...modelFilters };
-  if (!hasVerifiedModels || !filters.verified) {
+  if (!hasCuratedModels || !filters.curated) {
     // we cannot pass false or undefined to the backend
     // delete the key instead
-    delete filters.verified;
+    delete filters.curated;
   }
   return filters;
 }

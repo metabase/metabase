@@ -25,6 +25,10 @@
   "The Metabot name that the template hash is rendered with, so that a renamed Metabot keeps its template hash."
   "Metabot")
 
+(def ^:private fixed-application-name
+  "The application name that the template hash is rendered with, so that a renamed application keeps its template hash."
+  "Metabase")
+
 (def custom-instructions-placeholder
   "Stands in for the custom instructions in a rendering of the system prompt. It holds a fixed UUID, so that no
   template, skill or user text holds it by chance."
@@ -90,8 +94,9 @@
   `:fingerprint`, which holds no text:
 
   - `:prompt-template`          the template's name
-  - `:prompt-template-hash`     hash of the prompt rendered with a fixed Metabot name and without the custom
-                                instructions and the research plan, nil when the template does not exist
+  - `:prompt-template-hash`     hash of the prompt rendered with a fixed Metabot name and application name and
+                                without the custom instructions and the research plan, nil when the template does
+                                not exist
   - `:custom-instructions-hash` hash of the custom instructions the prompt holds, nil when it holds none
   - `:tools-hash`               hash of [[canonical-tools-json]]
   - `:system-prompt-hash`       hash of the stored system prompt, nil when the turn stores none
@@ -106,7 +111,7 @@
   - `\"custom_instructions\"` the custom instructions, absent when the prompt holds none. Their text must reach
                               only the encrypted column of the snapshot table."
   [{:keys [template-name template variables] :as inputs} sent tools]
-  (let [{:keys [metabot-name custom-instructions research-plan]} prompts/instance-variables
+  (let [{:keys [metabot-name application-name custom-instructions research-plan]} prompts/instance-variables
         instructions     (get variables custom-instructions)
         ;; Rendered only when the setting holds instructions. Two templates do not put them into the prompt: for
         ;; them this rendering equals `sent`, and the turn sent no instructions, whatever the setting holds.
@@ -127,7 +132,8 @@
     {:fingerprint {:prompt-template          template-name
                    :prompt-template-hash     (when template
                                                (sha256-hex (render inputs #(-> %
-                                                                               (assoc metabot-name fixed-metabot-name)
+                                                                               (assoc metabot-name fixed-metabot-name
+                                                                                      application-name fixed-application-name)
                                                                                (dissoc custom-instructions research-plan)))))
                    :custom-instructions-hash (get snapshot-hash "custom_instructions")
                    :tools-hash               (get snapshot-hash "tools")

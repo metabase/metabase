@@ -18,7 +18,7 @@ const setupPremium = (opts?: SetupOpts) => {
       official_collections: true,
       collection_cleanup: true,
     }),
-    enterprisePlugins: ["collections", "clean_up"],
+    enterprisePlugins: ["official_collections", "collection_cleanup"],
   });
 };
 
@@ -37,6 +37,23 @@ describe("CollectionMenu", () => {
     expect(onUpdateCollection).toHaveBeenCalledWith(collection, {
       authority_level: "official",
     });
+  });
+
+  it("should not offer official badge when synced content is official", async () => {
+    const collection = createMockCollection({
+      can_write: true,
+    });
+    setupPremium({
+      collection,
+      isAdmin: true,
+      isSyncedContentOfficial: true,
+    });
+
+    await userEvent.click(getIcon("ellipsis"));
+    expect(await screen.findByText("Move")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Make collection official"),
+    ).not.toBeInTheDocument();
   });
 
   it("should be able to make the collection regular", async () => {
@@ -311,7 +328,11 @@ describe("CollectionMenu", () => {
           official_collections: true,
           collection_cleanup: true,
         }),
-        enterprisePlugins: ["collections", "clean_up"],
+        enterprisePlugins: [
+          "official_collections",
+          "collection_cleanup",
+          "audit_app",
+        ],
       });
 
       await userEvent.click(getIcon("ellipsis"));

@@ -1099,7 +1099,7 @@
 
 (def ^:private follower-models
   "The other models that implement [[delete-for-databases!]], in the order their rows are deleted."
-  [:model/Field :model/Action :model/Transform :model/CacheConfig :model/Card])
+  [:model/Measure :model/Segment :model/Field :model/Action :model/Transform :model/CacheConfig :model/Card])
 
 (defn- delete-followers!
   "Delete the rows of each of `models`, in order, that belong to the Database rows `databases`."

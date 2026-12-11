@@ -75,13 +75,13 @@ If you are using Metabase Cloud, you'll need to whitelist [Metabase Cloud IP add
 
 2. Select the cluster you want to connect to, and click **Connect**.
 
-   ![Your cluster screengrab](../images/atlas-connect.png)
+   ![Your cluster screengrab](https://cdn.metabase.com/docs/48af8d6640ee0612ca834bc572abdd7386a275dd8d9b29eacf05bc9233565c06/atlas-connect.png)
 
 3. Select **Drivers**.
 
 4. Copy the connection string from **Add your connection string into your application code** section.
 
-   ![Connect screengrab](../images/connection-string.png)
+   ![Connect screengrab](https://cdn.metabase.com/docs/6e45831d3b4471ffef36769b5c6ca304c8fd179a580737dc2b601884c1a0a3cc/connection-string.png)
 
 5. In Metabase, go to Admin -> Databases, and click the **Add database** button.
 6. Select MongoDB from the dropdown, and enter a **Display name** for this database.

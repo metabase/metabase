@@ -13,7 +13,7 @@ import { EventSandbox } from "metabase/common/components/EventSandbox";
 import { Link } from "metabase/common/components/Link";
 import { MarkdownPreview } from "metabase/common/components/MarkdownPreview";
 import { useGetIcon } from "metabase/hooks/use-icon";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { Box, Card, Checkbox, Ellipsified, Group } from "metabase/ui";
 import { modelToUrl } from "metabase/urls";
 import type {
@@ -174,7 +174,7 @@ export function CompactPinnedItemCard({
             >
               {item.name}
             </Ellipsified>
-            <PLUGIN_MODERATION.ModerationStatusIcon
+            <PLUGIN_CONTENT_VERIFICATION.ModerationStatusIcon
               status={item.moderated_status}
               filled
               size={14}

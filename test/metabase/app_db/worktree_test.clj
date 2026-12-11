@@ -93,7 +93,6 @@
     :model/ContentTranslation
     :model/Session
     :model/User
-    :model/CustomVizPlugin
     :model/DataComplexityScore
     :model/Undo
     :model/DataPermissions
@@ -111,6 +110,8 @@
     :model/Field
     :model/FieldValues
     :model/Table
+    :model/MetadataSyncHashCache
+    :model/MetadataSyncMergedHash
     :model/MetabotConversation
     :model/MetabotFeedback
     :model/MetabotGroupLimit

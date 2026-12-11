@@ -31,7 +31,7 @@ export function SyncTypeRadioGroup({
         <Radio
           value="read-write"
           label={t`Use git-backed version control`}
-          description={t`${applicationName} acts as a git client, allowing both pushing and pulling to the git repo.`}
+          description={t`${applicationName} acts as a git client: it can push changes to the git repo and pull changes from the repo.`}
         />
       </Stack>
     </FormRadioGroup>

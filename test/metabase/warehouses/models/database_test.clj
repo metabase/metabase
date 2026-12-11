@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouses.models.database-test
+(ns metabase.warehouses.models.database-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -12,6 +12,7 @@
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -191,7 +192,7 @@
         (testing "stub databases can't claim an engine's slot"
           (is (not (contains? candidate-ids stub))))))))
 
-(deftest check-health!-test
+(deftest ^:mb/driver-tests check-health!-test
   (mt/test-drivers (mt/normal-drivers)
     (let [original-select (mt/original-fn #'t2/select)]
       (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))
@@ -209,7 +210,7 @@
                 (database/check-health!)
                 (is (== 1.0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"})))))))))))
 
-(deftest health-check-database-test
+(deftest ^:mb/driver-tests health-check-database-test
   (mt/test-drivers (mt/normal-drivers)
     (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
       (binding [driver.settings/*allow-testing-h2-connections* true]
@@ -255,7 +256,7 @@
               (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "user-input" :connection-type "default"})) "unhealthy user-input")
               (is (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "exception" :connection-type "default"})) "unhealthy exception"))))))))
 
-(deftest health-check-write-connection-test
+(deftest ^:mb/driver-tests health-check-write-connection-test
   (mt/test-drivers (mt/normal-drivers)
     (when config/ee-available?
       (mt/with-premium-features #{:writable-connection}
@@ -330,7 +331,7 @@
           (is (=? [{:level :debug, :message #"Hiding unknown setting :removed-setting.*"}]
                   (filter #(re-find #"removed-setting" (:message %)) (messages)))))))))
 
-(deftest driver-supports-actions-and-database-enable-actions-test
+(deftest ^:mb/driver-tests driver-supports-actions-and-database-enable-actions-test
   (mt/test-drivers #{:sqlite}
     (testing "Updating database-enable-actions to true should fail if the engine doesn't support actions"
       (mt/with-temp [:model/Database database {:engine :sqlite}]
@@ -1496,6 +1497,22 @@
       (extra 1)
       (is (= (extra 2) (extra 6))))))
 
+(defn- insert-measure-and-segment!
+  "Give the Table with `table-id`, of the Database with `db-id`, a Measure and a Segment and, where the enterprise code
+  is present, one test of each. The Table must have a Field."
+  [db-id table-id]
+  (let [mp         (lib-be/application-database-metadata-provider db-id)
+        query      (lib/query mp (lib.metadata/table mp table-id))
+        field      (lib.metadata/field mp (t2/select-one-pk :model/Field :table_id table-id))
+        creator-id (mt/user->id :crowberto)
+        measure-id (t2/insert-returning-pk! :model/Measure {:name "M" :table_id table-id :creator_id creator-id
+                                                            :definition (lib/aggregate query (lib/count))})
+        segment-id (t2/insert-returning-pk! :model/Segment {:name "S" :table_id table-id :creator_id creator-id
+                                                            :definition (lib/filter query (lib/not-null field))})]
+    (when config/ee-available?
+      (t2/insert! :model/MeasureTest {:measure_id measure-id :name "T" :inputs [] :expectations [] :creator_id creator-id})
+      (t2/insert! :model/SegmentTest {:segment_id segment-id :name "T" :inputs [] :expectations [] :creator_id creator-id}))))
+
 (deftest delete-databases-call-count-test
   (testing "deleting Databases with Tables and Fields runs the same number of statements for 2 and 6 rows"
     (let [counted (fn [n]
@@ -1507,6 +1524,20 @@
                       (t2/with-call-count [call-count]
                         (database/delete-databases! ids)
                         (call-count))))]
+      (counted 1)
+      (is (= (counted 2) (counted 6)))))
+  (testing "deleting Databases whose Tables have Measures and Segments with tests runs the same number of statements for 2 and 6 rows"
+    (let [counted (fn [n]
+                    (let [ids (create-test-databases! (str "Delete Measures and Segments Count " n) n)]
+                      (try
+                        (doseq [db-id ids]
+                          (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :name "T" :active true})]
+                            (t2/insert! :model/Field {:table_id table-id :name "F" :base_type :type/Text
+                                                      :database_type "TEXT"})
+                            (insert-measure-and-segment! db-id table-id)))
+                        (events.tu/statement-count! #(database/delete-databases! ids))
+                        (finally
+                          (database/delete-databases! ids)))))]
       (counted 1)
       (is (= (counted 2) (counted 6))))))
 

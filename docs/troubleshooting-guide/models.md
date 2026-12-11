@@ -68,7 +68,7 @@ If you can’t solve your problem using the troubleshooting guides:
 [known-issues-models]: https://github.com/metabase/metabase/labels/Querying%2FModels
 [limit-data-learn]: https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#ask-for-less-data
 [materialize-views-learn]: https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#materialize-views-create-new-tables-to-store-query-results
-[model-button-image]: ./images/model-icon.png
+[model-button-image]: https://cdn.metabase.com/docs/0dd8121f513883b0a2ca996295a6ccd10a0a2f701ad330f391fc58ef2b7a6787/model-icon.png
 [model-docs]: ../data-modeling/models/models.md
 [replicate-database-learn]: https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#replicate-your-database
 [sql-explain-learn]: https://www.metabase.com/learn/sql/working-with-sql/sql-best-practices#explain

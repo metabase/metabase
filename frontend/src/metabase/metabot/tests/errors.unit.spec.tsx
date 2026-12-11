@@ -115,6 +115,24 @@ describe("metabot > errors", () => {
     expect(await input()).toHaveTextContent("Who is your favorite?");
   });
 
+  it("should show the server message when the profile is refused (403)", async () => {
+    setup();
+    fetchMock.post(`path:/api/metabot/agent-streaming`, {
+      status: 403,
+      body: {
+        message: "Only admins can use this assistant.",
+        "error-code": "permission_denied",
+      },
+    });
+
+    await enterChatMessage("Who is your favorite?");
+
+    await assertConversation([
+      ["user", "Who is your favorite?"],
+      ["agent", "Only admins can use this assistant."],
+    ]);
+  });
+
   it("should keep the prompt for locked requests so it can be retried", async () => {
     setup();
     fetchMock.post(`path:/api/metabot/agent-streaming`, {

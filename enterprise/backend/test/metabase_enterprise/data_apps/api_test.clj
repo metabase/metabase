@@ -86,8 +86,8 @@
                    :model/DataApp    app           {:name "Demo app" :resource_collection_id coll-id}]
       (let [url     (data-apps.tu/app-url app)
             enabled #(t2/select-one-fn :enabled :model/DataApp :id (:id app))]
-        (mt/with-temporary-setting-values [remote-sync-url  "https://github.com/test/repo.git"
-                                           remote-sync-type :read-only]
+        (mt/with-temporary-setting-values [git-sync-url  "https://github.com/test/repo.git"
+                                           git-sync-type :read-only]
           (testing "a superuser disables and enables an app on a read-only instance"
             (is (=? {:enabled false} (mt/user-http-request :crowberto :put 200 url {:enabled false})))
             (is (false? (enabled)))

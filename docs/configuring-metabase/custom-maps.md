@@ -22,7 +22,7 @@ By default, Metabase uses the [OpenStreetMap](https://www.openstreetmap.org) til
 
 The map tile server sets the background imagery for pin and grid maps. It's not the same as a [custom region map](#custom-region-maps), which uses a GeoJSON file to draw region shapes.
 
-![The same pin map with default tiles and with satellite tiles](../questions/images/map-tiles.png)
+![The same pin map with default tiles and with satellite tiles](https://cdn.metabase.com/docs/59e253df8f365aff7d6a5b3d7dd2e4786b10e9349332fd798ed1588cc82b9d53/map-tiles.png)
 
 To change the map tile server:
 
@@ -74,7 +74,7 @@ To add a custom map:
 4. Provide the URL to your GeoJSON file.
 5. Specify the JSON properties that should serve as region identifier and region name.
 
-   ![Uploading a custom GeoJSON](./images/custom-geojson.png)
+   ![Uploading a custom GeoJSON](https://cdn.metabase.com/docs/2ed75831b9f6271662ba7d97563853fe30a6d96b7660fbb634f28e332bfb77fa/custom-geojson.png)
 
    - **Name of the map** will be displayed in the region selector for [custom region maps](../questions/visualizations/map.md#custom-regions).
    - **Region's identifier** is a GeoJSON field that identifies your region. The values in this field should match how the data refers to the regions. The field doesn't need to match the display name.

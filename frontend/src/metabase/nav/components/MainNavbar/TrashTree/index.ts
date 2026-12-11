@@ -1,0 +1,1 @@
+export { TrashTree } from "./TrashTree";

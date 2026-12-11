@@ -49,7 +49,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :sqlserver
     (is (= "dbo"
            (driver.sql/default-schema :sqlserver (lib.metadata/database (mt/metadata-provider)))))))
@@ -312,7 +312,7 @@
           (is (= "ActiveDirectoryManagedIdentity" (:authentication spec)))
           (is (not (contains? spec :user))))))))
 
-(deftest connection-spec-ad-managed-identity-hosted-rejected-test
+(deftest ^:parallel connection-spec-ad-managed-identity-hosted-rejected-test
   (testing "auth-mode 'ad-managed-identity' is rejected on Metabase Cloud (ambient Azure identity, not available on AWS hosts)"
     (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
       (doseq [[label details] [["default identity"       {:auth-mode "ad-managed-identity"
@@ -335,7 +335,7 @@
                                                           :db        "metabase_test"})]
         (is (= "ActiveDirectoryManagedIdentity" (:authentication spec)))))))
 
-(deftest auth-mode-options-hidden-when-hosted-test
+(deftest ^:parallel auth-mode-options-hidden-when-hosted-test
   (let [auth-mode-values
         (fn [] (->> (:details-fields (:sqlserver (driver.u/available-drivers-info)))
                     (m/find-first #(= "auth-mode" (:name %)))
@@ -1191,7 +1191,7 @@
      {:field-name "name", :base-type :type/Text}]
     []]])
 
-(deftest bigint-identity-base-type-test
+(deftest ^:parallel bigint-identity-base-type-test
   (testing "BIGINT IDENTITY columns should sync as :type/BigInteger, not :type/* (#68631)"
     (mt/test-driver :sqlserver
       (mt/dataset bigint-identity-data
@@ -1314,7 +1314,7 @@
              (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [dbo].[orders]"}
                                                    :output-table "out_t"}))))))
 
-(deftest sql-server-expectation-with-leading-semicolon-materializes-test
+(deftest ^:parallel sql-server-expectation-with-leading-semicolon-materializes-test
   ;; Compiles text only; needs no SQL Server. The run swaps the tables of an expectation's SQL, then the driver
   ;; compiles that SQL into the `SELECT ... INTO` that materializes it.
   (let [replacements {{:schema "dbo" :table "orders"} {:db nil :schema nil :table "#mb_orders"}}
@@ -1428,7 +1428,7 @@
               {:query        {:query "SELECT * FROM products"}
                :output-table "PRODUCTS_COPY"}))))))
 
-(deftest table-privileges-test
+(deftest ^:parallel table-privileges-test
   (mt/test-driver :sqlserver
     (testing "`current-user-table-privileges` returns correct structure and privileges"
       (sql-jdbc.execute/do-with-connection-with-options
@@ -1526,7 +1526,7 @@
       (is (contains? (hosts (assoc details :additional-options "serverName=10.0.0.1")) "10.0.0.1"))
       (is (not (contains? (hosts details) "10.0.0.1"))))))
 
-(deftest cancelation-poisons-connection-test
+(deftest ^:parallel cancelation-poisons-connection-test
   (testing "discarding the Connection a query canceled on leaves the pool able to serve later queries (#39018)"
     (mt/test-driver :sqlserver
       (is (true? (sql-jdbc.execute/cancelation-poisons-connection? :sqlserver))
@@ -1756,7 +1756,7 @@
   (testing "a teardown that succeeds keeps the connection"
     (is (false? (:discarded? (run-teardown-statements! {}))))))
 
-(deftest workspace-init-sqls-test
+(deftest ^:parallel workspace-init-sqls-test
   (testing "init creates the login, user and schema outright: it neither adopts an existing one nor resets a login's password"
     (is (= ["CREATE LOGIN \"ws_user\" WITH PASSWORD = N'pa''ss'"
             "CREATE USER \"ws_user\" FOR LOGIN \"ws_user\""
@@ -2031,10 +2031,11 @@
                 (sql-jdbc.conn/invalidate-pool-for-db! (:id low-db)))))
           (finally
             (jdbc/execute! admin-spec [(format (str "DECLARE @kill NVARCHAR(MAX) = ''; "
-                                                    "SELECT @kill += 'KILL ' + CAST(session_id AS VARCHAR(10)) + '; ' "
+                                                    "SELECT @kill += 'BEGIN TRY KILL ' + CAST(session_id AS VARCHAR(10)) + '; END TRY BEGIN CATCH IF ERROR_NUMBER() <> 6106 THROW; END CATCH; ' "
                                                     "FROM sys.dm_exec_sessions WHERE login_name = '%s'; "
                                                     "EXEC sp_executesql @kill")
-                                               admin)])
+                                               admin)]
+                           {:transaction? false})
             (jdbc/execute! admin-spec [(format "IF USER_ID(N'%s') IS NOT NULL DROP USER [%s]" admin admin)])
             (jdbc/execute! admin-spec [(format "IF SUSER_ID(N'%s') IS NOT NULL DROP LOGIN [%s]" admin admin)])))))))
 

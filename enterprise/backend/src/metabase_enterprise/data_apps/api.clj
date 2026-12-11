@@ -142,7 +142,7 @@
 (api.macros/defendpoint :get "/repo-status" :- RepoStatusResponse
   "Status of the connected repository as it relates to data apps. Data apps are
    pulled by the remote-sync import (manual \"Pull changes\", auto-import, or
-   startup); the connection is configured on the remote-sync settings page."
+   saving the settings); the connection is configured on the remote-sync settings page."
   []
   (api/check-superuser)
   (repo-status))

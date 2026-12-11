@@ -3,6 +3,7 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
@@ -94,7 +95,7 @@
   (contains? (query-perms/native-query-database-ids [db-id]) db-id))
 
 (defn query-database-id
-  "The id of the Database of `query`, a card's or a segment's query, or nil when it has none."
+  "The id of the Database of `query`, a card's, a segment's or a measure's query, or nil when it has none."
   [query]
   (some-> (not-empty query) lib/database-id))
 
@@ -223,9 +224,8 @@
 
 (defmulti saved-test-spec
   "The `::saved-test-spec` of the saved-test `model`. Every saved-test model derives from `::saved-test` and gives its
-  spec once. The methods on `::saved-test` (the `:last_run`, `:can_read`, `:can_write` and `:can_query` hydrations,
-  `mi/can-create?` and `mi/can-update?`) and the functions [[check-edit]] and [[check-revert]] read from it what
-  differs between the models. A model whose rule is not the shared one defines its own method for that rule."
+  spec once. The methods on `::saved-test` and the functions [[check-edit]] and [[check-revert]] read from the spec
+  what differs between the models. A model whose rule is not the shared one defines its own method for that rule."
   {:arglists '([model])}
   keyword)
 
@@ -268,6 +268,29 @@
                            :subjects       (subjects-of model saved-tests)
                            :subject->db-id database-id}))))
 
+(methodical/defmethod t2/batched-hydrate [::saved-test :can_run]
+  "Add whether the current user passes these checks of a run of each saved test: the test's own model answers
+  `:can_query` true for it, its subject is not archived, and [[data-testing.fixture/runnable-flags]] accepts its
+  inputs. A `:can_query` already on the row is ignored, and a row loaded without its `:inputs` column gets false. A
+  run of a test that passes these checks can still be refused for other reasons, such as an input that lacks a column
+  the subject reads, or a subject whose query cannot be compiled for a test."
+  [model k saved-tests]
+  (let [{:keys [subject-key]} (saved-test-spec model)
+        queried               (vec (t2/hydrate (map #(some-> % (dissoc :can_query)) saved-tests) :can_query))
+        queryable?            #(and (:can_query %) (contains? % :inputs))
+        archived-subject?     (into #{}
+                                    (comp (filter :archived) (map :id))
+                                    (subjects-of model (filter queryable? queried)))
+        eligible?             #(and (queryable? %) (not (archived-subject? (subject-key %))))
+        eligible-indexes      (into [] (keep-indexed (fn [i queried-test] (when (eligible? queried-test) i))) queried)
+        index->runnable?      (zipmap eligible-indexes
+                                      (data-testing.fixture/runnable-flags
+                                       (mapv #(:inputs (nth queried %)) eligible-indexes)))]
+    (into []
+          (map-indexed (fn [i saved-test]
+                         (some-> saved-test (assoc k (boolean (index->runnable? i))))))
+          saved-tests)))
+
 (defmethod mi/can-create? ::saved-test
   [model instance]
   (let [{:keys [subject-key subject database-id]} (saved-test-spec model)]
@@ -301,7 +324,10 @@
                          :delete :event/action-test-delete}
    :model/SegmentTest   {:create :event/segment-test-create
                          :update :event/segment-test-update
-                         :delete :event/segment-test-delete}})
+                         :delete :event/segment-test-delete}
+   :model/MeasureTest   {:create :event/measure-test-create
+                         :update :event/measure-test-update
+                         :delete :event/measure-test-delete}})
 
 (mu/defn create-saved-tests! :- [:sequential ::data-testing.schema/saved-test]
   "Insert the `rows` of the saved tests of `model` in one transaction, publishing their create event, and return the

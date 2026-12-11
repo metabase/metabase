@@ -7,6 +7,7 @@ import { RevisionHistoryTimeline } from "metabase/common/components/RevisionHist
 import { getActivityTimelineEvents } from "metabase/common/components/RevisionHistoryTimeline/utils";
 import { getUser } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Box, Card, Text } from "metabase/ui";
 import type { CardId, ModerationReview } from "metabase-types/api";
 
@@ -45,10 +46,16 @@ function ActivityTimeline({
   } = useListRevisionsQuery({ entity, id });
   const [revertRevision] = useRevertRevisionMutation();
 
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
   const events = useMemo(
     () =>
-      getActivityTimelineEvents({ revisions, moderationReviews, currentUser }),
-    [moderationReviews, revisions, currentUser],
+      getActivityTimelineEvents({
+        revisions,
+        moderationReviews,
+        currentUser,
+        isSyncedContentOfficial,
+      }),
+    [moderationReviews, revisions, currentUser, isSyncedContentOfficial],
   );
 
   if (isLoading || error != null) {

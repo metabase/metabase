@@ -20,6 +20,7 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.scheduler :as qs]
    [clojurewerkz.quartzite.triggers :as triggers]
+   [environ.core :as env]
    [medley.core :as m]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.custom-migrations.llm-providers :as llm-providers]
@@ -2351,3 +2352,80 @@
     (t2/query {:update :dashboardcard_series
                :set    {:position position}
                :where  [:= :id id]})))
+
+(def ^:private remote-sync-setting-renames
+  "The keys of the git integration settings before they were renamed, each mapped to its key after."
+  {"remote-sync-branch"              "git-sync-branch"
+   "remote-sync-token"               "git-sync-token"
+   "remote-sync-url"                 "git-sync-url"
+   "remote-sync-type"                "git-sync-type"
+   "remote-sync-branch-read-only"    "git-sync-branch-read-only"
+   "remote-sync-auto-import"         "git-sync-auto-import"
+   "remote-sync-auto-import-rate"    "git-sync-auto-import-rate"
+   "remote-sync-task-time-limit-ms"  "git-sync-task-time-limit-ms"
+   "remote-sync-git-timeout-seconds" "git-sync-timeout-seconds"})
+
+(defn- value-with-aad-for-key
+  "`value-with-aad`, a `setting.value_with_aad` stored under the key `from-key`, in the form to store under the key
+  `to-key`. With MB_ENCRYPTION_SECRET_KEY set, a value shaped like ciphertext is decrypted under the AAD of `from-key`,
+  throwing when it does not decrypt, and encrypted under the AAD of `to-key`; any other value, and every value without
+  MB_ENCRYPTION_SECRET_KEY, is returned unchanged."
+  [value-with-aad from-key to-key]
+  (if (and (encryption/default-encryption-enabled?)
+           (encryption/possibly-encrypted-string? value-with-aad))
+    (-> value-with-aad
+        (encryption/decrypt {:aad (mdb.setting/setting-aad from-key)})
+        (encryption/encrypt {:aad (mdb.setting/setting-aad to-key)}))
+    value-with-aad))
+
+(defn- rename-setting-rows!
+  "Move the setting row of each key of `renames` to the key it maps to, replacing any row stored there. The legacy
+  `value` moves unchanged, ciphertext or plaintext alike; `value_with_aad` is rebound with [[value-with-aad-for-key]]."
+  [renames]
+  (doseq [{old-key :key, value-with-aad :value_with_aad} (t2/query {:select [:key :value_with_aad]
+                                                                    :from   [:setting]
+                                                                    :where  [:in :key (keys renames)]})
+          :let [new-key (renames old-key)]]
+    (t2/query {:delete-from :setting :where [:= :key new-key]})
+    (t2/query {:update :setting
+               :set    {:key            new-key
+                        :value_with_aad (value-with-aad-for-key value-with-aad old-key new-key)}
+               :where  [:= :key old-key]})))
+
+(define-reversible-migration RenameRemoteSyncSettingsToGitSync
+  (rename-setting-rows! remote-sync-setting-renames)
+  (rename-setting-rows! (set/map-invert remote-sync-setting-renames)))
+
+(defn- verified-item-exists?
+  "Whether `table` has a non-archived row whose most recent `item-type` moderation review has the status `verified`."
+  [table item-type]
+  (t2/exists? :moderation_review
+              {:join  [[table :item] [:= :item.id :moderation_review.moderated_item_id]]
+               :where [:and
+                       [:= :moderation_review.most_recent true]
+                       [:= :moderation_review.status "verified"]
+                       [:= :moderation_review.moderated_item_type item-type]
+                       [:= :item.archived false]]}))
+
+(defn- official-content-exists?
+  "Whether a non-archived Official collection exists, in any namespace, or a non-archived card or dashboard that its
+  most recent moderation review verified."
+  []
+  (or (t2/exists? :collection :authority_level "official" :archived false)
+      (verified-item-exists? :report_card "card")
+      (verified-item-exists? :report_dashboard "dashboard")))
+
+(define-migration TurnGitSyncMarkOfficialOffOverOfficialContent
+  (when (and (or (t2/exists? :setting {:where [:and
+                                               [:= :key "git-sync-url"]
+                                               [:or [:<> :value_with_aad ""] [:<> :value ""]]]})
+                 (not-empty (or (env/env :mb-git-sync-url) (env/env :mb-remote-sync-url))))
+             (official-content-exists?)
+             (not (t2/exists? :setting :key "git-sync-mark-official")))
+    (t2/query {:insert-into :setting
+               :values      [{:key            "git-sync-mark-official"
+                              :value          "false"
+                              :value_with_aad (cond-> "false"
+                                                (encryption/default-encryption-enabled?)
+                                                (encryption/encrypt {:aad (mdb.setting/setting-aad
+                                                                           "git-sync-mark-official")}))}]})))

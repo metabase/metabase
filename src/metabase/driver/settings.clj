@@ -48,6 +48,19 @@
 (defmethod startup/def-startup-validation! ::warehouse-allowed-networks [_]
   (warehouse-allowed-networks))
 
+(defsetting allow-connection-parameters
+  (str "Connection parameters to allow even though a driver disallows them, as driver=Parameter[,Parameter...], "
+       "with ; between drivers. For example athena=ProfileName,CredentialsProvider;mysql=autoDeserialize. "
+       "The parameters are disallowed because they can read host files, instantiate classes or otherwise reach the "
+       "machine Metabase runs on, so allow one only when every admin is trusted with that machine.")
+  :type       :string
+  :encryption :no
+  :visibility :internal
+  :export?    false
+  :setter     :none
+  :getter     #(setting/env-var-value :allow-connection-parameters)
+  :doc        false)
+
 (defsetting ssh-heartbeat-interval-sec
   (deferred-tru "Controls how often the heartbeats are sent when an SSH tunnel is established (in seconds).")
   :visibility :public

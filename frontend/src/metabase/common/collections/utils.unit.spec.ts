@@ -355,12 +355,20 @@ describe("Collections > utils", () => {
 
   describe("buildCollectionTree", () => {
     it("returns an empty array when collections are not passed", () => {
-      expect(buildCollectionTree()).toEqual([]);
+      expect(
+        buildCollectionTree(undefined, {
+          isRemoteSyncEnabled: false,
+          isRemoteSyncMarkOfficial: false,
+        }),
+      ).toEqual([]);
     });
 
     it("correctly transforms collections", () => {
       const collection = createMockCollection({ children: [] });
-      const [transformed] = buildCollectionTree([collection]);
+      const [transformed] = buildCollectionTree([collection], {
+        isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: false,
+      });
       expect(transformed).toMatchObject({
         id: collection.id,
         name: collection.name,
@@ -375,7 +383,10 @@ describe("Collections > utils", () => {
         name: "bar",
         originalName: "foo",
       });
-      const [transformed] = buildCollectionTree([collection]);
+      const [transformed] = buildCollectionTree([collection], {
+        isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: false,
+      });
       expect(transformed.schemaName).toBe(collection.originalName);
     });
 
@@ -392,7 +403,10 @@ describe("Collections > utils", () => {
         children: [child],
       });
 
-      const [transformed] = buildCollectionTree([collection]);
+      const [transformed] = buildCollectionTree([collection], {
+        isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: false,
+      });
 
       expect(transformed).toMatchObject({
         id: collection.id,
@@ -421,7 +435,10 @@ describe("Collections > utils", () => {
 
     it("returns regular icon for official collections in OSS", () => {
       const collection = createMockCollection({ authority_level: "official" });
-      const [transformed] = buildCollectionTree([collection]);
+      const [transformed] = buildCollectionTree([collection], {
+        isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: false,
+      });
       expect(transformed.icon).toEqual({ name: "folder" });
     });
 
@@ -452,6 +469,8 @@ describe("Collections > utils", () => {
 
         const transformed = buildCollectionTree([collection], {
           modelFilter: (model) => model === "dataset",
+          isRemoteSyncEnabled: false,
+          isRemoteSyncMarkOfficial: false,
         });
 
         expect(transformed).toMatchObject([
@@ -499,7 +518,11 @@ describe("Collections > utils", () => {
 
         const transformed = buildCollectionTree(
           [collectionWithDatasets, collectionWithCards],
-          { modelFilter: (model) => model === "dataset" },
+          {
+            modelFilter: (model) => model === "dataset",
+            isRemoteSyncEnabled: false,
+            isRemoteSyncMarkOfficial: false,
+          },
         );
 
         expect(transformed).toMatchObject([
@@ -551,6 +574,8 @@ describe("Collections > utils", () => {
 
         const collectionTree = buildCollectionTree([collection], {
           modelFilter: (model) => model === "card",
+          isRemoteSyncEnabled: false,
+          isRemoteSyncMarkOfficial: false,
         });
 
         expect(collectionTree).toMatchObject([
@@ -591,6 +616,8 @@ describe("Collections > utils", () => {
 
         const collectionTree = buildCollectionTree([collection], {
           modelFilter: (model) => model === "card",
+          isRemoteSyncEnabled: false,
+          isRemoteSyncMarkOfficial: false,
         });
 
         expect(collectionTree).toEqual([]);
@@ -614,10 +641,10 @@ describe("Collections > utils", () => {
           below: ["card"],
         });
 
-        const transformed = buildCollectionTree([
-          collection,
-          collectionWithCards,
-        ]);
+        const transformed = buildCollectionTree(
+          [collection, collectionWithCards],
+          { isRemoteSyncEnabled: false, isRemoteSyncMarkOfficial: false },
+        );
 
         expect(transformed).toMatchObject([
           {
@@ -657,14 +684,17 @@ describe("Collections > utils", () => {
             audit_app: true,
           }),
         });
-        setupEnterpriseOnlyPlugin("collections");
+        setupEnterpriseOnlyPlugin("official_collections");
       });
 
       it("returns correct icon for official collections", () => {
         const collection = createMockCollection({
           authority_level: "official",
         });
-        const [transformed] = buildCollectionTree([collection]);
+        const [transformed] = buildCollectionTree([collection], {
+          isRemoteSyncEnabled: false,
+          isRemoteSyncMarkOfficial: false,
+        });
         expect(transformed.icon).toEqual({
           color: expect.any(String),
           name: "official_collection",
@@ -696,11 +726,6 @@ describe("Collections > utils", () => {
         collection: createMockCollection({ personal_owner_id: 4 }),
         expectedIcon: "person",
       },
-      {
-        name: "Usage Analytics",
-        collection: createMockCollection({ type: "instance-analytics" }),
-        expectedIcon: "audit",
-      },
     ];
 
     const testCasesOSS = [
@@ -716,6 +741,11 @@ describe("Collections > utils", () => {
     const testCasesEE = [
       ...commonTestCases,
       {
+        name: "Usage Analytics",
+        collection: createMockCollection({ type: "instance-analytics" }),
+        expectedIcon: "audit",
+      },
+      {
         name: "Official collection",
         collection: createMockCollection({ authority_level: "official" }),
         expectedIcon: "official_collection",
@@ -727,7 +757,12 @@ describe("Collections > utils", () => {
         const { name, collection, expectedIcon } = testCase;
 
         it(`returns '${expectedIcon}' for '${name}'`, () => {
-          expect(getCollectionIcon(collection)).toMatchObject({
+          expect(
+            getCollectionIcon(collection, {
+              isRemoteSyncEnabled: false,
+              isRemoteSyncMarkOfficial: false,
+            }),
+          ).toMatchObject({
             name: expectedIcon,
           });
         });
@@ -742,14 +777,20 @@ describe("Collections > utils", () => {
             audit_app: true,
           }),
         });
-        setupEnterpriseOnlyPlugin("collections");
+        setupEnterpriseOnlyPlugin("official_collections");
+        setupEnterpriseOnlyPlugin("audit_app");
       });
 
       testCasesEE.forEach((testCase) => {
         const { name, collection, expectedIcon } = testCase;
 
         it(`returns '${expectedIcon}' for '${name}'`, () => {
-          expect(getCollectionIcon(collection)).toMatchObject({
+          expect(
+            getCollectionIcon(collection, {
+              isRemoteSyncEnabled: false,
+              isRemoteSyncMarkOfficial: false,
+            }),
+          ).toMatchObject({
             name: expectedIcon,
           });
         });

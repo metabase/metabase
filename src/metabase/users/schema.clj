@@ -19,6 +19,16 @@
            (not-any? #(str/starts-with? (name %) "@") (keys attributes)))]
     (deferred-tru "login attribute keys must not start with `@`"))])
 
+(def LoginAttributesInput
+  "Login attributes an admin sets through the API. Unlike [[LoginAttributes]], which also describes stored rows, a list
+  value is refused: a sandbox can't filter on one."
+  [:and
+   LoginAttributes
+   (mu/with-api-error-message
+    [:fn (fn [attributes]
+           (not-any? coll? (vals attributes)))]
+    (deferred-tru "login attribute values must be single values, not lists"))])
+
 (def UserAttributes
   "The combined attributes of a User: its login and JWT attributes plus the system (`@`-prefixed) attributes like its tenant's."
   (ms/string-keyed-map [:ref ::lib.schema.parameter/parameter.value]))

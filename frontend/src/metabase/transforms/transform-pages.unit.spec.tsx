@@ -144,8 +144,8 @@ function setup({
   const settings = mockSettings({
     "token-features": createMockTokenFeatures(ALL_TOKEN_FEATURES),
     "transforms-enabled": true,
-    "remote-sync-enabled": isRemoteSyncEnabled,
-    "remote-sync-type": isRemoteSyncReadOnly ? "read-only" : "read-write",
+    "git-sync-enabled": isRemoteSyncEnabled,
+    "git-sync-type": isRemoteSyncReadOnly ? "read-only" : "read-write",
   });
   setupEnterprisePlugins();
 

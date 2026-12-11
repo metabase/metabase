@@ -239,7 +239,8 @@
 
 (deftest test-schemas-differ-only-in-the-subject-key-test
   (doseq [[test-type subject-key other-key] [[:transform-test :transform_id :card_id]
-                                             [:card-test      :card_id      :transform_id]]
+                                             [:card-test      :card_id      :transform_id]
+                                             [:measure-test   :measure_id   :transform_id]]
           :let [schema (fn [suffix] (keyword "metabase-enterprise.data-testing.schema"
                                              (str (name test-type) suffix)))]]
     (testing (str test-type)
@@ -302,6 +303,17 @@
       (let [now (:now (yaml/parse-string text))]
         (is (instance? java.util.Date now) text)
         (is (not (mr/validate ::data-testing.schema/now-string now)) text)))))
+
+(deftest measure-tests-take-now-test
+  (testing "a measure test is written with an optional `now`, and serialized with it as an ISO-8601 string"
+    (is (mr/validate ::data-testing.schema/measure-test.create
+                     (assoc definition :measure_id 1 :creator_id 1 :now "2026-10-13T00:00:00Z")))
+    (is (mr/validate ::data-testing.schema/measure-test.create
+                     (assoc definition :measure_id 1 :creator_id 1 :now nil)))
+    (is (mr/validate ::data-testing.schema/external-measure-test
+                     {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now "2026-10-13T00:00:00Z" :inputs [] :expectations []}))
+    (is (not (mr/validate ::data-testing.schema/external-measure-test
+                          {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now "2026-10-13T00:00:00" :inputs [] :expectations []})))))
 
 (deftest import-refusal-of-now-names-the-reason-test
   (testing "an import that refuses a test's `now` says why, as the API does"

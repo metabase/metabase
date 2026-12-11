@@ -51,8 +51,8 @@
   (oss-semantic-search-error))
 
 (defenterprise diagnose
-  "Engine-owned diagnostic stages (`missing-from-index` / `filtered` / `not-matching` / `candidate`) for the
-  semantic search index. See [[metabase.search.debug/diagnose]]."
+  "Engine-owned diagnostic stages of the semantic search engine for one row, from `:missing-from-index` to
+  `:candidate`. See [[metabase.search.engine/diagnose]]."
   metabase-enterprise.search.semantic.core
   [_search-ctx _expected-model _expected-id]
   (oss-semantic-search-error))

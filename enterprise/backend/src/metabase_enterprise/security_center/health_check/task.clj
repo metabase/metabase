@@ -15,8 +15,7 @@
    [metabase.util.log :as log])
   (:import
    (java.util.concurrent ExecutorService RejectedExecutionException SynchronousQueue ThreadPoolExecutor
-                         ThreadPoolExecutor$AbortPolicy TimeUnit)
-   (org.apache.commons.lang3.concurrent BasicThreadFactory)))
+                         ThreadPoolExecutor$AbortPolicy TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -50,10 +49,7 @@
   ;; one thread and no queue: a recheck submitted while one runs is rejected
   (ThreadPoolExecutor. 1 1 0 TimeUnit/MILLISECONDS
                        (SynchronousQueue.)
-                       (.build
-                        (doto (BasicThreadFactory/builder)
-                          (.namingPattern "security-center-recheck-%d")
-                          (.daemon true)))
+                       (u/thread-factory "security-center-recheck-%d")
                        (ThreadPoolExecutor$AbortPolicy.)))
 
 (defn- stop-recheck-component

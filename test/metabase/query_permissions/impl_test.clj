@@ -654,6 +654,84 @@
                 :perms/view-data      {(mt/id :products) :unrestricted}}
                (query-perms/required-perms-for-query query :already-preprocessed? true)))))))
 
+(defn- query-on-card
+  "A legacy query whose source is the Card with `card-id`, with `joins`."
+  [card-id & joins]
+  {:database (mt/id)
+   :type     :query
+   :query    (cond-> {:source-table (str "card__" card-id)}
+               (seq joins) (assoc :joins (vec joins)))})
+
+(def ^:private native-join
+  {:alias "n", :source-query {:native "SELECT 1 AS X"}, :condition [:= true false]})
+
+(def ^:private missing-card-join
+  {:alias "m", :source-table (str "card__" Integer/MAX_VALUE), :condition [:= true false]})
+
+(defn- table-join []
+  {:alias "t", :source-table (mt/id :users), :condition [:= true false]})
+
+(deftest ^:parallel source-card-with-more-required-perms-test
+  (testing "a query that reads anything next to its source Card needs the permissions for that too"
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+      (doseq [enforce? [true false]]
+        (binding [mu.fn/*enforce* enforce?]
+          (testing (str "enforce? " enforce?)
+            (testing "the Card alone needs only read access to the Card"
+              (is (= {:source-card-ids #{card-id}}
+                     (query-perms/required-perms-for-query (query-on-card card-id)))))
+            (testing "SQL joined to the Card needs native permissions"
+              (is (= :query-builder-and-native
+                     (:perms/create-queries (query-perms/required-perms-for-query
+                                             (query-on-card card-id native-join))))))
+            (testing "SQL joined to the Card needs native permissions when the query cannot be preprocessed"
+              (is (= {:perms/create-queries :query-builder-and-native
+                      :perms/view-data      :unrestricted}
+                     (query-perms/required-perms-for-query
+                      (query-on-card card-id native-join missing-card-join)))))
+            (testing "a Table joined to the Card needs create-queries on it"
+              (is (= {:card-ids             #{card-id}
+                      :perms/view-data      {(mt/id :venues) :unrestricted
+                                             (mt/id :users)  :unrestricted}
+                      :perms/create-queries {(mt/id :users) :query-builder}}
+                     (query-perms/required-perms-for-query
+                      (query-on-card card-id (table-join))))))
+            (testing "a Table joined to the Card is refused to everyone when the query cannot be preprocessed"
+              (is (= {:perms/create-queries {0 :query-builder}}
+                     (query-perms/required-perms-for-query
+                      (query-on-card card-id (table-join) missing-card-join)))))))))))
+
+(deftest source-card-with-native-join-cannot-be-saved-without-native-perms-test
+  (testing "a user who may only build on Cards they read cannot save or run SQL or Tables added next to a Card"
+    (mt/with-no-data-perms-for-all-users!
+      (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
+      (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :no)
+      (mt/with-temp [:model/Collection {coll-id :id} {}
+                     :model/Card       {card-id :id} {:collection_id coll-id
+                                                      :dataset_query (mt/mbql-query venues)}]
+        (perms/grant-collection-read-permissions! (perms/all-users-group) coll-id)
+        (mt/with-test-user :rasta
+          (doseq [enforce? [true false]]
+            (binding [mu.fn/*enforce* enforce?]
+              (testing (str "enforce? " enforce?)
+                (testing "the Card alone is allowed"
+                  (is (true? (first (query-perms/query-run-answers [(query-on-card card-id)]))))
+                  (is (nil? (query-perms/check-run-permissions-for-queries [(query-on-card card-id)]))))
+                (doseq [[label query] [["SQL join" (query-on-card card-id native-join)]
+                                       ["SQL join and a join to a missing Card"
+                                        (query-on-card card-id native-join missing-card-join)]
+                                       ["Table join" (query-on-card card-id (table-join))]
+                                       ["Table join and a join to a missing Card"
+                                        (query-on-card card-id (table-join) missing-card-join)]]]
+                  (testing label
+                    (is (false? (first (query-perms/query-run-answers [query]))))
+                    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You cannot save this Question"
+                                          (query-perms/check-run-permissions-for-queries [query])))))))))
+        (testing "with native permissions the SQL joined to the Card is allowed"
+          (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :query-builder-and-native)
+          (mt/with-test-user :rasta
+            (is (nil? (query-perms/check-run-permissions-for-queries [(query-on-card card-id native-join)])))))))))
+
 (deftest query-run-answers-non-permission-errors-test
   (let [broken {:database (mt/id) :type :query :query {:source-table "card__13371337"}}]
     (testing "a query whose permissions cannot be calculated throws when the caller asks for it"

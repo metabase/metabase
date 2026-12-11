@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.appearance.core :as appearance]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.util :as driver.u]
@@ -266,9 +267,9 @@
   "The model-facing warning for the table that the SQL names `table-name` and that does not resolve."
   [table-name]
   ;; The table can still exist in the warehouse, for example when it was created after the last sync.
-  (str "Table " (quoting/quoted table-name) " was not found in the table metadata that Metabase has synced. If you "
-       "meant a synced table, refer to it by its schema-qualified name, the `fully_qualified_name` in the table "
-       "metadata."))
+  (str "Table " (quoting/quoted table-name) " was not found in the table metadata that "
+       (appearance/application-name) " has synced. If you meant a synced table, refer to it by its schema-qualified "
+       "name, the `fully_qualified_name` in the table metadata."))
 
 (defn- system-schemas
   "The lower-case names of the schemas that hold the catalog tables of `driver`, such as `pg_catalog` on Postgres.

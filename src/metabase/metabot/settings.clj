@@ -129,10 +129,12 @@
   "Which vector hits Metabot's and MCP's searches keep from semantic search.
   The `cutoff` rule drops the hits past the distance cutoff.
   The `floor` rule keeps the hits within it and tops them up to `metabot-search-vector-k` with the nearest hits past it.
-  Kept hits past the cutoff are marked as weak matches.
+  Vector-only hits past the cutoff are weak. Keyword hits stay strong and can receive a vector score past the cutoff.
+  A keyword hit among the nearest vector hits counts toward `metabot-search-vector-k`.
   The `cutoff` rule is kept as a way back, and for evals to compare against."
   :type       :keyword
   :visibility :internal
+  :doc        false
   :default    :floor
   :export?    false
   ;; Every Metabot search reads the rule, so a value outside the rules is refused when set, and read as the default
@@ -144,7 +146,7 @@
                     (do (log/warnf "Unknown metabot-search-vector-selection %s; using floor" (pr-str rule))
                         :floor))))
   :setter     (fn [value]
-                (let [rule (if (keyword? value) value (some-> value keyword))]
+                (let [rule (cond-> value (string? value) keyword)]
                   (when-not (or (nil? rule) (vector-selection-rules rule))
                     (throw (ex-info (str "metabot-search-vector-selection must be one of "
                                          (str/join ", " (map name (sort vector-selection-rules))))
@@ -155,6 +157,7 @@
   "How many vector hits the `floor` rule of `metabot-search-vector-selection` tops a search up to."
   :type       :positive-integer
   :visibility :internal
+  :doc        false
   :default    10
   :export?    false)
 

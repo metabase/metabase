@@ -6,7 +6,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.data-testing.models.segment-test :as segment-test]
-   [metabase-enterprise.remote-sync.content :as content]
+   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -15,13 +15,6 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- synced-segment-test-ids
-  "The ids of the segment tests whose documents a push would commit."
-  []
-  (into #{}
-        (keep (fn [{[model id] :row}] (when (= :model/SegmentTest model) id)))
-        (vals (content/local-documents))))
-
 (defn- definition
   "A segment definition on the table `table-id` keeping the rows whose field `field-id` is 1."
   [table-id field-id]
@@ -29,24 +22,9 @@
     (-> (lib/query mp (lib.metadata/table mp table-id))
         (lib/filter (lib/= (lib.metadata/field mp field-id) 1)))))
 
-(defn- do-with-synced-and-unsynced-tables
-  "Call `f` with a map of `:synced`, a table published in a synced collection, `:unsynced`, one that is not, and
-  `:synced-field` and `:unsynced-field`, a field of each."
-  [f]
-  (mt/with-temp [:model/Collection        coll           {:name "Synced" :is_remote_synced true :location "/"}
-                 :model/Table             synced         {:db_id         (mt/id)
-                                                          :name          "synced_table"}
-                 :model/Field             synced-field   {:table_id (:id synced) :name "id" :base_type :type/Integer}
-                 :model/TableUserSettings _              {:table_id      (:id synced)
-                                                          :is_published  true
-                                                          :collection_id (:id coll)}
-                 :model/Table             unsynced       {:db_id (mt/id) :name "unsynced_table"}
-                 :model/Field             unsynced-field {:table_id (:id unsynced) :name "id" :base_type :type/Integer}]
-    (f {:synced synced :synced-field synced-field :unsynced unsynced :unsynced-field unsynced-field})))
-
 (deftest segment-tests-follow-their-segments-test
   (mt/with-premium-features #{:remote-sync}
-    (do-with-synced-and-unsynced-tables
+    (data-testing.test-util/do-with-synced-and-unsynced-tables
      (fn [{:keys [synced synced-field unsynced unsynced-field]}]
        (mt/with-temp [:model/Segment     on-synced   {:table_id   (:id synced)
                                                       :name       "On a synced table"
@@ -61,7 +39,7 @@
                       :model/SegmentTest t-synced    {:segment_id (:id on-synced)}
                       :model/SegmentTest t-archived  {:segment_id (:id archived)}
                       :model/SegmentTest t-unsynced  {:segment_id (:id on-unsynced)}]
-         (let [synced-ids (synced-segment-test-ids)]
+         (let [synced-ids (data-testing.test-util/synced-test-ids :model/SegmentTest)]
            (testing "a test of a segment on a table published in a synced collection is synced"
              (is (contains? synced-ids (:id t-synced))))
            (testing "a test of an archived segment is not synced"
@@ -73,7 +51,7 @@
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/SegmentTest]
-        (do-with-synced-and-unsynced-tables
+        (data-testing.test-util/do-with-synced-and-unsynced-tables
          (fn [{:keys [synced synced-field]}]
            (mt/with-temp [:model/Segment     segment {:table_id   (:id synced)
                                                       :name       "Ones"
@@ -111,7 +89,7 @@
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/RemoteSyncTask]
-        (do-with-synced-and-unsynced-tables
+        (data-testing.test-util/do-with-synced-and-unsynced-tables
          (fn [{:keys [synced synced-field]}]
            (mt/with-temp [:model/Segment     segment {:table_id   (:id synced)
                                                       :name       "Ones"
@@ -133,7 +111,7 @@
 
 (deftest read-only-segment-test-writes-test
   (mt/with-premium-features #{:transforms-testing}
-    (do-with-synced-and-unsynced-tables
+    (data-testing.test-util/do-with-synced-and-unsynced-tables
      (fn [{:keys [synced synced-field unsynced unsynced-field]}]
        (mt/with-temp [:model/Segment     on-synced   {:table_id   (:id synced)
                                                       :name       "On a synced table"

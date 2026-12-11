@@ -1,5 +1,6 @@
 import {
   canonicalCollectionId,
+  isLibraryRootOrSubCollection,
   isRootCollection,
 } from "metabase/common/collections/utils";
 import type {
@@ -74,11 +75,13 @@ export function getItemSection(item: TreeItem): LibrarySection | null {
     if (data.namespace === "data-actions") {
       return "actions";
     }
-    if (data.type === "library-metrics") {
-      return "metrics";
-    }
-    if (data.type === "library-data") {
-      return "data";
+    if (isLibraryRootOrSubCollection(data)) {
+      switch (data.type) {
+        case "library-metrics":
+          return "metrics";
+        case "library-data":
+          return "data";
+      }
     }
   }
   return null;
@@ -89,7 +92,10 @@ export function isSectionRoot(item: TreeItem): boolean {
     return false;
   }
   const { data } = item;
-  return data.is_library_root === true || isRootCollection({ id: data.id });
+  return (
+    (data.is_library_root === true && isLibraryRootOrSubCollection(data)) ||
+    isRootCollection({ id: data.id })
+  );
 }
 
 export function isSelectableItem(item: TreeItem): boolean {

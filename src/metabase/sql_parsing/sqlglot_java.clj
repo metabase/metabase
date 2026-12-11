@@ -24,8 +24,7 @@
    [metabase.util.log :as log])
   (:import
    (com.metabase.sqlglot.dialects DialectError)
-   (java.util.concurrent Callable ExecutionException Executors ExecutorService ThreadFactory TimeoutException)
-   (java.util.concurrent.atomic AtomicInteger)))
+   (java.util.concurrent Callable ExecutionException Executors ExecutorService TimeoutException)))
 
 (set! *warn-on-reflection* true)
 
@@ -76,11 +75,7 @@
 (defonce ^:private ^ExecutorService executor
   (Executors/newFixedThreadPool
    max-concurrent-calls
-   (let [n (AtomicInteger.)]
-     (reify ThreadFactory
-       (newThread [_ r]
-         (doto (Thread. r (str "sqlglot-java-" (.incrementAndGet n)))
-           (.setDaemon true)))))))
+   (u/thread-factory "sqlglot-java-%d")))
 
 (defn- call
   "[[call-port]] on the bounded executor, with the `sql-parsing-timeout-ms` setting to finish after it starts. A call

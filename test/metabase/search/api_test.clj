@@ -392,6 +392,21 @@
       (is (not (contains? @captured :has-temporal-dim)))
       (is (not (contains? @captured :non-temporal-dim-ids))))))
 
+(deftest search-operation-metrics-test
+  (mt/with-prometheus-system! [_ system]
+    (mt/with-dynamic-fn-redefs [search/search (fn [{:keys [search-string telemetry-caller]}]
+                                                (is (= :api telemetry-caller))
+                                                (case search-string
+                                                  "invalid" (throw (ex-info "Invalid search" {:status-code 400}))
+                                                  "broken"  (throw (ex-info "Broken search" {}))
+                                                  {:data [], :total 0, :engine "test"}))]
+      (mt/user-http-request :crowberto :get 200 "search" :q "orders")
+      (mt/user-http-request :crowberto :get 400 "search" :q "invalid")
+      (mt/user-http-request :crowberto :get 500 "search" :q "broken")
+      (is (= 3.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller "api"}))))
+      (doseq [outcome ["success" "rejected" "error"]]
+        (is (= 1.0 (mt/metric-value system :metabase-search/operations {:caller "api", :outcome outcome})))))))
+
 (deftest explicit-engine-validation-test
   (testing "an explicit search_engine that cannot serve returns a 400 naming the reason"
     (testing "unknown engine"
@@ -1714,10 +1729,10 @@
                            (->> (:data resp)
                                 (map (juxt :id :model :name))
                                 set)))))))
-            (testing "error if doesn't have premium-features"
-              (mt/with-premium-features #{}
+            (testing "error with official collections and without content verification"
+              (mt/with-premium-features #{:official-collections}
                 (mt/assert-has-premium-feature-error
-                 "Content Management or Official Collections"
+                 "Content verification"
                  (mt/user-http-request :crowberto :get 402 "search" :q search-term :verified true))))))))))
 
 (deftest created-at-api-test

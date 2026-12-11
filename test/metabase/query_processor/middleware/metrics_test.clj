@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.metrics-test
+(ns metabase.query-processor.middleware.metrics-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.metrics-test]}}}}}}
   (:require
    [clojure.set :as set]
@@ -1087,7 +1087,7 @@
 
 (defmethod driver/database-supports? [:starburst :test/inaccurate-approx-percentile] [_ _ _] true)
 
-(deftest ^:parallel metric-comparison-test
+(deftest ^:parallel ^:mb/driver-tests metric-comparison-test
   (doseq [{:keys [feature operator aggregate]} tested-aggregations]
     (mt/test-drivers (if (some? feature)
                        (mt/normal-drivers-with-feature feature)
@@ -1131,7 +1131,7 @@
                              0.01)))
                       results-combined)))))))
 
-(deftest ^:parallel next-stage-reference-test
+(deftest ^:parallel ^:mb/driver-tests next-stage-reference-test
   (doseq [{:keys [feature operator aggregate]} tested-aggregations]
     (mt/test-drivers (if (some? feature)
                        (mt/normal-drivers-with-feature feature)
@@ -1163,7 +1163,7 @@
           (is (=? {:status :completed}
                   (qp/process-query query))))))))
 
-(deftest ^:parallel metrics-with-conflicting-filters-produce-meaningful-result-test
+(deftest ^:parallel ^:mb/driver-tests metrics-with-conflicting-filters-produce-meaningful-result-test
   (let [mp       (mt/metadata-provider)
         filter   #(lib/filter %1 (%2 (m/find-first (comp #{"Created At"} :display-name)
                                                    (lib/filterable-columns %1))
@@ -1225,7 +1225,7 @@
     (map rest (mt/formatted-rows (into [identity] (map (constantly int)) metric-ids)
                                  (qp/process-query query)))))
 
-(deftest ^:parallel filtered-metric-count-of-column-test
+(deftest ^:parallel ^:mb/driver-tests filtered-metric-count-of-column-test
   (testing "A referenced metric with a filter counts the non-NULL values of the column it counts, not the rows (#88988)"
     (doseq [{:keys [operator count-fn feature]} count-aggregations]
       (mt/test-drivers (if feature
@@ -1245,7 +1245,7 @@
                      :cum-count [[0] [2] [228] [469] [547]])
                    (metric-rows-by-year mp [1])))))))))
 
-(deftest ^:parallel count-metric-filtered-twice-test
+(deftest ^:parallel ^:mb/driver-tests count-metric-filtered-twice-test
   (testing "A count metric is 0, not NULL, where no row passes, also when another metric adds a filter to it (#88989)"
     (doseq [{:keys [operator count-fn feature]} count-aggregations]
       (mt/test-drivers (if feature

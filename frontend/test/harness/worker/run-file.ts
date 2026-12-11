@@ -59,6 +59,7 @@ import {
   restoreSharedPackages,
 } from "./package-loading.ts";
 import { globals, tryTo } from "./properties.ts";
+import { inspectReact } from "./react-state.ts";
 import {
   recordRealmBaseline,
   restoreEnvironment,
@@ -88,6 +89,7 @@ import {
   clearPendingTimers,
   fakeClock,
   isPoisoned,
+  poisonWorker,
   realSystemTime,
   restoreTimerGlobals,
   trackTimers,
@@ -175,6 +177,8 @@ function recordPendingErrorOnFile(): void {
   }
 }
 
+let previousFile: string | null = null;
+
 export function runFile(t: TestContext, file: string): Promise<void> {
   return runInFileScope(file, () => runFileInScope(t, file));
 }
@@ -195,17 +199,44 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
   runSetupFiles();
   trackAsyncWrapper();
 
+  // The scheduler of an earlier file runs on real timers, so a root that its
+  // cleanup did not unmount can still render after the last check of that file.
+  checkReactForFile(
+    previousFile
+      ? `An earlier file in this worker, ${path.relative(root, previousFile)},`
+      : "Code that ran before this file",
+    `The tests of this file are skipped. ${NEXT_FILE_IN_NEW_WORKER}`,
+  );
   const fileSuite = createSuite(file, "run");
-  collect(fileSuite, () => require(file));
+  try {
+    collect(fileSuite, () => require(file));
+  } catch (error) {
+    // The reset between files does not run for a file that did not load, so
+    // the next file needs a new worker, also if React is stuck.
+    poisonWorker();
+    throw error;
+  }
+  checkReactForFile(
+    "Loading the file",
+    `The tests of the file are skipped. ${NEXT_FILE_IN_NEW_WORKER}`,
+  );
+  const isStuckBeforeTests = isPoisoned();
   selectTests(fileSuite);
   try {
-    await runFileSuite(t, fileSuite);
+    if (isStuckBeforeTests) {
+      recordNotRun(fileSuite);
+    } else {
+      await runFileSuite(t, fileSuite);
+    }
   } finally {
     logFile(path.relative(root, file), startedAt);
     await resetForNextFile();
     recordLateLeaks();
     await waitForUnhandledRejections();
     recordPendingErrorOnFile();
+    // The reset gives the file's code more turns to render.
+    checkReactForFile("The file", NEXT_FILE_IN_NEW_WORKER);
+    previousFile = file;
   }
 }
 
@@ -244,20 +275,66 @@ async function runBeforeAll(hooks: TestFunction[]): Promise<Failure | null> {
     }
   }
   recordPendingErrorOnFile();
-  return failure;
+  // With no hook, the next check finds the state and names its culprit.
+  const stuck =
+    hooks.length > 0
+      ? checkReact(
+          "A beforeAll hook",
+          `The tests of its block fail. ${REST_SKIPPED}`,
+        )
+      : null;
+  return failure ?? stuck;
 }
 
 // jest reports the error of an afterAll hook on the file, whose tests keep
 // their results.
 async function runAfterAll(hooks: TestFunction[]): Promise<void> {
+  let hasFailed = false;
   for (const fn of hooks) {
     try {
       await runHook(fn);
     } catch (error) {
+      hasFailed = true;
       recordSuiteError("afterAll", error);
     }
   }
   recordPendingErrorOnFile();
+  const stuck =
+    hooks.length > 0 ? checkReact("An afterAll hook", REST_SKIPPED) : null;
+  if (stuck && !hasFailed) {
+    recordSuiteError("afterAll", stuck.error);
+  }
+}
+
+// React stays loaded in the worker, so a later file could not render. The
+// error goes to the culprit, where jest's own runner would fail the next test
+// of the file that renders.
+const NEXT_FILE_IN_NEW_WORKER = "A new worker runs the next file.";
+const REST_SKIPPED = `The later tests of its file are skipped. ${NEXT_FILE_IN_NEW_WORKER}`;
+
+function checkReactForFile(culprit: string, consequence: string): void {
+  const failure = checkReact(culprit, consequence);
+  if (failure) {
+    recordSuiteError("the file", failure.error);
+  }
+}
+
+// The failure of the culprit: React left inside a commit, or else an error
+// that work the culprit left pending threw when the check ran it.
+function checkReact(culprit: string, consequence: string): Failure | null {
+  if (isPoisoned()) {
+    return null;
+  }
+  const { isStuck, pendingWorkFailure } = inspectReact();
+  if (!isStuck) {
+    return pendingWorkFailure;
+  }
+  poisonWorker();
+  const message = `${culprit} left React inside a commit. ${consequence}`;
+  process.stderr.write(`[harness] ${message}\n`);
+  return {
+    error: new Error(message, { cause: pendingWorkFailure?.error }),
+  };
 }
 
 function runHook(fn: TestFunction): Promise<unknown> {
@@ -330,9 +407,11 @@ async function runChildren(
   suite: Suite,
   hooks: HookChain,
 ): Promise<void> {
+  // In a spent worker, every later test and block of this file is skipped:
+  // its results would only show what the earlier test or hook left behind.
   for (const child of suite.children) {
     if (child.type === "suite") {
-      const skip = child.suite.mode === "skip";
+      const skip = isPoisoned() || child.suite.mode === "skip";
       if (skip) {
         recordNotRun(child.suite);
       }
@@ -341,9 +420,6 @@ async function runChildren(
       );
       continue;
     }
-    // A test that outlived its deadline is still running and still writing
-    // to the shared registries, so every test after it in this worker is
-    // skipped rather than scored against that mess.
     const identity = { ancestors: child.path, title: child.name };
     if (child.mode === "todo") {
       recordTodo([identity]);
@@ -402,6 +478,11 @@ async function runTest(test: TestNode, hooks: HookChain): Promise<void> {
     pendingUncaught = null;
   }
   recordLateLeaks();
+
+  // After every test, passed or not, so that the error names the test that
+  // left React stuck and not the next one that renders.
+  const stuck = checkReact(`"${testScope.name}"`, REST_SKIPPED);
+  failure ??= stuck;
 
   const output = takeTestOutput();
   if (!failure) {

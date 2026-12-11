@@ -277,11 +277,11 @@
 (defn row-preprocess
   "Preprocess rows.
 
-  - Removes any rows that have a nil value for the `x-axis-fn` OR `y-axis-fn`
+  - Removes any rows that have a nil value for the `x-axis-fn`, or a nil or false value for the `y-axis-fn`
   - Normalizes bigints and bigdecs to ordinary sizes"
   [x-axis-fn y-axis-fn rows]
   (->> rows
-       (filter (every-pred x-axis-fn y-axis-fn))
+       (filter (every-pred (comp some? x-axis-fn) y-axis-fn))
        (map coerce-bignum-to-int)))
 
 (defn format-geographic-coordinates

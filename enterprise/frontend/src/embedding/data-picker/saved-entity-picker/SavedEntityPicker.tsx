@@ -19,6 +19,10 @@ import CS from "metabase/css/core/index.css";
 import { getUser } from "metabase/current-user";
 import type { DataSource } from "metabase/embedding-sdk/types/components/data-picker";
 import { useSelector } from "metabase/redux";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+} from "metabase/settings";
 import { Box, Icon, UnstyledButton } from "metabase/ui";
 import { mergeLazily } from "metabase/utils/merge-lazily";
 import type {
@@ -106,11 +110,17 @@ function InnerSavedEntityPicker({
   rootCollection,
   currentUser,
 }: InnerSavedEntityPickerProps) {
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isRemoteSyncMarkOfficial = useSelector(getIsRemoteSyncMarkOfficial);
   const collectionTree = useMemo<CollectionTreeItem[]>(() => {
     const modelFilter = (model: string) => CARD_INFO[type].model === model;
 
     if (libraryCollections) {
-      return buildCollectionTree(libraryCollections, { modelFilter });
+      return buildCollectionTree(libraryCollections, {
+        modelFilter,
+        isRemoteSyncEnabled,
+        isRemoteSyncMarkOfficial,
+      });
     }
 
     const preparedCollections: Collection[] = [];
@@ -143,10 +153,22 @@ function InnerSavedEntityPicker({
     return [
       ...(rootCollection ? [getOurAnalyticsCollection(rootCollection)] : []),
       ...resolveLibraryNodes(
-        buildCollectionTree(preparedCollections, { modelFilter }),
+        buildCollectionTree(preparedCollections, {
+          modelFilter,
+          isRemoteSyncEnabled,
+          isRemoteSyncMarkOfficial,
+        }),
       ),
     ];
-  }, [collections, rootCollection, currentUser, type, libraryCollections]);
+  }, [
+    collections,
+    rootCollection,
+    currentUser,
+    type,
+    libraryCollections,
+    isRemoteSyncEnabled,
+    isRemoteSyncMarkOfficial,
+  ]);
 
   const [selectedCollectionId, setSelectedCollectionId] = useState<
     CollectionId | undefined
