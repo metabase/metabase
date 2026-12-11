@@ -231,6 +231,22 @@ describe("metabot > where a sidebar turn leaves the user", () => {
     expect(store.getState().qb.pendingMetabotCard).toEqual({ url });
   });
 
+  it("doesn't leave a code edit the turn proposed in the open editor", async () => {
+    mockedGetRouterLocation.mockReturnValue(viewing("/question/12-orders"));
+
+    await streamTurn({
+      parts: [
+        {
+          type: "data-code_edit",
+          data: { buffer_id: "qb", mode: "rewrite", value: "SELECT 1" },
+        },
+        cardPart(createCard()),
+      ],
+    });
+
+    expect(mockedNavigate).not.toHaveBeenCalled();
+  });
+
   it("doesn't move a user who moved during the turn", async () => {
     await streamTurn({
       parts: [cardPart(createCard())],

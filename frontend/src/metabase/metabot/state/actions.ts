@@ -564,13 +564,15 @@ type SavedDashboardDestination = {
  * It leaves the user where they are when:
  * - they moved while the turn ran, or are moving now;
  * - they already see the saved dashboard;
- * - leaving would discard unsaved work.
+ * - leaving would discard unsaved work;
+ * - the turn proposed a code edit, which waits in the open editor for the user to accept and would be lost.
  */
 const openTurnDestination =
   (
     proposal: TurnDestination,
     savedDashboard: SavedDashboardDestination | undefined,
     startUrl: string | undefined,
+    hasProposedCodeEdit: boolean,
   ) =>
   (dispatch: Dispatch) => {
     const viewedDashboardId = getViewedDashboardId();
@@ -589,7 +591,10 @@ const openTurnDestination =
       destination.type === "saved-dashboard" &&
       destination.dashboardId === viewedDashboardId;
     const shouldStay =
-      hasUserMoved || isViewingDestination || hasUnsavedChanges();
+      hasUserMoved ||
+      isViewingDestination ||
+      hasProposedCodeEdit ||
+      hasUnsavedChanges();
     if (shouldStay) {
       return;
     }
@@ -619,6 +624,8 @@ export const sendAgentRequest = createAsyncThunk<
     let destination: TurnDestination | undefined;
     // the last dashboard the turn saved, opened when a later chart can't be
     let savedDashboard: SavedDashboardDestination | undefined;
+    // whether the turn proposed an edit to an open editor, which leaving would discard
+    let hasProposedCodeEdit = false;
 
     let state: MetabotStateContext | undefined;
     let response: ProcessedChatResponse | undefined;
@@ -664,6 +671,7 @@ export const sendAgentRequest = createAsyncThunk<
               })
               .with({ type: "data-code_edit" }, (part) => {
                 dispatch(addSuggestedCodeEdit({ ...part.data, active: true }));
+                hasProposedCodeEdit = true;
 
                 if (part.data.buffer_id === "qb") {
                   dispatch(setIsNativeEditorOpen(true));
@@ -888,7 +896,14 @@ export const sendAgentRequest = createAsyncThunk<
       }
 
       if (destination) {
-        dispatch(openTurnDestination(destination, savedDashboard, startUrl));
+        dispatch(
+          openTurnDestination(
+            destination,
+            savedDashboard,
+            startUrl,
+            hasProposedCodeEdit,
+          ),
+        );
       }
 
       const shouldPollForTitle =
