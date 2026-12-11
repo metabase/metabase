@@ -24,6 +24,18 @@ describe("test fixture files", () => {
     );
   });
 
+  it("escapes text that a spreadsheet would run as a formula", () => {
+    const draft = getFixtureDraft({
+      columns: [
+        { name: "@x", cast_type: "text" },
+        { name: "amount", cast_type: "integer" },
+      ],
+      rows: [{ "@x": "=1+1", amount: -5 }],
+    });
+
+    expect(formatFixtureAsCsv(draft)).toBe("'@x,amount\n'=1+1,-5\n");
+  });
+
   it("writes JSON with the columns and the rows", () => {
     expect(JSON.parse(formatFixtureAsJson(VALUES))).toEqual(VALUES);
   });

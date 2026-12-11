@@ -1,5 +1,6 @@
 import { stringify } from "csv-stringify/browser/esm/sync";
 
+import { escapeSpreadsheetFormula } from "metabase/utils/spreadsheet-formula";
 import type {
   DataTestColumn,
   DataTestRowValue,
@@ -46,7 +47,7 @@ export function getFixtureValues({
 export function formatFixtureAsCsv({ columns, rows }: TestFixtureDraft) {
   return stringify(
     [
-      columns.map(({ name }) => name),
+      columns.map(({ name }) => escapeSpreadsheetFormula(name)),
       ...rows.map((cells) =>
         columns.map((_, index) => formatCsvField(cells[index] ?? null)),
       ),
@@ -56,7 +57,12 @@ export function formatFixtureAsCsv({ columns, rows }: TestFixtureDraft) {
 }
 
 function formatCsvField(value: DataTestRowValue) {
-  return value === null ? null : String(value);
+  if (value === null) {
+    return null;
+  }
+  return typeof value === "string"
+    ? escapeSpreadsheetFormula(value)
+    : String(value);
 }
 
 export function formatFixtureAsJson(values: TestFixtureValues) {
