@@ -3727,7 +3727,7 @@
                     (mt/with-dynamic-fn-redefs [shared/tool-offered? offered]
                       (tools/handle construct/construct-notebook-query-tool {:query query, :show_chart true} {})))]
         (testing "a query with notebook warnings is not shown while create_chart can show it later"
-          (is (=? {:data-parts nil?
+          (is (=? {:data-parts (symbol "nil #_\"key is not present.\"")
                    :output     #(str/includes? (tools/render-text %) "because the notebook cannot edit parts of it")}
                   (run #{"create_chart"}))))
         (testing "without create_chart, the query is shown as before"
