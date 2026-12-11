@@ -758,7 +758,7 @@
                ". If other types could match, add them to `entity_types`."))
 
     (curation/curated-search? metabot profile-id)
-    (conj "This Metabot searches only curated content, such as verified items and items in official collections.")
+    (conj "This Metabot searches only curated content.")
 
     (confined-collection-id metabot profile-id)
     (conj "This Metabot searches only inside its own collection.")))
