@@ -309,30 +309,41 @@
     (assoc message :content [{:type "text" :text content}])
     message))
 
-(defn- with-turn-start-cache-breakpoint
-  "`body` with a `cache_control` marker on the last block, before its last user message, that can carry one. A body
-  whose last user message is its first message after the system message is returned unchanged.
+(defn- mark-last-block-before
+  "`messages`, a vector, with a `cache_control` marker on the last block that can carry one in the message before
+  index `idx`."
+  [messages idx]
+  (let [head (-> {:messages (subvec messages 0 idx) :cache_control {:type "ephemeral"}}
+                 claude/move-cache-control-to-last-block
+                 :messages)]
+    (into (vec head) (subvec messages idx))))
 
-    [system user-1 assistant-1 user-2] ;; => the marker goes on the last block of assistant-1"
+(defn- with-turn-start-cache-breakpoints
+  "`body` with a `cache_control` marker on the last block, before each of its last two user messages, that can carry
+  one. A user message that is the first message after the system message gets no marker before it.
+
+    [system user-1 assistant-1 user-2 assistant-2 user-3] ;; => markers on the last blocks of assistant-1, assistant-2"
   [{:keys [messages] :as body}]
   ;; The `<context>` block goes only on the newest user message, and Slack Metabot does not replay it on the next
   ;; turn. So every marker after it is lost to the next turn, and only the history before it is sent again unchanged.
-  ;; This marker writes that history to the cache, for the next turn to read.
+  ;; The marker before the newest user message writes that history to the cache, for the next turn to read.
+  ;; The marker before the user message of the previous turn reads the entry that the previous turn wrote there. A
+  ;; later marker can also find it, but Anthropic looks back at most 20 blocks from a marker, and each tool call of
+  ;; the previous turn adds two blocks (https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+  ;; With the system marker and the last-block marker, a later turn sends 4 markers, Anthropic's limit.
   (let [messages  (vec messages)
         first-idx (or (first (keep-indexed (fn [i m] (when (not= "system" (:role m)) i)) messages))
                       (count messages))
-        user-idx  (last (keep-indexed (fn [i m] (when (= "user" (:role m)) i)) messages))]
-    (if (and user-idx (> user-idx first-idx))
-      (let [head (-> {:messages (subvec messages 0 user-idx) :cache_control {:type "ephemeral"}}
-                     claude/move-cache-control-to-last-block
-                     :messages)]
-        (assoc body :messages (into (vec head) (subvec messages user-idx))))
-      body)))
+        user-idxs (->> messages
+                       (keep-indexed (fn [i m] (when (and (= "user" (:role m)) (> i first-idx)) i)))
+                       (take-last 2))]
+    (assoc body :messages (reduce mark-last-block-before messages user-idxs))))
 
 (defn- with-history-cache-breakpoint
   "`body` with every message in block form and a `cache_control` marker on the last block of the last message that
   can carry one (see [[claude/move-cache-control-to-last-block]]). A last message with `nil` or blank content gets no
-  marker. A later turn also gets a marker before its last user message (see [[with-turn-start-cache-breakpoint]])."
+  marker. A later turn also gets a marker before each of its last two user messages (see
+  [[with-turn-start-cache-breakpoints]])."
   [body]
   ;; Use an explicit block marker, not a top-level `cache_control`. OpenRouter drops the top-level key on Amazon
   ;; Bedrock. It passed block markers on each route that we probed (live probes, 2026-12-08). The probes covered
@@ -344,7 +355,7 @@
   ;; reads them from the cache" (https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
   (-> body
       (update :messages #(mapv string-content->text-block %))
-      with-turn-start-cache-breakpoint
+      with-turn-start-cache-breakpoints
       (assoc :cache_control {:type "ephemeral"})
       claude/move-cache-control-to-last-block))
 

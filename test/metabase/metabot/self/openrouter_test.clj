@@ -206,8 +206,30 @@
         (is (some #(< % (last (marked-message-indexes turn-3)))
                   (carried-over-indexes turn-2 turn-3)))))))
 
+(defn- sequential-tool-calls
+  "`n` tool calls one after another, each a call and its result."
+  [n]
+  (for [i    (range n)
+        part [{:type :tool-input :id (str "call-2-" i) :function "get-time" :arguments {:tz "UTC"}}
+              {:type :tool-output :id (str "call-2-" i) :result {:output "12:00"}}]]
+    part))
+
+(deftest ^:parallel request-body-anthropic-history-carries-over-after-many-tool-calls-test
+  (testing "turn 3 marks the exact position of the turn-2 entry, so the read does not depend on how many tool calls
+            turn 2 made (Anthropic looks back at most 20 blocks from a marker)"
+    (doseq [n [1 12]]
+      (testing (str n " sequential tool calls in turn 2")
+        (let [turn-2 (anthropic-body (conj slack-turn-1 {:role :user :content "<context>t2</context>q2"}))
+              turn-3 (anthropic-body (-> slack-turn-1
+                                         (conj {:role :user :content "q2"})
+                                         (into (sequential-tool-calls n))
+                                         (into [{:role :assistant :content "a2"}
+                                                {:role :user :content "<context>t3</context>q3"}])))]
+          (is (some (set (marked-message-indexes turn-3))
+                    (carried-over-indexes turn-2 turn-3))))))))
+
 (deftest ^:parallel request-body-anthropic-cache-marker-count-test
-  (testing "a long conversation sends 3 markers (system, turn start, last block), within the Anthropic limit of 4"
+  (testing "a long conversation sends 4 markers, the Anthropic limit: system, previous turn start, turn start, last block"
     (let [turns (for [n (range 1 6)
                       part [{:role :user :content (str "q" n)}
                             {:type :tool-input :id (str "call-" n) :function "get-time" :arguments {:tz "UTC"}}
@@ -215,7 +237,7 @@
                             {:role :assistant :content (str "a" n)}]]
                   part)
           body  (anthropic-body (conj (vec turns) {:role :user :content "q6"}))]
-      (is (= 3 (count (cache-control-maps body))))))
+      (is (= 4 (count (cache-control-maps body))))))
   (testing "a first turn has no turn-start marker: only the system message and the last message have one"
     (let [body (anthropic-body [{:role :user :content "q1"}])]
       (is (= 2 (count (cache-control-maps body))))
