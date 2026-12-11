@@ -71,12 +71,12 @@
          (remove empty-card?))))
 
 (mu/defmethod notification.payload/payload :notification/dashboard
-  [{:keys [creator_id dashboard_subscription handlers] :as _notification-info} :- ::notification.payload/Notification]
-  (log/with-context {:dashboard_id (:dashboard_id dashboard_subscription)}
-    (let [dashboard-id (:dashboard_id dashboard_subscription)
+  [{:keys [creator_id payload handlers] :as _notification-info} :- ::notification.payload/Notification]
+  (log/with-context {:dashboard_id (:dashboard_id payload)}
+    (let [dashboard-id (:dashboard_id payload)
           dashboard    (t2/hydrate (notification.db/dashboard dashboard-id) :tabs)
-          parameters   (parameters (:parameters dashboard_subscription) (:parameters dashboard))
-          attached-ids (attached-card-ids dashboard_subscription)
+          parameters   (parameters (:parameters payload) (:parameters dashboard))
+          attached-ids (attached-card-ids payload)
           only-card-ids (when (attachment-only? handlers)
                           attached-ids)
           all-parts    (notification.execute/execute-dashboard dashboard-id creator_id parameters
@@ -84,10 +84,10 @@
                                                                 :only-card-ids     only-card-ids
                                                                 :attached-card-ids attached-ids})
           dashboard-parts (cond->> all-parts
-                            (:skip_if_empty dashboard_subscription)
+                            (:skip_if_empty payload)
                             remove-empty-parts)
           attachment-parts (vec (email.result-attachment/assoc-attachment-booleans
-                                 (:dashboard_subscription_dashcards dashboard_subscription)
+                                 (:dashboard_subscription_dashcards payload)
                                  dashboard-parts))]
       {:dashboard_parts        dashboard-parts
        :timezone               (some->> dashboard-parts (some :card) channel.render/defaulted-timezone)
@@ -99,7 +99,7 @@
                                 :color_text_medium channel.render/color-text-medium}
        :parameters             parameters
        :top_level_parameters   (top-level-parameters parameters all-parts)
-       :dashboard_subscription dashboard_subscription})))
+       :dashboard_subscription payload})))
 
 (mu/defmethod notification.payload/skip-reason :notification/dashboard
   [{:keys [payload] :as _noti-payload}]
@@ -128,4 +128,4 @@
                            {:id      id
                             :user-id creator_id
                             :object  {:recipients (handlers->audit-recipients handlers)
-                                      :filters    (-> notification-info :dashboard_subscription :parameters)}})))
+                                      :filters    (-> notification-info :payload :parameters)}})))
