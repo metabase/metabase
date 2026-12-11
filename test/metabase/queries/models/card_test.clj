@@ -13,11 +13,14 @@
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
+   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util.notebook-helpers :as notebook-helpers]
+   [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.models.interface :as mi]
    [metabase.notification.api.notification-test :as api.notification-test]
    [metabase.notification.test-util :as notification.tu]
@@ -2053,18 +2056,36 @@
                 (mt/user-http-request user-kw :put 403 (str "card/" summary-card) {:name "Renamed"})
                 (is (not= "Renamed" (t2/select-one-fn :name :model/Card :id summary-card)))))))))))
 
-(deftest before-update-schema-upgrade-uses-incoming-query-test
-  (testing "a query edit to a legacy metric persists dimensions derived from the new query, not the old one"
-    (mt/with-temp [:model/Card {card-id :id} {:type          :metric
-                                              :database_id   (mt/id)
-                                              :table_id      (mt/id :venues)
-                                              :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      (t2/query-one {:update (t2/table-name :model/Card)
-                     :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
-                     :where  [:= :id card-id]})
-      (t2/update! :model/Card :id card-id {:dataset_query (mt/mbql-query categories {:aggregation [[:count]]})})
-      (is (= #{(mt/id :categories)}
-             (into #{} (map :table-id) (t2/select-one-fn :dimension_mappings :model/Card :id card-id)))))))
+(deftest query-edit-of-old-metric-stores-no-dimensions-test
+  (testing "a query edit to a metric from before v64 that stores no dimensions stores none, and its default dimensions
+            come from the new query: the columns of its own table"
+    (doseq [[writer update!] {"t2/update!"    (fn [card-id changes] (t2/update! :model/Card :id card-id changes))
+                              "update-cards!" (fn [card-id changes]
+                                                (card/update-cards! [(assoc changes :id card-id)]))}]
+      (testing writer
+        (mt/with-temp [:model/Card {card-id :id} {:type          :metric
+                                                  :database_id   (mt/id)
+                                                  :table_id      (mt/id :venues)
+                                                  :dataset_query (metrics.tu/count-metric-query :venues)}]
+          (metrics.tu/make-old-metric! card-id)
+          (update! card-id {:dataset_query (metrics.tu/count-metric-query :orders)})
+          (is (=? {:dimensions         nil
+                   :dimension_mappings nil}
+                  (metrics.tu/stored-dimension-list card-id)))
+          (is (= #{(mt/id :orders)}
+                 (into #{}
+                       (map :table-id)
+                       (:dimension_mappings
+                        (first (metrics/with-dimensions [(t2/select-one :model/Card :id card-id)])))))))))
+    (testing "update-cards! stamps the current card_schema, which does not change the default dimensions"
+      (mt/with-temp [:model/Card {card-id :id} {:type          :metric
+                                                :database_id   (mt/id)
+                                                :table_id      (mt/id :venues)
+                                                :dataset_query (metrics.tu/count-metric-query :venues)}]
+        (metrics.tu/make-old-metric! card-id)
+        (card/update-cards! [{:id card-id :dataset_query (metrics.tu/count-metric-query :orders)}])
+        (is (= card/current-card-schema-version
+               (t2/select-one-fn :card_schema (t2/table-name :model/Card) :id card-id)))))))
 
 (defn- update-checked!
   "Updates Card `card-id` with `changes` after the update permission check of the current user, which throws when it
@@ -2253,43 +2274,43 @@
         (is (= [] (get-in (t2/select-one :model/Card :id (:id card))
                           [:visualization_settings :timeline.selected_timeline_ids])))))))
 
-(deftest skip-dimension-backfill-skips-only-upgrade-24-test
-  (testing "card-schema/*skip-dimension-backfill?* skips the 24 dimension backfill and nothing else (#83937)"
-    (mt/with-temp [:model/Card {card-id :id} {:type          :metric
-                                              :database_id   (mt/id)
-                                              :table_id      (mt/id :venues)
-                                              :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      ;; A pre-curation metric: schema 23, no stored dimensions, and a `:result_metadata` still carrying one of
+(deftest select-computes-no-dimensions-test
+  (testing "selecting a metric that stores no dimensions computes none: a reader that wants them asks (#83937)"
+    (mt/with-temp [:model/Card {old-metric :id} {:type          :metric
+                                                 :database_id   (mt/id)
+                                                 :table_id      (mt/id :venues)
+                                                 :dataset_query (metrics.tu/count-metric-query :venues)}
+                   :model/Card {new-metric :id} {:type          :metric
+                                                 :database_id   (mt/id)
+                                                 :table_id      (mt/id :venues)
+                                                 :dataset_query (metrics.tu/count-metric-query :venues)}]
+      ;; A metric from before v64: schema 23, no stored dimensions, and a `:result_metadata` still carrying one of
       ;; the abandoned `:ident`s that the upgrade to 22 exists to strip. Written raw because before-insert
       ;; forces `:card_schema` to current and normalizes the card.
+      (metrics.tu/make-old-metric! old-metric)
       (t2/query-one {:update (t2/table-name :model/Card)
-                     :set    {:card_schema        23
-                              :dimensions         nil
-                              :dimension_mappings nil
-                              :result_metadata    (json/encode [{:name      "count"
-                                                                 :ident     "abandoned-ident"
-                                                                 :base_type "type/Integer"}])}
-                     :where  [:= :id card-id]})
-      (testing "precondition: the stored row really does carry the stale ident"
-        (is (str/includes? (:result_metadata (t2/query-one {:select [:result_metadata]
-                                                            :from   [(t2/table-name :model/Card)]
-                                                            :where  [:= :id card-id]}))
-                           "abandoned-ident")))
-      (testing "without the flag the backfill runs"
-        (is (seq (:dimensions (t2/select-one :model/Card :id card-id)))))
-      (binding [card-schema/*skip-dimension-backfill?* true]
-        (let [card (t2/select-one :model/Card :id card-id)]
-          (testing "the expensive 24 backfill is skipped"
-            (is (nil? (:dimensions card)))
-            (is (nil? (:dimension_mappings card))))
+                     :set    {:result_metadata (json/encode [{:name      "count"
+                                                              :ident     "abandoned-ident"
+                                                              :base_type "type/Integer"}])}
+                     :where  [:= :id old-metric]})
+      ;; Count the computations rather than throw from them: a reader that catches exceptions would hide a throw.
+      (let [computations (atom 0)]
+        (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
+                                    (fn [& _] (swap! computations inc) [])]
+          (doseq [card-id [old-metric new-metric]]
+            (let [card (t2/select-one :model/Card :id card-id)]
+              (is (nil? (:dimensions card)))
+              (is (nil? (:dimension_mappings card)))))
+          (is (zero? @computations)))
+        (let [card (t2/select-one :model/Card :id old-metric)]
           (testing "the other upgrades still run -- 22 strips the abandoned :ident"
             (is (every? #(not (contains? % :ident)) (:result_metadata card))))
           (testing ":dataset_query is still normalized to current MBQL"
             (is (=? {:lib/type :mbql/query} (:dataset_query card))))
-          (testing "and the row still reports the current schema version"
+          (testing "and the row reports the current schema version"
             (is (= card/current-card-schema-version (:card_schema card))))))
       (testing "the stored row is untouched by any of this"
-        (is (= 23 (stored-card-schema card-id)))))))
+        (is (= 23 (stored-card-schema old-metric)))))))
 
 ;;; ------------------------------------------- Rules every writer holds --------------------------------------------
 
