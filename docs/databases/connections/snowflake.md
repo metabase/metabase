@@ -67,7 +67,7 @@ The fields that appear below depend on which method you pick.
 
 ### Password
 
-The password for the username that you use to connect to the database. Snowflake blocks password authentication for service users by October 2026; use RSA key pair or Workload Identity Federation instead.
+The password for the username that you use to connect to the database. Snowflake blocks password authentication for service users by October 2026; use RSA key pair, Workload Identity Federation, or OAuth instead.
 
 ### RSA private key (PEM)
 
@@ -98,7 +98,7 @@ If both the pasted token and the file path are set, the file path wins.
 
 ### OAuth 2.0 (client credentials)
 
-Connect with a token from your identity provider instead of a password or a key. Metabase passes your client ID and client secret to Snowflake's JDBC driver, which gets an access token from your identity provider and connects to Snowflake with it.
+Connect with an access token from your identity provider. You'll first need to set up [External OAuth](https://docs.snowflake.com/en/user-guide/oauth-ext-overview) in Snowflake.
 
 #### OAuth client ID
 
@@ -114,7 +114,7 @@ Your identity provider's token endpoint, for example `https://your-idp.example.c
 
 #### OAuth scope (optional)
 
-Space-separated scopes, for example `session:role:ANALYST`. If you leave this field blank, Metabase doesn't send a scope.
+Space-separated scopes, for example `session:role:ANALYST`. Leave blank to use the role from the **Role** field.
 
 ### Warehouse
 
