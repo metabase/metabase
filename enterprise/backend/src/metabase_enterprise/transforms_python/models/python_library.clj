@@ -52,14 +52,15 @@
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
 (defn- can-access?
-  "Whether the current user may read and write PythonLibrary rows: they have the transforms permission on some
-  Database."
+  "Whether the current user may read and write PythonLibrary rows: they are a superuser or an entitled data analyst,
+  and have the transforms permission on some Database."
   []
-  (boolean (perms/user-has-transforms-permission-anywhere? (perms/user-info api/*current-user-id*))))
+  (boolean (and (api/entitled-data-analyst?)
+                (perms/user-has-transforms-permission-anywhere? (perms/user-info api/*current-user-id*)))))
 
 (defn current-user-can-write?
   "Whether the current user may create or change PythonLibrary rows: synced content is not read-only where they work,
-  and they have the transforms permission on some Database."
+  they are a superuser or an entitled data analyst, and they have the transforms permission on some Database."
   []
   (and (not (remote-sync/current-worktree-read-only?))
        (can-access?)))
