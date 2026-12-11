@@ -5300,6 +5300,7 @@
            sql-tools
            transforms
            util
+           util.config
            warehouses
            warehouses.secrets
            workspaces}
