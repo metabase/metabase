@@ -10,7 +10,7 @@ import { createMockState } from "__support__/state";
 import { act, screen, waitFor, within } from "__support__/ui";
 import { SdkUsageProblemDisplay } from "embedding-sdk-bundle/components/private/SdkUsageProblem";
 import * as IsLocalhostModule from "embedding-sdk-bundle/lib/get-is-localhost";
-import { getHostReactMajorVersion } from "embedding-sdk-bundle/lib/host-react-version";
+import { getHostReactVersion } from "embedding-sdk-bundle/lib/host-react-version";
 import { initAuth } from "embedding-sdk-bundle/store/auth";
 import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui";
 import {
@@ -38,10 +38,11 @@ jest.mock("metabase/visualizations/register", () => ({
   registerVisualizations: jest.fn(),
 }));
 
-// Jest runs React 18 on localhost, which shows the React 18 warning banner.
-// Each test sets the host React major version instead.
+// The SDK hooks check the host React version when their modules load, so the
+// rest of the module has to stay real.
 jest.mock("embedding-sdk-bundle/lib/host-react-version", () => ({
-  getHostReactMajorVersion: jest.fn(),
+  ...jest.requireActual("embedding-sdk-bundle/lib/host-react-version"),
+  getHostReactVersion: jest.fn(),
 }));
 
 interface Options {
@@ -50,19 +51,19 @@ interface Options {
   isEmbeddingSdkEnabled?: boolean;
   isDevelopmentMode?: boolean;
   hasExpirationClaim?: boolean;
-  hostReactMajorVersion?: number;
+  hostReactVersion?: string;
   initStatus?: LoginStatus["status"];
   children?: ReactElement;
 }
 
 const setup = ({
   hasExpirationClaim = true,
-  hostReactMajorVersion = 19,
+  hostReactVersion = "19.2.0",
   initStatus = "success",
   children = <div>hello!</div>,
   ...options
 }: Options) => {
-  jest.mocked(getHostReactMajorVersion).mockReturnValue(hostReactMajorVersion);
+  jest.mocked(getHostReactVersion).mockReturnValue(hostReactVersion);
 
   const tokenFeatures = createMockTokenFeatures({
     embedding_sdk: options.hasEmbeddingFeature ?? true,
@@ -342,7 +343,7 @@ describe("SdkUsageProblemDisplay", () => {
   it("shows a warning when the host app runs React 18 on localhost", async () => {
     expect(window.location.origin).toBe("http://localhost");
 
-    setup({ authConfig: createMockSdkConfig(), hostReactMajorVersion: 18 });
+    setup({ authConfig: createMockSdkConfig(), hostReactVersion: "18.3.1" });
 
     await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
 
@@ -354,7 +355,7 @@ describe("SdkUsageProblemDisplay", () => {
 
     expect(
       within(card).getByText(
-        "This application uses React 18. The Metabase modular embedding SDK will require React 19 in a future release, and this embed will stop working once your Metabase instance is upgraded to it. Please upgrade your application to React 19.",
+        "This application uses React 18.3.1, which Metabase 66 will no longer support. Please upgrade your application to React 19.2 or later.",
       ),
     ).toBeInTheDocument();
 
@@ -377,7 +378,7 @@ describe("SdkUsageProblemDisplay", () => {
     // The SDK test renderer turns console logging off for its own display.
     const { store } = setup({
       authConfig,
-      hostReactMajorVersion: 18,
+      hostReactVersion: "18.3.1",
       initStatus: "loading",
       children: (
         <SdkUsageProblemDisplay authConfig={authConfig} allowConsoleLog />
@@ -397,18 +398,18 @@ describe("SdkUsageProblemDisplay", () => {
       expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
     });
     expect(String(consoleWarnSpy.mock.calls[0][0])).toContain(
-      "This application uses React 18. The Metabase modular embedding SDK will require React 19 in a future release, and this embed will stop working once your Metabase instance is upgraded to it. Please upgrade your application to React 19.",
+      "This application uses React 18.3.1, which Metabase 66 will no longer support. Please upgrade your application to React 19.2 or later.",
     );
 
     consoleWarnSpy.mockRestore();
   });
 
-  it("does not show the React 18 warning outside localhost", () => {
+  it("does not show the React version warning outside localhost when the host app runs React 18", () => {
     const mock = jest
       .spyOn(IsLocalhostModule, "getIsLocalhost")
       .mockImplementation(() => false);
 
-    setup({ authConfig: createMockSdkConfig(), hostReactMajorVersion: 18 });
+    setup({ authConfig: createMockSdkConfig(), hostReactVersion: "18.3.1" });
 
     expect(
       screen.queryByTestId(PROBLEM_INDICATOR_TEST_ID),
@@ -417,22 +418,72 @@ describe("SdkUsageProblemDisplay", () => {
     mock.mockRestore();
   });
 
-  it("does not show the React 18 warning when the host app runs React 19", () => {
-    setup({ authConfig: createMockSdkConfig(), hostReactMajorVersion: 19 });
+  it("does not show a React version warning when the host app runs React 19.2", () => {
+    setup({ authConfig: createMockSdkConfig(), hostReactVersion: "19.2.0" });
 
     expect(
       screen.queryByTestId(PROBLEM_INDICATOR_TEST_ID),
     ).not.toBeInTheDocument();
   });
 
-  it("does not show the React 18 warning in a served data app, since it runs the React shipped by Metabase", () => {
+  it.each([
+    ["19.0.0", 67, ""],
+    ["19.1.1", 67, ""],
+    [
+      "19.2.0-canary-0bdb9206-20250818",
+      67,
+      " If it uses the Next.js App Router, upgrade to Next.js 16, because earlier versions bundle their own React canary.",
+    ],
+    [
+      "18.3.0-canary-178c267a4e-20241218",
+      66,
+      " If it uses the Next.js App Router, upgrade to Next.js 16, because earlier versions bundle their own React canary.",
+    ],
+  ])(
+    "shows a warning naming React %s when the host app runs it on localhost",
+    async (hostReactVersion, release, nextHint) => {
+      setup({ authConfig: createMockSdkConfig(), hostReactVersion });
+
+      await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
+
+      const card = screen.getByTestId(PROBLEM_CARD_TEST_ID);
+
+      expect(
+        within(card).getByText(
+          `This application uses React ${hostReactVersion}, which Metabase ${release} will no longer support. Please upgrade your application to React 19.2 or later.${nextHint}`,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(card).getByRole("link", { name: "Documentation" }),
+      ).toHaveAttribute(
+        "href",
+        "https://www.metabase.com/docs/latest/embedding/sdk/introduction#modular-embedding-sdk-prerequisites",
+      );
+    },
+  );
+
+  it("does not show the React version warning outside localhost", () => {
+    const mock = jest
+      .spyOn(IsLocalhostModule, "getIsLocalhost")
+      .mockImplementation(() => false);
+
+    setup({ authConfig: createMockSdkConfig(), hostReactVersion: "19.1.0" });
+
+    expect(
+      screen.queryByTestId(PROBLEM_INDICATOR_TEST_ID),
+    ).not.toBeInTheDocument();
+
+    mock.mockRestore();
+  });
+
+  it("does not show the React version warning in a served data app, since it runs the React shipped by Metabase", () => {
     expect(window.location.origin).toBe("http://localhost");
 
     const mock = jest
       .spyOn(EmbeddingSdkConfigModule, "isDataApp")
       .mockImplementation(() => true);
 
-    setup({ authConfig: createMockSdkConfig(), hostReactMajorVersion: 18 });
+    setup({ authConfig: createMockSdkConfig(), hostReactVersion: "18.3.1" });
 
     expect(
       screen.queryByTestId(PROBLEM_INDICATOR_TEST_ID),
@@ -441,7 +492,7 @@ describe("SdkUsageProblemDisplay", () => {
     mock.mockRestore();
   });
 
-  it("shows the React 18 warning in the data app dev preview, since it runs the developer's own React", async () => {
+  it("shows the React version warning in the data app dev preview, since it runs the developer's own React", async () => {
     const isDataAppMock = jest
       .spyOn(EmbeddingSdkConfigModule, "isDataApp")
       .mockImplementation(() => true);
@@ -449,13 +500,13 @@ describe("SdkUsageProblemDisplay", () => {
       .spyOn(EmbeddingSdkConfigModule, "isDataAppDev")
       .mockImplementation(() => true);
 
-    setup({ authConfig: createMockSdkConfig(), hostReactMajorVersion: 18 });
+    setup({ authConfig: createMockSdkConfig(), hostReactVersion: "18.3.1" });
 
     await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
 
     expect(
       within(screen.getByTestId(PROBLEM_CARD_TEST_ID)).getByText(
-        "This application uses React 18. The Metabase modular embedding SDK will require React 19 in a future release, and this embed will stop working once your Metabase instance is upgraded to it. Please upgrade your application to React 19.",
+        "This application uses React 18.3.1, which Metabase 66 will no longer support. Please upgrade your application to React 19.2 or later.",
       ),
     ).toBeInTheDocument();
 
@@ -463,8 +514,8 @@ describe("SdkUsageProblemDisplay", () => {
     isDataAppDevMock.mockRestore();
   });
 
-  it("shows the React 18 warning over the API key warning on localhost", async () => {
-    setup({ authConfig: createMockApiKeyConfig(), hostReactMajorVersion: 18 });
+  it("shows the React version warning over the API key warning on localhost", async () => {
+    setup({ authConfig: createMockApiKeyConfig(), hostReactVersion: "18.3.1" });
 
     await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
 
@@ -472,7 +523,7 @@ describe("SdkUsageProblemDisplay", () => {
 
     expect(
       within(card).getByText(
-        "This application uses React 18. The Metabase modular embedding SDK will require React 19 in a future release, and this embed will stop working once your Metabase instance is upgraded to it. Please upgrade your application to React 19.",
+        "This application uses React 18.3.1, which Metabase 66 will no longer support. Please upgrade your application to React 19.2 or later.",
       ),
     ).toBeInTheDocument();
 
@@ -483,7 +534,7 @@ describe("SdkUsageProblemDisplay", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the React 18 warning on a non-localhost host app in development mode", async () => {
+  it("shows the React version warning on a non-localhost host app in development mode", async () => {
     const isLocalhostMock = jest
       .spyOn(IsLocalhostModule, "getIsLocalhost")
       .mockImplementation(() => false);
@@ -491,13 +542,13 @@ describe("SdkUsageProblemDisplay", () => {
       .spyOn(IsHostAppInDevModeModule, "isHostAppInDevMode")
       .mockImplementation(() => true);
 
-    setup({ authConfig: createMockSdkConfig(), hostReactMajorVersion: 18 });
+    setup({ authConfig: createMockSdkConfig(), hostReactVersion: "18.3.1" });
 
     await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
 
     expect(
       within(screen.getByTestId(PROBLEM_CARD_TEST_ID)).getByText(
-        "This application uses React 18. The Metabase modular embedding SDK will require React 19 in a future release, and this embed will stop working once your Metabase instance is upgraded to it. Please upgrade your application to React 19.",
+        "This application uses React 18.3.1, which Metabase 66 will no longer support. Please upgrade your application to React 19.2 or later.",
       ),
     ).toBeInTheDocument();
 
@@ -505,11 +556,11 @@ describe("SdkUsageProblemDisplay", () => {
     isHostAppInDevModeMock.mockRestore();
   });
 
-  it("shows the license error over the React 18 warning when JWT is used without a license", async () => {
+  it("shows the license error over the React version warning when JWT is used without a license", async () => {
     setup({
       authConfig: createMockSdkConfig(),
       hasEmbeddingFeature: false,
-      hostReactMajorVersion: 18,
+      hostReactVersion: "18.3.1",
     });
 
     await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
@@ -527,7 +578,7 @@ describe("SdkUsageProblemDisplay", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the SDK disabled error over the React 18 warning on a host app in development mode", async () => {
+  it("shows the SDK disabled error over the React version warning on a host app in development mode", async () => {
     const isLocalhostMock = jest
       .spyOn(IsLocalhostModule, "getIsLocalhost")
       .mockImplementation(() => false);
@@ -538,7 +589,7 @@ describe("SdkUsageProblemDisplay", () => {
     setup({
       authConfig: createMockSdkConfig(),
       isEmbeddingSdkEnabled: false,
-      hostReactMajorVersion: 18,
+      hostReactVersion: "18.3.1",
     });
 
     await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
@@ -559,7 +610,7 @@ describe("SdkUsageProblemDisplay", () => {
     isHostAppInDevModeMock.mockRestore();
   });
 
-  it("shows the API key error over the React 18 warning on a non-localhost host app in development mode", async () => {
+  it("shows the API key error over the React version warning on a non-localhost host app in development mode", async () => {
     const isLocalhostMock = jest
       .spyOn(IsLocalhostModule, "getIsLocalhost")
       .mockImplementation(() => false);
@@ -567,7 +618,7 @@ describe("SdkUsageProblemDisplay", () => {
       .spyOn(IsHostAppInDevModeModule, "isHostAppInDevMode")
       .mockImplementation(() => true);
 
-    setup({ authConfig: createMockApiKeyConfig(), hostReactMajorVersion: 18 });
+    setup({ authConfig: createMockApiKeyConfig(), hostReactVersion: "18.3.1" });
 
     await userEvent.click(screen.getByTestId(PROBLEM_INDICATOR_TEST_ID));
 

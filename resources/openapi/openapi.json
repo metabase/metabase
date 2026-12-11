@@ -52756,7 +52756,7 @@
     },
     "/api/embedding-sdk/react-18-hosts" : {
       "get" : {
-        "description" : "The host apps that used the React embedding SDK with React 18 in the last 4 days, newest first, at most 50. `host`\n  is null when the host app page URL has no hostname.",
+        "description" : "The host apps that used the React embedding SDK with React below 19.2 in the last 4 days, newest first, at most 50.\n  `host` is null when the host app page URL has no hostname.",
         "operationId" : "get-api-embedding-sdk-react-18-hosts",
         "parameters" : [ ],
         "responses" : {

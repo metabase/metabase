@@ -21,7 +21,7 @@ export function SdkReact18Alert() {
     <Alert
       icon={<Icon name="warning" />}
       color="warning"
-      title={t`Update host apps to React 19`}
+      title={t`Update host apps to React 19.2 or later`}
     >
       <Stack gap="md" align="flex-start">
         <SdkReact18WarningBody hosts={hosts} />
