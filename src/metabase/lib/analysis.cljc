@@ -21,6 +21,10 @@
    [:type       [:ref ::lib.schema.common/keyword]]
    [:dimensions [:sequential [:ref ::drill.dimension]]]])
 
+(mr/def ::event
+  [:map {:decode/normalize lib.schema.common/normalize-map}
+   [:conditions [:sequential [:ref ::lib.schema.expression/boolean]]]])
+
 ;; this looks like the same thing as lib.schema/product-analysis, but it's
 ;; subtly different: the name field under habit.active is not used here while
 ;; it needs to be persisted, and this map accepts :drill while the other does
@@ -32,8 +36,10 @@
    [:drill        {:optional true} [:maybe [:ref ::drill]]]
    [:breakout     {:optional true} ::lib.schema/breakout]
    [:habit.values {:optional true} [:ref ::lib.schema.common/keyword]]
-   [:habit.active {:optional true} [:maybe [:map {:decode/normalize lib.schema.common/normalize-map}
-                                            [:conditions [:sequential [:ref ::lib.schema.expression/boolean]]]]]]])
+   [:habit.active {:optional true} [:maybe [:ref ::event]]]
+   [:cohorts.start       {:optional true} [:maybe [:ref ::event]]]
+   [:cohorts.return      {:optional true} [:maybe [:ref ::event]]]
+   [:cohorts.return-rule {:optional true} [:ref ::lib.schema.common/keyword]]])
 
 (defn- named [clause column-name]
   (lib.options/update-options clause assoc :name column-name))
@@ -151,3 +157,119 @@
           (lib/aggregate (named (habit-period-aggregation habit-values) "people"))
           (cond-> breakout (add-breakout "breakout" breakout))
           (add-breakout "periods" nil)))))
+
+(defn- filter-to-event
+  "Keeps the rows of `events-query` where the event `event-name`, added by [[add-events]], is true."
+  [events-query event-name]
+  (lib/filter events-query (lib/expression-ref events-query event-name)))
+
+(defn- outside-columns
+  "The columns `query` returns, as a stage after it sees them. With `join-alias`, as a query that joins `query` under
+  that alias sees them."
+  ([query]
+   (lib/returned-columns (lib/append-stage query)))
+  ([query join-alias]
+   (map #(lib/with-join-alias % join-alias) (outside-columns query))))
+
+(defn- join-query
+  "Joins `joined-query` to the last stage of `query` under `join-alias`. The stage returns the joined query's
+  `fields`."
+  [query joined-query join-alias strategy conditions fields]
+  (lib/join query (-> (lib/join-clause joined-query conditions)
+                      ;; The joined query shares clauses with `query`, and a query can't repeat a `:lib/uuid`.
+                      lib/fresh-uuids
+                      (lib/with-join-strategy strategy)
+                      (lib/with-join-alias join-alias)
+                      (lib/with-join-fields fields))))
+
+(defn- cohort-actors
+  "A row per person and period they can be followed to, with the columns period, `cohort`, `offset`, `events`,
+  `returned` and person, in that order. `offset` is how many periods after the person's cohort the period is,
+  `events` is how many return events they did in it, and `returned` is 1 when they came back by the return rule,
+  else 0.
+
+  `periods` has a row per period. `starts` has a row per person, with the person and their cohort. `returns` has a
+  row per person and period they did a return event in, with the person, the period and how many they did.
+  `last-returns` has a row per person, with the person and the last period they did a return event in. With it, a
+  person came back in every period up to that one. Without it, only in the periods they did a return event in."
+  [periods starts returns last-returns granularity]
+  (let [[period]                                    (outside-columns periods)
+        [person cohort]                             (outside-columns starts "starts")
+        [return-person return-period return-events] (outside-columns returns "returns")
+        [last-person last-return]                   (some-> last-returns (outside-columns "last_returns"))
+        returned?                                   (if last-returns
+                                                      (lib/>= last-return period)
+                                                      (lib/not-null return-period))]
+    ;; The periods come first and the people are joined to them, not the other way round. A database without hash
+    ;; joins, like H2, runs a joined query again for every row before it. That is cheap for the few periods, and
+    ;; the joins after them look a person up, which an index on the person column answers.
+    (-> (lib/append-stage periods)
+        (join-query starts "starts" :inner-join [(lib/>= period cohort)] [person])
+        (join-query returns "returns" :left-join [(lib/= person return-person)
+                                                  (lib/= period return-period)] :none)
+        (cond-> last-returns
+          (join-query last-returns "last_returns" :left-join [(lib/= person last-person)] :none))
+        (lib/expression "cohort" cohort)
+        (lib/expression "offset" (lib/expression-clause :datetime-diff [cohort period granularity] nil))
+        (lib/expression "events" (lib/coalesce return-events 0))
+        (lib/expression "returned" (lib/case [[returned? 1]] 0))
+        lib/append-stage)))
+
+(defn- cohort-cells
+  "A row per cohort and offset of `actors-query`, from [[cohort-actors]]: how many people can be followed that far,
+  how many of them came back, and the events per person who came back in that very period."
+  [actors-query granularity]
+  (let [[_period cohort offset events returned] (lib/returned-columns actors-query)]
+    (-> actors-query
+        (lib/aggregate (named (lib/count) "cohort_size"))
+        (lib/aggregate (named (lib/sum returned) "retained"))
+        (lib/aggregate (named (lib// (lib/sum events) (lib/count-where (lib/> events 0))) "avg_events"))
+        ;; `cohort` already is the start of a period. The bucket tells the result's readers which unit it is in.
+        (lib/breakout (lib/with-temporal-bucket cohort granularity))
+        (lib/breakout offset))))
+
+(defn- cohort-returned-actors
+  "The rows of `actors-query`, from [[cohort-actors]], where the person came back."
+  [actors-query]
+  (let [[_period _cohort _offset _events returned] (lib/returned-columns actors-query)]
+    (lib/filter actors-query (lib/= returned 1))))
+
+(defmethod ->mbql :cohorts
+  [{:keys [base-query granularity drill]
+    start             :cohorts.start
+    return            :cohorts.return
+    return-rule       :cohorts.return-rule
+    person-column-key :columns.person
+    timestamp-column-key :columns.timestamp}]
+  (let [person-column (column/column-with-unique-key base-query person-column-key)
+        period        (-> (column/column-with-unique-key base-query timestamp-column-key)
+                          (lib/with-temporal-bucket granularity))
+        events-query  (add-events base-query
+                                  (cond-> {}
+                                    start  (assoc "cohorts.start" (:conditions start))
+                                    return (assoc "cohorts.return" (:conditions return))))
+        start-events  (cond-> events-query start (filter-to-event "cohorts.start"))
+        return-events (cond-> events-query return (filter-to-event "cohorts.return"))
+        ;; TODO: only the periods that have an event. A period nobody did anything in has no column, in any
+        ;; cohort. Replace this with a calendar of every period in the date range once MBQL can make one
+        ;; (QUE-1099).
+        periods       (lib/breakout base-query period)
+        ;; TODO: the queries below read the events once each, as joined sub-queries. Make them named CTEs once
+        ;; every supported driver compiles them (`:stage-ctes`), so the database can read the events once.
+        starts        (-> start-events
+                          (lib/aggregate (named (lib/min period) "cohort"))
+                          (lib/breakout person-column))
+        returns       (-> return-events
+                          (lib/aggregate (named (lib/count) "events"))
+                          (lib/breakout person-column)
+                          (lib/breakout period))
+        last-returns  (case return-rule
+                        :exactly  nil
+                        :or-later (-> return-events
+                                      (lib/aggregate (named (lib/max period) "last_return"))
+                                      (lib/breakout person-column))
+                        (throw (ex-info "unsupported return rule" {:return-rule return-rule})))
+        actors-query  (cohort-actors periods starts returns last-returns granularity)]
+    (if drill
+      (drill->mbql (cohort-returned-actors actors-query) drill)
+      (cohort-cells actors-query granularity))))

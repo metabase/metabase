@@ -892,8 +892,19 @@
     [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]
     [:breakout {:optional true} [:maybe ::breakout]]]])
 
+(mr/def ::product-analysis.cohorts
+  [:merge
+   ::product-analysis.common
+   [:map {:closed true}
+    [:kind [:= {:decode/normalize keyword} :cohorts]]
+    [:cohorts.start {:optional true} [:maybe ::product-analysis.event]]
+    [:cohorts.return {:optional true} [:maybe ::product-analysis.event]]
+    [:cohorts.return-rule [:enum {:decode/normalize keyword} :exactly :or-later]]
+    [:granularity [:enum {:decode/normalize keyword} :day :week :month]]]])
+
 (mr/def ::product-analysis
   "A saved analysis. Each kind has its own settings, so a setting of one kind isn't accepted on another."
   [:multi {:dispatch      (fn [analysis] (some-> (:kind analysis) keyword))
            :error/message "Invalid analysis :kind"}
-   [:habit ::product-analysis.habit]])
+   [:habit   ::product-analysis.habit]
+   [:cohorts ::product-analysis.cohorts]])

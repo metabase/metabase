@@ -483,6 +483,22 @@
     (testing "a setting that no kind has is not accepted"
       (is (=? {:funnel.steps ["disallowed key"]}
               (error (assoc (habit-analysis) :funnel.steps [])))))
+    (testing "a setting of another kind is not accepted"
+      (let [cohorts (-> (habit-analysis)
+                        (dissoc :habit.values)
+                        (assoc :kind "cohorts", :cohorts.return-rule "or-later"))]
+        (is (=? {:kind :cohorts, :cohorts.return-rule :or-later}
+                (normalize cohorts)))
+        (is (not (error cohorts)))
+        (is (=? {:habit.values ["disallowed key"]}
+                (error (assoc cohorts :habit.values "count"))))
+        (is (=? {:cohorts.return-rule ["disallowed key"]}
+                (error (assoc (habit-analysis) :cohorts.return-rule "exactly"))))
+        (testing "nor a granularity or a breakout that the kind doesn't have"
+          (is (=? {:granularity [some?]}
+                  (error (assoc cohorts :granularity "year"))))
+          (is (=? {:breakout ["disallowed key"]}
+                  (error (assoc cohorts :breakout nil)))))))
     (testing "the settings every kind shares are accepted"
       (is (not (error (assoc (habit-analysis)
                              :display.settings {:graph.show_values true}
