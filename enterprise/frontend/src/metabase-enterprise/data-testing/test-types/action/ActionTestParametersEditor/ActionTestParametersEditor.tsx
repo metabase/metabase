@@ -47,9 +47,9 @@ export function ActionTestParametersEditor({
       label={t`Parameters`}
       description={t`The action runs with these values. A parameter left out takes its default.`}
     >
-      <Card withBorder px="lg" py="md">
+      <Card withBorder px="lg" py="sm">
         {entries.length > 0 ? (
-          <Stack gap="md">
+          <Stack gap="xs">
             {entries.map((entry) => {
               const isSet = Object.hasOwn(parameters, entry.key);
               return (
@@ -63,7 +63,7 @@ export function ActionTestParametersEditor({
                     }
                   />
                   <TextInput
-                    flex={1}
+                    w={320}
                     aria-label={t`Value of ${entry.name}`}
                     placeholder={isSet ? "null" : t`Default`}
                     disabled={!isSet}

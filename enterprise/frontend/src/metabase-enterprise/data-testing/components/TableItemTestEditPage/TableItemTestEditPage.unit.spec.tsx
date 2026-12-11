@@ -131,7 +131,10 @@ describe.each(TABLE_ITEM_FIXTURES)("$kind test editor", (fixture) => {
         await within(header).findByRole("link", { name: fixture.itemName }),
       ).toHaveAttribute("href", Urls.dataTestList(itemUrl));
 
-      await userEvent.type(screen.getByLabelText("Name"), "Refunds");
+      await userEvent.type(
+        screen.getByTestId("data-test-name-input"),
+        "Refunds",
+      );
       await userEvent.type(screen.getByLabelText("Table"), "orders");
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -179,7 +182,7 @@ describe.each(TABLE_ITEM_FIXTURES)("$kind test editor", (fixture) => {
       initialRoute: Urls.dataTestEdit(Urls.dataTest(itemUrl, TEST_ID)),
     });
 
-    const nameInput = await screen.findByLabelText("Name");
+    const nameInput = await screen.findByTestId("data-test-name-input");
     expect(nameInput).toHaveValue("Refunds are excluded");
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Refunds are dropped");

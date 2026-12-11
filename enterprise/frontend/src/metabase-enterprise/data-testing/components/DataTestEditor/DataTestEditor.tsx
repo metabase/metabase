@@ -2,22 +2,15 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
+import { EditableText } from "metabase/common/components/EditableText";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import {
   PaneHeader,
   PaneHeaderActions,
-  PanelHeaderTitle,
+  PaneHeaderInput,
 } from "metabase/common/data-studio/components/PaneHeader";
 import { useNavigate } from "metabase/router";
-import {
-  Alert,
-  Box,
-  Card,
-  Icon,
-  Stack,
-  TextInput,
-  Textarea,
-} from "metabase/ui";
+import { Alert, Box, Icon, Stack } from "metabase/ui";
 import type { ActionTestParameters, DataTestType } from "metabase-types/api";
 
 import { getDataTestTypeDefinition } from "../../test-types";
@@ -77,9 +70,25 @@ export function DataTestEditor<K extends DataTestType>({
     <>
       <PaneHeader
         title={
-          <PanelHeaderTitle>
-            {isNew ? t`New test` : t`Edit ${test.name}`}
-          </PanelHeaderTitle>
+          <PaneHeaderInput
+            initialValue={draft.name}
+            placeholder={t`New test`}
+            isOptional={isNew}
+            data-testid="data-test-name-input"
+            onContentChange={(name) => updateDraft({ name })}
+          />
+        }
+        tabs={
+          <EditableText
+            initialValue={draft.description}
+            placeholder={t`Add a description`}
+            isMultiline
+            isOptional
+            p={0}
+            c="text-secondary"
+            data-testid="data-test-description-input"
+            onContentChange={(description) => updateDraft({ description })}
+          />
         }
         icon="test_tube"
         breadcrumbs={breadcrumbs}
@@ -100,7 +109,6 @@ export function DataTestEditor<K extends DataTestType>({
         {saveError !== undefined && (
           <DataTestSaveError message={saveError} onClose={clearSaveError} />
         )}
-        <DataTestNameFields draft={draft} onChange={updateDraft} />
         {editor.getNowDescription !== null && (
           <DataTestSection
             label={t`Current time`}
@@ -158,34 +166,5 @@ function DataTestSaveError({
         {message}
       </Alert>
     </Box>
-  );
-}
-
-function DataTestNameFields({
-  draft,
-  onChange,
-}: {
-  draft: DataTestDraft;
-  onChange: (changes: Partial<DataTestDraft>) => void;
-}) {
-  return (
-    <Card withBorder px="lg" py="md">
-      <Stack gap="md">
-        <TextInput
-          label={t`Name`}
-          placeholder={t`Keeps only paid orders`}
-          value={draft.name}
-          onChange={(event) => onChange({ name: event.target.value })}
-        />
-        <Textarea
-          label={t`Description`}
-          placeholder={t`What this test checks`}
-          autosize
-          minRows={2}
-          value={draft.description}
-          onChange={(event) => onChange({ description: event.target.value })}
-        />
-      </Stack>
-    </Card>
   );
 }

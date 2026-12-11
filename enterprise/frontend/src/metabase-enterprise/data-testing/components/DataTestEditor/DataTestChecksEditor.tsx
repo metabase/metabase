@@ -1,21 +1,22 @@
 import { t } from "ttag";
 
 import {
-  ActionIcon,
   Button,
   Card,
   Divider,
   Group,
   Icon,
-  SegmentedControl,
-  Stack,
+  Select,
   Text,
   TextInput,
+  Tooltip,
 } from "metabase/ui";
 
 import type { DataTestCheckKind, DataTestEditorOptions } from "../../types";
 import { DataTestSection } from "../DataTestSection";
 
+import E from "./DataTestEditor.module.css";
+import { DataTestEditorCardHeader } from "./DataTestEditorCardHeader";
 import { DataTestRowsEditor } from "./DataTestRowsEditor";
 import { DataTestSqlEditor } from "./DataTestSqlEditor";
 import { type DataTestCheckDraft, getNewCheckDraft } from "./drafts";
@@ -54,6 +55,7 @@ export function DataTestChecksEditor({
       ))}
       <Group>
         <Button
+          variant="subtle"
           leftSection={<Icon name="add" />}
           onClick={() =>
             onChange([...checks, getNewCheckDraft(options, checks.length)])
@@ -69,11 +71,11 @@ export function DataTestChecksEditor({
 function getCheckKindLabel(kind: DataTestCheckKind) {
   switch (kind) {
     case "rows":
-      return t`Equals rows`;
+      return t`Must hold exactly these rows`;
     case "sql":
-      return t`Equals a query`;
+      return t`Must hold exactly the rows of a query`;
     case "empty":
-      return t`Query returns no rows`;
+      return t`This query must return no rows`;
   }
 }
 
@@ -84,7 +86,7 @@ function getCheckKindDescription(kind: DataTestCheckKind) {
     case "sql":
       return t`In the columns this query returns, the output must hold exactly the rows it returns, in any order. Other columns aren't compared.`;
     case "empty":
-      return t`This query must return no rows.`;
+      return undefined;
   }
 }
 
@@ -106,44 +108,53 @@ function DataTestCheckEditor({
   onRemove,
 }: DataTestCheckEditorProps) {
   const label = check.name.trim() !== "" ? check.name : t`Check ${index + 1}`;
+  const kindDescription = getCheckKindDescription(check.kind);
 
   return (
     <Card withBorder p={0} aria-label={label} data-testid="data-test-check">
-      <Stack gap="md" px="lg" py="md">
-        <Group gap="sm" wrap="nowrap" align="flex-end">
-          <Icon name="list" c="core-brand" mb="sm" />
-          <TextInput
-            label={t`Check name`}
-            flex={1}
-            value={check.name}
-            onChange={(event) =>
-              onChange({ ...check, name: event.target.value })
-            }
-          />
-          <ActionIcon
-            aria-label={t`Remove ${label}`}
-            mb="sm"
-            onClick={onRemove}
-          >
-            <Icon name="trash" />
-          </ActionIcon>
-        </Group>
-        {checkKinds.length > 1 && (
-          <Group gap="sm">
-            <Text c="text-secondary">{t`Kind`}</Text>
-            <SegmentedControl
-              aria-label={t`Kind of ${label}`}
-              data={checkKinds.map((kind) => ({
-                value: kind,
-                label: getCheckKindLabel(kind),
-              }))}
-              value={check.kind}
-              onChange={(kind) => onChange({ ...check, kind })}
-            />
+      <DataTestEditorCardHeader
+        icon="list"
+        removeLabel={t`Remove ${label}`}
+        onRemove={onRemove}
+        actions={
+          <Group gap="xs" wrap="nowrap">
+            {kindDescription !== undefined && (
+              <Tooltip label={kindDescription} maw={320}>
+                <Icon name="info" c="text-secondary" />
+              </Tooltip>
+            )}
+            {checkKinds.length > 1 ? (
+              <Select
+                aria-label={t`Kind of ${label}`}
+                size="sm"
+                w={280}
+                data={checkKinds.map((kind) => ({
+                  value: kind,
+                  label: getCheckKindLabel(kind),
+                }))}
+                value={check.kind}
+                onChange={(kind) => {
+                  if (kind !== null) {
+                    onChange({ ...check, kind });
+                  }
+                }}
+              />
+            ) : (
+              <Text c="text-secondary">{getCheckKindLabel(check.kind)}</Text>
+            )}
           </Group>
-        )}
-        <Text c="text-secondary">{getCheckKindDescription(check.kind)}</Text>
-      </Stack>
+        }
+      >
+        <TextInput
+          aria-label={t`Check name`}
+          placeholder={t`Check name`}
+          fw="bold"
+          classNames={{ input: E.inlineInput }}
+          flex={1}
+          value={check.name}
+          onChange={(event) => onChange({ ...check, name: event.target.value })}
+        />
+      </DataTestEditorCardHeader>
       <Divider />
       {check.kind === "rows" ? (
         <DataTestRowsEditor

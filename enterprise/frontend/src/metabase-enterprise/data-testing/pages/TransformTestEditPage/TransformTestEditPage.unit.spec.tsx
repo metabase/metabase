@@ -196,7 +196,7 @@ function getSaveButton() {
 }
 
 async function saveNewName() {
-  const nameInput = await screen.findByLabelText("Name");
+  const nameInput = await screen.findByTestId("data-test-name-input");
   await userEvent.clear(nameInput);
   await userEvent.type(nameInput, SAVED_TEST.name);
   await userEvent.click(getSaveButton());
@@ -220,7 +220,10 @@ describe("TransformTestEditPage", () => {
     expect(within(header).getAllByText("New test")).not.toHaveLength(0);
     expect(getSaveButton()).toBeDisabled();
 
-    await userEvent.type(screen.getByLabelText("Name"), "Paid orders only");
+    await userEvent.type(
+      screen.getByTestId("data-test-name-input"),
+      "Paid orders only",
+    );
     await userEvent.type(screen.getByLabelText("Table"), "orders");
     const input = screen.getByTestId("data-test-input");
     await userEvent.click(
@@ -276,15 +279,21 @@ describe("TransformTestEditPage", () => {
   it("creates a test from an SQL input and an 'equals a query' check", async () => {
     setup({ initialRoute: NEW_TEST_URL });
 
-    await userEvent.type(await screen.findByLabelText("Name"), "From SQL");
+    await userEvent.type(
+      await screen.findByTestId("data-test-name-input"),
+      "From SQL",
+    );
     await userEvent.type(screen.getByLabelText("Table"), "orders");
     await userEvent.click(screen.getByRole("radio", { name: "SQL" }));
     await userEvent.type(
       await screen.findByRole("textbox", { name: "Query of orders" }),
       "SELECT 1 AS id",
     );
+    await userEvent.click(screen.getByLabelText("Kind of Output"));
     await userEvent.click(
-      screen.getByRole("radio", { name: "Equals a query" }),
+      await screen.findByRole("option", {
+        name: "Must hold exactly the rows of a query",
+      }),
     );
     await userEvent.type(
       await screen.findByRole("textbox", { name: "Query of Output" }),
@@ -320,7 +329,10 @@ describe("TransformTestEditPage", () => {
   it("explains why a test can't be saved yet", async () => {
     setup({ initialRoute: NEW_TEST_URL });
 
-    await userEvent.type(await screen.findByLabelText("Name"), "Paid");
+    await userEvent.type(
+      await screen.findByTestId("data-test-name-input"),
+      "Paid",
+    );
     await userEvent.hover(getSaveButton());
 
     expect(
@@ -332,7 +344,10 @@ describe("TransformTestEditPage", () => {
   it("feeds an input from a test fixture", async () => {
     setup({ initialRoute: NEW_TEST_URL });
 
-    await userEvent.type(await screen.findByLabelText("Name"), "Paid");
+    await userEvent.type(
+      await screen.findByTestId("data-test-name-input"),
+      "Paid",
+    );
     await userEvent.type(screen.getByLabelText("Table"), "orders");
     await userEvent.click(screen.getByRole("radio", { name: "Test fixture" }));
     await userEvent.click(screen.getByLabelText("Test fixture of orders"));
@@ -365,7 +380,10 @@ describe("TransformTestEditPage", () => {
       createError: "Table orders doesn't exist",
     });
 
-    await userEvent.type(await screen.findByLabelText("Name"), "Paid");
+    await userEvent.type(
+      await screen.findByTestId("data-test-name-input"),
+      "Paid",
+    );
     await userEvent.type(screen.getByLabelText("Table"), "orders");
     await userEvent.click(getSaveButton());
 
@@ -373,7 +391,7 @@ describe("TransformTestEditPage", () => {
       await screen.findByText("The test wasn't saved"),
     ).toBeInTheDocument();
     expect(screen.getByText("Table orders doesn't exist")).toBeInTheDocument();
-    expect(screen.getByLabelText("Name")).toHaveValue("Paid");
+    expect(screen.getByTestId("data-test-name-input")).toHaveValue("Paid");
     expect(trackSimpleEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         event: "data_test_created",
@@ -395,9 +413,9 @@ describe("TransformTestEditPage", () => {
   it("edits a test and keeps the fields that weren't changed", async () => {
     setup({ initialRoute: EDIT_TEST_URL });
 
-    const nameInput = await screen.findByLabelText("Name");
+    const nameInput = await screen.findByTestId("data-test-name-input");
     expect(nameInput).toHaveValue("Refunds are excluded");
-    expect(screen.getByLabelText("Description")).toHaveValue(
+    expect(screen.getByTestId("data-test-description-input")).toHaveValue(
       "Only paid orders count",
     );
     expect(screen.getByLabelText("Schema")).toHaveValue("public");
@@ -431,13 +449,15 @@ describe("TransformTestEditPage", () => {
   it("shows why the server refused an edit and keeps the draft", async () => {
     setup({ initialRoute: EDIT_TEST_URL, updateError: "Name is taken" });
 
-    const nameInput = await screen.findByLabelText("Name");
+    const nameInput = await screen.findByTestId("data-test-name-input");
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Refunds are dropped");
     await userEvent.click(getSaveButton());
 
     expect(await screen.findByText("Name is taken")).toBeInTheDocument();
-    expect(screen.getByLabelText("Name")).toHaveValue("Refunds are dropped");
+    expect(screen.getByTestId("data-test-name-input")).toHaveValue(
+      "Refunds are dropped",
+    );
     expect(screen.queryByText("Test page")).not.toBeInTheDocument();
     expect(trackSimpleEvent).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -451,7 +471,9 @@ describe("TransformTestEditPage", () => {
     setup({ initialRoute: EDIT_TEST_URL, testStatus: 500 });
 
     expect(await screen.findByText("Test unavailable")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("data-test-name-input"),
+    ).not.toBeInTheDocument();
   });
 
   it("says when a test fixture of the test no longer exists", async () => {
@@ -529,7 +551,9 @@ describe("TransformTestEditPage", () => {
     });
 
     await waitFor(() =>
-      expect(screen.getByLabelText("Name")).toHaveValue(SAVED_TEST.name),
+      expect(screen.getByTestId("data-test-name-input")).toHaveValue(
+        SAVED_TEST.name,
+      ),
     );
   });
 
@@ -545,7 +569,9 @@ describe("TransformTestEditPage", () => {
       await router?.navigate(EDIT_TEST_URL);
     });
 
-    expect(await screen.findByLabelText("Name")).toHaveValue(SAVED_TEST.name);
+    expect(await screen.findByTestId("data-test-name-input")).toHaveValue(
+      SAVED_TEST.name,
+    );
   });
 
   it("refuses to edit tests of a transform the user can't edit", async () => {
@@ -554,6 +580,8 @@ describe("TransformTestEditPage", () => {
     expect(
       await screen.findByText("You can't edit tests here."),
     ).toBeInTheDocument();
-    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("data-test-name-input"),
+    ).not.toBeInTheDocument();
   });
 });

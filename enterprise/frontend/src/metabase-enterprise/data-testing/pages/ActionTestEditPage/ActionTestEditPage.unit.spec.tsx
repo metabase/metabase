@@ -210,7 +210,10 @@ describe("ActionTestEditPage", () => {
       initialRoute: Urls.newDataTest(Urls.dataStudioActionTestList(ACTION_ID)),
     });
 
-    await userEvent.type(await screen.findByLabelText("Name"), "Refund one");
+    await userEvent.type(
+      await screen.findByTestId("data-test-name-input"),
+      "Refund one",
+    );
     await userEvent.type(screen.getByLabelText("Table"), "orders");
     const parameters = screen.getByRole("region", { name: "Parameters" });
     await userEvent.click(
@@ -263,7 +266,7 @@ describe("ActionTestEditPage", () => {
     const check = await screen.findByTestId("data-test-check");
     expect(within(check).queryByRole("radio")).not.toBeInTheDocument();
     expect(
-      within(check).getByText("This query must return no rows."),
+      within(check).getByText("This query must return no rows"),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("switch", { name: "Use a fixed current time" }),

@@ -75,7 +75,7 @@ describe(
       H.main()
         .findByRole("link", { name: /New test/ })
         .click();
-      H.main().findByLabelText("Name").type("Keeps the duck");
+      H.main().findByTestId("data-test-name-input").type("Keeps the duck");
       H.main().findByLabelText("Schema").type(TARGET_SCHEMA);
       H.main().findByLabelText("Table").type(SOURCE_TABLE);
       fillRows(
@@ -114,7 +114,10 @@ describe(
       H.popover()
         .findByRole("menuitem", { name: /Edit test/ })
         .click();
-      H.main().findByLabelText("Name").clear().type("Keeps only the duck");
+      H.main()
+        .findByTestId("data-test-name-input")
+        .clear()
+        .type("Keeps only the duck");
       H.main().findByRole("button", { name: "Save" }).click();
       H.undoToast().should("contain.text", "Test saved");
       H.expectUnstructuredSnowplowEvent({

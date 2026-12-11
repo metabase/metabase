@@ -1,0 +1,22 @@
+.inlineInput.inlineInput {
+  height: auto;
+  min-height: 0;
+  padding: 2px var(--mantine-spacing-xs);
+  border: 1px solid transparent;
+  border-radius: var(--mantine-radius-sm);
+  background-color: transparent;
+  line-height: 1.4;
+}
+
+.inlineInput.inlineInput:hover {
+  border-color: var(--mb-color-border-neutral);
+}
+
+.inlineInput.inlineInput:focus {
+  border-color: var(--mb-color-core-brand);
+}
+
+.secondaryInlineInput {
+  composes: inlineInput;
+  color: var(--mb-color-text-secondary);
+}

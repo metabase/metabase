@@ -124,7 +124,10 @@ describe("CardTestEditPage", () => {
   it("creates a metric test for the metric and opens it", async () => {
     const { router } = setup({ initialRoute: NEW_TEST_URL });
 
-    await userEvent.type(await screen.findByLabelText("Name"), "Paid only");
+    await userEvent.type(
+      await screen.findByTestId("data-test-name-input"),
+      "Paid only",
+    );
     await userEvent.type(screen.getByLabelText("Table"), "orders");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -165,7 +168,7 @@ describe("CardTestEditPage", () => {
   it("edits a metric test and keeps its fixed current time", async () => {
     setup({ initialRoute: EDIT_TEST_URL });
 
-    const nameInput = await screen.findByLabelText("Name");
+    const nameInput = await screen.findByTestId("data-test-name-input");
     expect(nameInput).toHaveValue("Revenue ignores refunds");
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Revenue drops refunds");
@@ -192,6 +195,8 @@ describe("CardTestEditPage", () => {
     expect(
       await screen.findByText("You can't edit tests here."),
     ).toBeInTheDocument();
-    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("data-test-name-input"),
+    ).not.toBeInTheDocument();
   });
 });
