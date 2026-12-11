@@ -5,9 +5,10 @@ import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
 import { AggregationPicker } from "metabase/querying/common/components/AggregationPicker";
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
 import * as Lib from "metabase-lib";
 
-import type { NotebookStepProps } from "../../types";
+import type { NotebookQueryUpdate, NotebookStepProps } from "../../types";
 import { ClauseStep } from "../ClauseStep";
 
 export function AggregateStep({
@@ -19,6 +20,7 @@ export function AggregateStep({
   updateQuery,
 }: NotebookStepProps) {
   const { question, stageIndex } = step;
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const isMetric = question.type() === "metric";
   const tc = useTranslateContent();
   const { locale } = useLocale();
@@ -73,6 +75,7 @@ export function AggregateStep({
           clause={aggregation}
           clauseIndex={index}
           onQueryChange={updateQuery}
+          isCurrentQuery={isCurrentQuery}
           onClose={onClose}
           readOnly={readOnly}
         />
@@ -89,7 +92,8 @@ interface AggregationPopoverProps {
   stageIndex: number;
   clause?: Lib.AggregationClause;
   clauseIndex?: number;
-  onQueryChange: (query: Lib.Query) => void;
+  onQueryChange: NotebookQueryUpdate;
+  isCurrentQuery: () => boolean;
   onClose: () => void;
   readOnly?: boolean;
 }
@@ -100,6 +104,7 @@ function AggregationPopover({
   clause,
   clauseIndex,
   onQueryChange,
+  isCurrentQuery,
   onClose,
   readOnly,
 }: AggregationPopoverProps) {
@@ -112,6 +117,41 @@ function AggregationPopover({
       : baseOperators;
   }, [query, clause, stageIndex, isUpdate]);
 
+  const handleQueryChange = async (nextQuery: Lib.Query) => {
+    const nextClause =
+      clauseIndex != null
+        ? Lib.aggregations(nextQuery, stageIndex).at(clauseIndex)
+        : undefined;
+    const isInPlaceColumnChange =
+      clause != null && clauseIndex != null && nextClause != null;
+    const isRenamed =
+      isInPlaceColumnChange &&
+      Lib.displayInfo(nextQuery, stageIndex, nextClause).displayName !==
+        Lib.displayInfo(query, stageIndex, clause).displayName;
+    if (!isRenamed) {
+      onQueryChange(nextQuery, { isInPlaceColumnChange });
+      return;
+    }
+    // the formulas of later stages that refer to the renamed aggregation can have names made from their text
+    const renamedQuery =
+      await import("metabase/querying/components/FormulaEditor")
+        .then(({ renameDependentFormulas }) =>
+          renameDependentFormulas(query, nextQuery, stageIndex, {
+            type: "aggregation",
+            index: clauseIndex,
+          }),
+        )
+        .then((result) => result.query)
+        .catch((error) => {
+          console.error(error);
+          return nextQuery;
+        });
+    if (!isCurrentQuery()) {
+      return;
+    }
+    onQueryChange(renamedQuery, { isInPlaceColumnChange: true });
+  };
+
   return (
     <AggregationPicker
       query={query}
@@ -120,7 +160,7 @@ function AggregationPopover({
       clauseIndex={clauseIndex}
       operators={operators}
       allowCustomExpressions
-      onQueryChange={onQueryChange}
+      onQueryChange={handleQueryChange}
       onClose={onClose}
       readOnly={readOnly}
     />

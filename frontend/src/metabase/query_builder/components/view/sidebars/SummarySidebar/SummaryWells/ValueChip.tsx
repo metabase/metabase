@@ -1,5 +1,10 @@
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
+import {
+  renameAggregationDependents,
+  renameFormula,
+} from "metabase/querying/components/FormulaEditor";
 import { Ellipsified, FixedSizeIcon } from "metabase/ui";
-import * as Lib from "metabase-lib";
+import type * as Lib from "metabase-lib";
 import type { IconName } from "metabase-types/api";
 
 import type { SummaryFormulaInput } from "../SummaryFormulaBar";
@@ -43,18 +48,33 @@ export function ValueChip({
   onRemove,
 }: ValueChipProps) {
   const wellFieldRef = useWellFieldRef();
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const isFormula = isFormulaValue(item);
-  const handleRename = (name: string) => {
+  const handleRename = async (name: string) => {
     trackSummaryItemRenamed("values");
-    onChange(
-      Lib.replaceClause(
-        query,
-        stageIndex,
-        item.clause,
-        Lib.withExpressionName(item.clause, name),
-      ),
-      { isInPlaceColumnChange: true },
+    const result = await renameFormula(query, stageIndex, item.clause, name);
+    if (!isCurrentQuery()) {
+      return;
+    }
+    onChange(result.query, {
+      isInPlaceColumnChange: true,
+      renamedFormulas: result.renamedExpressions,
+    });
+  };
+  const handleOperatorChange = async (nextQuery: Lib.Query) => {
+    const result = await renameAggregationDependents(
+      query,
+      nextQuery,
+      stageIndex,
+      item.clause,
     );
+    if (!isCurrentQuery()) {
+      return;
+    }
+    onChange(result.query, {
+      isInPlaceColumnChange: true,
+      renamedFormulas: result.renamedExpressions,
+    });
   };
   const handleEditFormula =
     isFormula && formulaInput
@@ -101,7 +121,7 @@ export function ValueChip({
             stageIndex={stageIndex}
             item={item}
             hasLabel={!handleEditFormula}
-            onChange={onChange}
+            onChange={handleOperatorChange}
           />
         </>
       ) : (

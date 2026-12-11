@@ -6,6 +6,8 @@ export type {
 } from "./analytics";
 export type {
   FormulaEditorProps,
+  FormulaPosition,
+  FormulaRename,
   FormulaSourceStatus,
   NamedExpression,
   StageExpression,
@@ -15,4 +17,7 @@ export {
   findExpression,
   getFormulaColumns,
   isDefaultFormulaName,
+  renameAggregationDependents,
+  renameDependentFormulas,
+  renameFormula,
 } from "./utils";

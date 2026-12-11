@@ -54,6 +54,16 @@ export type NotebookDataPickerOptions = Pick<
   getItemTooltip?: (item: OmniPickerItem) => string | undefined;
 };
 
+export type NotebookQueryUpdateOptions = {
+  /** The change keeps each result column in its position, so a renamed column keeps its visualization settings. */
+  isInPlaceColumnChange?: boolean;
+};
+
+export type NotebookQueryUpdate = (
+  query: Lib.Query,
+  options?: NotebookQueryUpdateOptions,
+) => Promise<void>;
+
 export interface NotebookStepProps {
   step: NotebookStep;
   query: Lib.Query;
@@ -62,7 +72,7 @@ export interface NotebookStepProps {
   isLastOpened: boolean;
   reportTimezone: string;
   readOnly?: boolean;
-  updateQuery: (query: Lib.Query) => Promise<void>;
+  updateQuery: NotebookQueryUpdate;
 }
 
 export interface NotebookStepHeaderProps {

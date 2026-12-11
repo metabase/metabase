@@ -1,3 +1,5 @@
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
+import { renameFormula } from "metabase/querying/components/FormulaEditor";
 import { Ellipsified } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expression";
@@ -41,6 +43,7 @@ export function DimensionChip({
   onRemove,
 }: DimensionChipProps) {
   const wellFieldRef = useWellFieldRef();
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
 
   const handleBucketSelect = (option: SummaryBucketOption) => {
     const nextQuery = changeDimensionBucket(query, stageIndex, item, option);
@@ -56,21 +59,22 @@ export function DimensionChip({
     return {
       name: displayName,
       onStart: () => formulaInput?.closeUnchanged(expression) ?? true,
-      onRename: (name) => {
+      onRename: async (name) => {
         const nextName = getUniqueExpressionName(query, stageIndex, name);
         trackSummaryItemRenamed(wellId);
-        onChange(
-          Lib.replaceClause(
-            query,
-            stageIndex,
-            expression,
-            Lib.withExpressionName(expression, nextName),
-          ),
-          {
-            isInPlaceColumnChange: true,
-            renamedFormula: { name: displayName, nextName },
-          },
+        const result = await renameFormula(
+          query,
+          stageIndex,
+          expression,
+          nextName,
         );
+        if (!isCurrentQuery()) {
+          return;
+        }
+        onChange(result.query, {
+          isInPlaceColumnChange: true,
+          renamedFormulas: result.renamedExpressions,
+        });
       },
     };
   };

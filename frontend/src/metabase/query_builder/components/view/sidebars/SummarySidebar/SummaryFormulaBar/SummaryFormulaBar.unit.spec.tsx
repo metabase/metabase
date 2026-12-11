@@ -65,6 +65,8 @@ import { SummarySidebar } from "../SummarySidebar";
 import type { SummaryPivotChange, SummaryWellId } from "../types";
 import { getDimensionItems, getValueItems } from "../utils";
 
+import * as summaryFormulaUtils from "./utils";
+
 jest.unmock("@uiw/react-codemirror");
 
 const FORMULA_QUERY_SPEC: TestQuerySpec = {
@@ -1147,6 +1149,80 @@ describe("editing a formula chip", () => {
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  it.each([
+    {
+      label: "Order date:",
+      name: "Order date",
+      action: "Clear all",
+      columns: [],
+    },
+    { label: "Sum total", name: "Sum total", action: "Clear all", columns: [] },
+    {
+      label: "Order date:",
+      name: "Order date",
+      action: "Remove Sum total",
+      columns: ["Order date: Year"],
+    },
+  ])(
+    "preserves $action when a pending rename of $name finishes",
+    async ({ label, name, action, columns }) => {
+      const { onQueryChange } = await setupFormulaQuery();
+      await userEvent.dblClick(screen.getByText(label));
+      const input = screen.getByRole("textbox", { name: `Rename ${name}` });
+      await userEvent.clear(input);
+      await userEvent.type(input, "Renamed formula");
+      const loading = defer<string>();
+      const formatSpy = jest
+        .spyOn(formatter, "format")
+        .mockReturnValueOnce(loading.promise);
+
+      await userEvent.keyboard("{Enter}");
+      expect(formatSpy).toHaveBeenCalled();
+      expect(onQueryChange).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByRole("button", { name: action }));
+      expect(onQueryChange).toHaveBeenCalledTimes(1);
+      expect(getChipLabels("values")).toEqual([]);
+      expect(getChipLabels("columns")).toEqual(columns);
+
+      await act(async () => loading.resolve("[Created At]"));
+
+      expect(onQueryChange).toHaveBeenCalledTimes(1);
+      expect(getChipLabels("values")).toEqual([]);
+      expect(getChipLabels("columns")).toEqual(columns);
+    },
+  );
+
+  it("keeps the summary cleared when a pending formula edit finishes", async () => {
+    const { onQueryChange } = await setup();
+    await addFormula("columns", "[Total] * 2");
+    await openFormula("Total * 2");
+    await changeFormula("[Total] * 3");
+    onQueryChange.mockClear();
+    const loading = defer<void>();
+    const editSummaryFormula = summaryFormulaUtils.editSummaryFormula;
+    const editSpy = jest
+      .spyOn(summaryFormulaUtils, "editSummaryFormula")
+      .mockImplementation(async (...args) => {
+        const result = await editSummaryFormula(...args);
+        await loading.promise;
+        return result;
+      });
+
+    await userEvent.click(screen.getByRole("button", { name: "Update" }));
+    await expectClosed();
+    expect(editSpy).toHaveBeenCalledTimes(1);
+    expect(onQueryChange).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(onQueryChange).toHaveBeenCalledTimes(1);
+
+    await act(async () => loading.resolve());
+
+    expect(onQueryChange).toHaveBeenCalledTimes(1);
+    expect(getChipLabels("values")).toEqual([]);
+    expect(getChipLabels("columns")).toEqual([]);
   });
 
   it("keeps the saved formula when it fails to load into the bar", async () => {

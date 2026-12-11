@@ -15,6 +15,7 @@ import {
   within,
 } from "__support__/ui";
 import type * as Analytics from "metabase/analytics";
+import * as FormulaEditor from "metabase/querying/components/FormulaEditor";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import {
@@ -38,6 +39,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import { createMockNotebookStep } from "../../test-utils";
+import type { NotebookQueryUpdateOptions } from "../../types";
 
 import { ExpressionStep } from "./ExpressionStep";
 
@@ -56,7 +58,10 @@ function setup({
   query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
   database = createSampleDatabase(),
 }: SetupOpts = {}) {
-  const updateQuery = jest.fn();
+  const updateQuery = jest.fn<
+    void,
+    [Lib.Query, NotebookQueryUpdateOptions | undefined]
+  >();
 
   const initialStep = createMockNotebookStep({
     type: "expression",
@@ -64,9 +69,13 @@ function setup({
   });
 
   function getRecentQuery(): Lib.Query {
-    expect(updateQuery).toHaveBeenCalledWith(expect.anything());
-    const [recentQuery] = updateQuery.mock.lastCall;
+    const [recentQuery] = checkNotNull(updateQuery.mock.lastCall);
     return recentQuery;
+  }
+
+  function getRecentUpdateOptions() {
+    const [, options] = checkNotNull(updateQuery.mock.lastCall);
+    return options;
   }
 
   setupDatabaseEndpoints(database);
@@ -75,8 +84,11 @@ function setup({
   // committed expression is part of the query the next popover sees.
   function ExpressionStepWithState() {
     const [step, setStep] = useState(initialStep);
-    const handleUpdateQuery = async (query: Lib.Query) => {
-      updateQuery(query);
+    const handleUpdateQuery = async (
+      query: Lib.Query,
+      options?: NotebookQueryUpdateOptions,
+    ) => {
+      updateQuery(query, options);
       setStep({ ...step, query });
     };
 
@@ -96,7 +108,7 @@ function setup({
 
   renderWithProviders(<ExpressionStepWithState />);
 
-  return { getRecentQuery };
+  return { getRecentQuery, getRecentUpdateOptions };
 }
 
 interface SetupWithQueryUpdatesOpts {
@@ -282,6 +294,126 @@ describe("Notebook Editor > Expression Step", () => {
     expect(Lib.displayInfo(recentQuery, 0, expressions[0]).displayName).toBe(
       "new name",
     );
+  });
+
+  it("should rename the custom columns whose names are made from the formula of a renamed custom column", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [
+            {
+              name: "Total + 1",
+              value: {
+                type: "operator",
+                operator: "+",
+                args: [
+                  { type: "column", name: "TOTAL" },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            },
+            {
+              name: "Total + 1 * 2",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "Total + 1" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+            {
+              name: "Doubled",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "Total + 1" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const { getRecentQuery, getRecentUpdateOptions } = setup({ query });
+
+    await userEvent.click(screen.getByText("Total + 1"));
+    const nameField = await screen.findByTestId("expression-name");
+    await userEvent.clear(nameField);
+    await userEvent.type(nameField, "Base{enter}");
+
+    await waitFor(() => {
+      const recentQuery = getRecentQuery();
+      expect(
+        Lib.expressions(recentQuery, 0).map(
+          (expression) =>
+            Lib.displayInfo(recentQuery, 0, expression).displayName,
+        ),
+      ).toEqual(["Base", "Base * 2", "Doubled"]);
+    });
+    expect(getRecentUpdateOptions()).toEqual({ isInPlaceColumnChange: true });
+  });
+
+  it("should keep a renamed custom column when renaming the other custom columns fails", async () => {
+    jest
+      .spyOn(FormulaEditor, "renameDependentFormulas")
+      .mockRejectedValue(new Error("chunk failure"));
+    const consoleError = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [
+            {
+              name: "Total + 1",
+              value: {
+                type: "operator",
+                operator: "+",
+                args: [
+                  { type: "column", name: "TOTAL" },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            },
+            {
+              name: "Total + 1 * 2",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "Total + 1" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const { getRecentQuery } = setup({ query });
+
+    await userEvent.click(screen.getByText("Total + 1"));
+    const nameField = await screen.findByTestId("expression-name");
+    await userEvent.clear(nameField);
+    await userEvent.type(nameField, "Base{enter}");
+
+    await waitFor(() => {
+      const recentQuery = getRecentQuery();
+      expect(
+        Lib.expressions(recentQuery, 0).map(
+          (expression) =>
+            Lib.displayInfo(recentQuery, 0, expression).displayName,
+        ),
+      ).toEqual(["Base", "Total + 1 * 2"]);
+    });
+    expect(consoleError).toHaveBeenCalledWith(new Error("chunk failure"));
+    jest.restoreAllMocks();
   });
 
   it("should handle removing existing expression", async () => {

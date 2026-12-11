@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { t } from "ttag";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
 import {
   FormulaEditor,
   type FormulaSourceStatus,
@@ -71,6 +72,7 @@ export function useColumnFormulaBar({
         : { query: question.query(), stageIndex: -1 },
     [question, isEnabled],
   );
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const editedExpression = useMemo(
     () =>
       draft?.kind === "edit"
@@ -200,6 +202,9 @@ export function useColumnFormulaBar({
   };
 
   const handleSubmit = (expression: NamedExpression) => {
+    if (!isCurrentQuery()) {
+      return;
+    }
     if (openDraft?.kind === "edit" && editedExpression) {
       // Replacing an unchanged formula still rewrites the clauses that refer to it, so skip it.
       const isChanged =
@@ -210,14 +215,19 @@ export function useColumnFormulaBar({
           stageIndex,
           editedExpression.clause,
         );
-        const { query: nextQuery } = editExpression(
+        editExpression(
           query,
           stageIndex,
           editedExpression.clause,
           expression,
           !isDefaultFormulaName(displayName, openDraft.source),
-        );
-        onQuestionChange(question.setQuery(nextQuery), { isNewColumn: false });
+        ).then((result) => {
+          if (isCurrentQuery()) {
+            onQuestionChange(question.setQuery(result.query), {
+              isNewColumn: false,
+            });
+          }
+        });
       }
     } else {
       const { name, clause } = expression;
