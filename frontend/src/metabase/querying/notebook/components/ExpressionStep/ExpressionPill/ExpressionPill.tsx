@@ -1,5 +1,14 @@
+import { useMergedRef } from "@mantine/hooks";
 import cx from "classnames";
-import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type Ref,
+  forwardRef,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { t } from "ttag";
 
 import {
@@ -12,6 +21,7 @@ import {
 } from "metabase/ui";
 
 import { ExpressionNameInput } from "../ExpressionNameInput";
+import { PILL_HEIGHT, PILL_MARGIN } from "../constants";
 import { useFocusAfterClose } from "../use-focus-after-close";
 
 import S from "./ExpressionPill.module.css";
@@ -30,7 +40,7 @@ type ExpressionPillProps = {
   name: string;
   isPlaceholder?: boolean;
   isSelected?: boolean;
-  hasUnsavedChanges?: boolean;
+  hasUnappliedChanges?: boolean;
   readOnly?: boolean;
   rename?: ExpressionPillRename;
   onOpen?: () => void;
@@ -41,17 +51,26 @@ type ExpressionPillProps = {
  * Removing the column drops a name that is still being typed, so that the field can't
  * rename the column after it is gone, or another column that takes its place.
  */
-export function ExpressionPill({
-  name,
-  isPlaceholder = false,
-  isSelected = false,
-  hasUnsavedChanges = false,
-  readOnly = false,
-  rename,
-  onOpen,
-  onRemove,
-}: ExpressionPillProps) {
+export const ExpressionPill = forwardRef(function ExpressionPill(
+  {
+    name,
+    isPlaceholder = false,
+    isSelected = false,
+    hasUnappliedChanges = false,
+    readOnly = false,
+    rename,
+    onOpen,
+    onRemove,
+  }: ExpressionPillProps,
+  ref: Ref<HTMLDivElement>,
+) {
   const pillRef = useFocusAfterClose<HTMLDivElement>(isSelected);
+  const mergedRef = useMergedRef(pillRef, ref);
+  const descriptionId = useId();
+  const description = getPillDescription({
+    canOpen: onOpen !== undefined,
+    canRename: rename !== undefined,
+  });
   const [isRenaming, setIsRenaming] = useState(false);
   const isRenameDroppedRef = useRef(false);
   const handleClick = usePillClick(isRenaming ? undefined : onOpen);
@@ -111,7 +130,7 @@ export function ExpressionPill({
 
   return (
     <Flex
-      ref={pillRef}
+      ref={mergedRef}
       className={cx(S.pill, {
         [S.isSelected]: isSelected,
         [S.isRenaming]: isRenaming,
@@ -120,8 +139,8 @@ export function ExpressionPill({
       align="center"
       gap="sm"
       maw="100%"
-      h="2.25rem"
-      m="2px"
+      h={PILL_HEIGHT}
+      m={PILL_MARGIN}
       pl="0.375rem"
       pr="0.625rem"
       c="text-primary-inverse"
@@ -130,10 +149,7 @@ export function ExpressionPill({
       lh={1.22}
       role={isInteractive ? "group" : undefined}
       aria-label={isInteractive ? name : undefined}
-      aria-description={getPillDescription(
-        onOpen !== undefined,
-        rename !== undefined,
-      )}
+      aria-describedby={description !== undefined ? descriptionId : undefined}
       aria-current={isSelected ? "true" : undefined}
       aria-keyshortcuts={rename !== undefined ? "F2" : undefined}
       tabIndex={isInteractive ? 0 : undefined}
@@ -142,7 +158,12 @@ export function ExpressionPill({
       onDoubleClick={rename !== undefined ? handleDoubleClick : undefined}
       onKeyDown={isInteractive ? handleKeyDown : undefined}
     >
-      {hasUnsavedChanges && (
+      {description !== undefined && (
+        <Box component="span" id={descriptionId} hidden>
+          {description}
+        </Box>
+      )}
+      {hasUnappliedChanges && (
         <Tooltip label={t`This formula has changes that aren't applied yet`}>
           <Box
             component="span"
@@ -180,6 +201,10 @@ export function ExpressionPill({
       {onRemove != null && (
         <UnstyledButton
           className={S.remove}
+          w="1.5rem"
+          h="1.5rem"
+          // the hover box reaches past the 16px glyph, which keeps its place in the design
+          mx="-0.25rem"
           aria-label={t`Remove ${name}`}
           // keeps the focus in an open name field, whose blur would rename the column
           onMouseDown={
@@ -192,4 +217,4 @@ export function ExpressionPill({
       )}
     </Flex>
   );
-}
+});

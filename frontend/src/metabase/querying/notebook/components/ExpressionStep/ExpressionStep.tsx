@@ -1,4 +1,4 @@
-import { type JSX, useMemo, useState } from "react";
+import { type JSX, useMemo, useRef, useState } from "react";
 import { useMount, useUnmount } from "react-use";
 import { t } from "ttag";
 
@@ -33,8 +33,14 @@ export const ExpressionStep = ({
 }: NotebookStepProps): JSX.Element => {
   const { query, stageIndex } = step;
   const tc = useTranslateContent();
-  const { activeEditor, isDirty, openEditor, closeEditor, runAfterDiscard } =
-    useNotebookEditor();
+  const {
+    activeEditor,
+    isDirty,
+    isDiscardPending,
+    openEditor,
+    closeEditor,
+    runAfterDiscard,
+  } = useNotebookEditor();
   const editor = activeEditor?.stepId === step.id ? activeEditor : null;
   const [draftName, setDraftName] = useState<string>();
   const [draftCustomName, setDraftCustomName] =
@@ -42,6 +48,7 @@ export const ExpressionStep = ({
   const isNewColumnDrafted = editor?.target.type === "new";
   const addButtonRef =
     useFocusAfterClose<HTMLButtonElement>(isNewColumnDrafted);
+  const draftPillRef = useRef<HTMLDivElement>(null);
   const customName =
     editor !== null && draftCustomName?.session === editor.session
       ? draftCustomName.name
@@ -78,7 +85,7 @@ export const ExpressionStep = ({
   const handleRemove = (clause: Lib.ExpressionClause) => {
     const remove = () => {
       updateQuery(Lib.removeClause(query, stageIndex, clause));
-      addButtonRef.current?.focus();
+      (addButtonRef.current ?? draftPillRef.current)?.focus();
     };
     const removesEditor =
       editor !== null && (isEdited(clause) || expressions.length === 1);
@@ -93,8 +100,9 @@ export const ExpressionStep = ({
   };
 
   /**
-   * A rename closes an editor that has no changes, so that no open formula keeps the old
-   * name. A column with unapplied formula changes can't be renamed.
+   * A rename first closes an open editor without changes, in any step, so that it can't
+   * keep the old name. It's refused for the column with unapplied formula changes, and
+   * while the prompt to discard changes is open.
    */
   const getRename = (
     clause: Lib.ExpressionClause,
@@ -102,7 +110,10 @@ export const ExpressionStep = ({
   ): ExpressionPillRename => ({
     name,
     onStart: () => {
-      if (editor === null) {
+      if (isDiscardPending) {
+        return false;
+      }
+      if (activeEditor === null) {
         return true;
       }
       if (isDirty) {
@@ -117,7 +128,7 @@ export const ExpressionStep = ({
 
   const getDraftRename = (session: number): ExpressionPillRename => ({
     name: customName ?? draftName ?? "",
-    onStart: () => true,
+    onStart: () => !isDiscardPending,
     onRename: (name) => setDraftCustomName({ session, name }),
   });
 
@@ -137,12 +148,12 @@ export const ExpressionStep = ({
                 className={S.item}
                 index={index}
                 readOnly={readOnly}
-                isFocusable={false}
+                hasSortableAttributes={false}
               >
                 <ExpressionPill
                   name={tc(longDisplayName)}
                   isSelected={isEdited(clause)}
-                  hasUnsavedChanges={isEdited(clause) && isDirty}
+                  hasUnappliedChanges={isEdited(clause) && isDirty}
                   readOnly={readOnly}
                   rename={readOnly ? undefined : getRename(clause, displayName)}
                   onOpen={
@@ -158,6 +169,7 @@ export const ExpressionStep = ({
         </ClauseStepDndContext>
         {editor?.target.type === "new" && (
           <ExpressionPill
+            ref={draftPillRef}
             name={customName ?? draftName ?? t`Untitled`}
             isPlaceholder={customName === undefined && draftName === undefined}
             isSelected

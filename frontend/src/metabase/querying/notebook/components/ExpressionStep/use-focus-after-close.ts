@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 
 /**
  * The ref's element takes the focus when `isOpen` turns false while no element has the
- * focus, as when the focused control is removed with what closed.
+ * focus, for example when the focused control was removed together with the editor
+ * that closed.
  */
 export function useFocusAfterClose<T extends HTMLElement>(isOpen: boolean) {
   const ref = useRef<T>(null);

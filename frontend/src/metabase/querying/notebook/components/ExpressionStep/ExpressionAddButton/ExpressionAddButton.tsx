@@ -3,6 +3,8 @@ import { t } from "ttag";
 
 import { Icon, UnstyledButton } from "metabase/ui";
 
+import { PILL_HEIGHT, PILL_MARGIN } from "../constants";
+
 import S from "./ExpressionAddButton.module.css";
 
 type ExpressionAddButtonProps = {
@@ -17,6 +19,9 @@ export const ExpressionAddButton = forwardRef(function ExpressionAddButton(
     <UnstyledButton
       ref={ref}
       className={S.button}
+      w={PILL_HEIGHT}
+      h={PILL_HEIGHT}
+      m={PILL_MARGIN}
       aria-label={t`Add a custom column`}
       onClick={onClick}
     >

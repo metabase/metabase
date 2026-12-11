@@ -506,6 +506,51 @@ describe("Notebook > custom column editor", () => {
   });
 });
 
+function doubled(name: string) {
+  return {
+    type: "operator" as const,
+    operator: "*" as const,
+    args: [
+      { type: "column" as const, name },
+      { type: "literal" as const, value: 2 },
+    ],
+  };
+}
+
+describe("Notebook > custom column editor > rename across stages", () => {
+  it("should close a clean editor in a later stage when a column it uses is renamed", async () => {
+    setup({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            expressions: [{ name: "Foo", value: doubled("SUBTOTAL") }],
+            aggregations: [{ type: "operator", operator: "count", args: [] }],
+            breakouts: [{ type: "column", name: "Foo" }],
+          },
+          { expressions: [{ name: "Bar", value: doubled("Foo") }] },
+        ],
+      }),
+    });
+
+    const laterStep = screen.getByTestId("step-expression-1-0");
+    await userEvent.click(within(laterStep).getByText("Bar"));
+    expect(await getInput()).toHaveValue("[Foo] * 2");
+
+    await userEvent.dblClick(
+      within(screen.getByTestId("step-expression-0-0")).getByText("Foo"),
+    );
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Rename Foo" }),
+      " total{Enter}",
+    );
+
+    expect(queryEditor()).not.toBeInTheDocument();
+    await userEvent.click(within(laterStep).getByText("Bar"));
+    expect(await getInput()).toHaveValue("[Foo total] * 2");
+  });
+});
+
 describe("Notebook > custom column editor > preview", () => {
   function createValueDataset(value: string) {
     return createMockDataset({

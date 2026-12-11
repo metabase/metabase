@@ -24,7 +24,13 @@ export function ExpressionNameInput({
   const [value, setValue] = useState(initialValue);
   const isClosedRef = useRef(false);
 
-  const close = (keepChanges: boolean, moveFocus: boolean) => {
+  const close = ({
+    keepChanges,
+    moveFocus,
+  }: {
+    keepChanges: boolean;
+    moveFocus: boolean;
+  }) => {
     if (isClosedRef.current) {
       return;
     }
@@ -43,10 +49,10 @@ export function ExpressionNameInput({
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      close(true, true);
+      close({ keepChanges: true, moveFocus: true });
     } else if (event.key === "Escape") {
       event.preventDefault();
-      close(false, true);
+      close({ keepChanges: false, moveFocus: true });
     }
   };
 
@@ -55,13 +61,15 @@ export function ExpressionNameInput({
       className={S.input}
       value={value}
       placeholder={name}
+      // sizes the field where `field-sizing` isn't supported, and is ignored elsewhere
+      size={Math.max((value || name).length, 1)}
       aria-label={t`Rename ${name}`}
       autoFocus
       spellCheck={false}
       onFocus={(event) => moveCaretToEnd(event.currentTarget)}
       onChange={(event) => setValue(event.currentTarget.value)}
       onKeyDown={handleKeyDown}
-      onBlur={() => close(true, false)}
+      onBlur={() => close({ keepChanges: true, moveFocus: false })}
       onMouseDown={(event) => event.stopPropagation()}
       onTouchStart={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}

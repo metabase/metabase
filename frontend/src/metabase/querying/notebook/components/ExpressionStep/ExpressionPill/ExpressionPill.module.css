@@ -49,10 +49,6 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  /* the hover box reaches past the 16px glyph, which keeps its place in the design */
-  margin-inline: -0.25rem;
   border-radius: 0.25rem;
   color: var(--mb-color-text-primary-inverse);
 

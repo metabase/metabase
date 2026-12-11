@@ -172,7 +172,7 @@ type ClauseStepDndItemProps = {
   className?: string;
   index: number;
   readOnly: boolean;
-  isFocusable?: boolean;
+  hasSortableAttributes?: boolean;
   children: ReactNode;
 };
 
@@ -181,7 +181,7 @@ export const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
     className,
     index,
     readOnly,
-    isFocusable = true,
+    hasSortableAttributes = true,
     children,
   }: ClauseStepDndItemProps,
   ref: Ref<HTMLDivElement>,
@@ -200,7 +200,7 @@ export const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
     <div
       ref={mergedRef}
       className={className}
-      {...(isFocusable ? attributes : undefined)}
+      {...(hasSortableAttributes ? attributes : undefined)}
       {...listeners}
       style={{
         transition,
