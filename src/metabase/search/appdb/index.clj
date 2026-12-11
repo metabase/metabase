@@ -670,17 +670,19 @@
   Each model's cleanup runs in a savepoint of its own. Strict rebuild population propagates a failure; otherwise it
   is logged and leaves that model's rows as written."
   [conn table documents]
-  (doseq [[model ids] (u/group-by :model :id documents)]
-    (try
-      (t2.conn/do-with-transaction conn {} (fn [_] (remove-deleted-model-documents! conn table model ids)))
-      (catch InterruptedException ie
-        (.interrupt (Thread/currentThread))
-        (throw ie))
-      (catch Exception e
-        (when (true? search.ingestion/*fail-on-error*)
-          (throw e))
-        (log/warnf "Could not remove deleted %s documents from search index table %s: %s"
-                   model table (ex-message e))))))
+  ;; Bind `conn` so the existence checks share it rather than checking out another connection.
+  (t2/with-connection [_ conn]
+    (doseq [[model ids] (u/group-by :model :id documents)]
+      (try
+        (t2.conn/do-with-transaction conn {} (fn [_] (remove-deleted-model-documents! conn table model ids)))
+        (catch InterruptedException ie
+          (.interrupt (Thread/currentThread))
+          (throw ie))
+        (catch Exception e
+          (when (true? search.ingestion/*fail-on-error*)
+            (throw e))
+          (log/warnf "Could not remove deleted %s documents from search index table %s: %s"
+                     model table (ex-message e)))))))
 
 (defn- batch-update!
   "Create the given search index entries in bulk.

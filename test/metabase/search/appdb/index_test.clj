@@ -1290,22 +1290,32 @@
 
 (deftest rebuild-survives-a-failed-delete-check-test
   (search.tu/with-temp-index-table
-    (mt/with-temp [:model/Collection {id :id} {:name "Kept"}]
+    (mt/with-temp [:model/Collection {coll-id :id} {:name "Gone"}
+                   :model/Card       {card-id :id} {:name "Kept"}]
       (let [table    (search.index/active-table)
-            docs     (into [] (#'search.ingestion/query->documents
-                               (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
-            indexed? #(t2/exists? table :model "collection" :model_id (str id))
+            docs     (into [] (mapcat (fn [[model id]]
+                                        (#'search.ingestion/query->documents
+                                         (#'search.ingestion/spec-index-reducible model [:= :this.id id]))))
+                           [["collection" coll-id] ["card" card-id]])
+            indexed? #(t2/exists? table :model %1 :model_id (str %2))
             rebuild! #(search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table))
-            ;; A real statement error, which aborts the enclosing transaction on PostgreSQL unless it is isolated.
-            fail!    (fn [conn & _] (t2/query conn {:select [:*] :from [:search_index_intentionally_missing]}))]
+            delete!  (mt/original-fn #'search.db/delete-index-rows-written-before!)
+            ;; The card's delete raises a real statement error, which aborts the enclosing transaction on PostgreSQL
+            ;; unless it is isolated.
+            delete?! (fn [conn table model & args]
+                       (if (= "card" model)
+                         (t2/query conn {:select [:*] :from [:search_index_intentionally_missing]})
+                         (apply delete! conn table model args)))]
+        ;; Every document reads as deleted.
         (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids              (constantly #{})
-                                    search.db/delete-index-rows-written-before! fail!]
-          (testing "a lenient rebuild logs the failure and keeps the batch it wrote"
+                                    search.db/delete-index-rows-written-before! delete?!]
+          (testing "a lenient rebuild logs the failure and still cleans up the other model"
             (t2/with-transaction [_]
               (binding [search.ingestion/*fail-on-error* :except-writes
                         search.ingestion/*force-sync*    true]
                 (rebuild!))
-              (is (true? (indexed?)))
+              (is (true? (indexed? "card" card-id)))
+              (is (false? (indexed? "collection" coll-id)))
               (testing "\nthe enclosing transaction remains usable"
                 (is (true? (t2/exists? :model/User))))))
           (testing "a strict rebuild propagates it"
