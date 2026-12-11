@@ -14,7 +14,9 @@
   database-failed-task-histories
   database-task-histories]
  [metabase.task-history.models.task-history
+  matching-rows
   sync-summaries-for-databases
+  unique-tasks
   with-task-history]
  [metabase.task-history.models.task-run
   current-run-id

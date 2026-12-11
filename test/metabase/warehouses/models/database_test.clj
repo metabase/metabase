@@ -14,6 +14,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.logger.core :as logger]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
@@ -1580,3 +1581,27 @@
                         (events.tu/statement-count! #(database/delete-databases! ids))))]
         (delete! 1)
         (is (= (delete! 2) (delete! 6)))))))
+
+(deftest health-check-log-context-test
+  (testing "a failed health check logs its error with the database in the log context"
+    (mt/test-driver :h2
+      (let [marker (str "health-check-log-context-test " (random-uuid))]
+        (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
+          (with-redefs [driver/can-connect? (fn [& _args] (throw (Exception. marker)))]
+            (database/health-check-database! (mt/db))))
+        (is (= {"db-id" (str (mt/id)), "db-name" (:name (mt/db))}
+               (some #(when (str/includes? (str (:msg %)) marker)
+                        (select-keys (:context %) ["db-id" "db-name"]))
+                     (logger/messages))))))))
+
+(deftest health-check-driver-log-context-test
+  (testing "an event that the driver logs in a health check has the database in the log context"
+    (mt/test-driver :h2
+      (let [marker (str "health-check-driver-log-context-test " (random-uuid))]
+        (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
+          (with-redefs [driver/can-connect? (fn [& _args] (log/warn marker) true)]
+            (database/health-check-database! (mt/db))))
+        (is (= {"db-id" (str (mt/id)), "db-name" (:name (mt/db))}
+               (some #(when (= marker (str (:msg %)))
+                        (select-keys (:context %) ["db-id" "db-name"]))
+                     (logger/messages))))))))

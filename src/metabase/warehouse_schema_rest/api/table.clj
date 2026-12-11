@@ -522,15 +522,16 @@
      (perms/user-has-permission-for-tables? (perms/user-info api/*current-user-id*) :perms/manage-table-metadata :yes {id (:id database)}))
     ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
     ;; purposes of creating a new H2 database.
-    (if-let [ex (try
-                  (binding [driver.settings/*allow-testing-h2-connections* true
-                            driver.settings/*allow-testing-sqlite-connections* true]
-                    (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))
-                  nil
-                  (catch Throwable e
-                    (log/warn (u/format-color :red "Cannot connect to database %s in order to sync table '%s'"
-                                              (:id database) (:name table)))
-                    e))]
+    (if-let [ex (driver.u/with-database-log-context database
+                  (try
+                    (binding [driver.settings/*allow-testing-h2-connections* true
+                              driver.settings/*allow-testing-sqlite-connections* true]
+                      (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))
+                    nil
+                    (catch Throwable e
+                      (log/warn (u/format-color :red "Cannot connect to database %s in order to sync table '%s'"
+                                                (:id database) (:name table)))
+                      e)))]
       (throw (ex-info (ex-message ex) {:status-code 422}))
       (do
         (sync-schema-async! table api/*current-user-id*)

@@ -322,11 +322,11 @@
 (deftest pulse->task-run-info-test
   (testing "pulse->task-run-info extracts correct info"
     (testing "dashboard subscription"
-      (is (= {:run_type :subscription :entity_type :dashboard :entity_id 123}
-             (pulse.send/pulse->task-run-info {:dashboard_id 123}))))
+      (is (= {:run_type :subscription :entity_type :dashboard :entity_id 123 :notification_id 7}
+             (pulse.send/pulse->task-run-info {:id 7 :dashboard_id 123}))))
     (testing "legacy pulse with cards"
-      (is (= {:run_type :subscription :entity_type :card :entity_id 456}
-             (pulse.send/pulse->task-run-info {:cards [{:id 456} {:id 789}]}))))
+      (is (= {:run_type :subscription :entity_type :card :entity_id 456 :notification_id 7}
+             (pulse.send/pulse->task-run-info {:id 7 :cards [{:id 456} {:id 789}]}))))
     (testing "pulse with neither returns nil"
       (is (nil? (pulse.send/pulse->task-run-info {}))))))
 

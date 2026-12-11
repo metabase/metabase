@@ -24,7 +24,8 @@
    [metabase.util.snake-hating-map :as snake-hating-map])
   (:import
    (java.sql SQLException)
-   (javax.net.ssl SSLSocketFactory)))
+   (javax.net.ssl SSLSocketFactory)
+   (org.apache.logging.log4j ThreadContext)))
 
 (comment h2/keep-me)
 
@@ -1299,3 +1300,17 @@
                                   rand-nth boom
                                   shuffle  boom]
         (is (string? (driver.u/random-workspace-password)))))))
+
+(deftest can-connect-with-details?-log-context-test
+  (testing "the driver tests the connection on another thread, with the log context of the caller"
+    (let [seen (promise)]
+      (with-redefs [driver/can-connect? (fn [& _]
+                                          (deliver seen [(Thread/currentThread)
+                                                         (select-keys (ThreadContext/getImmutableContext)
+                                                                      ["mb-db-id" "mb-db-name"])])
+                                          true)]
+        (driver.u/with-database-log-context {:id 12345, :name "Toucans"}
+          (is (true? (driver.u/can-connect-with-details? :h2 {:db "mem:toucans"} :throw-exceptions)))))
+      (let [[thread context] (deref seen 0 nil)]
+        (is (not= (Thread/currentThread) thread))
+        (is (= {"mb-db-id" "12345", "mb-db-name" "Toucans"} context))))))

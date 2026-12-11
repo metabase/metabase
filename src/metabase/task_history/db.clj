@@ -232,6 +232,42 @@
                           :where  [:<= :rn per-task]}]
               :order-by [[:started_at :desc] [:id :desc]]}))
 
+(defn- th [k] (u/qualified-key (t2/table-name :model/TaskHistory) k))
+
+(defn- tr [k] (u/qualified-key (t2/table-name :model/TaskRun) k))
+
+(defn- matching-query
+  "The join of TaskHistory with TaskRun, narrowed to the `filters`."
+  [{:keys [tasks status since until run-id run-type entity-type entity-id notification-id]}]
+  (let [clauses (cond-> []
+                  (seq tasks)     (conj [:in (th :task) tasks])
+                  status          (conj [:= (th :status) (name status)])
+                  since           (conj [:>= (th :started_at) since])
+                  until           (conj [:< (th :started_at) until])
+                  run-id          (conj [:= (th :run_id) run-id])
+                  run-type        (conj [:= (tr :run_type) (name run-type)])
+                  entity-type     (conj [:= (tr :entity_type) (name entity-type)])
+                  entity-id       (conj [:= (tr :entity_id) entity-id])
+                  notification-id (conj [:= (tr :notification_id) notification-id]))]
+    (cond-> {:left-join [(t2/table-name :model/TaskRun) [:= (th :run_id) (tr :id)]]}
+      (seq clauses) (assoc :where (into [:and] clauses)))))
+
+(mu/defn task-histories-matching :- [:map [:total nat-int?] [:rows [:sequential :map]]]
+  "The count of the TaskHistory rows that match `filters`, and up to `limit` of them, newest first. Each row has its
+  `run_id`, and the `run_type`, `entity_type`, `entity_id` and `notification_id` of its TaskRun, nil when it has no
+  run."
+  [filters :- ::task-history.schema/task-history.filters
+   limit   :- ms/PositiveInt]
+  (let [query (matching-query filters)]
+    {:total (:n (t2/query-one (assoc query :select [[[:count :*] :n]] :from [(t2/table-name :model/TaskHistory)])))
+     :rows  (t2/select (into [:model/TaskHistory]
+                             (concat (map th [:id :task :status :started_at :ended_at :duration :db_id :task_details
+                                              :run_id])
+                                     (map tr [:run_type :entity_type :entity_id :notification_id])))
+                       (assoc query
+                              :order-by [[(th :started_at) :desc] [(th :id) :desc]]
+                              :limit    limit))}))
+
 (mu/defn database-sync-summaries
   "One row for each of the Databases with `db-ids` that has TaskHistory rows: its `db_id`, the newest `ended_at` of its
   successful rows named `sync-task`, and the count and the newest `started_at` of its failed rows that started at

@@ -221,14 +221,15 @@
   The text is the message of the driver, then the exception chain, as [[connection-error-text]] makes it. The message
   of a driver is for a person who edits the connection form, and it can hide the cause: the chain has it, for example
   an `UnknownHostException`."
-  [{:keys [engine details is_stub]}]
+  [{:keys [engine details is_stub] :as db}]
   (if is_stub
     "it has placeholder connection details. Replace them with real connection details."
     ;; A scheduled sync tests an H2 or SQLite database too, so this test does the same.
     (binding [driver.settings/*allow-testing-h2-connections*     true
               driver.settings/*allow-testing-sqlite-connections* true]
       (try
-        (driver.u/can-connect-with-details? (keyword engine) details :throw-exceptions)
+        (driver.u/with-database-log-context db
+          (driver.u/can-connect-with-details? (keyword engine) details :throw-exceptions))
         nil
         (catch Throwable e
           (let [message (or (:message (ex-data e)) (ex-message e))]

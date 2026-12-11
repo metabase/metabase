@@ -12,7 +12,6 @@
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.impl :as driver.impl]
-   [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -677,9 +676,8 @@
   (try
     (log/info (u/format-color :cyan "Health check [%s]: checking database {:id %d}"
                               connection-type (:id database)))
-    (u/with-timeout (driver.settings/db-connection-timeout-ms)
-      (or (driver/can-connect? driver details-map)
-          (throw (Exception. (format "Failed to connect to Database (%s)" connection-type)))))
+    (or (driver.u/can-connect-before-timeout? driver details-map)
+        (throw (Exception. (format "Failed to connect to Database (%s)" connection-type))))
     (log/info (u/format-color :green "Health check [%s]: success database {:id %d}"
                               connection-type (:id database)))
     (analytics/inc! :metabase-database/status {:driver engine :healthy true :connection-type connection-type})
@@ -719,20 +717,21 @@
     (log/info (u/format-color :cyan "Health check: queueing database {:id %d}" (:id database)))
     (quick-task/submit-task!
      (fn []
-       (let [details     (maybe-test-and-migrate-details! database)
-             database    (assoc database :details details)
-             engine-str  (name engine)
-             driver      (keyword engine-str)
-             details-map (assoc details :engine engine-str)
-             lib-db      (driver.u/ensure-lib-database database)]
-         (when (check-connection! database driver engine-str details-map "default")
-           (refresh-provider-name! database))
-         (when (driver.conn/database-write-data-details lib-db)
-           (let [write-details (merge details (driver.conn/details-for-exact-type lib-db :write-data))]
-             (check-connection! database driver engine-str (assoc write-details :engine engine-str) "write-data")))
-         (when (driver.conn/database-admin-details lib-db)
-           (let [admin-details (merge details (driver.conn/details-for-exact-type lib-db :admin))]
-             (check-connection! database driver engine-str (assoc admin-details :engine engine-str) "admin"))))))))
+       (driver.u/with-database-log-context database
+         (let [details     (maybe-test-and-migrate-details! database)
+               database    (assoc database :details details)
+               engine-str  (name engine)
+               driver      (keyword engine-str)
+               details-map (assoc details :engine engine-str)
+               lib-db      (driver.u/ensure-lib-database database)]
+           (when (check-connection! database driver engine-str details-map "default")
+             (refresh-provider-name! database))
+           (when (driver.conn/database-write-data-details lib-db)
+             (let [write-details (merge details (driver.conn/details-for-exact-type lib-db :write-data))]
+               (check-connection! database driver engine-str (assoc write-details :engine engine-str) "write-data")))
+           (when (driver.conn/database-admin-details lib-db)
+             (let [admin-details (merge details (driver.conn/details-for-exact-type lib-db :admin))]
+               (check-connection! database driver engine-str (assoc admin-details :engine engine-str) "admin")))))))))
 
 (defn- health-check-candidates
   "The databases to health check at startup: one representative per unique engine — the lowest-id regular database of
