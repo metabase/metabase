@@ -867,6 +867,12 @@ export function setupGetCollectionEndpoint(collection: Collection) {
   });
 }
 
+export function setupListCollectionsEndpoint(collections: Collection[]) {
+  fetchMock.get("path:/api/collection", collections, {
+    name: "list-collections",
+  });
+}
+
 /**
  * Setup a simple collection tree endpoint that returns collections without filtering.
  * Use this when you need to test components that use useListCollectionsTreeQuery

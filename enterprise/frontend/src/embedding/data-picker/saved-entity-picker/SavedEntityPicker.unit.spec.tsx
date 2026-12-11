@@ -2,10 +2,13 @@ import { QueryStatus } from "@reduxjs/toolkit/query";
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import {
   renderWithProviders,
   screen,
@@ -19,6 +22,7 @@ import type { Collection } from "metabase-types/api";
 import {
   createMockCollection,
   createMockCollectionItem,
+  createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
 import type { SavedEntityType } from "../types";
@@ -41,6 +45,12 @@ const COLLECTIONS = {
   REGULAR: createMockCollection({
     id: 1,
     name: "Regular collection",
+    here: ["card"],
+  }),
+  OFFICIAL: createMockCollection({
+    id: 2,
+    name: "Official collection",
+    authority_level: "official",
     here: ["card"],
   }),
 };
@@ -97,6 +107,7 @@ type SetupOpts = {
   collections?: Collection[];
   rootCollectionRequest?: "loads-after-collections" | "fails";
   collectionsTreeRequest?: "fails";
+  isRemoteSyncMarkOfficial?: boolean;
 };
 
 function mockRootCollectionRequest(
@@ -116,7 +127,14 @@ async function setup({
   collections = [COLLECTIONS.PERSONAL, COLLECTIONS.REGULAR],
   rootCollectionRequest,
   collectionsTreeRequest,
+  isRemoteSyncMarkOfficial = false,
 }: SetupOpts = {}) {
+  const settings = mockSettings({
+    "token-features": createMockTokenFeatures({ official_collections: true }),
+    "git-sync-enabled": true,
+    "git-sync-mark-official": isRemoteSyncMarkOfficial,
+  });
+  setupEnterpriseOnlyPlugin("official_collections");
   // registered before setupCollectionsEndpoints, so it answers first
   if (collectionsTreeRequest === "fails") {
     fetchMock.get("path:/api/collection/tree", 500);
@@ -139,6 +157,7 @@ async function setup({
   const onBack = jest.fn();
   const { store } = renderWithProviders(
     <SavedEntityPicker type={type} onSelect={jest.fn()} onBack={onBack} />,
+    { storeInitialState: createMockState({ settings }) },
   );
   // a held "Our analytics" keeps the loader up until the test releases it
   if (rootCollectionRequest !== "loads-after-collections") {
@@ -169,6 +188,38 @@ describe("SavedEntityPicker", () => {
       "Your personal collection",
       "Regular collection",
     ]);
+  });
+
+  it("shows official icon while synced content is not official", async () => {
+    await setup({
+      collections: [COLLECTIONS.OFFICIAL],
+      isRemoteSyncMarkOfficial: false,
+    });
+
+    const treeItem = screen.getByRole("menuitem", {
+      name: COLLECTIONS.OFFICIAL.name,
+    });
+    expect(
+      within(treeItem).getByLabelText("official_collection icon"),
+    ).toBeInTheDocument();
+    expect(
+      within(treeItem).queryByLabelText("folder icon"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows folder icon while synced content is official", async () => {
+    await setup({
+      collections: [COLLECTIONS.OFFICIAL],
+      isRemoteSyncMarkOfficial: true,
+    });
+
+    const treeItem = screen.getByRole("menuitem", {
+      name: COLLECTIONS.OFFICIAL.name,
+    });
+    expect(within(treeItem).getByLabelText("folder icon")).toBeInTheDocument();
+    expect(
+      within(treeItem).queryByLabelText("official_collection icon"),
+    ).not.toBeInTheDocument();
   });
 
   it("sorts saved questions case-insensitive (metabase#23693)", async () => {

@@ -8,6 +8,7 @@
    [malli.util :as mut]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
@@ -278,26 +279,29 @@
   (perms/grant-collection-readwrite-permissions! (perms/data-analyst-group) collection))
 
 (defn create-library-collection!
-  "Creates the remote-synced Library Collection with its Data and Metrics Collections and returns it, throwing when
-  a Library already exists."
+  "Creates the remote-synced Library Collection, with its Data and Metrics Collections, in the remote sync worktree
+  that this thread works in, and returns it. Throws a 400 when that worktree already has a Library: of concurrent
+  calls in one worktree, one creates the Library and the others throw."
   []
-  (let [[library]       (create-collections! [{:name             "Library"
-                                               :type             library-collection-type
-                                               :location         "/"
-                                               :entity_id        library-entity-id
-                                               :is_remote_synced true}])
-        base-location   (str "/" (:id library) "/")
-        _               (create-collections! [{:name             "Data"
-                                               :type             library-data-collection-type
-                                               :location         base-location
-                                               :entity_id        library-data-entity-id
-                                               :is_remote_synced true}
-                                              {:name             "Metrics"
-                                               :type             library-metrics-collection-type
-                                               :location         base-location
-                                               :entity_id        library-metrics-entity-id
-                                               :is_remote_synced true}])]
-    library))
+  (cluster-lock/with-cluster-lock ::create-library
+    (t2/with-transaction [_conn]
+      (let [[library]       (create-collections! [{:name             "Library"
+                                                   :type             library-collection-type
+                                                   :location         "/"
+                                                   :entity_id        library-entity-id
+                                                   :is_remote_synced true}])
+            base-location   (str "/" (:id library) "/")
+            _               (create-collections! [{:name             "Data"
+                                                   :type             library-data-collection-type
+                                                   :location         base-location
+                                                   :entity_id        library-data-entity-id
+                                                   :is_remote_synced true}
+                                                  {:name             "Metrics"
+                                                   :type             library-metrics-collection-type
+                                                   :location         base-location
+                                                   :entity_id        library-metrics-entity-id
+                                                   :is_remote_synced true}])]
+        library))))
 
 (methodical/defmethod t2/table-name :model/Collection [_model] :collection)
 
