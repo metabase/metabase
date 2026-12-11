@@ -1248,9 +1248,11 @@
   and collection search results."
   [:id :name :authority_level :type])
 
-(defn- effective-parent-root []
+(defn- effective-parent-root
+  "The fields of `effective-parent-fields` of the root of `collection-namespace`."
+  [collection-namespace]
   (select-keys
-   (collection.root/root-collection-with-ui-details nil)
+   (collection.root/root-collection-with-ui-details collection-namespace)
    effective-parent-fields))
 
 (mi/define-batched-hydration-method effective-parent
@@ -1263,13 +1265,14 @@
         parent-ids      (->> collections
                              (map :effective_location)
                              (keep location-path->parent-id))
-        id->parent-coll (merge {nil (effective-parent-root)}
-                               (when (seq parent-ids)
-                                 (collections.db/collection-columns-by-ids effective-parent-fields parent-ids)))]
+        id->parent-coll (when (seq parent-ids)
+                          (collections.db/collection-columns-by-ids effective-parent-fields parent-ids))]
     (map
      (fn [collection]
        (let [parent-id (-> collection :effective_location location-path->parent-id)]
-         (assoc collection :effective_parent (id->parent-coll parent-id))))
+         (assoc collection :effective_parent (if parent-id
+                                               (get id->parent-coll parent-id)
+                                               (effective-parent-root (:namespace collection))))))
      collections)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
