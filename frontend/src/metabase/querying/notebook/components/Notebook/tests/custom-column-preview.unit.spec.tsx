@@ -803,6 +803,65 @@ describe("Notebook > custom column preview > refresh", () => {
     expect(getShownIds()).toEqual(["201", "202", "203"]);
   });
 
+  it("should show the last Run again when the preview opens after it was hidden", async () => {
+    const responses = createPreviewResponses();
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await screen.findByTestId("custom-column-preview-table");
+    await userEvent.click(
+      within(screen.getByTestId("preview-root")).getByLabelText("close icon"),
+    );
+    await userEvent.click(
+      within(screen.getByTestId("step-expression-0-0")).getByTestId(
+        "step-preview-button",
+      ),
+    );
+    await responses.respond(1, createOrdersPreviewDataset(101));
+
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    expect(
+      screen.queryByTestId("custom-column-preview-outdated"),
+    ).not.toBeInTheDocument();
+    expect(getLastDoubleSubtotalParts()).toMatchObject({
+      operator: "*",
+      args: [expect.anything(), 3],
+    });
+  });
+
+  it("should keep a hidden preview hidden when the draft is discarded", async () => {
+    const responses = createPreviewResponses();
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+
+    await userEvent.click(
+      within(screen.getByTestId("step-expression-0-0")).getByTestId(
+        "step-preview-button",
+      ),
+    );
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await responses.respond(1, createOrdersPreviewDataset(101));
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    await userEvent.click(
+      within(screen.getByTestId("preview-root")).getByLabelText("close icon"),
+    );
+    await userEvent.click(await getFormulaInput());
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("custom-expression-query-editor"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
+  });
+
   it("should reuse a pending request when the draft changes back to the same formula", async () => {
     const responses = createPreviewResponses();
     setup({ query: createOrdersQuery(), getDataset: responses.getDataset });

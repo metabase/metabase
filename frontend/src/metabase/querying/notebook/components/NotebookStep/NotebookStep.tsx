@@ -163,7 +163,7 @@ export function NotebookStep({
             step={previewStep}
             runId={preview.runId}
             onRefreshDraft={preview.draftRefresh ?? undefined}
-            onClose={preview.close}
+            onClose={preview.hide}
           />
         )}
 

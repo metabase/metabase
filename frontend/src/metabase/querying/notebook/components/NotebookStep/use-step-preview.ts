@@ -24,6 +24,7 @@ type StepPreviewState = {
 
 type StepPreviewAction =
   | { type: "open" }
+  | { type: "hide" }
   | { type: "close" }
   | { type: "show"; query: Lib.Query; baseQuery: Lib.Query }
   | { type: "discard" }
@@ -44,6 +45,15 @@ function reducer(
   switch (action.type) {
     case "open":
       return { ...state, isOpen: true };
+    case "hide": {
+      // a hidden preview shows the same Run again, and a discard keeps it hidden
+      const { draft } = state;
+      return {
+        ...state,
+        isOpen: false,
+        draft: draft !== null ? { ...draft, wasOpen: false } : null,
+      };
+    }
     case "close":
       return { ...state, isOpen: false, draft: null };
     case "show": {
@@ -129,6 +139,6 @@ export function useStepPreview(step: NotebookStep) {
     draftRefresh: state.draftRefresh,
     draftPreview,
     open: () => dispatch({ type: "open" }),
-    close: draftPreview.close,
+    hide: () => dispatch({ type: "hide" }),
   };
 }

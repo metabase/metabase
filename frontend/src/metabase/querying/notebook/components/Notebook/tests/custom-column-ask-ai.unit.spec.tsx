@@ -13,6 +13,7 @@ import {
   renderWithProviders,
   screen,
   waitFor,
+  within,
 } from "__support__/ui";
 import {
   createProductsQuery,
@@ -24,7 +25,12 @@ import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_METADATA, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
+import type { Dataset } from "metabase-types/api";
+import {
+  createMockCard,
+  createMockColumn,
+  createMockDataset,
+} from "metabase-types/api/mocks";
 import {
   PRODUCTS_ID,
   createSampleDatabase,
@@ -41,11 +47,13 @@ registerVisualizations();
 
 type SetupOpts = {
   query?: Lib.Query;
+  getDataset?: () => Dataset;
   isNewColumn?: boolean;
 };
 
 async function setup({
   query = createProductsQuery(),
+  getDataset = () => createMockDataset(),
   isNewColumn = true,
 }: SetupOpts = {}) {
   const respond: ((result: AiFormulaResult) => void)[] = [];
@@ -59,7 +67,7 @@ async function setup({
   };
   const updateQuestion = jest.fn(async (_question: Question) => undefined);
   setupDatabasesEndpoints([createSampleDatabase()]);
-  setupAdhocQueryEndpoint(() => createMockDataset());
+  setupAdhocQueryEndpoint(() => getDataset());
   mockGetBoundingClientRect();
 
   const question = new Question(createMockCard(), SAMPLE_METADATA).setQuery(
@@ -237,6 +245,16 @@ function createProductsQueryWithDiscount() {
   });
 }
 
+function createDiscountDataset() {
+  const discountedPrice = createMockColumn({
+    name: "Discounted price",
+    display_name: "Discounted price",
+    field_ref: ["expression", "Discounted price"],
+    source: "fields",
+  });
+  return createMockDataset({ data: { cols: [discountedPrice], rows: [[9]] } });
+}
+
 describe("Notebook > custom column editor > Ask AI context", () => {
   it("clears the attached formula and closes the preview, and keeps the prompt and the applied column", async () => {
     const { updateQuestion } = await setup({
@@ -269,5 +287,34 @@ describe("Notebook > custom column editor > Ask AI context", () => {
       screen.getByRole("group", { name: "Discounted price" }),
     ).toBeInTheDocument();
     expect(updateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("shows the applied column as current when the preview opens again after the attached formula is removed", async () => {
+    await setup({
+      query: createProductsQueryWithDiscount(),
+      getDataset: createDiscountDataset,
+      isNewColumn: false,
+    });
+    await userEvent.click(screen.getByText("Discounted price"));
+    await waitFor(() => expect(getEditorValue()).toBe("[Price] * 0.9"));
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await screen.findByTestId("custom-column-preview-table");
+    await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove the expression" }),
+    );
+
+    await userEvent.click(
+      within(screen.getByTestId("step-expression-0-0")).getByTestId(
+        "step-preview-button",
+      ),
+    );
+
+    expect(
+      await screen.findByTestId("custom-column-preview-table"),
+    ).toHaveTextContent("Discounted price");
+    expect(
+      screen.queryByTestId("custom-column-preview-outdated"),
+    ).not.toBeInTheDocument();
   });
 });

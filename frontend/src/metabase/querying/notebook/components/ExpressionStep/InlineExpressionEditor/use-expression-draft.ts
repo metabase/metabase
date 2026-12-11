@@ -67,6 +67,7 @@ export function useExpressionDraft({
   );
   const [source, setSource] = useState("");
   const [lastRun, setLastRun] = useState<DraftRun | null>(null);
+  const [isCleared, setIsCleared] = useState(false);
   const [error, setError] = useState<ExpressionError | null>(null);
   const [isApplying, setIsApplying] = useState(false);
   // a Run result applies only while its submission is the latest one
@@ -131,6 +132,7 @@ export function useExpressionDraft({
     submissionRef.current += 1;
     setSource(source);
     setError(null);
+    setIsCleared(false);
   }, []);
 
   const run = useCallback(
@@ -289,14 +291,18 @@ export function useExpressionDraft({
     setSource("");
     setError(null);
     setLastRun(null);
+    setIsCleared(true);
     draftPreview?.close();
   }, [draftPreview]);
 
   const shownSource = lastRun?.source ?? initialDraft?.source;
   const isRenamedAfterRun =
     lastRun !== null && customName !== lastRun.customName;
+  // a cleared draft has nothing to preview, so the preview shows the applied column
   const isPreviewOutdated =
-    initialDraft !== null && (source !== shownSource || isRenamedAfterRun);
+    initialDraft !== null &&
+    !isCleared &&
+    (source !== shownSource || isRenamedAfterRun);
   // the preview keeps one refresh while the formula changes, and it runs the latest one
   const runLatest = useLatest(() => run(source));
   const refreshPreview = useCallback(() => runLatest.current(), [runLatest]);
