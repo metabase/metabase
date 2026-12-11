@@ -21,7 +21,7 @@ type SetupOpts = {
 function setup({ fixtures }: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupListTestFixturesEndpoint(fixtures);
-  renderWithProviders(
+  return renderWithProviders(
     <>
       <Route
         path="/data-studio/test-fixtures"
@@ -79,11 +79,12 @@ describe("TestFixtureListPage", () => {
   });
 
   it("opens a fixture's page when its row is clicked", async () => {
-    setup({ fixtures: FIXTURES });
+    const { router } = setup({ fixtures: FIXTURES });
 
-    await userEvent.click(await screen.findByText("Two orders"));
+    await userEvent.click(await screen.findByText("One person"));
 
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
+    expect(router?.location.pathname).toBe(Urls.dataStudioTestFixture(2));
   });
 
   it("says how to create a fixture when there are none", async () => {
