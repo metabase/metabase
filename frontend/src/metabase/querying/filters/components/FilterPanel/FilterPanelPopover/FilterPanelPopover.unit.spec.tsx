@@ -264,6 +264,20 @@ describe("FilterPanelPopover > custom filter formula", () => {
     ]);
   });
 
+  it("should keep the picker on the opened filter after the host moves another filter into its pill", async () => {
+    const { query, setHostQuery } = setup();
+    await openFilter("Subtotal + Tax is greater than 100");
+
+    const [quantityFilter, customFilter] = Lib.filters(query, 0);
+    setHostQuery(Lib.swapClauses(query, 0, quantityFilter, customFilter));
+    await userEvent.click(screen.getByText("Custom Expression"));
+
+    expect(await screen.findByLabelText("Quantity")).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+  });
+
   it("should not change the query when the opened filter is gone", async () => {
     const { query, onChange, setHostQuery } = setup();
     const input = await openFilter("Subtotal + Tax is greater than 100");
