@@ -39,6 +39,7 @@ import {
   createMockColumn,
   createMockDatabase,
   createMockDataset,
+  createMockDatasetData,
   createMockField,
   createMockProductAnalysis,
   createMockSegment,
@@ -978,6 +979,129 @@ describe("NewAnalysisPage", () => {
       expect(
         screen.queryByRole("region", { name: "Setup" }),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("cohorts", () => {
+    const COHORTS_ROUTE = `/product-analysis/new?kind=cohorts&table=${SET_UP_TABLE.id}`;
+
+    const COHORTS_DATASET = createMockDataset({
+      data: createMockDatasetData({
+        cols: [
+          createMockColumn({
+            name: "cohort",
+            base_type: "type/DateTime",
+            effective_type: "type/DateTime",
+            unit: "week",
+          }),
+          createMockColumn({ name: "offset", base_type: "type/Integer" }),
+          createMockColumn({ name: "cohort_size", base_type: "type/Integer" }),
+          createMockColumn({ name: "retained", base_type: "type/Integer" }),
+          createMockColumn({ name: "avg_events", base_type: "type/Float" }),
+        ],
+        rows: [
+          ["2026-01-04T00:00:00Z", 0, 10, 10, 3],
+          ["2026-01-04T00:00:00Z", 1, 10, 5, 2],
+        ],
+      }),
+    });
+
+    it("asks whether people keep coming back, by week, with no breakout", async () => {
+      setup({ initialRoute: COHORTS_ROUTE });
+
+      expect(
+        await screen.findByRole("heading", {
+          name: "Do people keep coming back?",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", {
+          name: "Cohort retention analysis on Events",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "by week" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Count people")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Break out" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("can run by day, week or month", async () => {
+      const { router } = setup({ initialRoute: COHORTS_ROUTE });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "by week" }),
+      );
+
+      expect(
+        (await screen.findAllByRole("option")).map(
+          (option) => option.textContent,
+        ),
+      ).toEqual(["Day", "Week", "Month"]);
+
+      await userEvent.click(screen.getByRole("option", { name: "Month" }));
+
+      expect(
+        await screen.findByRole("button", { name: "by month" }),
+      ).toBeInTheDocument();
+      expect(getStoredSettings(router)).toEqual({ granularity: "month" });
+    });
+
+    it("shows the result as a cohort table", async () => {
+      setup({ initialRoute: COHORTS_ROUTE, dataset: COHORTS_DATASET });
+
+      const table = await screen.findByRole("table", { name: "Cohorts" });
+
+      expect(
+        within(table)
+          .getAllByRole("columnheader")
+          .map((header) => header.textContent),
+      ).toEqual(["Cohort", "Initial count", "Week 0", "Week 1"]);
+      expect(
+        within(table)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent),
+      ).toEqual(["10", "100%", "50%"]);
+    });
+
+    it("opens with the setup panel, where any event starts a cohort and counts as returning", async () => {
+      setup({ initialRoute: COHORTS_ROUTE });
+
+      const panel = await screen.findByRole("region", { name: "Setup" });
+
+      expect(
+        within(
+          within(panel).getByRole("group", {
+            name: "What marks the start of a cohort?",
+          }),
+        ).getByText("Any event"),
+      ).toBeInTheDocument();
+      expect(
+        within(
+          within(panel).getByRole("group", {
+            name: "What do they have to do to count as returning?",
+          }),
+        ).getByText("Any event"),
+      ).toBeInTheDocument();
+      expect(
+        within(panel).getByRole("radio", { name: "In that week" }),
+      ).toBeChecked();
+    });
+
+    it("reruns the analysis with a changed return rule, and keeps it in the URL", async () => {
+      const { router } = setup({ initialRoute: COHORTS_ROUTE });
+      await waitFor(() => expect(getRunRequests()).toHaveLength(1));
+
+      await userEvent.click(
+        await screen.findByRole("radio", { name: "In that week or later" }),
+      );
+
+      await waitFor(() => expect(getRunRequests()).toHaveLength(2));
+      expect(getStoredSettings(router)).toEqual({
+        "cohorts.return_rule": "or-later",
+      });
     });
   });
 

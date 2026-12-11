@@ -19,6 +19,7 @@ export const getAnalysisKindInfo = (
   match(kind)
     .returnType<AnalysisKindInfo>()
     .with("habit", () => ({ kind, name: t`Habit`, icon: "history" }))
+    .with("cohorts", () => ({ kind, name: t`Cohort retention`, icon: "grid" }))
     .exhaustive();
 
 /** Every kind of analysis, in the order menus list them. */

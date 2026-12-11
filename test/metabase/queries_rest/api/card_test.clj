@@ -7021,8 +7021,8 @@
           (is (pos? retained))
           (is (= retained (count people)))
           (testing "each of them once"
-            ;; The person comes after the period and the four columns the planner adds.
-            (is (= retained (count (distinct (map #(nth % 5) people)))))))))))
+            ;; The person comes after the period and the three columns the planner adds.
+            (is (= retained (count (distinct (map #(nth % 4) people)))))))))))
 
 (deftest card-write-entity-id-test
   (testing "PUT and DELETE /api/card/:id accept an entity id"

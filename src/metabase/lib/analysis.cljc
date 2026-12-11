@@ -228,11 +228,15 @@
         (lib/breakout (lib/with-temporal-bucket cohort granularity))
         (lib/breakout offset))))
 
-(defn- cohort-returned-actors
-  "The rows of `actors-query`, from [[cohort-actors]], where the person came back."
-  [actors-query]
+(defn- cohort-drill->mbql
+  "The query `drill` asks for, from `actors-query`, from [[cohort-actors]]: only the people who came back."
+  [actors-query drill]
   (let [[_period _cohort _offset _events returned] (lib/returned-columns actors-query)]
-    (lib/filter actors-query (lib/= returned 1))))
+    (-> actors-query
+        (lib/filter (lib/= returned 1))
+        (drill->mbql drill)
+        ;; It is 1 in every row that is left.
+        (lib/remove-field -1 returned))))
 
 (defmethod ->mbql :cohorts
   [{:keys [base-query granularity drill]
@@ -271,5 +275,5 @@
                         (throw (ex-info "unsupported return rule" {:return-rule return-rule})))
         actors-query  (cohort-actors periods starts returns last-returns granularity)]
     (if drill
-      (drill->mbql (cohort-returned-actors actors-query) drill)
+      (cohort-drill->mbql actors-query drill)
       (cohort-cells actors-query granularity))))

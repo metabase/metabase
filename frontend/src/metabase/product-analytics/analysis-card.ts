@@ -17,18 +17,23 @@ export type AnalysisCard = Pick<
   "name" | "type" | "visualization_settings" | "product_analysis"
 > & { display: CardDisplayType };
 
-type GetProductAnalysisOptions = {
-  kind: ProductAnalyticsKind;
-  settings: AnalysisSettingsByKind[ProductAnalyticsKind];
+type GetProductAnalysisOptions<K extends ProductAnalyticsKind> = {
+  kind: K;
+  settings: AnalysisSettingsByKind[K];
 };
 
 /** The analysis to save: its kind and its saved settings. */
-export const getProductAnalysis = ({
+export const getProductAnalysis = <K extends ProductAnalyticsKind>({
   kind,
   settings,
-}: GetProductAnalysisOptions): ProductAnalysis => {
-  const savedSettings = _.omit(settings, ...UNSAVED_SETTING_KEYS);
-  return { kind, ...savedSettings };
+}: GetProductAnalysisOptions<K>): ProductAnalysis => {
+  const analysis: unknown = {
+    kind,
+    ..._.omit(settings, ...UNSAVED_SETTING_KEYS),
+  };
+  // A kind's saved settings are the other keys of its analysis. TypeScript
+  // can't pair a generic kind with its member of the union.
+  return analysis as ProductAnalysis;
 };
 
 type BuildAnalysisCardOptions = {

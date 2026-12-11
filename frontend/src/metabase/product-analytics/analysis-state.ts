@@ -8,10 +8,10 @@ import { getDateFilterClause } from "metabase/querying/filters/utils/dates";
 import * as Lib from "metabase-lib";
 import type { ProductAnalyticsKind } from "metabase-types/api";
 
+import { getAnalysisConfig } from "./analyses/config";
 import type { AnalysisSettingsByKind } from "./analyses/types";
 import { findColumnByUniqueKey } from "./columns";
 import { parseDateRange } from "./date-range";
-import { readEventDefinition } from "./event-definition";
 
 type AnalysisStateOptions<K extends ProductAnalyticsKind> = {
   kind: K;
@@ -61,7 +61,7 @@ export function getAnalysisState<K extends ProductAnalyticsKind>({
   kind,
   settings,
   baseQuery,
-}: AnalysisStateOptions<K>): Lib.AnalysisState {
+}: AnalysisStateOptions<K>): Lib.AnalysisStateByKind[K] {
   const timestampColumn = getRoleColumn(
     baseQuery,
     "columns.timestamp",
@@ -72,8 +72,7 @@ export function getAnalysisState<K extends ProductAnalyticsKind>({
     "columns.person",
     settings["columns.person"],
   );
-  return {
-    kind,
+  return getAnalysisConfig(kind).getPlannerState(settings, {
     base_query: Lib.filter(
       baseQuery,
       STAGE_INDEX,
@@ -82,12 +81,6 @@ export function getAnalysisState<K extends ProductAnalyticsKind>({
     "columns.person": Lib.columnUniqueKey(personColumn),
     "columns.timestamp": Lib.columnUniqueKey(timestampColumn),
     granularity: settings.granularity,
-    breakout:
-      settings.breakout !== null
-        ? Lib.fromJsBreakoutClause(settings.breakout)
-        : null,
     drill: settings.drill,
-    "habit.active": readEventDefinition(settings["habit.active"]),
-    "habit.values": settings["habit.values"],
-  };
+  });
 }

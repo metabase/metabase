@@ -416,7 +416,7 @@
                              [:= {} [:field {} "offset"] 2]]}
               (last (:stages query))))
       (testing "with the period, what the planner knows about them in it, and their row in the people table"
-        (is (= ["CREATED_AT" "cohort" "offset" "events" "returned" "USER_ID"
+        (is (= ["CREATED_AT" "cohort" "offset" "events" "USER_ID"
                 "ADDRESS" "EMAIL" "PASSWORD" "NAME" "CITY" "LONGITUDE" "STATE"
                 "SOURCE" "BIRTH_DATE" "ZIP" "LATITUDE" "CREATED_AT_2"]
                (map :name (lib/returned-columns query))))))

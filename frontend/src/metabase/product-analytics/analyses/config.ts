@@ -4,6 +4,7 @@ import {
 } from "metabase/viz-core";
 import type { ProductAnalyticsKind } from "metabase-types/api";
 
+import { COHORTS_CONFIG } from "./cohorts";
 import { HABIT_CONFIG } from "./habit";
 import type {
   AnalysisConfig,
@@ -15,6 +16,7 @@ const ANALYSIS_CONFIGS: {
   [K in ProductAnalyticsKind]: AnalysisConfig<K>;
 } = {
   habit: HABIT_CONFIG,
+  cohorts: COHORTS_CONFIG,
 };
 
 export const getAnalysisConfig = <K extends ProductAnalyticsKind>(

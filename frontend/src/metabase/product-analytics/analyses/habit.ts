@@ -1,6 +1,7 @@
 import { msgid, ngettext, t } from "ttag";
 
 import type { SegmentedControlItem } from "metabase/ui";
+import * as Lib from "metabase-lib";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
   HabitAnalysisValues,
@@ -12,7 +13,7 @@ import { getTableQuery } from "../base-query";
 import { getBreakout, getBreakoutName } from "../breakout";
 import { SegmentedControlWidget } from "../components/SegmentedControlWidget";
 import { EventDefinitionWidget } from "../components/event-definition/EventDefinitionWidget";
-import { isJsEventDefinition } from "../event-definition";
+import { isJsEventDefinition, readEventDefinition } from "../event-definition";
 
 import { getCommonSettings } from "./common-settings";
 import {
@@ -39,6 +40,8 @@ const getHabitValuesItems = (): SegmentedControlItem<HabitAnalysisValues>[] => [
 const HABIT_OPTIONS: CommonSettingsOptions = {
   counting: ["person"],
   granularity: ["day", "week"],
+  defaultGranularity: "day",
+  breakout: true,
 };
 
 const getPeriodsTitle = (granularity: ProductAnalysisGranularity) =>
@@ -85,6 +88,16 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
       getProps: () => ({ data: getHabitValuesItems() }),
     }),
   },
+  getPlannerState: (settings, commonState) => ({
+    ...commonState,
+    kind: "habit",
+    "habit.active": readEventDefinition(settings["habit.active"]),
+    "habit.values": settings["habit.values"],
+    breakout:
+      settings.breakout !== null
+        ? Lib.fromJsBreakoutClause(settings.breakout)
+        : null,
+  }),
   getTitle: ({ granularity }) =>
     granularity === "week"
       ? t`How many weeks did people show up?`

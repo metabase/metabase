@@ -2,6 +2,7 @@ import type { CompleteSettingDefinitions } from "metabase/viz-core";
 import type * as Lib from "metabase-lib";
 import type {
   CardDisplayType,
+  CohortsAnalysis,
   CommonProductAnalysis,
   HabitAnalysis,
   ProductAnalysisCounting,
@@ -29,23 +30,29 @@ export type CommonSettings = CommonProductAnalysis & {
   drill: Lib.AnalysisDrill | null;
 };
 
-/**
- * The values a kind of analysis offers for each common setting. The first of
- * each is the default.
- */
+/** What a kind of analysis offers for each common setting. */
 export type CommonSettingsOptions = {
+  /** The first is the default. */
   counting: readonly [ProductAnalysisCounting, ...ProductAnalysisCounting[]];
-  granularity: readonly [
-    ProductAnalysisGranularity,
-    ...ProductAnalysisGranularity[],
-  ];
+  /** In the order the toolbar lists them. */
+  granularity: readonly ProductAnalysisGranularity[];
+  defaultGranularity: ProductAnalysisGranularity;
+  /** Whether the analysis can be broken out by a column. */
+  breakout: boolean;
 };
 
 export type HabitSettings = CommonSettings &
   Pick<HabitAnalysis, "habit.active" | "habit.values">;
 
+export type CohortsSettings = CommonSettings &
+  Pick<
+    CohortsAnalysis,
+    "cohorts.start" | "cohorts.return" | "cohorts.return_rule"
+  >;
+
 export type AnalysisSettingsByKind = {
   habit: HabitSettings;
+  cohorts: CohortsSettings;
 };
 
 export type AnalysisSettingDefinitions<TSettings> = CompleteSettingDefinitions<
@@ -65,6 +72,14 @@ export type ColorSlot = {
 export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   options: CommonSettingsOptions;
   settings: AnalysisSettingDefinitions<AnalysisSettingsByKind[K]>;
+  /**
+   * What the planner builds the query from: `commonState`, with the kind's
+   * own settings as the planner reads them.
+   */
+  getPlannerState: (
+    settings: AnalysisSettingsByKind[K],
+    commonState: Lib.CommonAnalysisState,
+  ) => Lib.AnalysisStateByKind[K];
   getTitle: (settings: AnalysisSettingsByKind[K]) => string;
   getDisplay: (settings: AnalysisSettingsByKind[K]) => CardDisplayType;
   /** The chart settings the analysis derives, with the picked colors. */
