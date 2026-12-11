@@ -9,7 +9,9 @@ Whether the current user may do something is decided by the backend. The fronten
 never from a guess in a component. An entity's flag and its endpoint never disagree: when the flag is false the
 endpoint answers 403, and when it is true the endpoint accepts the request, unless the request changes something that
 needs more than the flag covers (`mi/can-update?`, below). A user's `can_create_<entities>` flag is the exception: it
-leaves out the read-only state of remote sync, which the frontend's `canCreate<X>` selector adds.
+says whether the user may create some entity of the kind. It leaves out the read-only state of remote sync, which the
+frontend's `canCreate<X>` selector adds, and the permissions that a particular request needs, such as those on a
+transform's source and target, which `mi/can-create?` checks.
 
 ## Backend
 
@@ -24,8 +26,8 @@ leaves out the read-only state of remote sync, which the frontend's `canCreate<X
 - A `can_create_<entities>` boolean in the `:permissions` of `GET /api/user/current` exists only when the frontend
   cannot compute the create from what `GET /api/user/current` already returns: `is_superuser`, `is_data_analyst` and
   the existing permission flags. Do not add one per entity by default. `can_create_transforms` is such a flag: it needs
-  the transforms permission on some database, which the current user does not otherwise carry. A user flag ignores the
-  remote sync worktree, which the frontend combines in.
+  the transforms permission on some database, which no other field of `GET /api/user/current` reports. A user flag
+  leaves out the read-only state of remote sync, which the frontend's `canCreate<X>` selector adds.
 - A key is a batched hydration and answers a whole list in a fixed number of queries (`backend-model-rules`,
   "Statement counts").
 - A test pins the agreement: for each value of the key, it calls the endpoint and asserts the status (403 when the key

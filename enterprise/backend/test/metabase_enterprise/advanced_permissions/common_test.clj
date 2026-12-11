@@ -83,7 +83,7 @@
                         (user-permissions :crowberto))))))))
 
 (deftest can-create-transforms-follows-advanced-permissions-feature-test
-  (testing "can_create_transforms pauses for a data analyst once advanced-permissions is gone"
+  (testing "current-user-can-create-transforms? pauses for a data analyst once advanced-permissions is gone"
     (perms.test-util/with-data-analyst-role! (mt/user->id :rasta)
       (mt/with-restored-data-perms!
         (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)

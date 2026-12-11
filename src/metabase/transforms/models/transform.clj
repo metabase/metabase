@@ -271,7 +271,8 @@
 
 (defn current-user-can-create-transforms?
   "Whether the current user is a superuser, or an entitled data analyst with the transforms permission on a Database
-  other than the audit one. Ignores whether transforms are enabled and whether synced content is read-only."
+  other than the audit one. Ignores whether transforms are enabled or licensed, whether synced content is read-only,
+  and the permissions that a particular transform's source and target need."
   []
   (boolean
    (or api/*is-superuser?*
