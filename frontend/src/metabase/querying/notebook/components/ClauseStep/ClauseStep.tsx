@@ -2,6 +2,7 @@ import type { JSX, ReactNode } from "react";
 
 import { Icon } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
+import type * as Lib from "metabase-lib";
 
 import type { ExpressionPillRename } from "../ExpressionStep/ExpressionPill";
 import {
@@ -31,6 +32,7 @@ type RenderPopoverOpts<T> = {
 };
 
 type InlineItem = {
+  clause: Lib.Clause;
   name: string;
   isActive: boolean;
   onOpen: () => void;
@@ -123,6 +125,7 @@ export const ClauseStep = <T,>({
               <InlineClauseItem
                 key={index}
                 index={index}
+                clause={inlineItem.clause}
                 color={color}
                 name={inlineItem.name}
                 readOnly={readOnly}
