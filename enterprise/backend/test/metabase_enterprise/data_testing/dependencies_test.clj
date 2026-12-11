@@ -815,9 +815,12 @@
             (is (nil? (summary (assoc saved-test id-key Integer/MAX_VALUE))))))))))
 
 (deftest missing-database-dependencies-test
-  (testing "a saved test whose subject's Database is gone, as a concurrent delete leaves it, depends on its subject alone"
+  (testing (str "a saved test whose subject's Database is gone, as a concurrent delete leaves it, depends on its "
+                "subject alone")
     (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}
-                   :model/CardTest saved-test    {:card_id card-id :inputs [(rows-input {:name "ORDERS"})] :expectations []}]
+                   :model/CardTest saved-test    {:card_id      card-id
+                                                  :inputs       [(rows-input {:name "ORDERS"})]
+                                                  :expectations []}]
       (let [dependencies-on (fn [database-id]
                               (let [spec       (assoc (data-testing.models/saved-test-spec :model/CardTest)
                                                       :database-id (constantly database-id))

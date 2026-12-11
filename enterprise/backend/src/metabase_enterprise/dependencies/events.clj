@@ -104,9 +104,9 @@
   (remove nil? [previous-object object]))
 
 (defn- dependency-columns
-  "The columns under `spec-key` of every entity spec, as `{entity-type {key columns}}`. Under `spec-key`, the spec of
-  `dependent-type` maps each entity type to a value: `(key-of dependent-type value)` is the key of its columns, and
-  `(columns-of value)` the columns."
+  "The columns under `spec-key` of every entity spec, as `{entity-type {key columns}}`. Where the spec of an entity
+  type `d` maps, under `spec-key`, an entity type `t` to a value `v`, the result holds `(columns-of v)` at
+  `[t (key-of d v)]`."
   [spec-key key-of columns-of]
   (reduce (fn [acc dependent-type]
             (reduce-kv (fn [acc entity-type value]
@@ -302,7 +302,8 @@
   - what reads the entity's output, when the output changes;
   - its part owners before and after the update, and what reads a Field's remaps, when a part column changes;
   - the data apps of the collections that a Card or an Action leaves and enters;
-  - its dependents whose specs name a changed column, directly or through a dependency between them;
+  - its direct dependents whose specs name a changed column or, if the entity is written with its parts, its type;
+    and its dependents through an entity of a third type, when their specs name a changed column;
   - what reads a Database's default schema, when the default schema changes;
   - what reads the remap of a Dimension or of the Field of FieldValues, when the remap changes."
   [batched :- Marks
@@ -371,7 +372,8 @@
     (models.dependency-status/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids))
   (doseq [[[dependent-type via-type] type->ids] dependents-via-changes
           [entity-type entity-ids]             type->ids]
-    (models.dependency-status/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids via-type))
+    (models.dependency-status/mark-dependents-dependency-statuses-stale!
+     dependent-type entity-type entity-ids via-type))
   (when (seq default-schema-databases)
     (doseq [entity-type (dependencies/entity-types)
             :let        [reads-default-schema-of (:reads-default-schema-of (dependencies/entity-spec entity-type))]

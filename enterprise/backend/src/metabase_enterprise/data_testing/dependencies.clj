@@ -171,7 +171,7 @@
 
 (mu/defn saved-test-spec :- dependencies/Spec
   "The dependencies spec of the saved-test model `model`, whose saved-test spec is `test-spec`."
-  [model                                                                              :- :keyword
+  [model                                                                               :- :keyword
    {:keys [test-type subject-key database-columns database-columns-via] :as test-spec} :- :map]
   {:type                    (test-type->entity-type test-type)
    :dependent-only?         true
