@@ -28,6 +28,7 @@ type DraftRun = {
   source: string;
   formula: string;
   name: string;
+  customName: string | undefined;
   suggestedName?: string;
   previewQuery: Lib.Query | null;
 };
@@ -164,13 +165,14 @@ export function useExpressionDraft({
       if (isStale) {
         return false;
       }
+      const customName = customNameRef.current;
       const draft = getExpressionDraftQuery(
         query,
         stageIndex,
         target,
         { clause: expressionClause, formula },
         initialDraft.hasCustomName,
-        customNameRef.current ?? suggestedName,
+        customName ?? suggestedName,
       );
       if (draft == null) {
         return false;
@@ -188,6 +190,7 @@ export function useExpressionDraft({
         source: display,
         formula,
         name: draft.name,
+        customName,
         suggestedName,
         previewQuery,
       });
@@ -290,7 +293,10 @@ export function useExpressionDraft({
   }, [draftPreview]);
 
   const shownSource = lastRun?.source ?? initialDraft?.source;
-  const isPreviewOutdated = initialDraft !== null && source !== shownSource;
+  const isRenamedAfterRun =
+    lastRun !== null && customName !== lastRun.customName;
+  const isPreviewOutdated =
+    initialDraft !== null && (source !== shownSource || isRenamedAfterRun);
   // the preview keeps one refresh while the formula changes, and it runs the latest one
   const runLatest = useLatest(() => run(source));
   const refreshPreview = useCallback(() => runLatest.current(), [runLatest]);
@@ -300,13 +306,15 @@ export function useExpressionDraft({
 
   /**
    * Mod+Enter: Run a changed formula. Shows the last Run again while the query is the
-   * one that it was compiled against, and runs the formula again after a query change.
+   * one that it was compiled against, and runs the formula again after a query change or
+   * a rename.
    */
   const submit = () => {
     const action = getAction(source, lastRun);
     const isLastRunCurrent =
       action === "done" &&
       lastRun != null &&
+      !isRenamedAfterRun &&
       isSameQuery(lastRun.baseQuery, query);
     if (isLastRunCurrent) {
       if (lastRun.previewQuery != null) {

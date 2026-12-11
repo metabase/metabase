@@ -1,22 +1,10 @@
-import { t } from "ttag";
+import type { ReactElement } from "react";
 
 import { Flex, Loader, Text } from "metabase/ui";
-import type { RawSeries } from "metabase-types/api";
 
-import { OutdatedPreview } from "./OutdatedPreview";
 import { PreviewRefreshButton } from "./PreviewRefreshButton";
-import { PreviewTable } from "./PreviewTable";
-
-export type PreviewResult =
-  | { type: "empty" }
-  | { type: "table"; series: RawSeries; calculatedStart: number };
-
-export type LoadedContent = PreviewResult | { type: "error"; message: string };
-
-export type PreviewContent =
-  | LoadedContent
-  | { type: "loading"; lastResult: PreviewResult | null }
-  | { type: "stale"; lastResult: PreviewResult | null };
+import { PreviewResultFrame } from "./PreviewResultFrame";
+import type { PreviewContent } from "./types";
 
 type PreviewContentViewProps = {
   content: PreviewContent;
@@ -28,7 +16,7 @@ export function PreviewContentView({
   content,
   onRefresh,
   onRetry,
-}: PreviewContentViewProps) {
+}: PreviewContentViewProps): ReactElement {
   switch (content.type) {
     case "loading":
       if (content.lastResult === null) {
@@ -38,46 +26,28 @@ export function PreviewContentView({
           </Flex>
         );
       }
-      return (
-        <OutdatedPreview isLoading>
-          <PreviewResultView result={content.lastResult} />
-        </OutdatedPreview>
-      );
+      return <PreviewResultFrame result={content.lastResult} state="loading" />;
     case "stale":
       return (
-        <OutdatedPreview onRefresh={onRefresh}>
-          {content.lastResult !== null ? (
-            <PreviewResultView result={content.lastResult} />
-          ) : null}
-        </OutdatedPreview>
+        <PreviewResultFrame
+          result={content.lastResult}
+          state="stale"
+          onRefresh={onRefresh}
+        />
       );
     case "error":
       return (
         <Flex align="center" justify="space-between" gap="md" px="md" py="sm">
-          <Text c="feedback-negative" fz="sm">
+          <Text c="feedback-negative" fz="sm" role="alert">
             {content.message}
           </Text>
-          {onRetry !== undefined && <PreviewRefreshButton onClick={onRetry} />}
+          {content.isRetryable && onRetry !== undefined && (
+            <PreviewRefreshButton onClick={onRetry} />
+          )}
         </Flex>
       );
     case "empty":
     case "table":
-      return <PreviewResultView result={content} />;
+      return <PreviewResultFrame result={content} state="current" />;
   }
-}
-
-function PreviewResultView({ result }: { result: PreviewResult }) {
-  if (result.type === "empty") {
-    return (
-      <Text c="text-secondary" fz="sm" px="md" py="sm">
-        {t`No results`}
-      </Text>
-    );
-  }
-  return (
-    <PreviewTable
-      series={result.series}
-      calculatedStart={result.calculatedStart}
-    />
-  );
 }

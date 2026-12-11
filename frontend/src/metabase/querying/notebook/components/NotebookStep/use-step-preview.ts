@@ -13,7 +13,10 @@ type DraftQuery = {
 
 type StepPreviewState = {
   isOpen: boolean;
-  /** A new run id makes the open preview load its query again. */
+  /**
+   * A new run id makes the open preview show the step's query as it is now. A custom
+   * column preview sends a request only when that query differs from the shown one.
+   */
   runId: number;
   draft: DraftQuery | null;
   draftRefresh: (() => void) | null;
@@ -126,6 +129,6 @@ export function useStepPreview(step: NotebookStep) {
     draftRefresh: state.draftRefresh,
     draftPreview,
     open: () => dispatch({ type: "open" }),
-    close: () => dispatch({ type: "close" }),
+    close: draftPreview.close,
   };
 }

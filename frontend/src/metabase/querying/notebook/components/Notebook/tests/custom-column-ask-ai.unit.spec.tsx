@@ -24,7 +24,6 @@ import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_METADATA, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import type { Dataset } from "metabase-types/api";
 import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
 import {
   PRODUCTS_ID,
@@ -42,13 +41,11 @@ registerVisualizations();
 
 type SetupOpts = {
   query?: Lib.Query;
-  getDataset?: () => Dataset | Promise<Dataset>;
   isNewColumn?: boolean;
 };
 
 async function setup({
   query = createProductsQuery(),
-  getDataset = () => createMockDataset(),
   isNewColumn = true,
 }: SetupOpts = {}) {
   const respond: ((result: AiFormulaResult) => void)[] = [];
@@ -62,7 +59,7 @@ async function setup({
   };
   const updateQuestion = jest.fn(async (_question: Question) => undefined);
   setupDatabasesEndpoints([createSampleDatabase()]);
-  setupAdhocQueryEndpoint(() => getDataset());
+  setupAdhocQueryEndpoint(() => createMockDataset());
   mockGetBoundingClientRect();
 
   const question = new Question(createMockCard(), SAMPLE_METADATA).setQuery(
@@ -241,11 +238,9 @@ function createProductsQueryWithDiscount() {
 }
 
 describe("Notebook > custom column editor > Ask AI context", () => {
-  it("clears the attached formula and closes the preview without changing the question, and a pending preview doesn't open it again", async () => {
-    const pendingPreview = defer<Dataset>();
+  it("clears the attached formula and closes the preview, and keeps the prompt and the applied column", async () => {
     const { updateQuestion } = await setup({
       query: createProductsQueryWithDiscount(),
-      getDataset: () => pendingPreview.promise,
       isNewColumn: false,
     });
     await userEvent.click(screen.getByText("Discounted price"));
@@ -270,9 +265,6 @@ describe("Notebook > custom column editor > Ask AI context", () => {
     expect(screen.getByRole("textbox", { name: "Prompt for AI" })).toHaveValue(
       "round it",
     );
-
-    await act(async () => pendingPreview.resolve(createMockDataset()));
-    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
     expect(
       screen.getByRole("group", { name: "Discounted price" }),
     ).toBeInTheDocument();

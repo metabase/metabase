@@ -4,12 +4,6 @@ import { sampleRowIndexes } from "./sample-rows";
 
 const COUNT = 10;
 
-function sampleTwice(rows: RowValues[], resultStart: number) {
-  const first = sampleRowIndexes(rows, resultStart, COUNT);
-  const second = sampleRowIndexes(structuredClone(rows), resultStart, COUNT);
-  return { first, second };
-}
-
 describe("sampleRowIndexes", () => {
   it("returns every row in query order when there are no more rows than the count", () => {
     const rows = [
@@ -97,15 +91,13 @@ describe("sampleRowIndexes", () => {
       index % 5 === 0 ? null : `group ${index % 23}`,
     ]);
 
-    const { first, second } = sampleTwice(rows, 1);
+    const first = sampleRowIndexes(rows, 1, COUNT);
+    const second = sampleRowIndexes(structuredClone(rows), 1, COUNT);
 
     expect(second).toEqual(first);
-    expect(second.map((index) => rows[index][0])).toEqual(
-      first.map((index) => rows[index][0]),
-    );
   });
 
-  it("keeps the same composite keys in the same order for the same result", () => {
+  it("keeps composite keys in query order while it alternates the outcomes", () => {
     // order id and line number form the key, then price and a calculated discount
     const rows = Array.from({ length: 200 }, (_, index) => [
       Math.floor(index / 4) + 1,
@@ -114,17 +106,26 @@ describe("sampleRowIndexes", () => {
       (index * 13) % 97 > 50 ? "discount" : "full price",
     ]);
 
-    const { first, second } = sampleTwice(rows, 3);
-    const getKeys = (indexes: number[]) =>
-      indexes.map((index) => rows[index].slice(0, 2));
-
-    expect(getKeys(second)).toEqual(getKeys(first));
-    expect(new Set(first.map((index) => rows[index][3]))).toEqual(
-      new Set(["discount", "full price"]),
+    const keys = sampleRowIndexes(rows, 3, COUNT).map((index) =>
+      rows[index].slice(0, 2),
     );
+
+    // full price rows come first (0-3, 8-11), discount rows next (4-7, 12-15)
+    expect(keys).toEqual([
+      [1, 1],
+      [1, 2],
+      [1, 3],
+      [1, 4],
+      [2, 1],
+      [2, 2],
+      [2, 3],
+      [2, 4],
+      [3, 1],
+      [4, 1],
+    ]);
   });
 
-  it("picks the same rows in the same order for grouped rows without a key, including duplicates", () => {
+  it("picks grouped rows without a key in query order, also repeated rows", () => {
     // a summarized source: a breakout, a count, and a calculated column, with repeated rows
     const rows = Array.from({ length: 120 }, (_, index) => [
       `2024-0${(index % 3) + 1}`,
@@ -132,12 +133,9 @@ describe("sampleRowIndexes", () => {
       index % 6 > 2 ? "high" : "low",
     ]);
 
-    const { first, second } = sampleTwice(rows, 2);
+    const indexes = sampleRowIndexes(rows, 2, COUNT);
 
-    expect(second).toEqual(first);
-    expect(new Set(first).size).toBe(first.length);
-    expect(new Set(first.map((index) => rows[index][2]))).toEqual(
-      new Set(["high", "low"]),
-    );
+    expect(rows[6]).toEqual(rows[0]);
+    expect(indexes).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 9, 10]);
   });
 });

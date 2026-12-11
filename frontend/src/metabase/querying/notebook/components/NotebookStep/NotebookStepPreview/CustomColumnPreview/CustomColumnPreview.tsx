@@ -1,26 +1,27 @@
 import cx from "classnames";
-import { type ReactNode, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { t } from "ttag";
 
 import { useGetAdhocQueryQuery } from "metabase/api";
-import { Flex } from "metabase/ui";
+import visuallyHidden from "metabase/css/core/visually-hidden.module.css";
+import { Box, Flex } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type { Dataset } from "metabase-types/api";
 
-import { PREVIEW_BOX_CLASS_NAME, getPreviewErrorMessage } from "../utils";
+import { PREVIEW_BOX_CLASS_NAME } from "../utils";
 
 import S from "./CustomColumnPreview.module.css";
-import {
-  type LoadedContent,
-  type PreviewContent,
-  PreviewContentView,
-  type PreviewResult,
-} from "./PreviewContentView";
-import {
-  type CustomColumnPreviewSpec,
-  getCustomColumnPreviewData,
-} from "./custom-column-preview";
+import { PreviewContentView } from "./PreviewContentView";
+import type { CustomColumnPreviewSpec } from "./custom-column-preview";
+import { getContent, getLoadedContent } from "./preview-content";
+import type { PreviewContent, PreviewResult } from "./types";
 
 type CustomColumnPreviewProps = {
   preview: CustomColumnPreviewSpec;
@@ -58,12 +59,31 @@ export function CustomColumnPreview({
   }
 
   const content = getContent(isStale, isFetching, loadedContent, lastResult);
+  const isBusy = content.type === "loading" || content.type === "stale";
+  const boxRef = useRef<HTMLDivElement>(null);
+  // the refresh and retry buttons go away when the rows load, which drops their focus
+  const isFocusReturnPendingRef = useRef(false);
+  const withFocusReturn = (action: () => void) => () => {
+    isFocusReturnPendingRef.current =
+      boxRef.current?.contains(document.activeElement) ?? false;
+    action();
+  };
+  useEffect(() => {
+    if (isBusy || !isFocusReturnPendingRef.current) {
+      return;
+    }
+    isFocusReturnPendingRef.current = false;
+    if (document.activeElement === document.body) {
+      boxRef.current?.focus();
+    }
+  }, [content.type, isBusy]);
+
   return (
-    <PreviewBox>
+    <PreviewBox ref={boxRef} status={getStatusText(content)}>
       <PreviewContentView
         content={content}
-        onRefresh={onRefresh}
-        onRetry={refetch}
+        onRefresh={withFocusReturn(onRefresh)}
+        onRetry={withFocusReturn(refetch)}
       />
     </PreviewBox>
   );
@@ -73,78 +93,50 @@ export function CustomColumnPreviewError() {
   return (
     <PreviewBox>
       <PreviewContentView
-        content={{ type: "error", message: t`Could not fetch preview` }}
+        content={{
+          type: "error",
+          message: t`Could not fetch preview`,
+          isRetryable: false,
+        }}
       />
     </PreviewBox>
   );
 }
 
-function PreviewBox({ children }: { children: ReactNode }) {
+type PreviewBoxProps = {
+  ref?: Ref<HTMLDivElement>;
+  status?: string;
+  children: ReactNode;
+};
+
+function PreviewBox({ ref, status, children }: PreviewBoxProps) {
   return (
     <Flex
+      ref={ref}
       className={cx(S.root, PREVIEW_BOX_CLASS_NAME)}
       direction="column"
+      tabIndex={-1}
       data-testid="custom-column-preview"
     >
+      <Box
+        component="span"
+        role="status"
+        className={visuallyHidden.visuallyHidden}
+      >
+        {status}
+      </Box>
       {children}
     </Flex>
   );
 }
 
-function getContent(
-  isStale: boolean,
-  isFetching: boolean,
-  loadedContent: LoadedContent | null,
-  lastResult: PreviewResult | null,
-): PreviewContent {
-  if (isStale) {
-    return { type: "stale", lastResult };
+function getStatusText(content: PreviewContent) {
+  switch (content.type) {
+    case "stale":
+      return t`The preview is out of date`;
+    case "loading":
+      return t`Loading…`;
+    default:
+      return "";
   }
-  if (isFetching || loadedContent === null) {
-    return { type: "loading", lastResult };
-  }
-  return loadedContent;
-}
-
-/** Null until the query has a result. */
-function getLoadedContent(
-  preview: CustomColumnPreviewSpec,
-  question: Question,
-  result: Dataset | null,
-  error: unknown,
-): LoadedContent | null {
-  const errorMessage = getPreviewErrorMessage(error, result);
-  if (errorMessage !== null) {
-    return { type: "error", message: errorMessage };
-  }
-  if (result === null) {
-    return null;
-  }
-  const data = getCustomColumnPreviewData(
-    preview,
-    result.data.cols,
-    result.data.rows,
-  );
-  if (data === null) {
-    return { type: "error", message: t`Could not fetch preview` };
-  }
-  if (data.rows.length === 0) {
-    return { type: "empty" };
-  }
-  const { cols, rows, calculatedStart } = data;
-  return {
-    type: "table",
-    series: [
-      {
-        card: question.card(),
-        data: {
-          ...result.data,
-          cols,
-          rows,
-          results_metadata: { columns: cols },
-        },
-      },
-    ],
-    calculatedStart,
-  };
 }

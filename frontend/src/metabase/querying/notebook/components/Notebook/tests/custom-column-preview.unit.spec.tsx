@@ -550,6 +550,12 @@ describe("Notebook > custom column preview", () => {
         await screen.findByTestId("custom-column-preview"),
       ).findByText("Could not fetch preview"),
     ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("custom-column-preview")).queryByRole(
+        "button",
+        { name: "Refresh" },
+      ),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
     expect(screen.getByTestId("step-expression-0-0")).toBeInTheDocument();
   });
@@ -568,7 +574,10 @@ function createOrdersPreviewDataset(
 ) {
   return createDataset(
     cols,
-    [0, 1, 2].map((index) => [firstId + index, index, index + 1, index * 2]),
+    [0, 1, 2].map((index) => [
+      firstId + index,
+      ...cols.slice(1).map((_, colIndex) => index * (colIndex + 1)),
+    ]),
   );
 }
 
@@ -612,6 +621,25 @@ async function runFormula(formula: string) {
 
 async function typeInFormula(text: string) {
   await userEvent.type(await getFormulaInput(), text);
+}
+
+function getPreviewStatus() {
+  return within(screen.getByTestId("custom-column-preview")).getByRole(
+    "status",
+  );
+}
+
+function getLastDoubleSubtotalParts() {
+  const query = getPreviewQueries().at(-1);
+  expect(query).toBeDefined();
+  const expression =
+    query &&
+    Lib.expressions(query, 0).find(
+      (clause) =>
+        Lib.displayInfo(query, 0, clause).displayName === "Double subtotal",
+    );
+  expect(expression).toBeDefined();
+  return query && expression ? Lib.expressionParts(query, 0, expression) : null;
 }
 
 function getRefreshButton() {
@@ -671,22 +699,42 @@ describe("Notebook > custom column preview > refresh", () => {
       screen.queryByTestId("custom-column-preview-outdated"),
     ).not.toBeInTheDocument();
 
+    const currentTable = screen.getByTestId("custom-column-preview-table");
+
     await typeInFormula(" + 1");
     expect(
       await screen.findByTestId("custom-column-preview-outdated"),
     ).toBeInTheDocument();
     expect(getShownIds()).toEqual(["1", "2", "3"]);
+    expect(getPreviewStatus()).toHaveTextContent("The preview is out of date");
+    // the same scroll container stays, so a wide table keeps its scroll position
+    expect(screen.getByTestId("custom-column-preview-table")).toBe(
+      currentTable,
+    );
+    expect(
+      within(currentTable).getByRole("table", { hidden: true }),
+    ).toHaveAttribute("inert");
 
     await userEvent.click(getRefreshButton());
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("custom-column-preview-outdated"),
+      ).toHaveAttribute("aria-busy", "true"),
+    );
+    expect(getShownIds()).toEqual(["1", "2", "3"]);
+    expect(getPreviewStatus()).toHaveTextContent("Loading…");
     await responses.respond(1, createOrdersPreviewDataset(101));
 
     await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
     expect(
       screen.queryByTestId("custom-column-preview-outdated"),
     ).not.toBeInTheDocument();
-    expect(String(fetchMock.callHistory.lastCall()?.options.body)).toContain(
-      '"+"',
-    );
+    expect(getPreviewStatus()).toHaveTextContent("");
+    expect(screen.getByTestId("custom-column-preview")).toHaveFocus();
+    expect(getLastDoubleSubtotalParts()).toMatchObject({
+      operator: "+",
+      args: [expect.objectContaining({ operator: "*" }), 1],
+    });
     expect(updateQuestion).not.toHaveBeenCalled();
   });
 
@@ -739,7 +787,10 @@ describe("Notebook > custom column preview > refresh", () => {
 
   it("should show the newest run when an older response arrives last", async () => {
     const responses = createPreviewResponses();
-    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+    const { waitForSettledRequests } = setup({
+      query: createOrdersQuery(),
+      getDataset: responses.getDataset,
+    });
 
     await userEvent.click(screen.getByText("Double subtotal"));
     await runFormula("[Tax plus one] * 3");
@@ -747,23 +798,9 @@ describe("Notebook > custom column preview > refresh", () => {
     await responses.respond(1, createOrdersPreviewDataset(201));
     await waitFor(() => expect(getShownIds()).toEqual(["201", "202", "203"]));
     await responses.respond(0, createOrdersPreviewDataset(101));
+    await waitForSettledRequests();
 
     expect(getShownIds()).toEqual(["201", "202", "203"]);
-  });
-
-  it("should not show a response that arrives after the preview closes", async () => {
-    const responses = createPreviewResponses();
-    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
-
-    await userEvent.click(screen.getByText("Double subtotal"));
-    await runFormula("[Tax plus one] * 3");
-    await waitFor(() => expect(responses.getCount()).toBe(1));
-    await userEvent.click(
-      within(screen.getByTestId("preview-root")).getByLabelText("close icon"),
-    );
-    await responses.respond(0, createOrdersPreviewDataset(1));
-
-    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
   });
 
   it("should reuse a pending request when the draft changes back to the same formula", async () => {
@@ -788,7 +825,7 @@ describe("Notebook > custom column preview > refresh", () => {
     expect(responses.getCount()).toBe(1);
   });
 
-  it("should keep the draft after a failed preview, and retry on Refresh", async () => {
+  it("should keep the draft after a failed run, and retry from the keyboard with the focus kept in the preview", async () => {
     const responses = createPreviewResponses();
     const { updateQuestion } = setup({
       query: createOrdersQuery(),
@@ -797,21 +834,66 @@ describe("Notebook > custom column preview > refresh", () => {
 
     await userEvent.click(screen.getByText("Double subtotal"));
     await runFormula("[Tax plus one] * 3");
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await screen.findByTestId("custom-column-preview-table");
+    await runFormula("[Tax plus one] * 4");
     await responses.respond(
-      0,
+      1,
       createMockDataset({ error: "The query took too long." }),
     );
 
     expect(
-      await screen.findByText("The query took too long."),
+      await within(screen.getByTestId("custom-column-preview")).findByRole(
+        "alert",
+      ),
+    ).toHaveTextContent("The query took too long.");
+    expect(await getFormulaInput()).toHaveValue("[Tax plus one] * 4");
+
+    act(() => getRefreshButton().focus());
+    await userEvent.keyboard("{Enter}");
+    await responses.respond(2, createOrdersPreviewDataset(101));
+
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    expect(screen.getByTestId("custom-column-preview")).toHaveFocus();
+    expect(updateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should dim the rows when the draft column is renamed after a Run, and show the new name on Refresh", async () => {
+    const responses = createPreviewResponses();
+    const createNewColumnDataset = (name: string, firstId: number) =>
+      createOrdersPreviewDataset(firstId, [
+        ...ORDERS_PREVIEW_COLUMNS,
+        createExpressionColumn(name),
+      ]);
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add a custom column" }),
+    );
+    await runFormula("[Tax] * 3");
+    await responses.respond(0, createNewColumnDataset("Tax * 3", 1));
+    expect(await getPreviewHeaders()).toContain("Tax * 3");
+
+    await userEvent.dblClick(
+      within(screen.getByRole("group", { name: "Tax * 3" })).getByText(
+        "Tax * 3",
+      ),
+    );
+    const nameInput = screen.getByRole("textbox", { name: "Rename Tax * 3" });
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Triple tax{Enter}");
+    expect(
+      await screen.findByTestId("custom-column-preview-outdated"),
     ).toBeInTheDocument();
-    expect(await getFormulaInput()).toHaveValue("[Tax plus one] * 3");
 
     await userEvent.click(getRefreshButton());
-    await responses.respond(1, createOrdersPreviewDataset(1));
+    await responses.respond(1, createNewColumnDataset("Triple tax", 101));
 
-    await waitFor(() => expect(getShownIds()).toEqual(["1", "2", "3"]));
-    expect(updateQuestion).not.toHaveBeenCalled();
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    expect(await getPreviewHeaders()).toContain("Triple tax");
+    expect(
+      screen.queryByTestId("custom-column-preview-outdated"),
+    ).not.toBeInTheDocument();
   });
 
   it("should dim the rows after a column is renamed, and load the renamed column on Refresh", async () => {

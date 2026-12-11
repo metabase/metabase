@@ -21,13 +21,18 @@ import S from "./PreviewTable.module.css";
 type PreviewTableProps = {
   series: RawSeries;
   calculatedStart: number;
+  isInert?: boolean;
 };
 
 /**
  * The preview rows in the header and body cells of the data grid, with the column
  * formatting of a table question. Remapped columns show their stored values.
  */
-export function PreviewTable({ series, calculatedStart }: PreviewTableProps) {
+export function PreviewTable({
+  series,
+  calculatedStart,
+  isInert = false,
+}: PreviewTableProps) {
   const { rows } = series[0].data;
   const columns = useMemo(() => {
     const settings = getComputedSettingsForSeries(series);
@@ -58,7 +63,8 @@ export function PreviewTable({ series, calculatedStart }: PreviewTableProps) {
 
   return (
     <Box className={S.container} data-testid="custom-column-preview-table">
-      <table className={S.table}>
+      {/* inert on the table, not the container, so that an out-of-date table scrolls */}
+      <table className={S.table} inert={isInert}>
         <thead>
           <tr>
             {columns.map((column, index) => (

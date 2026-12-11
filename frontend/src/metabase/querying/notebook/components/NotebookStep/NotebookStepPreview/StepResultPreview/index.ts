@@ -1,1 +1,1 @@
-export { StepResultPreview, VisualizationPreview } from "./StepResultPreview";
+export { StepResultPreview } from "./StepResultPreview";

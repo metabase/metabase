@@ -76,7 +76,10 @@ function pickAtEvenSteps<T>(items: T[], count: number): T[] {
   return Array.from({ length: count }, (_, i) => items[Math.round(i * step)]);
 }
 
-/** One row per outcome, from the smallest to the largest value, and one empty result. */
+/**
+ * Up to `count` rows at even steps through the different values, from the smallest to the
+ * largest, and one empty result when there is one.
+ */
 function pickNumericSpread(
   rows: RowValues[],
   resultIndex: number,

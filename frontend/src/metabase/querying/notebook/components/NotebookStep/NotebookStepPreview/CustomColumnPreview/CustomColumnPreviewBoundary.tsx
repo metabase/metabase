@@ -12,7 +12,8 @@ type CustomColumnPreviewBoundaryProps = {
 
 /**
  * Shows the preview error instead of a preview that crashed. The caller decides how long
- * the crash lasts, so that a new run can show the preview again without a remount.
+ * the crash lasts, so that a new run can show the preview again without a new key on the
+ * step preview. The preview mounts again after a crash, without its last rows.
  */
 export function CustomColumnPreviewBoundary({
   hasCrashed,
