@@ -14,15 +14,14 @@ import {
   valueContent,
 } from "../nodes/nodes";
 
-import { findDraftAt, getDefaultStep, getInputs, readDraft } from "./read";
-import {
-  type ColumnPart,
-  type DraftLayout,
-  type DraftParts,
-  type DraftPos,
-  type DraftStep,
-  type ValuesPart,
-  isDraftStep,
+import { getDefaultStep, getInputs, readDraft } from "./read";
+import type {
+  ColumnPart,
+  DraftLayout,
+  DraftParts,
+  DraftPos,
+  DraftStep,
+  ValuesPart,
 } from "./types";
 
 const buildValuesPart = ({
@@ -182,22 +181,3 @@ export const setDraftValues = (
     { ...readDraft(draft), values, valuesPart: null },
     "value",
   );
-
-export const editClickedPart = (
-  editor: Editor,
-  node: PmNode,
-  nodePos: number,
-) => {
-  const step = isDraftStep(node.type.name) ? node.type.name : null;
-  const draft = findDraftAt(editor.state.doc.resolve(nodePos));
-  if (!step || !draft) {
-    return false;
-  }
-  return placeDraftInput(editor, draft, readDraft(draft), step);
-};
-
-export const placeCaretInField = (editor: Editor, index: number) => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  const input = draft ? getInputs(draft)[index] : undefined;
-  return input ? editor.commands.setTextSelection(input.to) : false;
-};

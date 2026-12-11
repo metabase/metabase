@@ -1,3 +1,5 @@
+import type { Editor } from "@tiptap/core";
+import type { Node as PmNode } from "@tiptap/pm/model";
 import { useEditor, useEditorState } from "@tiptap/react";
 import { useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useLatest } from "react-use";
@@ -5,6 +7,7 @@ import { useLatest } from "react-use";
 import {
   type DraftSuggestion,
   type ExtensionContext,
+  handleNodeClick,
   normalizeDocument,
   readTokens,
 } from "../../editor";
@@ -88,9 +91,15 @@ export const useFilterBarEditor = <F>({
   const context = useMemo(
     () => ({
       formatValues: (treeIndex: number, parts: FilterParts) =>
-        adapter.tree(treeIndex).formatValues(parts),
+        extensionContext.getAdapter().tree(treeIndex).formatValues(parts),
+      onNodeClick: (
+        editor: Editor,
+        node: PmNode,
+        pos: number,
+        event: MouseEvent,
+      ) => handleNodeClick(extensionContext, editor, node, pos, event),
     }),
-    [adapter],
+    [extensionContext],
   );
 
   return {

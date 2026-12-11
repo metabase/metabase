@@ -3,7 +3,6 @@ import { UndoRedo } from "@tiptap/extensions";
 
 import type { FilterBarAdapter, KeyHandler } from "../types";
 
-import { createDraftClick } from "./draft/plugins/click";
 import { createDraftKeys } from "./draft/plugins/keys";
 import { createDraftKeysBeforeSuggestion } from "./draft/plugins/keys-before-suggestion";
 import { createDraftLifecycle } from "./draft/plugins/lifecycle";
@@ -61,6 +60,5 @@ export const createEditorExtensions = <F>({
     createDraftSuggestion(context),
     createDraftKeysBeforeSuggestion(context),
     createDraftValuePicker(context),
-    createDraftClick(context),
   ];
 };
