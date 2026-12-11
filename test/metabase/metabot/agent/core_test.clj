@@ -2680,7 +2680,7 @@
             (let [details (get-in (turn-event! {}) [:data "event_details"])]
               (is (=? {"finish_reason"           "stop"
                        "steps"                   1
-                       "prompt_template"         "internal.selmer"
+                       "prompt_template"         "internal_v2.selmer"
                        "prompt_template_hash"    hex-64
                        "tools_hash"              hex-64
                        "tool_names"              #(and (seq %) (= % (sort %)) (some #{"search"} %))
@@ -2702,7 +2702,7 @@
             (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [_] (throw (ex-info "boom" {})))]
               (is (=? {"finish_reason"           "error"
                        "steps"                   1
-                       "prompt_template"         "internal.selmer"
+                       "prompt_template"         "internal_v2.selmer"
                        "prompt_template_hash"    hex-64
                        "tools_hash"              hex-64
                        "has_custom_instructions" false}

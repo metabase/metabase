@@ -186,7 +186,8 @@
       (let [internal     (profiles/get-profile :internal)
             internal-sql (profiles/get-profile :internal-sql)]
         (is (= :internal-sql (:name internal-sql)))
-        (is (= (:prompt-template internal) (:prompt-template internal-sql)))
+        (is (= "internal_v2.selmer" (:prompt-template internal)))
+        (is (= "internal.selmer" (:prompt-template internal-sql)))
         (is (= (disj (tool-names internal) "construct_notebook_query" "run_dashboard_card")
                (tool-names internal-sql)))))
     (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
