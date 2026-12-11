@@ -1794,14 +1794,16 @@
 (deftest ^:parallel create-card-with-type-and-dataset-test
   ;; Use `:rollback-only` like the sibling tests below. Otherwise, the two Cards created through the API
   ;; commit and leak into later tests that scan the Card table.
-  (t2/with-transaction [_ nil {:rollback-only true}]
-    (testing "can create a model using type"
-      (is (=? {:type "model"}
-              (mt/user-http-request :crowberto :post 200 "card" (assoc (card-with-name-and-query (mt/random-name))
-                                                                       :type :model)))))
-    (testing "default is a question"
-      (is (=? {:type "question"}
-              (mt/user-http-request :crowberto :post 200 "card" (card-with-name-and-query (mt/random-name))))))))
+  ;; Build the Cards before the transaction: `mt/id` must not create the test-data Database inside it.
+  (let [model-card    (assoc (card-with-name-and-query (mt/random-name)) :type :model)
+        question-card (card-with-name-and-query (mt/random-name))]
+    (t2/with-transaction [_ nil {:rollback-only true}]
+      (testing "can create a model using type"
+        (is (=? {:type "model"}
+                (mt/user-http-request :crowberto :post 200 "card" model-card))))
+      (testing "default is a question"
+        (is (=? {:type "question"}
+                (mt/user-http-request :crowberto :post 200 "card" question-card)))))))
 
 (deftest create-card-with-metric-type
   (mt/with-model-cleanup [:model/Card]
