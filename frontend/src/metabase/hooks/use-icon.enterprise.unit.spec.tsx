@@ -130,7 +130,7 @@ describe("useGetIcon (enterprise)", () => {
       ).toEqual({ name: "model" });
     });
 
-    it("should return official icon for official collection when remote sync is disabled and setting is on", () => {
+    it("should return official icon for official collection when remote sync is disabled and git-sync-mark-official is on", () => {
       const getIcon = createGetIcon({
         isRemoteSyncEnabled: false,
         isRemoteSyncMarkOfficial: true,
@@ -144,7 +144,7 @@ describe("useGetIcon (enterprise)", () => {
       });
     });
 
-    it("should return verified icon for verified model when remote sync is disabled and setting is on", () => {
+    it("should return verified icon for verified model when remote sync is disabled and git-sync-mark-official is on", () => {
       const getIcon = createGetIcon({
         isRemoteSyncEnabled: false,
         isRemoteSyncMarkOfficial: true,

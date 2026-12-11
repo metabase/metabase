@@ -81,7 +81,7 @@ describe("CollectionAuthorityLevelIcon", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("renders when remote sync is disabled and setting is on", () => {
+    it("renders when remote sync is disabled and git-sync-mark-official is on", () => {
       renderWithProviders(
         <CollectionAuthorityLevelIcon collection={OFFICIAL_COLLECTION} />,
         {

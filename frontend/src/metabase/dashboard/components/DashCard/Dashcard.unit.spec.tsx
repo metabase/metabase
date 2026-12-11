@@ -1423,7 +1423,7 @@ describe("DashCard", () => {
       expect(queryIcon("official_collection")).not.toBeInTheDocument();
     });
 
-    it("does not show the official badge when synced content is official", async () => {
+    it("does not show official badge when synced content is official", async () => {
       setupOfficial({ hasFeature: true, isSyncedContentOfficial: true });
 
       const caption = await screen.findByTestId("legend-caption");

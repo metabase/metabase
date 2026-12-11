@@ -1629,7 +1629,7 @@ describe("MainNavbar", () => {
   });
 
   describe("remote sync", () => {
-    it("should show synced collections in official collections section and keep library section while remote sync is enabled", async () => {
+    it("should show synced collections in official collections section and keep library section while synced content is official", async () => {
       await setupRemoteSync({ isRemoteSyncEnabled: true });
 
       const librarySection = screen.getByRole("section", { name: "Library" });
