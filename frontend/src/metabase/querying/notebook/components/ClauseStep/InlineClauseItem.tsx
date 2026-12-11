@@ -20,12 +20,7 @@ import { NotebookCellItem } from "../NotebookCell";
 
 import { ClauseStepDndItem } from "./ClauseStepDnd";
 import S from "./InlineClauseItem.module.css";
-
-const ACTIVE_COLORS: Partial<Record<ColorName, ColorName>> = {
-  "core-filter": "button-filled-filter-default",
-  // no summarize token is darker; this green is the next shade of the summarize color
-  "core-summarize": "button-filled-positive-default",
-};
+import { getEditedColor } from "./edited-color";
 
 type InlineClauseItemProps = {
   /** The position of a sortable clause. A draft has none. */
@@ -146,7 +141,7 @@ export function InlineClauseItem({
     <NotebookCellItem
       ref={pillRef}
       className={S.pill}
-      color={isActive ? (ACTIVE_COLORS[color] ?? color) : color}
+      color={isActive ? getEditedColor(color) : color}
       readOnly={readOnly}
       role={isFocusable ? "group" : undefined}
       tabIndex={isFocusable ? 0 : undefined}
