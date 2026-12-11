@@ -62,7 +62,11 @@ import {
 import { CONTAINER_WIDTH, DATA_BUCKET } from "../constants";
 import { LibraryPicker } from "../library-picker/LibraryPicker";
 import { SavedEntityPicker } from "../saved-entity-picker/SavedEntityPicker";
-import type { DataPickerDataType, SavedEntityType } from "../types";
+import type {
+  DataPickerDataType,
+  DataTypeInfoItem,
+  SavedEntityType,
+} from "../types";
 import { getDataTypes } from "../utils";
 
 // chooses a data source bucket (datasets / raw data (tables) / saved questions)
@@ -455,10 +459,7 @@ export class UnconnectedDataSelector extends Component<
     const { allLoading } = this.props;
     const loadedDatasets = prevProps.allLoading && !allLoading;
 
-    // Once datasets are queried with the search endpoint,
-    // this would hide the initial loading and view.
-    // If there is at least one dataset, DATA_BUCKER_STEP will be shown,
-    // otherwise, the picker will jump to the next step and present the regular picker
+    // Which step to open depends on the data types the search finds
     if (loadedDatasets) {
       await this.hydrateActiveStep();
     }
@@ -560,7 +561,9 @@ export class UnconnectedDataSelector extends Component<
 
   // With a single bucket, `skipSteps` opens it straight away, so there's no
   // bucket step to go back to
-  hasDataBucketChoice = (): boolean =>
+  hasDataBucketChoice = (): boolean => this.getUsableDataTypes().length > 1;
+
+  getUsableDataTypes = (): DataTypeInfoItem[] =>
     getDataTypes({
       hasModels: this.hasModels(),
       hasTables: this.props.canSelectTable,
@@ -568,7 +571,7 @@ export class UnconnectedDataSelector extends Component<
       hasMetrics: this.hasMetrics(),
       hasLibrary: this.hasLibrary(),
       hasNestedQueriesEnabled: this.props.hasNestedQueriesEnabled,
-    }).length > 1;
+    });
 
   isJoinStep(): boolean {
     return !this.props.canChangeDatabase;
@@ -623,10 +626,10 @@ export class UnconnectedDataSelector extends Component<
         await this.switchToStep(STEP_BY_CARD_TYPE[selectedCardType]);
       }
     } else if (
+      this.props.canSelectTable &&
       // Schema id is explicitly set when going through the New > Question/Model flow,
       // whereas we have to obtain it from the state when opening a saved question.
-      this.state.selectedSchemaId ||
-      this.state.selectedSchema?.id
+      (this.state.selectedSchemaId || this.state.selectedSchema?.id)
     ) {
       await this.switchToStep(TABLE_STEP);
     } else if (this.isJoinStep()) {
@@ -637,13 +640,20 @@ export class UnconnectedDataSelector extends Component<
         await this.switchToStep(SAVED_QUESTION_STEP, {}, false);
       } else {
         // query source is a table
-        await this.switchToStep(SCHEMA_STEP);
+        await this.switchToStep(
+          this.props.canSelectTable ? SCHEMA_STEP : DATA_BUCKET_STEP,
+        );
       }
-    } else if (!this.hasUsableSavedEntities()) {
-      await this.switchToStep(DATABASE_STEP);
     } else {
-      await this.switchToStep(DATA_BUCKET_STEP);
+      await this.switchToStep(this.getFreshPickStep());
     }
+  }
+
+  // Never flash a data types list with a single "Raw Data" option
+  getFreshPickStep(): DataSelectorStep {
+    return this.props.canSelectTable && !this.hasDataBucketChoice()
+      ? DATABASE_STEP
+      : DATA_BUCKET_STEP;
   }
 
   // for steps where there's a single option sometimes we want to automatically select it
@@ -1057,7 +1067,10 @@ export class UnconnectedDataSelector extends Component<
       return <LoadingAndErrorWrapper loading />;
     }
 
-    if (this.hasDataAccess()) {
+    const hasNothingToPick =
+      activeStep === DATA_BUCKET_STEP && this.getUsableDataTypes().length === 0;
+
+    if (this.hasDataAccess() && !hasNothingToPick) {
       if (activeStep === LIBRARY_STEP && libraryCollection) {
         return (
           <LibraryPicker

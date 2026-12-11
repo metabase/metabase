@@ -562,6 +562,20 @@ describe("DataSourceSelector", () => {
     });
   });
 
+  describe("only models are allowed and there are none", () => {
+    it("should show an empty state, not the tables", async () => {
+      setup({ availableModels: ["table"], entityTypes: ["model"] });
+
+      expect(
+        await screen.findByText(
+          "To pick some data, you'll need to add some first",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Sample Database")).not.toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+    });
+  });
+
   describe("both models and tables are available", () => {
     const setupOpts: SetupOpts = {
       availableModels: ["table", "dataset"],
@@ -1143,6 +1157,34 @@ describe("DataSourceSelector", () => {
 
       expect(await screen.findByText("Orders")).toBeInTheDocument();
       expect(screen.queryByText("Finance Orders")).not.toBeInTheDocument();
+    });
+
+    it('should open a join on the Library, not the raw tables, when `entityTypes` = ["semantic-layer"]', async () => {
+      setup({
+        ...setupOpts,
+        libraryCollection: LIBRARY_COLLECTION,
+        entityTypes: ["semantic-layer"],
+        isJoinStep: true,
+        selectedTable: { id: ORDERS_ID, databaseId: SAMPLE_DB_ID },
+      });
+
+      expect(await screen.findByText("Published Orders")).toBeInTheDocument();
+      expect(screen.queryByText("Sample Database")).not.toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+    });
+
+    it('should open the Library, not the raw tables, when reopened with a table that isn\'t published and `entityTypes` = ["semantic-layer"]', async () => {
+      setup({
+        ...setupOpts,
+        libraryCollection: LIBRARY_COLLECTION,
+        entityTypes: ["semantic-layer"],
+        selectedTable: { id: ORDERS_ID, databaseId: SAMPLE_DB_ID },
+      });
+
+      expect(await screen.findByText("Data")).toBeInTheDocument();
+      expect(screen.getByText("Metrics")).toBeInTheDocument();
+      expect(screen.queryByText("Sample Database")).not.toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
     });
 
     it("should go back to the Data and Metrics collections from a reopened Library collection", async () => {
