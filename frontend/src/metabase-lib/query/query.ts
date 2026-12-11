@@ -49,12 +49,16 @@ export function stageCount(query: Query): number {
   return ML.stage_count(query);
 }
 
+/**
+ * Whether Lib's notebook rule allows a step at a stage. A negative `stageIndex` counts from the last stage, and
+ * empty earlier stages are skipped. Database features and `hasData` are checked by the caller.
+ */
 export function notebookAllowsStep(
   query: Query,
   stageIndex: number,
   clauseType: ClauseType,
 ): boolean {
-  return ML.notebook_allows_step(query, stageIndex, clauseType) === true;
+  return ML.notebook_allows_step(query, stageIndex, clauseType);
 }
 
 export function stageIndexes(query: Query): number[] {

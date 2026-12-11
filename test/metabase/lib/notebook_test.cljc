@@ -3,12 +3,19 @@
    [clojure.test :refer [deftest is testing]]
    [metabase.lib.notebook :as notebook]))
 
+;;; The fixtures are hand-written stages, not queries built with Lib, because Lib cannot build several of these
+;;; shapes (a summary inside a join source, an empty intervening stage), and the diagnostics read only which clause
+;;; keys each stage has. Agent queries reach `hidden-clauses` in the same unresolved shape.
+
 (def ^:private table {:lib/type :mbql.stage/mbql, :source-table 1})
 (def ^:private summary (assoc table :aggregation [[:count {}]]))
 (def ^:private breakout [[:field {} 2]])
 
+(defn- query [& stages]
+  {:lib/type :mbql/query, :stages (vec stages)})
+
 (defn- diagnostics [& stages]
-  (notebook/hidden-clauses {:stages (vec stages)}))
+  (notebook/hidden-clauses (apply query stages)))
 
 (deftest ^:parallel join-source-test
   (let [join (fn [& stages] {:stages (vec stages), :fields :all})]
@@ -47,3 +54,14 @@
             {:path [:stages 0 :order-by], :reason :ungrouped-summary}]
            (diagnostics (merge stage clauses))))
     (is (empty? (diagnostics (merge stage clauses {:breakout breakout}))))))
+
+(deftest ^:parallel step-restriction-stage-number-test
+  (let [q (query summary {:filters [[:> {} [:field {} "count"] 1]]})]
+    (testing "A negative stage number counts from the last stage"
+      (is (= [:after-ungrouped-summary :later-stage-fields nil]
+             [(notebook/step-restriction q -1 :filters)
+              (notebook/step-restriction q -1 :data)
+              (notebook/step-restriction q -2 :data)])))
+    (testing "A stage that does not exist is an error"
+      (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"Stage -3 does not exist"
+                            (notebook/step-restriction q -3 :filters))))))

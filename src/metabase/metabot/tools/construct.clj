@@ -1283,14 +1283,17 @@
                          "selection: keep the extra columns, or leave a column out of the previous stage's grouping "
                          "when the other grouping columns already give one row each.")
                     :join-source
-                    (str "To make it editable, join the table itself rather than a query of it. A filter inside the "
-                         "join becomes a filter on the joined column in this stage. For a summary inside the join, "
-                         "start from the table it summarizes, join the other table to it, summarize in this stage, "
-                         "and filter on the summary in a later stage.")
+                    (str "For an inner join, the same result comes from joining the table or question itself rather "
+                         "than a query of it. A filter inside the join becomes a filter on the joined column in this "
+                         "stage. For a summary inside the join, start from the table it summarizes, join the other "
+                         "table to it, summarize in this stage grouped by every column the result shows, and filter "
+                         "on the summary in a later stage. A left join keeps the rows that have no match, which these "
+                         "rewrites drop, so keep a left join as it is.")
                     :after-ungrouped-summary
-                    "This step follows a summary with no grouping columns."
+                    "It follows a summary with no grouping columns, and the notebook has no rewrite for it."
                     :ungrouped-summary
-                    "The notebook hides sorting and row limits on summaries with no grouping columns."
+                    (str "A summary with no grouping columns returns one row, so drop the sort and the limit: the "
+                         "result is the same.")
                     nil)
                   (str " ")))))
 
@@ -1523,13 +1526,12 @@
     :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
 
 (def ^:private notebook-warnings-lead
-  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. Most have a "
-       "rewrite that gives the same result, given after each note below. Make that rewrite and call this tool again "
-       "before you answer, and repeat until no note is left or no rewrite gives the same result. Do this even when "
-       "the user described the query this way: they asked for its result, and a query they can edit serves them "
-       "better. Tell them in your reply that you built it differently and why. If a note is left, tell the user "
-       "which part they cannot edit in the notebook. Do not save a question to work around this unless the user "
-       "asks."))
+  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. When a note "
+       "below gives a rewrite with the same result, make it and call this tool again before you answer, and repeat "
+       "until no note is left or none of the notes left gives one. Do this even when the user described the query "
+       "this way: they asked for its result, and a query they can edit serves them better. Tell them in your reply "
+       "that you built it differently and why. If a note is left, tell the user which part they cannot edit in the "
+       "notebook. Do not save a question to work around this unless the user asks."))
 
 (defn notebook-query-output
   "Wrap the rendered result and instructions for the model, appending XML-escaped warning text to the instructions."
