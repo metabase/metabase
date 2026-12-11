@@ -2,7 +2,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
 import { setupDatabaseEndpoints } from "__support__/server-mocks";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -12,7 +12,7 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { FilterPanelPopover } from "./FilterPanelPopover";
+import { FilterPanel } from "../FilterPanel";
 
 const QUANTITY_FILTER: TestFilterSpec = {
   type: "operator",
@@ -77,25 +77,18 @@ function getFilterNames(query: Lib.Query, stageIndex: number) {
   );
 }
 
-type SetupOpts = {
-  stageIndex?: number;
-  filterIndex?: number;
-};
-
-function setup({ stageIndex = 0, filterIndex = 1 }: SetupOpts = {}) {
+function setup() {
   const query = createQuery();
   const onChange = jest.fn<void, [Lib.Query]>();
+  let setQuery: (query: Lib.Query) => void = () => undefined;
   setupDatabaseEndpoints(createSampleDatabase());
 
-  function StatefulFilterPanelPopover() {
+  function StatefulFilterPanel() {
     const [currentQuery, setCurrentQuery] = useState(query);
-    const filter = Lib.filters(currentQuery, stageIndex)[filterIndex];
+    setQuery = setCurrentQuery;
     return (
-      <FilterPanelPopover
+      <FilterPanel
         query={currentQuery}
-        stageIndex={stageIndex}
-        filter={filter}
-        filterIndex={filterIndex}
         onChange={(nextQuery) => {
           onChange(nextQuery);
           setCurrentQuery(nextQuery);
@@ -104,14 +97,19 @@ function setup({ stageIndex = 0, filterIndex = 1 }: SetupOpts = {}) {
     );
   }
 
-  renderWithProviders(<StatefulFilterPanelPopover />);
+  renderWithProviders(<StatefulFilterPanel />);
 
   function getUpdatedQuery() {
     const [nextQuery] = checkNotNull(onChange.mock.lastCall);
     return nextQuery;
   }
 
-  return { query, onChange, getUpdatedQuery };
+  /** Changes the query from outside, as when the host reorders or removes filters. */
+  function setHostQuery(nextQuery: Lib.Query) {
+    act(() => setQuery(nextQuery));
+  }
+
+  return { query, onChange, getUpdatedQuery, setHostQuery };
 }
 
 async function openFilter(name: string) {
@@ -173,7 +171,7 @@ describe("FilterPanelPopover > custom filter formula", () => {
   });
 
   it("should edit a custom filter of a later stage", async () => {
-    const { query, getUpdatedQuery } = setup({ stageIndex: 1, filterIndex: 0 });
+    const { query, getUpdatedQuery } = setup();
     const [name] = getFilterNames(query, 1);
 
     const input = await openFilter(name);
@@ -244,6 +242,34 @@ describe("FilterPanelPopover > custom filter formula", () => {
 
     expect(await screen.findByPlaceholderText("Find...")).toBeInTheDocument();
     expect(queryEditor()).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("should apply to the opened filter after the host moves another filter into its pill", async () => {
+    const { query, setHostQuery, getUpdatedQuery } = setup();
+    const input = await openFilter("Subtotal + Tax is greater than 100");
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+
+    const [quantityFilter, customFilter] = Lib.filters(query, 0);
+    setHostQuery(Lib.swapClauses(query, 0, quantityFilter, customFilter));
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    expect(getFilterNames(getUpdatedQuery(), 0)).toEqual([
+      "Subtotal + Tax is greater than 200",
+      "Quantity is greater than 2",
+    ]);
+  });
+
+  it("should not change the query when the opened filter is gone", async () => {
+    const { query, onChange, setHostQuery } = setup();
+    const input = await openFilter("Subtotal + Tax is greater than 100");
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+
+    const [, customFilter] = Lib.filters(query, 0);
+    setHostQuery(Lib.removeClause(query, 0, customFilter));
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(onChange).not.toHaveBeenCalled();
   });
 });
