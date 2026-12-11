@@ -1,7 +1,8 @@
 (ns metabase.search.worktree
-  "The search indexes of remote sync worktrees other than the default one, which are built on demand: when a worktree
-  is searched and has no index for this spec version and locale, as after its first pull, an upgrade or a change of
-  the site locale.
+  "The search indexes of remote sync worktrees other than the default one.
+  A worktree's index is built when the worktree is created, and after the default worktree's index is initialized or
+  rebuilt, as after an upgrade or a change of the site locale.
+  A search that finds no index of its worktree also requests the build.
   Once built, the writes made in the worktree keep its index current."
   (:require
    [metabase.app-db.cluster-lock :as cluster-lock]
@@ -9,12 +10,28 @@
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
    [metabase.lib-be.core :as lib-be]
+   [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
-   [metabase.util.log :as log]))
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
+   [metabase.util.quick-task :as quick-task])
+  (:import
+   (java.util.concurrent Executors ExecutorService)))
 
 (set! *warn-on-reflection* true)
+
+;; Builds queue on an executor of their own: on the quick-task one they would wait behind database syncs, which can
+;; take hours, and hold them up in turn.
+(def ^:private build-executor-component
+  (system/mutable-component-handle ::build-executor (constantly nil)))
+
+(defn- build-executor
+  ^ExecutorService []
+  (system/ensure-started! build-executor-component
+                          #(Executors/newSingleThreadExecutor (u/thread-factory "search-index-build-%d"))
+                          #(.shutdownNow ^ExecutorService %)))
 
 ;; The ids of the worktrees whose indexes this node is building, under `:building`, and under `:retry-at` the time, as
 ;; of `System/nanoTime`, before which it requests no build of each worktree whose last build failed or found the lock
@@ -42,6 +59,11 @@
   "Whether an active engine serves searches in the remote sync worktree this thread works in from an index of it."
   []
   (boolean (some search.engine/serves-worktree? (search.engine/active-engines))))
+
+(defn- sync-tracking!
+  "Sync what each active engine tracks of the indexes of the remote sync worktree this thread works in with the app DB."
+  []
+  (run! search.engine/sync-worktree-tracking! (search.engine/active-engines)))
 
 (defn build-worktree-index!
   "Build the indexes of the remote sync worktree, other than the default one, that this thread works in, for
@@ -88,23 +110,57 @@
 (defn request-index-build!
   "Start building the indexes of the remote sync worktree, other than the default one, that this thread works in, on
   another thread, unless this node is building them already, or the delay after a failed build has not passed.
-  The build gives up when another build holds the lock, and does nothing when another node has built the indexes
-  meanwhile.
-  Returns the future of the build, or nil."
+  The build gives up when another build holds the lock, and does nothing when an active engine serves the worktree
+  already, as when another node has built the indexes meanwhile.
+  Returns the `Future` of the build, or nil.
+  Throws what the submission of the build throws, as when its executor rejects it."
   []
   (when (mdb/non-default-worktree?)
     (let [worktree-id (mdb/worktree-id)]
       (when (claim-build! worktree-id)
-        (future
-          (let [failed? (volatile! true)]
-            (try
-              (do-with-build-lock
-               #(when-not (served?)
-                  (build-worktree-index!)))
-              (vreset! failed? false)
-              (catch Exception e
-                (if (:lock-names (ex-data e))
-                  (log/debugf "Another build holds the lock; the index of worktree %d is built later" worktree-id)
-                  (log/errorf e "Failed to build the search index of worktree %d" worktree-id)))
-              (finally
-                (release-build! worktree-id @failed?)))))))))
+        (try
+          ;; a quick task runs outside any transaction of the caller, on a connection of its own
+          (quick-task/submit-task-on!
+           (build-executor)
+           (fn []
+             (let [failed? (volatile! true)]
+               (try
+                 (do-with-build-lock
+                  (fn []
+                    ;; An engine may track the worktree's indexes from a read minutes old, which after a change of the
+                    ;; site locale still names the index in the old one.
+                    (sync-tracking!)
+                    (when-not (served?)
+                      (build-worktree-index!))))
+                 (vreset! failed? false)
+                 (catch Exception e
+                   (if (:lock-names (ex-data e))
+                     (log/debugf "Another build holds the lock; the index of worktree %d is built later" worktree-id)
+                     (log/errorf e "Failed to build the search index of worktree %d" worktree-id)))
+                 (finally
+                   (release-build! worktree-id @failed?))))))
+          (catch Throwable e
+            ;; The task never ran, so its `finally` cannot release the claim. A failed submission, as when the executor
+            ;; has shut down, says nothing of the build, so the next request may claim it at once.
+            (release-build! worktree-id false)
+            (throw e)))))))
+
+(defn request-index-builds!
+  "Request, with [[request-index-build!]], the build of the indexes of every remote sync worktree but the default one.
+  Each build skips a worktree that an active engine serves already.
+  Logs and returns nil when the worktrees cannot be read."
+  []
+  (try
+    (doseq [worktree-id (search.db/non-default-worktree-ids)]
+      (mdb/with-worktree-scope worktree-id
+        (request-index-build!)))
+    (catch Exception e
+      (log/error e "Failed to request the search index builds of the remote sync worktrees"))))
+
+(defn index-not-found-exception
+  "The exception a search throws in a remote sync worktree whose index is still being built."
+  []
+  (ex-info (tru "Search is unavailable in this worktree while its search index is being built. Try again in a moment.")
+           {:search/index-not-found? true
+            :status-code             503
+            :worktree-id             (mdb/worktree-id)}))
