@@ -100,9 +100,9 @@ export const ExpressionStep = ({
   };
 
   /**
-   * A rename first closes an open editor without changes, in any step, so that it can't
-   * keep the old name. It's refused for the column with unapplied formula changes, and
-   * while the prompt to discard changes is open.
+   * A rename is refused while any formula editor of the notebook has unapplied changes,
+   * so that the draft is kept and can't refer to the old name. Otherwise an open editor
+   * closes first, in any step, for the same reason.
    */
   const getRename = (
     clause: Lib.ExpressionClause,
@@ -110,16 +110,12 @@ export const ExpressionStep = ({
   ): ExpressionPillRename => ({
     name,
     onStart: () => {
-      if (isDiscardPending) {
+      if (isDirty) {
         return false;
       }
-      if (activeEditor === null) {
-        return true;
+      if (activeEditor !== null) {
+        closeEditor();
       }
-      if (isDirty) {
-        return !isEdited(clause);
-      }
-      closeEditor();
       return true;
     },
     onRename: (name) =>

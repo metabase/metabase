@@ -3,6 +3,7 @@ import cx from "classnames";
 import { type KeyboardEvent, type ReactNode, useState } from "react";
 import { t } from "ttag";
 
+import { useClickOrDoubleClick } from "metabase/querying/common/hooks/use-click-or-double-click";
 import { ActionIcon, Box, Icon } from "metabase/ui";
 
 import S from "../SummarySidebar.module.css";
@@ -10,7 +11,6 @@ import type { SummaryDragItem } from "../types";
 
 import { ChipNameInput } from "./ChipNameInput";
 import { useWellFieldRef } from "./SummaryWell";
-import { useFormulaChipClick } from "./use-formula-chip-click";
 
 export type WellChipRename = {
   name: string;
@@ -47,7 +47,9 @@ export function WellChip({
     id: `chip:${drag.kind}:${key}`,
     data: drag,
   });
-  const handleFormulaClick = useFormulaChipClick(onEditFormula);
+  const handleFormulaClick = useClickOrDoubleClick(
+    isRenaming ? undefined : onEditFormula,
+  );
 
   const startRename = () => {
     if (rename?.onStart()) {

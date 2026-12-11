@@ -11,6 +11,7 @@ import {
 } from "react";
 import { t } from "ttag";
 
+import { useClickOrDoubleClick } from "metabase/querying/common/hooks/use-click-or-double-click";
 import {
   Box,
   Ellipsified,
@@ -25,7 +26,6 @@ import { PILL_HEIGHT, PILL_MARGIN } from "../constants";
 import { useFocusAfterClose } from "../use-focus-after-close";
 
 import S from "./ExpressionPill.module.css";
-import { usePillClick } from "./use-pill-click";
 import { getPillDescription } from "./utils";
 
 export type ExpressionPillRename = {
@@ -73,7 +73,7 @@ export const ExpressionPill = forwardRef(function ExpressionPill(
   });
   const [isRenaming, setIsRenaming] = useState(false);
   const isRenameDroppedRef = useRef(false);
-  const handleClick = usePillClick(isRenaming ? undefined : onOpen);
+  const handleClick = useClickOrDoubleClick(isRenaming ? undefined : onOpen);
   const isInteractive = !readOnly;
 
   const startRename = () => {

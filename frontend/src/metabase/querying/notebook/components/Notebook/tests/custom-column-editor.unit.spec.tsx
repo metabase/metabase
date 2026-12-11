@@ -517,21 +517,25 @@ function doubled(name: string) {
   };
 }
 
+function setupTwoStages() {
+  return setup({
+    query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [{ name: "Foo", value: doubled("SUBTOTAL") }],
+          aggregations: [{ type: "operator", operator: "count", args: [] }],
+          breakouts: [{ type: "column", name: "Foo" }],
+        },
+        { expressions: [{ name: "Bar", value: doubled("Foo") }] },
+      ],
+    }),
+  });
+}
+
 describe("Notebook > custom column editor > rename across stages", () => {
   it("should close a clean editor in a later stage when a column it uses is renamed", async () => {
-    setup({
-      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
-        stages: [
-          {
-            source: { type: "table", id: ORDERS_ID },
-            expressions: [{ name: "Foo", value: doubled("SUBTOTAL") }],
-            aggregations: [{ type: "operator", operator: "count", args: [] }],
-            breakouts: [{ type: "column", name: "Foo" }],
-          },
-          { expressions: [{ name: "Bar", value: doubled("Foo") }] },
-        ],
-      }),
-    });
+    setupTwoStages();
 
     const laterStep = screen.getByTestId("step-expression-1-0");
     await userEvent.click(within(laterStep).getByText("Bar"));
@@ -548,6 +552,24 @@ describe("Notebook > custom column editor > rename across stages", () => {
     expect(queryEditor()).not.toBeInTheDocument();
     await userEvent.click(within(laterStep).getByText("Bar"));
     expect(await getInput()).toHaveValue("[Foo total] * 2");
+  });
+
+  it("should not rename a column while a later stage has a formula with unapplied changes", async () => {
+    const { onUpdateQuestion } = setupTwoStages();
+
+    const laterStep = screen.getByTestId("step-expression-1-0");
+    await userEvent.click(within(laterStep).getByText("Bar"));
+    const input = await getInput();
+    await typeFormula(input, "[Foo] * 3");
+    await userEvent.dblClick(
+      within(screen.getByTestId("step-expression-0-0")).getByText("Foo"),
+    );
+
+    expect(
+      screen.queryByRole("textbox", { name: "Rename Foo" }),
+    ).not.toBeInTheDocument();
+    expect(input).toHaveValue("[Foo] * 3");
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
   });
 });
 

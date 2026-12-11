@@ -542,6 +542,42 @@ describe("Notebook Editor > Expression Step", () => {
       ).toHaveValue("[Base price] * 2");
     });
 
+    it("should not rename a column while another formula has unapplied changes, and keep that draft", async () => {
+      const { onQueryChange } = setup({
+        query: createOrdersQueryWithExpressions(["first", "second"]),
+      });
+
+      await userEvent.click(screen.getByText("second"));
+      const editor = await screen.findByTestId(
+        "custom-expression-query-editor",
+      );
+      await userEvent.type(editor, " + 2");
+      await userEvent.dblClick(screen.getByText("first"));
+
+      expect(
+        screen.queryByRole("textbox", { name: "Rename first" }),
+      ).not.toBeInTheDocument();
+      expect(editor).toHaveValue("1 + 1 + 2");
+      expect(onQueryChange).not.toHaveBeenCalled();
+    });
+
+    it("should name a new column while its formula has unapplied changes", async () => {
+      const { getRecentExpressionNames } = setup();
+
+      await userEvent.click(getAddButton());
+      await userEvent.type(
+        await screen.findByTestId("custom-expression-query-editor"),
+        "1 + 1",
+      );
+      await renameExpression("Untitled", "My column");
+      await userEvent.click(screen.getByRole("button", { name: "Run" }));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Done" }),
+      );
+
+      expect(getRecentExpressionNames()).toEqual(["My column"]);
+    });
+
     it("should not rename a column while the prompt to discard changes is open", async () => {
       setup({ query: createOrdersQueryWithExpressions(["first", "second"]) });
 
