@@ -201,7 +201,7 @@
                        (throw e))
                      (some-> (.getCause e) recur))))))))))
 
-(deftest hard-password-test
+(deftest ^:parallel hard-password-test
   (mt/test-driver
     :mongo
     (testing "Passwords and usernames containing `$ : / ? # [ ] @` are usable (#38697)"
@@ -255,7 +255,7 @@
                    ::reached))))
           (is (false? @client-created?)))))))
 
-(deftest details-without-disallowed-connection-parameters-reach-the-client-test
+(deftest ^:parallel details-without-disallowed-connection-parameters-reach-the-client-test
   (doseq [details [{:use-conn-uri true :conn-uri "mongodb://user:pw@db.example.com/db?authSource=admin"}
                    {:host "db.example.com" :dbname "db" :additional-options "replicaSet=rs0"}]]
     (testing (pr-str details)
@@ -266,7 +266,7 @@
              (mongo.connection/with-mongo-client [_client details]
                ::reached)))))))
 
-(deftest disallowed-conn-uri-is-saved-but-refused-on-connect-test
+(deftest ^:parallel disallowed-conn-uri-is-saved-but-refused-on-connect-test
   (let [details {:use-conn-uri true :conn-uri "mongodb://db.example.com/db?proxyHost=10.0.0.5&proxyPort=1080"}]
     (mt/with-temp [:model/Database db {:engine :mongo :details details}]
       (mt/with-dynamic-fn-redefs [mongo.util/mongo-client (fn [_settings]

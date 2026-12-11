@@ -22,7 +22,10 @@ import {
 } from "metabase/permissions";
 import { PLUGIN_TENANTS } from "metabase/plugins";
 import type { ExpandedCollection, State } from "metabase/redux/store";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+} from "metabase/settings";
 import { isNotNull } from "metabase/utils/types";
 import type {
   Collection,
@@ -64,10 +67,11 @@ export const getCurrentTenantCollectionId = (
     : parseInt(String(props.params.collectionId));
 };
 
-const getTenantRootCollectionTreeItem = (isRemoteSyncEnabled: boolean) => {
-  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION, {
-    isRemoteSyncEnabled,
-  });
+const getTenantRootCollectionTreeItem = (opts: {
+  isRemoteSyncEnabled: boolean;
+  isRemoteSyncMarkOfficial: boolean;
+}) => {
+  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION, opts);
   return {
     ...ROOT_COLLECTION,
     name: t`Root shared collection`,
@@ -84,11 +88,12 @@ const getTenantCollections = (state: State) => {
 };
 
 const getTenantCollectionsTree = createSelector(
-  [getTenantCollections, getIsRemoteSyncEnabled],
-  (collections, isRemoteSyncEnabled) => {
+  [getTenantCollections, getIsRemoteSyncEnabled, getIsRemoteSyncMarkOfficial],
+  (collections, isRemoteSyncEnabled, isRemoteSyncMarkOfficial) => {
+    const opts = { isRemoteSyncEnabled, isRemoteSyncMarkOfficial };
     return [
-      getTenantRootCollectionTreeItem(isRemoteSyncEnabled),
-      ...buildCollectionTree(collections, isRemoteSyncEnabled),
+      getTenantRootCollectionTreeItem(opts),
+      ...buildCollectionTree(collections, opts),
     ];
   },
 );

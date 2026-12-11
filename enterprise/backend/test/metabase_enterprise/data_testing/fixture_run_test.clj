@@ -55,7 +55,7 @@
 
 (defn- card-test-body
   [card-id inputs]
-  {:card_id card-id :name "Fixture test" :inputs inputs :expectations passing})
+  {:card_id card-id :name (mt/random-name) :inputs inputs :expectations passing})
 
 (deftest card-test-with-a-fixture-test
   (mt/test-driver :postgres
@@ -114,7 +114,7 @@
           (mt/with-model-cleanup [:model/SegmentTest]
             (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/segment-test"
                                                       {:segment_id   segment-id
-                                                       :name         "Fixture test"
+                                                       :name         (mt/random-name)
                                                        :inputs       [(fixture-input fixture-eid)]
                                                        :expectations data-testing.test-util/google-segment-expectations})]
               (testing "a segment test whose input names a fixture passes"
@@ -132,7 +132,7 @@
           (mt/with-model-cleanup [:model/MeasureTest]
             (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/measure-test"
                                                       {:measure_id   measure-id
-                                                       :name         "Fixture test"
+                                                       :name         (mt/random-name)
                                                        :inputs       [(fixture-input fixture-eid)]
                                                        :expectations measure-expectations})]
               (testing "a measure test whose input names a fixture passes"
@@ -151,7 +151,7 @@
             (let [create!               #(mt/user-http-request
                                           :crowberto :post 200 "ee/measure-test"
                                           {:measure_id   measure-id
-                                           :name         "Fixture test"
+                                           :name         (mt/random-name)
                                            :inputs       %
                                            :expectations data-testing.test-util/google-measure-expectations})
                   run-test!             #(mt/user-http-request %1 :post %2 (str "ee/measure-test/" %3 "/run"))
@@ -174,7 +174,7 @@
         (mt/with-model-cleanup [:model/TransformTest]
           (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/transform-test"
                                                     {:transform_id transform-id
-                                                     :name         "Fixture test"
+                                                     :name         (mt/random-name)
                                                      :inputs       [(fixture-input fixture-eid)]
                                                      :expectations [{:type "empty"
                                                                      :name "only the fixture's row"
@@ -255,7 +255,7 @@
               (let [categories (data-testing.test-util/table-ref :categories)
                     body       (fn [inputs]
                                  {:action_id    action-id
-                                  :name         "Fixture test"
+                                  :name         (mt/random-name)
                                   :parameters   {"id" 1 "name" "Wood"}
                                   :inputs       inputs
                                   ;; The action renames category 1 to `Wood Shop`; category 2 must still be `Food`.

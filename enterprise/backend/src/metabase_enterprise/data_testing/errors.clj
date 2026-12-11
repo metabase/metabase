@@ -38,6 +38,7 @@
    ::no-output                  400  ; An expectation compares the output of a subject that writes and has none.
    ::invalid-parameters         400  ; The test's parameter values do not fit the action: a hidden or unknown parameter.
    ::parameters-not-taken       400  ; A test sets parameter values for a subject type that takes none.
+   ::duplicate-name             400  ; A saved test would have the same name as another test of its subject.
 
    ;; 403 — the current user
    ::impersonated-user          403  ; The user's connection to the subject's database is impersonated.
