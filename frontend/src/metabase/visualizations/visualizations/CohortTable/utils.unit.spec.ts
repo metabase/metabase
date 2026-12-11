@@ -1,16 +1,29 @@
 import Color from "color";
 
-import type { DatasetData, RowValues } from "metabase-types/api";
+import type {
+  ColumnSettings,
+  DatasetColumn,
+  DatasetData,
+  RowValues,
+} from "metabase-types/api";
 import {
   createMockColumn,
   createMockDatasetData,
+  createMockNumericColumn,
 } from "metabase-types/api/mocks";
 
-import type { CohortCell, CohortGrid } from "./types";
+import type { CohortCell, CohortColumns, CohortGrid, CohortRow } from "./types";
 import {
+  formatCellValue,
+  formatCohortLabel,
+  formatInitialCount,
+  formatPeriodHeader,
+  getCellClickObject,
   getCellColors,
+  getCellTooltipData,
   getCellValue,
   getCohortColumnIndexes,
+  getCohortColumns,
   getScaleMaxes,
   pivotCohorts,
 } from "./utils";
@@ -276,14 +289,17 @@ describe("getScaleMaxes", () => {
 });
 
 describe("getCellColors", () => {
-  const DARK = "#2D4E8A";
-  const LIGHT = "#F9D45C";
+  const DARK_BLUE = "#2D4E8A";
+  const YELLOW = "#F9D45C";
+  const WHITE = "#FFFFFF";
+  const NAVY = "#0B1A27";
 
   const getOpacity = (background: string) => Color(background).alpha();
+  const isLightColor = (text: string) => Color(text).isLight();
 
   it("tints the base color more for a larger share of the maximum", () => {
-    const low = getCellColors(1, 10, DARK);
-    const high = getCellColors(9, 10, DARK);
+    const low = getCellColors(1, 10, DARK_BLUE, WHITE);
+    const high = getCellColors(9, 10, DARK_BLUE, WHITE);
 
     expect(getOpacity(low.background)).toBeLessThan(
       getOpacity(high.background),
@@ -291,21 +307,249 @@ describe("getCellColors", () => {
   });
 
   it("keeps a faint tint at zero, and the full color at the maximum", () => {
-    expect(getOpacity(getCellColors(0, 10, DARK).background)).toBeCloseTo(0.06);
-    expect(getOpacity(getCellColors(10, 10, DARK).background)).toBeCloseTo(1);
+    expect(
+      getOpacity(getCellColors(0, 10, DARK_BLUE, WHITE).background),
+    ).toBeCloseTo(0.06);
+    expect(
+      getOpacity(getCellColors(10, 10, DARK_BLUE, WHITE).background),
+    ).toBeCloseTo(1);
   });
 
   it("doesn't go past the full color above the maximum", () => {
-    expect(getCellColors(15, 10, DARK)).toEqual(getCellColors(10, 10, DARK));
+    expect(getCellColors(15, 10, DARK_BLUE, WHITE)).toEqual(
+      getCellColors(10, 10, DARK_BLUE, WHITE),
+    );
   });
 
   it("uses the faint tint when the maximum is zero", () => {
-    expect(getCellColors(0, 0, DARK)).toEqual(getCellColors(0, 10, DARK));
+    expect(getCellColors(0, 0, DARK_BLUE, WHITE)).toEqual(
+      getCellColors(0, 10, DARK_BLUE, WHITE),
+    );
   });
 
-  it("uses light text only on a strong tint of a dark color", () => {
-    expect(getCellColors(9, 10, DARK).isLightText).toBe(true);
-    expect(getCellColors(2, 10, DARK).isLightText).toBe(false);
-    expect(getCellColors(9, 10, LIGHT).isLightText).toBe(false);
+  it.each([
+    {
+      case: "a strong tint of a dark color on a light surface",
+      value: 9,
+      baseColor: DARK_BLUE,
+      surfaceColor: WHITE,
+      isLightText: true,
+    },
+    {
+      case: "a faint tint of a dark color on a light surface",
+      value: 1,
+      baseColor: DARK_BLUE,
+      surfaceColor: WHITE,
+      isLightText: false,
+    },
+    {
+      case: "a strong tint of a light color on a light surface",
+      value: 9,
+      baseColor: YELLOW,
+      surfaceColor: WHITE,
+      isLightText: false,
+    },
+    {
+      case: "a strong tint of a light color on a dark surface",
+      value: 9,
+      baseColor: YELLOW,
+      surfaceColor: NAVY,
+      isLightText: false,
+    },
+    {
+      case: "a faint tint of a light color on a dark surface",
+      value: 1,
+      baseColor: YELLOW,
+      surfaceColor: NAVY,
+      isLightText: true,
+    },
+  ])(
+    "picks text that reads on $case",
+    ({ value, baseColor, surfaceColor, isLightText }) => {
+      const { text } = getCellColors(value, 10, baseColor, surfaceColor);
+
+      expect(isLightColor(text)).toBe(isLightText);
+    },
+  );
+});
+
+describe("formatting and cell data", () => {
+  const COLUMNS: CohortColumns = {
+    cohort: createMockColumn({
+      name: "cohort",
+      base_type: "type/DateTime",
+      effective_type: "type/DateTime",
+      unit: "month",
+    }),
+    offset: createMockNumericColumn({ name: "offset" }),
+    cohort_size: createMockNumericColumn({ name: "cohort_size" }),
+    retained: createMockNumericColumn({ name: "retained" }),
+  };
+  const EVENTS_COLUMN = createMockColumn({ name: "avg_events" });
+
+  const getColumnSettings = (column: DatasetColumn): ColumnSettings => ({
+    column,
+  });
+  const getEuropeanSettings = (column: DatasetColumn): ColumnSettings => ({
+    column,
+    number_separators: ", ",
+  });
+
+  const CELL = createCell({
+    offset: 2,
+    retained: 1234,
+    size: 3000,
+    details: [{ title: "Events", value: 2.5, column: EVENTS_COLUMN }],
+  });
+  const ROW: CohortRow = {
+    cohort: JANUARY,
+    initialCount: 3000,
+    cells: new Map([[2, CELL]]),
+  };
+
+  describe("getCohortColumns", () => {
+    it("gives the columns by name", () => {
+      const { cols } = createData([]);
+
+      expect(getCohortColumns(cols)).toEqual({
+        cohort: cols[0],
+        offset: cols[1],
+        cohort_size: cols[2],
+        retained: cols[3],
+      });
+    });
+
+    it("gives nothing when a column is missing", () => {
+      const { cols } = createData([], ["cohort", "offset"]);
+
+      expect(getCohortColumns(cols)).toBeNull();
+    });
+  });
+
+  describe("formatCohortLabel", () => {
+    it("formats a date by the cohort column's unit", () => {
+      expect(formatCohortLabel(ROW, COLUMNS, getColumnSettings)).toBe(
+        "January 2026",
+      );
+    });
+
+    it("uses the column's formatting settings", () => {
+      const getAbbreviatedSettings = (column: DatasetColumn) => ({
+        column,
+        date_abbreviate: true,
+      });
+
+      expect(formatCohortLabel(ROW, COLUMNS, getAbbreviatedSettings)).toBe(
+        "Jan 2026",
+      );
+    });
+
+    it("shows a cohort that isn't a date as it is", () => {
+      const columns = {
+        ...COLUMNS,
+        cohort: createMockColumn({ name: "cohort" }),
+      };
+
+      expect(
+        formatCohortLabel(
+          { ...ROW, cohort: "Pro" },
+          columns,
+          getColumnSettings,
+        ),
+      ).toBe("Pro");
+    });
+  });
+
+  describe("formatInitialCount", () => {
+    it("formats the count with the cohort size column's settings", () => {
+      expect(formatInitialCount(ROW, COLUMNS, getColumnSettings)).toBe("3,000");
+      expect(formatInitialCount(ROW, COLUMNS, getEuropeanSettings)).toBe(
+        "3 000",
+      );
+    });
+
+    it("is blank without a count", () => {
+      expect(
+        formatInitialCount(
+          { ...ROW, initialCount: null },
+          COLUMNS,
+          getColumnSettings,
+        ),
+      ).toBe("");
+    });
+  });
+
+  describe("formatPeriodHeader", () => {
+    it("names the period by the cohort column's unit", () => {
+      expect(formatPeriodHeader(COLUMNS, 3)).toBe("Month 3");
+    });
+
+    it("gives the number alone when the cohort has no unit", () => {
+      const columns = {
+        ...COLUMNS,
+        cohort: createMockColumn({ name: "cohort" }),
+      };
+
+      expect(formatPeriodHeader(columns, 3)).toBe("3");
+    });
+  });
+
+  describe("formatCellValue", () => {
+    it("formats a count with the retained column's settings", () => {
+      expect(formatCellValue(CELL, "counts", COLUMNS, getColumnSettings)).toBe(
+        "1,234",
+      );
+      expect(
+        formatCellValue(CELL, "counts", COLUMNS, getEuropeanSettings),
+      ).toBe("1 234");
+    });
+
+    it("formats a percent with at most one decimal place", () => {
+      expect(formatCellValue(CELL, "percent", COLUMNS, getColumnSettings)).toBe(
+        "41.1%",
+      );
+      expect(
+        formatCellValue(
+          createCell({ retained: 5, size: 10 }),
+          "percent",
+          COLUMNS,
+          getColumnSettings,
+        ),
+      ).toBe("50%");
+    });
+
+    it("formats a percent with the retained column's separators", () => {
+      expect(
+        formatCellValue(CELL, "percent", COLUMNS, getEuropeanSettings),
+      ).toBe("41,1%");
+    });
+  });
+
+  describe("getCellClickObject", () => {
+    it("carries the cohort and the period as dimensions, and the count as the value", () => {
+      expect(getCellClickObject(ROW, CELL, COLUMNS)).toEqual({
+        value: 1234,
+        column: COLUMNS.retained,
+        dimensions: [
+          { column: COLUMNS.cohort, value: JANUARY },
+          { column: COLUMNS.offset, value: 2 },
+        ],
+        data: [
+          { col: COLUMNS.cohort, value: JANUARY },
+          { col: COLUMNS.offset, value: 2 },
+          { col: COLUMNS.retained, value: 1234 },
+        ],
+      });
+    });
+  });
+
+  describe("getCellTooltipData", () => {
+    it("lists the cohort, the period with the cell's text, and the details", () => {
+      expect(getCellTooltipData(ROW, CELL, COLUMNS, "41.1%")).toEqual([
+        { key: "Cohort", value: JANUARY, col: COLUMNS.cohort },
+        { key: "Month 2", value: "41.1%", col: null },
+        { key: "Events", value: 2.5, col: EVENTS_COLUMN },
+      ]);
+    });
   });
 });

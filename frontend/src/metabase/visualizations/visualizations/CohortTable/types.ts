@@ -19,6 +19,21 @@ export const COHORT_COLOR_SCALES = ["table", "column"] as const;
 
 export type CohortColorScale = (typeof COHORT_COLOR_SCALES)[number];
 
+export const COHORT_DENSITIES = ["loose", "compact"] as const;
+
+export type CohortDensity = (typeof COHORT_DENSITIES)[number];
+
+export type CohortTableSettings = {
+  "cohort.value_format": CohortValueFormat;
+  "cohort.tooltip_columns": CohortTooltipColumn[];
+  "cohort.color": string;
+  "cohort.color_scale": CohortColorScale;
+  "cohort.show_initial_count": boolean;
+  "cohort.density": CohortDensity;
+};
+
+export type CohortColumns = Record<CohortColumnName, DatasetColumn>;
+
 export type CohortTooltipColumn = {
   name: string;
   title: string;
@@ -50,5 +65,5 @@ export type CohortGrid = {
 
 export type CohortCellColors = {
   background: string;
-  isLightText: boolean;
+  text: string;
 };

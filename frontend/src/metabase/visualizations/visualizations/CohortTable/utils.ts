@@ -1,7 +1,17 @@
 import Color from "color";
+import { c, t } from "ttag";
 
-import { alpha } from "metabase/ui/colors";
-import type { DatasetColumn, DatasetData, RowValue } from "metabase-types/api";
+import { alpha, getTextColorForBackground } from "metabase/ui/colors";
+import { formatNumber } from "metabase/utils/formatting";
+import { formatValue } from "metabase/value-formatting";
+import type { DataPoint } from "metabase/viz-core";
+import * as Lib from "metabase-lib";
+import type {
+  ColumnSettings,
+  DatasetColumn,
+  DatasetData,
+  RowValue,
+} from "metabase-types/api";
 
 import {
   COHORT_COLUMN_NAMES,
@@ -10,14 +20,15 @@ import {
   type CohortCellDetail,
   type CohortColorScale,
   type CohortColumnIndexes,
+  type CohortColumns,
   type CohortGrid,
+  type CohortRow,
   type CohortTooltipColumn,
   type CohortValueFormat,
 } from "./types";
 
 const INITIAL_OFFSET = 0;
 const MIN_TINT = 0.06;
-const LIGHT_TEXT_THRESHOLD = 0.55;
 
 export const getCohortColumnIndexes = (
   cols: readonly DatasetColumn[],
@@ -32,6 +43,20 @@ export const getCohortColumnIndexes = (
   return COHORT_COLUMN_NAMES.every((name) => indexes[name] !== -1)
     ? indexes
     : null;
+};
+
+export const getCohortColumns = (
+  cols: readonly DatasetColumn[],
+): CohortColumns | null => {
+  const indexes = getCohortColumnIndexes(cols);
+  return (
+    indexes && {
+      cohort: cols[indexes.cohort],
+      offset: cols[indexes.offset],
+      cohort_size: cols[indexes.cohort_size],
+      retained: cols[indexes.retained],
+    }
+  );
 };
 
 const toNumber = (value: RowValue): number | null => {
@@ -148,10 +173,112 @@ export const getCellColors = (
   value: number,
   max: number,
   baseColor: string,
+  surfaceColor: string,
 ): CohortCellColors => {
   const share = max > 0 ? Math.min(Math.max(value / max, 0), 1) : 0;
+  const tint = MIN_TINT + share * (1 - MIN_TINT);
+  // The background stays translucent, so the text is picked against what the
+  // cell looks like on the surface behind it.
+  const visibleColor = Color(surfaceColor).mix(Color(baseColor), tint);
   return {
-    background: alpha(baseColor, MIN_TINT + share * (1 - MIN_TINT)),
-    isLightText: share > LIGHT_TEXT_THRESHOLD && Color(baseColor).isDark(),
+    background: alpha(baseColor, tint),
+    text: getTextColorForBackground(visibleColor.hex()),
   };
 };
+
+type GetColumnSettings = (column: DatasetColumn) => ColumnSettings;
+
+const PERCENT_FRACTION_DIGITS = 1;
+
+const formatColumnValue = (
+  value: RowValue,
+  column: DatasetColumn,
+  getColumnSettings: GetColumnSettings,
+): string => String(formatValue(value, getColumnSettings(column)) ?? "");
+
+export const formatCohortLabel = (
+  row: CohortRow,
+  columns: CohortColumns,
+  getColumnSettings: GetColumnSettings,
+): string => formatColumnValue(row.cohort, columns.cohort, getColumnSettings);
+
+export const formatInitialCount = (
+  row: CohortRow,
+  columns: CohortColumns,
+  getColumnSettings: GetColumnSettings,
+): string =>
+  row.initialCount === null
+    ? ""
+    : formatColumnValue(
+        row.initialCount,
+        columns.cohort_size,
+        getColumnSettings,
+      );
+
+export const formatPeriodHeader = (
+  columns: CohortColumns,
+  offset: number,
+): string => {
+  const { unit } = columns.cohort;
+  if (unit === undefined) {
+    return String(offset);
+  }
+  const unitName = Lib.describeTemporalUnit(unit);
+  return c("{0} is a time unit such as Week, {1} is how many of them")
+    .t`${unitName} ${offset}`;
+};
+
+export const formatCellValue = (
+  cell: CohortCell,
+  format: CohortValueFormat,
+  columns: CohortColumns,
+  getColumnSettings: GetColumnSettings,
+): string => {
+  if (format === "counts") {
+    return formatColumnValue(
+      cell.retained,
+      columns.retained,
+      getColumnSettings,
+    );
+  }
+  return formatNumber(getCellValue(cell, "percent"), {
+    number_style: "percent",
+    maximumFractionDigits: PERCENT_FRACTION_DIGITS,
+    number_separators: getColumnSettings(columns.retained).number_separators,
+  });
+};
+
+export const getCellClickObject = (
+  row: CohortRow,
+  cell: CohortCell,
+  columns: CohortColumns,
+): Lib.ClickObject => {
+  const dimensions = [
+    { column: columns.cohort, value: row.cohort },
+    { column: columns.offset, value: cell.offset },
+  ];
+  return {
+    value: cell.retained,
+    column: columns.retained,
+    dimensions,
+    data: [
+      ...dimensions.map(({ column, value }) => ({ col: column, value })),
+      { col: columns.retained, value: cell.retained },
+    ],
+  };
+};
+
+export const getCellTooltipData = (
+  row: CohortRow,
+  cell: CohortCell,
+  columns: CohortColumns,
+  cellText: string,
+): DataPoint[] => [
+  { key: t`Cohort`, value: row.cohort, col: columns.cohort },
+  { key: formatPeriodHeader(columns, cell.offset), value: cellText, col: null },
+  ...cell.details.map(({ title, value, column }) => ({
+    key: title,
+    value,
+    col: column,
+  })),
+];

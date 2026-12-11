@@ -1,0 +1,212 @@
+import cx from "classnames";
+import { useMemo } from "react";
+import { c, t } from "ttag";
+
+import { Box, UnstyledButton, useMantineTheme } from "metabase/ui";
+import { assignLazily } from "metabase/utils/merge-lazily";
+import type { VisualizationProps } from "metabase/visualizations/types";
+import type { ColumnSettings, DatasetColumn } from "metabase-types/api";
+
+import S from "./CohortTable.module.css";
+import { COHORT_TABLE_DEFINITION } from "./definition";
+import type { CohortCellColors, CohortTableSettings } from "./types";
+import {
+  formatCellValue,
+  formatCohortLabel,
+  formatInitialCount,
+  formatPeriodHeader,
+  getCellClickObject,
+  getCellColors,
+  getCellTooltipData,
+  getCellValue,
+  getCohortColumns,
+  getScaleMaxes,
+  pivotCohorts,
+} from "./utils";
+
+const CohortTableComponent = ({
+  rawSeries,
+  settings,
+  onVisualizationClick,
+  visualizationIsClickable,
+  onHoverChange,
+}: VisualizationProps) => {
+  const [{ data }] = rawSeries;
+  // The computed settings are typed loosely. COHORT_TABLE_SETTINGS gives each
+  // of these keys a default and checks its stored value.
+  const cohortSettings = settings as CohortTableSettings;
+  const valueFormat = cohortSettings["cohort.value_format"];
+  const tooltipColumns = cohortSettings["cohort.tooltip_columns"];
+  const baseColor = cohortSettings["cohort.color"];
+  const colorScale = cohortSettings["cohort.color_scale"];
+  const showInitialCount = cohortSettings["cohort.show_initial_count"];
+  const density = cohortSettings["cohort.density"];
+
+  const surfaceColor = useMantineTheme().fn.themeColor(
+    "background_page-primary",
+  );
+  const columns = useMemo(() => getCohortColumns(data.cols), [data.cols]);
+  const grid = useMemo(
+    () => pivotCohorts(data, tooltipColumns),
+    [data, tooltipColumns],
+  );
+  const scaleMaxes = useMemo(
+    () => getScaleMaxes(grid, valueFormat, colorScale),
+    [grid, valueFormat, colorScale],
+  );
+
+  if (columns === null) {
+    return null;
+  }
+
+  const getColumnSettings = (column: DatasetColumn): ColumnSettings =>
+    settings.column?.(column) ?? { column };
+  const leadColumns = showInitialCount ? "auto auto" : "auto";
+
+  return (
+    // The scroller is absolutely positioned so the grid adds nothing to the
+    // card's height: the card keeps its size and the grid scrolls inside it.
+    <Box flex={1} pos="relative">
+      <Box pos="absolute" inset={0} style={{ overflow: "auto" }}>
+        <div
+          role="table"
+          aria-label={t`Cohorts`}
+          className={S.root}
+          data-show-initial-count={showInitialCount}
+          data-density={density}
+          style={{
+            gridTemplateColumns: `${leadColumns} repeat(${grid.offsets.length}, minmax(var(--cohort-cell-min-width), 1fr))`,
+          }}
+        >
+          <div role="row" className={S.headerRow}>
+            <div role="presentation" className={S.frozen}>
+              <div role="columnheader" className={S.headerLabel}>
+                {t`Cohort`}
+              </div>
+              {showInitialCount && (
+                <div role="columnheader" className={S.header}>
+                  {t`Initial count`}
+                </div>
+              )}
+            </div>
+            {grid.offsets.map((offset) => (
+              <div key={offset} role="columnheader" className={S.header}>
+                {formatPeriodHeader(columns, offset)}
+              </div>
+            ))}
+          </div>
+          {grid.rows.map((row) => {
+            const label = formatCohortLabel(row, columns, getColumnSettings);
+            return (
+              <div key={String(row.cohort)} role="row" className={S.row}>
+                <div role="presentation" className={S.frozen}>
+                  <div role="rowheader" className={S.label}>
+                    {label}
+                  </div>
+                  {showInitialCount && (
+                    <div role="cell" className={S.initialCount}>
+                      {formatInitialCount(row, columns, getColumnSettings)}
+                    </div>
+                  )}
+                </div>
+                {grid.offsets.map((offset) => {
+                  const cell = row.cells.get(offset);
+                  if (cell === undefined) {
+                    return <div key={offset} role="cell" />;
+                  }
+                  const text = formatCellValue(
+                    cell,
+                    valueFormat,
+                    columns,
+                    getColumnSettings,
+                  );
+                  const clicked = getCellClickObject(row, cell, columns);
+                  return (
+                    <CohortTableCell
+                      key={offset}
+                      text={text}
+                      label={getCellLabel(
+                        label,
+                        formatPeriodHeader(columns, offset),
+                        text,
+                      )}
+                      colors={getCellColors(
+                        getCellValue(cell, valueFormat),
+                        scaleMaxes.get(offset) ?? 0,
+                        baseColor,
+                        surfaceColor,
+                      )}
+                      isClickable={visualizationIsClickable(clicked)}
+                      onClick={(element) =>
+                        onVisualizationClick({ ...clicked, element })
+                      }
+                      onHover={(element) =>
+                        onHoverChange({
+                          element,
+                          data: getCellTooltipData(row, cell, columns, text),
+                        })
+                      }
+                      onLeave={() => onHoverChange(null)}
+                    />
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      </Box>
+    </Box>
+  );
+};
+
+const getCellLabel = (cohort: string, period: string, value: string) =>
+  c(
+    "{0} is a cohort such as a week, {1} is a period such as Week 2, {2} is a value",
+  ).t`${cohort}, ${period}: ${value}`;
+
+type CohortTableCellProps = {
+  text: string;
+  label: string;
+  colors: CohortCellColors;
+  isClickable: boolean;
+  onClick: (element: Element) => void;
+  onHover: (element: Element) => void;
+  onLeave: () => void;
+};
+
+const CohortTableCell = ({
+  text,
+  label,
+  colors,
+  isClickable,
+  onClick,
+  onHover,
+  onLeave,
+}: CohortTableCellProps) => (
+  <div
+    role="cell"
+    className={cx(S.cell, { [S.clickable]: isClickable })}
+    style={{ background: colors.background, color: colors.text }}
+    onMouseEnter={(event) => onHover(event.currentTarget)}
+    onMouseLeave={onLeave}
+  >
+    {isClickable ? (
+      <UnstyledButton
+        className={S.cellButton}
+        aria-label={label}
+        onClick={(event) => onClick(event.currentTarget)}
+        onFocus={(event) => onHover(event.currentTarget)}
+        onBlur={onLeave}
+      >
+        {text}
+      </UnstyledButton>
+    ) : (
+      text
+    )}
+  </div>
+);
+
+export const CohortTable = assignLazily(
+  CohortTableComponent,
+  COHORT_TABLE_DEFINITION,
+);
