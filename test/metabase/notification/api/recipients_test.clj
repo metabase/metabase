@@ -185,3 +185,48 @@
         (testing "a superuser gets the full objects"
           (doseq [user (hydrated-users (create! :crowberto))]
             (is (contains? user :is_superuser))))))))
+
+(defmacro ^:private with-notification-on-unreadable-card
+  "Binds `binding` to a card notification of crowberto with rasta as its recipient, on a Card in crowberto's personal
+  Collection, which rasta cannot read."
+  [[binding] & body]
+  `(notification.tu/with-card-notification
+     [~binding {:card         {:collection_id (t2/select-one-pk :model/Collection
+                                                                :personal_owner_id (mt/user->id :crowberto))}
+                :notification {:creator_id (mt/user->id :crowberto)}
+                :handlers     [{:channel_type :channel/email
+                                :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
+                                               {:type :notification-recipient/raw-value :details {:value "outside@example.com"}}]}]}]
+     ~@body))
+
+(defn- fetched-by
+  "`notification` as `user` gets it from `GET /:id` and from `GET /`, in that order."
+  [user notification]
+  [(mt/user-http-request user :get 200 (str "notification/" (:id notification)))
+   (->> (mt/user-http-request user :get 200 "notification" :creator_or_recipient_id (mt/user->id user))
+        (filter #(= (:id notification) (:id %)))
+        first)])
+
+(deftest recipient-without-card-access-gets-a-stripped-notification-test
+  (with-notification-on-unreadable-card [notification]
+    (testing "a recipient who cannot read the card gets the notification without the card and the recipients"
+      (doseq [fetched (fetched-by :rasta notification)]
+        (is (some? fetched))
+        (is (= (:id notification) (:id fetched)))
+        (is (= (:payload_id notification) (:payload_id fetched)))
+        (is (not (contains? (:payload fetched) :card)))
+        (is (seq (:handlers fetched)))
+        (is (every? #(not (contains? % :recipients)) (:handlers fetched)))))
+    (testing "a superuser keeps the card and the recipients"
+      (doseq [fetched (fetched-by :crowberto notification)]
+        (is (some? (-> fetched :payload :card)))
+        (is (= 2 (count (mapcat :recipients (:handlers fetched)))))))
+    (testing "a user who is neither creator nor recipient cannot fetch it"
+      (mt/user-http-request :lucky :get 403 (str "notification/" (:id notification))))))
+
+(deftest recipient-with-card-access-gets-the-full-notification-test
+  (with-notification [notification _group-id]
+    (testing "a recipient who can read the card keeps the card and the recipients"
+      (doseq [fetched (fetched-by :rasta notification)]
+        (is (some? (-> fetched :payload :card)))
+        (is (seq (mapcat :recipients (:handlers fetched))))))))

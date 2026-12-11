@@ -3,6 +3,7 @@
   (:require
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
    [metabase.users.core :as users]
    [metabase.users.models.user :as user]))
@@ -71,11 +72,26 @@
                                            handlers)))))
           notifications)))
 
-(defn for-caller
-  "`notifications`, hydrated, as the current caller may see them: [[hide-invisible-recipients]], then
-  [[trim-user-metadata]]."
+(defn strip-unreadable-payloads
+  "`notifications`, hydrated, without the card of the payload and the recipients of the handlers of those whose payload
+  the current caller cannot read, which a creator or recipient may still fetch."
   [notifications]
-  (-> notifications hide-invisible-recipients trim-user-metadata))
+  (if api/*is-superuser?*
+    notifications
+    (let [readable? (models.notification/payload-readable-fn notifications)]
+      (mapv (fn [notification]
+              (if (readable? notification)
+                notification
+                (-> notification
+                    (m/update-existing :payload dissoc :card)
+                    (m/update-existing :handlers (fn [handlers] (mapv #(dissoc % :recipients) handlers))))))
+            notifications))))
+
+(defn for-caller
+  "`notifications`, hydrated, as the current caller may see them: [[strip-unreadable-payloads]],
+  [[hide-invisible-recipients]], then [[trim-user-metadata]]."
+  [notifications]
+  (-> notifications strip-unreadable-payloads hide-invisible-recipients trim-user-metadata))
 
 (defn restore-hidden-recipients
   "`body`, the update of the hydrated `existing` notification, with back in the handlers that carry `:recipients` the
