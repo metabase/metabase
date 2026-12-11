@@ -1,17 +1,18 @@
 import { parse } from "csv-parse/browser/esm/sync";
 import { t } from "ttag";
 
-import type {
-  DataTestColumn,
-  DataTestRow,
-  DataTestRowValue,
-} from "metabase-types/api";
+import { unescapeSpreadsheetFormula } from "metabase/utils/spreadsheet-formula";
+import type { DataTestColumn, DataTestRowValue } from "metabase-types/api";
 import {
+  isCsvRecordList,
   isDataTestColumn,
+  isDataTestRow,
   isDataTestRowValue,
   isObject,
+  isPlainObject,
 } from "metabase-types/guards";
 
+import type { TestFixtureImportFormat } from "../../analytics";
 import { type TestFixtureDraft, getFixtureDraft } from "../../test-fixtures";
 
 export type TestFixtureParseResult =
@@ -21,7 +22,7 @@ export type TestFixtureParseResult =
 type CsvField = string | null;
 
 const TEXT_CAST_TYPE = "text";
-const INTEGER_CAST_TYPE = "integer";
+export const INTEGER_CAST_TYPE = "integer";
 const NUMERIC_CAST_TYPE = "numeric";
 const BOOLEAN_CAST_TYPE = "boolean";
 
@@ -45,6 +46,8 @@ const INTEGER_TEXT = /^-?\d+$/;
 const NUMBER_TEXT = /^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
 const BOOLEAN_TEXT = /^(true|false)$/i;
 const CSV_FIELD_COUNT_ERROR = "CSV_RECORD_INCONSISTENT_FIELDS_LENGTH";
+const JSON_STRING_OR_NUMBER =
+  /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/g;
 
 export function parseCellText(
   text: string,
@@ -53,11 +56,13 @@ export function parseCellText(
   if (text === "") {
     return null;
   }
-  if (
+  const number = Number(text);
+  const isNumberText =
     NUMERIC_CAST_TYPE_PATTERN.test(castType) &&
-    String(Number(text)) === text
-  ) {
-    return Number(text);
+    Number.isFinite(number) &&
+    String(number) === text;
+  if (isNumberText) {
+    return number;
   }
   if (BOOLEAN_CAST_TYPE_PATTERN.test(castType) && BOOLEAN_TEXT.test(text)) {
     return text.toLowerCase() === "true";
@@ -82,7 +87,12 @@ export function inferCastType(texts: string[]): string {
   return TEXT_CAST_TYPE;
 }
 
-export function getDraftError({ columns }: TestFixtureDraft) {
+export function isColumnNameTaken(name: string, otherNames: string[]) {
+  const trimmedName = name.trim();
+  return otherNames.some((otherName) => otherName.trim() === trimmedName);
+}
+
+export function getDraftError({ columns, rows }: TestFixtureDraft) {
   if (columns.length === 0) {
     return t`Add at least one column.`;
   }
@@ -93,10 +103,31 @@ export function getDraftError({ columns }: TestFixtureDraft) {
     return t`Every column needs a type.`;
   }
   const names = columns.map(({ name }) => name);
-  if (new Set(names).size !== names.length) {
+  const hasTakenName = names.some((name, index) =>
+    isColumnNameTaken(name, names.slice(0, index)),
+  );
+  if (hasTakenName) {
     return t`Column names must be unique.`;
   }
+  if (rows.some((cells) => cells.some(isUnsafeInteger))) {
+    const minInteger = Number.MIN_SAFE_INTEGER;
+    const maxInteger = Number.MAX_SAFE_INTEGER;
+    return t`Integers smaller than ${minInteger} or larger than ${maxInteger} can't be saved exactly. Write them as text.`;
+  }
   return undefined;
+}
+
+export function parseFixtureFile(
+  text: string,
+  format: TestFixtureImportFormat,
+  knownColumns: DataTestColumn[],
+): TestFixtureParseResult {
+  if (text.trim() === "") {
+    return { error: t`The file is empty.` };
+  }
+  return format === "json"
+    ? parseJsonDraft(text)
+    : parseCsvDraft(text, knownColumns);
 }
 
 export function parseCsvDraft(
@@ -109,7 +140,7 @@ export function parseCsvDraft(
   }
   const [header = [], ...body] = records;
   const columns = header.map((field, index) => {
-    const name = field ?? "";
+    const name = (field ?? "").trim();
     return {
       name,
       cast_type:
@@ -127,30 +158,26 @@ export function parseCsvDraft(
 
 function parseCsvRecords(text: string): CsvField[][] | { error: string } {
   try {
-    const firstLine: unknown = parse(text, { to_line: 1 });
+    const firstLine: unknown = parse(text, { bom: true, to_line: 1 });
     const columnCount = isCsvRecordList(firstLine)
       ? (firstLine[0]?.length ?? 0)
       : 0;
     const records: unknown = parse(text, {
+      bom: true,
       cast: (value, context) =>
         value === "" && !context.quoting ? null : value,
       skip_empty_lines: columnCount > 1,
     });
-    return isCsvRecordList(records) ? records : [];
+    return isCsvRecordList(records)
+      ? records.map((record) => record.map(unescapeCsvField))
+      : [];
   } catch (error) {
     return { error: getCsvErrorMessage(error) };
   }
 }
 
-function isCsvRecordList(value: unknown): value is CsvField[][] {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (record) =>
-        Array.isArray(record) &&
-        record.every((field) => field === null || typeof field === "string"),
-    )
-  );
+function unescapeCsvField(field: CsvField): CsvField {
+  return field === null ? null : unescapeSpreadsheetFormula(field);
 }
 
 function getCsvErrorMessage(error: unknown) {
@@ -185,7 +212,9 @@ export function parseJsonDraft(text: string): TestFixtureParseResult {
   }
   const columns = value.columns.filter(isDataTestColumn);
   if (columns.length !== value.columns.length) {
-    return { error: t`Give each column a "name" and a "cast_type" as text.` };
+    return {
+      error: t`Each column needs a "name" and a "cast_type", both strings.`,
+    };
   }
   const rows = value.rows.filter(isPlainObject);
   if (rows.length !== value.rows.length) {
@@ -197,7 +226,23 @@ export function parseJsonDraft(text: string): TestFixtureParseResult {
   if (rowError !== undefined) {
     return { error: rowError };
   }
-  return { draft: getFixtureDraft({ columns, rows: rows.filter(isRow) }) };
+  if (hasUnsafeIntegerLiteral(text)) {
+    const minInteger = Number.MIN_SAFE_INTEGER;
+    const maxInteger = Number.MAX_SAFE_INTEGER;
+    return {
+      error: t`Write integers smaller than ${minInteger} or larger than ${maxInteger} as text, in quotes.`,
+    };
+  }
+  const draft = getFixtureDraft({ columns, rows: rows.filter(isDataTestRow) });
+  return {
+    draft: {
+      ...draft,
+      columns: draft.columns.map(({ name, cast_type }) => ({
+        name: name.trim(),
+        cast_type,
+      })),
+    },
+  };
 }
 
 function getJsonRowsError(
@@ -215,19 +260,20 @@ function getJsonRowsError(
   if (!values.every(isDataTestRowValue)) {
     return t`Give each value as text, a number, true, false or null.`;
   }
-  if (values.some(isUnsafeInteger)) {
-    const maxInteger = Number.MAX_SAFE_INTEGER;
-    return t`Write integers larger than ${maxInteger} as text, in quotes.`;
+  const isNonFiniteNumber = (value: DataTestRowValue) =>
+    typeof value === "number" && !Number.isFinite(value);
+  if (values.some(isNonFiniteNumber)) {
+    const minNumber = -Number.MAX_VALUE;
+    const maxNumber = Number.MAX_VALUE;
+    return t`Write numbers smaller than ${minNumber} or larger than ${maxNumber} as text, in quotes.`;
   }
   return undefined;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return isObject(value) && !Array.isArray(value);
-}
-
-function isRow(value: Record<string, unknown>): value is DataTestRow {
-  return Object.values(value).every(isDataTestRowValue);
+function hasUnsafeIntegerLiteral(text: string) {
+  return Array.from(text.matchAll(JSON_STRING_OR_NUMBER), ([token]) => token)
+    .filter((token) => INTEGER_TEXT.test(token))
+    .some((token) => !Number.isSafeInteger(Number(token)));
 }
 
 function isUnsafeInteger(value: DataTestRowValue) {

@@ -13,8 +13,9 @@ import {
   BulkActionBar,
   BulkActionButton,
 } from "metabase/common/components/BulkActionBar";
+import { UploadInput } from "metabase/common/components/upload";
 import { useMetadataToasts } from "metabase/common/hooks";
-import { Box, Button, Group, Icon, Stack } from "metabase/ui";
+import { Button, Group, Icon, Stack } from "metabase/ui";
 
 import {
   type TestFixtureImportFormat,
@@ -29,13 +30,14 @@ import {
 import {
   addColumn,
   addRow,
-  parseCsvDraft,
-  parseJsonDraft,
+  parseFixtureFile,
   removeColumn,
   removeRows,
   setCell,
   setColumn,
 } from "./utils";
+
+const FIXTURE_FILE_INPUT_ID = "test-fixture-file-input";
 
 type TestFixtureEditorProps = {
   draft: TestFixtureDraft;
@@ -126,10 +128,7 @@ function TestFixtureImportButton({
     }
     const format = getImportFormat(file);
     const text = await file.text();
-    const result =
-      format === "json"
-        ? parseJsonDraft(text)
-        : parseCsvDraft(text, knownColumns);
+    const result = parseFixtureFile(text, format, knownColumns);
     trackTestFixtureImported({
       format,
       result: result.draft !== undefined ? "success" : "failure",
@@ -147,13 +146,11 @@ function TestFixtureImportButton({
         leftSection={<Icon name="upload" />}
         onClick={() => inputRef.current?.click()}
       >{t`Import`}</Button>
-      <Box
-        component="input"
+      <UploadInput
+        id={FIXTURE_FILE_INPUT_ID}
         ref={inputRef}
-        type="file"
         accept=".csv,.json,text/csv,application/json"
         aria-label={t`Fixture file`}
-        display="none"
         onChange={handleFileChange}
       />
     </>

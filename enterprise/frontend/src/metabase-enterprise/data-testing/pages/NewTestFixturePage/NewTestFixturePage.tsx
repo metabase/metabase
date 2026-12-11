@@ -18,11 +18,12 @@ import type {
 
 import { trackTestFixtureCreated } from "../../analytics";
 import { TestFixtureBreadcrumbs } from "../../components/TestFixtureBreadcrumbs";
+import { INTEGER_CAST_TYPE } from "../../components/TestFixtureEditor";
 import { TestFixtureForm } from "../../components/TestFixtureForm";
 import type { TestFixtureValues } from "../../test-fixtures";
 
 const INITIAL_VALUES: TestFixtureValues = {
-  columns: [{ name: "id", cast_type: "integer" }],
+  columns: [{ name: "id", cast_type: INTEGER_CAST_TYPE }],
   rows: [{ id: 1 }],
 };
 

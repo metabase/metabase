@@ -1,2 +1,2 @@
 export * from "./TestFixtureEditor";
-export { getDraftError } from "./utils";
+export { INTEGER_CAST_TYPE, getDraftError } from "./utils";
