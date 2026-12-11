@@ -405,8 +405,8 @@ describe("file-paths.yaml", () => {
     expect(matches("ci_scripts", file)).toBe(true);
   });
 
-  it("runs host-app tests, required builds, and CI-script tests when run-sdk-host-apps.ts changes", () => {
-    const file = ".github/scripts/run-sdk-host-apps.ts";
+  it("runs host-app tests, required builds, and CI-script tests when run-host-app-e2e action changes", () => {
+    const file = ".github/actions/run-host-app-e2e/action.yml";
     expect(matches("embedding_sdk_host_sample_apps", file)).toBe(true);
     expect(matches("build_uberjar", file)).toBe(true);
     expect(matches("build_embedding_sdk_package", file)).toBe(true);

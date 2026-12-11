@@ -367,17 +367,11 @@ jobs:
       matrix:
         group:
           - name: standard
-            suites: >-
-              vite-6-host-app-e2e
-              next-16-app-router-host-app-e2e
-              next-16-pages-router-host-app-e2e
-              angular-20-host-app-e2e
-            environments: "production development"
+            expected_runs: 8
             needs_qa_dbs: false
           # vite-6-data-app-host-app/entrypoint.sh ignores $WATCH and always runs vite dev.
           - name: data-app
-            suites: "vite-6-data-app-host-app-e2e"
-            environments: "production"
+            expected_runs: 1
             needs_qa_dbs: true
     needs: runners
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - e2e-host-apps-tests'] }}
@@ -480,28 +474,160 @@ jobs:
               --spec "e2e/snapshot-creators/default.cy.snap.js"
           fi
 
-      - name: Run Host App e2e suites
-        id: run-e2e-tests
+      # Standard host apps share one Metabase instance and snapshot, each on its own port.
+      - name: Run vite-6 (production)
+        if: ${{ matrix.group.name == 'standard' }}
         continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/run-host-app-e2e
+        with:
+          suite: vite-6-host-app-e2e
+          environment: production
+          port: "4401"
+          chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
+          label: vite-6-host-app-e2e - production
+
+      - name: Run vite-6 (development)
+        if: ${{ matrix.group.name == 'standard' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/run-host-app-e2e
+        with:
+          suite: vite-6-host-app-e2e
+          environment: development
+          port: "4402"
+          chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
+          label: vite-6-host-app-e2e - development
+
+      - name: Run next-16-app-router (production)
+        if: ${{ matrix.group.name == 'standard' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/run-host-app-e2e
+        with:
+          suite: next-16-app-router-host-app-e2e
+          environment: production
+          port: "4403"
+          chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
+          label: next-16-app-router-host-app-e2e - production
+
+      - name: Run next-16-app-router (development)
+        if: ${{ matrix.group.name == 'standard' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/run-host-app-e2e
+        with:
+          suite: next-16-app-router-host-app-e2e
+          environment: development
+          port: "4404"
+          chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
+          label: next-16-app-router-host-app-e2e - development
+
+      - name: Run next-16-pages-router (production)
+        if: ${{ matrix.group.name == 'standard' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/run-host-app-e2e
+        with:
+          suite: next-16-pages-router-host-app-e2e
+          environment: production
+          port: "4405"
+          chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
+          label: next-16-pages-router-host-app-e2e - production
+
+      - name: Run next-16-pages-router (development)
+        if: ${{ matrix.group.name == 'standard' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/run-host-app-e2e
+        with:
+          suite: next-16-pages-router-host-app-e2e
+          environment: development
+          port: "4406"
+          chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
+          label: next-16-pages-router-host-app-e2e - development
+
+      - name: Run angular-20 (production)
+        if: ${{ matrix.group.name == 'standard' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/run-host-app-e2e
+        with:
+          suite: angular-20-host-app-e2e
+          environment: production
+          port: "4407"
+          chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
+          label: angular-20-host-app-e2e - production
+
+      - name: Run angular-20 (development)
+        if: ${{ matrix.group.name == 'standard' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/run-host-app-e2e
+        with:
+          suite: angular-20-host-app-e2e
+          environment: development
+          port: "4408"
+          chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
+          label: angular-20-host-app-e2e - development
+
+      - name: Run vite-6-data-app (production)
+        if: ${{ matrix.group.name == 'data-app' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/run-host-app-e2e
+        with:
+          suite: vite-6-data-app-host-app-e2e
+          environment: production
+          port: "4400"
+          chrome-path: ${{ steps.cypress-prep.outputs.chrome-path }}
+
+      - name: Summarize Host App test runs
+        id: run-e2e-tests
+        if: ${{ !cancelled() }}
+        shell: bash
         env:
-          CYPRESS_BROWSER: ${{ steps.cypress-prep.outputs.chrome-path }}
-          HOST_APP_SUITES: ${{ matrix.group.suites }}
-          HOST_APP_ENVIRONMENTS: ${{ matrix.group.environments }}
-        run: exec bun .github/scripts/run-sdk-host-apps.ts
+          EXPECTED_RUNS: ${{ matrix.group.expected_runs }}
+        run: |
+          set -euo pipefail
+          STATUS_DIR="${RUNNER_TEMP}/host-app-status"
+          count=0
+          failed=false
+          incomplete=false
+          for file in "$STATUS_DIR"/*; do
+            [ -f "$file" ] || continue
+            count=$((count + 1))
+            status="$(cat "$file")"
+            echo "$(basename "$file"): $status"
+            if [ "$status" != "passed" ]; then
+              failed=true
+            fi
+            if [ "$status" != "passed" ] && [ "$status" != "failed" ]; then
+              incomplete=true
+            fi
+          done
+          if [ "$count" -ne "$EXPECTED_RUNS" ]; then
+            echo "::error::Expected $EXPECTED_RUNS host app run(s), found $count"
+            failed=true
+            incomplete=true
+          fi
+          {
+            echo "failed=$failed"
+            echo "incomplete=$incomplete"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload Cypress Artifacts upon failure
         uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.run-e2e-tests.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.run-e2e-tests.outputs.failed == 'true' }}
         with:
           name: cypress-recording-host-app-${{ matrix.group.name }}-latest
           path: |
             ./cypress-artifacts
-            ./cypress-artifacts-fallback
             ./cypress
           if-no-files-found: ignore
 
       - name: Quarantine gate
-        if: ${{ !cancelled() && steps.run-e2e-tests.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.run-e2e-tests.outputs.failed == 'true' }}
         continue-on-error: ${{ env.CI_CONDUCTOR_QUARANTINE_ACTIVE != 'true' }}
         timeout-minutes: 3
         uses: ./.github/actions/quarantine-gate
@@ -512,6 +638,6 @@ jobs:
           incomplete-run: ${{ steps.run-e2e-tests.outputs.incomplete != 'false' }}
 
       - name: Fail job if tests failed
-        if: ${{ !cancelled() && steps.run-e2e-tests.outcome == 'failure' && env.CI_CONDUCTOR_QUARANTINE_ACTIVE != 'true' }}
+        if: ${{ !cancelled() && steps.run-e2e-tests.outputs.failed == 'true' && env.CI_CONDUCTOR_QUARANTINE_ACTIVE != 'true' }}
         run: |
           exit 1

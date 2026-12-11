@@ -142,14 +142,8 @@ ci_scripts:
   - "metaplow/**"
   - "deps.edn"
   - ".storybook/story-files.cjs"
-  - "e2e/runner/constants/backend-port.js"
-  - "e2e/runner/cypress-node-js-runner.js"
-  - "e2e/runner/embedding-sdk/host-apps/constants/host-app-setup-configs.js"
   - "e2e/runner/read-spec-paths.js"
   - "e2e/support/cypress.config.js"
-  - "release/ci-conductor/src/contract.ts"
-  - "release/ci-conductor/src/transport.ts"
-  - "release/ci-conductor/src/util.ts"
   - "frontend/lint/module-boundaries.mjs"
   - "frontend/lint/shared-tiers.mjs"
   - "frontend/test/jest-test-paths-filter.ts"
@@ -334,7 +328,7 @@ embedding_sdk_host_sample_apps: &embedding_sdk_host_sample_apps
   - *frontend_sources
   - *backend_sources
   - *shared_e2e
-  - ".github/scripts/run-sdk-host-apps.ts"
+  - ".github/actions/run-host-app-e2e/**"
   - "e2e/embedding-sdk-host-apps/**"
   - "e2e/test-host-app/**/*.cy.*.{js,ts}"
 

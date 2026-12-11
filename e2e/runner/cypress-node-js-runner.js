@@ -1,6 +1,3 @@
-const fs = require("node:fs");
-const path = require("node:path");
-
 const cypress = require("cypress");
 
 /**
@@ -32,25 +29,6 @@ const runCypress = async (options) => {
   // Cypress failed to even run tests (e.g., config error, browser crash)
   if (result.status === "failed") {
     throw new Error(`Cypress failed to run: ${result.message}`);
-  }
-
-  // Record finished run counts only when every spec completed without a
-  // spec-level crash so wrappers do not treat a mid-spec browser crash as a
-  // complete run for quarantine.
-  const hasSpecError =
-    Array.isArray(result.runs) &&
-    result.runs.some((run) => Boolean(run && run.error));
-  const resultFile = process.env.CYPRESS_RESULT_FILE;
-  if (resultFile && !hasSpecError) {
-    fs.mkdirSync(path.dirname(resultFile), { recursive: true });
-    fs.writeFileSync(
-      resultFile,
-      JSON.stringify({
-        status: "finished",
-        totalFailed: result.totalFailed ?? 0,
-        totalTests: result.totalTests ?? 0,
-      }),
-    );
   }
 
   // Tests ran but at least one failed
