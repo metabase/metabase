@@ -2093,16 +2093,16 @@
 
 (deftest ^:parallel datetime-diff-works-for-all-units
   (mt/test-driver :postgres
-    (let [mp    (mt/metadata-provider)
-          cases (for [[field units] [[:birth_date [:year :quarter :month :week :day]]
-                                     [:created_at [:year :quarter :month :week :day :hour :minute :second]]]
-                      :let [field-md (lib.metadata/field mp (mt/id :people field))]
-                      unit units]
-                  [(str (name field) "_" (name unit))
-                   (lib/expression-clause :datetime-diff [field-md field-md unit] nil)])
-          query (reduce (fn [q [alias expr]] (lib/expression q alias expr))
-                        (lib/query mp (lib.metadata/table mp (mt/id :people)))
-                        cases)
+    (let [mp     (mt/metadata-provider)
+          cases  (for [[field units] [[:birth_date [:year :quarter :month :week :day]]
+                                      [:created_at [:year :quarter :month :week :day :hour :minute :second]]]
+                       :let          [field-md (lib.metadata/field mp (mt/id :people field))]
+                       unit          units]
+                   [(str (name field) "_" (name unit))
+                    (lib/expression-clause :datetime-diff [field-md field-md unit] nil)])
+          query  (reduce (fn [q [alias expr]] (lib/expression q alias expr))
+                         (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                         cases)
           result (-> query (lib/limit 1) qp/process-query)
           row    (zipmap (map :name (mt/cols result)) (first (mt/rows result)))]
       (doseq [[alias] cases]

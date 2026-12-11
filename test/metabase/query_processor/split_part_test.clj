@@ -17,8 +17,8 @@
   (let [mp     (mt/metadata-provider)
         fields (mapv #(lib.metadata/field mp (mt/id :people %)) [:name :zip :password :address])
         cases  (for [[field-index field] (map-indexed vector fields)
-                     delimiter delimiters
-                     position positions]
+                     delimiter          delimiters
+                     position           positions]
                  {:field-index field-index, :text field, :delimiter delimiter, :position position})
         query  (cond-> (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
                            (lib/with-fields fields))
@@ -69,19 +69,19 @@
 (deftest ^:parallel split-part-test-examples
   (mt/test-drivers (mt/normal-drivers-with-feature :split-part)
     (check-literal-splits
-     [{:text "ABC-123" :delimiter "-" :position 1 :expected "ABC" :msg "Easy case."}
-      {:text "ABC-123" :delimiter "-" :position 2 :expected "123" :msg "Easy case."}
-      {:text "ABC-123" :delimiter "-" :position 3 :expected ""    :msg "Position too high."}
-      {:text "John Doe" :delimiter " " :position 1 :expected "John" :msg "Single space delimiter."}
-      {:text "/ABC/123/" :delimiter "/" :position 1 :expected ""    :msg "Empty part when delimiter is first char."}
-      {:text "/ABC/123/" :delimiter "/" :position 2 :expected "ABC" :msg "First part of path."}
-      {:text "/ABC/123/" :delimiter "/" :position 3 :expected "123" :msg "Second part of path."}
-      {:text "/ABC/123/" :delimiter "/" :position 4 :expected ""    :msg "Empty part when delimiter is last char."}
-      {:text "/ABC/123/" :delimiter "/" :position 9 :expected ""    :msg "Empty part when position out of bounds."}
-      {:text "ABC-123" :delimiter "," :position 1 :expected "ABC-123"    :msg "Delimiter doesn't exist."}
-      {:text "ABC-123" :delimiter "ABC-123" :position 1 :expected ""    :msg "Delimiter matches whole string."}
-      {:text "ABC-123" :delimiter "ABC-123" :position 2 :expected ""    :msg "Delimiter matches whole string."}
-      {:text "ABC-123" :delimiter "ABC-1235" :position 1 :expected "ABC-123"    :msg "Delimiter longer than whole string."}])))
+     [{:text "ABC-123"   :delimiter "-"        :position 1 :expected "ABC"     :msg "Easy case."}
+      {:text "ABC-123"   :delimiter "-"        :position 2 :expected "123"     :msg "Easy case."}
+      {:text "ABC-123"   :delimiter "-"        :position 3 :expected ""        :msg "Position too high."}
+      {:text "John Doe"  :delimiter " "        :position 1 :expected "John"    :msg "Single space delimiter."}
+      {:text "/ABC/123/" :delimiter "/"        :position 1 :expected ""        :msg "Empty part when delimiter is first char."}
+      {:text "/ABC/123/" :delimiter "/"        :position 2 :expected "ABC"     :msg "First part of path."}
+      {:text "/ABC/123/" :delimiter "/"        :position 3 :expected "123"     :msg "Second part of path."}
+      {:text "/ABC/123/" :delimiter "/"        :position 4 :expected ""        :msg "Empty part when delimiter is last char."}
+      {:text "/ABC/123/" :delimiter "/"        :position 9 :expected ""        :msg "Empty part when position out of bounds."}
+      {:text "ABC-123"   :delimiter ","        :position 1 :expected "ABC-123" :msg "Delimiter doesn't exist."}
+      {:text "ABC-123"   :delimiter "ABC-123"  :position 1 :expected ""        :msg "Delimiter matches whole string."}
+      {:text "ABC-123"   :delimiter "ABC-123"  :position 2 :expected ""        :msg "Delimiter matches whole string."}
+      {:text "ABC-123"   :delimiter "ABC-1235" :position 1 :expected "ABC-123" :msg "Delimiter longer than whole string."}])))
 
 (deftest ^:parallel split-part-test-corner-cases
   (mt/test-drivers (mt/normal-drivers-with-feature :split-part)

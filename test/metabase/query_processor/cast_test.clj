@@ -274,15 +274,15 @@
 (deftest ^:parallel integer-cast-examples
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions/integer)
     (mt/dataset test-data
-      (let [examples [{:original "123" :value 123 :msg "Easy case."}
-                      {:original "+123" :value 123 :msg "Initial + sign."}
-                      {:original "00123" :value 123 :msg "Initial zeros."}
-                      {:original "-123" :value -123 :msg "Negative sign."}
+      (let [examples [{:original "123"                      :value 123               :msg "Easy case."}
+                      {:original "+123"                     :value 123               :msg "Initial + sign."}
+                      {:original "00123"                    :value 123               :msg "Initial zeros."}
+                      {:original "-123"                     :value -123              :msg "Negative sign."}
                       {:original (pr-str Integer/MAX_VALUE) :value Integer/MAX_VALUE :msg "Big number."}
                       {:original (pr-str Integer/MIN_VALUE) :value Integer/MIN_VALUE :msg "Small number."}
-                      {:original 123.3 :value 123 :msg "Easy case."}
-                      {:original -123.4 :value -123 :msg "Easy negative case."}
-                      {:original 123.9 :value 124 :msg "Check for correct rounding."}]]
+                      {:original 123.3                      :value 123               :msg "Easy case."}
+                      {:original -123.4                     :value -123              :msg "Easy negative case."}
+                      {:original 123.9                      :value 124               :msg "Check for correct rounding."}]]
         (doseq [[{:keys [original value msg]} col actual] (cast-example-results examples (comp lib/integer :original))]
           (testing (str msg " " (pr-str original))
             (is (types/field-is-type? :type/Number (type-info col)))
@@ -493,10 +493,10 @@
 (deftest ^:parallel float-cast-examples
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions/float)
     (mt/dataset test-data
-      (let [examples [{:original "123.0" :value 123.0 :msg "Easy case."}
-                      {:original "+123.88" :value 123.88 :msg "Initial + sign."}
-                      {:original "00123.34" :value 123.34 :msg "Initial zeros."}
-                      {:original "-123.08" :value -123.08 :msg "Negative sign."}
+      (let [examples [{:original "123.0"                  :value 123.0           :msg "Easy case."}
+                      {:original "+123.88"                :value 123.88          :msg "Initial + sign."}
+                      {:original "00123.34"               :value 123.34          :msg "Initial zeros."}
+                      {:original "-123.08"                :value -123.08         :msg "Negative sign."}
                       {:original (pr-str Float/MAX_VALUE) :value Float/MAX_VALUE :msg "Big number."}
                       {:original (pr-str Float/MIN_VALUE) :value Float/MIN_VALUE :msg "Small number."}]]
         (doseq [[{:keys [original value msg]} col actual] (cast-example-results examples (comp lib/float :original))]
@@ -802,25 +802,25 @@
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions/datetime)
     (let [examples [;; no mode
                     {:expression (lib/concat "2025-05-15T22:20:01" "")
-                     :mode nil
-                     :expected #{"2025-05-15T22:20:01Z"
-                                 "2025-05-15 22:20:01"}}
+                     :mode       nil
+                     :expected   #{"2025-05-15T22:20:01Z"
+                                    "2025-05-15 22:20:01"}}
                     {:expression (lib/concat "2025-05-15 22:20:01" "")
-                     :mode nil
-                     :expected #{"2025-05-15T22:20:01Z"
-                                 "2025-05-15 22:20:01"}}
+                     :mode       nil
+                     :expected   #{"2025-05-15T22:20:01Z"
+                                    "2025-05-15 22:20:01"}}
                     ;; iso mode
                     {:expression (lib/concat "2025-05-15T22:20:01" "")
-                     :mode :iso
-                     :expected #{"2025-05-15T22:20:01Z"
-                                 "2025-05-15 22:20:01"}}
+                     :mode       :iso
+                     :expected   #{"2025-05-15T22:20:01Z"
+                                    "2025-05-15 22:20:01"}}
                     {:expression (lib/concat "2025-05-15 22:20:01" "")
-                     :mode :iso
-                     :expected #{"2025-05-15T22:20:01Z"
-                                 "2025-05-15 22:20:01"}}
+                     :mode       :iso
+                     :expected   #{"2025-05-15T22:20:01Z"
+                                    "2025-05-15 22:20:01"}}
                     ;; simple mode
                     {:expression (lib/concat "20250515222001" "")
-                     :mode :simple
+                     :mode       :simple
                      :expected #{"2025-05-15T22:20:01Z"
                                  "2025-05-15 22:20:01"}}]
           parse    (fn [{:keys [expression mode]}]

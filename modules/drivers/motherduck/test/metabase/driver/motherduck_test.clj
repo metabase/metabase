@@ -103,12 +103,12 @@
   (mt/test-driver :motherduck
     (let [mp         (mt/metadata-provider)
           venue-name (lib.metadata/field mp (mt/id :venues :name))
-          cases      [["capture" "^Red (\\w+)$" "Medicine"]
-                      ["whole_match" "^Red \\w+$" "Red Medicine"]
-                      ["non_capturing" "^(?:Red) (\\w+)$" "Medicine"]
-                      ["named" "(?P<w>Med\\w+)" "Medicine"]
-                      ["re2_name" "^(?P<first_word>\\w+) Medicine$" "Red"]
-                      ["no_match" "^Blue" nil]]
+          cases      [["capture"       "^Red (\\w+)$"                    "Medicine"]
+                      ["whole_match"   "^Red \\w+$"                      "Red Medicine"]
+                      ["non_capturing" "^(?:Red) (\\w+)$"                "Medicine"]
+                      ["named"         "(?P<w>Med\\w+)"                  "Medicine"]
+                      ["re2_name"      "^(?P<first_word>\\w+) Medicine$" "Red"]
+                      ["no_match"      "^Blue"                           nil]]
           query      (reduce (fn [q [alias pattern]]
                                (lib/expression q alias (lib/regex-match-first venue-name pattern)))
                              (lib/query mp (lib.metadata/table mp (mt/id :venues)))

@@ -133,8 +133,8 @@
 (defn- check-extraction [columns ops]
   (check-temporal-projections-and-breakouts
    (for [column columns
-         :let [field [:field (mt/id :times column) nil]]
-         op ops]
+         :let   [field [:field (mt/id :times column) nil]]
+         op     ops]
      {:alias      (str (name column) "_" (str/replace (name op) "-" "_"))
       :expression [op field]
       :expected   (mapv #(extract % op) fixture-datetimes)})
@@ -454,9 +454,9 @@
 (defn- check-arithmetic [columns units inputs]
   (check-temporal-projections-and-breakouts
    (for [column columns
-         :let [field [:field (mt/id :times column) nil]]
-         op [:datetime-add :datetime-subtract]
-         unit units]
+         :let   [field [:field (mt/id :times column) nil]]
+         op     [:datetime-add :datetime-subtract]
+         unit   units]
      {:alias      (str (name column) "_" (str/replace (name op) "-" "_") "_" (name unit))
       :expression [op field 2 unit]
       :expected   (mapv #(datetime-math op % 2 unit) inputs)})
@@ -975,55 +975,55 @@
            ["2016-02-03T09:19:09" "2017-02-02T09:19:09" 0 "starts in leap year before leap day"]
            ["2016-10-03T09:19:09" "2017-10-03T09:19:09" 1 "starts in leap year after leap day"]
            ["2017-06-10T08:30:00" "2019-07-10T08:30:00" 2 "multiple years"]
-           ["2017-06-10" "2019-07-10" 2 "dates"]]]
+           ["2017-06-10"          "2019-07-10"          2 "dates"]]]
    [:quarter [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0 "same time"]
               ["2021-10-03T09:18:09" "2022-01-02T09:18:09" 0 "day under a quarter"]
               ["2021-10-03T09:19:09" "2022-01-03T09:18:09" 1 "ignores time"]
               ["2017-06-10T08:30:00" "2019-07-10T08:30:00" 8 "multiple years"]
-              ["2017-06-10" "2019-07-10" 8 "dates"]]]
+              ["2017-06-10"          "2019-07-10"          8 "dates"]]]
    [:month [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0  "same time"]
             ["2022-10-03T09:18:09" "2022-11-02T09:18:09" 0  "day under a month"]
             ["2022-10-02T09:19:09" "2022-11-02T09:18:09" 1  "minute under a month"]
             ["2022-10-02T09:18:09" "2023-10-03T09:18:09" 12 "over a year"]
-            ["2022-10-02" "2023-10-03" 12 "dates"]]]
+            ["2022-10-02"          "2023-10-03"          12 "dates"]]]
    [:week [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0  "same time"]
            ["2022-10-01T09:18:09" "2022-10-04T09:18:09" 0  "under 7 days across week boundary"]
            ["2022-10-02T09:19:09" "2022-10-09T09:18:09" 1  "ignores time"]
            ["2022-10-02T09:18:09" "2023-10-03T09:18:09" 52 "over a year"]
-           ["2022-10-02" "2023-10-03" 52 "dates"]]]
+           ["2022-10-02"          "2023-10-03"          52 "dates"]]]
    [:day [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0   "same time"]
           ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 0   "<24h same day"]
           ["2022-10-02T09:19:09" "2022-10-03T09:18:09" 1   "<24h consecutive days"]
           ["2021-10-02T08:30:00" "2022-10-05T10:30:00" 368 "over a year"]
-          ["2021-10-02" "2022-10-05" 368 "dates"]]]
-   [:hour [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0     "same time"]
-           ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 0     "minutes"]
-           ["2022-10-02T08:30:00" "2022-10-02T09:29:59.999" 0 "millisecond under an hour"]
-           ["2022-10-02T08:30:00" "2022-10-05T08:34:00" 72    "hours"]
-           ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 8760  "over a year"]
-           ["2021-10-02" "2022-10-02" 8760  "dates"]]]
-   [:minute [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0      "same time"]
-             ["2022-10-02T08:30:00" "2022-10-02T08:30:59.999" 0  "millisecond under a minute"]
-             ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 4      "minutes"]
-             ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 120    "hours"]
-             ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 525604 "over a year"]
-             ["2021-10-02" "2022-10-02" 525600  "dates"]]]
-   [:second [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0        "same time"]
-             ["2022-10-02T08:30:00" "2022-10-02T08:30:00.999" 0    "millisecond under a second"]
-             ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 240      "minutes"]
-             ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 7200     "hours"]
-             ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 31536240 "over a year"]
-             ["2021-10-02" "2022-10-02" 31536000 "dates"]
-             ["2021-10-02" "2022-10-02T08:34:00" 31566840 "dates and datetimes"]]]])
+          ["2021-10-02"          "2022-10-05"          368 "dates"]]]
+   [:hour [["2021-10-03T09:00:00" "2021-10-03T09:00:00"     0    "same time"]
+           ["2022-10-02T08:30:00" "2022-10-02T08:34:00"     0    "minutes"]
+           ["2022-10-02T08:30:00" "2022-10-02T09:29:59.999" 0    "millisecond under an hour"]
+           ["2022-10-02T08:30:00" "2022-10-05T08:34:00"     72   "hours"]
+           ["2021-10-02T08:30:00" "2022-10-02T08:34:00"     8760 "over a year"]
+           ["2021-10-02"          "2022-10-02"              8760 "dates"]]]
+   [:minute [["2021-10-03T09:00:00" "2021-10-03T09:00:00"     0      "same time"]
+             ["2022-10-02T08:30:00" "2022-10-02T08:30:59.999" 0      "millisecond under a minute"]
+             ["2022-10-02T08:30:00" "2022-10-02T08:34:00"     4      "minutes"]
+             ["2022-10-02T08:30:00" "2022-10-02T10:30:00"     120    "hours"]
+             ["2021-10-02T08:30:00" "2022-10-02T08:34:00"     525604 "over a year"]
+             ["2021-10-02"          "2022-10-02"              525600 "dates"]]]
+   [:second [["2021-10-03T09:00:00" "2021-10-03T09:00:00"     0        "same time"]
+             ["2022-10-02T08:30:00" "2022-10-02T08:30:00.999" 0        "millisecond under a second"]
+             ["2022-10-02T08:30:00" "2022-10-02T08:34:00"     240      "minutes"]
+             ["2022-10-02T08:30:00" "2022-10-02T10:30:00"     7200     "hours"]
+             ["2021-10-02T08:30:00" "2022-10-02T08:34:00"     31536240 "over a year"]
+             ["2021-10-02"          "2022-10-02"              31536000 "dates"]
+             ["2021-10-02"          "2022-10-02T08:34:00"     31566840 "dates and datetimes"]]]])
 
 (deftest ^:parallel datetime-diff-base-test
   (mt/test-drivers (mt/normal-drivers-with-feature :datetime-diff)
     (mt/dataset test-data
-      (let [cases       (for [[unit unit-cases] datetime-diff-cases
+      (let [cases       (for [[unit unit-cases]          datetime-diff-cases
                               [x y expected description] unit-cases]
                           [unit x y expected description])
             projections (for [[i [unit x y]] (map-indexed vector cases)
-                              [suffix a b] [["" x y] ["-rev" y x]]]
+                              [suffix a b]   [["" x y] ["-rev" y x]]]
                           [(str "diff" i suffix) [:datetime-diff a b unit]])
             aliases     (mapv first projections)
             query       (mt/mbql-query orders
