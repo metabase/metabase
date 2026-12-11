@@ -126,7 +126,7 @@
 (defn- drop-orphan [conn server dry-run? name]
   (try
     (when-not dry-run?
-      (jdbc/execute! conn [(format "DROP DATABASE \"%s\";" name)]))
+      (jdbc/execute! {:connection conn} [(format "DROP DATABASE \"%s\";" name)] {:transaction? false}))
     {:server server :name name :status :deleted}
     (catch Exception e
       {:server server :name name :status :failed :error (ex-message e)})))
@@ -149,9 +149,11 @@
 (defn- drop-tracked-dataset [conn server dry-run? {:keys [database_name]}]
   (try
     (when-not dry-run?
-      (jdbc/execute! conn [(format "DROP DATABASE IF EXISTS \"%s\";" database_name)])
-      (jdbc/execute! conn ["DELETE FROM metabase_test_tracking.PUBLIC.datasets where name = ?"
-                           database_name]))
+      (jdbc/execute! {:connection conn} [(format "DROP DATABASE IF EXISTS \"%s\";" database_name)]
+                     {:transaction? false})
+      (jdbc/execute! {:connection conn} ["DELETE FROM metabase_test_tracking.PUBLIC.datasets where name = ?"
+                                         database_name]
+                     {:transaction? false}))
     {:server server :name database_name :status :deleted}
     (catch Exception e
       {:server server :name database_name :status :failed :error (ex-message e)})))
