@@ -238,7 +238,7 @@
                        :base-type {:native "timestamp_ntz"}}]
     [[(t/local-date-time 2024 10 20 10 20 30)]]]])
 
-(deftest timestamp-ntz-ignored-test
+(deftest ^:parallel timestamp-ntz-ignored-test
   (mt/test-driver
     :databricks
     (mt/dataset
@@ -540,7 +540,7 @@
       (is (= [["[1,2,3]"]]
              (mt/rows (qp/process-query query)))))))
 
-(deftest can-connect-test
+(deftest ^:parallel can-connect-test
   (mt/test-driver
     :databricks
     (testing "Can connect returns true for catalog that is present on the instance"
@@ -567,7 +567,7 @@
         (is (thrown-with-msg? Exception #"Potentially dangerous keys"
                               (driver/validate-db-details! :databricks {:additional-options opts})))))))
 
-(deftest can-connect-using-m2m-test
+(deftest ^:parallel can-connect-using-m2m-test
   (mt/test-driver
     :databricks
     (testing "Can connect using m2m (#51276)"
@@ -693,7 +693,7 @@
       "Gcp"
       "gcp")))
 
-(deftest connection-details->spec-wif-hosted-rejects-ambient-providers-test
+(deftest ^:parallel connection-details->spec-wif-hosted-rejects-ambient-providers-test
   (testing "on Metabase Cloud, ambient WIF providers are not allowed"
     (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
       (is (thrown-with-msg?
@@ -711,7 +711,7 @@
         (is (= 11 (:AuthMech spec)))
         (is (= 0 (:Auth_Flow spec)))))))
 
-(deftest wif-provider-options-hidden-when-hosted-test
+(deftest ^:parallel wif-provider-options-hidden-when-hosted-test
   (let [wif-provider-values
         (fn [] (->> (:details-fields (:databricks (driver.u/available-drivers-info)))
                     (m/find-first #(= "wif-provider" (:name %)))
