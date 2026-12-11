@@ -740,22 +740,22 @@
                 (is (empty? (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
                                                           (scoring/scorers ctx {}))))))))))))
 
-(deftest candidate-window-precedes-post-query-permissions-test
+(deftest archived-candidate-window-requires-write-permission-test
   (search.tu/with-temp-index-table
     (mt/with-temp [:model/Collection {read-id :id} {}
                    :model/Collection {write-id :id} {}
-                   :model/Card {denied-id :id} {:name          "ibis archived cap"
-                                                :archived      true
-                                                :collection_id read-id
-                                                :view_count    30}
+                   :model/Card _ {:name          "ibis archived cap"
+                                  :archived      true
+                                  :collection_id read-id
+                                  :view_count    30}
                    :model/Card {allowed-id :id} {:name          "ibis archived cap"
                                                  :archived      true
                                                  :collection_id write-id
                                                  :view_count    20}
-                   :model/Card _ {:name          "ibis archived cap"
-                                  :archived      true
-                                  :collection_id write-id
-                                  :view_count    10}]
+                   :model/Card {next-allowed-id :id} {:name          "ibis archived cap"
+                                                      :archived      true
+                                                      :collection_id write-id
+                                                      :view_count    10}]
       (perms/grant-collection-read-permissions! (perms/all-users-group) read-id)
       (perms/grant-collection-readwrite-permissions! (perms/all-users-group) write-id)
       (search.engine/reindex! :search.engine/appdb {:in-place? true})
@@ -772,11 +772,11 @@
                                                    :search-string        "ibis archived cap"
                                                    :archived             true
                                                    :limit                1})]
-              (testing "The query caps read-permitted candidates before the archived write check"
-                (is (= [denied-id allowed-id] (mapv :id (search.engine/results ctx)))))
-              (testing "Removing a denied candidate does not fetch the candidates past the cap"
+              (testing "An archived card in a read-only collection does not consume a candidate slot"
+                (is (= [allowed-id next-allowed-id] (mapv :id (search.engine/results ctx)))))
+              (testing "The total counts writable candidates and the page starts at the highest-ranked one"
                 (let [response (search.impl/search ctx)]
-                  (is (= 1 (:total response)))
+                  (is (= 2 (:total response)))
                   (is (= [allowed-id] (mapv :id (:data response)))))))))))))
 
 (deftest ^:parallel bookmark-membership-query-test
