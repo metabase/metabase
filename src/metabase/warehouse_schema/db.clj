@@ -79,13 +79,10 @@
 (mu/defn derived-types-clause
   "The `:coercion_strategy` and `:effective_type` values, expressions the database evaluates against the stored row, that
   an update of `changes`, a map of Field columns, derives: a map from column to value, which may be empty."
-  ;; A type can also be a HoneySQL expression: an update whose changes already hold a clause this fn derived, such as
-  ;; a `[:case ...]` for `:effective_type`, runs the Field before-update hook again. [[type-term]] reads such an
-  ;; expression as nil, as it did before these arguments had a schema.
   [changes :- [:map
-               [:coercion_strategy {:optional true} [:maybe [:or :keyword :string [:fn vector?]]]]
-               [:base_type         {:optional true} [:maybe [:or :keyword :string [:fn vector?]]]]
-               [:effective_type    {:optional true} [:maybe [:or :keyword :string [:fn vector?]]]]]]
+               [:coercion_strategy {:optional true} [:maybe [:or :keyword :string]]]
+               [:base_type         {:optional true} [:maybe [:or :keyword :string]]]
+               [:effective_type    {:optional true} [:maybe [:or :keyword :string]]]]]
   (let [strategy? (contains? changes :coercion_strategy)
         base?     (contains? changes :base_type)
         strategy  (some-> (:coercion_strategy changes) keyword)
