@@ -379,6 +379,25 @@ describe("FilterBar", () => {
       );
     });
 
+    it.each([
+      { clicked: "20", expected: "Subtotalis between205and100" },
+      { clicked: "100", expected: "Subtotalis between20and1005" },
+    ])(
+      "puts the caret in the clicked value $clicked of a range",
+      async ({ clicked, expected }) => {
+        await setup({
+          value: [leaf(mockFilter("subtotal", "between", "20", "100"))],
+        });
+
+        await click(
+          within(screen.getByTestId("filter-pill")).getByText(clicked),
+        );
+        await typeText("5");
+        await userEvent.keyboard("{Enter}");
+
+        expect(getPillTexts()).toEqual([expected]);
+      },
+    );
     it("edits the values when their hidden count is clicked", async () => {
       await setup({
         value: [leaf(mockFilter("state", "=", "CA", "NY", "TX", "WA", "OR"))],
