@@ -25,6 +25,7 @@ export type PinnableItem =
   | Pinnable<"card", Card>
   | Pinnable<"dataset", Card>
   | Pinnable<"metric", Card>
+  | Pinnable<"product-analysis", Card>
   | Pinnable<"dashboard", Dashboard>
   | Pinnable<"document", Document>
   | Pinnable<"exploration", Exploration>;
@@ -35,6 +36,7 @@ const PINNABLE_MODELS = new Set<PinnableModel>([
   "card",
   "dataset",
   "metric",
+  "product-analysis",
   "dashboard",
   "document",
   "exploration",
@@ -72,6 +74,7 @@ export function useSetPinned() {
           { model: "card" },
           { model: "dataset" },
           { model: "metric" },
+          { model: "product-analysis" },
           ({ id }) => updateCard({ id, collection_position }),
         )
         .with({ model: "dashboard" }, ({ id }) =>

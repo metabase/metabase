@@ -17,6 +17,7 @@ const ARCHIVABLE_MODELS: ReadonlySet<CollectionItemModel> = new Set([
   "card",
   "metric",
   "dataset",
+  "product-analysis",
   "snippet",
   "document",
   "dashboard",

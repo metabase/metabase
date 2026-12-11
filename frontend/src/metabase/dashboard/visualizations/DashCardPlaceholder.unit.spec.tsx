@@ -205,6 +205,21 @@ describe("DashCardPlaceholder question picker", () => {
     },
   );
 
+  it("should replace the placeholder with a product analysis picked from search", async () => {
+    const analysis: CardFixture = {
+      id: 2001,
+      name: "Root analysis",
+      model: "product-analysis",
+      collection: ROOT,
+    };
+    await setup({ cards: [...CARDS, analysis] });
+
+    await typeSearchText("Root analysis");
+    await userEvent.click(await findSearchResult(analysis.name));
+
+    await expectPickedCard(analysis.id);
+  });
+
   it("should search the current collection for a normal user", async () => {
     await setup();
 
@@ -215,6 +230,7 @@ describe("DashCardPlaceholder question picker", () => {
       "card",
       "dataset",
       "metric",
+      "product-analysis",
       "dashboard",
     ]);
     await expectSearchResults([

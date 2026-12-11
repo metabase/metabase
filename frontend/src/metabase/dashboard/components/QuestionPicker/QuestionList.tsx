@@ -16,7 +16,6 @@ import { usePagination } from "metabase/common/hooks/use-pagination";
 import { getVisibleStatusIcon } from "metabase/common/moderation/utils";
 import { addCardWithVisualization } from "metabase/dashboard/actions";
 import { getDashboardId, getSelectedTabId } from "metabase/dashboard/selectors";
-import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useDispatch, useSelector } from "metabase/redux";
 import { getIsRemoteSyncEnabled } from "metabase/settings";
@@ -27,11 +26,20 @@ import type {
   CardId,
   CollectionId,
   CollectionItem,
+  CollectionItemModel,
+  SearchModel,
   SearchResult,
 } from "metabase-types/api";
 
 import S from "./QuestionList.module.css";
 import { trackVisualizeAnotherWayClicked } from "./analytics";
+
+const QUESTION_LIST_MODELS: (SearchModel & CollectionItemModel)[] = [
+  "card",
+  "dataset",
+  "metric",
+  "product-analysis",
+];
 
 interface QuestionListProps {
   searchText: string;
@@ -89,9 +97,7 @@ export function QuestionList({
           ...(showOnlyPublicCollections && {
             filter_items_in_personal_collection: "exclude" as const,
           }),
-          models: isEmbeddingSdk() // FIXME(sdk): remove this logic when v51 is released
-            ? ["card", "dataset"] // ignore "metric" as SDK is used with v50 (or below) now, where we don't have this entity type
-            : ["card", "dataset", "metric"],
+          models: QUESTION_LIST_MODELS,
           offset: queryOffset,
           limit: DEFAULT_SEARCH_LIMIT,
           context: "entity-picker",
@@ -106,9 +112,7 @@ export function QuestionList({
     !isSearching
       ? {
           id: collectionId,
-          models: isEmbeddingSdk() // FIXME(sdk): remove this logic when v51 is released
-            ? ["card", "dataset"] // ignore "metric" as SDK is used with v50 (or below) now, where we don't have this entity type
-            : ["card", "dataset", "metric"],
+          models: QUESTION_LIST_MODELS,
           offset: queryOffset,
           limit: DEFAULT_SEARCH_LIMIT,
         }
@@ -160,20 +164,22 @@ export function QuestionList({
                 { isRemoteSyncEnabled },
               )}
             />
-            <Tooltip label={t`Visualize another way`}>
-              <ActionIcon
-                variant="filled"
-                className={S.VisualizerButton}
-                size="lg"
-                aria-label={t`Visualize another way`}
-                onClick={() => {
-                  trackVisualizeAnotherWayClicked();
-                  setVisualizerModalCardId(Number(item.id));
-                }}
-              >
-                <Icon name="lineandbar" />
-              </ActionIcon>
-            </Tooltip>
+            {item.model !== "product-analysis" && (
+              <Tooltip label={t`Visualize another way`}>
+                <ActionIcon
+                  variant="filled"
+                  className={S.VisualizerButton}
+                  size="lg"
+                  aria-label={t`Visualize another way`}
+                  onClick={() => {
+                    trackVisualizeAnotherWayClicked();
+                    setVisualizerModalCardId(Number(item.id));
+                  }}
+                >
+                  <Icon name="lineandbar" />
+                </ActionIcon>
+              </Tooltip>
+            )}
           </Flex>
         ))}
       </SelectList>

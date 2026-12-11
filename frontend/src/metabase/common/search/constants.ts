@@ -17,6 +17,7 @@ export const enabledSearchTypes: EnabledSearchModel[] = [
   "card",
   "dataset",
   "metric",
+  "product-analysis",
   "collection",
   "database",
   "table",

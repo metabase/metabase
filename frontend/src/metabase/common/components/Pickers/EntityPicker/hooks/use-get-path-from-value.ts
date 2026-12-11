@@ -614,6 +614,7 @@ function getItemByModel(value: OmniPickerValue, dispatch: DispatchFn) {
     case "card":
     case "dataset":
     case "metric":
+    case "product-analysis":
       return dispatch(
         cardApi.endpoints.getCard.initiate({ id: Number(value.id) }),
       ).unwrap();

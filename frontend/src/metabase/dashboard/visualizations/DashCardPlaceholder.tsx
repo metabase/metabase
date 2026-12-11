@@ -101,7 +101,13 @@ function DashCardPlaceholderInner({
             options={{ hasConfirmButtons: false }}
             // TODO: account for restrictions on adding personal
             // questions to public dashboards
-            models={["card", "dataset", "metric", "dashboard"]}
+            models={[
+              "card",
+              "dataset",
+              "metric",
+              "product-analysis",
+              "dashboard",
+            ]}
             onChange={handleSelectQuestion}
             onClose={() => setQuestionPickerOpen(false)}
             isDisabledItem={shouldDisableItem}

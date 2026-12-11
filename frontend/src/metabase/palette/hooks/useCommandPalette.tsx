@@ -6,7 +6,10 @@ import { jt, t } from "ttag";
 
 import { useListRecentsQuery, useSearchQuery } from "metabase/api";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import { getCollection } from "metabase/common/collections/utils";
+import {
+  canSaveToDashboard,
+  getCollection,
+} from "metabase/common/collections/utils";
 import type { OmniPickerItem } from "metabase/common/components/Pickers";
 import { trackSearchClick } from "metabase/common/search/analytics";
 import {
@@ -350,7 +353,7 @@ export const getSearchResultSubtext = (wrappedSearchResult: any) => {
       </SubtitleText>
     );
   } else if (
-    wrappedSearchResult.model === "card" &&
+    canSaveToDashboard(wrappedSearchResult.model) &&
     wrappedSearchResult.dashboard
   ) {
     return (
@@ -424,4 +427,11 @@ const SubtitleText = ({ children }: PropsWithChildren) => (
 const isRecentCollectionItem = (
   item: OmniPickerItem,
 ): item is RecentCollectionItem =>
-  ["collection", "dashboard", "card", "dataset", "metric"].includes(item.model);
+  [
+    "collection",
+    "dashboard",
+    "card",
+    "dataset",
+    "metric",
+    "product-analysis",
+  ].includes(item.model);

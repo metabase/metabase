@@ -16,7 +16,8 @@ const canSelectItem = (
     item.id &&
     (item.model === "card" ||
       item.model === "dataset" ||
-      item.model === "metric")
+      item.model === "metric" ||
+      item.model === "product-analysis")
   );
 };
 

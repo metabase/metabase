@@ -421,7 +421,7 @@ class DashboardGridInner extends Component<
             ? getQuestionPickerValue(replaceCardModalDashCard.card)
             : undefined
         }
-        models={["card", "dataset", "metric", "dashboard"]}
+        models={["card", "dataset", "metric", "product-analysis", "dashboard"]}
         options={{ hasConfirmButtons: false }}
         onChange={handleSelect}
         onClose={handleClose}

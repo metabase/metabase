@@ -80,7 +80,7 @@
 (def rv-models
   "Keywords representing entity types that can be returned as recent views. They are the names of the types of recent
   view that the models declare in their [[metabase.activity-feed.recent-views.spec/spec]]."
-  [:card :dataset :metric :dashboard :table :collection :document])
+  [:card :dataset :metric :product-analysis :dashboard :table :collection :document])
 
 (defn- db-model
   "The `recent_views.model` string a view of `model` is stored under."

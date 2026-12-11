@@ -23,7 +23,8 @@ export const useEntityData = (
   entityId: number | null,
   model: SuggestionModel | null,
 ) => {
-  const isCard = model && ["card", "dataset", "metric"].includes(model);
+  const isCard =
+    model && ["card", "dataset", "metric", "product-analysis"].includes(model);
   const cardQuery = useGetCardQuery(
     { id: entityId!, ignore_error: true },
     { skip: !entityId || !isCard },
@@ -84,6 +85,7 @@ export const useEntityData = (
     case "card":
     case "dataset":
     case "metric":
+    case "product-analysis":
       return {
         model,
         entity: cardQuery.data,

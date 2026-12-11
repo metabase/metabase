@@ -478,4 +478,11 @@
                     :model "product-analysis"}]
                   (:recent_views (mt/user-http-request :crowberto
                                                        :get 200
-                                                       "activity/recent_views")))))))))
+                                                       "activity/recent_views")))))
+        (testing "a selected analysis round-trips through GET /api/activity/recents"
+          (mt/user-http-request :crowberto :post 204 "activity/recents"
+                                {:model "product-analysis" :model_id (:id dataset) :context "selection"})
+          (is (=? [{:model "product-analysis" :id (:id dataset)}]
+                  (->> (mt/user-http-request :crowberto :get 200 "activity/recents?context=selections")
+                       :recents
+                       (filter #(= (:id %) (:id dataset)))))))))))

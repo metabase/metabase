@@ -10,12 +10,13 @@ const getQuestionPickerValueModel = (
 ): QuestionPickerValueModel => {
   switch (type) {
     case "question":
-    case "product-analysis":
       return "card";
     case "model":
       return "dataset";
     case "metric":
       return "metric";
+    case "product-analysis":
+      return "product-analysis";
   }
 };
 

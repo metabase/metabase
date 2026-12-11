@@ -12,6 +12,7 @@ export const TRASHABLE_MODELS_ARRAY = [
   "card",
   "dataset",
   "metric",
+  "product-analysis",
   "dashboard",
   "collection",
   "document",

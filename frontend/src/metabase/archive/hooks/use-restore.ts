@@ -41,6 +41,7 @@ export type RestorableItem =
   | Restorable<"card", CardId>
   | Restorable<"dataset", CardId>
   | Restorable<"metric", CardId>
+  | Restorable<"product-analysis", CardId>
   | Restorable<"dashboard", DashboardId>
   | Restorable<"collection", RegularCollectionId>
   | Restorable<"document", DocumentId>
@@ -88,6 +89,7 @@ export function useRestore() {
           { model: "card" },
           { model: "dataset" },
           { model: "metric" },
+          { model: "product-analysis" },
           async ({ id }) => {
             const entity = await updateCard({ id, archived: false }).unwrap();
             return { entity, parentCollection: entity.collection ?? undefined };
