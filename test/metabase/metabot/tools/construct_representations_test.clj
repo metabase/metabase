@@ -3630,6 +3630,8 @@
           (is (= 2 (count warnings)))
           (is (some #(str/includes? % "stages[0].joins[0].stages[0].aggregation") warnings))
           (is (some #(str/includes? % "stages[0].joins[0].stages[0].breakout") warnings))
+          (is (not-any? #(str/includes? % "Safe rewrite:") warnings))
+          (is (not (get-in result [:structured-output :notebook-rewrite?])))
           (is (=? [:field {:join-alias "First" :base-type :type/Float} "min"]
                   (get-in result [:structured-output :query :stages 0 :expressions 0 3])))))
       (testing "an unknown name is a retryable agent error"
@@ -3666,7 +3668,25 @@
         (is (empty? (:notebook-warnings first-only)))
         (is (= ["TOTAL"] (mapv :name (:result-columns later))))
         (is (= 1 (count (:notebook-warnings later))))
+        (is (not (:notebook-rewrite? later)))
+        (is (not-any? #(str/includes? % "Safe rewrite:") (:notebook-warnings later)))
         (is (some #(str/includes? % "stages[1].fields") (:notebook-warnings later)))))))
+
+(deftest ungrouped-summary-limit-rewrite-test
+  (with-mp-and-stubs!
+    (fn []
+      (doseq [limit [0 1]]
+        (testing (str "limit " limit)
+          (let [query {:lib/type "mbql/query"
+                       :stages   [{:lib/type     "mbql.stage/mbql"
+                                   :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                   :aggregation  [["count" {}]]
+                                   :limit        limit}]}
+                result (:structured-output (construct/execute-representations-query query))]
+            (is (= limit (get-in result [:query-json "stages" 0 "limit"])))
+            (is (= (pos? limit) (true? (:notebook-rewrite? result))))
+            (is (= (pos? limit)
+                   (str/includes? (first (:notebook-warnings result)) "Safe rewrite:")))))))))
 
 (deftest unknown-notebook-restriction-still-warns-test
   (with-mp-and-stubs!

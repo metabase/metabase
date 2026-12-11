@@ -50,10 +50,27 @@
   (let [agg-id  (str (random-uuid))
         stage   (assoc table :aggregation [[:count {:lib/uuid agg-id}]])
         clauses {:order-by [[:asc {} [:aggregation {} agg-id]]], :limit 1}]
-    (is (= [{:path [:stages 0 :limit],    :reason :ungrouped-summary}
-            {:path [:stages 0 :order-by], :reason :ungrouped-summary}]
+    (is (= [{:path [:stages 0 :limit],    :reason :ungrouped-summary, :rewrite :remove-clause}
+            {:path [:stages 0 :order-by], :reason :ungrouped-summary, :rewrite :remove-clause}]
            (diagnostics (merge stage clauses))))
+    (testing "LIMIT 0 returns no rows even on a summary"
+      (is (= [{:path [:stages 0 :limit],    :reason :ungrouped-summary}
+              {:path [:stages 0 :order-by], :reason :ungrouped-summary, :rewrite :remove-clause}]
+             (diagnostics (merge stage clauses {:limit 0})))))
     (is (empty? (diagnostics (merge stage clauses {:breakout breakout}))))))
+
+(deftest ^:parallel later-stage-summary-fields-rewrite-test
+  (is (= [{:path [:stages 1 :fields], :reason :later-stage-fields, :rewrite :remove-clause}]
+         (diagnostics table {:aggregation [[:count {}]], :fields [[:field {} 2]]}))))
+
+(deftest ^:parallel keep-join-source-clauses-test
+  (doseq [strategy [:inner-join :left-join :right-join :full-join]]
+    (testing (str strategy)
+      (let [source (assoc summary :breakout breakout :limit 1)
+            join   {:strategy strategy, :stages [source]}]
+        (is (= (mapv (fn [clause] {:path [:stages 0 :joins 0 :stages 0 clause], :reason :join-source})
+                     [:aggregation :breakout :limit])
+               (diagnostics (assoc table :joins [join]))))))))
 
 (deftest ^:parallel step-restriction-stage-number-test
   (let [q (query summary {:filters [[:> {} [:field {} "count"] 1]]})]
