@@ -223,7 +223,8 @@ function TestFixtureCellInput({
   onCommit,
   onCancel,
 }: TestFixtureCellInputProps) {
-  const [text, setText] = useState(value === null ? "" : String(value));
+  const [initialText] = useState(value === null ? "" : String(value));
+  const [text, setText] = useState(initialText);
   const isDoneRef = useRef(false);
 
   const finish = (action: () => void) => {
@@ -233,9 +234,12 @@ function TestFixtureCellInput({
     }
   };
 
+  const commit = () =>
+    finish(text === initialText ? onCancel : () => onCommit(text));
+
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {
-      finish(() => onCommit(text));
+      commit();
     } else if (event.key === "Escape") {
       finish(onCancel);
     }
@@ -248,15 +252,17 @@ function TestFixtureCellInput({
       placeholder="null"
       autoFocus
       variant="unstyled"
+      w="100%"
+      h="100%"
+      radius={0}
       classNames={{
-        root: S.cellInputRoot,
-        wrapper: S.cellInputRoot,
+        wrapper: S.cellInputWrapper,
         input: S.cellInput,
       }}
       onFocus={(event) => event.currentTarget.select()}
       onChange={(event) => setText(event.target.value)}
       onKeyDown={handleKeyDown}
-      onBlur={() => finish(() => onCommit(text))}
+      onBlur={commit}
     />
   );
 }

@@ -15,7 +15,10 @@ import {
 } from "metabase/ui";
 import type { DataTestColumn } from "metabase-types/api";
 
-import { CAST_TYPE_SUGGESTIONS } from "../TestFixtureEditor/utils";
+import {
+  CAST_TYPE_SUGGESTIONS,
+  isColumnNameTaken,
+} from "../TestFixtureEditor/utils";
 
 import { TestFixtureColumnLabel } from "./TestFixtureColumnLabel";
 import S from "./TestFixtureGrid.module.css";
@@ -68,6 +71,10 @@ export function TestFixtureColumnMenu({
       <Popover.Target>
         <UnstyledButton
           className={S.columnButton}
+          w="100%"
+          h="100%"
+          px={12}
+          ta="start"
           aria-label={t`Edit column ${column.name}`}
           onClick={isOpened ? close : handleOpen}
         >
@@ -119,7 +126,7 @@ function getColumnNameError(name: string, otherNames: string[]) {
   if (trimmedName === "") {
     return t`Give the column a name.`;
   }
-  if (otherNames.includes(trimmedName)) {
+  if (isColumnNameTaken(trimmedName, otherNames)) {
     return t`Another column has this name.`;
   }
   return undefined;

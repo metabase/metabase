@@ -1,26 +1,17 @@
-.cellInputRoot {
+.cellInputWrapper {
   height: 100%;
-  width: 100%;
 }
 
 .cellInput {
   height: 100%;
   padding-inline: 12px;
   font-size: 12.5px;
-  border-radius: 0;
   box-shadow: inset 0 0 0 2px var(--mb-color-core-brand);
   background-color: var(--mb-color-background_page-primary);
 }
 
-.columnButton {
-  width: 100%;
-  height: 100%;
-  padding: 0 12px;
-  text-align: start;
-
-  &:hover {
-    background-color: var(--mb-color-background_surface-hover);
-  }
+.columnButton:hover {
+  background-color: var(--mb-color-background_surface-hover);
 }
 
 .castTypeInput {

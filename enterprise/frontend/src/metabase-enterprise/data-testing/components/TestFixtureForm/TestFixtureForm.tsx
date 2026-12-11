@@ -75,7 +75,7 @@ export function TestFixtureForm({
         }
       />
       <TestFixtureEditor draft={draft} onChange={setDraft} />
-      <LeaveRouteConfirmModal isEnabled={isDirty && !isSaving && !isSaved} />
+      <LeaveRouteConfirmModal isEnabled={isDirty && !isSaved} />
     </>
   );
 }
