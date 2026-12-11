@@ -133,50 +133,6 @@
           (testing "The data from the last question (based on the above model) is percent formatted"
             (is (all-pct-2d? question-data-row))))))))
 
-(deftest simple-model-with-metadata-no-dashboard-in-html-static-viz-test
-  (testing "Cards with metadata sent as pulses should preserve metadata in html formatting (#36323)"
-    ;; NOTE: We run this as three tests vs. creating a single pulse with 3 images due to ordering issues. The reason for
-    ;; this is that it appears that the image ordering when running without a dashboard is indeterminate. In general,
-    ;; you subscribe to either a dashboard or a card anyway, so it probably isn't a current real world use case to
-    ;; combine all 3 cards into a single pulse with no dashboard.
-    (with-metadata-data-cards [base-card-id model-card-id question-card-id]
-      (testing "The data from the first question is just numbers."
-        (mt/with-temp [:model/Pulse {pulse-id :id
-                                     :as      pulse} {:name            "Test Pulse"
-                                                      :alert_condition "rows"}
-                       :model/PulseCard _ {:pulse_id pulse-id
-                                           :card_id  base-card-id}
-                       :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
-                                                                   :pulse_id     pulse-id
-                                                                   :enabled      true}
-                       :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
-                                                       :user_id          (mt/user->id :rasta)}]
-          (is (all-float? (first (run-pulse-and-return-last-data-columns! pulse))))))
-      (testing "The data from the second question (a model) is percent formatted"
-        (mt/with-temp [:model/Pulse {pulse-id :id
-                                     :as      pulse} {:name "Test Pulse"
-                                                      :alert_condition "rows"}
-                       :model/PulseCard _ {:pulse_id pulse-id
-                                           :card_id  model-card-id}
-                       :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
-                                                                   :pulse_id     pulse-id
-                                                                   :enabled      true}
-                       :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
-                                                       :user_id          (mt/user->id :rasta)}]
-          (is (all-pct-2d? (first (run-pulse-and-return-last-data-columns! pulse))))))
-      (testing "The data from the last question (based on a a model) is percent formatted"
-        (mt/with-temp [:model/Pulse {pulse-id :id
-                                     :as      pulse} {:name "Test Pulse"
-                                                      :alert_condition "rows"}
-                       :model/PulseCard _ {:pulse_id pulse-id
-                                           :card_id  question-card-id}
-                       :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
-                                                                   :pulse_id     pulse-id
-                                                                   :enabled      true}
-                       :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
-                                                       :user_id          (mt/user->id :rasta)}]
-          (is (all-pct-2d? (first (run-pulse-and-return-last-data-columns! pulse)))))))))
-
 (defn- strip-timestamp
   "Remove the timestamp portion of attachment filenames.
   This is useful for creating stable filename keys in tests.
@@ -242,49 +198,6 @@
           (testing "The model with metadata formats the Tax Rate column with the user-defined semantic type"
             (is (all-pct-2d? (get-in parsed-data ["Model with percent semantic type.csv" "Tax Rate"]))))
           (testing "The query based on the model uses the model's semantic typ information for formatting"
-            (is (all-pct-2d? (get-in parsed-data ["Query based on model.csv" "Tax Rate"])))))))))
-
-(deftest apply-formatting-in-csv-no-dashboard-test
-  (testing "Exported cards should preserve the formatting specified in their column metadata (#36320)"
-    (with-metadata-data-cards [base-card-id model-card-id question-card-id]
-      (testing "The attached data from the first question is just numbers."
-        (mt/with-temp [:model/Pulse {pulse-id :id
-                                     :as      pulse} {:name "Test Pulse"
-                                                      :alert_condition "rows"}
-                       :model/PulseCard _ {:pulse_id pulse-id
-                                           :card_id  base-card-id}
-                       :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
-                                                                   :pulse_id     pulse-id
-                                                                   :enabled      true}
-                       :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
-                                                       :user_id          (mt/user->id :rasta)}]
-          (let [parsed-data (run-pulse-and-return-attached-csv-data! pulse)]
-            (is (all-float? (get-in parsed-data ["Base question - no special metadata.csv" "Tax Rate"]))))))
-      (testing "The attached data from the second question (a model) is percent formatted"
-        (mt/with-temp [:model/Pulse {pulse-id :id
-                                     :as      pulse} {:name "Test Pulse"
-                                                      :alert_condition "rows"}
-                       :model/PulseCard _ {:pulse_id pulse-id
-                                           :card_id  model-card-id}
-                       :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
-                                                                   :pulse_id     pulse-id
-                                                                   :enabled      true}
-                       :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
-                                                       :user_id          (mt/user->id :rasta)}]
-          (let [parsed-data (run-pulse-and-return-attached-csv-data! pulse)]
-            (is (all-pct-2d? (get-in parsed-data ["Model with percent semantic type.csv" "Tax Rate"]))))))
-      (testing "The attached data from the last question (based on a a model) is percent formatted"
-        (mt/with-temp [:model/Pulse {pulse-id :id
-                                     :as      pulse} {:name "Test Pulse"
-                                                      :alert_condition "rows"}
-                       :model/PulseCard _ {:pulse_id pulse-id
-                                           :card_id  question-card-id}
-                       :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
-                                                                   :pulse_id     pulse-id
-                                                                   :enabled      true}
-                       :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
-                                                       :user_id          (mt/user->id :rasta)}]
-          (let [parsed-data (run-pulse-and-return-attached-csv-data! pulse)]
             (is (all-pct-2d? (get-in parsed-data ["Query based on model.csv" "Tax Rate"])))))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;; Consistent Date Formatting ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

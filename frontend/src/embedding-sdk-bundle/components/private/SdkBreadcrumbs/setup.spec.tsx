@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { P, match } from "ts-pattern";
 
 import {
-  setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
@@ -199,7 +198,6 @@ export const setup = async () => {
       databases: [TEST_DATABASE],
     }),
   );
-  setupAlertsEndpoints(TEST_CARD, []);
   setupDatabaseEndpoints(TEST_DATABASE);
   setupDatabaseListEndpoint([TEST_DATABASE]);
   setupTableEndpoints(TEST_TABLE);

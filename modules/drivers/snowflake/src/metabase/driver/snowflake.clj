@@ -1282,7 +1282,7 @@
 
 (defmethod driver-api/query->remark :snowflake
   [_ query]
-  (let [{:keys [context user-id pulse-id card-id dashboard-id database-id query-hash account-id]}
+  (let [{:keys [context user-id card-id dashboard-id database-id query-hash account-id]}
         (driver-api/query->remark-data query)
         ;; `query` is a native-only MBQL 5 query; it has `:qp/original-stages` if it was compiled from MBQL
         query-type (if (:qp/original-stages query) :query :native)]
@@ -1290,7 +1290,6 @@
                   :context     context
                   :queryType   query-type
                   :userId      user-id
-                  :pulseId     pulse-id
                   :cardId      card-id
                   :dashboardId dashboard-id
                   :databaseId  database-id

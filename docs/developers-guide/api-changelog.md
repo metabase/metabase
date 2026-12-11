@@ -7,6 +7,8 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- `GET /api/alert`, `GET /api/alert/:id` and `DELETE /api/alert/:id/subscription` have been removed. Use `GET /api/notification` (filter with `creator_or_recipient_id`, `payload_type=notification/card` and `include_inactive`), `GET /api/notification/:id` and `POST /api/notification/:id/unsubscribe`.
+- `POST /api/pulse/test` ignores the alert fields `alert_condition`, `alert_first_only` and `alert_above_goal`, which have no effect, and it requires `dashboard_id`: it only sends a test of a dashboard subscription, and returns `400 Bad Request` without `dashboard_id`. To test an alert, use `POST /api/notification/send`.
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.

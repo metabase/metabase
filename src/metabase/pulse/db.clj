@@ -14,11 +14,6 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
-(mu/defn card
-  "The Card with `card-id`, or nil."
-  [card-id :- ::lib.schema.id/card]
-  (t2/select-one :model/Card :id card-id))
-
 (mu/defn cards
   "The Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
@@ -94,11 +89,6 @@
   []
   (t2/exists? :model/Channel :type :channel/http :active true))
 
-(mu/defn superusers
-  "The superusers."
-  []
-  (t2/select :model/User :is_superuser true))
-
 (mu/defn user-emails-by-id
   "A map of User id to email for the Users with `user-ids`."
   [user-ids :- [:set ::lib.schema.id/user]]
@@ -108,6 +98,11 @@
   "The Pulse with `pulse-id`, or nil."
   [pulse-id :- ::lib.schema.id/pulse]
   (t2/select-one :model/Pulse :id pulse-id))
+
+(mu/defn non-alert-pulse
+  "The Pulse with `pulse-id` if it is not an alert, or nil."
+  [pulse-id :- ::lib.schema.id/pulse]
+  (t2/select-one :model/Pulse :id pulse-id :alert_condition nil))
 
 (mu/defn pulses-by-ids
   "A map from id to the Pulse for each of `pulse-ids` that exists, archived or not."
@@ -139,31 +134,6 @@
   [pulse-id :- ::lib.schema.id/pulse]
   (t2/select-one :model/Pulse :id pulse-id :archived false :alert_condition nil))
 
-(mu/defn alert
-  "The Pulse with `pulse-id` if it is an alert, or nil."
-  [pulse-id :- ::lib.schema.id/pulse]
-  (t2/select-one :model/Pulse, :id pulse-id, :alert_condition [:not= nil]))
-
-(mu/defn alerts
-  "The alert-type Pulses (unarchived unless `archived?`), optionally narrowed to those with a recipient or creator
-  `user-id`, ordered by lower-cased name."
-  [archived? :- :boolean
-   user-id   :- [:maybe ::lib.schema.id/user]]
-  (t2/select :model/Pulse
-             (merge {:select-distinct [:p.* [[:lower :p.name] :lower-name]]
-                     :from            [[(t2/table-name :model/Pulse) :p]]
-                     :where           [:and
-                                       [:not= :p.alert_condition nil]
-                                       [:= :p.archived archived?]
-                                       (when user-id
-                                         [:or
-                                          [:= :p.creator_id user-id]
-                                          [:= :pcr.user_id user-id]])]
-                     :order-by        [[:lower-name :asc]]}
-                    (when user-id
-                      {:left-join [[(t2/table-name :model/PulseChannel) :pchan] [:= :p.id :pchan.pulse_id]
-                                   [(t2/table-name :model/PulseChannelRecipient) :pcr] [:= :pchan.id :pcr.pulse_channel_id]]}))))
-
 (mu/defn pulses
   "The dashboard-subscription Pulses (unarchived unless `archived?`), optionally narrowed to `dashboard-id` and/or
   those with a recipient or creator `user-id`, ordered by lower-cased name."
@@ -193,48 +163,6 @@
                                     [:= :p.creator_id user-id]
                                     [:= :pcr.user_id user-id]]])]
               :order-by        [[:lower-name :asc]]}))
-
-(mu/defn alerts-for-card-and-user
-  "The alert-type Pulses (unarchived unless `archived?`) on the Card with `card-id` that the User with `user-id` is
-  set to receive."
-  [card-id   :- ::lib.schema.id/card
-   user-id   :- ::lib.schema.id/user
-   archived? :- :boolean]
-  (t2/select :model/Pulse
-             {:select [:p.*]
-              :from   [[(t2/table-name :model/Pulse) :p]]
-              :join   [[(t2/table-name :model/PulseCard) :pc] [:= :p.id :pc.pulse_id]
-                       [(t2/table-name :model/PulseChannel) :pchan] [:= :pchan.pulse_id :p.id]
-                       [(t2/table-name :model/PulseChannelRecipient) :pcr] [:= :pchan.id :pcr.pulse_channel_id]]
-              :where  [:and
-                       [:not= :p.alert_condition nil]
-                       [:= :pc.card_id card-id]
-                       [:= :pcr.user_id user-id]
-                       [:= :p.archived archived?]]}))
-
-(mu/defn alerts-for-cards
-  "The alert-type Pulses (unarchived unless `archived?`) on any of the Cards with `card-ids`."
-  [card-ids  :- [:sequential ::lib.schema.id/card]
-   archived? :- :boolean]
-  (app-db/select-batched #(t2/select :model/Pulse
-                                     {:select [:p.*]
-                                      :from   [[(t2/table-name :model/Pulse) :p]]
-                                      :join   [[(t2/table-name :model/PulseCard) :pc] [:= :p.id :pc.pulse_id]]
-                                      :where  [:and
-                                               [:not= :p.alert_condition nil]
-                                               [:in :pc.card_id %]
-                                               [:= :p.archived archived?]]})
-                         card-ids))
-
-(mu/defn legacy-pulse-count
-  "The number of unarchived Pulses that are neither dashboard subscriptions nor alerts."
-  []
-  (t2/count :model/Pulse :dashboard_id nil :alert_condition nil :archived false))
-
-(mu/defn legacy-pulses
-  "The unarchived Pulses that are neither dashboard subscriptions nor alerts."
-  []
-  (t2/select :model/Pulse :dashboard_id nil :alert_condition nil :archived false))
 
 (mu/defn insert-pulses!
   "Insert the Pulse `pulses` with one statement per distinct set of columns and return the inserted instances in their

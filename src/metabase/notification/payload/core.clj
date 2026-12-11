@@ -71,7 +71,7 @@
                [:map {:closed true}
                 [:creator_id ms/PositiveInt]
                 ;; replacement of pulse
-                [:dashboard_subscription
+                [:payload
                  [:map {:closed true}
                   [:id             {:optional true} [:maybe ms/PositiveInt]]
                   [:dashboard_id ms/PositiveInt]

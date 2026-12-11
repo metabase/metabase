@@ -37,7 +37,7 @@
                  :model/PulseChannelRecipient _ {:pulse_channel_id (:id pc)
                                                  :user_id          (mt/user->id :rasta)}]
     (mt/with-temporary-setting-values [email-from-address "metamailman@metabase.com"]
-      (let [pulse (models.pulse/retrieve-pulse pulse)]
+      (let [pulse (models.pulse/retrieve-notification pulse)]
         (-> (notification.payload.execute/execute-card (:creator_id pulse) (-> pulse :cards first :id)) :result)))))
 
 (deftest dashboard-subscription-send-event-test
@@ -120,13 +120,17 @@
                       :attributes {"price" "1"}}
       (let [query (mt/mbql-query venues)]
         (mt/with-test-user :rasta
-          (mt/with-temp [:model/Card card {:dataset_query query}]
+          (mt/with-temp [:model/Card card {:dataset_query query}
+                         :model/Dashboard {dashboard-id :id} {}
+                         :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id
+                                                                 :card_id      (u/the-id card)}]
             (mt/with-fake-inbox
               (mt/user-http-request :rasta :post 200 "pulse/test" {:name     "venues"
-                                                                   :alert_condition "rows"
-                                                                   :cards    [{:id          (u/the-id card)
-                                                                               :include_csv true
-                                                                               :include_xls false}]
+                                                                   :dashboard_id dashboard-id
+                                                                   :cards    [{:id                (u/the-id card)
+                                                                               :dashboard_card_id dashcard-id
+                                                                               :include_csv       true
+                                                                               :include_xls       false}]
                                                                    :channels [{:channel_type  :email
                                                                                :schedule_type "hourly"
                                                                                :enabled       :true
@@ -148,19 +152,23 @@
       (let [query (mt/mbql-query venues)]
         (mt/with-test-user :rasta
           (mt/with-temp [:model/Card                 {card-id :id}  {:dataset_query query}
-                         :model/Pulse                {pulse-id :id} {:name            "Pulse Name"
-                                                                     :skip_if_empty   false
-                                                                     :alert_condition "rows"}
-                         :model/PulseCard             _             {:pulse_id pulse-id
-                                                                     :card_id  card-id
-                                                                     :position 0
-                                                                     :include_csv true}
+                         :model/Dashboard            {dashboard-id :id} {}
+                         :model/DashboardCard        {dashcard-id :id} {:dashboard_id dashboard-id
+                                                                        :card_id      card-id}
+                         :model/Pulse                {pulse-id :id} {:name          "Pulse Name"
+                                                                     :skip_if_empty false
+                                                                     :dashboard_id  dashboard-id}
+                         :model/PulseCard             _             {:pulse_id          pulse-id
+                                                                     :card_id           card-id
+                                                                     :dashboard_card_id dashcard-id
+                                                                     :position          0
+                                                                     :include_csv       true}
                          :model/PulseChannel          {pc-id :id}   {:pulse_id pulse-id}
                          :model/PulseChannelRecipient _             {:user_id          (mt/user->id :rasta)
                                                                      :pulse_channel_id pc-id}]
             (mt/with-fake-inbox
               (mt/with-test-user nil
-                (pulse.send/send-pulse! (models.pulse/retrieve-alert pulse-id)))
+                (pulse.send/send-pulse! (models.pulse/retrieve-notification pulse-id)))
               (let [email-results                           @mt/inbox
                     [{html :content} {_icon :attachment} {attachment :content}] (get-in email-results ["rasta@metabase.com" 0 :body])]
                 (testing "email"
@@ -202,8 +210,10 @@
 (deftest sandboxed-users-cant-delete-pulse-recipients
   (testing "When sandboxed users update a pulse, Metabase users in the recipients list are not deleted, even if they
            are not included in the request."
-    (mt/with-temp [:model/Pulse        {pulse-id :id} {:name            "my pulse"
-                                                       :alert_condition "rows"}
+    (mt/with-temp [:model/Dashboard    {dashboard-id :id} {}
+                   :model/Pulse        {pulse-id :id} {:name         "my pulse"
+                                                       :dashboard_id dashboard-id
+                                                       :creator_id   (mt/user->id :rasta)}
                    :model/PulseChannel {pc-id :id :as pc} {:pulse_id     pulse-id
                                                            :channel_type :email
                                                            :details      {:emails ["asdf@metabase.com"]}}
@@ -216,11 +226,11 @@
                                 {:channels [(assoc pc :recipients [{:id (mt/user->id :rasta)}])]}))
         ;; Check that both Rasta and Crowberto are still recipients
         (is (= (sort [(mt/user->id :rasta) (mt/user->id :crowberto)])
-               (->> (#'api.pulse/email-channel (models.pulse/retrieve-alert pulse-id)) :recipients (map :id) sort)))
+               (->> (#'api.pulse/email-channel (models.pulse/retrieve-pulse pulse-id)) :recipients (map :id) sort)))
         (mt/with-dynamic-fn-redefs [perms-util/sandboxed-or-impersonated-user? (constantly false)]
           ;; Rasta, a non-sandboxed user, updates the pulse, but does not include Crowberto in the recipients list
           (mt/user-http-request :rasta :put 200 (format "pulse/%d" pulse-id)
                                 {:channels [(assoc pc :recipients [{:id (mt/user->id :rasta)}])]})
           ;; Crowberto should now be removed as a recipient
           (is (= [(mt/user->id :rasta)]
-                 (->> (#'api.pulse/email-channel (models.pulse/retrieve-alert pulse-id)) :recipients (map :id) sort))))))))
+                 (->> (#'api.pulse/email-channel (models.pulse/retrieve-pulse pulse-id)) :recipients (map :id) sort))))))))

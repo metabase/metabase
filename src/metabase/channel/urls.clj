@@ -78,13 +78,6 @@
   (str (dashboard-url dashboard_id *dashcard-parameters* dashboard_tab_id)
        "#scrollTo=" id))
 
-(defn legacy-pulse-url
-  "Return an appropriate URL for a legacy `Pulse` with ID.
-
-     (legacy-pulse-url 10) -> \"http://localhost:3000/pulse/10\""
-  [^Integer id]
-  (format "%s/pulse/%d" (site-url) id))
-
 (defn database-url
   "Returns an appropriate URL to view a database.
 

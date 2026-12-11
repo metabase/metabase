@@ -9,7 +9,6 @@
    [metabase.notification.test-util :as notification.tu]
    [metabase.pulse.dashboard-subscription-test :as dashboard-subscription-test]
    [metabase.pulse.send :as pulse.send]
-   [metabase.pulse.send-test :as pulse.send-test]
    [metabase.query-processor.middleware.update-used-cards :as qp.update-used-cards]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.test :as qp]
@@ -72,12 +71,6 @@
                                                                                       :id           "card"
                                                                                       :name         "#card"
                                                                                       :type         :card}}}))))))
-
-(deftest alert-test
-  (with-used-cards-setup!
-    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
-      (pulse.send-test/with-pulse-for-card [pulse {:card card-id}]
-        (do-test! card-id #(pulse.send/send-pulse! pulse))))))
 
 (deftest dashboard-subscription-test
   (with-used-cards-setup!

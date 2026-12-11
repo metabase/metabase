@@ -152,7 +152,6 @@
     "metabase.premium_features.task.send_metering.SendMeteringEvents"
     "metabase.product_feedback.task.creator_sentiment_emails.CreatorSentimentEmail"
     "metabase.product_feedback.task.follow_up_emails.FollowUpEmail"
-    "metabase.pulse.task.email_remove_legacy_pulse.EmailRemoveLegacyPulse"
     "metabase.pulse.task.send_pulses.InitSendPulseTriggers"
     "metabase.pulse.task.send_pulses.SendPulse"
     "metabase.run_tracking.task.RunTrackingReaper"

@@ -9,7 +9,6 @@
    [metabase.api.response :as api.response]
    [metabase.auth-identity.core :as auth-identity]
    [metabase.channel.core :as channel]
-   [metabase.channel.impl.http-test :as channel.http-test]
    [metabase.channel.rest.api.channel-test :as api.channel-test]
    [metabase.channel.settings :as channel.settings]
    [metabase.collections.models.collection :as collection]
@@ -19,7 +18,6 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
    [metabase.notification.send :as notification.send]
-   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.pulse.api :as pulse.api]
@@ -1356,6 +1354,14 @@
         (with-pulses-in-nonreadable-collection! [pulse]
           (mt/user-http-request :rasta :get 200 (str "pulse/" (u/the-id pulse))))))))
 
+(deftest leftover-alert-pulse-is-not-found-test
+  (testing "GET and PUT /api/pulse/:id answer 404 for a leftover alert row"
+    (mt/with-temp [:model/Pulse alert {:alert_condition "rows"
+                                       :creator_id      (mt/user->id :rasta)}]
+      (doseq [user [:rasta :crowberto]]
+        (mt/user-http-request user :get 404 (str "pulse/" (u/the-id alert)))
+        (mt/user-http-request user :put 404 (str "pulse/" (u/the-id alert)) {:name "renamed"})))))
+
 (deftest send-test-pulse-delivery-failure-test
   (testing "POST /api/pulse/test answers 502 when the channel does not deliver (GDGT-3144)"
     (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Daily Sad Toucans"}
@@ -1506,52 +1512,23 @@
                                                       :dashboard_card_id nil}]
                                       :channels     [daily-email-channel]}))))))))
 
-(deftest send-test-alert-with-http-channel-test
-  (testing "POST /api/pulse/test send test alert to a http channel"
-    (notification.tu/with-send-notification-sync
-      (mt/with-temp-env-var-value! [mb-http-channel-allowed-networks "allow-all"]
-        (let [requests (atom [])
-              endpoint (channel.http-test/make-route
-                        :post "/test"
-                        (fn [req]
-                          (swap! requests conj req)
-                          {:status 200
-                           :body   "ok"}))]
-          (channel.http-test/with-server [url [endpoint]]
-            (mt/with-temp
-              [:model/Card    card    {:dataset_query (mt/mbql-query orders {:aggregation [[:count]]})}
-               :model/Channel channel {:type    :channel/http
-                                       :details {:url         (str url "/test")
-                                                 :auth-method :none}}]
-              (mt/user-http-request :rasta :post 200 "pulse/test"
-                                    {:name            (mt/random-name)
-                                     :cards           [{:id                (:id card)
-                                                        :include_csv       false
-                                                        :include_xls       false
-                                                        :dashboard_card_id nil}]
-                                     :channels        [{:enabled       true
-                                                        :channel_type  "http"
-                                                        :channel_id    (:id channel)
-                                                        :schedule_type "daily"
-                                                        :schedule_hour 12
-                                                        :schedule_day  nil
-                                                        :recipients    []}]
-                                     :alert_condition "rows"})
-              (is (=? {:body {:alert_creator_id   (mt/user->id :rasta)
-                              :alert_creator_name "Rasta Toucan"
-                              :alert_id           nil
-                              :data               {:question_id   (:id card)
-                                                   :question_name (mt/malli=? string?)
-                                                   :question_url  (mt/malli=? string?)
-                                                   :raw_data      {:cols ["count"], :rows [[18760]]},
-                                                   :type          "question"
-                                                   :visualization (mt/malli=? [:fn #(str/starts-with? % "data:image/png;base64,")])}
-                              :type               "alert"}}
-                      (first @requests))))))))))
+(deftest send-test-pulse-requires-dashboard-test
+  (testing "POST /api/pulse/test answers 400 without a dashboard_id, since only dashboard subscriptions are sent"
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+      (is (empty?
+           (pulse.test-util/with-captured-channel-send-messages!
+             (mt/user-http-request :crowberto :post 400 "pulse/test"
+                                   {:name     "Preview"
+                                    :cards    [{:id                card-id
+                                                :include_csv       false
+                                                :include_xls       false
+                                                :dashboard_card_id nil}]
+                                    :channels [daily-email-channel]})))))))
 
 (deftest send-test-pulse-validate-emails-test
   (testing (str "POST /api/pulse/test should call " `pulse-channel/validate-email-domains)
-    (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query venues)}]
+    (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query venues)}
+                   :model/Dashboard {dashboard-id :id} {}]
       (mt/with-dynamic-fn-redefs [pulse-channel/validate-email-domains (fn [& _]
                                                                          (throw (ex-info "Nope!" {:status-code 403})))]
         ;; make sure we validate raw emails whether they're part of `:details` or part of `:recipients` -- we
@@ -1561,6 +1538,7 @@
                           :details    {}}]
                 :let    [pulse-name   (mt/random-name)
                          request-body {:name          pulse-name
+                                       :dashboard_id  dashboard-id
                                        :cards         [{:id                (u/the-id card)
                                                         :include_csv       false
                                                         :include_xls       false

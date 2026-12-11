@@ -6,5 +6,4 @@
    [metabase.pulse.models.pulse-card]
    [metabase.pulse.models.pulse-channel]
    [metabase.pulse.models.pulse-channel-recipient]
-   [metabase.pulse.task.email-remove-legacy-pulse]
    [metabase.pulse.task.send-pulses]))

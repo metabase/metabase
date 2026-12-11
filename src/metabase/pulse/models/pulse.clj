@@ -2,8 +2,8 @@
   "Notifications are ways to deliver the results of Questions to users without going through the normal Metabase UI. At
   the time of this writing, there are two delivery mechanisms for Notifications -- email and Slack notifications;
   these destinations are known as 'Channels'. Notifications themselves are further divided into two categories --
-  'Pulses', which are sent at specified intervals, and 'Alerts', which are sent when certain conditions are met (such
-  as a query returning results).
+  'Pulses', which are sent at specified intervals, and 'Alerts', which now live in the notification tables; this
+  namespace only reads their leftover rows as Pulses.
 
   Because 'Pulses' were originally the only type of Notification, this name is still used for the model itself, and in
   some of the functions below. To keep things clear, try to make sure you use the term 'Notification' for things that
@@ -121,32 +121,11 @@
 
 ;;; ---------------------------------------------------- Permissions -----------------------------------------------------
 
-(defn is-alert?
-  "Whether `notification` is an Alert (as opposed to a regular Pulse)."
-  [notification]
-  (boolean (:alert_condition notification)))
-
-;;; Permissions to read or write an *Alert* are the same as those of its 'parent' *Card*. For all intents and purposes,
-;;; an Alert cannot be put into a Collection.
-;;;
-;;; Permissions to read a *Dashboard Subscription* are more complex. A non-admin can read a Dashboard Subscription if
-;;; they have read access to its parent *Collection*, and they are a creator or recipient of the subscription. A
-;;; non-admin can write a Dashboard Subscription only if they are its creator. (Admins have full read and write
-;;; permissions for all objects.) These checks are handled by the `can-read?` and `can-write?` methods below.
-
-(defn- alert-cards
-  "A map from the id of each of `alerts` to its Card, the Cards of those without one fetched together."
-  [alerts]
-  (let [missing (into [] (remove :card) alerts)]
-    (into (into {} (keep #(when (:card %) [(:id %) (:card %)])) alerts)
-          (map (fn [alert]
-                 [(:id alert)
-                  (or (first (:cards alert))
-                      (throw (Exception. (tru "Invalid Alert: Alert does not have a Card associated with it"))))]))
-          (when (seq missing) (t2/hydrate missing :cards)))))
+;;; A non-admin can read a Dashboard Subscription if they are its creator or a recipient. A non-admin can write one
+;;; only if they are its creator and can read its Collection. Admins can do both for every subscription.
 
 (defn- check-collection-key
-  "Throws a 500 unless `owner`, a Pulse or the Card of an Alert, has the `:collection_id` its permission checks read."
+  "Throws a 500 unless `owner`, a Pulse, has the `:collection_id` its permission checks read."
   [owner]
   (api/check-500 (contains? owner :collection_id) "No :collection_id is set for the Collection check of a Pulse."))
 
@@ -175,50 +154,34 @@
         (when (seq pulses) (t2/hydrate (vec pulses) [:channels :recipients]))))
 
 (methodical/defmethod t2/batched-hydrate [:model/Pulse :can_read]
-  "Whether the current user reads each of `pulses`: an Alert as its Card, a Dashboard Subscription as its creator or
-  recipient, answered together."
+  "Whether the current user reads each of `pulses`: as its creator or recipient, answered together."
   [_model _k pulses]
-  (let [rows          (remove nil? pulses)
-        alerts        (filter is-alert? rows)
-        cards         (alert-cards alerts)
-        _             (run! check-collection-key (vals cards))
-        readable      (collection-ids-permitting (map :collection_id (vals cards)) :read)
-        candidates    (when-not api/*is-superuser?*
-                        (remove #(or (is-alert? %) (current-user-is-creator? %)) rows))
+  (let [candidates    (when-not api/*is-superuser?*
+                        (remove current-user-is-creator? (remove nil? pulses)))
         recipient-ids (recipient-pulse-ids candidates)]
     (for [pulse pulses]
       (when pulse
         (vary-meta pulse assoc :can_read
                    (boolean
-                    (if (is-alert? pulse)
-                      (contains? readable (:collection_id (get cards (:id pulse))))
-                      (or api/*is-superuser?*
-                          (current-user-is-creator? pulse)
-                          (contains? recipient-ids (:id pulse))))))))))
+                    (or api/*is-superuser?*
+                        (current-user-is-creator? pulse)
+                        (contains? recipient-ids (:id pulse)))))))))
 
 ;; Non-admins should be able to create subscriptions, and update subscriptions that they created, but not edit anyone
 ;; else's subscriptions (except for unsubscribing themselves, which uses a custom API).
 (methodical/defmethod t2/batched-hydrate [:model/Pulse :can_write]
-  "Whether the current user writes each of `pulses`: an Alert as the content of its Card's Collection, a Dashboard
-  Subscription as its creator, answered together."
+  "Whether the current user writes each of `pulses`: as its creator, answered together."
   [_model _k pulses]
-  (let [rows          (remove nil? pulses)
-        cards         (alert-cards (filter is-alert? rows))
-        _             (run! check-collection-key (vals cards))
-        writable      (collection/content-writable-collection-ids (map :collection_id (vals cards))
-                                                                  {:root-namespace nil, :audit-rules? false})
-        subscriptions (when-not api/*is-superuser?* (remove is-alert? rows))
+  (let [subscriptions (when-not api/*is-superuser?* (remove nil? pulses))
         _             (run! check-collection-key subscriptions)
         readable      (collection-ids-permitting (map :collection_id subscriptions) :read)]
     (for [pulse pulses]
       (when pulse
         (assoc pulse :can_write
                (boolean
-                (if (is-alert? pulse)
-                  (contains? writable (:collection_id (get cards (:id pulse))))
-                  (or api/*is-superuser?*
-                      (and (contains? readable (:collection_id pulse))
-                           (current-user-is-creator? pulse))))))))))
+                (or api/*is-superuser?*
+                    (and (contains? readable (:collection_id pulse))
+                         (current-user-is-creator? pulse)))))))))
 
 (defn- email-recipient-keys
   "The set of recipients of the email channel of `pulse`, a Pulse or the changes to one: Users by their `:id`, other
@@ -345,7 +308,7 @@
    [:updated_at     {:optional true} ms/TemporalInstant]])
 
 (def ^:private NotificationOrId
-  "A Pulse/Alert id or a Pulse row — the shapes [[u/the-id]] is called with below."
+  "A Pulse id or a Pulse row — the shapes [[u/the-id]] is called with below."
   [:or ms/PositiveInt ::pulse.schema/pulse [:map [:id ms/PositiveInt]]])
 
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
@@ -375,14 +338,14 @@
 ;;; ---------------------------------------- Notification Fetching Helper Fns ----------------------------------------
 
 (mu/defn hydrate-notification :- (ms/InstanceOf :model/Pulse)
-  "Hydrate Pulse or Alert with the Fields needed for sending it."
+  "Hydrate a Pulse with the Fields needed for sending it."
   [notification :- (ms/InstanceOf :model/Pulse)]
   (-> notification
       (t2/hydrate :creator :cards [:channels :recipients])
       (m/dissoc-in [:details :emails])))
 
 (mu/defn- hydrate-notifications :- [:sequential (ms/InstanceOf :model/Pulse)]
-  "Batched-hydrate multiple Pulses or Alerts."
+  "Batched-hydrate multiple Pulses."
   [notifications :- [:sequential (ms/InstanceOf :model/Pulse)]]
   (as-> notifications <>
     (t2/hydrate <> :creator :cards [:channels :recipients])
@@ -400,12 +363,12 @@
   "Fetch a single *Pulse*, and hydrate it with a set of 'standard' hydrations; remove Alert columns, since this is a
   *Pulse* and they will all be unset."
   [pulse-or-id :- NotificationOrId]
-  (some-> (pulse.db/pulse (u/the-id pulse-or-id))
+  (some-> (pulse.db/non-alert-pulse (u/the-id pulse-or-id))
           hydrate-notification
           notification->pulse))
 
 (mu/defn retrieve-notification :- [:maybe (ms/InstanceOf :model/Pulse)]
-  "Fetch an Alert or Pulse, and do the 'standard' hydrations, adding `:channels` with `:recipients`, `:creator`, and
+  "Fetch a Pulse, and do the 'standard' hydrations, adding `:channels` with `:recipients`, `:creator`, and
   `:cards`."
   [notification-or-id :- NotificationOrId
    & additional-conditions :- [:* [:or :keyword :boolean :nil]]]
@@ -417,46 +380,6 @@
               (contains? opts :archived)        (pulse.db/unarchived-pulse id)
               :else                             (pulse.db/pulse id))
             hydrate-notification)))
-
-(mu/defn- notification->alert :- (ms/InstanceOf :model/Pulse)
-  "Take a generic `Notification` and put it in the standard `Alert` format the frontend expects. This really just
-  consists of collapsing `:cards` into a `:card` key with whatever the first Card is."
-  [notification :- (ms/InstanceOf :model/Pulse)]
-  (-> notification
-      (assoc :card (first (:cards notification)))
-      (dissoc :cards)
-      ;; TODO (Kelvin 2025-12-19) Remove this once we support alerts on modular embedding,
-      ;; as we only currently have `disable_links` column on Subscriptions.
-      (dissoc :disable_links)
-      (dissoc :archived_directly)))
-
-(mu/defn retrieve-alert :- [:maybe (ms/InstanceOf :model/Pulse)]
-  "Fetch a single Alert by its `id` value, do the standard hydrations, and put it in the standard `Alert` format."
-  [alert-or-id :- NotificationOrId]
-  (some-> (pulse.db/alert (u/the-id alert-or-id))
-          hydrate-notification
-          notification->alert))
-
-(def ^:private RetrieveAlertsOpts
-  [:map {:closed true}
-   [:archived? {:optional true} [:maybe :boolean]]
-   [:user-id   {:optional true} [:maybe ms/PositiveInt]]])
-
-(mu/defn retrieve-alerts :- [:sequential (ms/InstanceOf :model/Pulse)]
-  "Fetch all Alerts."
-  ([]
-   (retrieve-alerts nil))
-
-  ([{:keys [archived? user-id]
-     :or   {archived? false}} :- [:maybe RetrieveAlertsOpts]]
-   (assert boolean? archived?)
-   (for [alert (hydrate-notifications (pulse.db/alerts archived? user-id))
-         :let  [alert (notification->alert alert)]
-         ;; if for whatever reason the Alert doesn't have a Card associated with it (e.g. the Card was deleted) don't
-         ;; return the Alert -- it's basically orphaned/invalid at this point. See #13575 -- we *should* be deleting
-         ;; Alerts if their associated PulseCard is deleted, but that's not currently the case.
-         :when (:card alert)]
-     alert)))
 
 (def ^:private RetrievePulsesOpts
   [:map {:closed true}
@@ -568,45 +491,19 @@
   "[[maybe-strip-sensitive-metadata]] for `pulses`, with the permissions of the Collections they are in read
   together."
   [pulses]
-  (let [alert-cards (alert-cards (filter is-alert? pulses))
-        owners      (map #(if (is-alert? %) (get alert-cards (:id %)) %) pulses)
-        _           (run! check-collection-key owners)
-        permitted   (collection-ids-permitting (map :collection_id owners) :read)]
-    (map (fn [pulse owner]
-           (if (contains? permitted (:collection_id owner))
+  (run! check-collection-key pulses)
+  (let [permitted (collection-ids-permitting (map :collection_id pulses) :read)]
+    (map (fn [pulse]
+           (if (contains? permitted (:collection_id pulse))
              pulse
              (strip-sensitive-metadata pulse)))
-         pulses
-         owners)))
+         pulses)))
 
 (defn maybe-strip-sensitive-metadata
   "If the current user does not have collection read permissions for the pulse, but can still read the pulse due to
   being the creator or a recipient, we return it with some metadata removed."
   [pulse]
   (first (maybe-strip-pulses-sensitive-metadata [pulse])))
-
-(mu/defn retrieve-user-alerts-for-card
-  "Find all alerts for `card-id` that `user-id` is set to receive"
-  [{:keys [archived? card-id user-id]
-    :or   {archived? false}} :- [:map {:closed true}
-                                 [:card-id pos-int?]
-                                 [:user-id pos-int?]
-                                 [:archived? {:optional true} boolean?]]]
-  (assert boolean? archived?)
-  (map (comp notification->alert hydrate-notification)
-       (pulse.db/alerts-for-card-and-user card-id user-id archived?)))
-
-(mu/defn retrieve-alerts-for-cards
-  "Find all alerts for `card-ids`, used for admin users"
-  [{:keys [archived? card-ids]
-    :or   {archived? false}} :- [:map {:closed true}
-                                 [:card-ids [:maybe [:or
-                                                     [:sequential pos-int?]
-                                                     [:set pos-int?]]]]
-                                 [:archived? {:optional true} boolean?]]]
-  (when (seq card-ids)
-    (map (comp notification->alert hydrate-notification)
-         (pulse.db/alerts-for-cards card-ids archived?))))
 
 (mu/defn card->ref :- CardRef
   "Create a card reference from a card or id"
