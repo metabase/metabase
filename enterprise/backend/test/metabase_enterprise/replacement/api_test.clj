@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.replacement.api-test
+(ns metabase-enterprise.replacement.api-test
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.dependencies.events]
@@ -456,7 +456,7 @@
                           (is (contains? events "model_to_transforms_migration_failure"))
                           (is (not (contains? events "model_to_transforms_migration_success"))))))))))))))))
 
-(deftest replace-model-with-transform-dependent-shapes-test
+(deftest ^:mb/driver-tests replace-model-with-transform-dependent-shapes-test
   (testing "POST /replace-model-with-transform correctly handles every dependent shape"
     ;; one of the dependent shapes is a question that joins the model (rather than sourcing from it), so drivers
     ;; also need :left-join support

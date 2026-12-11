@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.streaming.csv-test
+(ns metabase.query-processor.streaming.csv-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.streaming.csv-test]}}}}}}
   (:require
    [clojure.data.csv :as csv]
@@ -38,7 +38,7 @@
   [_driver _feature _database]
   false)
 
-(deftest ^:parallel date-columns-should-be-emitted-without-time
+(deftest ^:parallel ^:mb/driver-tests date-columns-should-be-emitted-without-time
   (mt/test-drivers (mt/normal-drivers-with-feature ::date-columns-should-be-emitted-without-time)
     (is (= [["1" "April 7, 2014"      "5" "12"]
             ["2" "September 18, 2014" "1" "31"]
@@ -82,7 +82,7 @@
                 ["5" "May 5, 2013"        "" "3" "49"]]
                (parse-and-sort-csv result)))))))
 
-(deftest datetime-fields-are-untouched-when-exported
+(deftest ^:mb/driver-tests datetime-fields-are-untouched-when-exported
   (mt/test-drivers (mt/normal-drivers)
     (let [result (mt/user-http-request :crowberto :post 200 "dataset/csv"
                                        {:query       (mt/mbql-query users {:order-by [[:asc $id]], :limit 5})
