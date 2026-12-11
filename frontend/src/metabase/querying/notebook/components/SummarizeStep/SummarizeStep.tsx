@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { t } from "ttag";
 
 import { Box, Flex } from "metabase/ui";
@@ -5,9 +6,7 @@ import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
 import { AggregateStep } from "../AggregateStep";
-import { CustomAggregationEditor } from "../AggregateStep/CustomAggregationEditor";
 import { BreakoutStep } from "../BreakoutStep";
-import { useNotebookEditor } from "../NotebookEditorProvider";
 
 export function SummarizeStep({
   step,
@@ -16,10 +15,7 @@ export function SummarizeStep({
   readOnly,
   ...props
 }: NotebookStepProps) {
-  const { activeEditor } = useNotebookEditor();
-  const editor = activeEditor?.stepId === step.id ? activeEditor : null;
-  const editedAggregation =
-    editor?.target.type === "edit" ? editor.target.clause : null;
+  const [editorSlot, setEditorSlot] = useState<HTMLDivElement | null>(null);
   const isMetric = step.question.type() === "metric";
 
   const hasBreakouts = Lib.breakouts(step.query, step.stageIndex).length > 0;
@@ -41,6 +37,7 @@ export function SummarizeStep({
             color={color}
             isLastOpened={isLastOpened}
             readOnly={readOnly}
+            editorSlot={editorSlot}
             {...props}
           />
         </Box>
@@ -57,17 +54,7 @@ export function SummarizeStep({
           </Box>
         )}
       </Flex>
-      {editor !== null && editedAggregation !== null && (
-        <CustomAggregationEditor
-          key={editor.session}
-          query={step.query}
-          stageIndex={step.stageIndex}
-          aggregation={editedAggregation}
-          reportTimezone={props.reportTimezone}
-          draftPreview={props.draftPreview}
-          updateQuery={props.updateQuery}
-        />
-      )}
+      <Box ref={setEditorSlot} />
     </>
   );
 }

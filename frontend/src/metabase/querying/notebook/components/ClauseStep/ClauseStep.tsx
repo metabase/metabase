@@ -1,19 +1,9 @@
-import {
-  DndContext,
-  type DndContextProps,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import { restrictToParentElement } from "@dnd-kit/modifiers";
-import { SortableContext, useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-import { useMergedRef } from "@mantine/hooks";
-import type { JSX, ReactNode, Ref } from "react";
-import { Fragment, forwardRef, useCallback } from "react";
+import type { JSX, ReactNode } from "react";
 
-import { useDndSensors } from "metabase/common/hooks";
 import { Icon } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 
+import type { ExpressionPillRename } from "../ExpressionStep/ExpressionPill";
 import {
   NotebookCell,
   NotebookCellAdd,
@@ -22,6 +12,10 @@ import {
 
 import { ClausePopover } from "./ClausePopover";
 import S from "./ClauseStep.module.css";
+import { ClauseStepDndContext, ClauseStepDndItem } from "./ClauseStepDnd";
+import { InlineClauseItem } from "./InlineClauseItem";
+
+export { ClauseStepDndContext, ClauseStepDndItem } from "./ClauseStepDnd";
 
 type RenderItemOpts<T> = {
   item: T;
@@ -36,6 +30,11 @@ type RenderPopoverOpts<T> = {
   onClose: () => void;
 };
 
+type InlineItem = {
+  onOpen: () => void;
+  rename?: ExpressionPillRename;
+};
+
 export type ClauseStepProps<T> = {
   color: ColorName;
   items: T[];
@@ -47,8 +46,10 @@ export type ClauseStepProps<T> = {
   hasRemoveButton?: boolean;
   renderName: (item: T, index: number) => JSX.Element | string;
   renderPopover: (opts: RenderPopoverOpts<T>) => JSX.Element | null;
-  /** Returns the action that opens an item in the step's inline editor, in place of its popover. */
-  getInlineEditAction?: (item: T, index: number) => (() => void) | undefined;
+  /** Returns how the step's inline editor opens an item, in place of its popover. */
+  getInlineItem?: (item: T, index: number) => InlineItem | undefined;
+  /** Pills after the clauses, like the pill of a draft. */
+  extraItems?: ReactNode;
   onRemove: (item: T, index: number) => void;
   onReorder: (sourceItem: T, targetItem: T) => void;
   "data-testid"?: string;
@@ -65,7 +66,8 @@ export const ClauseStep = <T,>({
   hasRemoveButton = !readOnly,
   renderName,
   renderPopover,
-  getInlineEditAction,
+  getInlineItem,
+  extraItems,
   onRemove,
   onReorder,
   ...props
@@ -111,14 +113,22 @@ export const ClauseStep = <T,>({
     <NotebookCell color={color} data-testid={props["data-testid"]}>
       <ClauseStepDndContext items={items} onReorder={onReorder}>
         {items.map((item, index) => {
-          const openInlineEditor = readOnly
+          const inlineItem = readOnly
             ? undefined
-            : getInlineEditAction?.(item, index);
-          if (openInlineEditor !== undefined) {
+            : getInlineItem?.(item, index);
+          if (inlineItem !== undefined) {
             return (
-              <Fragment key={index}>
-                {renderItem({ item, index, onOpen: openInlineEditor })}
-              </Fragment>
+              <InlineClauseItem
+                key={index}
+                index={index}
+                color={color}
+                name={renderName(item, index)}
+                readOnly={readOnly}
+                hasRemoveButton={hasRemoveButton}
+                rename={inlineItem.rename}
+                onOpen={inlineItem.onOpen}
+                onRemove={() => onRemove(item, index)}
+              />
             );
           }
           return (
@@ -135,6 +145,7 @@ export const ClauseStep = <T,>({
           );
         })}
       </ClauseStepDndContext>
+      {extraItems}
       {hasAddButton && (
         <ClausePopover
           isInitiallyOpen={isLastOpened}
@@ -145,95 +156,3 @@ export const ClauseStep = <T,>({
     </NotebookCell>
   );
 };
-
-type ClauseStepDndContextProps<T> = {
-  items: T[];
-  children: ReactNode;
-  onReorder: (sourceItem: T, targetItem: T) => void;
-};
-
-export function ClauseStepDndContext<T>({
-  items,
-  children,
-  onReorder,
-}: ClauseStepDndContextProps<T>) {
-  const sensors = useDndSensors({ distance: 15 });
-
-  const handleSortEnd: DndContextProps["onDragEnd"] = useCallback(
-    (input: DragEndEvent) => {
-      if (input.over) {
-        const sourceIndex = getItemIndexFromId(input.active.id);
-        const targetIndex = getItemIndexFromId(input.over.id);
-        onReorder(items[sourceIndex], items[targetIndex]);
-      }
-    },
-    [items, onReorder],
-  );
-
-  return (
-    <DndContext
-      sensors={sensors}
-      modifiers={[restrictToParentElement]}
-      onDragEnd={handleSortEnd}
-    >
-      <SortableContext
-        items={items.map((_, index) => getItemIdFromIndex(index))}
-      >
-        {children}
-      </SortableContext>
-    </DndContext>
-  );
-}
-
-type ClauseStepDndItemProps = {
-  className?: string;
-  index: number;
-  readOnly: boolean;
-  hasSortableAttributes?: boolean;
-  children: ReactNode;
-};
-
-export const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
-  {
-    className,
-    index,
-    readOnly,
-    hasSortableAttributes = true,
-    children,
-  }: ClauseStepDndItemProps,
-  ref: Ref<HTMLDivElement>,
-) {
-  const { attributes, listeners, setNodeRef, transform, transition } =
-    useSortable({
-      id: getItemIdFromIndex(index),
-      disabled: readOnly,
-      // disable animation after reordering because we don't have stable item ids
-      animateLayoutChanges: () => false,
-    });
-
-  const mergedRef = useMergedRef(ref, setNodeRef);
-
-  return (
-    <div
-      ref={mergedRef}
-      className={className}
-      {...(hasSortableAttributes ? attributes : undefined)}
-      {...listeners}
-      style={{
-        transition,
-        transform: CSS.Translate.toString(transform),
-      }}
-    >
-      {children}
-    </div>
-  );
-});
-
-// dnd-kit ignores `0` item, so we convert indexes to string `"0"`
-function getItemIdFromIndex(index: number) {
-  return String(index);
-}
-
-function getItemIndexFromId(id: string | number) {
-  return Number(id);
-}

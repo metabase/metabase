@@ -5,11 +5,13 @@ import * as Lib from "metabase-lib";
 import type { FormulaDraft } from "../../../components/expressions/FormulaDraftEditor";
 import type { NotebookStepDraftPreview } from "../../types";
 import { InlineExpressionEditor } from "../InlineExpressionEditor";
+import type { NotebookEditorTarget } from "../NotebookEditorProvider";
 
 type CustomAggregationEditorProps = {
   query: Lib.Query;
   stageIndex: number;
-  aggregation: Lib.Expressionable;
+  target: NotebookEditorTarget;
+  draftName: string | undefined;
   reportTimezone: string;
   draftPreview: NotebookStepDraftPreview | undefined;
   updateQuery: (query: Lib.Query) => Promise<void>;
@@ -18,7 +20,8 @@ type CustomAggregationEditorProps = {
 export function CustomAggregationEditor({
   query,
   stageIndex,
-  aggregation,
+  target,
+  draftName,
   reportTimezone,
   draftPreview,
   updateQuery,
@@ -27,12 +30,17 @@ export function CustomAggregationEditor({
     () => Lib.aggregations(query, stageIndex),
     [query, stageIndex],
   );
-  const aggregationIndex = aggregations.findIndex((clause) =>
-    Lib.isSameClause(clause, aggregation),
-  );
+  const aggregationIndex =
+    target.type === "edit"
+      ? aggregations.findIndex((clause) =>
+          Lib.isSameClause(clause, target.clause),
+        )
+      : -1;
   const editedAggregation =
     aggregationIndex >= 0 ? aggregations[aggregationIndex] : undefined;
   const expressionIndex = aggregationIndex >= 0 ? aggregationIndex : undefined;
+  const isClauseRemoved =
+    target.type === "edit" && editedAggregation === undefined;
   const availableColumns = useMemo(
     () => Lib.aggregableColumns(query, stageIndex, expressionIndex),
     [query, stageIndex, expressionIndex],
@@ -44,8 +52,15 @@ export function CustomAggregationEditor({
 
   const getDraftQuery = useCallback(
     (query: Lib.Query, { clause }: FormulaDraft) => {
-      if (editedAggregation === undefined) {
+      if (isClauseRemoved) {
         return undefined;
+      }
+      if (editedAggregation === undefined) {
+        const namedClause =
+          draftName !== undefined
+            ? Lib.withExpressionName(clause, draftName)
+            : clause;
+        return { query: Lib.aggregate(query, stageIndex, namedClause) };
       }
       const { displayName, isNamed } = Lib.displayInfo(
         query,
@@ -64,7 +79,7 @@ export function CustomAggregationEditor({
         ),
       };
     },
-    [editedAggregation, stageIndex],
+    [isClauseRemoved, editedAggregation, draftName, stageIndex],
   );
 
   return (
@@ -74,12 +89,16 @@ export function CustomAggregationEditor({
       expressionMode="aggregation"
       expressionIndex={expressionIndex}
       clause={editedAggregation}
-      isClauseRemoved={editedAggregation === undefined}
+      initialClauseName={
+        target.type === "new" ? target.initialClauseName : undefined
+      }
+      isClauseRemoved={isClauseRemoved}
       availableColumns={availableColumns}
       availableMetrics={availableMetrics}
       reportTimezone={reportTimezone}
       draftPreview={draftPreview}
       previewClauseType="aggregation"
+      hasNameChange={draftName !== undefined}
       getDraftQuery={getDraftQuery}
       updateQuery={updateQuery}
     />

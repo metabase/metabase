@@ -1,19 +1,30 @@
-import { useMemo } from "react";
-import { useUnmount } from "react-use";
+import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { t } from "ttag";
 
 import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
-import {
-  AggregationPicker,
-  isExpressionAggregation,
-} from "metabase/querying/common/components/AggregationPicker";
 import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
-import { ClauseStep } from "../ClauseStep";
-import { useNotebookEditor } from "../NotebookEditorProvider";
+import { ClauseStep, InlineClauseItem } from "../ClauseStep";
+import type { ExpressionPillRename } from "../ExpressionStep/ExpressionPill";
+import { useStepEditor } from "../NotebookEditorProvider";
+
+import { AggregationPopover } from "./AggregationPopover";
+import { CustomAggregationEditor } from "./CustomAggregationEditor";
+import { isInlineAggregation } from "./utils";
+
+type DraftName = {
+  session: number;
+  name: string;
+};
+
+type AggregateStepProps = NotebookStepProps & {
+  /** Where the inline editor goes, in place of below the step's cell. */
+  editorSlot?: HTMLElement | null;
+};
 
 export function AggregateStep({
   query,
@@ -21,21 +32,22 @@ export function AggregateStep({
   color,
   isLastOpened,
   readOnly,
+  reportTimezone,
+  draftPreview,
   updateQuery,
-}: NotebookStepProps) {
+  editorSlot,
+}: AggregateStepProps) {
   const { question, stageIndex } = step;
   const isMetric = question.type() === "metric";
   const tc = useTranslateContent();
   const { locale } = useLocale();
-  const { activeEditor, openEditor, closeEditor, runAfterDiscard } =
-    useNotebookEditor();
-  const editor = activeEditor?.stepId === step.id ? activeEditor : null;
-
-  useUnmount(() => {
-    if (editor != null) {
-      closeEditor();
-    }
-  });
+  const stepEditor = useStepEditor(step.id);
+  const { editor } = stepEditor;
+  const [draftName, setDraftName] = useState<DraftName | null>(null);
+  const editorDraftName =
+    editor !== null && draftName?.session === editor.session
+      ? draftName.name
+      : undefined;
 
   const aggregations = useMemo(() => {
     return Lib.aggregations(query, stageIndex);
@@ -57,34 +69,40 @@ export function AggregateStep({
     updateQuery(nextQuery);
   };
 
-  const handleRemoveAggregation = (clause: Lib.AggregationClause) => {
-    const remove = () =>
-      updateQuery(Lib.removeClause(query, stageIndex, clause));
-    const isEdited =
-      editor?.target.type === "edit" &&
-      Lib.isSameClause(editor.target.clause, clause);
-    if (isEdited) {
-      runAfterDiscard(() => {
-        closeEditor();
-        remove();
-      });
-    } else {
-      remove();
-    }
-  };
-
-  const getInlineEditAction = (aggregation: Lib.AggregationClause) => {
-    if (isSavedAggregationReference(query, stageIndex, aggregation)) {
-      return undefined;
-    }
-    const operators = Lib.selectedAggregationOperators(
-      Lib.availableAggregationOperators(query, stageIndex),
-      aggregation,
+  const handleRemoveAggregation = (clause: Lib.AggregationClause) =>
+    stepEditor.removeClause(clause, () =>
+      updateQuery(Lib.removeClause(query, stageIndex, clause)),
     );
-    return isExpressionAggregation(query, stageIndex, aggregation, operators)
-      ? () => openEditor(step.id, { type: "edit", clause: aggregation })
+
+  const getRename = (
+    aggregation: Lib.AggregationClause,
+  ): ExpressionPillRename => ({
+    name: Lib.displayInfo(query, stageIndex, aggregation).displayName,
+    onStart: stepEditor.startRename,
+    onRename: (name) =>
+      updateQuery(
+        Lib.replaceClause(
+          query,
+          stageIndex,
+          aggregation,
+          Lib.withExpressionName(aggregation, name),
+        ),
+      ),
+  });
+
+  const getInlineItem = (aggregation: Lib.AggregationClause) =>
+    isInlineAggregation(query, stageIndex, aggregation)
+      ? {
+          onOpen: () => stepEditor.openClause(aggregation),
+          rename: getRename(aggregation),
+        }
       : undefined;
-  };
+
+  const getDraftRename = (session: number): ExpressionPillRename => ({
+    name: editorDraftName ?? t`New summary`,
+    onStart: () => true,
+    onRename: (name) => setDraftName({ session, name }),
+  });
 
   const renderAggregationName = (aggregation: Lib.AggregationClause) =>
     PLUGIN_CONTENT_TRANSLATION.translateColumnDisplayName({
@@ -94,87 +112,71 @@ export function AggregateStep({
       locale,
     });
 
-  return (
-    <ClauseStep
-      items={aggregations}
-      initialAddText={t`Pick a function or metric`}
-      readOnly={readOnly}
-      color={color}
-      isLastOpened={isLastOpened}
-      hasAddButton={hasAddButton}
-      hasRemoveButton={hasRemoveButton}
-      renderName={renderAggregationName}
-      renderPopover={({ item: aggregation, index, onClose }) => (
-        <AggregationPopover
-          query={query}
-          stageIndex={stageIndex}
-          clause={aggregation}
-          clauseIndex={index}
-          onQueryChange={updateQuery}
-          onClose={onClose}
-          readOnly={readOnly}
-        />
-      )}
-      getInlineEditAction={getInlineEditAction}
-      onReorder={handleReorderAggregation}
-      onRemove={handleRemoveAggregation}
-      data-testid="aggregate-step"
-    />
-  );
-}
-
-interface AggregationPopoverProps {
-  query: Lib.Query;
-  stageIndex: number;
-  clause?: Lib.AggregationClause;
-  clauseIndex?: number;
-  onQueryChange: (query: Lib.Query) => void;
-  onClose: () => void;
-  readOnly?: boolean;
-}
-
-function AggregationPopover({
-  query,
-  stageIndex,
-  clause,
-  clauseIndex,
-  onQueryChange,
-  onClose,
-  readOnly,
-}: AggregationPopoverProps) {
-  const isUpdate = clause != null && clauseIndex != null;
-
-  const operators = useMemo(() => {
-    const baseOperators = Lib.availableAggregationOperators(query, stageIndex);
-    return isUpdate
-      ? Lib.selectedAggregationOperators(baseOperators, clause)
-      : baseOperators;
-  }, [query, clause, stageIndex, isUpdate]);
-
-  return (
-    <AggregationPicker
+  const inlineEditor = editor !== null && (
+    <CustomAggregationEditor
+      key={editor.session}
       query={query}
       stageIndex={stageIndex}
-      clause={clause}
-      clauseIndex={clauseIndex}
-      operators={operators}
-      allowCustomExpressions
-      onQueryChange={onQueryChange}
-      onClose={onClose}
-      readOnly={readOnly}
+      target={editor.target}
+      draftName={editorDraftName}
+      reportTimezone={reportTimezone}
+      draftPreview={draftPreview}
+      updateQuery={updateQuery}
     />
   );
-}
 
-/**
- * A saved metric or measure on its own, which its picker in the popover edits. For such
- * a clause, `Lib.expressionParts` returns the metadata itself, which its type doesn't show.
- */
-function isSavedAggregationReference(
-  query: Lib.Query,
-  stageIndex: number,
-  aggregation: Lib.AggregationClause,
-): boolean {
-  const parts: unknown = Lib.expressionParts(query, stageIndex, aggregation);
-  return Lib.isMetricMetadata(parts) || Lib.isMeasureMetadata(parts);
+  return (
+    <>
+      <ClauseStep
+        items={aggregations}
+        initialAddText={t`Pick a function or metric`}
+        readOnly={readOnly}
+        color={color}
+        isLastOpened={isLastOpened}
+        hasAddButton={hasAddButton}
+        hasRemoveButton={hasRemoveButton}
+        renderName={renderAggregationName}
+        renderPopover={({ item: aggregation, index, onClose }) => (
+          <AggregationPopover
+            query={query}
+            stageIndex={stageIndex}
+            clause={aggregation}
+            clauseIndex={index}
+            onQueryChange={updateQuery}
+            onClose={onClose}
+            onOpenExpressionEditor={(clauseName) => {
+              onClose();
+              if (aggregation !== undefined) {
+                stepEditor.openClause(aggregation);
+              } else {
+                stepEditor.openDraft(clauseName);
+              }
+            }}
+            readOnly={readOnly}
+          />
+        )}
+        getInlineItem={getInlineItem}
+        extraItems={
+          editor !== null &&
+          stepEditor.isDraftOpen && (
+            <InlineClauseItem
+              color={color}
+              name={editorDraftName ?? t`New summary`}
+              readOnly={false}
+              hasRemoveButton
+              isPlaceholder={editorDraftName === undefined}
+              rename={getDraftRename(editor.session)}
+              onRemove={stepEditor.closeDraft}
+            />
+          )
+        }
+        onReorder={handleReorderAggregation}
+        onRemove={handleRemoveAggregation}
+        data-testid="aggregate-step"
+      />
+      {editorSlot && inlineEditor
+        ? createPortal(inlineEditor, editorSlot)
+        : inlineEditor}
+    </>
+  );
 }

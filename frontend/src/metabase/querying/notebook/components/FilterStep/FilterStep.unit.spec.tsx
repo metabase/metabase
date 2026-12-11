@@ -2,7 +2,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
 import { setupDatabaseEndpoints } from "__support__/server-mocks";
-import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -133,16 +133,12 @@ function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
   return { getRecentQuery, getRecentFilter, getRecentFilterName };
 }
 
-async function typeExpressionAndSubmit(formula: string, buttonName: RegExp) {
+async function typeExpressionAndSubmit(formula: string) {
   const input = await screen.findByTestId("custom-expression-query-editor");
-  await waitFor(() => expect(input).toHaveProperty("readOnly", false));
   await userEvent.clear(input);
   await userEvent.type(input, formula);
-  await userEvent.tab();
-
-  const button = screen.getByRole("button", { name: buttonName });
-  await waitFor(() => expect(button).toBeEnabled());
-  await userEvent.click(button);
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Done" }));
 }
 
 describe("FilterStep", () => {
@@ -314,7 +310,6 @@ describe("FilterStep", () => {
       await userEvent.click(await screen.findByText(/Custom expression/i));
       await typeExpressionAndSubmit(
         'if([[Category] = "Gadget", 1, [[Category] = "Widget", 2) = 2',
-        /Done/,
       );
 
       expect(await screen.findByText("If is equal to 2")).toBeInTheDocument();
@@ -366,7 +361,7 @@ describe("FilterStep", () => {
         screen.getByText("Add filters to narrow your answer"),
       );
       await userEvent.click(await screen.findByText(/Custom expression/i));
-      await typeExpressionAndSubmit("in([[ID], 1, 2, 3)", /Done/);
+      await typeExpressionAndSubmit("in([[ID], 1, 2, 3)");
 
       expect(await screen.findByText("ID is 3 selections")).toBeInTheDocument();
       expect(
@@ -397,7 +392,7 @@ describe("FilterStep", () => {
       await userEvent.click(screen.getByText("ID is 2 selections"));
       await userEvent.click(await screen.findByLabelText("Back"));
       await userEvent.click(await screen.findByText(/Custom expression/i));
-      await typeExpressionAndSubmit("notIn([[ID], 1, 2, 3)", /Update/);
+      await typeExpressionAndSubmit("notIn([[ID], 1, 2, 3)");
 
       expect(
         await screen.findByText("ID is not 3 selections"),
