@@ -106,11 +106,6 @@
                       :ts (or (:thread_ts message) (:ts message))
                       :limit limit}))))
 
-(defn- get-upload-url
-  "Get a URL we can upload to"
-  [client args]
-  (slack-post-form client "/files.getUploadURLExternal" args))
-
 (defn set-status
   "Set the status for a Slack assistant thread."
   [client {:keys [status channel-id thread-ts loading-messages]}]

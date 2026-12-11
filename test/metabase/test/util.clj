@@ -63,7 +63,7 @@
    (java.io File FileInputStream)
    (java.net ServerSocket)
    (java.util Locale)
-   (java.util.concurrent CountDownLatch TimeoutException)
+   (java.util.concurrent CountDownLatch)
    (org.eclipse.jetty.server Server)
    (org.quartz
     CronTrigger

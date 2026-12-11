@@ -12,7 +12,6 @@
    [clojure.core.memoize :as memoize]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
-   [clojure.test :as t]
    [clojure.tools.reader.edn :as edn]
    [environ.core :as env]
    [mb.hawk.hooks]

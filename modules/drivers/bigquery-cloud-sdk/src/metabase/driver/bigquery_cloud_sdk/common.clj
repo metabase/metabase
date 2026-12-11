@@ -5,7 +5,6 @@
    [metabase.driver.connection :as driver.conn]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.performance :as perf]
@@ -13,8 +12,7 @@
   (:import
    (com.google.auth.oauth2 GoogleCredentials ServiceAccountCredentials)
    (com.google.cloud ServiceOptions)
-   (java.io ByteArrayInputStream IOException)
-   (java.nio.charset StandardCharsets)))
+   (java.io ByteArrayInputStream IOException)))
 
 (set! *warn-on-reflection* true)
 

@@ -5,8 +5,7 @@
    [metabase.channel.urls :as urls]
    [metabase.util.date-2 :as u.date])
   (:import
-   (com.github.jknack.handlebars
-    Options Handlebars Helper Handlebars$SafeString)))
+   (com.github.jknack.handlebars Handlebars Helper Options)))
 
 (set! *warn-on-reflection* true)
 

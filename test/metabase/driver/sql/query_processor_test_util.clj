@@ -5,8 +5,6 @@
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.query-processor.compile :as qp.compile]
-   [metabase.test.data.env :as tx.env]
-   [metabase.test.data.interface :as tx]
    [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.malli :as mu]))
