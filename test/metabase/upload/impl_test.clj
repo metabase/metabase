@@ -120,7 +120,6 @@
 (defn sync-upload-test-table!
   "Creates a table in the app db and syncs its fields, setting is_upload=true. Returns the table instance."
   [& {:keys [database table-name schema-name auxiliary-sync-steps]
-      ;; usually we don't care about analyze or field values for tests, so skip by default for speed
       :or   {auxiliary-sync-steps :never}}]
   (let [table-name  (ddl.i/format-name driver/*driver* table-name)
         schema-name (or (some->> schema-name (ddl.i/format-name driver/*driver*))
