@@ -377,7 +377,9 @@ describe("SettingsForm", () => {
       screen.getByText("You have changes that aren't pushed yet"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Choosing "Pull changes only" discards these changes when you save/),
+      screen.getByText(
+        /Choosing "Pull changes only" discards these changes when you save/,
+      ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
@@ -446,9 +448,7 @@ describe("SettingsForm", () => {
       REPOSITORY_URL,
     );
     await userEvent.click(screen.getByLabelText(/Pull changes only/));
-    await userEvent.click(
-      screen.getByLabelText(/Pull and push changes/),
-    );
+    await userEvent.click(screen.getByLabelText(/Pull and push changes/));
     await userEvent.click(
       screen.getByRole("button", { name: "Set up git integration" }),
     );
