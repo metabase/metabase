@@ -148,9 +148,9 @@
         (throw (ex-info "Transform cancelled before query execution" {:status :cancelled})))
       ;; Run the actual transform
       (let [result (driver/run-transform! driver transform-details opts)]
-        ;; Check cancellation after query
+        ;; Check cancellation after query. The write is complete: the caller must know, to keep the checkpoint.
         (when (and cancelled? (cancelled?))
-          (throw (ex-info "Transform cancelled after query execution" {:status :cancelled})))
+          (throw (ex-info "Transform cancelled after query execution" {:status :cancelled, :write-committed? true})))
         {:status :succeeded
          :result result
          :source-range-params source-range-params}))
