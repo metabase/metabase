@@ -987,11 +987,11 @@
 (comment
   (workspace-full-e2e-test))
 
-;;; ------------------------------------------- Metadata seed over HTTP -------------------------------------------
+;;; ------------------------------------------- Metadata copy over HTTP -------------------------------------------
 ;;
-;; A workspace's Metabase whose first metadata is a seed from another Metabase, over real HTTP, as an app carries it:
-;; the app asks the receiver for a request, sends it to the sender, and gives the answer to the receiver, while there
-;; is a next cursor.
+;; A workspace's Metabase whose first metadata is a copy from another Metabase, over real HTTP, as an app carries it:
+;; the app asks the receiver for a request, sends it to the sender, and gives the answer to the receiver, while the
+;; answer has `more`.
 ;;
 ;; Both sides are this process. The sender is its Database for the warehouse, synced (with fingerprints) before
 ;; workspace mode starts. The receiver is a second Database row, in workspace mode, which Metabase never
@@ -1028,8 +1028,8 @@
   Databases are in one app DB here, where two cannot have one name, so the request is sent with the sender's name and
   the answer gets the name of the request back."
   [api-key sender-name receiver-id]
-  (loop [after nil rounds 1 statuses [] counts {}]
-    (let [request  (post-metadata! api-key "request" (cond-> {:database_id receiver-id} after (assoc :after after)))
+  (loop [rounds 1 statuses [] counts {}]
+    (let [request  (post-metadata! api-key "request" {:database_id receiver-id})
           answer   (when (= 200 (:status request))
                      (post-metadata! api-key "changes" (assoc (:body request) :database sender-name)))
           applied  (when (= 200 (:status answer))
@@ -1042,9 +1042,10 @@
         (not= 200 (:status applied))   {:statuses statuses
                                         :error    (some #(when (not= 200 (:status %)) (:body %))
                                                         [request answer applied])}
-        (nil? (:next (:body applied))) {:statuses statuses :rounds rounds :counts counts}
-        (> rounds 50)                  {:statuses statuses :error "the seed does not end"}
-        :else                          (recur (:next (:body applied)) (inc rounds) statuses counts)))))
+        (not (:more (:body applied)))     {:statuses statuses :rounds rounds :counts counts}
+        (not (:progress (:body applied))) {:statuses statuses :error "the copy makes no progress"}
+        (> rounds 50)                     {:statuses statuses :error "the copy does not end"}
+        :else                             (recur (inc rounds) statuses counts)))))
 
 (defn- do-with-sender-and-receiver-of-a-workspace!
   "Set up a warehouse schema with a source table and a pre-existing output table, a sender Database synced from it,
@@ -1135,8 +1136,13 @@
                   (is (= canonical (rows out-name))))
                 (testing "only the Tables of the workspace's input schemas: the request sends its schema filter"
                   (is (= #{tbl-schema} (t2/select-fn-set :schema :model/Table :db_id receiver :active true))))
-                (testing "a second seed writes nothing"
-                  (is (=? {:counts {:tables_inserted 0 :fields_inserted 0 :fks_set 0}} (seed!))))
+                (testing "a second seed takes one round and writes nothing"
+                  (is (=? {:rounds 1
+                           :counts {:tables_inserted      0 :tables_updated       0 :tables_retired 0
+                                    :fields_inserted      0 :fields_updated       0 :fields_retired 0
+                                    :link_tables_updated  0 :fks_changed          0
+                                    :stats_tables_updated 0 :field_values_updated 0}}
+                          (seed!))))
                 (mt/with-db (t2/select-one :model/Database :id receiver)
                   (let [mp (mt/metadata-provider)]
                     (mt/with-temp [:model/Transform transform

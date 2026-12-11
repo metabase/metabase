@@ -44,9 +44,7 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2])
   (:import
-   (java.io OutputStream)
-   (java.time OffsetDateTime)
-   (java.time.temporal ChronoUnit)))
+   (java.io OutputStream)))
 
 (set! *warn-on-reflection* true)
 
@@ -206,7 +204,7 @@
   emitted as the `start` event's `messageMetadata.userMessageId`.
   `:assistant-created-at` is the `created_at` of that row, the start of the turn: the `finish`
   event's `messageMetadata.elapsedMs` counts from it, and the row's `finished_at` gets the time
-  it counts to, so a reload shows the client the same number.
+  it counts to, so a reload shows the client the same number. The app database's clock gives both.
   `:state` is the reconstructed [[metabot.persistence/conversation-state]] —
   it seeds the agent loop as the immutable baseline for this turn's state.
   `:full-context-replayed?` is true when `:history` replays a full `<context>` block
@@ -241,14 +239,18 @@
             ;; When the turn ended, set by the first call of `elapsed-ms!`.
             finished-at (volatile! nil)
             ;; How long the turn took, for the `finish` event. The same two times go into the row, so
-            ;; `elapsedMs` of the stored message is the same number. The end has no part under a
-            ;; millisecond: the app database rounds `finished_at` to microseconds, and a round up over a
-            ;; millisecond would make the stored message read 1 ms more than the stream sent.
+            ;; `elapsedMs` of the stored message is the same number. Both are times of the app database's
+            ;; clock: a difference between that clock and the clock of this server has no part in the
+            ;; number. Nil when the app database gave no time; the stream then goes on with no number.
             elapsed-ms! (fn []
                           (metabot.persistence/elapsed-ms
                            assistant-created-at
                            (or @finished-at
-                               (vreset! finished-at (.truncatedTo (OffsetDateTime/now) ChronoUnit/MILLIS)))))
+                               (try
+                                 (vreset! finished-at (metabot.persistence/turn-finished-at))
+                                 (catch Exception e
+                                   (log/warn e "Failed to read the end time of a turn from the app database")
+                                   nil)))))
             ;; Read once, so the stream reports the same window the row's verdict is judged against.
             window     (metabot.self/context-window-tokens (metabot.settings/llm-metabot-provider))
             xf         (comp (u/tee-xf parts-atom)

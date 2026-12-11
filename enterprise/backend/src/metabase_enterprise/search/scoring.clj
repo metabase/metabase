@@ -1,5 +1,6 @@
 (ns metabase-enterprise.search.scoring
   (:require
+   [metabase.api.common :as api]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.search.appdb.scoring :as appdb.scoring]
    [metabase.search.config :as search.config]
@@ -29,13 +30,13 @@
 ;; ------------ LEGACY ----------
 
 (defn- official-collection-score
-  "1 for an item outside the Library in an official collection while the official collections feature is active, else
-  0, as the Library tier is 0 by default."
-  [{:keys [collection_authority_level collection_type]}]
+  "1 for an item outside the Library in an official collection while the official collections feature is active, or in
+  a remote-synced collection while the remote sync feature is active, else 0, as the Library tier is 0 by default."
+  [{:keys [collection_authority_level collection_is_remote_synced collection_type]}]
   (let [columns (set (search.scoring/official-collection-columns))]
     (if (and (not (search.scoring/library-collection-type? collection_type))
-             (columns :official_collection)
-             (= "official" collection_authority_level))
+             (or (and (columns :official_collection) (= "official" collection_authority_level))
+                 (and (columns :is_remote_synced) (api/bit->boolean collection_is_remote_synced))))
       1
       0)))
 
@@ -70,7 +71,8 @@
 
 (defenterprise score-result
   "Scoring implementation that adds the verified score with the content verification feature, and the official
-  collection score, for items outside the Library in official collections, with the official collections feature."
+  collection score, for items outside the Library in official or remote-synced collections, with the official
+  collections or the remote sync feature."
   :feature :none
   [result]
   (into (scoring/weights-and-scores result)

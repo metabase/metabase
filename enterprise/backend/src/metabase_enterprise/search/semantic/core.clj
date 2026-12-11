@@ -35,6 +35,9 @@
 (defn- fallback-engine []
   (search.engine/fallback-engine :search.engine/semantic))
 
+(defn- fallback-results [ctx fallback]
+  (search.engine/results (assoc ctx :search-engine fallback, :telemetry-engine :search.engine/semantic)))
+
 (defn- index-active? [pgvector index-metadata]
   (boolean (semantic.index-metadata/get-active-index-state pgvector index-metadata)))
 
@@ -129,7 +132,7 @@
               (log/warn "Using an offset with semantic search will produce strange results, e.g. missing expected results, or duplicating them across pages"))
             (let [total-limit      (semantic.settings/semantic-search-results-limit)
                   fallback-results (try
-                                     (cond->> (search.engine/results (assoc search-ctx :search-engine fallback))
+                                     (cond->> (fallback-results search-ctx fallback)
                                        ;; The in-place engine returns a reducible (but not seqable) result that needs to
                                        ;; be realized before we concat and dedup with the semantic engine results.
                                        (= :search.engine/in-place fallback)
@@ -148,7 +151,7 @@
         (let [fallback (fallback-engine)]
           (analytics/inc! :metabase-search/semantic-error-fallback {:fallback-engine fallback})
           (if fallback
-            (search.engine/results (assoc search-ctx :search-engine fallback))
+            (fallback-results search-ctx fallback)
             (throw (ex-info "Error executing semantic search" {:type :semantic-search-error} e))))))))
 
 (defenterprise update-index!

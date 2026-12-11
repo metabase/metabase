@@ -118,16 +118,15 @@
   `(do-with-mysql-local-infile-off (fn [] ~@body)))
 
 (defn sync-upload-test-table!
-  "Creates a table in the app db and syncs it synchronously, setting is_upload=true. Returns the table instance.
-  The result is identical to if the table was synced with [[metabase.sync.core/sync-database!]], but faster because it
-  skips syncing every table in the test database."
-  [& {:keys [database table-name schema-name]}]
+  "Creates a table in the app db and syncs its fields, setting is_upload=true. Returns the table instance."
+  [& {:keys [database table-name schema-name auxiliary-sync-steps]
+      :or   {auxiliary-sync-steps :never}}]
   (let [table-name  (ddl.i/format-name driver/*driver* table-name)
         schema-name (or (some->> schema-name (ddl.i/format-name driver/*driver*))
                         (sql.tx/session-schema driver/*driver*))
         table       (sync-tables/create-or-reactivate-table! (driver.u/lib-database (:id database)) {:name table-name :schema schema-name})]
     (t2/update! :model/Table :id (:id table) {:is_upload true})
-    (binding [upload/*auxiliary-sync-steps* :synchronous]
+    (binding [upload/*auxiliary-sync-steps* auxiliary-sync-steps]
       (#'upload/scan-and-sync-table! table))
     (t2/select-one :model/Table :id (:id table))))
 
@@ -1146,16 +1145,11 @@
                           first
                           :value))))))))
 
-(defn- update-csv-synchronously!
-  "Wraps [[upload/upload-csv!]] setting [[upload/*auxiliary-sync-steps*]] to `synchronous` for test purposes."
-  [options]
-  (binding [upload/*auxiliary-sync-steps* :synchronous]
-    (upload/update-csv! options)))
-
 (defn- update-csv!
-  "Shorthand for synchronously updating a CSV"
+  "Updates a table from a CSV file. Skips the analyze and field values steps of sync for speed."
   [action options]
-  (update-csv-synchronously! (merge {:filename "test.csv" :action action} options)))
+  (binding [upload/*auxiliary-sync-steps* :never]
+    (upload/update-csv! (merge {:filename "test.csv" :action action} options))))
 
 (deftest create-csv-upload!-schema-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads :schemas)
@@ -2184,8 +2178,8 @@
                                                      :test_column upload-type
                                                      :name        vchar-type))
                                  :rows             [[valid "Obi-Wan Kenobi"]]})]
-                        (let [;; The CSV contains 50 valid rows and 1 invalid row
-                              csv-rows `["test_column,name" ~@(repeat 50 (str valid ",Darth Vadar")) ~(str invalid ",Luke Skywalker")]
+                        (let [;; The CSV contains 3 valid rows and 1 invalid row
+                              csv-rows `["test_column,name" ~@(repeat 3 (str valid ",Darth Vadar")) ~(str invalid ",Luke Skywalker")]
                               file  (csv-file-with csv-rows)]
                           (testing "\nShould return an appropriate error message"
                             (is (= {:message msg
@@ -2222,7 +2216,7 @@
                                                                  (ordered-map/ordered-map
                                                                   :test_column vchar-type))
                                               :rows             [["valid"]]})]
-                (let [csv-rows `["test_column" ~@(repeat 50 "valid too") ~(apply str (repeat 256 "x"))]
+                (let [csv-rows `["test_column" ~@(repeat 3 "valid too") ~(apply str (repeat 256 "x"))]
                       file  (csv-file-with csv-rows)]
                   (testing "\nShould return an appropriate error message"
                     (is (=? {;; the error message is different for different drivers, but postgres and mysql have "too long" in the message

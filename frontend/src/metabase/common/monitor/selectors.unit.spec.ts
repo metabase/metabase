@@ -13,6 +13,7 @@ import {
   canAccessDependencyDiagnostics,
   canAccessMonitor,
   canAccessMonitoringTools,
+  canAccessSecurityCenter,
   canAccessSessionManagement,
 } from "./selectors";
 
@@ -430,5 +431,58 @@ describe("canAccessApiKeyUsage", () => {
     });
 
     expect(canAccessApiKeyUsage(state)).toBe(false);
+  });
+});
+
+describe("canAccessSecurityCenter", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    isWithinIframe.mockReturnValue(false);
+  });
+
+  const createUserState = ({
+    isAdmin,
+    hasMonitoring,
+  }: {
+    isAdmin: boolean;
+    hasMonitoring: boolean;
+  }) =>
+    createMockState({
+      currentUser: createMockUser({
+        is_superuser: isAdmin,
+        permissions: { can_access_monitoring: hasMonitoring },
+      }),
+    });
+
+  it("returns true for an admin", () => {
+    const state = createUserState({ isAdmin: true, hasMonitoring: false });
+
+    expect(canAccessSecurityCenter(state)).toBe(true);
+  });
+
+  it("returns true for an admin inside an iframe", () => {
+    isWithinIframe.mockReturnValue(true);
+    const state = createUserState({ isAdmin: true, hasMonitoring: false });
+
+    expect(canAccessSecurityCenter(state)).toBe(true);
+  });
+
+  it("returns true for a user with the monitoring application permission", () => {
+    const state = createUserState({ isAdmin: false, hasMonitoring: true });
+
+    expect(canAccessSecurityCenter(state)).toBe(true);
+  });
+
+  it("returns false for a user with the monitoring application permission inside an iframe", () => {
+    isWithinIframe.mockReturnValue(true);
+    const state = createUserState({ isAdmin: false, hasMonitoring: true });
+
+    expect(canAccessSecurityCenter(state)).toBe(false);
+  });
+
+  it("returns false for a user without the monitoring application permission", () => {
+    const state = createUserState({ isAdmin: false, hasMonitoring: false });
+
+    expect(canAccessSecurityCenter(state)).toBe(false);
   });
 });

@@ -254,15 +254,19 @@ describe("TransformTestListPage", () => {
     ).toHaveAttribute("href", Urls.transformTestRuns(1, 5));
   });
 
-  it("hides the row menu from users who can't edit the transform", async () => {
+  it(`offers "View runs" and not "Run test" for users who can't edit the transform`, async () => {
     setup({
       tests: [createMockTransformTest({ id: 1, name: "Refunds" })],
       canWrite: false,
     });
 
     const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
     expect(
-      within(row).queryByLabelText("Test options"),
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Run test/ }),
     ).not.toBeInTheDocument();
   });
 });
