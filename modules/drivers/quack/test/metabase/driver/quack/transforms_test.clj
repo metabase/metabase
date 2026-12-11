@@ -11,6 +11,8 @@
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.driver.quack.client :as client]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.sql-tools.core :as sql-tools]
+   [metabase.sql-tools.sqlglot.core :as sql-tools.sqlglot]
    [metabase.test :as mt]
    [metabase.test.data.quack :as qtd])
   (:import [java.net Socket]))
@@ -212,3 +214,13 @@
          (fn [conn]
            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"does not support separate parameters"
                                  (driver/query-on-connection :quack conn ["SELECT ?" [1]] {})))))))))
+
+(deftest sqlglot-dialect-test
+  (testing "Metabase parses Quack SQL with sqlglot's DuckDB dialect"
+    (is (= "duckdb" (sql-tools.sqlglot/driver->dialect :quack))))
+  (testing "DuckDB syntax parses, and its tables are found"
+    (is (= [{:db nil :schema "raw" :table "yellow_tripdata"}]
+           (sql-tools/referenced-tables-raw-with-catalog
+            :quack
+            "SELECT date_trunc('day', tpep_pickup_datetime) AS d, count(*) FROM raw.yellow_tripdata
+             WHERE passenger_count::INTEGER > 0 GROUP BY ALL")))))
