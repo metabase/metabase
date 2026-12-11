@@ -180,6 +180,49 @@
     (->> (resultset-seq rs)
          (mapv (partial drop-tracked-dataset conn (account) dry-run?)))))
 
+(defn- leftover-objects
+  "Rows of [[leftover-objects-sql]] that are not tables of `dbdef`."
+  [{:keys [table-definitions]} rows]
+  (let [table-names (into #{} (map :table-name) table-definitions)]
+    (into [] (remove (comp table-names :table_name)) rows)))
+
+(def ^:private leftover-objects-sql
+  "Tables and views in the PUBLIC schema of a database that are more than a number of hours old."
+  (str "select table_name, table_type
+          from \"%s\".information_schema.tables
+         where table_schema = 'PUBLIC'
+           and table_type in ('BASE TABLE', 'VIEW')
+           and is_dynamic = 'NO'
+           and created < dateadd(hour, 0 - ?, current_timestamp())
+         order by created"))
+
+(defn- drop-leftover-object [conn server dry-run? database-name {:keys [table_name table_type]}]
+  (let [object (format "\"%s\".\"PUBLIC\".\"%s\"" database-name (str/replace table_name "\"" "\"\""))]
+    (try
+      (when-not dry-run?
+        (jdbc/execute! {:connection conn}
+                       [(format "DROP %s IF EXISTS %s;" (if (= table_type "VIEW") "VIEW" "TABLE") object)]
+                       {:transaction? false}))
+      {:server server :name object :status :deleted}
+      (catch Exception e
+        {:server server :name object :status :failed :error (ex-message e)}))))
+
+(declare database-exists?!)
+
+(defn- gc-leftover-objects!
+  "Drop the old tables and views that tests left in the shared copy of the default dataset."
+  [conn {:keys [hours dry-run?]}]
+  (let [dbdef         (tx/get-dataset-definition (tx/default-dataset :snowflake))
+        database-name (qualified-db-name dbdef)]
+    (when (database-exists?! conn :snowflake dbdef)
+      (with-open [^PreparedStatement stmt (sql-jdbc.execute/prepared-statement
+                                           :snowflake conn
+                                           (format leftover-objects-sql database-name) [hours])
+                  ^ResultSet rs (sql-jdbc.execute/execute-prepared-statement! :snowflake stmt)]
+        (->> (resultset-seq rs)
+             (leftover-objects dbdef)
+             (mapv (partial drop-leftover-object conn (account) dry-run? database-name)))))))
+
 (defmethod tx/gc-orphans! :snowflake
   [_driver options]
   (sql-jdbc.execute/do-with-connection-with-options
@@ -188,6 +231,7 @@
    {:write? true}
    (fn [conn]
      (concat (gc-orphans! conn options)
+             (gc-leftover-objects! conn options)
              (and (:tracked? options) (gc-tracked-datasets! conn options))))))
 
 (defmethod tx/count-datasets :snowflake
