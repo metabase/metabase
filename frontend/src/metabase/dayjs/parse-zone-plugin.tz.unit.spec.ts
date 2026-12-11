@@ -102,6 +102,39 @@ describe("parse zone across daylight saving transitions", () => {
   );
 
   it.each([
+    {
+      value: "2026-03-29T02:30:00+02:00",
+      startOfHour: "2026-03-29T00:00:00.000Z",
+      halfHourLater: "2026-03-29T01:00:00.000Z",
+      dayLater: "2026-03-30T00:30:00.000Z",
+    },
+    {
+      value: "2026-03-08T02:30:00-08:00",
+      startOfHour: "2026-03-08T10:00:00.000Z",
+      halfHourLater: "2026-03-08T11:00:00.000Z",
+      dayLater: "2026-03-09T10:30:00.000Z",
+    },
+    {
+      value: "1986-01-01T00:05:00+05:30",
+      startOfHour: "1985-12-31T18:30:00.000Z",
+      halfHourLater: "1985-12-31T19:05:00.000Z",
+      dayLater: "1986-01-01T18:35:00.000Z",
+    },
+  ])(
+    "adds to $value and compares it in its own offset",
+    ({ value, startOfHour, halfHourLater, dayLater }) => {
+      const parsed = dayjs.parseZone(value);
+
+      expect(parsed.startOf("hour").toISOString()).toBe(startOfHour);
+      expect(parsed.add(30, "minute").toISOString()).toBe(halfHourLater);
+      expect(parsed.add(1, "day").toISOString()).toBe(dayLater);
+      expect(parsed.add(30, "minute").diff(parsed, "minute")).toBe(30);
+      expect(parsed.isSame(parsed, "hour")).toBe(true);
+      expect(parsed.isSame(parsed, "day")).toBe(true);
+    },
+  );
+
+  it.each([
     { value: "2026-03-29T01:30:00+01:00" },
     { value: "2026-03-29T02:30:00+02:00" },
     { value: "2026-03-08T02:30:00-08:00" },

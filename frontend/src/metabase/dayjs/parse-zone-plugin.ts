@@ -52,15 +52,27 @@ const clientTimezoneOffsetForWallClock = (
 };
 
 type PinnedInstant = {
-  localTime: number;
+  storedTimestamp: number;
   offset: number;
   instant: number;
 };
 
 type ParseZoneInternals = Dayjs & {
   $d: Date;
+  $L: string;
   $offset?: number;
   $x: { pinnedInstant?: PinnedInstant };
+};
+
+const pinnedInstantOf = (
+  value: ParseZoneInternals,
+): PinnedInstant | undefined => {
+  const { pinnedInstant } = value.$x;
+  const isPinnedValue =
+    pinnedInstant !== undefined &&
+    pinnedInstant.storedTimestamp === value.$d.getTime() &&
+    pinnedInstant.offset === value.$offset;
+  return isPinnedValue ? pinnedInstant : undefined;
 };
 
 const formatOffset = (parsedOffset: RegExpMatchArray): number => {
@@ -78,18 +90,59 @@ const formatOffset = (parsedOffset: RegExpMatchArray): number => {
  */
 
 const pluginFunc: PluginFunc = (_option, dayjsClass, dayjsFactory) => {
-  const valueOfWithoutPinnedInstant = dayjsClass.prototype.valueOf;
-  dayjsClass.prototype.valueOf = function (this: ParseZoneInternals) {
-    const { pinnedInstant } = this.$x;
-    if (
-      pinnedInstant !== undefined &&
-      pinnedInstant.localTime === this.$d.getTime() &&
-      pinnedInstant.offset === this.$offset
-    ) {
-      return pinnedInstant.instant;
-    }
-    return valueOfWithoutPinnedInstant.call(this);
+  const proto = dayjsClass.prototype;
+
+  const pinnedValue = (
+    instant: number,
+    offset: number,
+    locale?: string,
+  ): Dayjs => {
+    const storedTimestamp =
+      instant +
+      (offset + clientTimezoneOffsetForWallClock(instant, offset)) *
+        MS_PER_MINUTE;
+    return dayjsFactory(
+      storedTimestamp,
+      {
+        // @ts-expect-error OptionType has no $offset or x; the utc plugin reads $offset, and this plugin reads $x.pinnedInstant
+        $offset: offset,
+        x: { pinnedInstant: { storedTimestamp, offset, instant } },
+      },
+      locale,
+    );
   };
+
+  const inOwnOffset = (operation: (this: Dayjs, ...args: never[]) => Dayjs) =>
+    function (this: ParseZoneInternals, ...args: unknown[]): Dayjs {
+      // The wrapper forwards the arguments of whichever overload of the wrapped method was called, unchanged
+      const forwardedArgs = args as never[];
+      const pinnedInstant = pinnedInstantOf(this);
+      if (pinnedInstant === undefined) {
+        return operation.apply(this, forwardedArgs);
+      }
+      const { instant, offset } = pinnedInstant;
+      const wallClock = dayjsFactory(
+        instant + offset * MS_PER_MINUTE,
+        { utc: true },
+        this.$L,
+      );
+      const movedWallClock = operation.apply(wallClock, forwardedArgs);
+      return pinnedValue(
+        movedWallClock.valueOf() - offset * MS_PER_MINUTE,
+        offset,
+        this.$L,
+      );
+    };
+
+  const valueOfWithoutPinnedInstant = proto.valueOf;
+  proto.valueOf = function (this: ParseZoneInternals) {
+    return (
+      pinnedInstantOf(this)?.instant ?? valueOfWithoutPinnedInstant.call(this)
+    );
+  };
+  proto.startOf = inOwnOffset(proto.startOf);
+  proto.set = inOwnOffset(proto.set);
+  proto.add = inOwnOffset(proto.add);
 
   dayjsFactory.parseZone = function (
     date?: ConfigType,
@@ -154,19 +207,7 @@ const pluginFunc: PluginFunc = (_option, dayjsClass, dayjsFactory) => {
       return parsedViaClientZone;
     }
 
-    const localTime =
-      instant +
-      (offset + clientTimezoneOffsetForWallClock(instant, offset)) *
-        MS_PER_MINUTE;
-    return dayjsFactory(
-      localTime,
-      {
-        // @ts-expect-error OptionType has no $offset or x; the utc plugin reads $offset, and this plugin's valueOf reads x.pinnedInstant
-        $offset: offset,
-        x: { pinnedInstant: { localTime, offset, instant } },
-      },
-      locale,
-    );
+    return pinnedValue(instant, offset, locale);
   };
 };
 
