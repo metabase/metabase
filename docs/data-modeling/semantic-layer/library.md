@@ -13,13 +13,13 @@ redirect_from:
 
 ― Jorge Luis Borges
 
-![Library in the main navigation sidebar](./images/library-in-sidebar.png)
+![Library in the main navigation sidebar](https://cdn.metabase.com/docs/8586f9358195a6b2f2e064212bf2e86569dbf9d9b5b53e058af51fb2969e399a/library-in-sidebar.png)
 
 The Library helps you create a source of truth for analytics by providing a centrally managed set of curated content and shared definitions. Use the Library to separate authoritative, reusable components from ad-hoc analyses and definitions.
 
 ## How the Library works
 
-![The Library in Data Studio](./images/library-in-data-studio.png)
+![The Library in Data Studio](https://cdn.metabase.com/docs/d1e5889294d90dfe0f028a3f638b523ee4ae50ecd9328a3a15cad02f71fbba39/library-in-data-studio.png)
 
 The Library includes these parts, which you manage in [Data Studio](../data-studio.md):
 
@@ -78,7 +78,7 @@ To add a snippet, see [SQL snippets](#sql-snippets). To manage the glossary, see
 
 ## Library organization
 
-![The semantic layer in a development Metabase in Read-write mode, with subcollections in Data and Metrics](./images/library-org.png)
+![The semantic layer in a development Metabase in Read-write mode, with subcollections in Data and Metrics](https://cdn.metabase.com/docs/963b6fb177366d2e6e77c07178b30c24edea5be1ca31ec5767ad33d5b91cfb0b/library-org.png)
 
 The semantic layer lives in a special collection called Library, which has two root sections:
 
@@ -91,7 +91,7 @@ These root sections are predefined. You can't rename or archive them, but you ca
 
 Each of these sections can have subcollections. For example, if your Metabase has a lot of published tables, you might want to organize the **Library > Data** collection into "Sales", "Marketing", and "Product" subcollections.
 
-![Library organization](./images/library-data-picker.png)
+![Library organization](https://cdn.metabase.com/docs/f8c3cf5a0935a4ecbe68c3196b08ec2ff4795b536b3c24c23c39c7f63c806491/library-data-picker.png)
 
 To create a subcollection in one of the Library's sections:
 
@@ -102,11 +102,11 @@ To create a subcollection in one of the Library's sections:
 
 If you use [Remote sync](./remote-sync.md), your production Metabase has the same organization as your development Metabase. But in Read-only mode, the semantic layer has no **+ New** button or branch menu, because you make your changes in your development Metabase.
 
-![The semantic layer in a production Metabase in Read-only mode, with no New button or branch menu](./images/library-org-read-only.png)
+![The semantic layer in a production Metabase in Read-only mode, with no New button or branch menu](https://cdn.metabase.com/docs/4c2f19ac83ef5844db774dac3eeca183423b1d38755815b5a4044e8188cd8318/library-org-read-only.png)
 
 ## Publishing tables
 
-![Starting data](./images/starting-data.png)
+![Starting data](https://cdn.metabase.com/docs/0260632acf79b991de96402976220502cebe61c24c1e522ed1eb87240248cb6a/starting-data.png)
 
 Tables published to the Library appear first in the Data section when people choose data sources, nudging them toward trusted data.
 
@@ -138,7 +138,7 @@ You can [sync Library content to version control](./remote-sync.md), giving you 
 
 The semantic layer lives in a special collection called Library. Metabase uses the standard [collection permissions](../../permissions/collections.md) to determine who can view and edit items in the Library collection, with some caveats. Library collection permissions are only relevant to the Data and Metrics collections. Snippets permissions are handled by [permissions for snippet folders](../../permissions/snippets.md). Collection permissions don't apply to the [glossary](glossary.md#manage-the-glossary).
 
-![Library collection permissions](./images/library-permissions.png)
+![Library collection permissions](https://cdn.metabase.com/docs/b383e795c3f62e9c3c0659339dcf36bd56db33a2cf3135f6a4c45a9f573d4430/library-permissions.png)
 
 To configure permissions for the library:
 

@@ -17,6 +17,7 @@
   :type       :string
   :encryption :when-encryption-key-set
   :visibility :internal
+  :setter     :none
   :default    (str "https://store-api" (when (default-to-staging?) ".staging") ".metabase.com")
   :doc        false
   :export?    false)

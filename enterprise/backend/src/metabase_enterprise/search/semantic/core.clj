@@ -35,6 +35,9 @@
 (defn- fallback-engine []
   (search.engine/fallback-engine :search.engine/semantic))
 
+(defn- fallback-results [ctx fallback]
+  (search.engine/results (assoc ctx :search-engine fallback, :telemetry-engine :search.engine/semantic)))
+
 (defn- index-active? [pgvector index-metadata]
   (boolean (semantic.index-metadata/get-active-index-state pgvector index-metadata)))
 
@@ -91,8 +94,13 @@
          results)))
 
 (defenterprise results
-  "Enterprise implementation of semantic search results with improved fallback logic. Falls back to appdb search only
-  when semantic search returns too few results and some results were filtered out (e.g. due to permission checks)."
+  "Enterprise implementation of semantic search results.
+  A blank query can fall back to the keyword engine.
+  A nonblank query with raw hits and fewer final results than
+  [[semantic.settings/semantic-search-min-results-threshold]] appends results from the fallback engine,
+  even if permission checks removed every raw hit.
+  In the `:metabot` context, only blank queries can get supplemental results.
+  If semantic search throws, any context can fall back to the keyword engine."
   :feature :semantic-search
   [search-ctx]
   (tracing/with-span :search "search.semantic.execute" {:search/query-length (count (:search-string search-ctx))}
@@ -102,15 +110,19 @@
                                          (semantic.env/get-index-metadata)
                                          search-ctx)
             final-count (count results)
-            threshold (semantic.settings/semantic-search-min-results-threshold)]
+            threshold   (semantic.settings/semantic-search-min-results-threshold)
+            ;; :search-string is nil when using search to populate the list of tables for a given database in the
+            ;; native query editor. Semantic search doesn't support this, so fallback in this case.
+            blank?      (str/blank? (:search-string search-ctx))]
         (if (or (>= final-count threshold)
-                (and (zero? raw-count)
-                     ;; :search-string is nil when using search to populate the list of tables for a given database in
-                     ;; the native query editor. Semantic search doesn't support this, so fallback in this case.
-                     (not (str/blank? (:search-string search-ctx)))))
+                (and (not blank?)
+                     (or (zero? raw-count)
+                         ;; Metabot and MCP search run their keyword queries on the fallback engine themselves, and an
+                         ;; agent can search again, so a short list stays short rather than mixing in another
+                         ;; engine's matches.
+                         (= :metabot (:context search-ctx)))))
           results
-          ;; Fallback: semantic search found results but some were filtered out (e.g. due to permission checks), so try to
-          ;; supplement with appdb search.
+          ;; Supplement a short result list for an eligible search, including a blank query.
           (let [fallback (fallback-engine)]
             (log/debugf "Semantic search returned %d final results (< %d) from %d raw results, supplementing with %s search"
                         final-count threshold raw-count fallback)
@@ -120,7 +132,7 @@
               (log/warn "Using an offset with semantic search will produce strange results, e.g. missing expected results, or duplicating them across pages"))
             (let [total-limit      (semantic.settings/semantic-search-results-limit)
                   fallback-results (try
-                                     (cond->> (search.engine/results (assoc search-ctx :search-engine fallback))
+                                     (cond->> (fallback-results search-ctx fallback)
                                        ;; The in-place engine returns a reducible (but not seqable) result that needs to
                                        ;; be realized before we concat and dedup with the semantic engine results.
                                        (= :search.engine/in-place fallback)
@@ -139,7 +151,7 @@
         (let [fallback (fallback-engine)]
           (analytics/inc! :metabase-search/semantic-error-fallback {:fallback-engine fallback})
           (if fallback
-            (search.engine/results (assoc search-ctx :search-engine fallback))
+            (fallback-results search-ctx fallback)
             (throw (ex-info "Error executing semantic search" {:type :semantic-search-error} e))))))))
 
 (defenterprise update-index!
@@ -177,7 +189,12 @@
         index-metadata (semantic.env/get-index-metadata)]
     (if-not (index-active? pgvector index-metadata)
       {:type :missing-from-index :details {:reason :no-active-index}}
-      (semantic.pgvector-api/diagnose pgvector index-metadata search-ctx expected-model expected-id))))
+      (let [diagnosis (semantic.pgvector-api/diagnose pgvector index-metadata search-ctx expected-model expected-id)]
+        (cond-> diagnosis
+          (and (= :not-matching (:type diagnosis))
+               (not= :metabot (:context search-ctx))
+               (pos? (semantic.settings/semantic-search-min-results-threshold)))
+          (assoc :type :needs-fallback-check))))))
 
 ;; NOTE:
 ;; we're currently not returning stats from `init!` as the async nature means

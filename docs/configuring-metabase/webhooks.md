@@ -37,11 +37,11 @@ Metabase will send the results of an alert in JSON. The JSON will include some m
 
 Metabase will send the "attached" visualization as a base64-encoded PNG in the `data` key, under `visualization`.
 
-![The encoded PNG chart](./images/payload-chart.png)
+![The encoded PNG chart](https://cdn.metabase.com/docs/d3b8d0619bbdcd6e0810be1d85d348042bc7df38cce800d62b3b4e69d47269b3/payload-chart.png)
 
 And the data as seen in the table view, which Metabase will send as `raw_data`.
 
-![Results as table view](./images/table-view.png)
+![Results as table view](https://cdn.metabase.com/docs/b012290348ea6f3385db54d2e336efb79b66c24c40de0cf5f959c45796fb82c5/table-view.png)
 
 Here's an example payload for an alert (we truncated the PNG encoding because it's boring):
 

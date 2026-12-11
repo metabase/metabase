@@ -2,6 +2,7 @@ import type { Store } from "@reduxjs/toolkit";
 import { type ComponentProps, Fragment, createElement } from "react";
 
 import { EditUserModal } from "metabase/admin/people/containers/EditUserModal";
+import { EveryoneForcePasswordResetModal } from "metabase/admin/people/containers/ForcePasswordResetModal";
 import { NewUserModal } from "metabase/admin/people/containers/NewUserModal";
 import { UserActivationModal } from "metabase/admin/people/containers/UserActivationModal";
 import { UserPasswordResetModal } from "metabase/admin/people/containers/UserPasswordResetModal";
@@ -25,6 +26,7 @@ import { Route, type RouteComponent, redirect } from "metabase/router";
 import type { MetabotAdminLayout } from "./ai/MetabotAdminLayout";
 import { getSettingsRoutes } from "./settingsRoutes";
 import {
+  CanAccessSecurityCenter,
   RedirectToAllowedSettings,
   createAdminRouteGuard,
   createTenantsRouteGuard,
@@ -260,6 +262,7 @@ export const getRoutes = (
 
             <Route path="" lazy={peopleListing}>
               {modalRoute("new", NewUserModal)}
+              {modalRoute("force-reset", EveryoneForcePasswordResetModal)}
               {PLUGIN_TENANTS.userStrategyRoute}
             </Route>
 
@@ -411,7 +414,7 @@ export const getRoutes = (
         </Route>
 
         {PLUGIN_SECURITY_CENTER.isEnabled && (
-          <Route element={<IsAdmin />}>
+          <Route element={<CanAccessSecurityCenter />}>
             <Route
               path="security-center"
               lazy={PLUGIN_SECURITY_CENTER.securityCenterPage}

@@ -436,3 +436,23 @@
         (testing "a database that is not a router reports no grant"
           (is (contains? by-id plain-id))
           (is (nil? (get-in by-id [plain-id :router_anonymous_access_granted]))))))))
+
+(deftest destination-databases-are-not-found-by-name-test
+  (testing "a routing destination has no name the by-name routes know, as serialization never names one"
+    (mt/with-temp [:model/Database {db-id :id}                {}
+                   :model/DatabaseRouter _                    {:database_id db-id :user_attribute "foo"}
+                   :model/Database {destination-id   :id
+                                    destination-name :name}   {:router_database_id db-id}
+                   :model/Table    {table-name :name}         {:db_id destination-id :schema "S"}]
+      (testing "for a superuser too"
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "database/by-name" :db destination-name)))
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :put 404 "database/by-name" {:description "No"}
+                                     :db destination-name)))
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "table/by-name"
+                                     :db destination-name :schema "S" :table table-name))))
+      (testing "and for a reader of the router, with the same 404 as for a name no Database has"
+        (is (= (mt/user-http-request :rasta :get 404 "database/by-name" :db (str destination-name " missing"))
+               (mt/user-http-request :rasta :get 404 "database/by-name" :db destination-name)))))))

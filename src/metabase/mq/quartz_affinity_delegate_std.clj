@@ -1,19 +1,27 @@
 (ns metabase.mq.quartz-affinity-delegate-std
-  "Affinity `DriverDelegate` for H2/MySQL: a `StdJDBCDelegate` subclass that overrides only
-  `selectTriggerToAcquire`, re-issuing the acquire query with this node's queue capability spliced into
-  its `WHERE` clause. See [[metabase.mq.quartz-affinity]] for the why and how.
+  "Affinity `DriverDelegate` for H2/MySQL: a `StdJDBCDelegate` subclass that overrides two methods.
+  Its `selectTriggerToAcquire` re-issues the acquire query with this node's queue capability spliced into its
+  `WHERE` clause, and its `getObjectFromBlob` reads job data through the allow-list; see
+  [[metabase.mq.quartz-affinity]] for why.
 
   This is `gen-class`, so it is AOT-compiled in the uberjar and runtime-compiled in dev by
-  [[metabase.mq.quartz-affinity/install-delegate!]]. Keep this namespace tiny — all logic lives in
-  `metabase.mq.quartz-affinity` — and keep it in sync with `metabase.mq.quartz-affinity-delegate-postgres`
-  (the two differ only in their base class)."
+  [[metabase.mq.quartz-affinity/install-delegate!]]. Keep this namespace tiny: the acquire logic lives in
+  [[metabase.mq.quartz-affinity]] and the BLOB read in [[metabase.task.secure-delegate.core]]. Keep it in sync with
+  [[metabase.mq.quartz-affinity-delegate-postgres]].
+  The two differ in their base class and in the BLOB reader each calls, which matches how its base class reads."
   (:gen-class :extends org.quartz.impl.jdbcjobstore.StdJDBCDelegate
               :name metabase.mq.QueueAffinityStdDelegate
               :exposes-methods {rtp superRtp})
   (:require
-   [metabase.mq.quartz-affinity :as quartz-affinity]))
+   [metabase.mq.quartz-affinity :as quartz-affinity]
+   [metabase.task.secure-delegate.core :as secure-delegate]))
 
 (set! *warn-on-reflection* true)
+
+(defn -getObjectFromBlob
+  "gen-class override: read job data with [[metabase.task.secure-delegate.core/object-from-blob-std]]."
+  [_this rs col-name]
+  (secure-delegate/object-from-blob-std rs col-name))
 
 ;; `-selectTriggerToAcquire` makes one call that can only be reflective; see the comment inside it.
 (set! *warn-on-reflection* false)

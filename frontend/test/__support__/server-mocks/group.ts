@@ -1,6 +1,11 @@
 import fetchMock from "fetch-mock";
 
-import type { Group, Member, UserListResult } from "metabase-types/api";
+import type {
+  Group,
+  GroupId,
+  Member,
+  UserListResult,
+} from "metabase-types/api";
 import { createMockGroup } from "metabase-types/api/mocks/group";
 
 // The request body is whatever the spec under test just posted, so the shape is
@@ -15,10 +20,23 @@ const readRequestBody = (body: unknown): Record<string, unknown> => {
   return { ...parsed };
 };
 
-export const setupGroupsEndpoint = (groups: Omit<Group, "members">[]) => {
+export const setupGroupsEndpoint = (
+  groups: Omit<Group, "members">[],
+  { delay }: { delay?: number } = {},
+) => {
   // Resolved on each call, so a spec that pairs this with
   // `setupCreateGroupEndpoint` sees the new group when the list is refetched.
-  fetchMock.get("path:/api/permissions/group", () => groups);
+  fetchMock.get("path:/api/permissions/group", () => groups, { delay });
+};
+
+export const setupGroupsEndpointWithError = ({
+  status = 500,
+}: { status?: number } = {}) => {
+  fetchMock.get("path:/api/permissions/group", { status });
+};
+
+export const setupDeleteGroupEndpoint = (groupId: GroupId) => {
+  fetchMock.delete(`path:/api/permissions/group/${groupId}`, 204);
 };
 
 export const setupCreateGroupEndpoint = (groups: Omit<Group, "members">[]) => {

@@ -294,8 +294,8 @@
     #{}))
 
 (methodical/defmethod t2/batched-hydrate [:model/Table :can_write]
-  "Whether the current user can change the metadata of each of `tables`, answered together, which nobody can when a
-  read-only instance syncs the Table."
+  "Whether the current user can change the metadata of each of `tables`, answered together, which nobody can when
+  the Table is synced where synced content is read-only."
   [_model k tables]
   (let [rows     (into [] (remove nil?) tables)
         _        (run! check-permission-keys rows)
@@ -567,18 +567,33 @@
   [database-id :- ::lib.schema.id/database]
   (warehouse-schema.db/table-ids-of-database database-id))
 
+(defmulti delete-for-tables!
+  "Delete the rows of `model` that belong to the Table rows `tables`, through the write functions of `model`, as
+  [[delete-tables!]] deletes those Tables. Each model of [[table-follower-models]] implements it in its own model file."
+  {:arglists '([model tables])}
+  (fn [model _tables] model))
+
+(def ^:private table-follower-models
+  "The models that implement [[delete-for-tables!]], in the order their rows are deleted."
+  [:model/Measure :model/Segment])
+
 (defn- delete-table-content-and-publish!
-  "Delete the Fields of the Table rows `tables`, nested ones first, and the implicit Actions that write to them, then
+  "Delete, for the Table rows `tables`, the rows of each model that implements [[delete-for-tables!]] (Measures and
+  Segments, with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, then
   publish the Tables' delete event."
   [tables]
+  (doseq [model table-follower-models]
+    (t2/resolve-model model)
+    (delete-for-tables! model tables))
   (let [batches (partition-all mdb/delete-partition-size (map :id tables))]
     (field/delete-fields! (into [] (mapcat #(warehouse-schema.db/field-ids-for-tables (vec %))) batches))
     (actions.models/delete-actions! (into [] (mapcat #(actions.models/action-ids-of-tables (vec %))) batches)))
   (events/publish-event! :event/table-delete (events/delete-event tables)))
 
 (mu/defn delete-tables! :- :nil
-  "Delete the Tables with `ids`, their Fields, nested ones first, and the implicit Actions that write to them, in one
-  transaction, publishing their delete event after those and before the Tables' own statements."
+  "Delete the Tables with `ids`, the rows of each model that implements [[delete-for-tables!]] (Measures and Segments,
+  with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, in one
+  transaction, publishing the Tables' delete event after those and before the Tables' own statements."
   [ids :- [:sequential ::lib.schema.id/table]]
   (mdb/delete-batched! :model/Table ids {:before-delete delete-table-content-and-publish!}))
 

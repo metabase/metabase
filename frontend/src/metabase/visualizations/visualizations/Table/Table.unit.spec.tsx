@@ -282,9 +282,14 @@ describe("table.pivot", () => {
     type PivotSetupOpts = {
       cols: DatasetColumn[];
       rows: RowValues[];
+      visualization_settings?: VisualizationSettings;
     };
 
-    const setupPivot = ({ cols, rows }: PivotSetupOpts) => {
+    const setupPivot = ({
+      cols,
+      rows,
+      visualization_settings,
+    }: PivotSetupOpts) => {
       const onUpdateWarnings = jest.fn<void, [string[]]>();
       const series: Series = [
         {
@@ -298,6 +303,7 @@ describe("table.pivot", () => {
               "table.pivot": true,
               "table.pivot_column": "MONTH_LABEL",
               "table.cell_column": "TOTAL",
+              ...visualization_settings,
             },
           }),
           ...createMockDataset({ data: { cols, rows } }),
@@ -343,6 +349,26 @@ describe("table.pivot", () => {
         ["Gadget", "10", "30"],
         ["Widget", "20", "40"],
       ]);
+    });
+
+    it("should format pivoted headers with pivot column settings (metabase#13458)", () => {
+      setupPivot({
+        cols: [CATEGORY, MONTH_DATE, TOTAL],
+        rows: [
+          ["Gadget", "2025-01-01T00:00:00Z", 10],
+          ["Gadget", "2025-02-01T00:00:00Z", 30],
+        ],
+        visualization_settings: {
+          "table.pivot_column": "MONTH_DATE",
+          column_settings: {
+            [getColumnKey(MONTH_DATE)]: { time_enabled: null },
+          },
+        },
+      });
+
+      expect(
+        screen.getAllByRole("columnheader").map((header) => header.textContent),
+      ).toEqual(["Category", "January 1, 2025", "February 1, 2025"]);
     });
 
     it("should display a pivot table as a regular one when the pivot columns are missing (metabase#18976)", () => {

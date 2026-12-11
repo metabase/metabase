@@ -7,6 +7,7 @@
   scope grants."
   (:require
    [metabase.api-scope.core :as api-scope]
+   [metabase.api.common :as api]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.i18n :refer [deferred-tru]]))
@@ -280,6 +281,15 @@
   metabase-enterprise.metabot.permissions
   [_user-id]
   all-yes-permissions)
+
+(defn current-user-metabot-permissions
+  "The Metabot permissions of the current user: [[*current-user-metabot-permissions*]] when it is bound, every
+  permission for a superuser, and otherwise the permissions of the user's groups."
+  []
+  (or *current-user-metabot-permissions*
+      (if api/*is-superuser?*
+        all-yes-permissions
+        (resolve-user-permissions api/*current-user-id*))))
 
 (defn missing-permission
   "Validate a resolved metabot `perms` map against required permissions. Always

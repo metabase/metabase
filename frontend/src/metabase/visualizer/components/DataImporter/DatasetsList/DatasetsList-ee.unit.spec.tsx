@@ -31,7 +31,6 @@ const setup = ({ search, searchResults = [], recentItems = [] }: SetupOpts) => {
     }),
   });
   setupEnterpriseOnlyPlugin("content_verification");
-  setupEnterpriseOnlyPlugin("moderation");
   setupSearchEndpoints(searchResults);
   setupRecentViewsEndpoints(recentItems);
 

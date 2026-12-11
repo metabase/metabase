@@ -87,3 +87,26 @@
   (testing "without the feature the request falls through to the generic embed handler"
     (mt/with-premium-features #{}
       (is (nil? (data-app-response {:uri "/embed/apps/sales" :metabase-user-id (mt/user->id :crowberto)}))))))
+
+(defn- permission-preview-content-response
+  [request]
+  (let [response (promise)]
+    (index/permission-preview-content request #(deliver response %) #(throw %))
+    @response))
+
+(deftest permission-preview-content-entrypoint-test
+  (mt/with-dynamic-fn-redefs [index/embed (fn [_request respond _raise] (respond {:status 200 :body "embed.html"}))]
+    (let [uri "/embed/permission-preview-content/question/1"]
+      (testing "an admin's session gets the embed document"
+        (is (= {:status 200 :body "embed.html"}
+               (permission-preview-content-response
+                {:uri uri :metabase-user-id 1 :is-superuser? true :metabase/authed-session-key-hash "hash"}))))
+      (testing "a signed-in person who isn't an admin is refused"
+        (is (= 403 (:status (permission-preview-content-response
+                             {:uri                              uri
+                              :metabase-user-id                 2
+                              :is-superuser?                    false
+                              :metabase/authed-session-key-hash "hash"})))))
+      (testing "an admin who is signed in by something other than a session, such as an API key, is refused"
+        (is (= 403 (:status (permission-preview-content-response
+                             {:uri uri :metabase-user-id 1 :is-superuser? true}))))))))

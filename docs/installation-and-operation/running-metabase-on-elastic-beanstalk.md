@@ -41,18 +41,18 @@ This procedure will generate downtime, so make sure to communicate to your users
 
 Identify the RDS endpoint that your Elastic Beanstalk is using by going to the configuration of the Environment and finding the endpoint value on the Database section.
 
-![RDS endpooint](images/EBDatabaseEndpoint.png)
+![RDS endpooint](https://cdn.metabase.com/docs/d055452ca06632c39a95015dea68f3acba5aebadf784e7b1a46b6f14653361a1/EBDatabaseEndpoint.png)
 
 - If Retention is "Create snapshot", you're good to go. You can delete the whole Elastic Beanstalk environment, because AWS will take a snapshot (backup) of the database before deleting the environment.
 - If Retention has a different value, visit your RDS instance and take a snapshot of the database used by the Elastic Beanstalk application.
 
-  ![RDS snapshot](images/RDSTakeSnapshot.png)
+  ![RDS snapshot](https://cdn.metabase.com/docs/a83e8d79a5c65296a40c223f546f1faf04110688de2eb63a3ad650dfdd8c991b/RDSTakeSnapshot.png)
 
 ### Terminate your Elastic Beanstalk environment with snapshot
 
 Go to the Elastic Beanstalk Metabase application, select the running environment, and terminate it. Confirm that the database will be terminated **with snapshot**.
 
-![Terminate environment](images/EBTerminateEnvironment.png)
+![Terminate environment](https://cdn.metabase.com/docs/c8bfbfb879784726dd6de58676259c9d2f6591e50c64de99a86c4da66d37275d/EBTerminateEnvironment.png)
 
 Terminating the environment can take around 20 minutes. If the deletion fails, you'll have to identify through CloudFormation which resources failed to be deleted and delete them yourself.
 
@@ -60,7 +60,7 @@ Terminating the environment can take around 20 minutes. If the deletion fails, y
 
 Return to RDS and select the **Snapshots** option on the left of the page. You should see a Manual Snapshot listed.
 
-![RDS Snapshots](images/RDSSnapshotsMenu.png)
+![RDS Snapshots](https://cdn.metabase.com/docs/d591711bda888994ed770c3735ccff9ab529ae1918eef420d3c104cbe65731f0/RDSSnapshotsMenu.png)
 
 Select that snapshot and click on **Actions** > **Restore Snapshot**.
 

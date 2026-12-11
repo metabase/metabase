@@ -3,7 +3,7 @@ import { t } from "ttag";
 
 import { useUpdateCollectionMutation } from "metabase/api";
 import { useInvalidateCollectionItems } from "metabase/common/collections/hooks";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { useDispatch, useSelector } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
 import { ActionIcon, FixedSizeIcon, Tooltip } from "metabase/ui";
@@ -19,9 +19,7 @@ export function UnarchiveCollectionButton({
   const dispatch = useDispatch();
   const [updateCollection] = useUpdateCollectionMutation();
   const invalidateCollectionItems = useInvalidateCollectionItems();
-  const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const handleUnarchive = async () => {
     try {

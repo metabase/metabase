@@ -377,7 +377,7 @@
                        :model/CardTest   _t       {:card_id (:id gone) :name "Test of deleted card"}
                        :model/CardTest   t-moved  {:card_id (:id moved) :name "Test of moved card"}]
           (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export"
-                                                        {:branch "main" :message "Push"})]
+                                                        {:message "Push"})]
             (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
           (card-test/update-card-tests! [{:id (:id t) :description "changed"}])
           (t2/delete! :model/Card :id (:id gone))
@@ -408,7 +408,7 @@
   "Pushes the synced content through the API and waits for the push to end."
   []
   (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export"
-                                                {:branch "main" :message "Push"})]
+                                                {:message "Push"})]
     (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id)))))
 
 (defn- dirty-list-call-count

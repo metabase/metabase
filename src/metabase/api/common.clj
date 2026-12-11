@@ -135,6 +135,12 @@
   "Is the current user a data analyst with access to Data Studio?"
   false)
 
+;; TODO (Kelvin 2026-12-05) -- move this to [[metabase.request.current]]
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *previewing-admin-id*
+  "The id of the admin previewing the app as the current user, or `nil` when no preview is running."
+  nil)
+
 ;;; TODO -- move this to [[metabase.request.current]]
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (defn current-user-info
@@ -400,6 +406,17 @@
 
   ([entity id & other-conditions]
    (read-check (apply api.db/entity-by-id entity id other-conditions))))
+
+(defn read-check-named
+  "The row that a name names among `rows`, the rows of one model with that name in the order whose first wins: the
+  first that the current user can read. Throws a 404 when they can read none, as for a name that no row has, since a
+  name is easy to guess and a 403 would reveal the row. When `write?`, throws a 409 with `ambiguous-message` when they
+  can read several, so that a write never picks one of them silently."
+  [rows write? ambiguous-message]
+  (let [readable (mi/readable rows)]
+    (check-404 (seq readable))
+    (check (not (and write? (next readable))) [409 ambiguous-message])
+    (first readable)))
 
 (defn write-check
   "Check whether we can write an existing `obj`, or `entity` with `id`. If the object doesn't exist, throw a 404; if we

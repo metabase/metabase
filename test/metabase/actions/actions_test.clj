@@ -1042,3 +1042,28 @@
                    :action   "model.row/create"
                    :database (mt/id)}
                   (t2/select-one-fn :query :model/Query :query_hash (:hash (first rows))))))))))
+
+(deftest implicit-action-audit-hash-test
+  (testing "each implicit action and scope has its own hash and Query row, shared by its repeated calls"
+    (mt/with-actions-test-data-tables #{"venues" "categories"}
+      (with-actions-test-data-and-actions-permissively-enabled!
+        (let [audited   (fn [action arg-map scope]
+                          (let [since (mt/latest-query-execution-id)]
+                            (actions/perform-action! action arg-map :scope scope)
+                            (first (mt/action-executions since))))
+              create    (fn [category-name scope]
+                          (audited :model.row/create
+                                   (assoc (row-input :categories) :create-row {(format-field-name :name) category-name})
+                                   scope))
+              created   (create "first" {:table-id (mt/id :categories)})
+              deleted   (audited :model.row/delete (row-input :venues {:id 1}) {:table-id (mt/id :venues)})
+              query-row #(t2/select-one-fn :query :model/Query :query_hash (:hash %))]
+          (testing "a create on one table and a delete on another"
+            (is (not= (seq (:hash created)) (seq (:hash deleted))))
+            (is (=? {:action "model.row/create", :scope {:table-id (mt/id :categories)}}
+                    (query-row created)))
+            (is (=? {:action "model.row/delete", :scope {:table-id (mt/id :venues)}}
+                    (query-row deleted))))
+          (testing "a second create on the same table, with other values and the scope's keys in another order"
+            (is (= (seq (:hash created))
+                   (seq (:hash (create "second" {:type :table, :table-id (mt/id :categories)})))))))))))

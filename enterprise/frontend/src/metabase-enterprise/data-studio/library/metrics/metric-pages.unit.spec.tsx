@@ -5,15 +5,24 @@ import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupAdhocQueryEndpoint,
   setupAdhocQueryMetadataEndpoint,
+  setupCardQueryEndpoints,
+  setupCardQueryMetadataEndpoint,
+  setupCardSeriesEndpoint,
+  setupCardStoreEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
+  setupDependencyGraphsEndpoint,
+  setupGetDatabaseEndpoint,
+  setupGetTableEndpoint,
   setupMetricDatasetEndpoint,
+  setupMetricEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
   setupRootCollectionItemsEndpoint,
   setupSearchEndpoints,
   setupTableQueryMetadataEndpoint,
+  setupUserRecipientsEndpoint,
 } from "__support__/server-mocks";
 import { setupAuditInfoEndpoint } from "__support__/server-mocks/audit";
 import { setupBookmarksEndpoints } from "__support__/server-mocks/bookmark";
@@ -33,6 +42,7 @@ import {
 import * as Analytics from "metabase/analytics";
 import { getMetricRoutes } from "metabase/metrics/routes";
 import { Route, toRouteObjects } from "metabase/router";
+import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -62,7 +72,6 @@ import {
   createOrdersTable,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
-import { isObject } from "metabase-types/guards";
 
 import { getDataStudioMetricRoutes } from "./routes";
 
@@ -151,23 +160,21 @@ function setup({
 
   if (detailsResponseDelayMs > 0) {
     // Registered first, so they answer before the routes of the helpers below
-    const ordersTable = SAMPLE_DB.tables?.find(({ id }) => id === ORDERS_ID);
-    fetchMock.get(`path:/api/database/${SAMPLE_DB_ID}`, SAMPLE_DB, {
-      delay: detailsResponseDelayMs,
-    });
-    fetchMock.get(`path:/api/table/${ORDERS_ID}`, ordersTable ?? {}, {
-      delay: detailsResponseDelayMs,
-    });
+    const ordersTable = checkNotNull(
+      SAMPLE_DB.tables?.find(({ id }) => id === ORDERS_ID),
+    );
+    setupGetDatabaseEndpoint(SAMPLE_DB, { delay: detailsResponseDelayMs });
+    setupGetTableEndpoint(ordersTable, { delay: detailsResponseDelayMs });
   }
   setupDatabasesEndpoints([SAMPLE_DB]);
-  setupCardStore(card, collections);
+  const cardStore = setupCardStore(card, collections);
   setupAdhocQueryMetadataEndpoint(queryMetadata);
-  fetchMock.get("express:/api/card/:id/query_metadata", queryMetadata);
-  fetchMock.post("express:/api/card/:id/query", SCALAR_DATASET);
-  fetchMock.get("express:/api/card/:id/series", []);
-  fetchMock.get("express:/api/metric/:id", ({ expressParams }) =>
-    createMockMetric({ id: Number(expressParams?.id) }),
-  );
+  [card, createMockCard({ id: NEW_CARD_ID })].forEach((storedCard) => {
+    setupCardQueryMetadataEndpoint(storedCard, queryMetadata);
+    setupCardQueryEndpoints(storedCard, SCALAR_DATASET);
+    setupCardSeriesEndpoint(storedCard.id);
+    setupMetricEndpoint(createMockMetric({ id: storedCard.id }));
+  });
   setupMetricDatasetEndpoint(SCALAR_DATASET);
   setupCollectionsEndpoints({ collections });
   setupCollectionByIdEndpoint({ collections });
@@ -182,7 +189,7 @@ function setup({
   setupGraphEndpoint({ hasRelationships });
   setupCustomVizPluginListEndpoint([]);
 
-  return renderRoutes(
+  const view = renderRoutes(
     toRouteObjects(
       <Route>
         {getMetricRoutes()}
@@ -198,61 +205,32 @@ function setup({
       }),
     },
   );
-}
-
-function parseCardRequestBody(body: unknown): Partial<Card> {
-  const parsedBody: unknown = JSON.parse(String(body));
-  // The pages under test build create and update requests from Card fields
-  return isObject(parsedBody) ? (parsedBody as Partial<Card>) : {};
+  return { ...view, cardStore };
 }
 
 // The cards that the backend stores. A create request adds the new metric as
 // NEW_CARD_ID and an update request changes the stored card, so the pages
 // read what the requests wrote.
 function setupCardStore(initialCard: Card, collections: Collection[]) {
-  const cards = new Map<number, Card>([[initialCard.id, initialCard]]);
-
-  fetchMock.get(
-    "express:/api/card/:id",
-    ({ expressParams }) =>
-      cards.get(Number(expressParams?.id)) ?? { status: 404, body: {} },
-    { name: "card-get" },
-  );
-  fetchMock.put(
-    "express:/api/card/:id",
-    ({ expressParams, options }) => {
-      const id = Number(expressParams?.id);
-      const storedCard = cards.get(id);
-      if (!storedCard) {
-        return { status: 404, body: {} };
-      }
-      const changes = parseCardRequestBody(options.body);
-      const updatedCard = { ...storedCard, ...changes };
-      cards.set(id, updatedCard);
-      return updatedCard;
-    },
-    { name: "card-put" },
-  );
-  fetchMock.post(
-    "path:/api/card",
-    ({ options }) => {
-      const body = parseCardRequestBody(options.body);
+  return setupCardStoreEndpoints({
+    cards: [initialCard],
+    createdCardId: NEW_CARD_ID,
+    buildCreatedCard: (body) => {
       if (body.type !== "metric") {
-        return { status: 400, body: {} };
+        return undefined;
       }
-      const newCard = createMockCard({
-        ...body,
-        id: NEW_CARD_ID,
-        database_id: SAMPLE_DB_ID,
-        table_id: ORDERS_ID,
-        can_write: true,
-        collection: collections.find(({ id }) => id === body.collection_id),
-      });
-      cards.set(NEW_CARD_ID, newCard);
-      return newCard;
+      const collectionId = body.collection_id;
+      return createMockCard(
+        Object.assign({}, body, {
+          id: NEW_CARD_ID,
+          database_id: SAMPLE_DB_ID,
+          table_id: ORDERS_ID,
+          can_write: true,
+          collection: collections.find(({ id }) => id === collectionId),
+        }),
+      );
     },
-    { name: "card-create" },
-  );
+  });
 }
 
 const ORDERS_TABLE_NODE = createMockTableDependencyNode({
@@ -283,23 +261,18 @@ type SetupGraphEndpointOpts = {
 // Serves the graphs of the stored metric and of the metric that a create or
 // duplicate request returns, and 404 for any other entity
 function setupGraphEndpoint({ hasRelationships }: SetupGraphEndpointOpts) {
-  fetchMock.get(
-    "path:/api/ee/dependencies/graph",
-    (call) => {
-      const params = new URL(call.url).searchParams;
-      const id = Number(params.get("id"));
-      const isMetric =
-        params.get("type") === "card" && [CARD_ID, NEW_CARD_ID].includes(id);
-      if (!isMetric) {
-        return { status: 404 };
-      }
-      const metricNode = createMockCardDependencyNode({
-        ...METRIC_NODE,
-        id,
-        dependents_count: hasRelationships ? { question: 2 } : {},
-      });
-      return createMockDependencyGraph({
-        nodes: [metricNode, ORDERS_TABLE_NODE],
+  setupDependencyGraphsEndpoint(
+    [CARD_ID, NEW_CARD_ID].map((id) => ({
+      entity: { id, type: "card" },
+      graph: createMockDependencyGraph({
+        nodes: [
+          createMockCardDependencyNode({
+            ...METRIC_NODE,
+            id,
+            dependents_count: hasRelationships ? { question: 2 } : {},
+          }),
+          ORDERS_TABLE_NODE,
+        ],
         edges: [
           {
             from_entity_id: id,
@@ -318,9 +291,8 @@ function setupGraphEndpoint({ hasRelationships }: SetupGraphEndpointOpts) {
               ]
             : []),
         ],
-      });
-    },
-    { name: "dependency-graph" },
+      }),
+    })),
   );
 }
 
@@ -361,7 +333,7 @@ function setupPickerEndpoints() {
     collectionItems: [],
   });
   setupLibraryEndpoints();
-  fetchMock.get("path:/api/user/recipients", { data: [] });
+  setupUserRecipientsEndpoint({ users: [] });
 }
 
 async function openMoreMenu() {
@@ -371,14 +343,20 @@ async function openMoreMenu() {
   return screen.findByRole("menu");
 }
 
-async function getRequestBody(name: string): Promise<unknown> {
+type CardStore = ReturnType<typeof setupCardStore>;
+
+async function getCreateRequestBody(cardStore: CardStore) {
   await waitFor(() => {
-    expect(fetchMock.callHistory.calls(name)).toHaveLength(1);
+    expect(cardStore.getCreateRequests()).toHaveLength(1);
   });
-  const body: unknown = JSON.parse(
-    String(fetchMock.callHistory.lastCall(name)?.options.body),
-  );
-  return body;
+  return cardStore.getCreateRequests()[0];
+}
+
+async function getUpdateRequest(cardStore: CardStore) {
+  await waitFor(() => {
+    expect(cardStore.getUpdateRequests()).toHaveLength(1);
+  });
+  return cardStore.getUpdateRequests()[0];
 }
 
 async function getSummarizeStep() {
@@ -488,7 +466,7 @@ describe("metric pages (EE)", () => {
         },
         matchPartialBody: true,
       });
-      const { router } = setup({
+      const { router, cardStore } = setup({
         initialRoute: `/data-studio/library/metrics/new?collectionId=${LIBRARY_METRICS_COLLECTION.id}`,
         collection: LIBRARY_METRICS_COLLECTION,
         detailsResponseDelayMs: 600,
@@ -526,7 +504,7 @@ describe("metric pages (EE)", () => {
       ).toBeInTheDocument();
       await userEvent.click(modal.getByRole("button", { name: "Save" }));
 
-      expect(await getRequestBody("card-create")).toMatchObject({
+      expect(await getCreateRequestBody(cardStore)).toMatchObject({
         name: "Total Revenue",
         description: "Sum of all order totals across the store",
         collection_id: LIBRARY_METRICS_COLLECTION.id,
@@ -619,7 +597,7 @@ describe("metric pages (EE)", () => {
     });
 
     it("keeps unsaved definition changes when leaving is cancelled, and reverts them on Cancel", async () => {
-      const { router } = setup({
+      const { router, cardStore } = setup({
         initialRoute: `/data-studio/library/metrics/${CARD_ID}/query`,
         collection: LIBRARY_METRICS_COLLECTION,
       });
@@ -652,7 +630,7 @@ describe("metric pages (EE)", () => {
       expect(
         within(await getSummarizeStep()).getByText("Sum of Total"),
       ).toBeInTheDocument();
-      expect(fetchMock.callHistory.calls("card-put")).toHaveLength(0);
+      expect(cardStore.getUpdateRequests()).toHaveLength(0);
     });
 
     it("links to the metrics explorer, and saves the caching strategy and shows it when reopened", async () => {
@@ -733,7 +711,7 @@ describe("metric pages (EE)", () => {
 
     it("duplicates a metric into another collection and opens the copy", async () => {
       setupPickerEndpoints();
-      const { router } = setup({
+      const { router, cardStore } = setup({
         initialRoute: `/data-studio/library/metrics/${CARD_ID}`,
         collection: LIBRARY_METRICS_COLLECTION,
       });
@@ -766,7 +744,7 @@ describe("metric pages (EE)", () => {
         await modal.findByRole("button", { name: "Duplicate" }),
       );
 
-      expect(await getRequestBody("card-create")).toMatchObject({
+      expect(await getCreateRequestBody(cardStore)).toMatchObject({
         name: "Orders count - Duplicate",
         collection_id: FIRST_COLLECTION.id,
         type: "metric",
@@ -798,7 +776,7 @@ describe("metric pages (EE)", () => {
 
     it("moves a metric to another collection", async () => {
       setupPickerEndpoints();
-      setup({
+      const { cardStore } = setup({
         initialRoute: `/data-studio/library/metrics/${CARD_ID}`,
         collection: LIBRARY_METRICS_COLLECTION,
       });
@@ -813,14 +791,10 @@ describe("metric pages (EE)", () => {
       await waitFor(() => expect(moveButton).toBeEnabled());
       await userEvent.click(moveButton);
 
-      expect(await getRequestBody("card-put")).toEqual({
-        collection_id: FIRST_COLLECTION.id,
-        dashboard_id: null,
+      expect(await getUpdateRequest(cardStore)).toEqual({
+        url: `/api/card/${CARD_ID}`,
+        body: { collection_id: FIRST_COLLECTION.id, dashboard_id: null },
       });
-      expect(
-        new URL(String(fetchMock.callHistory.lastCall("card-put")?.url))
-          .pathname,
-      ).toBe(`/api/card/${CARD_ID}`);
       expect(
         await within(await screen.findByTestId("move-card-toast")).findByText(
           FIRST_COLLECTION.name,

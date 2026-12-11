@@ -427,3 +427,64 @@ describe("metabot > text blocks", () => {
     ]);
   });
 });
+
+describe("metabot > reply duration", () => {
+  it("shows the time the server reports on the finish event", async () => {
+    setup();
+    mockAgentEndpoint({
+      events: [
+        ...whoIsYourFavoriteResponse,
+        {
+          type: "finish",
+          finishReason: "stop",
+          messageMetadata: { elapsedMs: 21000 },
+        },
+      ],
+    });
+
+    await enterChatMessage("Who is your favorite?");
+
+    expect(
+      await screen.findByTestId("metabot-reply-duration"),
+    ).toHaveTextContent("Worked for 21 seconds");
+  });
+
+  it("shows the time the server reports for a reply that errored", async () => {
+    setup();
+    mockAgentEndpoint({
+      events: [
+        { type: "start", messageId: "msg_errored" },
+        { type: "text-start", id: "t1" },
+        { type: "text-delta", id: "t1", delta: "Let me look." },
+        { type: "text-end", id: "t1" },
+        { type: "error", errorText: "Something broke" },
+        {
+          type: "finish",
+          finishReason: "error",
+          messageMetadata: { elapsedMs: 9000 },
+        },
+      ],
+    });
+
+    await enterChatMessage("Who is your favorite?");
+
+    expect(
+      await screen.findByTestId("metabot-reply-duration"),
+    ).toHaveTextContent("Worked for 9 seconds");
+  });
+
+  it("shows no duration when the finish event carries none", async () => {
+    setup();
+    mockAgentEndpoint({ events: whoIsYourFavoriteResponse });
+
+    await enterChatMessage("Who is your favorite?");
+    await assertConversation([
+      ["user", "Who is your favorite?"],
+      ["agent", "You, but don't tell anyone."],
+    ]);
+
+    expect(
+      screen.queryByTestId("metabot-reply-duration"),
+    ).not.toBeInTheDocument();
+  });
+});

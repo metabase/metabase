@@ -5,6 +5,7 @@ import { useLogVersionInfo } from "embedding-sdk-bundle/hooks/private/use-log-ve
 import { createDashboard } from "embedding-sdk-bundle/lib/create-dashboard";
 import { resolveDatasetQuery } from "embedding-sdk-bundle/lib/create-metabase-query";
 import { executeAction } from "embedding-sdk-bundle/lib/execute-action";
+import { exportToPdf } from "embedding-sdk-bundle/lib/export-to-pdf";
 import {
   formatDate,
   formatDateRange,
@@ -73,6 +74,7 @@ export const sdkBundleExports: MetabaseEmbeddingSdkBundleExports = {
   queryDataset,
   queryQuestion,
   executeAction,
+  exportToPdf,
   formatDate,
   formatDateRange,
 };

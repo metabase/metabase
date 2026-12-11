@@ -17,6 +17,8 @@
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2])
   (:import
+   (java.sql Connection)
+   (javax.sql DataSource)
    (liquibase Liquibase)
    (liquibase.lockservice LockServiceFactory)))
 
@@ -141,6 +143,21 @@
           (liquibase/with-liquibase [liquibase3 data-source]
             ;; This will fail if the com.github.blagerweij/liquibase-sessionlock dep is not present
             (is (lock liquibase3) "Can acquire session lock when conn closed without lock release")))))))
+
+(deftest unrun-migrations-closes-its-connections-test
+  (testing "Checking for unrun migrations closes every connection it opens, so none stays idle in a transaction (#42862)"
+    (let [opened      (atom [])
+          data-source (reify DataSource
+                        (getConnection [_]
+                          (let [conn (.getConnection ^DataSource (mdb/data-source))]
+                            (swap! opened conj conn)
+                            conn)))]
+      (try
+        (liquibase/unrun-migrations data-source)
+        (is (seq @opened))
+        (is (every? #(.isClosed ^Connection %) @opened))
+        (finally
+          (run! #(.close ^Connection %) @opened))))))
 
 (deftest decide-liquibase-file-version-less-ids-test
   (testing "decide-liquibase-file treats version-less (year-directory) ids as modern, not as a pre-4.2 install"

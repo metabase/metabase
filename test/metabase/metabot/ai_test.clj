@@ -508,12 +508,13 @@
                                  (catch InterruptedException e
                                    (deliver cancelled true)
                                    (throw e))))]
-        (let [caller (Thread. ^Runnable (bound-fn []
-                                          (deliver result
-                                                   (try
-                                                     (metabot.ai/call-llm! :filters/ask-ai (opts :timeout-ms 20000))
-                                                     (catch InterruptedException _
-                                                       :interrupted)))))]
+        (let [run-call (bound-fn []
+                         (deliver result
+                                  (try
+                                    (metabot.ai/call-llm! :filters/ask-ai (opts :timeout-ms 20000))
+                                    (catch InterruptedException _
+                                      :interrupted))))
+              caller   (Thread. ^Runnable run-call)]
           (.start caller)
           (is (true? (deref started 5000 false)))
           (.interrupt caller)

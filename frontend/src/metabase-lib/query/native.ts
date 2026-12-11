@@ -2,7 +2,12 @@
 import * as ML from "cljs/metabase.lib.js";
 import type { DatabaseId, TemplateTag } from "metabase-types/api";
 
-import type { MetadataProvider, Query, ValidationError } from "./types";
+import type {
+  MetadataProvider,
+  Query,
+  TableMetadata,
+  ValidationError,
+} from "./types";
 
 export const variableTemplateTags = new Set([
   "boolean",
@@ -79,6 +84,10 @@ type NativeExtras = {
  */
 export function nativeExtras(query: Query): NativeExtras | null {
   return ML.native_extras(query);
+}
+
+export function nativeCollectionTable(query: Query): TableMetadata | null {
+  return ML.native_collection_table(query);
 }
 
 /**

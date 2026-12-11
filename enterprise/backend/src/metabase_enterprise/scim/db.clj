@@ -114,16 +114,21 @@
   (t2/exists? :model/PermissionsGroup {:where [:= [:lower :name] (u/lower-case-en group-name)]}))
 
 (mu/defn group-member-user-ids
-  "The user IDs of the members of the PermissionsGroup with `group-id`."
+  "The user IDs of the members of the PermissionsGroup with `group-id`, leaving out a permission preview's stand-in."
   [group-id :- ms/PositiveInt]
-  (t2/select-fn-set :user_id :model/PermissionsGroupMembership :group_id group-id))
+  (into #{}
+        (map :user_id)
+        (t2/select [:model/PermissionsGroupMembership :pgm.user_id]
+                   {:from  [[(t2/table-name :model/PermissionsGroupMembership) :pgm]]
+                    :join  [[(t2/table-name :model/User) :u] [:= :u.id :pgm.user_id]]
+                    :where [:and [:= :pgm.group_id group-id] [:not= :u.type "permission-preview"]]})))
 
 (mu/defn group-members
   "Rows of group ID, member email, and member entity ID for the memberships of the PermissionsGroups with
-  `group-ids`."
+  `group-ids`, leaving out a permission preview's stand-in."
   [group-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select [:model/PermissionsGroupMembership :pgm.group_id :u.email :u.entity_id]
                                   {:from  [[(t2/table-name :model/PermissionsGroupMembership) :pgm]]
                                    :join  [[(t2/table-name :model/User) :u] [:= :u.id :pgm.user_id]]
-                                   :where [:in :pgm.group_id %]})
+                                   :where [:and [:in :pgm.group_id %] [:not= :u.type "permission-preview"]]})
                       group-ids))

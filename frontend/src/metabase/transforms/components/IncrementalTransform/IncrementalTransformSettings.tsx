@@ -112,7 +112,7 @@ export const IncrementalTransformSettings = ({
     if (remoteSyncReadOnly) {
       return (
         <Tooltip
-          label={t`You can't edit this setting while this instance publishes from Git.`}
+          label={t`You can't edit this setting while synced content is read-only here.`}
           withArrow={false}
         >
           <span>{switchContent}</span>

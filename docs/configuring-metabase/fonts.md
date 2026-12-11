@@ -12,7 +12,7 @@ redirect_from:
 
 The default font is [Lato](https://fonts.google.com/specimen/Lato). The curated Google Fonts all accommodate the regular, bold, and heavy font weights that Metabase relies on for its various UI elements.
 
-![Font settings](./images/font-settings.png)
+![Font settings](https://cdn.metabase.com/docs/16612351b987c4e3e707b4813a801d06ba89a26b57b5b175109740eb9a410375/font-settings.png)
 
 ## Configure fonts
 

@@ -161,10 +161,9 @@
                           {:user-id regular-user-id
                            :model-id (:id card)
                            :action-type :card/query})]
-              (is (= "allow" (:decision result)))
+              (is (= "undecided" (:decision result)))
               (is (= #{} (:segment result)))
-              (is (= [(tru "User has permission to read this card")
-                      (tru "User has permission to query this card")]
+              (is (= [(tru "Whether the user can query this card can''t be decided yet")]
                      (:message result)))
               (is (= {} (:data result)))
               (is (= {} (:suggestions result))))))))))
@@ -181,10 +180,9 @@
                           {:user-id regular-user-id
                            :model-id (:id card)
                            :action-type :card/query})]
-              (is (= "allow" (:decision result)))
+              (is (= "undecided" (:decision result)))
               (is (= #{} (:segment result)))
-              (is (= [(tru "User has permission to read this card")
-                      (tru "User has permission to query this card")]
+              (is (= [(tru "Whether the user can query this card can''t be decided yet")]
                      (:message result)))
               (is (= {} (:data result)))
               (is (= {} (:suggestions result))))))))))
@@ -202,9 +200,9 @@
                           {:user-id regular-user-id
                            :model-id (:id card)
                            :action-type :card/query})]
-              (is (= "denied" (:decision result)))
+              (is (= "undecided" (:decision result)))
               (is (= #{} (:segment result)))
-              (is (= [(tru "User does not have permission to query this card")]
+              (is (= [(tru "Whether the user can query this card can''t be decided yet")]
                      (:message result)))
               (is (= {:blocked-tables {"test-data (h2).PUBLIC.VENUES" #{"All Users"}}}
                      (:data result)))
@@ -222,9 +220,9 @@
                           {:user-id regular-user-id
                            :model-id (:id card)
                            :action-type :card/query})]
-              (is (= "denied" (:decision result)))
+              (is (= "undecided" (:decision result)))
               (is (= #{} (:segment result)))
-              (is (= [(tru "User does not have permission to query this card")]
+              (is (= [(tru "Whether the user can query this card can''t be decided yet")]
                      (:message result)))
               (is (= {:blocked-tables {"test-data (h2).PUBLIC.CATEGORIES" #{"All Users"}
                                        "test-data (h2).PUBLIC.CHECKINS" #{"All Users"}
@@ -261,9 +259,9 @@
                           {:user-id regular-user-id
                            :model-id (:id joined-card)
                            :action-type :card/query})]
-              (is (= "denied" (:decision result)))
+              (is (= "undecided" (:decision result)))
               (is (= #{} (:segment result)))
-              (is (= #{(tru "User does not have permission to query this card")}
+              (is (= #{(tru "Whether the user can query this card can''t be decided yet")}
                      (into #{} (:message result))))
               (is (= {:blocked-tables {"test-data (h2).PUBLIC.CHECKINS" #{"All Users"}}} (:data result)))
               (is (= {} (:suggestions result))))))))))

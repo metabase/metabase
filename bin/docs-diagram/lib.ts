@@ -37,6 +37,7 @@ const ARROW_GAP = 1;
 export const CORNER_RADIUS = 16;
 
 const BLUE = "#509ee3";
+const PURPLE = "#7172ad";
 const GRAY_TEXT = "#8d93a5";
 const GRAY_LINE = "#c6c9d2";
 const TITLE_COLOR = "#5a6072";
@@ -127,6 +128,14 @@ const TILE_STYLES = {
     iconFill: "#e4ecfb",
     text: BLUE,
   },
+  // A second color, to set one group of tiles apart from the blue ones.
+  highlight: {
+    fill: "#f1f1fa",
+    border: PURPLE,
+    icon: PURPLE,
+    iconFill: "#e6e6f5",
+    text: PURPLE,
+  },
   quiet: {
     fill: "#f7f7f8",
     border: GRAY_LINE,
@@ -138,6 +147,8 @@ const TILE_STYLES = {
 
 const LINE_STYLES = {
   main: { color: BLUE },
+  // A line in the second color, to match highlight tiles.
+  highlight: { color: PURPLE },
   quiet: { color: GRAY_LINE },
   dashed: { color: GRAY_LINE, dash: "6 6" },
 } satisfies Record<string, LineStyle>;
@@ -215,6 +226,27 @@ const ICONS = {
 
   code: ({ icon }) =>
     linePath("M25 24l-8 8 8 8M39 24l8 8-8 8M35 21l-6 22", icon),
+
+  // A grid with a header row.
+  table: ({ icon, iconFill }) =>
+    `<rect x="14" y="18" width="36" height="28" rx="4" fill="${iconFill}" ${stroke(icon)}/>` +
+    linePath("M14 26h36M14 36h36M26 18v28M38 18v28", icon),
+
+  // A funnel, for a saved filter.
+  filter: ({ icon, iconFill }) =>
+    `<path fill="${iconFill}" ${stroke(icon)} d="M16 19h32L36 33v10l-8 4V33z"/>`,
+
+  // A sigma, for an aggregation.
+  sigma: ({ icon }) => linePath("M44 19H20l12 13-12 13h24", icon),
+
+  // Axes with a line, for a metric.
+  chart: ({ icon }) =>
+    linePath("M17 17v29h31", icon) + linePath("M22 38l7-9 6 5 10-12", icon),
+
+  // A closed book, for the glossary.
+  book: ({ icon, iconFill }) =>
+    `<path fill="${iconFill}" ${stroke(icon)} d="M19 20a3 3 0 0 1 3-3h24v25H22a3 3 0 0 0-3 3z"/>` +
+    linePath("M19 45a3 3 0 0 0 3 3h24v-6M26 24h13M26 30h9", icon),
 
   person: ({ icon, iconFill }) =>
     `<path transform="translate(-414.52 -267)" fill="${iconFill}" ${stroke(icon)} d="M455.188 288.333a8.667 8.667 0 1 1-17.334 0 8.667 8.667 0 0 1 17.334 0M432.78 318.333h27.48c3.046 0 5.391-2.618 3.969-5.311-2.092-3.961-6.861-8.689-17.709-8.689s-15.616 4.728-17.708 8.689c-1.422 2.693.923 5.311 3.968 5.311"/>`,
@@ -397,7 +429,8 @@ export function connect(
 
   return {
     kind: "connector",
-    layer: style === "main" ? "mainConnector" : "connector",
+    layer:
+      style === "main" || style === "highlight" ? "mainConnector" : "connector",
     segments,
     svg:
       linePath(line, color, dash) +
@@ -549,6 +582,26 @@ const LAYERS = [
 const layerOf = (part: Part): (typeof LAYERS)[number] =>
   part.kind === "connector" ? part.layer : part.kind;
 
+// Each light color and the color that replaces it in a dark diagram.
+const DARK_COLORS: Record<string, string> = {
+  "#fff": "#1c1f24",
+  [PURPLE]: "#a4a5e3",
+  [GRAY_TEXT]: "#9ba1b1",
+  [GRAY_LINE]: "#4a505c",
+  [TITLE_COLOR]: "#c9cdd6",
+  [RED_FILL]: "#3d2224",
+  "#eef6fc": "#1d2b3a",
+  "#e4ecfb": "#24384f",
+  "#f1f1fa": "#26273b",
+  "#e6e6f5": "#30314b",
+  "#f7f7f8": "#25282e",
+  "#a5a9b7": "#7d8291",
+  "#f1f2f4": "#2b2f36",
+};
+
+const toDark = (html: string) =>
+  html.replace(/#[0-9a-f]{3,6}\b/gi, (color) => DARK_COLORS[color] ?? color);
+
 function pageHtml(title: string, parts: readonly Part[], height: number) {
   const titleElement = textElement({
     text: title,
@@ -662,11 +715,14 @@ export function render({
   out,
   title,
   parts,
+  dark = false,
 }: {
   /** The path of the PNG, from the root of the repo. */
   out: string;
   title: string;
   parts: readonly Part[];
+  /** Draws the diagram on a dark background, with colors to match. */
+  dark?: boolean;
 }) {
   const tiles = parts.filter((part) => part.kind === "tile");
   const height =
@@ -680,7 +736,8 @@ export function render({
 
   // A diagram with problems gets only a preview, so a failed run leaves the PNG as it was.
   mkdirSync(path.dirname(preview), { recursive: true });
-  takeScreenshots(pageHtml(title, parts, height), height, [
+  const html = pageHtml(title, parts, height);
+  takeScreenshots(dark ? toDark(html) : html, height, [
     ...(isClean ? [{ file: png, scale: 2 }] : []),
     { file: preview, scale: PREVIEW_WIDTH / CANVAS_WIDTH },
   ]);

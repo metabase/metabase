@@ -36,6 +36,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.models.transform :as transform.model]
+   [metabase.util :as u]
    [toucan2.core :as t2])
   (:import
    (org.quartz JobKey)))
@@ -58,7 +59,7 @@
 (defn- backfill-dependencies-single-trigger!
   []
   (mt/with-premium-features #{:dependencies}
-    (#'task.dependency/update-dependencies!)))
+    (#'task.dependency/update-dependencies! {})))
 
 (defn- forget-status!
   "Delete the dependency status of an entity, so the dependency job computes its dependencies again."
@@ -236,11 +237,11 @@
 
 (defn- wait-for-condition
   [predicate timeout-ms]
-  (let [limit (+ (System/currentTimeMillis) timeout-ms)]
+  (let [limit (u/deadline-in timeout-ms)]
     (loop []
       (Thread/sleep 100)
       (or (predicate)
-          (when (< (System/currentTimeMillis) limit)
+          (when-not (u/deadline-passed? limit)
             (recur))))))
 
 (deftest ^:synchronized backfill-scheduling-test
@@ -273,7 +274,7 @@
       ;; only a root swap is visible there
       #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
       (with-redefs [task.dependency/update-dependencies!
-                    (fn []
+                    (fn [_]
                       (deliver job-started true)
                       (deref can-finish 1500 :timeout)
                       ;; non-nil → the job will hit the in-job self-reschedule path on exit
@@ -1435,7 +1436,7 @@
                                  (for [_ (range n)]
                                    (merge (mt/with-temp-defaults :model/Card) {:dataset_query query})))]
                         (try
-                          {:count (events.tu/real-statement-count! #(#'task.dependency/update-entity-batch! :card 100))
+                          {:count (events.tu/real-statement-count! #(#'task.dependency/update-entity-batch! :card 100 {}))
                            :edges (t2/count :model/Dependency :from_entity_type "card" :from_entity_id [:in ids]
                                             :to_entity_type "table" :to_entity_id (mt/id :orders))}
                           (finally
@@ -1446,3 +1447,45 @@
                 large (run! 40)]
             (is (= (:count small) (:count large)))
             (is (= [10 40] [(:edges small) (:edges large)]))))))))
+
+(deftest ^:synchronized update-entity-batch-in-parallel-test
+  (testing "computing the dependencies of a batch of cards on 4 threads stores what computing them on one thread does"
+    (backfill-all-existing-entities!)
+    (mt/with-premium-features #{:dependencies}
+      (let [mp             (mt/metadata-provider)
+            calculate-deps (mt/original-fn #'deps.calculation/calculate-deps)
+            card-ids       (fn [queries]
+                             (t2/insert-returning-pks! :model/Card
+                                                       (for [query queries]
+                                                         (merge (mt/with-temp-defaults :model/Card)
+                                                                {:dataset_query query}))))
+            source-ids     (card-ids (for [table [:orders :products :people :venues]]
+                                       (lib/query mp (lib.metadata/table mp (mt/id table)))))
+            ids            (into source-ids (card-ids (map deps.test/card-query source-ids)))
+            run!           (fn [opts]
+                             (dependencies.db/delete-dependency-statuses! :card ids)
+                             (t2/delete! :model/Dependency :from_entity_type "card" :from_entity_id [:in ids])
+                             (let [threads (atom #{})]
+                               (mt/with-dynamic-fn-redefs [deps.calculation/calculate-deps
+                                                           (fn [entity-type entity]
+                                                             (swap! threads conj (Thread/currentThread))
+                                                             (calculate-deps entity-type entity))]
+                                 (#'task.dependency/update-entity-batch! :card 100 opts))
+                               {:threads   @threads
+                                :processed (filterv #(processed? :card %) ids)
+                                :edges     (t2/select-fn-set (juxt :from_entity_id :to_entity_type :to_entity_id)
+                                                             :model/Dependency
+                                                             :from_entity_type "card"
+                                                             :from_entity_id   [:in ids])}))]
+        (try
+          (let [serial   (run! {})
+                parallel (run! {:threads 4})]
+            (is (= #{(Thread/currentThread)} (:threads serial)))
+            (is (not (contains? (:threads parallel) (Thread/currentThread))))
+            (is (= ids (:processed serial) (:processed parallel)))
+            (is (= 8 (count (:edges serial))))
+            (is (= (:edges serial) (:edges parallel))))
+          (finally
+            (dependencies.db/delete-dependency-statuses! :card ids)
+            (t2/delete! :model/Dependency :from_entity_type "card" :from_entity_id [:in ids])
+            (t2/delete! :model/Card :id [:in ids])))))))

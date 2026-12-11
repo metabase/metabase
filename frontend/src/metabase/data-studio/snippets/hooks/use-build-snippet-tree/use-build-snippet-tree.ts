@@ -2,8 +2,8 @@ import { useMemo } from "react";
 
 import { useListCollectionsQuery, useListSnippetsQuery } from "metabase/api";
 import { isRootCollection } from "metabase/common/collections/utils";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import type { TreeItem } from "metabase/data-studio/common/types";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import type { Collection } from "metabase-types/api";
 
@@ -32,9 +32,7 @@ export const useBuildSnippetTree = ({ archived = false } = {}): {
     },
     { refetchOnMountOrArgChange: true },
   );
-  const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   return useMemo(() => {
     if (

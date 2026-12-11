@@ -35,7 +35,7 @@ Metabase has a lot of tools (more than we can cover here), but here is the basic
 
 ## Questions
 
-![Question](./images/question.png)
+![Question](https://cdn.metabase.com/docs/9c84b48c7fd1ad3e59bfb14177ec5acdd787ff017c886e63824dcff014db5e9a/question.png)
 
 Questions are saved queries plus their visualization (you can toggle between a table and a chart). If you're coming from [Tableau](https://www.metabase.com/learn/cheat-sheets/transition-guides/tableau-to-metabase), Questions are like worksheets; if [Power BI](https://www.metabase.com/learn/cheat-sheets/transition-guides/powerbi-to-metabase), they're like Reports.
 
@@ -45,7 +45,7 @@ There are two main ways to create questions: the query builder, and the native c
 
 ### Query builder
 
-![Query builder](./images/query-builder.png)
+![Query builder](https://cdn.metabase.com/docs/740bb38fc957fe46e4a605679c4de4791f995e7be3bd79a4af59e505346258f5/query-builder.png)
 
 The query builder lets you create questions without knowing SQL. It provides a point-and-click interface where you can:
 
@@ -65,7 +65,7 @@ Even SQL experts often use the query builder because:
 
 ### Native query editor
 
-![Native query editor](./images/native-query-editor.png)
+![Native query editor](https://cdn.metabase.com/docs/b884b68110c13a67f4d681abcfc57fa31b8d6cfca5de3ea5b5b72ad263d774f2/native-query-editor.png)
 
 If you know SQL (or your database's query language), you can also create questions with the native editor. You can:
 
@@ -79,7 +79,7 @@ If you know SQL (or your database's query language), you can also create questio
 
 ## AI in Metabase
 
-![AI input](./images/ai-input.png)
+![AI input](https://cdn.metabase.com/docs/668b9c9305161f6247e0f9b8130c2c012b8d27bc9513c400d4417ffa5becf975/ai-input.png)
 
 Metabase gives you different ways to use AI to get answers and build stuff (AI is also completely optional).
 
@@ -92,7 +92,7 @@ If you're embedding Metabase, you can also [embed AI chat](../embedding/ai-chat.
 
 ## Dashboards
 
-![A dashboard in Metabase](./images/dashboard.png)
+![A dashboard in Metabase](https://cdn.metabase.com/docs/6f77b0719898bb1eb32e07624733b8f33287e3684432f4a07b22de10b141fd31/dashboard.png)
 
 Dashboards are a way to group and present related questions.
 
@@ -107,13 +107,13 @@ With dashboards, you can:
 
 ## Documents
 
-![A document in Metabase](./images/document-with-comment.png)
+![A document in Metabase](https://cdn.metabase.com/docs/773b54bbf1cde76863c43a2e5a1e29f96ae893710523074025df73f2ac4fa938/document-with-comment.png)
 
 [Documents](../documents/introduction.md) are reports that combine charts with markdown text you can comment on. Documents are handy when you want to tell the story around the numbers, or have an AI write up a written report, complete with charts.
 
 ## Collections
 
-![Collections](./images/concepts-collections.png)
+![Collections](https://cdn.metabase.com/docs/517d884c01cb271e18a17220a2f054bbb9c942bc9c64272ab6d65835b4b214b3/concepts-collections.png)
 
 Collections work like folders: they're the file system for Metabase. You can use collections to:
 
@@ -124,7 +124,7 @@ Collections work like folders: they're the file system for Metabase. You can use
 
 ## Metrics
 
-![Metrics](./images/metrics.png)
+![Metrics](https://cdn.metabase.com/docs/013047483378c2353ce8ed276c3ea64c6c29bb76ad9f4a63c39af25f6d48ec01/metrics.png)
 
 Instead of everyone calculating important numbers (like revenue, active users, etc.) in their own way, you can standardize these calculations as [metrics](../data-modeling/semantic-layer/metrics.md): a single source of truth you can include in any question or dashboard.
 
@@ -134,7 +134,7 @@ To compare metrics side by side, check out the [Metrics Explorer](../questions/m
 
 ## Data Studio
 
-![The schema viewer in Data Studio](./images/schema-viewer.png)
+![The schema viewer in Data Studio](https://cdn.metabase.com/docs/af28bcee86e0b84a113c9b89f0d07517e7ca1c7cde0f1314585b6ff281a11006/schema-viewer.png)
 
 [Data Studio](../data-modeling/data-studio.md) is the workbench where data teams can prep data so that everyone else (including AI agents like Metabot) gets the numbers right.
 

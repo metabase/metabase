@@ -20,7 +20,8 @@
    [metabase.mq.queue.backend :as q.backend]
    [metabase.mq.queue.concurrency :as q.concurrency]
    [metabase.mq.queue.memory :as q.memory]
-   [metabase.mq.queue.registry :as q.registry]))
+   [metabase.mq.queue.registry :as q.registry]
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -53,7 +54,7 @@
   We require two consecutive idle observations 20 ms apart."
   ([ctx] (wait-for-idle! ctx 5000))
   ([ctx timeout-ms]
-   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+   (let [deadline (u/deadline-in timeout-ms)]
      (loop [consecutive-idle 0]
        ;; Wake every active polling thread on each tick so appdb backends drain
        ;; immediately instead of waiting on their 5s default poll interval.
@@ -62,7 +63,7 @@
          (cond
            (and (empty? unmet) (>= consecutive-idle 1)) :idle
            (empty? unmet) (do (Thread/sleep 20) (recur (inc consecutive-idle)))
-           (< (System/currentTimeMillis) deadline) (do (Thread/sleep 10) (recur 0))
+           (not (u/deadline-passed? deadline)) (do (Thread/sleep 10) (recur 0))
            :else (throw (ex-info "MQ did not reach idle state before timeout"
                                  {:timeout-ms timeout-ms :unmet unmet}))))))))
 
@@ -72,7 +73,7 @@
   []
   (swap! publish-buffer/*publish-buffer*
          (fn [buf]
-           (into {} (map (fn [[k v]] [k (assoc v :deadline-ms 1)])) buf))))
+           (into {} (map (fn [[k v]] [k (assoc v :deadline (u/deadline-in 0))])) buf))))
 
 (defn flush!
   "Force-drains the publish buffer and waits until the MQ is idle. This is the
@@ -90,10 +91,10 @@
   that don't need the polling threads woken (unlike [[eventually!]])."
   ([pred] (wait-for! pred 5000))
   ([pred timeout-ms]
-   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+   (let [deadline (u/deadline-in timeout-ms)]
      (loop []
        (or (pred)
-           (when (< (System/currentTimeMillis) deadline)
+           (when-not (u/deadline-passed? deadline)
              (Thread/sleep 10)
              (recur)))))))
 
@@ -104,7 +105,7 @@
   appdb-backed delivery to round-trip through the database."
   ([_ctx pred] (eventually! _ctx pred 2000))
   ([_ctx pred timeout-ms]
-   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+   (let [deadline (u/deadline-in timeout-ms)]
      (loop []
        ;; Wake any polling threads so appdb backends drain promptly instead of
        ;; blocking on their production poll interval.
@@ -112,7 +113,7 @@
        (let [v (pred)]
          (if v
            v
-           (if (< (System/currentTimeMillis) deadline)
+           (if-not (u/deadline-passed? deadline)
              (do (Thread/sleep 10) (recur))
              v)))))))
 

@@ -3,15 +3,21 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  setupActionEndpoints,
+  setupCardEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
+  setupGetTransformEndpoint,
   setupListDataAppsEndpoint,
+  setupNamespacedRootCollectionEndpoints,
+  setupNativeQuerySnippetEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupRootCollectionItemsEndpoint,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
+import type { MockResponse } from "__support__/server-mocks/types";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
@@ -35,6 +41,7 @@ import type {
 import {
   createMockActionDependencyNode,
   createMockActionDependencyNodeData,
+  createMockCard,
   createMockCardDependencyNode,
   createMockCardDependencyNodeData,
   createMockCollection,
@@ -42,6 +49,8 @@ import {
   createMockDataApp,
   createMockDataAppDependencyNode,
   createMockDatabase,
+  createMockNativeQuerySnippet,
+  createMockQueryAction,
   createMockSearchResult,
   createMockSnippetDependencyNode,
   createMockSnippetDependencyNodeData,
@@ -49,6 +58,7 @@ import {
   createMockTableDependencyNode,
   createMockTableDependencyNodeData,
   createMockTokenFeatures,
+  createMockTransform,
   createMockTransformDependencyNode,
   createMockTransformDependencyNodeData,
 } from "metabase-types/api/mocks";
@@ -65,7 +75,7 @@ const PERSONAL_COLLECTION = createMockCollection({
 });
 
 type SetupOpts = {
-  dataApps?: DataApp[];
+  dataApps?: MockResponse<DataApp[]>;
   hasDataAppsFeature?: boolean;
   value?: DependencyNode | null;
 };
@@ -123,8 +133,10 @@ describe("EntryPickerModal", () => {
 
   it("shows the root list only after the app list loads, then opens on the data app", async () => {
     const appsResponse = defer<DataApp[]>();
-    fetchMock.get("path:/api/ee/apps", () => appsResponse.promise);
-    setup({ value: createMockDataAppDependencyNode({ id: OWLS.id }) });
+    setup({
+      dataApps: () => appsResponse.promise,
+      value: createMockDataAppDependencyNode({ id: OWLS.id }),
+    });
 
     // The root collection is the last thing the root list asks for besides the app list.
     await waitFor(() => {
@@ -148,8 +160,8 @@ describe("EntryPickerModal", () => {
 
   it("keeps the folder the user opened when the app list changes", async () => {
     let dataApps = [OWLS];
-    fetchMock.get("path:/api/ee/apps", () => dataApps);
     const { store } = setup({
+      dataApps: () => dataApps,
       value: createMockDataAppDependencyNode({ id: OWLS.id }),
     });
 
@@ -347,16 +359,6 @@ const PRODUCTS_TABLE: PickerItem = {
 
 const ROOT_ITEMS = [ORDERS_COUNT_QUESTION, ORDERS_MODEL, TABLE_BASED_METRIC];
 
-function getCollectionItemsResponse(items: CollectionItem[]) {
-  return {
-    data: items,
-    total: items.length,
-    models: [],
-    limit: null,
-    offset: null,
-  };
-}
-
 type SetupEntityTypesOpts = {
   delay?: number;
 };
@@ -366,43 +368,26 @@ function setupEntityTypes({ delay = 0 }: SetupEntityTypesOpts = {}) {
   setupListDataAppsEndpoint([]);
   setupDatabasesEndpoints([SAMPLE_DATABASE]);
   setupRecentViewsAndSelectionsEndpoints([], ["selections"]);
-  fetchMock.get(
-    "path:/api/collection/root",
-    (call) => {
-      const namespace = new URL(call.url).searchParams.get("namespace");
-      return { ...ROOT_COLLECTION, namespace };
+  setupNamespacedRootCollectionEndpoints({
+    rootCollection: ROOT_COLLECTION,
+    rootCollectionItems: ROOT_ITEMS.map(({ item }) => item),
+    namespaceRootItems: {
+      transforms: [TABLE_BASED_TRANSFORM.item],
+      snippets: [EMPTY_SNIPPET.item],
+      "data-actions": [
+        createMockCollectionItem({
+          id: DATA_ACTIONS_FOLDER_ID,
+          model: "collection",
+          name: DATA_ACTIONS_FOLDER.name,
+          namespace: "data-actions",
+          here: ["action"],
+          below: [],
+          location: "/",
+        }),
+      ],
     },
-    { delay },
-  );
-  fetchMock.get(
-    "path:/api/collection/root/items",
-    (call) => {
-      const namespace = new URL(call.url).searchParams.get("namespace");
-      switch (namespace) {
-        case "transforms":
-          return getCollectionItemsResponse([TABLE_BASED_TRANSFORM.item]);
-        case "snippets":
-          return getCollectionItemsResponse([EMPTY_SNIPPET.item]);
-        case "data-actions":
-          return getCollectionItemsResponse([
-            createMockCollectionItem({
-              id: DATA_ACTIONS_FOLDER_ID,
-              model: "collection",
-              name: DATA_ACTIONS_FOLDER.name,
-              namespace: "data-actions",
-              here: ["action"],
-              below: [],
-              location: "/",
-            }),
-          ]);
-        case null:
-          return getCollectionItemsResponse(ROOT_ITEMS.map(({ item }) => item));
-        default:
-          return getCollectionItemsResponse([]);
-      }
-    },
-    { delay },
-  );
+    delay,
+  });
   setupCollectionByIdEndpoint({
     collections: [PERSONAL_COLLECTION, DATA_ACTIONS_FOLDER],
   });
@@ -414,39 +399,50 @@ function setupEntityTypes({ delay = 0 }: SetupEntityTypesOpts = {}) {
     collection: DATA_ACTIONS_FOLDER,
     collectionItems: [TABLE_BASED_ACTION.item],
   });
-  fetchMock.get("path:/api/collection", [PERSONAL_COLLECTION]);
-  setupCardEndpoints(ORDERS_COUNT_QUESTION, ORDERS_MODEL, TABLE_BASED_METRIC);
-  fetchMock.get(`path:/api/transform/${TABLE_BASED_TRANSFORM.entry.id}`, {
-    id: TABLE_BASED_TRANSFORM.entry.id,
-    name: TABLE_BASED_TRANSFORM.name,
-    collection_id: null,
+  setupCollectionsEndpoints({
+    collections: [PERSONAL_COLLECTION],
+    rootCollection: ROOT_COLLECTION,
   });
-  fetchMock.get(`path:/api/native-query-snippet/${EMPTY_SNIPPET.entry.id}`, {
-    id: EMPTY_SNIPPET.entry.id,
-    name: EMPTY_SNIPPET.name,
-    collection_id: null,
+  [ORDERS_COUNT_QUESTION, ORDERS_MODEL, TABLE_BASED_METRIC].forEach(
+    ({ item }) => setupCardEndpoints(createPickerCard(item)),
+  );
+  setupGetTransformEndpoint(
+    createMockTransform({
+      id: TABLE_BASED_TRANSFORM.entry.id,
+      name: TABLE_BASED_TRANSFORM.name,
+      collection_id: null,
+    }),
+  );
+  setupNativeQuerySnippetEndpoints({
+    snippets: [
+      createMockNativeQuerySnippet({
+        id: EMPTY_SNIPPET.entry.id,
+        name: EMPTY_SNIPPET.name,
+        collection_id: null,
+      }),
+    ],
   });
-  fetchMock.get(`path:/api/action/${TABLE_BASED_ACTION.entry.id}`, {
-    id: TABLE_BASED_ACTION.entry.id,
-    name: TABLE_BASED_ACTION.name,
-    collection_id: DATA_ACTIONS_FOLDER.id,
-    collection: DATA_ACTIONS_FOLDER,
-  });
+  setupActionEndpoints(
+    createMockQueryAction({
+      id: TABLE_BASED_ACTION.entry.id,
+      name: TABLE_BASED_ACTION.name,
+      collection_id: DATA_ACTIONS_FOLDER.id,
+      collection: DATA_ACTIONS_FOLDER,
+    }),
+  );
 }
 
-function setupCardEndpoints(...items: PickerItem[]) {
-  items.forEach(({ item }) => {
-    fetchMock.get(`path:/api/card/${item.id}`, {
-      id: item.id,
-      name: item.name,
-      type:
-        item.model === "dataset"
-          ? "model"
-          : item.model === "metric"
-            ? "metric"
-            : "question",
-      collection_id: null,
-    });
+function createPickerCard({ id, name, model }: CollectionItem) {
+  return createMockCard({
+    id,
+    name,
+    type:
+      model === "dataset"
+        ? "model"
+        : model === "metric"
+          ? "metric"
+          : "question",
+    collection_id: null,
   });
 }
 

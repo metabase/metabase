@@ -1,9 +1,16 @@
 import { renderHook } from "@testing-library/react";
 
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
-import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
+import {
+  type MetabaseProviderPropsStoreInternalProps,
+  ensureMetabaseProviderPropsStore,
+} from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
 import { PLUGIN_API } from "metabase/api/client";
 import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
+import {
+  runWithinExportGrant,
+  setChartExportIframeGrant,
+} from "metabase/viz-core";
 
 import { useInitData } from "./use-init-data-internal";
 
@@ -27,9 +34,11 @@ const fakeReduxStore = () =>
     subscribe: () => () => {},
   }) as unknown as SdkStore;
 
-const setup = ({
-  dataApp,
-}: { dataApp?: { name: string; isDev?: boolean } } = {}) => {
+type SetupOpts = {
+  dataApp?: MetabaseProviderPropsStoreInternalProps["dataApp"];
+};
+
+const setup = ({ dataApp }: SetupOpts = {}) => {
   const store = ensureMetabaseProviderPropsStore();
 
   store.setProps({
@@ -47,6 +56,7 @@ describe("useInitData » data-app context", () => {
   afterEach(() => {
     Object.assign(EMBEDDING_SDK_CONFIG, originalConfig);
     Object.assign(PLUGIN_API.onBeforeRequestHandlers, originalHandlers);
+    setChartExportIframeGrant((fn) => fn());
   });
 
   it("configures the data-app headers from internalProps.dataApp (dev Vite flow)", () => {
@@ -59,6 +69,29 @@ describe("useInitData » data-app context", () => {
     expect(EMBEDDING_SDK_CONFIG.isDataAppDev).toBe(true);
     expect(EMBEDDING_SDK_CONFIG.metabaseClientRequestHeader).toBe("data-app");
     expect(EMBEDDING_SDK_CONFIG.metabaseClientRequestIdentifier).toBe("sales");
+
+    unmount();
+  });
+
+  it("runs the bundle's exports within the data-app sandbox's export grant (dev Vite flow)", async () => {
+    let isWithinGrant = false;
+    const exportIframeGrant = async <T,>(fn: () => Promise<T>): Promise<T> => {
+      isWithinGrant = true;
+      try {
+        return await fn();
+      } finally {
+        isWithinGrant = false;
+      }
+    };
+    const { unmount } = setup({
+      dataApp: { name: "sales", isDev: true, exportIframeGrant },
+    });
+
+    const ranWithinGrant = await runWithinExportGrant(
+      async () => isWithinGrant,
+    );
+
+    expect(ranWithinGrant).toBe(true);
 
     unmount();
   });

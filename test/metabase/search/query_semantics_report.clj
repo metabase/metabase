@@ -76,7 +76,7 @@
     :description "PostgreSQL's English config stems words and removes stopwords; MySQL keeps literal words."
     :scenarios   ["english-stopword" "simple-stopword" "english-stopword-only" "simple-stopword-only"
                   "english-not-stopword" "english-stemming" "simple-no-stemming" "english-stem-prefix"
-                  "simple-stem-prefix"]}
+                  "simple-stem-prefix" "unstemmed-prefix-only" "unstemmed-prefix-fallback"]}
    {:id          "phrases"
     :label       "Quotes and phrases"
     :description "Quoted phrases, including unfinished quotes while typing."

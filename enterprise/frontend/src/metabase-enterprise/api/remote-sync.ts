@@ -9,7 +9,6 @@ import type {
   CreateWorktreeRequest,
   ExportChangesRequest,
   ExportChangesResponse,
-  ExportPreflightRequest,
   ExportPreflightResponse,
   GetBranchesResponse,
   HasRemoteChangesResponse,
@@ -60,14 +59,10 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: () => [tag("remote-sync-remote-changes")],
     }),
-    getExportPreflight: builder.query<
-      ExportPreflightResponse,
-      ExportPreflightRequest
-    >({
-      query: (params) => ({
+    getExportPreflight: builder.query<ExportPreflightResponse, void>({
+      query: () => ({
         method: "GET",
         url: "/api/ee/remote-sync/export-preflight",
-        params,
       }),
       providesTags: () => [
         tag("remote-sync-remote-changes"),

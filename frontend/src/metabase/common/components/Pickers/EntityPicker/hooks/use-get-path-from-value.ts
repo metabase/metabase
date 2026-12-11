@@ -14,6 +14,10 @@ import {
   transformApi,
 } from "metabase/api";
 import {
+  isLibraryRootOrSubCollection,
+  isLibrarySubCollection,
+} from "metabase/common/collections/utils";
+import {
   allCollectionModels,
   getCollectionItemsOptions,
 } from "metabase/common/components/Pickers/utils";
@@ -115,7 +119,7 @@ export function useGetPathFromValue({
   const dispatch = useDispatch();
 
   const { data: libraryCollection, isLoading: isLoadingLibraryCollection } =
-    PLUGIN_LIBRARY.useGetLibraryCollection();
+    PLUGIN_LIBRARY.useGetLibraryQuery();
 
   const { data: personalCollection, isLoading: isLoadingPersonalCollection } =
     useGetPersonalCollection();
@@ -426,7 +430,7 @@ async function getCollectionPathFromValue({
         }),
       ).unwrap();
 
-  const location = PLUGIN_LIBRARY.isLibraryCollectionType(collection?.type)
+  const location = isLibraryRootOrSubCollection({ type: collection?.type })
     ? collection?.location
     : (collection?.effective_location ?? collection?.location);
 
@@ -541,7 +545,8 @@ async function getCollectionPathFromValue({
         isInLibrary &&
         libraryCollection &&
         collectionId === libraryCollection.id &&
-        PLUGIN_LIBRARY.isLibrarySubCollectionType(collection?.type)
+        collection != null &&
+        isLibrarySubCollection(collection)
       ) {
         const promotedItem = collectionItems.data.find(
           (item) =>

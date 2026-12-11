@@ -182,6 +182,21 @@
           (is (= [[1 4] [2 11] [3 11]]
                  (mt/rows (qp/process-query query)))))))))
 
+(deftest ^:parallel cumulative-aggregations-in-expression-test
+  (testing "An expression of cumulative aggregations is computed from the running totals (#15118, #40991)"
+    (mt/test-driver :sparksql
+      (let [mp         (mt/metadata-provider)
+            created-at (lib.metadata/field mp (mt/id :orders :created_at))
+            total      (lib.metadata/field mp (mt/id :orders :total))
+            query      (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                           (lib/breakout (lib/with-temporal-bucket created-at :month))
+                           (lib/aggregate (lib// (lib/cum-sum total) (lib/cum-count)))
+                           (lib/limit 3))]
+        (is (= [["2016-04-01T00:00:00Z" 52.76]
+                ["2016-05-01T00:00:00Z" 65.92]
+                ["2016-06-01T00:00:00Z" 59.5]]
+               (mt/formatted-rows [str 2.0] (qp/process-query query))))))))
+
 (deftest ^:parallel url-building-details-reject-separators-test
   (doseq [details [{:host "localhost" :port 10000 :dbname "a;b"}
                    {:host "localhost" :port 10000 :dbname "a%3Bb"}]]

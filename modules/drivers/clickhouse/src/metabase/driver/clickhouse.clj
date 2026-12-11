@@ -86,6 +86,7 @@
                               :expressions/float                true
                               :expressions/integer              true
                               :expressions/text                 true
+                              :describe-fields                  true
                               ;; ClickHouse uses both index lifecycles: ORDER BY is inlined into the MergeTree engine
                               ;; clause at creation, while data-skipping indexes are added as separate statements after.
                               :index/fetch                      true
@@ -910,6 +911,12 @@
         (throw (driver.u/scrub-exceptions t [password escaped-password]))))
     nil))
 
+(defn- quote-always
+  "`s` quoted as a database, table or column name, always: [[quote-schema]] leaves `*` bare, and `GRANT ... ON *.*`
+  would reach every database on the server, `ON db.*` every table of `db`."
+  [s]
+  (if (= "*" s) "`*`" (quote-schema s)))
+
 (defmethod driver/grant-workspace-read-access! :clickhouse
   [driver database workspace schemas]
   (let [read-user-name (-> workspace :database_details :user)
@@ -925,7 +932,7 @@
                                (throw (ex-info (tru "Cannot grant workspace read access. Input schema name is blank. Remove the blank entry from the workspace input schemas and retry.")
                                                {:database-id (:id database) :step :grant})))]]
                  (format "GRANT SELECT ON %s.* TO %s"
-                         (quote-schema schema)
+                         (quote-always schema)
                          quoted-user))]
       (sql-jdbc.execute/do-with-connection-with-options
        driver (driver.u/ensure-lib-database database) {:write? true}
@@ -937,6 +944,188 @@
              (.executeBatch ^Statement stmt)
              (catch Throwable t
                (throw (driver.u/batch-exception t))))))))))
+
+(defn- output-materialized-views
+  "The materialized views in the workspace's output database `output-db`, as qualified names. ClickHouse runs an
+  ordinary materialized view inside every INSERT into its source table, the first table of its `FROM`, and a
+  refreshable one (`REFRESH EVERY ...`) on its schedule. Either may read other tables, in any schema, through joins,
+  subqueries or dictionaries, so its text does not tell which schemas it reads. A view with `SQL SECURITY DEFINER`
+  runs with its definer's privileges, here the workspace user's, so a revoke makes INSERTs into its source table fail;
+  a view without one runs with the inserting login's privileges, so it keeps copying what it reads into the
+  workspace's output."
+  [conn output-db]
+  (for [{:keys [name]} (jdbc/query conn [(str "SELECT name FROM system.tables "
+                                              "WHERE database = ? AND engine = 'MaterializedView' ORDER BY name")
+                                         output-db])]
+    (str (quote-always output-db) "." (quote-always name))))
+
+(defn- printable
+  "`s` with each control character written as `\\uXXXX`, for a message that quotes names the workspace user chose."
+  [s]
+  (str/replace s #"\p{Cntrl}" #(format "\\u%04x" (int (first %)))))
+
+(defn- read-grant-rows
+  "The rows of `system.grants` for `user` with an access type that reads data, SELECT or dictGet: each a grant, or a
+  partial revoke (`:is_partial_revoke` 1) that takes part of a wider grant away. `:database` is nil for every
+  database. `:is_wildcard` 1 makes the row's last name a prefix, a database name prefix when `:table` is nil; servers
+  older than wildcard grants have no such column. ALL shows as each access type it holds."
+  [conn user]
+  (jdbc/query conn [(str "SELECT * FROM system.grants "
+                         "WHERE user_name = ? AND access_type IN ('SELECT', 'dictGet')")
+                    user]))
+
+(defn- partial-revoke? [row] (= 1 (:is_partial_revoke row)))
+
+(defn- wildcard? [row] (= 1 (:is_wildcard row)))
+
+(defn- wider-than-database?
+  "Whether `row`, from [[read-grant-rows]], is on every database or on a wildcard of database names."
+  [{:keys [database table] :as row}]
+  (or (nil? database) (and (nil? table) (wildcard? row))))
+
+(defn- grant-object
+  "The object of `row`, from [[read-grant-rows]], in database `db`: `db.*`, `db.t`, or `db.t*` for a wildcard of
+  table names."
+  [{:keys [table] :as row} db]
+  (str (quote-always db) "." (cond (nil? table)    "*"
+                                   (wildcard? row) (str (quote-always table) "*")
+                                   :else           (quote-always table))))
+
+(defn- row-object
+  "The object of `row`, from [[read-grant-rows]], as the row has it: `*.*`, `prefix*.*`, or a [[grant-object]]."
+  [{:keys [database] :as row}]
+  (cond (nil? database)             "*.*"
+        (wider-than-database? row)  (str (quote-always database) "*.*")
+        :else                       (grant-object row database)))
+
+(defn- grant-target
+  "The part of a GRANT or REVOKE for `row`, from [[read-grant-rows]], between the verb and `TO` or `FROM`, on
+  `object`: `SELECT ON db.*`, `dictGet ON db.t` or `SELECT(c) ON db.t`."
+  [{:keys [access_type column]} object]
+  (str access_type (when column (str "(" (quote-always column) ")")) " ON " object))
+
+(defn- revoked-part
+  "What `REVOKE ... ON db.*` takes from `row`, from [[read-grant-rows]]: `[level object]`, the level 0 for the
+  database, 1 for a table and 2 for a column; nil when the row is outside database `db`. A row on every database, or on
+  a wildcard of database names that `db` starts with, loses `db.*`."
+  [{:keys [database table column] :as row} db]
+  (cond
+    (wider-than-database? row) (when (or (nil? database) (str/starts-with? db database))
+                                 [0 (grant-object {} db)])
+    (= db database)            [(cond column 2 table 1 :else 0) (grant-object row db)]))
+
+(defn- grant-back-sqls
+  "The statements that give `quoted-user` back what `REVOKE SELECT, dictGet ON db.*` for each database in `schemas`
+  takes, given `rows`, the user's [[read-grant-rows]] before it: each grant and partial revoke that it reaches (see
+  [[revoked-part]]), with its grant option. Database statements run first, then table and column ones. At each level a
+  row on every database runs first, then one on a wildcard of names, then an exact one, and at each of those grants
+  before revokes, so that each narrower grant or revoke lands on the wider one it refined. A statement repeats when a
+  revoke came between."
+  [rows schemas quoted-user]
+  (->> (for [db                     schemas
+             row                    rows
+             :let [[level object] (revoked-part row db)]
+             :when object
+             :let [target  (grant-target row object)
+                   option? (= 1 (:grant_option row))
+                   revoke? (partial-revoke? row)]]
+         [[level (cond (nil? (:database row)) 0 (wildcard? row) 1 :else 2) revoke? target]
+          (if revoke?
+            (format "REVOKE %s%s FROM %s" (if option? "GRANT OPTION FOR " "") target quoted-user)
+            (format "GRANT %s TO %s%s" target quoted-user (if option? " WITH GRANT OPTION" "")))])
+       (sort-by first)
+       (map second)
+       dedupe))
+
+(defn- grants-left
+  "The grants among `rows`, the user's [[read-grant-rows]], that read a database in `schemas`, as grant targets: one
+  on such a database, or on a table or column in one, and one on every database or on a wildcard of database names
+  unless a revoke on the database, or on a wildcard of database names that it starts with, carves it out."
+  [rows schemas]
+  (let [carved? (fn [db access-type]
+                  (perf/some #(and (partial-revoke? %) (nil? (:table %)) (some? (:database %))
+                                   (if (wildcard? %) (str/starts-with? db (:database %)) (= db (:database %)))
+                                   (= access-type (:access_type %)) (not= 1 (:grant_option %)))
+                             rows))]
+    (distinct
+     (for [db  schemas
+           row rows
+           :when (and (not (partial-revoke? row))
+                      (revoked-part row db)
+                      (not (and (wider-than-database? row) (carved? db (:access_type row)))))]
+       (grant-target row (row-object row))))))
+
+(defn- materialized-views-error
+  "The 409 for `views`, from [[output-materialized-views]]. `outcome` says what became of the revokes."
+  [views outcome]
+  (ex-info (format (str "The workspace's output database has materialized views: %s. ClickHouse runs an ordinary "
+                        "materialized view inside INSERTs into its source table, and a refreshable one on its schedule, "
+                        "and a view may read a schema to remove through a join or a subquery, so any of them refuses a "
+                        "remove. %s The workspace user, logged in with the workspace's config file, or a warehouse "
+                        "administrator must drop them; then retry.")
+                   (printable (str/join ", " views)) outcome)
+           {:status-code 409
+            :error-code  "workspace_schema_in_use"
+            :views       (vec views)
+            :response/keys #{:views}}))
+
+(defn- grant-back!
+  "Runs each of `sqls` in order, stopping at the first that fails. Returns nil, or `{:error :not-run}` with that
+  failure and the statements from it on."
+  [^Statement stmt sqls]
+  (loop [[sql & more :as remaining] sqls]
+    (when sql
+      (if-let [error (try
+                       (.execute stmt ^String sql)
+                       nil
+                       (catch Throwable t t))]
+        {:error error, :not-run (vec remaining)}
+        (recur more)))))
+
+(defmethod driver/revoke-workspace-read-access! :clickhouse
+  [driver database workspace schemas]
+  (let [user        (-> workspace :database_details :user)
+        quoted-user (quote-field user)
+        schemas     (set schemas)
+        views-in    #(seq (output-materialized-views {:connection %} (:schema workspace)))]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver (driver.u/ensure-lib-database database) {:write? true}
+     (fn [^Connection conn]
+       ;; any materialized view of the workspace may read a schema to remove: a definer view would then make INSERTs
+       ;; into its source table fail, and an invoker view would keep copying that schema's rows. Refuse before
+       ;; revoking anything.
+       (when-let [views (views-in conn)]
+         (throw (materialized-views-error views "Nothing was revoked.")))
+       ;; REVOKE of a privilege the user does not hold, or on a database that does not exist, succeeds
+       (let [grant-back (grant-back-sqls (read-grant-rows {:connection conn} user) schemas quoted-user)]
+         (with-open [stmt (.createStatement conn)]
+           (doseq [schema schemas]
+             (.addBatch ^Statement stmt ^String (format "REVOKE SELECT, dictGet ON %s.* FROM %s"
+                                                        (quote-always schema) quoted-user)))
+           (try
+             (.executeBatch ^Statement stmt)
+             (catch Throwable t
+               (throw (driver.u/batch-exception t))))
+           ;; the workspace user may have made such a view between the check and the REVOKE: give back exactly what
+           ;; the REVOKE took, so INSERTs into the views' source tables work again, and refuse
+           (when-let [views (views-in conn)]
+             (when-let [{:keys [error not-run]} (grant-back! stmt grant-back)]
+               (throw (ex-info (format (str "Materialized views were made in the workspace's output database during the "
+                                            "revoke: %s. Giving back what the revoke took failed, and these statements "
+                                            "did not run: %s. The revoke stays in place for them: until they run or the "
+                                            "views are dropped, INSERTs into the views' source tables may fail.")
+                                       (printable (str/join ", " views)) (printable (str/join "; " not-run)))
+                               {:status-code 500, :views (vec views), :response/keys #{:views}}
+                               error)))
+             (throw (materialized-views-error
+                     views "They appeared during the revoke, so what the revoke took was given back.")))))
+       ;; a grant that survived its REVOKE throws rather than report a schema removed that the user can still read
+       (when-let [left (seq (grants-left (read-grant-rows {:connection conn} user) schemas))]
+         (throw (ex-info (format (str "Workspace user %s keeps grants this login could not revoke: %s. The other grants "
+                                      "are revoked and stay revoked. Revoke these, then retry.")
+                                 quoted-user (printable (str/join ", " left)))
+                         {:status-code 412, :user user})))))
+    nil))
 
 (defn- destroy-workspace-sqls
   "The teardown statements, in order. `HOST NONE` refuses every new login of the user, and every HTTP request, which

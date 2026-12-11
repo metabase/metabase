@@ -33,6 +33,13 @@ defaults:
     shell: bash
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: release-ui-package.yml
+
   determine-release:
     if: >-
       ${{ github.repository == 'metabase/metabase' && github.ref == 'refs/heads/master' &&
@@ -94,8 +101,8 @@ jobs:
           fi
 
   smoke:
-    needs: determine-release
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [determine-release, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-ui-package - smoke'] }}
     timeout-minutes: 30
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -160,10 +167,10 @@ jobs:
         run: echo "dry_run=true; skipping publish and tag jobs"
 
   publish:
-    needs: [determine-release, smoke]
+    needs: [determine-release, smoke, runners]
     if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
     environment: ui-package-release
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-ui-package - publish'] }}
     timeout-minutes: 10
     permissions:
       id-token: write # OIDC handshake for npm trusted publishing

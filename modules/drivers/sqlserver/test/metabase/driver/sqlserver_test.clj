@@ -9,6 +9,7 @@
    [honey.sql :as sql]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase-enterprise.data-testing.compile :as data-testing.compile]
    [metabase-enterprise.workspaces.provisioning :as ws.provisioning]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
@@ -1287,6 +1288,49 @@
                (driver/compile-transform :sqlserver {:query        {:query "SELECT 1 AS id UNION ALL SELECT 2 AS id"}
                                                      :output-table "t"})))))))
 
+(deftest ^:parallel compile-transform-multi-part-table-name-test
+  ;; Compiles text only; needs no SQL Server.
+  (testing "a derived table takes one alias, so a multi-part table name is aliased by its table part alone"
+    (testing "control: an explicit alias on a four-part name is kept"
+      (is (= ["SELECT o.id INTO [out_t] FROM (SELECT * FROM [srv].[erp].[dbo].[orders] UNION ALL SELECT * FROM [srv].[erp].[dbo].[orders] WHERE 1 = 0) AS o" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT o.id FROM [srv].[erp].[dbo].[orders] AS o"}
+                                                   :output-table "out_t"}))))
+    (testing "control: a bracketed reserved word keeps its brackets"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [order] UNION ALL SELECT * FROM [order] WHERE 1 = 0) AS [order]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [order]"}
+                                                   :output-table "out_t"}))))
+    (testing "a four-part linked-server name"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [srv].[erp].[dbo].[orders] UNION ALL SELECT * FROM [srv].[erp].[dbo].[orders] WHERE 1 = 0) AS [orders]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [srv].[erp].[dbo].[orders]"}
+                                                   :output-table "out_t"}))))
+    (testing "a three-part name"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [erp].[dbo].[orders] UNION ALL SELECT * FROM [erp].[dbo].[orders] WHERE 1 = 0) AS [orders]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [erp].[dbo].[orders]"}
+                                                   :output-table "out_t"}))))
+    (testing "a two-part name"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [dbo].[orders] UNION ALL SELECT * FROM [dbo].[orders] WHERE 1 = 0) AS [orders]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [dbo].[orders]"}
+                                                   :output-table "out_t"}))))))
+
+(deftest sql-server-expectation-with-leading-semicolon-materializes-test
+  ;; Compiles text only; needs no SQL Server. The run swaps the tables of an expectation's SQL, then the driver
+  ;; compiles that SQL into the `SELECT ... INTO` that materializes it.
+  (let [replacements {{:schema "dbo" :table "orders"} {:db nil :schema nil :table "#mb_orders"}}
+        materialize  (fn [sql]
+                       (let [swapped (data-testing.compile/replace-tables :sqlserver sql replacements)]
+                         (try
+                           (driver/compile-create-temp-table :sqlserver {:table "#mb_expected"
+                                                                         :query {:query swapped :params []}})
+                           (catch Exception e
+                             (ex-message e)))))
+        cte          "WITH cte AS (SELECT id FROM dbo.orders) SELECT id FROM cte"]
+    (testing "control: the CTE expectation without a leading semicolon is materialized"
+      (is (= ["WITH cte AS (SELECT id AS id FROM [#mb_orders] AS orders) SELECT id INTO [#mb_expected] FROM cte" []]
+             (materialize cte))))
+    (testing "a leading semicolon, which SQL Server accepts, is materialized the same way"
+      (is (= ["WITH cte AS (SELECT id AS id FROM [#mb_orders] AS orders) SELECT id INTO [#mb_expected] FROM cte" []]
+             (materialize (str ";" cte)))))))
+
 (deftest ^:parallel compile-transform-test
   (mt/test-driver :sqlserver
     (testing "compile-transform wraps each base table in a self-UNION subquery so the target doesn't inherit
@@ -1647,9 +1691,9 @@
       (is (= [50000] (map #(.getErrorCode ^java.sql.SQLException %) (.getSuppressed ^Throwable error))))
       (is (= all-teardown-statement-kinds (statement-kinds statements)))
       (is (true? discarded?))))
-  (testing "a failed reset after every statement succeeded is thrown, and the connection is discarded"
+  (testing "a failed reset after every statement succeeded is logged, not thrown, and the connection is discarded"
     (let [{:keys [error discarded?]} (run-teardown-statements! {"SET LOCK_TIMEOUT -1" (sql-error 50000)})]
-      (is (= 50000 (.getErrorCode ^java.sql.SQLException error)))
+      (is (nil? error))
       (is (true? discarded?))))
   (testing "a teardown that succeeds keeps the connection"
     (is (false? (:discarded? (run-teardown-statements! {}))))))
@@ -1875,6 +1919,7 @@
                               (ws.provisioning/init! ws.provisioning/dispatching-provisioner driver db workspace))
                             (grant! [_ driver db workspace schemas]
                               (ws.provisioning/grant! ws.provisioning/dispatching-provisioner driver db workspace schemas))
+                            (revoke! [_ _ _ _ _] nil)
                             (destroy! [_ driver db workspace]
                               (swap! destroyed inc)
                               (ws.provisioning/destroy! ws.provisioning/dispatching-provisioner driver db workspace)))]
@@ -2001,3 +2046,294 @@
               "teardown ended the holder's session, so its commit fails")
           (finally
             (driver/destroy-workspace-isolation! :sqlserver database ws)))))))
+
+(defn- do-with-revoke-fixture!
+  "Calls `f` with a provisioned workspace that has been granted schema `:b`, which holds a table `t` of one row, and with
+  two database users without a login: `:grantor` and `:harmless`. Each name holds a per-run id. Tears everything down
+  afterwards."
+  [f]
+  (let [{:keys [database ws admin-spec] :as fixture} (workspace-isolation-fixture)
+        run-id   (subs (str (random-uuid)) 0 8)
+        b        (str "mb_revoke_b_" run-id)
+        grantor  (str "mb_revoke_grantor_" run-id)
+        harmless (str "mb_revoke_harmless_" run-id)
+        table    (format "[%s].[t]" b)]
+    (try
+      (jdbc/execute! admin-spec [(format "CREATE SCHEMA [%s]" b)])
+      (jdbc/execute! admin-spec [(str "CREATE TABLE " table " (id INT)")])
+      (jdbc/execute! admin-spec [(str "INSERT INTO " table " VALUES (1)")])
+      (doseq [u [grantor harmless]]
+        (jdbc/execute! admin-spec [(format "CREATE USER [%s] WITHOUT LOGIN" u)]))
+      (driver/init-workspace-isolation! :sqlserver database ws)
+      (driver/grant-workspace-read-access! :sqlserver database ws [b])
+      (f (assoc fixture :user (-> ws :database_details :user) :b b :table table :grantor grantor :harmless harmless))
+      (finally
+        (try (driver/destroy-workspace-isolation! :sqlserver database ws) (catch Exception _ nil))
+        (doseq [sql [(format "DROP TABLE IF EXISTS %s" table)
+                     (format "DROP SCHEMA IF EXISTS [%s]" b)
+                     (format "DROP USER IF EXISTS [%s]" grantor)
+                     (format "DROP USER IF EXISTS [%s]" harmless)]]
+          (try (jdbc/execute! admin-spec [sql]) (catch Exception _ nil)))))))
+
+(defn- revoke-b!
+  "The revoke of `schemas` (default: the fixture's `:b`): nil when it returns, the `ExceptionInfo` when it refuses."
+  ([fixture] (revoke-b! fixture [(:b fixture)]))
+  ([{:keys [database ws]} schemas]
+   (try
+     (driver/revoke-workspace-read-access! :sqlserver database ws schemas)
+     (catch clojure.lang.ExceptionInfo e e))))
+
+(defn- read-b
+  "As the workspace user, reads B's table: the rows, or the `SQLException` that refuses the read. With `as-user`, reads
+  after EXECUTE AS USER in the same session."
+  ([fixture] (read-b fixture nil))
+  ([{:keys [user-spec table]} as-user]
+   (try
+     (jdbc/with-db-transaction [conn user-spec]
+       (when as-user
+         (jdbc/execute! conn [(format "EXECUTE AS USER = '%s'" as-user)]))
+       (try
+         (jdbc/query conn [(str "SELECT id FROM " table)])
+         (finally
+           (when as-user
+             (jdbc/execute! conn ["REVERT"])))))
+     (catch java.sql.SQLException e e))))
+
+(defn- denied? [read-result]
+  (instance? java.sql.SQLException read-result))
+
+(defn- run-as!
+  "Runs `sql` as the database user `grantor`, as the 412 tells that grantor to."
+  [admin-spec grantor sql]
+  (jdbc/execute! admin-spec [(format "EXECUTE AS USER = '%s'; %s; REVERT;" grantor sql)]))
+
+(deftest ^:synchronized revoke-workspace-read-access-refuses-a-permission-another-grantor-made-test
+  (mt/test-driver :sqlserver
+    (testing "a SELECT another grantor gave the workspace user survives the admin's REVOKE, so revoke throws a 412 naming the grantor and its statement"
+      (do-with-revoke-fixture!
+       (fn [{:keys [user admin-spec b table grantor] :as fixture}]
+         (let [statement (format "REVOKE SELECT ON OBJECT::[%s].[t] FROM [%s]" b user)]
+           (jdbc/execute! admin-spec [(format "GRANT SELECT ON OBJECT::%s TO [%s] WITH GRANT OPTION" table grantor)])
+           (run-as! admin-spec grantor (format "GRANT SELECT ON OBJECT::%s TO [%s]" table user))
+           (let [e (revoke-b! fixture)]
+             (is (= {:status-code 412, :user user} (ex-data e)))
+             (is (str/includes? (ex-message e) (format "as [%s]: %s" grantor statement))))
+           (testing "the schema-wide SELECT the admin granted is revoked"
+             (is (= [] (jdbc/query admin-spec [(str "SELECT 1 FROM sys.database_permissions "
+                                                    "WHERE grantee_principal_id = DATABASE_PRINCIPAL_ID(?) "
+                                                    "AND class = 3 AND major_id = SCHEMA_ID(?)")
+                                               user b]))))
+           (testing "once the grantor runs the message's statement, revoke succeeds and the user cannot read the table"
+             (run-as! admin-spec grantor statement)
+             (is (nil? (revoke-b! fixture)))
+             (is (denied? (read-b fixture))))
+           (testing "a SELECT on the whole database reads the schema too, so revoke takes it"
+             (jdbc/execute! admin-spec [(format "GRANT SELECT TO [%s]" user)])
+             (is (= [{:id 1}] (read-b fixture)) "premise: it reads the table")
+             (is (nil? (revoke-b! fixture)))
+             (is (denied? (read-b fixture))))))))))
+
+(deftest ^:synchronized revoke-workspace-read-access-with-database-control-test
+  (mt/test-driver :sqlserver
+    (testing "CONTROL on the whole database reads every schema: a remove of a real schema reports it, and a remove of a schema that does not exist does not"
+      (do-with-revoke-fixture!
+       (fn [{:keys [user admin-spec b] :as fixture}]
+         (jdbc/execute! admin-spec [(format "GRANT CONTROL TO [%s]" user)])
+         (try
+           (testing "a schema that does not exist: nothing reads it, so the revoke returns"
+             (is (nil? (revoke-b! fixture [(str b "_missing")]))))
+           (testing "a real schema: 412 that says CONTROL is not taken away, names its grantor, and names no other"
+             (let [e (revoke-b! fixture)]
+               (is (= {:status-code 412, :user user} (ex-data e)))
+               (is (str/includes? (ex-message e) "a remove does not take them away"))
+               (is (str/includes? (ex-message e) (format "as [dbo]: REVOKE CONTROL FROM [%s]" user)))
+               (is (str/includes? (ex-message e) "To keep the schema, add it again."))
+               (is (not (str/includes? (ex-message e) "Other users granted these")))))
+           (finally
+             (try (jdbc/execute! admin-spec [(format "REVOKE CONTROL FROM [%s]" user)]) (catch Exception _ nil)))))))))
+
+(deftest ^:synchronized revoke-workspace-read-access-reports-impersonate-or-control-on-a-user-test
+  (mt/test-driver :sqlserver
+    (doseq [permission ["IMPERSONATE" "CONTROL"]]
+      (testing (format "%s on a user who reads B lets the workspace user read B as that user, so a remove of B is a 412" permission)
+        (do-with-revoke-fixture!
+         (fn [{:keys [user admin-spec] :as fixture}]
+           (jdbc/execute! admin-spec [(format "GRANT %s ON USER::dbo TO [%s]" permission user)])
+           (testing "premise: through dbo, the workspace user reads B"
+             (is (= [{:id 1}] (read-b fixture "dbo"))))
+           (let [e (revoke-b! fixture)]
+             (is (= {:status-code 412, :user user} (ex-data e)))
+             (is (str/includes? (ex-message e) (format "as [dbo]: REVOKE %s ON USER::[dbo] FROM [%s]" permission user))))
+           (testing "the schema's own grant is revoked"
+             (is (denied? (read-b fixture))))))))))
+
+(deftest ^:synchronized revoke-workspace-read-access-refuses-impersonation-of-a-user-who-reads-nothing-test
+  (mt/test-driver :sqlserver
+    (testing "IMPERSONATE on a user who cannot read B is still a 412: the driver does not work out what that user reads, so the message says the workspace user may read B"
+      (do-with-revoke-fixture!
+       (fn [{:keys [user admin-spec harmless] :as fixture}]
+         (jdbc/execute! admin-spec [(format "GRANT IMPERSONATE ON USER::[%s] TO [%s]" harmless user)])
+         (testing "premise: through that user, the workspace user cannot read B"
+           (is (denied? (read-b fixture harmless))))
+         (let [e (revoke-b! fixture)]
+           (is (= 412 (:status-code (ex-data e))))
+           (is (str/includes? (ex-message e) "may still read a schema to remove"))
+           ;; SQL Server records a permission that the admin login grants on a user as granted by the user's owner,
+           ;; and a database user owns itself
+           (is (str/includes? (ex-message e) (format "as [%s]: REVOKE IMPERSONATE ON USER::[%s] FROM [%s]"
+                                                     harmless harmless user))))
+         (testing "once the IMPERSONATE is revoked, the revoke returns"
+           (jdbc/execute! admin-spec [(format "REVOKE IMPERSONATE ON USER::[%s] FROM [%s]" harmless user)])
+           (is (nil? (revoke-b! fixture)))
+           (is (denied? (read-b fixture)))))))))
+
+(deftest ^:synchronized revoke-workspace-read-access-names-the-grantor-of-a-kept-permission-test
+  (mt/test-driver :sqlserver
+    (testing "an IMPERSONATE that another user granted is listed with that grantor, whose statement takes it away"
+      (do-with-revoke-fixture!
+       (fn [{:keys [user admin-spec grantor] :as fixture}]
+         (let [statement (format "REVOKE IMPERSONATE ON USER::[dbo] FROM [%s]" user)]
+           (jdbc/execute! admin-spec [(format "GRANT IMPERSONATE ON USER::dbo TO [%s] WITH GRANT OPTION" grantor)])
+           (try
+             (run-as! admin-spec grantor (format "GRANT IMPERSONATE ON USER::dbo TO [%s]" user))
+             (let [e (revoke-b! fixture)]
+               (is (= 412 (:status-code (ex-data e))))
+               (is (str/includes? (ex-message e) (format "as [%s]: %s" grantor statement))))
+             (testing "the grantor's statement takes it away, and the revoke returns"
+               (run-as! admin-spec grantor statement)
+               (is (nil? (revoke-b! fixture)))
+               (is (denied? (read-b fixture "dbo"))))
+             (finally
+               (jdbc/execute! admin-spec [(format "REVOKE IMPERSONATE ON USER::dbo FROM [%s] CASCADE" grantor)])))))))))
+
+(deftest ^:synchronized revoke-workspace-read-access-names-the-grantor-of-a-schema-or-database-select-test
+  (mt/test-driver :sqlserver
+    (doseq [[on revoke-on] [[(fn [b] (format " ON SCHEMA::[%s]" b)) "a SELECT on B"]
+                            [(constantly "") "a SELECT on the whole database"]]]
+      (testing (str revoke-on " that another user granted survives the revoke, so the 412 names that grantor and its statement")
+        (do-with-revoke-fixture!
+         (fn [{:keys [user admin-spec b grantor] :as fixture}]
+           (jdbc/execute! admin-spec [(format "GRANT SELECT%s TO [%s] WITH GRANT OPTION" (on b) grantor)])
+           (try
+             (run-as! admin-spec grantor (format "GRANT SELECT%s TO [%s]" (on b) user))
+             (let [e (revoke-b! fixture)]
+               (testing "premise: the grant still reads B"
+                 (is (= [{:id 1}] (read-b fixture))))
+               (is (= 412 (:status-code (ex-data e))))
+               (is (str/includes? (ex-message e) (format "as [%s]: REVOKE SELECT%s FROM [%s]" grantor (on b) user))))
+             (finally
+               (jdbc/execute! admin-spec [(format "REVOKE SELECT%s FROM [%s] CASCADE" (on b) grantor)])))))))))
+
+(deftest ^:synchronized revoke-workspace-read-access-takes-every-grant-the-admin-made-test
+  (mt/test-driver :sqlserver
+    (doseq [[grant role] [["GRANT SELECT (id) ON OBJECT::[%s].[t] TO [%s]" "a SELECT on one column"]
+                          ["GRANT SELECT ON SCHEMA::[%s] TO [%s] WITH GRANT OPTION" "a SELECT held WITH GRANT OPTION, which needs CASCADE"]
+                          ["GRANT SELECT ON OBJECT::[%s].[*] TO [%s]" "a SELECT on a table named *"]]]
+      (testing (str role " is revoked, and the revoke returns")
+        (do-with-revoke-fixture!
+         (fn [{:keys [user admin-spec b harmless] :as fixture}]
+           (jdbc/execute! admin-spec [(format "CREATE TABLE [%s].[*] (id INT)" b)])
+           (jdbc/execute! admin-spec [(format "REVOKE SELECT ON SCHEMA::[%s] FROM [%s]" b user)])
+           (jdbc/execute! admin-spec [(format grant b user)])
+           (when (str/includes? grant "GRANT OPTION")
+             ;; passed on, so its REVOKE fails without CASCADE
+             (run-as! admin-spec user (format "GRANT SELECT ON SCHEMA::[%s] TO [%s]" b harmless)))
+           (try
+             (let [table (if (str/includes? grant "[*]") (format "[%s].[*]" b) (format "[%s].[t]" b))]
+               (testing "premise: the grant reads B"
+                 (is (some? (jdbc/query (:user-spec fixture) [(str "SELECT id FROM " table)]))))
+               (is (nil? (revoke-b! fixture)))
+               (is (thrown? java.sql.SQLException (jdbc/query (:user-spec fixture) [(str "SELECT id FROM " table)]))))
+             (finally
+               (jdbc/execute! admin-spec [(format "DROP TABLE IF EXISTS [%s].[*]" b)])))))))))
+
+(deftest ^:synchronized revoke-workspace-read-access-takes-a-database-wide-execute-test
+  (mt/test-driver :sqlserver
+    (testing "EXECUTE on the whole database runs a procedure and a function in B that read B's table, so the revoke takes it"
+      (do-with-revoke-fixture!
+       (fn [{:keys [user admin-spec user-spec b table] :as fixture}]
+         (let [procedure (format "[%s].[p_read]" b)
+               function  (format "[%s].[f_read]" b)
+               call-both (fn []
+                           [(try (jdbc/query user-spec [(str "EXEC " procedure)])
+                                 (catch java.sql.SQLException e e))
+                            (try (jdbc/query user-spec [(format "SELECT %s() AS id" function)])
+                                 (catch java.sql.SQLException e e))])]
+           (try
+             (jdbc/execute! admin-spec [(format "CREATE PROCEDURE %s AS SELECT id FROM %s" procedure table)])
+             (jdbc/execute! admin-spec [(format "CREATE FUNCTION %s() RETURNS INT AS BEGIN RETURN (SELECT TOP 1 id FROM %s) END"
+                                                function table)])
+             (jdbc/execute! admin-spec [(format "REVOKE SELECT ON SCHEMA::[%s] FROM [%s]" b user)])
+             (jdbc/execute! admin-spec [(format "GRANT EXECUTE TO [%s]" user)])
+             (testing "premise: the procedure and the function read B"
+               (is (= [[{:id 1}] [{:id 1}]] (call-both))))
+             (is (nil? (revoke-b! fixture)))
+             (is (every? denied? (call-both)))
+             (finally
+               (try (jdbc/execute! admin-spec [(format "REVOKE EXECUTE FROM [%s]" user)]) (catch Exception _ nil))
+               (doseq [sql [(str "DROP PROCEDURE IF EXISTS " procedure) (str "DROP FUNCTION IF EXISTS " function)]]
+                 (try (jdbc/execute! admin-spec [sql]) (catch Exception _ nil)))))))))))
+
+(deftest ^:synchronized revoke-workspace-read-access-matches-names-as-the-database-does-test
+  (mt/test-driver :sqlserver
+    (testing "on a database whose collation ignores letter case, a remove of the schema's name in upper case revokes it"
+      (do-with-revoke-fixture!
+       (fn [{:keys [admin-spec b] :as fixture}]
+         (testing "premise: the database resolves names without regard to case"
+           (is (str/includes? (:c (first (jdbc/query admin-spec ["SELECT CONVERT(varchar(100), DATABASEPROPERTYEX(DB_NAME(), 'Collation')) AS c"])))
+                              "_CI_")))
+         (is (= [{:id 1}] (read-b fixture)))
+         (is (nil? (revoke-b! fixture [(u/upper-case-en b)])))
+         (is (denied? (read-b fixture))))))))
+
+(defn- call-under-another-sessions-lock!
+  "Calls `thunk` in a future while another session holds an uncommitted `GRANT SELECT ON SCHEMA::<b>` to the user
+  `harmless`. Returns `{:ms :outcome}`: the milliseconds until `thunk` ended, and what it returned or threw, or
+  `:still-waiting` after 40 seconds. Rolls the other session back however `thunk` ends, then waits at most 60 seconds
+  more for `thunk`."
+  [{:keys [admin-spec b harmless]} thunk]
+  (let [call (atom nil)]
+    (try
+      (jdbc/with-db-transaction [blocker admin-spec]
+        (jdbc/db-set-rollback-only! blocker)
+        (jdbc/execute! blocker [(format "GRANT SELECT ON SCHEMA::[%s] TO [%s]" b harmless)])
+        (let [timer  (u/start-timer)
+              result (deref (reset! call (future (try (thunk) (catch Throwable e e)))) 40000 :still-waiting)]
+          {:ms (u/since-ms timer) :outcome result}))
+      (finally
+        (some-> @call (deref 60000 nil))))))
+
+(defn- lock-timeouts-after-each-connection!
+  "Calls `thunk`, and reads `@@LOCK_TIMEOUT` of each connection that a driver method takes once the method is done with
+  it. Returns `[result lock-timeouts]`."
+  [thunk]
+  (let [seen   (atom [])
+        orig   sql-jdbc.execute/do-with-connection-with-options
+        result (with-redefs [sql-jdbc.execute/do-with-connection-with-options
+                             (fn [driver db options f]
+                               (orig driver db options
+                                     (fn [^java.sql.Connection conn]
+                                       (try
+                                         (f conn)
+                                         (finally
+                                           (swap! seen conj (:t (first (jdbc/query {:connection conn}
+                                                                                   ["SELECT @@LOCK_TIMEOUT AS t"])))))))))]
+                 (thunk))]
+    [result @seen]))
+
+(deftest ^:synchronized workspace-grant-and-revoke-bound-their-lock-wait-test
+  (mt/test-driver :sqlserver
+    (testing "behind another session's lock on B, the grant and the revoke each answer 409 within the 30-second lock timeout, and leave their connection's lock timeout at -1"
+      (do-with-revoke-fixture!
+       (fn [{:keys [database ws b] :as fixture}]
+         ;; the fixture granted B, and a refused grant or revoke leaves that grant as it is
+         (doseq [[role thunk] [["the grant" #(driver/grant-workspace-read-access! :sqlserver database ws [b])]
+                               ["the revoke" #(revoke-b! fixture)]]]
+           (testing role
+             (let [[{:keys [ms outcome]} lock-timeouts]
+                   (lock-timeouts-after-each-connection! #(call-under-another-sessions-lock! fixture thunk))]
+               (is (= 409 (:status-code (ex-data outcome))) (pr-str outcome))
+               (is (< ms 40000))
+               (is (= [-1] lock-timeouts)))))
+         (testing "without another session's lock, the revoke returns and resets the lock timeout"
+           (is (= [nil [-1]] (lock-timeouts-after-each-connection! #(revoke-b! fixture))))))))))

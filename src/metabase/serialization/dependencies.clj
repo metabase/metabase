@@ -213,17 +213,13 @@
   "For each of `rows`, database rows of `model`, the set of `[model id]` of the entities it depends on, which an export
   must contain or find, by the `:export-dependencies` of the spec of `model`, none by default."
   [model rows]
-  (if-let [f (:export-dependencies (serialization.spec/spec model))]
-    (f rows)
-    (mapv (constantly #{}) rows)))
+  (serialization.spec/export-dependencies model rows))
 
 (defn import-dependencies
   "For each of `entities`, entities of `model`, the set of `[model ref]` of the entities it depends on, which an import
   loads first, by the `:import-dependencies` of the spec of `model`, none by default."
   [model entities]
-  (if-let [f (:import-dependencies (serialization.spec/spec model))]
-    (f entities)
-    (mapv (constantly #{}) entities)))
+  (serialization.spec/import-dependencies model entities))
 
 (defn child-entities
   "The `[child-model entity]` of each child entity that `entity`, an entity of `model`, nests (see

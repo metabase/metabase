@@ -188,7 +188,7 @@
   "Apply `changes` to the WorkspaceDatabase with `workspace-database-id`."
   [workspace-database-id :- ms/PositiveInt
    changes               :- (mut/select-keys ::workspace-database.update
-                                             [:output_namespace :database_details :status :updated_at])]
+                                             [:input_schemas :output_namespace :database_details :status :updated_at])]
   (t2/update! :model/WorkspaceDatabase {:id workspace-database-id} changes))
 
 (mu/defn transition-workspace-database!

@@ -1,0 +1,25 @@
+## v_worktree_field becomes one SELECT on every app DB, as it already was on MySQL and MariaDB, so that Postgres merges
+## it into the query that reads it and a join or IN over its id uses the primary key of metabase_field. Since no index
+## serves the view's computed fk_target_field_id, the view also returns the stored and the user-set FK target, so that a
+## lookup by FK target can filter on them through their indexes.
+
+databaseChangeLog:
+  - changeSet:
+      id: r5vf8m
+      author: ranquild
+      comment: Replace v_worktree_field with one SELECT on every app DB, with the stored and the user-set FK target of each Field
+      changes:
+        - sqlFile:
+            path: ../worktree_views/field/v2/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+        - sqlFile:
+            dbms: postgresql,h2
+            path: ../worktree_views/field/v1/worktree_field_postgres_h2.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../worktree_views/field/v1/worktree_field.sql
+            relativeToChangelogFile: true

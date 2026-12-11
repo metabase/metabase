@@ -9,8 +9,10 @@
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.events]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
+   [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.actions.models :as action]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :as collections.tu :refer [personal-collection-id]]
    [metabase.config.core :as config]
@@ -22,7 +24,9 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
+   [metabase.test.util :as tu]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -3254,6 +3258,76 @@
             (deps.test/synchronously-run-dependency-job!)
             (is (not (some #{{:type "card" :id card-id}}
                            (:failed (mt/user-http-request :crowberto :get 200 "ee/dependencies/backfill-status")))))))))))
+
+(deftest ^:synchronized viewer-computes-pending-dependencies-without-scheduler-test
+  (testing "GET /api/ee/dependencies/graph and /graph/dependents, which the dependency viewer reads, compute the
+           dependencies awaiting computation first on a node whose scheduler is disabled, and only there"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-temp [:model/Card          {card-id :id}      (basic-card "Viewed" :venues)
+                     :model/Dashboard     {dashboard-id :id} {}
+                     :model/DashboardCard _                  {:dashboard_id dashboard-id :card_id card-id}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (tu/do-with-unstarted-temp-scheduler!
+           (fn []
+             (let [graph      #(-> (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"
+                                                         :id dashboard-id :type "dashboard")
+                                   (update :nodes (fn [nodes] (set (map (juxt :type :id) nodes))))
+                                   (update :edges set))
+                   dependents #(set (map (juxt :type :id)
+                                         (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/dependents"
+                                                               :id card-id :type "card")))]
+               (testing "with the scheduler running, they read the dependencies as stored"
+                 (mt/with-dynamic-fn-redefs [task/scheduler-disabled? (constantly false)]
+                   (is (= {:nodes #{["dashboard" dashboard-id]} :edges #{}} (graph)))
+                   (is (= #{} (dependents))))
+                 (is (deps.test/dependency-pending? :dashboard dashboard-id))
+                 (is (deps.test/dependency-pending? :card card-id)))
+               (mt/with-dynamic-fn-redefs [task/scheduler-disabled? (constantly true)]
+                 (testing "/graph/dependents of the card finds the dashboard, whose dependencies it computed"
+                   (is (= #{["dashboard" dashboard-id]} (dependents))))
+                 (testing "/graph of the dashboard reaches the card and its table"
+                   (is (= {:nodes #{["dashboard" dashboard-id] ["card" card-id] ["table" (mt/id :venues)]}
+                           :edges #{{:from_entity_type "dashboard" :from_entity_id dashboard-id
+                                     :to_entity_type   "card"      :to_entity_id   card-id}
+                                    {:from_entity_type "card"      :from_entity_id card-id
+                                     :to_entity_type   "table"     :to_entity_id   (mt/id :venues)}}}
+                          (graph)))))
+               (is (not (deps.test/dependency-pending? :card card-id)))))))))))
+
+(deftest ^:synchronized viewer-reads-stored-dependencies-when-drain-cannot-run-test
+  (testing "without a scheduler, GET /api/ee/dependencies/graph still answers, from the dependencies as stored, when"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-temp [:model/Card {card-id :id} (basic-card "Not computed" :venues)]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (tu/do-with-unstarted-temp-scheduler!
+           (fn []
+             (mt/with-dynamic-fn-redefs [task/scheduler-disabled? (constantly true)]
+               (let [graph-edges #(:edges (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"
+                                                                :id card-id :type "card"))]
+                 (testing "Metabase is in read-only mode"
+                   (mt/with-temporary-setting-values [read-only-mode true]
+                     (is (= [] (graph-edges)))))
+                 (testing "a batch size that isn't positive disables the job"
+                   (mt/with-temporary-setting-values [dependency-backfill-batch-size 0]
+                     (is (= [] (graph-edges)))))
+                 (is (deps.test/dependency-pending? :card card-id)))))))))))
+
+(deftest ^:synchronized viewer-drains-in-the-default-worktree-test
+  (testing "GET /api/ee/dependencies/graph, which a request without secondary worktrees makes across every worktree,
+           drains in the default worktree only, so a worktree created mid-drain stays out of it"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-temp [:model/Card {card-id :id} (basic-card "Scoped" :venues)]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (tu/do-with-unstarted-temp-scheduler!
+           (fn []
+             (let [run-batch! (mt/original-fn #'task.dependency/run-batch!)
+                   scopes     (atom #{})]
+               (mt/with-dynamic-fn-redefs [task/scheduler-disabled? (constantly true)
+                                           task.dependency/run-batch! (fn [opts]
+                                                                        (swap! scopes conj (mdb/worktree-scope))
+                                                                        (run-batch! opts))]
+                 (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph" :id card-id :type "card"))
+               (is (= #{{:type :worktree :worktree-id 1}} @scopes))))))))))
 
 (defn- data-app-card
   "A question on venues in the data app resource collection with `collection-id`."

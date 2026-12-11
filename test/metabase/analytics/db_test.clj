@@ -23,3 +23,11 @@
         (is (= 4 (analytics.db/unarchived-metric-count-in-collections collection-ids)))
         (mt/with-partition-size 2
           (is (= 4 (analytics.db/unarchived-metric-count-in-collections collection-ids))))))))
+
+(deftest user-count-joined-before-counts-only-personal-users-test
+  (let [joined #t "1990-01-01T00:00:00Z"]
+    (mt/with-temp [:model/User _ {:date_joined joined}
+                   :model/User _ {:date_joined joined, :type :permission-preview, :is_active false}
+                   :model/User _ {:date_joined joined, :type :api-key}]
+      (testing "a group preview's stand-in and an API key's user aren't people, so only the personal user counts"
+        (is (= 1 (analytics.db/user-count-joined-before #t "1990-01-02T00:00:00Z" 10)))))))

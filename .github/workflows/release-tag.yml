@@ -28,6 +28,11 @@ on:
         default: true
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       version:
         type: string
         required: true
@@ -59,8 +64,17 @@ permissions:
   actions: read
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: release-tag.yml
+      map: ${{ inputs.runner-map }}
+
   green-check-stub:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tag - green-check-stub'] }}
     timeout-minutes: 2
     steps:
     - name: Stub
@@ -68,7 +82,8 @@ jobs:
   check-version:
     # skips everything if the tag_name is 'none' because all later jobs depend on this job
     if: ${{ inputs.tag_name != 'none' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tag - check-version'] }}
     timeout-minutes: 5
     outputs:
       ee: ${{ fromJson(steps.canonical_version.outputs.result).ee }}
@@ -143,8 +158,8 @@ jobs:
           throw new Error("No edition selected to tag");
 
   copy-to-s3:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: check-version
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tag - copy-to-s3'] }}
+    needs: [check-version, runners]
     timeout-minutes: 5
     strategy:
       matrix:
@@ -225,8 +240,8 @@ jobs:
         fi
 
   tag-docker-image:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: check-version
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tag - tag-docker-image'] }}
+    needs: [check-version, runners]
     timeout-minutes: 5
     strategy:
       matrix:
@@ -261,8 +276,8 @@ jobs:
   push-git-tags:
     permissions:
       contents: write
-    needs: check-version
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [check-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tag - push-git-tags'] }}
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
@@ -293,8 +308,8 @@ jobs:
 
   update-version-info-latest:
     if: ${{ inputs.tag_name == 'latest' }} # only update version-info.json for the 'latest' tag
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: check-version
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tag - update-version-info-latest'] }}
+    needs: [check-version, runners]
     timeout-minutes: 5
     strategy:
       matrix:
@@ -349,13 +364,14 @@ jobs:
 
   notify-failure:
     needs:
+      - runners
       - check-version
       - copy-to-s3
       - tag-docker-image
       - push-git-tags
       - update-version-info-latest
     if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tag - notify-failure'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7

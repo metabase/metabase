@@ -32,6 +32,7 @@ export const AutoWidthSelect = <Value extends string | null>({
       styles={{
         wrapper: { width },
         root: { flexShrink: 0 },
+        dropdown: { minWidth: "max-content" },
       }}
       value={value}
       {...props}

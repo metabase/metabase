@@ -105,15 +105,16 @@
   "Visualize a query as an interactive chart or table, rendered inline in the conversation. Pass exactly one of: query_handle (preferred — a handle from execute_query or execute_sql, MBQL or native SQL) or query (a fresh query, in the same dialect execute_query takes). The chart type is inferred from the result shape.
 
 Use this for any request to show, display, visualize, plot, chart, or present results — for example `Show me customers`, `Show me orders by month`, `Display revenue by region`, `Visualize active users over time`. Rendering the visualization IS the final answer: do not call execute_query or execute_sql afterwards to restate the numbers, and do not tell the user to change display types or open the Metabase query builder, a panel, or a sidebar — this is a lightweight inline visualization, not the full Metabase UI."
-  {:name                "visualize_query"
-   :default-access      :allowed
-   :scope               (v2.resources/resource-scope v2.resources/visualize-query-uri)
+  {:name                    "visualize_query"
+   :default-access          :allowed
+   :scope                   (v2.resources/resource-scope v2.resources/visualize-query-uri)
    ;; Not idempotent: the fresh-`query` path mints a new handle row on every call.
-   :annotations         {:readOnlyHint true}
-   :required-extensions #{:mcp-app-ui}
-   :_meta               {:ui {:resourceUri v2.resources/visualize-query-uri}}
-   :output-schema       visualize-query-output-schema
-   :args                visualize-query-args-schema}
+   :annotations             {:readOnlyHint true}
+   :required-extensions     #{:mcp-app-ui}
+   :_meta                   {:ui {:resourceUri v2.resources/visualize-query-uri}}
+   :output-schema           visualize-query-output-schema
+   :json-string-object-args #{:query}
+   :args                    visualize-query-args-schema}
   [args {:keys [session-id]}]
   (visualization-content {:query_handle (handle-for-visualization! args session-id)}))
 

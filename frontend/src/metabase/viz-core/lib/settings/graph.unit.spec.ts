@@ -1217,6 +1217,16 @@ describe("graph.tooltip_columns", () => {
 
         expect(value).toHaveLength(0);
       });
+
+      it("should keep stored columns when stored dimension is missing from raw series (metabase#69790)", () => {
+        const value = getValue(getMockSeries("bar"), {
+          "graph.dimensions": ["missing_dimension"],
+          "graph.metrics": ["metric1"],
+          "graph.tooltip_columns": ['["name","category"]'],
+        });
+
+        expect(value).toStrictEqual(['["name","category"]']);
+      });
     });
   });
 

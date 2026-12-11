@@ -1,5 +1,11 @@
+import {
+  MessageChannel as NodeMessageChannel,
+  MessagePort as NodeMessagePort,
+} from "node:worker_threads";
+
 import { act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import { createMockSettingsState, createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
@@ -11,6 +17,7 @@ import type { Settings } from "metabase-types/api";
 import { createMockDataApp, createMockUser } from "metabase-types/api/mocks";
 
 import {
+  DATA_APP_BROKER_READY_MESSAGE_TYPE,
   DATA_APP_ERROR_MESSAGE_TYPE,
   DATA_APP_LOAD_TIMEOUT_MS,
   DATA_APP_READY_MESSAGE_TYPE,
@@ -83,7 +90,7 @@ function setup({
     error,
   } as unknown as ReturnType<typeof useGetDataAppQuery>);
 
-  renderWithProviders(
+  return renderWithProviders(
     <>
       {/* The empty-name case has no `:slug` segment to match. */}
       <Route
@@ -516,6 +523,74 @@ describe("DataAppView", () => {
       );
 
       expect(window.location.pathname).toBe("/apps/sales/orders/42");
+    });
+
+    describe("when the route's slug changes", () => {
+      // jsdom has no `MessageChannel`; Node's carries messages the same way.
+      beforeAll(() => {
+        Object.defineProperties(globalThis, {
+          MessageChannel: { value: NodeMessageChannel, configurable: true },
+          MessagePort: { value: NodeMessagePort, configurable: true },
+        });
+      });
+
+      afterAll(() => {
+        Reflect.deleteProperty(globalThis, "MessageChannel");
+        Reflect.deleteProperty(globalThis, "MessagePort");
+      });
+
+      afterEach(() => {
+        fetchMock.removeRoutes();
+        fetchMock.clearHistory();
+      });
+
+      it("loads the new app and stamps its slug, so the iframe's code and the identifier stay in step", async () => {
+        fetchMock.get("path:/api/health", { status: 200, body: "ok" });
+        const { router } = setup({
+          slug: "a",
+          data: createMockDataApp({ name: "Sales" }),
+          settings,
+        });
+
+        act(() => router?.navigate("/b"));
+
+        const iframe = screen.getByTitle<HTMLIFrameElement>("Sales");
+        expect(iframe).toHaveAttribute(
+          "src",
+          `${ISOLATED_ORIGIN}/embed/apps/b`,
+        );
+
+        const postToFrame = jest.fn();
+        Object.defineProperty(iframe.contentWindow, "postMessage", {
+          value: postToFrame,
+        });
+        postMessage(
+          iframe.contentWindow,
+          { type: DATA_APP_BROKER_READY_MESSAGE_TYPE },
+          ISOLATED_ORIGIN,
+        );
+        const port: MessagePort = postToFrame.mock.calls[0][2][0];
+        const answered = new Promise<void>((resolve) => {
+          port.onmessage = () => resolve();
+        });
+        port.postMessage({
+          type: "request",
+          id: 1,
+          method: "GET",
+          url: "/api/health",
+          headers: {},
+          body: null,
+          redirect: "follow",
+          cache: "default",
+        });
+        await answered;
+        port.close();
+
+        const [call] = fetchMock.callHistory.calls();
+        expect(call?.request?.headers.get("x-metabase-client-identifier")).toBe(
+          "b",
+        );
+      });
     });
 
     it("ignores a route report from another origin", () => {

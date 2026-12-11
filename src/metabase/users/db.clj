@@ -36,9 +36,8 @@
   "Honeysql clause to shove into user query if there's a query"
   [query]
   [:or
-   [:like [:lower :first_name] (wildcard-query query)]
-   [:like [:lower :last_name]  (wildcard-query query)]
-   [:like [:lower :email]      (wildcard-query query)]])
+   [:like [:lower [:concat [:coalesce :first_name ""] " " [:coalesce :last_name ""]]] (wildcard-query query)]
+   [:like [:lower :email] (wildcard-query query)]])
 
 (defn- table-metadata-perms-exist-clause
   "EXISTS clause, correlated to :core_user.id, testing whether the user is in a group that grants

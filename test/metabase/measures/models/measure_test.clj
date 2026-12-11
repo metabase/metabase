@@ -6,10 +6,13 @@
    [metabase.measures.models.measure :as measure]
    [metabase.models.interface :as mi]
    [metabase.permissions.data-permissions :as data-perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.request.session :as session]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util :as u]
+   [metabase.util.malli.fn :as mu.fn]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -390,3 +393,55 @@
               (t2/select-one :model/Measure :id (:id plain))))
       (is (=? {:archived true :description "Described"}
               (t2/select-one :model/Measure :id (:id archived)))))))
+
+(defn- import-measure!
+  "Import `entity`, an exported Measure, under a new entity id and `measure-name`, with function schemas unchecked as in
+  production."
+  [entity measure-name]
+  (binding [mu.fn/*enforce* false]
+    (serialization/with-import-transaction
+      (serialization/load :model/Measure [(assoc entity :entity_id (u/generate-nano-id) :name measure-name)]))))
+
+(deftest serialization-import-refuses-invalid-definitions-test
+  (mt/with-premium-features #{:serialization}
+    (mt/with-model-cleanup [:model/Measure]
+      (mt/with-temp [:model/Measure {id :id} {:name "Exported measure" :definition (measure-definition (lib/count))}]
+        (let [[entity] (serialization/export-batch :model/Measure [(t2/select-one :model/Measure :id id)])]
+          (testing "an import of a valid definition loads"
+            (import-measure! entity "Imported valid measure")
+            (is (t2/exists? :model/Measure :name "Imported valid measure")))
+          (testing "an import of a definition without an aggregation is refused"
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (import-measure! (update-in entity [:definition :stages 0] dissoc :aggregation)
+                                          "Imported measure without aggregation")))
+            (is (not (t2/exists? :model/Measure :name "Imported measure without aggregation")))))))))
+
+(deftest can-query-needs-query-permissions-on-definition-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/User    {analyst-id :id} {:is_data_analyst true}
+                   :model/Measure measure          {:name       "Test Measure"
+                                                    :creator_id (mt/user->id :rasta)
+                                                    :definition (measure-definition (lib/count))}]
+      (mt/with-test-user :rasta
+        (testing "no data permissions"
+          (is (false? (mi/can-query? (t2/hydrate measure :can_query)))))
+        (testing "view data with query builder permissions"
+          (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                        :perms/create-queries :query-builder}
+            (is (true? (mi/can-query? (t2/hydrate measure :can_query)))))))
+      (mt/when-ee-evailable
+       (mt/with-premium-features #{:advanced-permissions}
+         (testing "data analyst who reads the Table by managing its metadata, without query permissions"
+           (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                         :perms/create-queries :no}
+             (session/with-current-user analyst-id
+               (is (true? (mi/can-read? (t2/hydrate measure :can_read))))
+               (is (false? (mi/can-query? (t2/hydrate measure :can_query))))))))))))
+
+(deftest hydrate-table-test
+  (testing "hydrating :table gives each Measure its whole Table, as callers such as the dependency graph read any of its columns"
+    (mt/with-temp [:model/Measure measure {}]
+      (let [table (t2/select-one :model/Table :id (:table_id measure))]
+        (is (some? (:display_name table)))
+        (is (= (into {} table)
+               (into {} (:table (t2/hydrate measure :table)))))))))

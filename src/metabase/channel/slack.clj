@@ -159,6 +159,13 @@
                              (:channels (channel.settings/slack-cached-channels-and-usernames)))]
      (and channel-name (contains? channel-names channel-name)))))
 
+(defn auth-test
+  "Calls Slack API `auth.test` with the saved token, and returns nil when no token is saved. Throws when Slack rejects
+  the token, without marking it invalid or emailing the admins."
+  []
+  (binding [*send-token-error-emails?* false]
+    (GET "auth.test")))
+
 (mu/defn valid-token?
   "Check whether a Slack token is valid by checking if the `conversations.list` Slack api accepts it."
   [token :- ms/NonBlankString]
@@ -243,22 +250,6 @@
   [:and
    (ms/InstanceOfClass (Class/forName "[B"))
    [:fn not-empty]])
-
-(defn- poll
-  "Returns `(thunk)` if the result satisfies the `done?` predicate within the timeout and nil otherwise."
-  [{:keys [thunk done? timeout-ms ^long interval-ms]}]
-  (let [start-time (System/currentTimeMillis)]
-    (loop []
-      (let [response (thunk)]
-        (if (done? response)
-          response
-          (let [current-time (System/currentTimeMillis)
-                elapsed-time (- current-time start-time)]
-            (if (>= elapsed-time timeout-ms)
-              nil ; timeout reached
-              (do
-                (Thread/sleep interval-ms)
-                (recur)))))))))
 
 (defn complete!
   "Completes the file upload by calling the `files.completeUploadExternal` endpoint, and polls the same endpoint until

@@ -5,6 +5,7 @@
    [buddy.sign.jwt :as jwt]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
+   [metabase.util :as u]
    [metabase.util.random :as u.random]))
 
 (set! *warn-on-reflection* true)
@@ -16,7 +17,7 @@
 (def default-jwt-idp-uri "http://test.idp.metabase.com")
 
 (defn- current-epoch-seconds []
-  (quot (System/currentTimeMillis) 1000))
+  (u/now-epoch-seconds))
 
 (defn sign-jwt
   "Sign a JWT with the test secret. Automatically adds `iat` claim if not present."

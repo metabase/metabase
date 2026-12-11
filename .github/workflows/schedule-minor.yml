@@ -8,10 +8,18 @@ permissions:
   actions: write
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: schedule-minor.yml
+
   trigger-auto-minor:
     # Never run on a fork's inherited cron; honor the kill switch.
     if: ${{ github.repository == 'metabase/metabase' && vars.ENABLE_AUTO_MINOR == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['schedule-minor - trigger-auto-minor'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7

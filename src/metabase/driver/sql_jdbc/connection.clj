@@ -630,7 +630,7 @@
   (let [{:keys [password-expiry-timestamp tunnel-session]} pool-spec]
     (cond
       (and (int? password-expiry-timestamp)
-           (<= password-expiry-timestamp (System/currentTimeMillis)))
+           (<= password-expiry-timestamp (u/now-epoch-ms)))
       :password-expired
 
       (nil? tunnel-session)

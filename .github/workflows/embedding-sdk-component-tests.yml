@@ -2,6 +2,12 @@ name: Embedding SDK Component Tests
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 env:
   DISPLAY: "" # https://github.com/cypress-io/cypress/issues/4034
@@ -16,9 +22,18 @@ env:
   QUARANTINE_FAILURES_FILE: ${{ github.workspace }}/target/quarantine-failures.jsonl
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: embedding-sdk-component-tests.yml
+      map: ${{ inputs.runner-map }}
+
   sdk-component-tests:
     name: "SDK component tests (React ${{ matrix.react-version }})"
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests'] }}
     timeout-minutes: 45
     strategy:
       matrix:
@@ -38,7 +53,7 @@ jobs:
       CYPRESS_MB_PRO_SELF_HOSTED_TOKEN: ${{ secrets.STAGING_MB_PRO_SELF_HOSTED_TOKEN }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare Docker containers
         uses: ./.github/actions/e2e-prepare-containers
@@ -215,7 +230,7 @@ jobs:
     outputs:
       target-ref: ${{ steps.get-target-ref.outputs.value }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           fetch-depth: 2
 
@@ -233,8 +248,8 @@ jobs:
   # N - 1 is a target of a pull request, or a literal previous commit when this job is run on push in a branch.
   sdk-component-tests-backward-compatibility:
     name: "SDK component tests (Backward compatibility)"
-    needs: [decide-target-ref]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [decide-target-ref, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests-backward-compatibility'] }}
     timeout-minutes: 45
     env:
       MB_RUN_MODE: "e2e"
@@ -252,7 +267,7 @@ jobs:
 
     steps:
       - name: Check out the code from the previous commit
-        uses: actions/checkout@v7
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ needs.decide-target-ref.outputs.target-ref }}
 

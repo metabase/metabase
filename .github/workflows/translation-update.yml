@@ -23,7 +23,8 @@ jobs:
       CROWDIN_PERSONAL_TOKEN: ${{ secrets.CROWDIN_TOKEN }}
       GITHUB_TOKEN: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
       GH_TOKEN: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    # Github runners come with gettext installed which is required by this job.
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_GITHUB }}
     timeout-minutes: 20
     steps:
       - name: Checkout code

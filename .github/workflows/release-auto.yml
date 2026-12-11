@@ -31,8 +31,16 @@ concurrency:
 # scheduling lives in the schedule-* trigger workflows, which decide what to
 # release and when.
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: release-auto.yml
+
   prepare:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-auto - prepare'] }}
     timeout-minutes: 5
     outputs:
       version: ${{ steps.compute.outputs.version }}
@@ -163,7 +171,7 @@ jobs:
 
   trigger-release:
     name: Release ${{ needs.prepare.outputs.version }}
-    needs: prepare
+    needs: [prepare, runners]
     if: ${{ needs.prepare.outputs.should_release == 'true' }}
     permissions:
       id-token: write
@@ -174,14 +182,16 @@ jobs:
     uses: ./.github/workflows/tag-for-release.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       version: ${{ needs.prepare.outputs.version }}
       commit: ${{ needs.prepare.outputs.commit }}
 
   auto-publish-release:
     name: Auto-publish release ${{ inputs.version }}
-    needs: [prepare, trigger-release]
+    needs: [prepare, trigger-release, runners]
     uses: ./.github/workflows/release.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       version: ${{ needs.prepare.outputs.version }}
       commit: ${{ needs.prepare.outputs.commit }}

@@ -1,0 +1,17 @@
+## Security Center: the channels through which the last notification of each advisory failed (GDGT-3478)
+
+databaseChangeLog:
+  - changeSet:
+      id: rqs06u
+      author: bronsa
+      comment: Add security_advisory.notification_deliveries
+      changes:
+        - addColumn:
+            tableName: security_advisory
+            columns:
+              - column:
+                  name: notification_deliveries
+                  type: ${text.type}
+                  remarks: "JSON object from each channel whose last notification of the advisory failed to the fingerprint of its settings"
+                  constraints:
+                    nullable: true

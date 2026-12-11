@@ -412,10 +412,11 @@
                             ;; Cancellation currently overwrites the message, so we should wait for some log output if we expect it
                             ;; Ideally we would not use the message field for log output, or otherwise avoid having logs being lost on cancellation.
                             _          (when expect-script
-                                         (u/poll {:thunk       #(deref message-observer)
-                                                  :done?       #(some #{"script started"} %)
-                                                  :interval-ms 1
-                                                  :timeout-ms  5000}))
+                                         (is (u/poll {:thunk       #(deref message-observer)
+                                                      :done?       (fn [messages] (some #(str/includes? (str %) "script started") messages))
+                                                      :interval-ms 1
+                                                      :timeout-ms  5000})
+                                             "script output should reach transform_run.message before cancel"))
                             _          (when redefs (await-signal ready-signal))
                             _          (get-last-run transform-id)
                             _          (mt/user-http-request :crowberto :post 204 (format "transform/%d/cancel" transform-id))

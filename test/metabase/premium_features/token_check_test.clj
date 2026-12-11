@@ -23,7 +23,9 @@
    [metabase.util.retry :as retry]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
-   [toucan2.pipeline :as t2.pipeline]))
+   [toucan2.pipeline :as t2.pipeline])
+  (:import
+   (java.util.concurrent CountDownLatch TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -182,20 +184,28 @@
 
 (deftest concurrent-refreshes-share-one-fetch-test
   (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
-    (let [fetching (promise)
-          release  (promise)]
-      (with-store [calls (fn []
-                           (deliver fetching true)
-                           @release
-                           good-status)]
-        (let [first-refresh (future (token-check/refresh-now!))
-              _             (deref fetching 5000 :timeout)
-              others        (mapv (fn [_] (future (token-check/refresh-now!))) (range 7))]
-          (Thread/sleep 100)
-          (deliver release true)
-          (is (every? #(= (assoc good-status :canonical? true) (deref % 5000 :timeout))
-                      (cons first-refresh others)))
-          (is (= 1 @calls)))))))
+    (let [n-others 7
+          fetching (promise)
+          release  (promise)
+          joined   (CountDownLatch. n-others)
+          box      @(token-check/state-handle)]
+      ;; a refresh that joins the fetch in flight swaps the state to an equal value
+      (add-watch box ::joined (fn [_ _ old new] (when (= old new) (.countDown joined))))
+      (try
+        (with-store [calls (fn []
+                             (deliver fetching true)
+                             @release
+                             good-status)]
+          (let [first-refresh (future (token-check/refresh-now!))
+                _             (is (true? (deref fetching 5000 :timeout)) "the first refresh starts the fetch")
+                others        (mapv (fn [_] (future (token-check/refresh-now!))) (range n-others))]
+            (is (.await joined 5 TimeUnit/SECONDS) "every other refresh joins the fetch in flight")
+            (deliver release true)
+            (is (every? #(= (assoc good-status :canonical? true) (deref % 5000 :timeout))
+                        (cons first-refresh others)))
+            (is (= 1 @calls))))
+        (finally
+          (remove-watch box ::joined))))))
 
 (deftest grace-period-test
   (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
@@ -971,18 +981,17 @@
   (testing "an early tick asked for under a bound state fills that state, not the root's"
     (do-with-refresher-started!
      (fn []
-       (mc/binding (token-check/state-handle) (token-check/initial-state)
-                   (fn []
-                     (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
-                       (with-fetch-for-every-thread! (fn [& _] {:status 200 :body (json/encode good-status)})
-                         (premium-features/has-feature? :sandboxes)
-                         (is (= {:bound-filled? true, :root-entry nil}
-                                {:bound-filled? (u/poll {:thunk       #(some? (:entry @@(token-check/state-handle)))
-                                                         :done?       true?
-                                                         :timeout-ms  5000
-                                                         :interval-ms 10})
-                                 :root-entry    (mc/without-binding (token-check/state-handle)
-                                                                    #(:entry @@(token-check/state-handle)))}))))))))))
+       (mc/with-bindings {(token-check/state-handle) (token-check/initial-state)}
+         (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
+           (with-fetch-for-every-thread! (fn [& _] {:status 200 :body (json/encode good-status)})
+             (premium-features/has-feature? :sandboxes)
+             (is (= {:bound-filled? true, :root-entry nil}
+                    {:bound-filled? (u/poll {:thunk       #(some? (:entry @@(token-check/state-handle)))
+                                             :done?       true?
+                                             :timeout-ms  5000
+                                             :interval-ms 10})
+                     :root-entry    (mc/without-binding (token-check/state-handle)
+                                                        #(:entry @@(token-check/state-handle)))})))))))))
 
 (deftest ^:synchronized refresh-stays-on-the-state-it-began-on-test
   (testing "a refresh whose state is replaced midway installs into, and cleans up, the state it began on"
@@ -1032,12 +1041,11 @@
                                                            :same-state? (identical? box @(token-check/state-handle))
                                                            :app-db      @app-db})]
         (global-system.tu/with-root @#'token-check/refresher-component (recording-executor tasks)
-          (mc/binding (token-check/state-handle) box
-                      (fn []
-                        (mt/with-current-user (mt/user->id :rasta)
-                          ;; nothing reads the app DB while the tick is asked for, so a stand-in can be bound
-                          (mc/binding app-db ::bound-app-db
-                                      #(#'token-check/tick-for-new-token! "new-token-hash"))))))
+          (mc/with-bindings {(token-check/state-handle) box}
+            (mt/with-current-user (mt/user->id :rasta)
+              ;; nothing reads the app DB while the tick is asked for, so a stand-in can be bound
+              (mc/with-bindings {app-db ::bound-app-db}
+                (#'token-check/tick-for-new-token! "new-token-hash")))))
         (doto (Thread. ^Runnable (first @tasks))
           (.start)
           (.join 5000)))

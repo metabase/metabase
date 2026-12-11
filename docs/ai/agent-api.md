@@ -1,40 +1,33 @@
 ---
 title: Agent API
-summary: The Agent API is a REST API for building headless, agentic BI applications on top of Metabase's semantic layer, scoped to an authenticated user's permissions.
+summary: The Agent API is a deprecated REST API for building agentic BI applications on top of Metabase's semantic layer.
 ---
 
 # Agent API
 
-The [Agent API](../api.html#tag/apiagent) powers Metabase's MCP server.
+> The Agent API is deprecated in Metabase 66 and will be removed in Metabase 67. Use the [MCP server](./mcp.md) for your agents instead.
 
-## Enable Agent API
+## Enable deprecated Agent API
 
 _Admin > AI > MCP_
 
-Admins enable the Agent API under **Admin > AI > MCP**.
+The Agent API is off by default, including after an upgrade from a version below 66. To keep using the Agent API until it's removed, an admin can turn on **Agent API (deprecated)** under **Admin > AI > MCP**.
+
+You can also turn on the Agent API with the [environment variable](../configuring-metabase/environment-variables.md) `MB_DEPRECATED_AGENT_API_ENABLED=true`. When the environment variable is set, you can't change the toggle in the admin settings. If you set `MB_AGENT_API_ENABLED` in an earlier version, it no longer has an effect. Set `MB_DEPRECATED_AGENT_API_ENABLED` instead.
+
+While the Agent API is off, each request to `/api/agent` fails with a `403` error. If an admin turns on **Disable all AI features**, the Agent API is off, whatever the toggle says.
 
 ## Agent API endpoints and reference
+
+> The Agent API is deprecated as of Metabase 66 and will be removed in Metabase 67. Use the [MCP server](./mcp.md) for your agents instead.
 
 Check out the API endpoint docs: [/api/agent](../api.html#tag/apiagent).
 
 You can also point your AI to the [Agent API reference](https://github.com/metabase/metabase/blob/master/src/metabase/agent_api/reference.md) to bootstrap your agent.
 
-## Example application
-
-![Metabase Agent chat answering a product rating question](./images/agent-api-demo.png)
-
-Check out the [Metabase Agent API demo](https://github.com/metabase/metabase-agent-api-demo) for a working example of an agentic BI app built on the Agent API.
-
-## Why use the Agent API
-
-There are a few advantages to using the agent API over the Metabase API.
-
-- Agent endpoints are explicitly supported for building agentic BI applications.
-- The agent API is versioned, so your apps can rely on consistent responses.
-- Requests are scoped to the authenticated user's permissions.
-- Doesn't require you to work with MBQL, which is Metabase's querying language.
-
 ## Supported features
+
+> The Agent API is deprecated as of Metabase 66 and will be removed in Metabase 67. Use the [MCP server](./mcp.md) for your agents instead.
 
 The Agent API supports:
 
@@ -46,9 +39,13 @@ If you want to connect an MCP-compatible AI client (like Claude Desktop) without
 
 ## Row limits and pagination
 
+> The Agent API is deprecated as of Metabase 66 and will be removed in Metabase 67. Use the [MCP server](./mcp.md) for your agents instead.
+
 Queries return a maximum of 200 rows per request. To page through larger result sets, use `POST /api/agent/v1/query`, which returns a `continuation_token` when more rows are available. Pass the token back to get the next page.
 
 ## Authentication
+
+> The Agent API is deprecated as of Metabase 66 and will be removed in Metabase 67. Use the [MCP server](./mcp.md) for your agents instead.
 
 The Agent API supports three authentication methods.
 
@@ -117,8 +114,3 @@ You can also exchange a JWT for a session token via `POST /auth/sso/to_session` 
 ## Further reading
 
 - [MCP server](./mcp.md)
-- [Agent API complete reference](https://github.com/metabase/metabase/blob/master/src/metabase/agent_api/reference.md)
-- [Metabase Agent API demo](https://github.com/metabase/metabase-agent-api-demo)
-- [Metabase API docs](../api.html)
-- [API keys](../people-and-groups/api-keys.md)
-- [JWT authentication](../people-and-groups/authenticating-with-jwt.md)

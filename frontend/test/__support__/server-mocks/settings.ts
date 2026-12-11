@@ -12,6 +12,7 @@ import type {
 } from "metabase-types/api";
 
 import { setupPropertiesEndpoints } from "./session";
+import { parseObjectRequestBody } from "./util";
 
 export function setupSettingsEndpoints(settings: SettingDefinition[]) {
   fetchMock.get("path:/api/setting", settings, { name: "settings-list" });
@@ -76,17 +77,69 @@ export function setupStatefulSettingsEndpoints(
     { name: "update-setting", delay: updateDelay },
   );
 
+  registerUpdateSettingsRoute(store, { delay: updateDelay });
+
+  return store;
+}
+
+/**
+ * Registers the `update-settings` route again. The first `successfulWrites`
+ * writes add the request body to the store, and each write after them gets a
+ * 500.
+ */
+function registerUpdateSettingsRoute(
+  store: Record<string, unknown>,
+  {
+    delay,
+    successfulWrites = Infinity,
+  }: { delay?: number; successfulWrites?: number },
+) {
+  let writeCount = 0;
   fetchMock.removeRoute("update-settings");
   fetchMock.put(
     "path:/api/setting",
-    ({ options }) => {
-      Object.assign(store, JSON.parse(String(options.body)));
+    (call) => {
+      writeCount += 1;
+      if (writeCount > successfulWrites) {
+        return { status: 500 };
+      }
+      Object.assign(store, parseObjectRequestBody(call));
       return { status: 204 };
     },
-    { name: "update-settings", delay: updateDelay },
+    { name: "update-settings", delay },
   );
+}
 
-  return store;
+/**
+ * Replaces the route of `setupStatefulSettingsEndpoints` for
+ * GET /api/session/properties. It answers with the store only after `gate`
+ * resolves.
+ */
+export function setupHeldSettingsReadEndpoint(
+  store: Record<string, unknown>,
+  gate: Promise<void>,
+) {
+  fetchMock.removeRoute("get-session-properties");
+  fetchMock.get(
+    "path:/api/session/properties",
+    async () => {
+      await gate;
+      return { ...store };
+    },
+    { name: "get-session-properties" },
+  );
+}
+
+/**
+ * Replaces the route of `setupStatefulSettingsEndpoints` for PUT /api/setting.
+ * The first `successfulWrites` writes change the store, and each write after
+ * them gets a 500.
+ */
+export function setupFailingUpdateSettingsEndpoint(
+  store: Record<string, unknown>,
+  { successfulWrites }: { successfulWrites: number },
+) {
+  registerUpdateSettingsRoute(store, { successfulWrites });
 }
 
 export function setupUpdateSettingsEndpoint(

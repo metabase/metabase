@@ -7,6 +7,7 @@
   (:require
    [clojure.set :as set]
    [metabase.api.common :as api]
+   [metabase.audit-app.core :as audit]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -60,8 +61,14 @@
 ;;                                         mbql-required-perms
 ;;                                                  |
 ;;                         no source card  <--------+------> has source card
-;;                                 ↓                            ↓
-;;           {:perms/view-data {table-id :unrestricted}}  source-card-read-perms
+;;                                 ↓                              |
+;;           {:perms/view-data {table-id :unrestricted}}          |
+;;                                                                |
+;;                                              reads only <------+------> reads more than
+;;                                         the source card                 the source card
+;;                                                ↓                              ↓
+;;                                      source-card-read-perms          preprocess, walk every
+;;                                                                          stage and join
 ;;
 
 (mr/def ::query
@@ -336,18 +343,41 @@
     (native-perms nil)
     {:perms/create-queries {0 :query-builder}}))
 
+(defn- source-card-only-card-id
+  "The id of the source Card of `query`, an MBQL 5 query, when that Card is all `query` reads: it names no other Card
+  or Metric, no Table, Segment or Measure, has no implicit join and no native stage. Such a query needs only read
+  access to the Card's Collection. Anything else added next to a source Card, such as SQL or a join to a Table, needs
+  the permissions it needs in any query, which only preprocessing and walking the whole query work out. nil otherwise,
+  or when `query` cannot be read."
+  [query]
+  (try
+    (mu/disable-enforcement
+      (when-let [card-id (lib/primary-source-card-id query)]
+        (when (and (= #{card-id} (lib/all-source-card-ids query))
+                   (empty? (lib/all-source-table-ids query))
+                   (not (lib/any-native-stage? query))
+                   (empty? (lib/all-implicitly-joined-field-ids query))
+                   (empty? (lib/all-segment-ids query))
+                   (empty? (lib/all-measure-ids query)))
+          card-id)))
+    (catch Throwable _
+      nil)))
+
 (defn- mbql-required-perms
   [query {:keys [throw-exceptions? already-preprocessed? resolved-source-ids id->card]}]
   (let [query (->mbql5 query)]
     (try
-      ;; if we are using a Card as our source, our perms are that Card's (i.e. that Card's Collection's) read perms
-      (if-let [source-card-id (lib/primary-source-card-id query)]
+      ;; if a Card is all the query reads, our perms are that Card's (i.e. that Card's Collection's) read perms. This
+      ;; must not be taken for a query that reads anything else, or SQL or Tables added next to the Card would need
+      ;; nothing more than read access to the Card.
+      (if-let [source-card-id (source-card-only-card-id query)]
         (do
           (if id->card
             (found-card id->card source-card-id)
             (card-instance source-card-id))
           {:source-card-ids #{source-card-id}})
-        ;; otherwise if there's no source card then calculate perms based on the Tables referenced in the query
+        ;; otherwise calculate perms from everything the preprocessed query reads; the stages a source Card puts in
+        ;; place need only view-data, as [[query->source-ids]] works out
         (resolved-source-ids->required-perms
          (or resolved-source-ids
              (preprocessed->resolved-source-ids (cond-> query
@@ -769,12 +799,13 @@
                                   (map #(select-keys % [:query :required-perms])))
                             checks)))
 
-(defn- primary-source-card-id
-  "The id of the source Card of `query`, or nil when it has none or reading it throws."
+(defn- run-check-source-card-id
+  "The id of the source Card of `query` when that Card is all it reads, as [[source-card-only-card-id]] answers it, or
+  nil when it reads more, has none, or reading it throws."
   [query]
   (when (map? query)
     (try
-      (lib/primary-source-card-id (->mbql5 query))
+      (source-card-only-card-id (->mbql5 query))
       (catch Throwable _
         nil))))
 
@@ -802,7 +833,7 @@
   [queries perms-opts]
   (let [queries     (vec queries)
         perms-opts  (vec (take (count queries) perms-opts))
-        card-ids    (mapv primary-source-card-id queries)
+        card-ids    (mapv run-check-source-card-id queries)
         preprocess  (into []
                           (keep-indexed (fn [i query]
                                           (let [opts (nth perms-opts i)]
@@ -891,8 +922,9 @@
               queries)))))
 
 (mu/defn native-query-database-ids :- [:set ::lib.schema.id/database]
-  "The set of those of `db-ids` against which the current user may run a native query of no Cards, as
-  [[check-data-perms-with]] answers it, read with one statement per permission type and none per Database."
+  "The set of those of `db-ids`, the audit Database left out, against which the current user may run a native query
+  that references no Card, as [[check-data-perms-with]] answers it. Read with one statement per permission type and
+  none per Database."
   [db-ids :- [:sequential ::lib.schema.id/database]]
   (let [db-ids         (vec (distinct db-ids))
         user-info      (perms/user-info api/*current-user-id*)
@@ -904,7 +936,7 @@
         permitted      (reduce (fn [ids perm-type] (cond-> ids (seq ids) (allowed-ids perm-type)))
                                db-ids
                                query-perm-types)]
-    (into #{} (remove perms/sandboxed-user-for-db?) permitted)))
+    (into #{} (remove #(or (= % audit/audit-db-id) (perms/sandboxed-user-for-db? %))) permitted)))
 
 (defn assoc-can-query
   "Each of `instances`, nil ones left nil, with `k` set to whether the current user reads it and may run the query

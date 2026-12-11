@@ -79,6 +79,23 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
     });
   });
 
+  describe("PDF export", () => {
+    it("downloads part of the app as a PDF with exportToPdf (metabase#87651)", () => {
+      cy.deleteDownloadsFolder();
+
+      H.openDataApp(APP_NAME);
+      H.dataAppIframe(APP_DISPLAY_NAME).within(() => {
+        cy.findByRole("link", { name: "PDF export" }).click();
+        cy.findByRole("button", { name: "Save as PDF" }).realClick();
+      });
+
+      cy.verifyDownload("sandbox-report.pdf", { timeout: 30000 });
+      H.dataAppIframe(APP_DISPLAY_NAME)
+        .findByTestId("pdf-export-error")
+        .should("have.text", "");
+    });
+  });
+
   describe("isolation", () => {
     it("serves the embed document with locked-down headers and keeps the app's CSS and JS globals inside it", () => {
       cy.request({

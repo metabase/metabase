@@ -3,9 +3,8 @@
 // and files. This finds the test that started it and fails that test.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createRequire } from "node:module";
-import path from "node:path";
 
-import { root } from "../jest-config.ts";
+import { requireFromRoot } from "../jest-config.ts";
 import type { TestIdentity } from "../types.ts";
 
 import { globals } from "./properties.ts";
@@ -80,7 +79,6 @@ export function guardActEnvironment(): void {
  * act when it loads, so this runs before it first loads.
  */
 export function trackAsyncActs(): void {
-  const requireFromRoot = createRequire(path.join(root, "package.json"));
   const react: { act: Act } = requireFromRoot("react");
   const act = react.act;
   react.act = (callback: ActCallback) => {
@@ -123,7 +121,6 @@ function settleThrough(result: Thenable, work: AsyncWork): Thenable {
  * loads again for each file.
  */
 export function trackAsyncWrapper(): void {
-  const requireFromRoot = createRequire(path.join(root, "package.json"));
   const requireFromReact = createRequire(
     requireFromRoot.resolve("@testing-library/react"),
   );

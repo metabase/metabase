@@ -239,12 +239,12 @@
   (t2/select-one [:model/QueryCache [[:avg [:length :results]] :length] [[:count :*] :count]]))
 
 (mu/defn user-count-joined-before
-  "The number (up to `limit`) of non-internal Users who joined at or before `joined-before`."
+  "The number (up to `limit`) of personal Users who joined at or before `joined-before`."
   [joined-before :- ms/TemporalInstant
    limit         :- ms/PositiveInt]
   (t2/count :model/User {:where [:and
                                  [:<= :date_joined joined-before]
-                                 (mi/non-internal-filter-clause :model/User (t2/table-name :model/User))]
+                                 [:= :type "personal"]]
                          :limit limit}))
 
 (mu/defn query-execution-ids-excluding-database

@@ -216,6 +216,17 @@
                                   :multipart_etags     etags}
                    :content-type :json})))))
 
+(defn- maybe-restart-scheduler!
+  "Start the scheduler again if [[migrate!]] stopped it."
+  [scheduler-stopped?]
+  (when @scheduler-stopped?
+    ;; Need to restore the previous scheduler configuration because the database quartz is pointing at has changed
+    ;; after finishing the dump to h2 migration
+    (app-db.quartz/set-jdbc-backend-properties! (mdb/db-type))
+    (log/info "Restarting scheduler")
+    (task/start-scheduler!)
+    (vreset! scheduler-stopped? false)))
+
 (defn migrate!
   "Migrate this instance to Metabase Cloud.
   Will exit early if migration has been cancelled in any cluster instance.
@@ -225,7 +236,8 @@
   ;; in the same process, so use a random name.
   ;; The docker image process runs in non-root, so write to a dir it can access.
   (let [dump-file (io/file (System/getProperty "java.io.tmpdir")
-                           (str "cloud_migration_dump_" (random-uuid) ".mv.db"))]
+                           (str "cloud_migration_dump_" (random-uuid) ".mv.db"))
+        scheduler-stopped? (volatile! false)]
     (try
       (when retry?
         (set-cloud-migration-state! id :init))
@@ -236,24 +248,24 @@
         (log/info "Cluster detected, waiting for read-only mode to propagate")
         (Thread/sleep (int (* 1.5 setting/cache-update-check-interval-ms))))
       (log/info "Stopping scheduler")
+      (vreset! scheduler-stopped? true)
       (task/stop-scheduler!)
       (log/info "Dumping h2 backup to" (.getAbsolutePath dump-file))
       (set-cloud-migration-progress! id :dump 20)
       (dump-to-h2/dump-to-h2! (.getAbsolutePath dump-file) {:dump-plaintext? true})
+      ;; Update the progress before the read-only-mode check. If the migration was cancelled during the dump, the
+      ;; cancellation sets read-only-mode to false, which would cause the check to fail and record an `:error`
+      ;; state. Calling [[set-cloud-migration-progress!]] first instead throws and preserves the `:cancelled` state.
+      (log/info "Uploading dump to store")
+      (set-cloud-migration-progress! id :upload 50)
       (when-not (cloud-migration.settings/read-only-mode)
         (throw (ex-info "Read-only mode disabled before h2 dump was completed, contents might not be self-consistent!"
                         {:id id})))
       (cloud-migration.settings/read-only-mode! false)
-      (log/info "Uploading dump to store")
-      (set-cloud-migration-progress! id :upload 50)
       (upload migration dump-file)
       (log/info "Notifying store that upload is done")
       (http/put (migration-url external_id "/uploaded"))
-      ;; Need to restore the previous scheduler configuration because the database quartz is pointing at has changed
-      ;; after finishing the dump to h2 migration
-      (app-db.quartz/set-jdbc-backend-properties! (mdb/db-type))
-      (log/info "Restarting scheduler")
-      (task/start-scheduler!)
+      (maybe-restart-scheduler! scheduler-stopped?)
       (log/info "Migration finished")
       (set-cloud-migration-progress! id :done 100)
       (catch Exception e
@@ -265,7 +277,12 @@
             (throw (ex-info "Error performing migration" {} e)))))
       (finally
         (cloud-migration.settings/read-only-mode! false)
-        (io/delete-file dump-file :silently)))))
+        (io/delete-file dump-file :silently)
+        ;; A cancelled or failed migration must not leave the scheduler stopped.
+        (try
+          (maybe-restart-scheduler! scheduler-stopped?)
+          (catch Throwable e
+            (log/error e "Failed to restart the scheduler after the cloud migration")))))))
 
 (defn get-store-migration
   "Calls Store and returns {:external_id ,,, :upload_url ,,,}."

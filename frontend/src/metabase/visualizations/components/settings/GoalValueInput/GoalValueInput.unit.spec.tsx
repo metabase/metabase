@@ -4,8 +4,12 @@ import { useState } from "react";
 
 import {
   setupCardEndpoints,
+  setupForbiddenCardEndpoints,
+  setupForbiddenMeasureEndpoint,
+  setupGetCardEndpoint,
   setupGoalSourceResultsEndpoint,
   setupMeasureEndpoint,
+  setupNotFoundCardEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
@@ -1461,7 +1465,7 @@ describe("GoalValueInput", () => {
         name: "Broken question",
       }),
     ]);
-    fetchMock.get("path:/api/card/15", 403);
+    setupForbiddenCardEndpoints(15);
     setup();
 
     await openMenu();
@@ -1489,7 +1493,7 @@ describe("GoalValueInput", () => {
 
     it("does not show the not-authorized page for a question the user can't access (GDGT-3252)", async () => {
       const cardResponse = Promise.withResolvers<number>();
-      fetchMock.get("path:/api/card/9", () => cardResponse.promise);
+      setupGetCardEndpoint(9, () => cardResponse.promise);
       setup({
         goalSourceResults: {
           card: {
@@ -1520,7 +1524,7 @@ describe("GoalValueInput", () => {
     });
 
     it("does not show the not-authorized page for a measure the user can't access", async () => {
-      fetchMock.get("path:/api/measure/4", 403);
+      setupForbiddenMeasureEndpoint(4);
       setup({
         goalSourceResults: {
           measure: {
@@ -2194,7 +2198,7 @@ function createMultiColumnSourceResults(rows: RowValues[]): GoalSourceResults {
 function setupSlowCardEndpoint(card: Card) {
   const response = defer<void>();
 
-  fetchMock.get(`path:/api/card/${card.id}`, async () => {
+  setupGetCardEndpoint(card.id, async () => {
     await response.promise;
     return card;
   });
@@ -2211,13 +2215,13 @@ async function resolveAndSettle(response: Deferred<void>) {
 }
 
 function setupDeletedCard() {
-  fetchMock.get("path:/api/card/9", 404);
+  setupNotFoundCardEndpoints(9);
 }
 
 function setupSlowDeletedCard() {
   const response = defer<void>();
 
-  fetchMock.get("path:/api/card/9", async () => {
+  setupGetCardEndpoint(9, async () => {
     await response.promise;
     return 404;
   });

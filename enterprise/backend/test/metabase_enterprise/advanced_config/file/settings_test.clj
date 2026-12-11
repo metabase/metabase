@@ -81,6 +81,29 @@
         (is (=? [{:level :warn, :message (u/colorize :yellow "Ignoring unknown setting in config: config-from-file-settings-test-setting-FAKE.")}]
                 (messages)))))))
 
+(defsetting config-from-file-renamed-test-setting
+  "Internal test setting with a deprecated name."
+  :visibility      :internal
+  :encryption      :no
+  :deprecated-name :config-from-file-old-name-test-setting)
+
+(deftest deprecated-setting-name-test
+  (mt/with-temporary-setting-values [config-from-file-renamed-test-setting nil]
+    (testing "a setting given under its deprecated name is applied"
+      (is (= :ok
+             (advanced-config.file/initialize!
+              {:version 1
+               :config  {:settings {:config-from-file-old-name-test-setting "old"}}})))
+      (is (= "old" (config-from-file-renamed-test-setting))))
+    (testing "the current name wins over the deprecated name, in either order"
+      (doseq [settings [{:config-from-file-old-name-test-setting "old"
+                         :config-from-file-renamed-test-setting  "current"}
+                        {:config-from-file-renamed-test-setting  "current"
+                         :config-from-file-old-name-test-setting "old"}]]
+        (setting/set! :config-from-file-renamed-test-setting nil)
+        (advanced-config.file/initialize! {:version 1, :config {:settings settings}})
+        (is (= "current" (config-from-file-renamed-test-setting)))))))
+
 (deftest stub-setting-test
   (testing "A config file that sets a stub Setting stores nothing for it, and its other Settings are applied"
     ;; `agent-api-enabled?` is a stub with no effect since 0.66.0. A config file written for 0.65 can have it.

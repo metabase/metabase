@@ -1,0 +1,47 @@
+import { t } from "ttag";
+
+import { Icon, Stack, Text, Tooltip, UnstyledButton } from "metabase/ui";
+
+import { useIsWideScreen } from "../utils/use-is-wide-screen";
+
+/** What a group preview is, on hover or focus: it runs as a stand-in member. */
+export function GroupPreviewInfo() {
+  const isWide = useIsWideScreen();
+
+  return (
+    <Tooltip
+      multiline
+      position="top"
+      w="20rem"
+      events={{ hover: true, focus: true, touch: true }}
+      label={
+        <Stack gap="sm">
+          <Text fw="bold" c="inherit">{t`A stand-in, not a real user`}</Text>
+          <Text c="inherit">
+            {t`In this group and All internal users only.`}{" "}
+            {t`Where a rule reads an attribute, it uses the value you pick.`}
+          </Text>
+          <Text c="inherit">{t`Real members may see more through their other groups.`}</Text>
+        </Stack>
+      }
+    >
+      <UnstyledButton
+        mih="1.5rem"
+        c="inherit"
+        display="flex"
+        style={{ alignItems: "center", gap: "var(--mantine-spacing-sm)" }}
+        aria-label={isWide ? undefined : t`How it works: group preview`}
+      >
+        <Icon name="info" />
+        <Text
+          component="span"
+          fz="sm"
+          c="inherit"
+          style={{ whiteSpace: "nowrap" }}
+        >
+          {isWide ? t`How group preview works` : t`How it works`}
+        </Text>
+      </UnstyledButton>
+    </Tooltip>
+  );
+}

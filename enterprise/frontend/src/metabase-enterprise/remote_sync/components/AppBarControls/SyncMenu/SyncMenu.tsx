@@ -8,11 +8,12 @@ import {
 
 type SyncMenuProps = {
   branch: string;
+  canPush: boolean;
   onPull: () => void;
   onPush: () => void;
 };
 
-export function SyncMenu({ branch, onPull, onPush }: SyncMenuProps) {
+export function SyncMenu({ branch, canPush, onPull, onPush }: SyncMenuProps) {
   return (
     <Menu position="bottom-start">
       <Menu.Target>
@@ -29,7 +30,7 @@ export function SyncMenu({ branch, onPull, onPush }: SyncMenuProps) {
         </Button>
       </Menu.Target>
       <Menu.Dropdown>
-        <PushMenuItem onClick={onPush} />
+        {canPush && <PushMenuItem onClick={onPush} />}
         <PullMenuItem onClick={onPull} />
       </Menu.Dropdown>
     </Menu>

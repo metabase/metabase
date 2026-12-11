@@ -25,7 +25,8 @@
   excluded-schemas
   fallback-metadata-query
   filtered-syncable-schemas
-  have-select-privilege?]
+  have-select-privilege?
+  nested-field-source?]
  [sql-jdbc.describe-table
   add-table-pks
   database-type->base-type-or-warn

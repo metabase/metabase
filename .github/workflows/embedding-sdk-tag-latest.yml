@@ -9,6 +9,11 @@ on:
         required: true
   workflow_call:
     inputs:
+      runner:
+        description: Runner label for this workflow's job. The caller passes ci-conductor's runner for it.
+        required: false
+        type: string
+        default: ${{ vars.DEFAULT_RUNNER_KEY }}
       version:
         description: "npm version to tag as latest, e.g. 0.61.5"
         type: string
@@ -23,7 +28,7 @@ permissions: {}
 jobs:
   tag-latest:
     name: Tag npm release as latest
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     env:
       VERSION: ${{ inputs.version }}

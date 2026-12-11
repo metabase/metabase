@@ -27,5 +27,4 @@
   last-analytics-checksum
   last-analytics-checksum!]
  [metabase.audit-app.spec
-  skipped-columns
   spec])

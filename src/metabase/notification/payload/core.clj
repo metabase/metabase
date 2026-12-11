@@ -19,6 +19,7 @@
 
 (p/import-vars
  [notification.payload.execute
+  cleanup-parts!
   dashcard-link-card->part
   execute-dashboard
   execute-dashboard-subscription-card

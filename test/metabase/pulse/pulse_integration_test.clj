@@ -11,6 +11,8 @@
    [hickory.core :as hik]
    [hickory.select :as hik.s]
    [metabase.channel.settings :as channel.settings]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.test-util :as notification.tu]
    [metabase.pulse.send :as pulse.send]
    [metabase.pulse.test-util :as pulse.test-util]
@@ -1020,3 +1022,37 @@
           (testing "the dashcard with the toggle off: the flat three-column table"
             (is (= 20 (count flat-rows)))
             (is (every? #(= 3 (count %)) flat-rows))))))))
+
+(deftest self-join-with-remapped-fk-renders-in-dashboard-subscription-test
+  (testing "A question joining a table to itself, with an FK remapped in both copies, renders in a dashboard subscription (#64480)"
+    (mt/dataset test-data
+      (mt/with-column-remappings [orders.user_id people.name]
+        (let [mp       (mt/metadata-provider)
+              orders   (lib.metadata/table mp (mt/id :orders))
+              order-id (lib.metadata/field mp (mt/id :orders :id))
+              user-id  (lib.metadata/field mp (mt/id :orders :user_id))
+              query    (-> (lib/query mp orders)
+                           (lib/with-fields [order-id user-id])
+                           (lib/join (-> (lib/join-clause orders [(lib/= order-id user-id)])
+                                         (lib/with-join-fields [user-id])))
+                           (lib/filter (lib/= order-id 3))
+                           (lib/limit 1))]
+          (mt/with-temp [:model/Card {card-id :id} {:name          "Orders joined to their users' orders"
+                                                    :display       :table
+                                                    :dataset_query query}
+                         :model/Dashboard {dash-id :id} {:name "Self join dashboard"}
+                         :model/DashboardCard {dash-card-id :id} {:dashboard_id dash-id
+                                                                  :card_id      card-id}
+                         :model/Pulse {pulse-id :id :as pulse} {:name         "Test Pulse"
+                                                                :dashboard_id dash-id}
+                         :model/PulseCard _ {:pulse_id          pulse-id
+                                             :card_id           card-id
+                                             :dashboard_card_id dash-card-id}
+                         :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
+                                                                     :pulse_id     pulse-id
+                                                                     :enabled      true}
+                         :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
+                                                         :user_id          (mt/user->id :rasta)}]
+            (testing "each copy of the FK shows the name its own row references"
+              (is (= [[["3" "Hudson Borer" "Lina Heaney"]]]
+                     (run-pulse-and-return-data-tables! pulse))))))))))

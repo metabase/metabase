@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.channel.email.result-attachment :as email.result-attachment]
+   [metabase.channel.shared :as channel.shared]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
@@ -16,7 +17,7 @@
 (set! *warn-on-reflection* true)
 
 (defmacro ^:private with-create-temp-failure! [& body]
-  `(with-redefs [email.result-attachment/create-temp-file! (fn [~'_]
+  `(with-redefs [email.result-attachment/create-temp-file! (fn [~'_ ~'_]
                                                              (throw (IOException. "Failed to write file")))]
      ~@body))
 
@@ -26,7 +27,7 @@
        IOException
        (re-pattern (format "Unable to create temp file in `%s`" (System/getProperty "java.io.tmpdir")))
        (with-create-temp-failure!
-         (#'email.result-attachment/create-temp-file-or-throw! "txt")))))
+         (#'email.result-attachment/create-temp-file-or-throw! (channel.shared/attachment-dir) "txt")))))
 
 (deftest csv-attachment-includes-utf8-bom-test
   (testing "CSV email attachments start with a UTF-8 BOM so they open correctly in Excel (#75875)"
@@ -72,18 +73,18 @@
                                                                       queries))
                                   ;; Sentinel: if execution reaches the streaming path, the perm check passed.
                                   ;; We avoid exercising real CSV streaming machinery in a unit test.
-                                  email.result-attachment/create-temp-file! (fn [_]
+                                  email.result-attachment/create-temp-file! (fn [_ _]
                                                                               (throw (ex-info "PERM-CHECK-PASSED" {})))]
         (testing "passes perm check when subscription creator has download perms (even if card author does not)"
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo
                #"PERM-CHECK-PASSED"
                (email.result-attachment/result-attachment
-                part (first (email.result-attachment/download-levels [part] subscription-creator-id))))
+                part (first (email.result-attachment/download-levels [part] subscription-creator-id)) (channel.shared/attachment-dir)))
               "expected to reach the streaming code path because subscription creator has perms"))
         (testing "drops attachment when the passed creator-id has :no download perms"
           (is (nil? (email.result-attachment/result-attachment
-                     part (first (email.result-attachment/download-levels [part] card-author-id))))
+                     part (first (email.result-attachment/download-levels [part] card-author-id)) (channel.shared/attachment-dir)))
               "expected nil because the passed creator-id has :no download perms"))))))
 
 (deftest download-levels-statement-count-test

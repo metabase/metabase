@@ -40,8 +40,9 @@ export const isGeneratedCardPart = (
   part.part.data.type === "card";
 
 // The error codes whose server-written message the chat shows as is.
-const SERVER_MESSAGE_ERROR_CODES = [
+export const SERVER_MESSAGE_ERROR_CODES = [
   "ai_usage_limit_reached",
+  "permission_denied",
   "ai_provider_billing",
   "ai_provider_rate_limit",
   "ai_provider_auth",

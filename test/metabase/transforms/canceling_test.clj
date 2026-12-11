@@ -4,13 +4,17 @@
    [clojure.test :refer :all]
    [metabase.analytics.prometheus :as prometheus]
    [metabase.analytics.prometheus-test :as prometheus-test]
+   [metabase.config.core :as config]
    [metabase.events.core :as events]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.run-tracking.core :as rt]
    [metabase.test :as mt]
    [metabase.transforms.canceling :as canceling]
    [metabase.transforms.models.transform-run-cancelation :as trc]
    [toucan2.core :as t2])
   (:import
    (java.time OffsetDateTime)
+   (java.util.concurrent Future)
    (org.quartz JobExecutionContext)))
 
 (set! *warn-on-reflection* true)
@@ -141,3 +145,18 @@
             ;; Healthy: success=1, error=0. Buggy (double-count): success=1, error=1.
             (is (prometheus-test/approx= 1 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "success"})))
             (is (== 0 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "error"})))))))))
+
+(deftest heartbeat-keeps-main-app-run-when-worktree-exists-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:transforms-basic}
+      (worktree.tu/with-worktree [_worktree-id]
+        (mt/with-temp [:model/Transform    {transform-id :id} {}
+                       :model/TransformRun {run-id :id}       (assoc run-defaults :transform_id transform-id)]
+          (let [cancel-chan       (a/promise-chan)
+                _                 (canceling/chan-start-run! run-id cancel-chan)
+                ^Future heartbeat (rt/start-heartbeat! canceling/heartbeat-and-reconcile-runs! 60)]
+            (try
+              (is (nil? (first (a/alts!! [cancel-chan (a/timeout 3000)]))))
+              (finally
+                (.cancel heartbeat true)
+                (canceling/chan-end-run! run-id)))))))))

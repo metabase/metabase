@@ -281,6 +281,25 @@
                       (set-all-users! "yes")
                       (is (= "yes" (metabot-perm))))))))))))))
 
+(deftest page-round-trip-test
+  (mt/with-premium-features #{:ai-controls}
+    (testing "PUT of GET's whole list with one value flipped saves, hidden groups' rows included, as AI feature access page sends it"
+      (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "Round Trip Group"}]
+        (doseq [[advanced? flipped-id] [[false (u/the-id (perms/all-users-group))]
+                                        [true group-id]]]
+          (testing (if advanced? "group-level mode" "simple mode")
+            (with-metabot-permissions-snapshot
+              (mt/with-temporary-setting-values [metabot-advanced-permissions advanced?]
+                (let [flip     {"yes" "no" "no" "yes"}
+                      before   (mt/user-http-request :crowberto :get 200 "ee/ai-controls/permissions")
+                      expected (flip (get (group-perm-values before flipped-id) "permission/metabot"))
+                      perms    (for [{:keys [group_id perm_type] :as p} (:permissions before)]
+                                 (cond-> (select-keys p [:group_id :perm_type :perm_value])
+                                   (and (= group_id flipped-id) (= perm_type "permission/metabot"))
+                                   (update :perm_value flip)))
+                      response (mt/user-http-request :crowberto :put 200 "ee/ai-controls/permissions" {:permissions perms})]
+                  (is (= expected (get (group-perm-values response flipped-id) "permission/metabot"))))))))))))
+
 (deftest mode-switch-is-atomic-test
   (mt/with-premium-features #{:ai-controls}
     (testing "a mode switch that fails part way through leaves both the mode and the rows alone"

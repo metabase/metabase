@@ -102,8 +102,8 @@ function setup({
   ordersTable = ORDERS_TABLE,
   schemasGate,
 }: SetupOpts) {
-  [ordersTable, PRODUCTS_TABLE, PEOPLE_TABLE].forEach(
-    setupTableQueryMetadataEndpoint,
+  [ordersTable, PRODUCTS_TABLE, PEOPLE_TABLE].forEach((table) =>
+    setupTableQueryMetadataEndpoint(table),
   );
   // Registered before the database mocks below, so that these routes win.
   setupListDatabaseSchemasEndpoint(SAMPLE_DB_ID, ["PUBLIC"], {

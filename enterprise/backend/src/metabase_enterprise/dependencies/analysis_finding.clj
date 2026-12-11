@@ -8,6 +8,7 @@
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase-enterprise.dependencies.settings :as deps.settings]
+   [metabase-enterprise.dependencies.task.util :as task.util]
    [metabase.dependencies.core :as dependencies]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -84,13 +85,14 @@
                                      [:sequential ::dependencies.schema/pending-status]]
   "Up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write, is missing or is outdated, as
   `{entity-type statuses}`, each with the `stale` count the job clears afterwards."
-  [batch-size :- pos-int?]
+  [batch-size :- pos-int?
+   opts       :- ::dependencies.schema/job-opts]
   (reduce (fn [taken entity-type]
             (let [remaining (- batch-size (reduce + (map count (vals taken))))
                   statuses  (when (pos? remaining)
                               (models.analysis-finding-status/take-pending-analysis-finding-statuses!
                                entity-type remaining models.analysis-finding/*current-analysis-finding-version*
-                               models.dependency/current-dependency-analysis-version))]
+                               models.dependency/current-dependency-analysis-version opts))]
               (cond-> taken
                 (seq statuses) (assoc entity-type statuses))))
           {}
@@ -130,13 +132,14 @@
   "Analyze up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write, is missing or is
   outdated, clearing each one's `stale` count unless a write raised it meanwhile, or counting its failure, returning
   how many it took, the findings of each type stored together, or for each entity when that fails."
-  [batch-size :- pos-int?]
+  [batch-size :- pos-int?
+   opts       :- ::dependencies.schema/job-opts]
   ;; The cache spans the select too: reading an entity attaches a `MetadataProvider` to its query
   ;; (see `metabase.lib-be.models.transforms/transform-query`), so selecting outside the cache gives every entity in
   ;; the batch a private one.
   (let [removed (remove-deleted-statuses! batch-size)]
     (lib-be/with-metadata-provider-cache
-      (let [taken (take-pending-statuses! batch-size)]
+      (let [taken (take-pending-statuses! batch-size opts)]
         (doseq [[entity-type statuses] taken
                 :let [stale    (into {} (map (juxt :entity_id :stale)) statuses)
                       entities (dependencies.db/readable-entities #(dependencies.db/entities entity-type %)
@@ -147,14 +150,16 @@
                                                                     (record-failed-finding! entity-type entity-id e)
                                                                     (record-analysis-failure! entity-type entity-id)))
                       analyses (into {}
-                                     (keep (fn [entity]
-                                             (try
-                                               (let [analyzed (analyze-entity entity)]
-                                                 [(:entity-id analyzed) (:analysis analyzed)])
-                                               (catch Throwable e
-                                                 (handle-analysis-failure! entity-type (:id entity) e)
-                                                 nil))))
-                                     entities)]
+                                     (task.util/keep-in-parallel
+                                      (:threads opts 1)
+                                      (fn [entity]
+                                        (try
+                                          (let [analyzed (analyze-entity entity)]
+                                            [(:entity-id analyzed) (:analysis analyzed)])
+                                          (catch Throwable e
+                                            (handle-analysis-failure! entity-type (:id entity) e)
+                                            nil)))
+                                      entities))]
                 :when (seq analyses)]
           (try
             (store-analyses-and-clear! entity-type stale analyses)

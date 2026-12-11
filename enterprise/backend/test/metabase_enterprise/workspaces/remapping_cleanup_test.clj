@@ -140,6 +140,7 @@
                                     (details  [_ _ _ _]     (throw (ex-info "not used" {})))
                                     (init!    [_ _ _ _]     (throw (ex-info "not used" {})))
                                     (grant!   [_ _ _ _ _]   (throw (ex-info "not used" {})))
+                                    (revoke! [_ _ _ _ _] nil)
                                     (destroy! [_ _ _ _]     (throw (ex-info "warehouse teardown blew up" {}))))]
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo

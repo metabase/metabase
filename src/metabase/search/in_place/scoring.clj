@@ -384,10 +384,18 @@
        :result (assoc result :all-scores all-scores :relevant-scores relevant-scores)})))
 
 (defn compare-score
-  "Compare maps of scores and results. Must return -1, 0, or 1. The score is assumed to be a vector, and will be
-  compared in order."
-  [{score-1 :score} {score-2 :score}]
-  (compare score-1 score-2))
+  "Compare maps of scores and results. Returns a negative number, zero, or a positive number.
+  The score is assumed to be a vector, and will be compared in order.
+  Equal scores are ordered by model, id and model index, so the same search always returns the same order."
+  [{score-1 :score result-1 :result} {score-2 :score result-2 :result}]
+  (let [by-score (compare score-1 score-2)]
+    (if (zero? by-score)
+      ;; Most models have integer ids and some have string ones, and `compare` throws on a number against a string.
+      ;; Indexed entities of two model indexes can share an id, and their model index tells them apart.
+      ;; Reverse the tie comparison so the priority queue keeps the earliest keys.
+      (compare (mapv #(str (% result-2)) [:model :id :model_index_id])
+               (mapv #(str (% result-1)) [:model :id :model_index_id]))
+      by-score)))
 
 (defn top-results
   "Given a reducible collection (i.e., from `jdbc/reducible-query`) and a transforming function for it, applies the

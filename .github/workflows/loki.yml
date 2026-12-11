@@ -3,6 +3,11 @@ name: Loki Visual Regression Testing
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       test-plan-artifact-id:
         description: "ID of this run's test-plan.json artifact, or '' to run the full suite."
         type: string
@@ -13,6 +18,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: loki.yml
+      map: ${{ inputs.runner-map }}
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
@@ -29,7 +42,7 @@ jobs:
       test-plan-artifact-id: ${{ steps.loki-selection.outputs.paths-file && inputs.test-plan-artifact-id || '' }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           sparse-checkout: |
             .github
@@ -49,7 +62,7 @@ jobs:
 
   visual-test:
     name: loki-run
-    needs: [gate, story-selection]
+    needs: [gate, story-selection, runners]
     # `!cancelled()` so a skipped selection (no plan) still runs every story. A missing job output
     # compares equal to '0' in GitHub expressions, so an empty selection is marked with a
     # non-numeric value.
@@ -57,7 +70,7 @@ jobs:
       ${{ !cancelled() && needs.gate.outputs.run == 'true'
       && needs.story-selection.result != 'failure'
       && needs.story-selection.outputs.selection != 'empty' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['loki - visual-test'] }}
     timeout-minutes: 30
     services:
       docker:
@@ -73,7 +86,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare frontend environment
         uses: ./.github/actions/prepare-frontend

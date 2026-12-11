@@ -6,6 +6,7 @@
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.set :as set]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
@@ -27,7 +28,7 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
-   (java.sql ResultSet Connection)))
+   (java.sql Connection ResultSet SQLException SQLSyntaxErrorException)))
 
 (set! *warn-on-reflection* true)
 
@@ -324,7 +325,10 @@
                            (when (< n probe-errors)
                              (probe-error-fn conn' sql))))
                        driver/query-canceled? (constantly query-canceled)]
-           [(sql-jdbc.sync/have-select-privilege? driver/*driver* conn schema table-name)
+           [(try
+              (sql-jdbc.sync/have-select-privilege? driver/*driver* conn schema table-name)
+              (catch SQLException e
+                e))
             @select-probes]))))))
 
 (deftest retry-have-select-privilege-test
@@ -345,14 +349,87 @@
                                                                           (throw (ex-info "not connection closed error" {}))))]
           (is (false? result))
           (is (= 1 probes))))
-      (testing "we won't retry syncing a table more than once if the connection is closed"
+      (testing "we won't retry syncing a table more than once, and throw if the connection is still closed (#61709)"
         (let [[result probes] (run-retry-have-select-privilege! 3 false probe-error-fn)]
-          (is (false? result))
+          (is (instance? SQLException result))
           (is (= 2 probes))))
       (testing "we won't retry syncing a table if the probe query was canceled"
         (let [[result probes] (run-retry-have-select-privilege! 3 true probe-error-fn)]
           (is (true? result))
           (is (= 1 probes)))))))
+
+(deftest sync-keeps-tables-when-select-probe-loses-connection-test
+  (mt/test-drivers (mt/normal-driver-select
+                    {:+parent :sql-jdbc
+                     :+fns [#(identical? (get-method sql-jdbc.sync/have-select-privilege? :sql-jdbc)
+                                         (get-method sql-jdbc.sync/have-select-privilege? %))
+                            #(identical? (get-method driver/describe-database* :sql-jdbc)
+                                         (get-method driver/describe-database* %))]
+                     :-features [:table-privileges]})
+    (mt/with-temp-copy-of-db
+      (let [table-name        (t2/select-one-fn :name :model/Table :id (mt/id :venues))
+            probe             (mt/original-fn #'sql-jdbc.describe-database/execute-select-probe-query)
+            sync!             (fn [before-table-probe]
+                                (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/execute-select-probe-query
+                                                            (fn [driver conn [sql :as query]]
+                                                              (when (str/includes? sql table-name)
+                                                                (before-table-probe conn))
+                                                              (probe driver conn query))]
+                                  (sync/sync-db-metadata! (mt/id))))
+            sync-tables-error (fn [results]
+                                (some (fn [[step-name {:keys [throwable]}]]
+                                        (when (= "sync-tables" step-name)
+                                          throwable))
+                                      (:steps results)))
+            active?           #(t2/select-one-fn :active :model/Table :id (mt/id :venues))]
+        (testing "a probe whose connection is closed on every attempt, while new connections open, reports no SELECT privileges"
+          (let [results (sync! (fn [^Connection conn]
+                                 (.close conn)))]
+            (is (nil? (sync-tables-error results)))
+            (is (false? (active?)))))
+        (testing "a probe whose connection is closed once is retried on a fresh connection"
+          (let [closed? (volatile! false)
+                results (sync! (fn [^Connection conn]
+                                 (when-not @closed?
+                                   (vreset! closed? true)
+                                   (.close conn))))]
+            (is (nil? (sync-tables-error results)))
+            (is (true? (active?)))))
+        (testing "a probe whose connection is closed while no new connection opens fails table sync and keeps the table active (#61709)"
+          (let [outage?     (volatile! false)
+                data-source (mt/original-fn #'sql-jdbc.execute/do-with-resolved-connection-data-source)
+                results     (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
+                                                        (fn [driver db options]
+                                                          (when @outage?
+                                                            (throw (SQLException. "Connection refused" "08001")))
+                                                          (data-source driver db options))]
+                              (sync! (fn [^Connection conn]
+                                       (vreset! outage? true)
+                                       (.close conn))))]
+            (is (instance? SQLException (sync-tables-error results)))
+            (is (true? (active?)))))
+        (testing "a probe whose connection is closed by an outage that ends before the reachability check keeps the table active"
+          (let [outage?     (volatile! false)
+                probes      (volatile! 0)
+                data-source (mt/original-fn #'sql-jdbc.execute/do-with-resolved-connection-data-source)
+                results     (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
+                                                        (fn [driver db options]
+                                                          (when @outage?
+                                                            (throw (SQLException. "Connection refused" "08001")))
+                                                          (data-source driver db options))]
+                              (sync! (fn [^Connection conn]
+                                       (case (long (vswap! probes inc))
+                                         1 (do (vreset! outage? true)
+                                               (.close conn))
+                                         2 (vreset! outage? false)
+                                         nil))))]
+            (is (nil? (sync-tables-error results)))
+            (is (true? (active?)))))
+        (testing "a probe that fails on an open connection reports no SELECT privileges"
+          (let [results (sync! (fn [_conn]
+                                 (throw (SQLSyntaxErrorException. "SELECT command denied" "42000" 1142))))]
+            (is (nil? (sync-tables-error results)))
+            (is (false? (active?)))))))))
 
 (deftest describe-database-tables-probe-inside-resilient-context-test
   (mt/test-drivers (mt/normal-driver-select

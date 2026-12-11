@@ -12,6 +12,16 @@
   (:require
    [metabase.premium-features.core :refer [defenterprise]]))
 
+(defenterprise now
+  "The time to give a record, for a time that is read at one moment and stored at a later one: the app database's
+  time now, which is the clock of every time in these records and of the `created_at` and `finished_at` of the
+  turn's MetabotMessage. Nil when the app database gave none.
+
+  In OSS, this is nil: nothing is recorded, so nothing is read."
+  metabase-enterprise.metabot.call-records
+  []
+  nil)
+
 (defenterprise record-llm-call-start!
   "Record the start of attempt number `attempt` of the LLM call that `tracking-opts` describes. Returns the id of the
   MetabotLlmCall, or nil when nothing was recorded.
@@ -32,8 +42,8 @@
   - `:retry-delay-ms`: the wait before the next attempt
   - `:finish-reason`: why the provider stopped
   - `:usage-log-id`: the id of the AiUsageLog that holds the tokens of the call's usage part
-  - `:finished-at`: when the provider's stream ended, before the tools the call made ran to their end. The end is
-    the time of this call when it is absent.
+  - `:finished-at`: when the provider's stream ended, before the tools the call made ran to their end, from [[now]].
+    The end is the time of this call when it is absent.
 
   In OSS, this is a no-op."
   metabase-enterprise.metabot.call-records
@@ -55,7 +65,7 @@
 
   - `:status`: `\"skipped\"` for a call that did not run, `\"error\"` for a call that threw. Absent for a call that
     returned, whose status then comes from `:result`.
-  - `:started-at`: when the tool started to run
+  - `:started-at`: when the tool started to run, from [[now]]
   - `:result`: what the tool returned. A failed call stores, as `output`, the error text that the tool part in
     `metabot_message.data` stores.
   - `:error-class`: the class of a failure that `:result` does not hold

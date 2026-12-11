@@ -3,9 +3,11 @@ import fetchMock from "fetch-mock";
 import type { ComponentProps } from "react";
 
 import {
+  createMockMetabotChainOfThoughtPart,
   createMockMetabotConversationDetail,
   createMockMetabotMessage,
   createMockMetabotTextMessage,
+  createMockMetabotTextPart,
   createMockMetabotToolCallPart,
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
@@ -154,6 +156,166 @@ describe("AgentMessage", () => {
     );
 
     expect(screen.queryByTestId("picker")).not.toBeInTheDocument();
+  });
+
+  describe("reply duration", () => {
+    const text = () => createMockMetabotTextPart({ message: "the answer" });
+    const toolBlock = () =>
+      createMockMetabotChainOfThoughtPart({
+        steps: [
+          { kind: "tool", id: "t1", name: "analyze_data", status: "ended" },
+        ],
+      });
+    const queryDuration = () => screen.queryByTestId("metabot-reply-duration");
+
+    it("shows how long the server worked on a finished reply", () => {
+      setup({ parts: [text()], elapsedMs: 21000 });
+
+      expect(queryDuration()).toHaveTextContent("Worked for 21 seconds");
+    });
+
+    it("shows minutes and seconds for a long reply", () => {
+      setup({ parts: [text()], elapsedMs: 696000 });
+
+      expect(queryDuration()).toHaveTextContent(
+        "Worked for 11 minutes 36 seconds",
+      );
+    });
+
+    it("drops the seconds on an even minute", () => {
+      setup({ parts: [text()], elapsedMs: 60000 });
+
+      expect(queryDuration()).toHaveTextContent("Worked for 1 minute");
+    });
+
+    it("rolls a reply under 5 seconds up to Worked briefly", () => {
+      setup({ parts: [text()], elapsedMs: 3400 });
+
+      expect(queryDuration()).toHaveTextContent("Worked briefly");
+    });
+
+    it("shows one duration for a reply with several chain of thought blocks", () => {
+      setup({
+        parts: [toolBlock(), text(), toolBlock(), text()],
+        elapsedMs: 21000,
+      });
+
+      expect(screen.getAllByTestId("metabot-chain-of-thought")).toHaveLength(2);
+      expect(screen.getAllByText("Worked on it")).toHaveLength(2);
+      expect(screen.getAllByTestId("metabot-reply-duration")).toHaveLength(1);
+    });
+
+    it("shows the duration of a reply that errored after it showed work", () => {
+      setup({
+        parts: [toolBlock()],
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 9000,
+      });
+
+      expect(queryDuration()).toHaveTextContent("Worked for 9 seconds");
+    });
+
+    it("shows the duration after the steps of a reply that errored after text and steps", () => {
+      setup({
+        parts: [text(), toolBlock()],
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 9000,
+      });
+
+      const steps = screen.getByTestId("metabot-chain-of-thought");
+      const duration = screen.getByTestId("metabot-reply-duration");
+      expect(duration).toHaveTextContent("Worked for 9 seconds");
+      expect(
+        steps.compareDocumentPosition(duration) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("keeps the duration under the text of a reply that errored after text and only hidden steps", () => {
+      setup({
+        parts: [
+          text(),
+          createMockMetabotChainOfThoughtPart({
+            steps: [
+              { kind: "tool", id: "t1", name: "load_skill", status: "ended" },
+            ],
+          }),
+        ],
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 9000,
+      });
+
+      const [textMessage] = screen.getAllByTestId("metabot-chat-message");
+      expect(
+        within(textMessage).getByTestId("metabot-reply-duration"),
+      ).toHaveTextContent("Worked for 9 seconds");
+    });
+
+    it("shows no duration on a reply that errored before it showed anything", () => {
+      setup({
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 300,
+      });
+
+      expect(screen.getByTestId("metabot-chat-message")).toBeInTheDocument();
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("shows no duration on a reply that errored after only hidden steps", () => {
+      setup({
+        parts: [
+          createMockMetabotChainOfThoughtPart({
+            steps: [
+              { kind: "tool", id: "t1", name: "load_skill", status: "ended" },
+            ],
+          }),
+        ],
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 9000,
+      });
+
+      expect(screen.getByText(/Something went wrong/)).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("metabot-chain-of-thought"),
+      ).not.toBeInTheDocument();
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("shows no duration when the server sent none", () => {
+      setup({ parts: [text()] });
+
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("shows no duration while the reply is streaming", () => {
+      setup({ parts: [text()], elapsedMs: 21000 }, { isStreaming: true });
+
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("shows no duration on a stopped reply", () => {
+      setup({
+        parts: [text()],
+        status: { type: "aborted" },
+        elapsedMs: 21000,
+      });
+
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("shows no duration in a read-only conversation", () => {
+      setup({ parts: [text()], elapsedMs: 21000 }, { readonly: true });
+
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("renders nothing for a done reply with no visible parts", () => {
+      setup({ parts: [createMockMetabotToolCallPart()], elapsedMs: 21000 });
+
+      expect(
+        screen.queryByTestId("metabot-chat-message"),
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe("feedback controls", () => {

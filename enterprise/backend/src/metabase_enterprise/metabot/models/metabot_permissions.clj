@@ -72,7 +72,7 @@
 
 (defn- permission-changes
   "The value of each `[group-id perm-type]` pair after applying `permissions` in order to the `stored` rows by pair,
-  and the pairs each permission changed, in order."
+  where a pair without a row has its default value, and the pairs each permission changed, in order."
   [stored permissions]
   (reduce (fn [acc {:keys [group_id perm_type perm_value]}]
             (let [k [group_id perm_type]]
@@ -81,7 +81,12 @@
                 (-> acc
                     (assoc-in [:values k] perm_value)
                     (update :changed conj k)))))
-          {:values (update-vals stored :perm_value) :changed []}
+          {:values  (into (update-vals stored :perm_value)
+                          (for [{:keys [group_id perm_type]} permissions
+                                :let  [k [group_id perm_type]]
+                                :when (not (stored k))]
+                            [k (scope/perm-type-defaults perm_type)]))
+           :changed []}
           permissions))
 
 (mu/defn set-metabot-permissions!

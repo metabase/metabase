@@ -11,7 +11,13 @@ import {
   setupPermissionMembershipEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
-import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import {
+  act,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { openSaveDialog } from "metabase/utils/dom";
@@ -529,7 +535,10 @@ describe("ConversationDetailPage", () => {
       conversation: {
         ...createConversation([
           userMessage("u1", null, "search orders"),
-          agentMessage("a1", "u1", toolCallPart("a1"), "found 3 orders"),
+          {
+            ...agentMessage("a1", "u1", toolCallPart("a1"), "found 3 orders"),
+            elapsedMs: 10500,
+          },
         ]),
         duration_ms: 10500,
         timings: [
@@ -565,6 +574,10 @@ describe("ConversationDetailPage", () => {
       screen.queryByTestId("metabot-message-timing"),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/Worked for/)).not.toBeInTheDocument();
+    // the chat's own duration label stays out of the read-only conversation
+    expect(
+      screen.queryByTestId("metabot-reply-duration"),
+    ).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByText("search"));
 
@@ -972,8 +985,17 @@ describe("ConversationDetailPage", () => {
     const DOWNLOAD_BUTTON = { name: "Download JSON" };
 
     beforeEach(() => {
+      jest.useFakeTimers();
       jest.mocked(openSaveDialog).mockClear();
     });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    function setupUser() {
+      return userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    }
 
     // jsdom's Blob has no .text()
     function readBlobText(blob: Blob): Promise<string> {
@@ -989,6 +1011,9 @@ describe("ConversationDetailPage", () => {
       await waitFor(() => {
         expect(button).not.toHaveAttribute("data-loading");
       });
+      // Mantine removes the button loader in a timed transition after loading
+      // stops. Run it now, or it updates state after the test ends.
+      await act(() => jest.runAllTimersAsync());
       expect(button).toBeEnabled();
     }
 
@@ -1025,7 +1050,7 @@ describe("ConversationDetailPage", () => {
       });
 
       const button = await screen.findByRole("button", DOWNLOAD_BUTTON);
-      await userEvent.click(button);
+      await setupUser().click(button);
 
       await waitForDownloadToFinish(button);
       expect(openSaveDialog).toHaveBeenCalledTimes(1);
@@ -1044,7 +1069,7 @@ describe("ConversationDetailPage", () => {
       setup({ conversation: CONVERSATION });
       const button = await screen.findByRole("button", DOWNLOAD_BUTTON);
 
-      await userEvent.hover(button);
+      await setupUser().hover(button);
 
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
         "The file may contain personal data about the conversation's users and rows from connected databases.",
@@ -1060,7 +1085,7 @@ describe("ConversationDetailPage", () => {
         response.promise,
       );
 
-      await userEvent.click(button);
+      await setupUser().click(button);
       await waitFor(() => {
         expect(button).toHaveAttribute("data-loading", "true");
       });
@@ -1076,7 +1101,7 @@ describe("ConversationDetailPage", () => {
       const button = await screen.findByRole("button", DOWNLOAD_BUTTON);
       setupMetabotConversationEndpointError(CONVERSATION.conversation_id);
 
-      await userEvent.click(button);
+      await setupUser().click(button);
 
       expect(
         await screen.findByText("Couldn't export the conversation"),

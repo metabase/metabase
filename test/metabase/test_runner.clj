@@ -116,7 +116,18 @@
            "test/"
            (-> ns-prefix (str/replace "." "/") (str/replace "-" "_"))))))
 
+(defn- read-skipped-tests
+  "Read the `ns/var` names in `file`, one per line, ignoring blank lines."
+  [file]
+  (into #{}
+        (comp (map str/trim) (remove str/blank?))
+        (str/split-lines (slurp file))))
+
 (defn parse-options
+  "Merge `options` into the defaults and expand the Metabase-only options.
+
+  The `:module` or `:modules` option selects the test directories of those modules.
+  The `:skip-tests-file` option names a file of `ns/var` names, one per line, which hawk ignores."
   [options]
   (let [base (merge (default-options) options)]
     (cond-> base
@@ -125,7 +136,12 @@
                                        (:module options) (conj (:module options))
                                        (:modules options) (into (:modules options)))]
                          (module-folders modules)))
-          (dissoc :modules)))))
+          (dissoc :modules))
+
+      ;; CI resumes a run that stopped before the end this way, without repeating the tests that already passed.
+      (:skip-tests-file options)
+      (-> (update-in [:ignored :vars] (fnil into #{}) (read-skipped-tests (:skip-tests-file options)))
+          (dissoc :skip-tests-file)))))
 
 (comment
   (parse-options {:modules '[sql-parsing]})

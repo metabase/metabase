@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [metabase-enterprise.serialization.v2.protocols :as protocols]
    [metabase.serialization.core :as serialization]
+   [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
    [java.io OutputStream]
@@ -25,7 +26,7 @@
   "Create a streaming tar.gz storage backend writing to `output`."
   [^OutputStream output ^String dirname]
   (let [gzip (GzipCompressorOutputStream. output (doto (GzipParameters.)
-                                                   (.setModificationTime (System/currentTimeMillis))))
+                                                   (.setModificationTime (u/now-epoch-ms))))
         tar  (TarArchiveOutputStream. gzip 512 "UTF-8")]
     (.setLongFileMode tar TarArchiveOutputStream/LONGFILE_POSIX)
     (.setBigNumberMode tar TarArchiveOutputStream/BIGNUMBER_POSIX)

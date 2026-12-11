@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.config.core :as config]
+   [metabase.driver :as driver]
    [metabase.driver.mongo.connection :as mongo.connection]
    [metabase.driver.mongo.database :as mongo.db]
    [metabase.driver.mongo.util :as mongo.util]
@@ -53,6 +54,24 @@
     (is (true? (#'mongo.db/fqdn? "replica-01.db.mongo.com")))
     (is (false? (#'mongo.db/fqdn? "localhost")))
     (is (false? (#'mongo.db/fqdn? "localhost.localdomain")))))
+
+(deftest ^:parallel validate-db-details-test
+  (testing "DNS SRV on a host that is not fully qualified, and a connection URI with no database, are refused"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                          #"Using DNS SRV requires a FQDN for host"
+                          (driver/validate-db-details! :mongo (assoc mock-details :host "localhost"))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                          #"No database name specified in URI\."
+                          (driver/validate-db-details! :mongo {:use-conn-uri true
+                                                               :conn-uri     "mongodb://db.example.com:27017"}))))
+  (testing "other details are accepted"
+    (is (nil? (driver/validate-db-details! :mongo mock-details)))
+    (is (nil? (driver/validate-db-details! :mongo {:use-conn-uri true
+                                                   :conn-uri     "mongodb://db.example.com:27017/datadb"}))))
+  (testing "a `mongodb+srv://` URI is checked without a DNS lookup, which a host label over 63 characters would fail"
+    (is (nil? (driver/validate-db-details! :mongo {:use-conn-uri true
+                                                   :conn-uri     (str "mongodb+srv://" (str/join (repeat 64 "a"))
+                                                                      ".example.com/datadb")})))))
 
 (deftest ^:parallel srv-conn-str-test
   (let [db-details {:user "test-user"
@@ -148,7 +167,7 @@
     (testing "make sure that invalid additional options throw an Exception"
       (is (thrown-with-msg?
            IllegalArgumentException
-           #"No match for read preference of ternary"
+           #"invalid value for 'readpreference'"
            (-> mock-details
                (assoc :additional-options "readPreference=ternary")
                mongo.connection/db-details->mongo-client-settings))))))
@@ -205,3 +224,94 @@
             settings (mongo.connection/db-details->mongo-client-settings db-details)]
         (is (= "$ : / ? # [ ] @"
                (.getApplicationName settings)))))))
+
+(deftest disallowed-connection-parameters-checked-before-connecting-test
+  (mt/initialize-if-needed! :db)
+  (doseq [[message details]
+          [[#"^Potentially dangerous keys in connection string$"
+            {:use-conn-uri true :conn-uri "mongodb://db.example.com/db?proxyHost=10.0.0.5&proxyPort=1080"}]
+           [#"^Potentially dangerous keys in connection string$"
+            {:use-conn-uri true :conn-uri "mongodb://db.example.com/db?authMechanism=MONGODB-OIDC"}]
+           [#"^Potentially dangerous keys in additional options$"
+            {:host "db.example.com" :dbname "db" :additional-options "proxyHost=10.0.0.5&proxyPort=1080"}]
+           [#"^Potentially dangerous keys in additional options$"
+            {:host "db.example.com" :dbname "db" :additional-options "authMechanism=MONGODB-OIDC"}]]]
+    (testing (pr-str details)
+      (let [client-created? (atom false)]
+        (mt/with-dynamic-fn-redefs [mongo.util/mongo-client (fn [_settings]
+                                                              (reset! client-created? true)
+                                                              (throw (ex-info "client created" {})))]
+          (testing "when a connection is tested"
+            (is (thrown-with-msg?
+                 clojure.lang.ExceptionInfo message
+                 (driver.u/can-connect-with-details? :mongo details :throw-exceptions))))
+          (testing "when a connection is opened for a stored Database"
+            (is (thrown-with-msg?
+                 clojure.lang.ExceptionInfo message
+                 (mongo.connection/with-mongo-client [_client {:lib/type :metadata/database
+                                                               :id       Integer/MAX_VALUE
+                                                               :engine   :mongo
+                                                               :details  details}]
+                   ::reached))))
+          (is (false? @client-created?)))))))
+
+(deftest details-without-disallowed-connection-parameters-reach-the-client-test
+  (doseq [details [{:use-conn-uri true :conn-uri "mongodb://user:pw@db.example.com/db?authSource=admin"}
+                   {:host "db.example.com" :dbname "db" :additional-options "replicaSet=rs0"}]]
+    (testing (pr-str details)
+      (mt/with-dynamic-fn-redefs [mongo.util/mongo-client (fn [_settings]
+                                                            (throw (ex-info "client created" {})))]
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo #"client created"
+             (mongo.connection/with-mongo-client [_client details]
+               ::reached)))))))
+
+(deftest disallowed-conn-uri-is-saved-but-refused-on-connect-test
+  (let [details {:use-conn-uri true :conn-uri "mongodb://db.example.com/db?proxyHost=10.0.0.5&proxyPort=1080"}]
+    (mt/with-temp [:model/Database db {:engine :mongo :details details}]
+      (mt/with-dynamic-fn-redefs [mongo.util/mongo-client (fn [_settings]
+                                                            (throw (ex-info "client created" {})))]
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo #"^Potentially dangerous keys in connection string$"
+             (mongo.connection/with-mongo-client [_client (:id db)]
+               ::reached)))))))
+
+(defn- refused-connection-parameter [details]
+  (try
+    (#'mongo.connection/check-connection-parameters details)
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      (:disallowed-key (ex-data e)))))
+
+(deftest ^:parallel disallowed-connection-parameters-in-conn-uri-test
+  (testing "every spelling the Mongo client honours is refused"
+    (are [options expected] (= expected (refused-connection-parameter
+                                         {:use-conn-uri true
+                                          :conn-uri     (str "mongodb://user:pw@db.example.com:27017/db?" options)}))
+      "proxyHost=10.0.0.5&proxyPort=1080"                 "proxyHost"
+      "PROXYHOST=10.0.0.5"                                "proxyHost"
+      "ssl=false;proxyHost=10.0.0.5"                      "proxyHost"
+      "authMechanism=MONGODB-OIDC"                        "MONGODB-OIDC"
+      "authSource=admin&authMechanism=MONGODB-OIDC&authMechanismProperties=ENVIRONMENT:azure,TOKEN_RESOURCE:x"
+      "MONGODB-OIDC"
+      "authMechanism=MONGODB%2DOIDC"                      "MONGODB-OIDC"
+      "authMechanism=%4DONGODB-OIDC"                      "MONGODB-OIDC"))
+  (testing "with no database in the path"
+    (is (= "proxyHost" (refused-connection-parameter
+                        {:use-conn-uri true :conn-uri "mongodb://db.example.com/?proxyHost=10.0.0.5"}))))
+  (testing "an ordinary connection string is accepted"
+    (are [conn-uri] (nil? (refused-connection-parameter {:use-conn-uri true :conn-uri conn-uri}))
+      "mongodb://db.example.com/db"
+      "mongodb://user:pw@a.example.com:27017,b.example.com:27017/db?authSource=admin&replicaSet=rs0&tls=true"
+      "mongodb+srv://user:pw@cluster.example.com/db?retryWrites=true&w=majority&authMechanism=SCRAM-SHA-256"
+      "mongodb://proxyHost:MONGODB-OIDC@db.example.com/db?authSource=admin"))
+  (testing "a connection string that is not in use is not searched"
+    (is (nil? (refused-connection-parameter
+               {:host "db.example.com" :dbname "db" :conn-uri "mongodb://db.example.com/db?proxyHost=10.0.0.5"}))))
+  (testing "additional options are refused, whether or not the connection string is in use"
+    (doseq [details [{:host "db.example.com" :dbname "db"}
+                     {:use-conn-uri true :conn-uri "mongodb://db.example.com/db?authSource=admin"}]]
+      (are [options expected] (= expected (refused-connection-parameter
+                                           (assoc details :additional-options options)))
+        "proxyHost=10.0.0.5"         "proxyHost"
+        "authMechanism=MONGODB-OIDC" "MONGODB-OIDC"))))

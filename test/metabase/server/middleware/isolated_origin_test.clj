@@ -83,7 +83,12 @@
         (is (= 404 (:status (run forged)))))
       (testing "and a proxy that forwards the isolated origin is still honored"
         (is (= 404 (:status (run (assoc-in (req "metabase-internal:3000" "/auth/sso")
-                                           [:headers "x-forwarded-host"] "apps.example.com")))))))))
+                                           [:headers "x-forwarded-host"] "apps.example.com"))))))
+      (testing "nor one that a proxy rewriting Host appends the isolated origin to"
+        (doseq [uri ["/auth/sso" "/api/session" "/api/session/properties" "/api/user/current"]]
+          (is (= 404 (:status (run (assoc-in (req "metabase-internal:3000" uri)
+                                             [:headers "x-forwarded-host"] "mb.example.com, apps.example.com"))))
+              uri))))))
 
 (deftest main-host-redirects-the-doc-test
   (with-isolated-origin

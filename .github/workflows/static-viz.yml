@@ -9,6 +9,11 @@ name: Static viz
 on:
   workflow_call:
     inputs:
+      runner:
+        description: Runner label for this workflow's job. The caller passes ci-conductor's runner for it.
+        required: false
+        type: string
+        default: ${{ vars.DEFAULT_RUNNER_KEY }}
       editions:
         description: JSON array of the editions to build.
         required: false
@@ -18,13 +23,13 @@ on:
 jobs:
   build:
     name: Build static viz (${{ matrix.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
     strategy:
       matrix:
         edition: ${{ fromJSON(inputs.editions) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       # Needed for shadow-cljs.

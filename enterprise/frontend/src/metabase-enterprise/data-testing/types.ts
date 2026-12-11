@@ -3,14 +3,16 @@ import type { ComponentType } from "react";
 
 import type * as Urls from "metabase/urls";
 import type {
+  ActionTest,
+  CardTest,
   DataTestId,
   DataTestRun,
   DataTestType,
+  MeasureTest,
   RunTransformTestResponse,
+  SegmentTest,
   TransformTest,
 } from "metabase-types/api";
-
-import type { DataTestRunTriggeredFrom } from "./analytics";
 
 /** The fields of a test that the pages of every test type show. */
 export type DataTest = {
@@ -26,11 +28,19 @@ export type DataTestSubjectId = number;
 /** The test of each test type, as its API returns it. */
 export type DataTestByType = {
   transform: TransformTest;
+  card: CardTest;
+  segment: SegmentTest;
+  action: ActionTest;
+  measure: MeasureTest;
 };
+
+export type DataTestTab = "overview" | "runs";
 
 export type DataTestQueryResult<T> = {
   data?: T;
+  currentData?: T;
   isLoading: boolean;
+  isFetching: boolean;
   error?: unknown;
 };
 
@@ -44,6 +54,11 @@ export type DataTestRunMutation = readonly [
   { isLoading: boolean },
 ];
 
+export type DataTestUrls<T extends DataTest> = {
+  getTestUrl: (test: T) => string;
+  getTestRunsUrl: (test: T, params?: Urls.DataTestRunListParams) => string;
+};
+
 export type DataTestReadOnlyResult = {
   readOnly: boolean;
   isLoading: boolean;
@@ -52,27 +67,27 @@ export type DataTestReadOnlyResult = {
 
 /**
  * What the generic data test pages need from one test type: its API hooks,
- * URLs, permissions, analytics, copy, and the parts of its pages that show
+ * URLs, permissions, copy, and the parts of its pages that show
  * type-specific data.
  */
 export type DataTestTypeDefinition<T extends DataTest> = {
-  useGetTestQuery: (testId: DataTestId | SkipToken) => DataTestQueryResult<T>;
+  useGetTestQuery: (
+    testId: DataTestId | SkipToken,
+    options?: { pollingInterval?: number },
+  ) => DataTestQueryResult<T>;
   useListTestsQuery: (
     subjectId: DataTestSubjectId | SkipToken,
   ) => DataTestQueryResult<T[]>;
   useRunTestMutation: (options?: {
     fixedCacheKey?: string;
   }) => DataTestRunMutation;
-  useReadOnly: (
-    subjectId: DataTestSubjectId | SkipToken,
-  ) => DataTestReadOnlyResult;
+  useReadOnly: (opts: {
+    subjectId: DataTestSubjectId | SkipToken;
+    tests: readonly T[];
+  }) => DataTestReadOnlyResult;
   getSubjectId: (test: T) => DataTestSubjectId;
-  getTestUrl: (test: T) => string;
-  getTestRunsUrl: (test: T, params?: Urls.DataTestRunListParams) => string;
-  trackManualRun: (opts: {
-    testId: DataTestId;
-    triggeredFrom: DataTestRunTriggeredFrom;
-  }) => void;
+  useTestUrls: () => DataTestUrls<T>;
+  testType: DataTestType;
   getListLabel: () => string;
   getRunDescription: () => string;
   SubjectLink: ComponentType<{ test: T }>;

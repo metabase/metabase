@@ -14,6 +14,10 @@ export function accountNotifications() {
   return "/account/notifications";
 }
 
+export function gettingStarted() {
+  return "/getting-started";
+}
+
 export function unauthorized() {
   return "/unauthorized";
 }

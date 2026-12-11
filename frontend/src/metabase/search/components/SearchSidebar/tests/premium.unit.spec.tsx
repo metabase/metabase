@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 
 import { screen, within } from "__support__/ui";
 import type { URLSearchFilterQueryParams } from "metabase/common/search/types";
+import { reinitialize } from "metabase/plugins";
 import type { SearchSidebarSetupOptions } from "metabase/search/components/SearchSidebar/tests/setup";
 import { setup } from "metabase/search/components/SearchSidebar/tests/setup";
 import { createMockTokenFeatures } from "metabase-types/api/mocks";
@@ -15,18 +16,20 @@ const setupPremium = async (opts?: SearchSidebarSetupOptions) => {
 };
 
 describe("SearchFilterSidebar", () => {
-  it("renders `Verified` filter", async () => {
+  afterEach(reinitialize);
+
+  it("renders `Curated` filter", async () => {
     await setupPremium();
 
-    expect(screen.getByTestId("verified-search-filter")).toBeInTheDocument();
+    expect(screen.getByTestId("curated-search-filter")).toBeInTheDocument();
   });
 
-  it("should turn on the `Verified` filter", async () => {
+  it("should turn on `Curated` filter", async () => {
     const onChange = jest.fn<void, [URLSearchFilterQueryParams]>();
     await setupPremium({ value: { search_native_query: "true" }, onChange });
 
     const toggle = within(
-      screen.getByTestId("verified-search-filter"),
+      screen.getByTestId("curated-search-filter"),
     ).getByRole("switch");
     expect(toggle).not.toBeChecked();
 
@@ -34,24 +37,33 @@ describe("SearchFilterSidebar", () => {
 
     expect(onChange).toHaveBeenCalledWith({
       search_native_query: "true",
-      verified: "true",
+      curated: "true",
     });
   });
 
-  it("should hydrate the `Verified` filter from the URL and turn it off", async () => {
+  it("should hydrate `Curated` filter from URL and turn it off", async () => {
     const onChange = jest.fn<void, [URLSearchFilterQueryParams]>();
     await setupPremium({
-      value: { search_native_query: "true", verified: "true" },
+      value: { search_native_query: "true", curated: "true" },
       onChange,
     });
 
     const toggle = within(
-      screen.getByTestId("verified-search-filter"),
+      screen.getByTestId("curated-search-filter"),
     ).getByRole("switch");
     expect(toggle).toBeChecked();
 
     await userEvent.click(toggle);
 
     expect(onChange).toHaveBeenCalledWith({ search_native_query: "true" });
+  });
+
+  it("renders `Curated` filter with only remote_sync plugin", async () => {
+    setup({
+      tokenFeatures: createMockTokenFeatures({ remote_sync: true }),
+      enterprisePlugins: ["remote_sync"],
+    });
+
+    expect(screen.getByTestId("curated-search-filter")).toBeInTheDocument();
   });
 });

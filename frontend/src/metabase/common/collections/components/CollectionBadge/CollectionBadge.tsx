@@ -1,8 +1,8 @@
 import { useGetCollectionQuery } from "metabase/api";
+import { isRegularCollection } from "metabase/common/collections/utils";
 import { Breadcrumb } from "metabase/common/components/Breadcrumb";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { useGetIcon } from "metabase/hooks/use-icon";
-import { PLUGIN_COLLECTIONS } from "metabase/plugins";
 import { modelToUrl } from "metabase/urls/modelToUrl";
 import { getName } from "metabase/utils/name";
 import type {
@@ -37,7 +37,7 @@ const CollectionBadgeInner = ({
     return null;
   }
 
-  const isRegular = PLUGIN_COLLECTIONS.isRegularCollection(collection);
+  const isRegular = isRegularCollection(collection);
   const icon = {
     ...getIcon({ ...collection, model: "collection" }),
     ...(isRegular ? { size: 16 } : IRREGULAR_ICON_PROPS),

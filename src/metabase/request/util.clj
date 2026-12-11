@@ -113,11 +113,11 @@
   (get-in request [:headers "referer"]))
 
 (defn host-names
-  "The host names `request` may have reached Metabase under: the first `X-Forwarded-Host` entry, which a proxy sets
-  and a client can forge, then `Host`."
+  "The host names `request` may have reached Metabase under: every `X-Forwarded-Host` entry, which a proxy sets or
+  appends to and a client can forge, then `Host`."
   [{:keys [headers]}]
-  (keep u.http/host-name [(some-> (get headers "x-forwarded-host") (str/split #",") first)
-                          (get headers "host")]))
+  (keep u.http/host-name (concat (some-> (get headers "x-forwarded-host") (str/split #","))
+                                 [(get headers "host")])))
 
 (defn cookie-header-entries
   "The `[name value]` pairs of `request`'s `Cookie` header in order, or nil when it has none. Ring's `:cookies` keeps

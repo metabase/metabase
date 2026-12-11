@@ -1,5 +1,3 @@
-import { useDisclosure, useElementSize } from "@mantine/hooks";
-import cx from "classnames";
 import { useState } from "react";
 
 import { skipToken } from "metabase/api";
@@ -7,23 +5,22 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { useLocation, useNavigate } from "metabase/router";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
-import { Flex, Group, Stack } from "metabase/ui";
-import type * as Urls from "metabase/urls";
+import { Group, Stack } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import { useListDataTestRunsQuery } from "metabase-enterprise/api";
 import type {
   DataTestId,
-  DataTestRunId,
   DataTestRunWithUser,
   DataTestType,
 } from "metabase-types/api";
 
 import { PAGE_SIZE } from "../../constants";
+import { useDataTestWithPolling } from "../../hooks/use-data-test-with-polling";
 import { getDataTestTypeDefinition } from "../../test-types";
 import { getRunDataTestCacheKey } from "../../utils";
 import { DataTestRunButton } from "../DataTestRunButton";
 
 import { DataTestRunFilterBar } from "./DataTestRunFilterBar";
-import { DataTestRunSidebar } from "./DataTestRunSidebar";
 import { DataTestRunTable } from "./DataTestRunTable";
 import S from "./DataTestRuns.module.css";
 import { getParsedParams } from "./utils";
@@ -36,8 +33,8 @@ type DataTestRunsProps<K extends DataTestType> = {
 };
 
 /**
- * The run history of one test: filters, a paginated table of runs, and a
- * sidebar with the selected run.
+ * The run history of one test: filters and a paginated table of runs, each
+ * opening the page of its run.
  */
 export function DataTestRuns<K extends DataTestType>({
   testType,
@@ -48,14 +45,16 @@ export function DataTestRuns<K extends DataTestType>({
     data: test,
     isLoading: isLoadingTest,
     error: testError,
-  } = definition.useGetTestQuery(testId);
+  } = useDataTestWithPolling(definition, testId);
   const {
     readOnly,
     isLoading: isLoadingReadOnly,
     error: readOnlyError,
-  } = definition.useReadOnly(
-    test != null ? definition.getSubjectId(test) : skipToken,
-  );
+  } = definition.useReadOnly({
+    subjectId: test !== undefined ? definition.getSubjectId(test) : skipToken,
+    tests: test !== undefined ? [test] : [],
+  });
+  const { getTestUrl, getTestRunsUrl } = definition.useTestUrls();
   const [, { isLoading: isRunning }] = definition.useRunTestMutation({
     fixedCacheKey: getRunDataTestCacheKey(testType, testId),
   });
@@ -63,10 +62,6 @@ export function DataTestRuns<K extends DataTestType>({
   const navigate = useNavigate();
   const params = getParsedParams(location);
   const { page = 0 } = params;
-  const { ref: containerRef, width: containerWidth } = useElementSize();
-  const [isResizing, { open: startResizing, close: stopResizing }] =
-    useDisclosure();
-  const [selectedRunId, setSelectedRunId] = useState<DataTestRunId>();
   const [isPolling, setIsPolling] = useState(false);
 
   const { data, isLoading, error } = useListDataTestRunsQuery(
@@ -82,7 +77,6 @@ export function DataTestRuns<K extends DataTestType>({
     { pollingInterval: isPolling ? POLLING_INTERVAL : undefined },
   );
   const runs = data?.data ?? EMPTY_RUNS;
-  const selectedRun = runs.find((run) => run.id === selectedRunId);
   const hasFilters =
     params.statuses != null ||
     params.startTime != null ||
@@ -93,94 +87,80 @@ export function DataTestRuns<K extends DataTestType>({
     setIsPolling(shouldPoll);
   }
 
-  if (test == null || isLoadingTest || isLoadingReadOnly) {
+  const isLoadingPage = isLoadingTest || isLoadingReadOnly;
+  const isReady = test !== undefined && !isLoadingPage && readOnlyError == null;
+
+  if (!isReady) {
     return (
       <LoadingAndErrorWrapper
-        loading={isLoadingTest || isLoadingReadOnly}
+        loading={isLoadingPage}
         error={testError ?? readOnlyError}
       />
     );
   }
 
-  const { SubjectLink } = definition;
-
   const handleFilterOptionsChange = (
     filterOptions: Omit<Urls.DataTestRunListParams, "page">,
   ) => {
-    navigate(definition.getTestRunsUrl(test, filterOptions), {
+    navigate(getTestRunsUrl(test, filterOptions), {
       replace: true,
     });
   };
 
   const handlePageChange = (page: number) => {
-    navigate(definition.getTestRunsUrl(test, { ...params, page }), {
+    navigate(getTestRunsUrl(test, { ...params, page }), {
       replace: true,
     });
   };
 
   return (
-    <Flex
-      className={cx({ [S.resizing]: isResizing })}
-      ref={containerRef}
+    <Stack
+      className={S.main}
       flex={1}
       mih={0}
       gap="lg"
-      wrap="nowrap"
       data-testid="data-test-runs"
     >
-      <Stack className={S.main} flex={1} gap="lg">
-        <Group justify="space-between" align="center" wrap="nowrap">
-          <DataTestRunFilterBar
-            filterOptions={{
-              statuses: params.statuses,
-              startTime: params.startTime,
-              endTime: params.endTime,
-            }}
-            onFilterOptionsChange={handleFilterOptionsChange}
-          />
-          <DataTestRunButton
-            testType={testType}
-            test={test}
-            readOnly={readOnly}
-            triggeredFrom="test_runs"
-          />
-        </Group>
-        {data == null || isLoading || error != null ? (
-          <LoadingAndErrorWrapper loading={isLoading} error={error} />
-        ) : (
-          <>
-            <DataTestRunTable
-              runs={runs}
-              hasFilters={hasFilters}
-              onSelect={setSelectedRunId}
-            />
-            {data.total > PAGE_SIZE && (
-              <Group justify="end">
-                <PaginationControls
-                  page={page}
-                  pageSize={PAGE_SIZE}
-                  itemsLength={runs.length}
-                  total={data.total}
-                  showTotal
-                  onPreviousPage={() => handlePageChange(page - 1)}
-                  onNextPage={() => handlePageChange(page + 1)}
-                />
-              </Group>
-            )}
-          </>
-        )}
-      </Stack>
-      {selectedRun != null && (
-        <DataTestRunSidebar
-          testName={test.name}
-          subjectLink={<SubjectLink test={test} />}
-          run={selectedRun}
-          containerWidth={containerWidth}
-          onResizeStart={startResizing}
-          onResizeStop={stopResizing}
-          onClose={() => setSelectedRunId(undefined)}
+      <Group justify="space-between" align="center" wrap="nowrap">
+        <DataTestRunFilterBar
+          filterOptions={{
+            statuses: params.statuses,
+            startTime: params.startTime,
+            endTime: params.endTime,
+          }}
+          onFilterOptionsChange={handleFilterOptionsChange}
         />
+        <DataTestRunButton
+          testType={testType}
+          test={test}
+          readOnly={readOnly}
+          triggeredFrom="test_runs"
+        />
+      </Group>
+      {data == null || isLoading || error != null ? (
+        <LoadingAndErrorWrapper loading={isLoading} error={error} />
+      ) : (
+        <>
+          <DataTestRunTable
+            runs={runs}
+            hasFilters={hasFilters}
+            getRunUrl={(runId) => Urls.dataTestRun(getTestUrl(test), runId)}
+          />
+          {data.total > PAGE_SIZE && (
+            <Group justify="end">
+              <PaginationControls
+                page={page}
+                pageSize={PAGE_SIZE}
+                itemsLength={runs.length}
+                total={data.total}
+                showTotal
+                onPreviousPage={() => handlePageChange(page - 1)}
+                onNextPage={() => handlePageChange(page + 1)}
+              />
+            </Group>
+          )}
+        </>
       )}
-    </Flex>
+    </Stack>
   );
 }

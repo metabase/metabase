@@ -7,6 +7,7 @@ import {
   setupEnableAdvancedMcpToolPermissionsEndpoint,
   setupMcpToolPermissionsEndpoint,
   setupUpdateMcpToolPermissionsEndpoint,
+  setupUpdateMcpToolPermissionsEndpointWithError,
 } from "__support__/server-mocks/metabot";
 import { createMockSettingsState } from "__support__/state";
 import {
@@ -491,8 +492,8 @@ describe("McpToolsAccessPage", () => {
   it("shows the saved state from the PUT body without refetching", async () => {
     setup();
     await findGrid();
-    fetchMock.modifyRoute("update-mcp-tool-permissions", {
-      response: createMockMcpToolPermissionsResponse({
+    setupUpdateMcpToolPermissionsEndpoint(
+      createMockMcpToolPermissionsResponse({
         tools: mcpTools,
         permissions: createDefaultMcpPermissions().map((permission) =>
           permission.group_id === allUsersGroup.id
@@ -500,7 +501,7 @@ describe("McpToolsAccessPage", () => {
             : permission,
         ),
       }),
-    });
+    );
 
     await userEvent.click(getToolCheckbox("All Users", "search"));
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -517,9 +518,7 @@ describe("McpToolsAccessPage", () => {
     await findGrid();
     const { promise: savedResponse, resolve: finishSave } =
       Promise.withResolvers<McpToolPermissionsResponse>();
-    fetchMock.modifyRoute("update-mcp-tool-permissions", {
-      response: savedResponse,
-    });
+    setupUpdateMcpToolPermissionsEndpoint(savedResponse);
 
     await userEvent.click(getToolCheckbox("All Users", "search"));
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -543,9 +542,7 @@ describe("McpToolsAccessPage", () => {
     await findGrid();
     const { promise: savedResponse, resolve: finishSave } =
       Promise.withResolvers<McpToolPermissionsResponse>();
-    fetchMock.modifyRoute("update-mcp-tool-permissions", {
-      response: savedResponse,
-    });
+    setupUpdateMcpToolPermissionsEndpoint(savedResponse);
 
     await userEvent.click(getToolCheckbox("Marketing", "search"));
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -563,9 +560,7 @@ describe("McpToolsAccessPage", () => {
   it("reports a failed save and keeps the draft", async () => {
     setup();
     await findGrid();
-    fetchMock.modifyRoute("update-mcp-tool-permissions", {
-      response: { status: 500, body: {} },
-    });
+    setupUpdateMcpToolPermissionsEndpointWithError();
 
     await userEvent.click(getToolCheckbox("All Users", "search"));
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));

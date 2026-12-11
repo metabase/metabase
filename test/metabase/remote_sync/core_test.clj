@@ -78,7 +78,7 @@
     (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
                    :model/Card       card   {:collection_id (:id synced)}]
       (testing "without remote sync, every row can be written"
-        (is (false? (remote-sync/read-only?)))
+        (is (false? (remote-sync/current-worktree-read-only?)))
         (is (true? (mt/with-test-user :crowberto (mi/can-write? (t2/hydrate card :can_write)))))))))
 
 (deftest synced-name-test

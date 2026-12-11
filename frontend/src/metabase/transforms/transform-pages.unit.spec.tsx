@@ -119,7 +119,7 @@ function setup({
   setupAdhocQueryMetadataEndpoint(
     createMockCardQueryMetadata({ databases: [database, ...extraDatabases] }),
   );
-  extraDatabases.forEach(setupGetDatabaseEndpoint);
+  extraDatabases.forEach((db) => setupGetDatabaseEndpoint(db));
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });
@@ -144,8 +144,8 @@ function setup({
   const settings = mockSettings({
     "token-features": createMockTokenFeatures(ALL_TOKEN_FEATURES),
     "transforms-enabled": true,
-    "remote-sync-enabled": isRemoteSyncEnabled,
-    "remote-sync-type": isRemoteSyncReadOnly ? "read-only" : "read-write",
+    "git-sync-enabled": isRemoteSyncEnabled,
+    "git-sync-type": isRemoteSyncReadOnly ? "read-only" : "read-write",
   });
   setupEnterprisePlugins();
 
@@ -187,7 +187,7 @@ describe("transform pages with read-only remote sync", () => {
     expect(button).toBeDisabled();
     await userEvent.hover(button);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Transforms can't be created while this instance publishes from Git",
+      "Transforms can't be created while synced content is read-only here",
     );
   });
 

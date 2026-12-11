@@ -22,6 +22,7 @@ import {
 } from "metabase/permissions";
 import { PLUGIN_TENANTS } from "metabase/plugins";
 import type { ExpandedCollection, State } from "metabase/redux/store";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { isNotNull } from "metabase/utils/types";
 import type {
   Collection,
@@ -63,8 +64,10 @@ export const getCurrentTenantCollectionId = (
     : parseInt(String(props.params.collectionId));
 };
 
-const getTenantRootCollectionTreeItem = () => {
-  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION);
+const getTenantRootCollectionTreeItem = (isRemoteSyncEnabled: boolean) => {
+  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION, {
+    isRemoteSyncEnabled,
+  });
   return {
     ...ROOT_COLLECTION,
     name: t`Root shared collection`,
@@ -81,11 +84,11 @@ const getTenantCollections = (state: State) => {
 };
 
 const getTenantCollectionsTree = createSelector(
-  [getTenantCollections],
-  (collections) => {
+  [getTenantCollections, getIsRemoteSyncEnabled],
+  (collections, isRemoteSyncEnabled) => {
     return [
-      getTenantRootCollectionTreeItem(),
-      ...buildCollectionTree(collections),
+      getTenantRootCollectionTreeItem(isRemoteSyncEnabled),
+      ...buildCollectionTree(collections, isRemoteSyncEnabled),
     ];
   },
 );

@@ -251,6 +251,28 @@
                   [int int]
                   (qp/process-query query)))))))))
 
+(deftest ^:parallel cumulative-count-of-column-with-nulls-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :window-functions/cumulative)
+    (testing "cumulative count of a column counts its non-NULL values, not the rows"
+      (let [metadata-provider (mt/metadata-provider)
+            orders            (lib.metadata/table metadata-provider (mt/id :orders))
+            orders-created-at (lib.metadata/field metadata-provider (mt/id :orders :created_at))
+            ;; most orders have no discount
+            orders-discount   (lib.metadata/field metadata-provider (mt/id :orders :discount))
+            query             (-> (lib/query metadata-provider orders)
+                                  (lib/breakout (lib/with-temporal-bucket orders-created-at :year))
+                                  (lib/aggregate (lib/cum-count orders-discount))
+                                  (assoc-in [:middleware :format-rows?] false))]
+        (mt/with-native-query-testing-context query
+          (is (= [[#t "2016-01-01" 68]
+                  [#t "2017-01-01" 429]
+                  [#t "2018-01-01" 1029]
+                  [#t "2019-01-01" 1704]
+                  [#t "2020-01-01" 1915]]
+                 (mt/formatted-rows
+                  [->local-date int]
+                  (qp/process-query query)))))))))
+
 (deftest ^:parallel cumulative-count-with-bucketed-breakout-test
   (mt/test-drivers (mt/normal-drivers-with-feature :window-functions/cumulative)
     (testing "cumulative count with a temporally bucketed breakout"

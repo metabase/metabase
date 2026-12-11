@@ -1,4 +1,8 @@
-import type { ChannelDetails, NotificationChannel } from "metabase-types/api";
+import type {
+  ChannelDetails,
+  NotificationChannel,
+  NotificationChannelUsageInfo,
+} from "metabase-types/api";
 
 import { Api } from "./api";
 import { idTag, invalidateTags, listTag, provideChannelListTags } from "./tags";
@@ -11,6 +15,19 @@ const channelApi = Api.injectEndpoints({
         url: "/api/channel",
       }),
       providesTags: (channels = []) => provideChannelListTags(channels),
+    }),
+    getChannelUsageInfo: builder.query<
+      NotificationChannelUsageInfo,
+      NotificationChannel["id"]
+    >({
+      query: (id) => ({
+        method: "GET",
+        url: `/api/channel/${id}/usage-info`,
+      }),
+      providesTags: (_usageInfo, _error, id) => [
+        idTag("channel", id),
+        listTag("notification"),
+      ],
     }),
     testChannel: builder.mutation<
       Record<string, any>,
@@ -67,14 +84,20 @@ const channelApi = Api.injectEndpoints({
           active: false,
         },
       }),
-      invalidatesTags: (_, error) =>
-        invalidateTags(error, [listTag("channel")]),
+      // deleting a channel removes it from alerts and stops those left without a destination
+      invalidatesTags: (_, error, id) =>
+        invalidateTags(error, [
+          listTag("channel"),
+          idTag("channel", id),
+          "notification",
+        ]),
     }),
   }),
 });
 
 export const {
   useListChannelsQuery,
+  useLazyGetChannelUsageInfoQuery,
   useEditChannelMutation,
   useCreateChannelMutation,
   useDeleteChannelMutation,

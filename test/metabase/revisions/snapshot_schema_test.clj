@@ -252,3 +252,56 @@
             (mt/user-http-request :crowberto :post 200 "revision/revert"
                                   {:entity "card" :id card-id :revision_id revision-id})
             (is (= "Older" (t2/select-one-fn :name :model/Card :id card-id)))))))))
+
+(defn- legacy-venues-query
+  "A legacy query of the venues table with the MBQL `inner` query clauses."
+  [inner]
+  {:database (mt/id)
+   :type     "query"
+   :query    (merge {:source-table (mt/id :venues)} inner)})
+
+(defn- revertible-flags
+  "The `:is_revertible` of each revision of the `entity` with `id`, newest first, as the API lists them."
+  [entity id]
+  (map :is_revertible (mt/user-http-request :crowberto :get 200 "revision" :entity entity :id id)))
+
+(deftest invalid-segment-definition-snapshot-is-not-revertible-test
+  (mt/with-model-cleanup [:model/Revision]
+    (mt/with-temp [:model/Segment {segment-id :id} {:name "Current"}]
+      (let [definition   (t2/select-one-fn :definition :model/Segment :id segment-id)
+            invalid-id   (insert-revision! "Segment" segment-id {:name       "Without filter"
+                                                                 :definition (legacy-venues-query {})})
+            valid-id     (insert-revision! "Segment" segment-id {:name       "With filter"
+                                                                 :definition (legacy-venues-query
+                                                                              {:filter [:> [:field (mt/id :venues :price) nil] 2]})})]
+        (testing "the history marks the revision whose definition has no filter as not revertible"
+          (is (= [true false] (revertible-flags "segment" segment-id))))
+        (testing "its revert is refused with a 400 that names the definition, and changes nothing"
+          (is (re-find #":definition"
+                       (pr-str (mt/user-http-request :crowberto :post 400 "revision/revert"
+                                                     {:entity "segment" :id segment-id :revision_id invalid-id}))))
+          (is (=? {:name "Current" :definition definition} (t2/select-one :model/Segment :id segment-id))))
+        (testing "the revert of the valid revision succeeds"
+          (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                {:entity "segment" :id segment-id :revision_id valid-id})
+          (is (= "With filter" (t2/select-one-fn :name :model/Segment :id segment-id))))))))
+
+(deftest invalid-measure-definition-snapshot-is-not-revertible-test
+  (mt/with-model-cleanup [:model/Revision]
+    (mt/with-temp [:model/Measure {measure-id :id} {:name "Current"}]
+      (let [definition (t2/select-one-fn :definition :model/Measure :id measure-id)
+            invalid-id (insert-revision! "Measure" measure-id {:name       "Without aggregation"
+                                                               :definition (legacy-venues-query {})})
+            valid-id   (insert-revision! "Measure" measure-id {:name       "With aggregation"
+                                                               :definition (legacy-venues-query {:aggregation [[:count]]})})]
+        (testing "the history marks the revision whose definition has no aggregation as not revertible"
+          (is (= [true false] (revertible-flags "measure" measure-id))))
+        (testing "its revert is refused with a 400 that names the definition, and changes nothing"
+          (is (re-find #":definition"
+                       (pr-str (mt/user-http-request :crowberto :post 400 "revision/revert"
+                                                     {:entity "measure" :id measure-id :revision_id invalid-id}))))
+          (is (=? {:name "Current" :definition definition} (t2/select-one :model/Measure :id measure-id))))
+        (testing "the revert of the valid revision succeeds"
+          (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                {:entity "measure" :id measure-id :revision_id valid-id})
+          (is (= "With aggregation" (t2/select-one-fn :name :model/Measure :id measure-id))))))))

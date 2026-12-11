@@ -12,6 +12,7 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.batch-processing.core :as grouper]
    [metabase.cache.core :as cache]
    [metabase.config.core :as config]
@@ -110,6 +111,7 @@
         (do
           (log/trace "Got serialized bytes; saving to cache backend")
           (i/save-results! *backend* query-hash bytez)
+          (analytics/inc! :metabase-query-processor/cache-bytes-written (alength ^bytes bytez))
           (log/debug "Successfully cached results for query.")
           (schedule-purge! *backend*)
           true)))
@@ -142,6 +144,8 @@
                   (if eligible? "eligible" "not eligible"))
        (let [stored? (boolean (when eligible?
                                 (cache-results! serialized-bytes query-hash)))]
+         (analytics/inc! :metabase-query-processor/cache-writes
+                         {:outcome (cond stored? "stored" eligible? "not-stored" :else "ineligible")})
          ;; fresh results weren't saved (too large, save error, or no longer cache-eligible): any existing entry is
          ;; outdated and the refresh lease is still held, so delete it rather than let it keep being served stale
          (when-not stored?
@@ -363,7 +367,10 @@
   ;; after normalization, instead of before. This is necessary to make caching work properly with sandboxed users, see
   ;; #14388.
   (let [query-hash      (qp.util/query-hash query)
-        [status result] (maybe-serve-cached-results (:ignore-cached-results? middleware) query-hash cache-strategy rff)]
+        ignore-cache?   (:ignore-cached-results? middleware)
+        [status result] (maybe-serve-cached-results ignore-cache? query-hash cache-strategy rff)]
+    (analytics/inc! :metabase-query-processor/cache-lookups
+                    {:outcome (if ignore-cache? "ignored" (name status))})
     (case status
       (::fresh ::stale) result
       ::canceled        ::canceled

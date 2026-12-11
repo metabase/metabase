@@ -23,7 +23,7 @@ import { SegmentItem } from "./SegmentItem";
 type SetupOpts = {
   isTablePublished?: boolean;
   isTablePending?: boolean;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 const setup = ({
@@ -55,8 +55,8 @@ const setup = ({
   const state = createMockState({
     settings: mockSettings({
       "token-features": createMockTokenFeatures({ remote_sync: true }),
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": !!remoteSyncType,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": !!remoteSyncType,
     }),
   });
 

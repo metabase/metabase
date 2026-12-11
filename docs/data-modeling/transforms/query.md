@@ -11,7 +11,7 @@ redirect_from:
 
 With query-based transforms, you can write a query in SQL or Metabase's query builder, and then write the results of the query back into the database on schedule.
 
-![Query transform](../images/sql-transform.png)
+![Query transform](https://cdn.metabase.com/docs/74f942c7b1cecb68a79ea7382d7ee1428005ad913fe6cea715cb6f65b5eb9d4d/sql-transform.png)
 
 For general information about Metabase transforms, see [Transforms](transforms-overview.md).
 

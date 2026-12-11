@@ -120,7 +120,7 @@
   [{:keys [id creator_id handlers] :as notification-info} notification-payload skipped?]
   ;; clean up all the temp files that we created for this notification
   (try
-    (run! #(some-> % :result :data :rows notification.payload/cleanup!) (->> notification-payload :payload :dashboard_parts))
+    (notification.payload/cleanup-parts! (->> notification-payload :payload :dashboard_parts))
     (catch Exception e
       (log/warn "Error cleaning up temp files for notification" id (ex-message e))))
   (when-not skipped?

@@ -41,6 +41,21 @@
   [setting-key :- [:or :keyword :string]]
   (t2/delete! :model/Setting :key (name setting-key)))
 
+(mu/defn insert-settings! :- [:sequential :map]
+  "Insert the Setting `rows`, each a key and a value, and return the inserted instances in the order of `rows`."
+  [rows :- [:sequential [:map [:key :string] [:value [:maybe :string]]]]]
+  (mdb/insert-returning-instances! :model/Setting rows))
+
+(mu/defn update-settings!
+  "Apply `rows`, each the key of a Setting and its new value, with one update per distinct value and partition."
+  [rows :- [:sequential [:map [:key :string] [:value {:optional true} [:maybe :string]]]]]
+  (mdb/update-grouped! :model/Setting rows))
+
+(mu/defn delete-settings! :- :int
+  "Delete the Settings with `setting-keys`, returning the number deleted."
+  [setting-keys :- [:sequential :string]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/Setting :key [:in %]) setting-keys))
+
 (mu/defn update-raw-setting-row!
   "Set the raw `value` and `value-with-aad` of the Setting row with `setting-key`, returning the number of rows
   updated."

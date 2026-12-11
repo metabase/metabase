@@ -106,7 +106,7 @@
                          :model/NativeQuerySnippet snippet {:collection_id (:id collection)}]
             (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :query-builder-and-native)
             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
-            (mt/with-temporary-setting-values [remote-sync-url "https://github.com/test/repo.git" remote-sync-type :read-only]
+            (mt/with-temporary-setting-values [git-sync-url "https://github.com/test/repo.git" git-sync-type :read-only]
               (mt/with-test-user :rasta
                 (is (false? (mi/can-write? (t2/hydrate snippet :can_write)))
                     "Snippet should NOT be writable in read-only mode when library is synced")))))))))
@@ -116,7 +116,7 @@
     (mt/with-premium-features #{:snippet-collections :remote-sync}
       (collections.tu/with-library-synced
         (mt/with-temp [:model/Collection collection {:name "Test Collection", :namespace "snippets"}]
-          (mt/with-temporary-setting-values [remote-sync-url "https://github.com/test/repo.git" remote-sync-type :read-only]
+          (mt/with-temporary-setting-values [git-sync-url "https://github.com/test/repo.git" git-sync-type :read-only]
             (mt/with-test-user :crowberto
               (is (false? (mi/can-create? :model/NativeQuerySnippet {:name          "Read-only snippet"
                                                                      :content       "SELECT 1"
@@ -131,7 +131,7 @@
                          :model/NativeQuerySnippet snippet {:collection_id (:id collection)}]
             (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :query-builder-and-native)
             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
-            (mt/with-temporary-setting-values [remote-sync-url "https://github.com/test/repo.git" remote-sync-type :read-only]
+            (mt/with-temporary-setting-values [git-sync-url "https://github.com/test/repo.git" git-sync-type :read-only]
               (mt/with-test-user :rasta
                 (is (false? (mi/can-update? (t2/hydrate snippet :can_write) {:name "New Name"}))
                     "Snippet should NOT be updatable in read-only mode when library is synced")))))))))
@@ -145,7 +145,7 @@
                          :model/NativeQuerySnippet snippet {:collection_id (:id collection)}]
             (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :query-builder-and-native)
             (perms/grant-collection-read-permissions! (perms-group/all-users) collection)
-            (mt/with-temporary-setting-values [remote-sync-url "https://github.com/test/repo.git" remote-sync-type :read-only]
+            (mt/with-temporary-setting-values [git-sync-url "https://github.com/test/repo.git" git-sync-type :read-only]
               (mt/with-test-user :rasta
                 (is (true? (mi/can-read? (t2/hydrate snippet :can_read)))
                     "Snippet should still be readable in read-only mode")))))))))
@@ -154,7 +154,7 @@
   (testing "Snippets ARE writable when mode is read-write even when library is synced"
     (mt/with-premium-features #{:snippet-collections :remote-sync}
       (collections.tu/with-library-synced
-        (mt/with-temporary-setting-values [remote-sync-type :read-write]
+        (mt/with-temporary-setting-values [git-sync-type :read-write]
           (mt/with-non-admin-groups-no-root-collection-for-namespace-perms "snippets"
             (mt/with-temp [:model/Collection collection {:name "Test Collection", :namespace "snippets"}
                            :model/NativeQuerySnippet snippet {:collection_id (:id collection)}]
@@ -177,7 +177,7 @@
                          :model/NativeQuerySnippet snippet3 {:name "snippet3" :content "SELECT 3" :collection_id (:id collection)}]
             (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :query-builder-and-native)
             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
-            (mt/with-temporary-setting-values [remote-sync-url "https://github.com/test/repo.git" remote-sync-type :read-only]
+            (mt/with-temporary-setting-values [git-sync-url "https://github.com/test/repo.git" git-sync-type :read-only]
               (mt/with-test-user :rasta
                 (let [snippets (mt/with-current-user nil
                                  (t2/select :model/NativeQuerySnippet :id [:in [(:id snippet1) (:id snippet2) (:id snippet3)]]))
@@ -190,7 +190,7 @@
   (testing "batched-hydrate :can_write allows writes in read-write mode"
     (mt/with-premium-features #{:snippet-collections :remote-sync}
       (collections.tu/with-library-synced
-        (mt/with-temporary-setting-values [remote-sync-type :read-write]
+        (mt/with-temporary-setting-values [git-sync-type :read-write]
           (mt/with-non-admin-groups-no-root-collection-for-namespace-perms "snippets"
             (mt/with-temp [:model/Collection collection {:name "Test Collection", :namespace "snippets"}
                            :model/NativeQuerySnippet snippet1 {:name "snippet1" :content "SELECT 1" :collection_id (:id collection)}

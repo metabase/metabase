@@ -1,17 +1,32 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import * as MetabaseError from "embedding-sdk-shared/errors";
+import {
+  type RecordSdkInitMark,
+  withSdkTimingMarks,
+} from "embedding-sdk-shared/lib/with-sdk-timing-marks";
 
 export async function jwtDefaultRefreshTokenFunction(
   responseUrl: string,
   instanceUrl: string,
   requestHeaders: Record<string, string>,
   customFetchRequestToken: (() => Promise<any>) | null = null,
+  recordMark?: RecordSdkInitMark,
 ) {
-  const jwtTokenResponse = await runFetchRequestToken(
-    responseUrl,
-    customFetchRequestToken,
+  const jwtTokenResponse = await withSdkTimingMarks(
+    recordMark,
+    "jwt_acquisition",
+    () => runFetchRequestToken(responseUrl, customFetchRequestToken),
   );
+  return withSdkTimingMarks(recordMark, "jwt_exchange", () =>
+    exchangeJwt(instanceUrl, requestHeaders, jwtTokenResponse),
+  );
+}
 
+async function exchangeJwt(
+  instanceUrl: string,
+  requestHeaders: Record<string, string>,
+  jwtTokenResponse: unknown,
+) {
   const mbAuthUrl = `${instanceUrl}/auth/sso`;
 
   let authSsoResponse;

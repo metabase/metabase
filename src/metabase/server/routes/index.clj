@@ -161,6 +161,14 @@
                  (seq query-string) (str "?" query-string))]
     (response/redirect (str (system/site-url) "/auth/login?redirect=" (codec/url-encode target)))))
 
+(defn permission-preview-content
+  "`/embed/permission-preview-content/*` entrypoint, the page the Preview access page frames. Only an admin's session
+  gets it, whatever the Embedding SDK's own setting and licence say."
+  [{:keys [is-superuser?], :as request} respond raise]
+  (if (and is-superuser? (:metabase/authed-session-key-hash request))
+    (embed request respond raise)
+    (respond {:status 403 :body "Only an admin's session can open the permission preview."})))
+
 (defn data-app
   "`/embed/apps/:name` and `/embed/embedded-apps/:name` iframe entrypoint. Served only when the `:data-apps` feature is
    enabled; without it, responds nil so routing falls through to the generic embed handler — the

@@ -394,3 +394,31 @@
         (insert! "assistant" {:todos [{:id "deleted"}]} :deleted? true)
         (is (= {:queries {"q1" {:database 1} "q2" {:database 2}} :todos [{:id "b"}]}
                (state-of)))))))
+
+(deftest message-history-ignores-context-part-test
+  (testing "the stored <context> part of a row does not change the history that Slack replays"
+    (let [conv-id    (str (random-uuid))
+          tool-parts [{:type "step-start"}
+                      {:type "text" :text "hi"}
+                      {:type "tool-search" :toolCallId "x" :state "output-available"
+                       :input {} :output {:output "y"}}]
+          row        (fn [slack-msg-id data]
+                       {:conversation_id conv-id
+                        :slack_msg_id    slack-msg-id
+                        :role            "assistant"
+                        :profile_id      "slackbot"
+                        :total_tokens    10
+                        :finished        true
+                        :data            data
+                        :data_version    2})]
+      (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+        (t2/insert! :model/MetabotConversation {:id conv-id :user_id (mt/user->id :rasta)})
+        (t2/insert! :model/MetabotMessage
+                    (row "1709567890.000002"
+                         (into [{:type "data-context" :data {:block "<context>\nnow\n</context>\n" :full true}}]
+                               tool-parts)))
+        (t2/insert! :model/MetabotMessage (row "1709567890.000004" tool-parts))
+        (let [history (slackbot.persistence/message-history conv-id #{"1709567890.000002" "1709567890.000004"})]
+          (is (= 2 (count (get history "1709567890.000002"))))
+          (is (= (get history "1709567890.000004")
+                 (get history "1709567890.000002"))))))))

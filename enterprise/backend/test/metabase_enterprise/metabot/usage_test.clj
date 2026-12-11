@@ -656,7 +656,7 @@
     (let [;; `user-intent-classification` is short-circuited in `log-ai-usage!` and never written to
           ;; ai_usage_log, so the views don't need a CASE branch for it.
           sources  (disj @#'ee.usage/known-sources "user-intent-classification")
-          profiles @#'ee.usage/known-profile-ids]
+          profiles (#'ee.usage/known-profile-ids)]
       (doseq [[view expected] {"ai_usage_log"          sources
                                ;; v_metabot_conversations maps both the source and the profile id, never takes a
                                ;; conversation's source from its title call, and never sees custom expression generation calls,

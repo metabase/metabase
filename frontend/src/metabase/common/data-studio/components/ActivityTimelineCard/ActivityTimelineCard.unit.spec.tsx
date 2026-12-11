@@ -60,7 +60,7 @@ function setup({
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({ content_verification: true }),
   });
-  setupEnterpriseOnlyPlugin("moderation");
+  setupEnterpriseOnlyPlugin("content_verification");
   setupEntityRevisionsEndpoint("card", CARD_ID, revisions);
   setupRevertRevisionEndpoint(CREATED);
 

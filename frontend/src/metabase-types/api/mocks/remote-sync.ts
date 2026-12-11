@@ -6,6 +6,7 @@ import type {
   HasRemoteChangesResponse,
   ImportChangesResponse,
   RemoteSyncActionData,
+  RemoteSyncActionTestData,
   RemoteSyncCardData,
   RemoteSyncCardTestData,
   RemoteSyncChangesResponse,
@@ -22,6 +23,7 @@ import type {
   RemoteSyncItemData,
   RemoteSyncItemModel,
   RemoteSyncMeasureData,
+  RemoteSyncMeasureTestData,
   RemoteSyncMergeSummary,
   RemoteSyncNativeQuerySnippetData,
   RemoteSyncPulledOutcome,
@@ -66,6 +68,12 @@ export function createMockRemoteSyncActionData(
     collection_id: null,
     ...opts,
   };
+}
+
+export function createMockRemoteSyncActionTestData(
+  opts?: Partial<RemoteSyncActionTestData>,
+): RemoteSyncActionTestData {
+  return { id: 1, name: "Action test", action_id: 1, ...opts };
 }
 
 export function createMockRemoteSyncCardData(
@@ -126,6 +134,12 @@ export function createMockRemoteSyncMeasureData(
   opts?: Partial<RemoteSyncMeasureData>,
 ): RemoteSyncMeasureData {
   return { id: 1, name: "Measure", table_id: 1, ...opts };
+}
+
+export function createMockRemoteSyncMeasureTestData(
+  opts?: Partial<RemoteSyncMeasureTestData>,
+): RemoteSyncMeasureTestData {
+  return { id: 1, name: "Measure test", measure_id: 1, ...opts };
 }
 
 export function createMockRemoteSyncNativeQuerySnippetData(

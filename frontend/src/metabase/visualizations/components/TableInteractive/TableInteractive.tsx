@@ -11,9 +11,7 @@ import {
   forwardRef,
   isValidElement,
   useCallback,
-  useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import { msgid, ngettext, t } from "ttag";
@@ -46,8 +44,6 @@ import type {
   RowIdColumnOptions,
 } from "metabase/data-grid/types";
 import { getDefaultCellBackgroundColor } from "metabase/data-grid/utils/striped-background-color";
-import { useDispatch } from "metabase/redux";
-import { setUIControls } from "metabase/redux/query-builder";
 import { Flex, type MantineTheme } from "metabase/ui";
 import { getScrollBarSize } from "metabase/utils/dom";
 import { normalizeNewLines } from "metabase/utils/formatting";
@@ -89,6 +85,7 @@ import {
   type HeaderCellWithColumnInfoProps,
 } from "./cells/HeaderCellWithColumnInfo";
 import { MiniBarCell } from "./cells/MiniBarCell";
+import { useScrollToColumn } from "./hooks/use-scroll-to-column";
 import { useSyncColumnWidths } from "./hooks/use-sync-column-widths";
 import { getInfoPopoversDisabled } from "./utils/get-info-popovers-disabled";
 import { tableThemeToDataGridTheme } from "./utils/table-theme-to-data-grid-theme";
@@ -206,7 +203,6 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
   ref: Ref<HTMLDivElement>,
 ) {
   const tableTheme = theme?.other?.table;
-  const dispatch = useDispatch();
   const isClientSideSortingEnabled = isDashboard;
   const isDashcardViewTable = isDashboard && !isSettings;
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -824,28 +820,13 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
 
   useSyncColumnWidths(onUpdateVisualizationSettings, data, columnWidths);
 
-  const scrolledColumnRef = useRef<number | null>(null);
-  useEffect(() => {
-    const hasColumns = getCenterColumns().length > 0;
-    if (hasColumns && scrollToLastColumn) {
-      const lastIndex = tableProps.table.getAllColumns().length - 1;
-      scrollTo({ column: { index: lastIndex, options: { align: "end" } } });
-      dispatch(setUIControls({ scrollToLastColumn: false }));
-    } else if (
-      scrollToColumn != null &&
-      scrolledColumnRef.current !== scrollToColumn
-    ) {
-      scrollTo({ column: { index: scrollToColumn } });
-      scrolledColumnRef.current = scrollToColumn;
-    }
-  }, [
-    scrollToColumn,
-    scrollToLastColumn,
-    dispatch,
-    tableProps.table,
+  useScrollToColumn({
+    table: tableProps.table,
     getCenterColumns,
     scrollTo,
-  ]);
+    scrollToColumn,
+    scrollToLastColumn,
+  });
 
   const handleWheel = useCallback(() => {
     if (clicked === null) {

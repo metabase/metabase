@@ -50,6 +50,21 @@
    [:created_at      {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at      {:optional true} [:maybe ms/TemporalInstant]]])
 
+(mr/def ::osi-ai-context.create
+  "What creating an OsiAiContext takes: its entity and its `ai_context`, and for an import its entity id."
+  [:map {:closed true}
+   [:entity_type     ::osi-ai-context.entity-type]
+   [:entity_local_id ms/PositiveInt]
+   [:entity_id       {:optional true} [:maybe :string]]
+   [:ai_context      {:optional true} [:maybe ::osi-ai-context.ai-context]]])
+
+(mr/def ::osi-ai-context.update-by-id
+  "What an update of an OsiAiContext by its `:id` takes: the id and the columns to change, each optional."
+  [:merge
+   ::osi-ai-context.update
+   [:map {:closed true}
+    [:id ms/PositiveInt]]])
+
 (mr/def ::external-osi-ai-context
   "An OsiAiContext as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}

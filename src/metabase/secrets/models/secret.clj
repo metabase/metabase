@@ -363,8 +363,9 @@
     0))
 
 (defn delete-secrets-for-databases!
-  "Delete the Secrets that `databases` own, in one statement, as they are deleted: every Secret whose id appears in
-  their `:details`, `:write_data_details` or `:admin_details`, since each Secret belongs to a single Database."
+  "Delete the Secrets that `databases` own, in one statement, as they are deleted or lose their connection details:
+  every Secret whose id appears in their `:details`, `:write_data_details` or `:admin_details`, since each Secret
+  belongs to a single Database."
   [databases]
   (let [secret-ids (into #{}
                          (mapcat (fn [{:keys [details write_data_details admin_details] :as database}]
@@ -376,7 +377,7 @@
                                      secret-id)))
                          databases)]
     (when (seq secret-ids)
-      (log/infof "Deleting secret IDs %s from app DB because their owning databases are being deleted" (sort secret-ids))
+      (log/infof "Deleting secret IDs %s from app DB because their owning databases no longer use them" (sort secret-ids))
       (secrets.db/delete-secrets! (vec secret-ids)))))
 
 (defn- handle-secrets-for-details-key

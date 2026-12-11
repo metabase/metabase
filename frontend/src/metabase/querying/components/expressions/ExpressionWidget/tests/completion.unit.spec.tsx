@@ -51,6 +51,64 @@ function createOrdersQuery() {
 }
 
 describe("ExpressionWidget > completion", () => {
+  it("should replace a multiword table and field search with one field reference", async () => {
+    await setup({ query: createOrdersQuery() });
+
+    await typeText("product vendor");
+    expect(await waitForCompletions()).toEqual(["Product → Vendor"]);
+    await pressKey("Enter");
+    expect(getEditorValue()).toBe("[Product → Vendor]");
+  });
+
+  it("should leave later words in place when completing inside a formula", async () => {
+    await setup();
+
+    await pasteText("con Total");
+    await setCursorPosition(3);
+    await typeText("c");
+    expect(await waitForCompletions()).toContain("concat");
+    await clickCompletion("concat");
+    expect(getEditorValue()).toMatch(/^concat\(.*\) Total$/);
+  });
+
+  it.each([
+    ["Number of Orders", "Number of or"],
+    ["Profit and Loss", "Profit and lo"],
+    ["Address Line 2", "Address Line 2"],
+  ])("should insert %s using the whole search phrase", async (name, prefix) => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [{ name, value: { type: "column", name: "TOTAL" } }],
+        },
+      ],
+    });
+    await setup({ query, expressionMode: "aggregation" });
+
+    await typeText(`sum(${prefix}`);
+    expect(await waitForCompletions()).toEqual([name]);
+    await pressKey("Enter");
+    expect(getEditorValue()).toBe(`sum([${name}])`);
+    await waitForHelpTextExample();
+  });
+
+  it("should distinguish fields with the same name in a multiword search", async () => {
+    await setup({ query: createOrdersQuery() });
+
+    await typeText("product created a");
+    expect(await waitForCompletions()).toEqual(["Product → Created At"]);
+  });
+
+  it("should complete a multiword column name after a logical operator", async () => {
+    await setup({ query: createOrdersQuery(), expressionMode: "filter" });
+
+    await typeText("[Total] > 1 OR created at");
+    expect(await waitForCompletions()).toContain("Created At");
+    await clickCompletion("Created At");
+    expect(getEditorValue()).toBe("[Total] > 1 OR [Created At]");
+  });
+
   it("should suggest columns but not arithmetic operators", async () => {
     await setup();
 
