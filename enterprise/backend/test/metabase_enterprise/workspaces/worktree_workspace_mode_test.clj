@@ -192,14 +192,16 @@
    (fn [owner-id other-id]
      (testing "no worktree makes a router of a Database that a worktree owns a workspace for"
        (try
-         (doseq [[worktree-id message] [[mdb/default-worktree-id used-by-a-workspace]
-                                        [other-id used-by-a-workspace]
-                                        [owner-id (refused "Database routing")]]]
-           (testing (str "worktree " worktree-id)
-             (is (= [400 message]
-                    (response worktree-id :put (format "ee/database-routing/router-database/%d" (mt/id))
-                              {:user_attribute "db_name"})))
-             (is (not (t2/exists? :model/DatabaseRouter :database_id (mt/id))))))
+         ;; a Database with uploads enabled is refused before the workspace check
+         (mt/with-temp-vals-in-db :model/Database (mt/id) {:uploads_enabled false}
+           (doseq [[worktree-id message] [[mdb/default-worktree-id used-by-a-workspace]
+                                          [other-id used-by-a-workspace]
+                                          [owner-id (refused "Database routing")]]]
+             (testing (str "worktree " worktree-id)
+               (is (= [400 message]
+                      (response worktree-id :put (format "ee/database-routing/router-database/%d" (mt/id))
+                                {:user_attribute "db_name"})))
+               (is (not (t2/exists? :model/DatabaseRouter :database_id (mt/id)))))))
          (finally
            (t2/delete! :model/DatabaseRouter :database_id (mt/id)))))
      (mt/with-temp [:model/Database       {router-id :id} {:engine :h2 :details (:details (mt/db))}
