@@ -33,9 +33,7 @@ Additionally, see [Compute settings for the Databricks JDBC Driver](https://docs
 
 ### Authentication
 
-You can authenticate with Databricks with a personal access token (PAT), a service principal using OAuth (OAuth M2M), or workload identity federation.
-
-Select the method you want to use in **Authentication method**.
+You can authenticate with a personal access token (PAT), a service principal using OAuth (OAuth M2M), or workload identity federation. Pick one in **Authentication method**.
 
 #### Personal access token authentication
 
@@ -47,32 +45,30 @@ See [Authenticate access with a service principal using OAuth](https://docs.data
 
 #### Workload identity federation
 
-With workload identity federation, Metabase connects with a token from your identity provider, so you don't store a long-lived Databricks secret in Metabase. Databricks checks the token against a federation policy that you set up in Databricks. To use it, select **Workload Identity Federation** in **Authentication method**. See [Authenticate access to Databricks using OAuth token federation](https://docs.databricks.com/aws/en/dev-tools/auth/oauth-federation).
+Metabase connects with a token from your identity provider, so you don't store a Databricks secret in Metabase. You'll need to set up a federation policy in Databricks. See [Authenticate access to Databricks using OAuth token federation](https://docs.databricks.com/aws/en/dev-tools/auth/oauth-federation).
 
 ##### Workload identity provider
 
-- **OpenID Connect (JWT)**: You give Metabase the token. For production, enter the path of a file that contains the token. To test the connection, you can paste a token instead.
-- **Google Cloud**: For a Metabase that runs on Google Cloud. Metabase gets an identity token for the machine's default service account from the Google Cloud metadata server.
+- **OpenID Connect (JWT)**: you give Metabase the token, either pasted or in a file.
+- **Google Cloud**: for self-hosted Metabase running on Google Cloud. Metabase gets a token for the machine's default service account.
 
-On Metabase Cloud, only **OpenID Connect (JWT)** with a pasted token is available.
+On Metabase Cloud, you can only use OpenID Connect with a pasted token.
 
 ##### Service principal client ID
 
-Optional. The application ID of the Databricks service principal whose federation policy checks the token. Leave it blank for account-wide federation.
+Optional. The application ID of the Databricks service principal whose federation policy checks the token. Leave blank for account-wide federation.
 
 ##### OIDC token (inline, for testing)
 
-A JWT that you paste into Metabase, for a one-off test. Metabase doesn't refresh this token, so once it expires, the connection fails until you paste a new one.
+Metabase doesn't refresh a pasted token, so the connection fails once it expires.
 
 ##### OIDC token file path
 
-The path to a file on the Metabase server that contains the JWT, like `/var/run/secrets/tokens/oidc-token`. When the token expires (the time in its `exp` claim), Metabase reads the file again, so a token that's rotated in place keeps working.
-
-If you set both a pasted token and a file path, Metabase uses the file.
+Path to a file on the Metabase server that contains the token. When the token expires, Metabase reads the file again, so tokens rotated in place keep working. If you set both a pasted token and a file path, Metabase uses the file.
 
 ##### Token audience
 
-Only for **Google Cloud**, and required. The audience in your Databricks federation policy. Metabase asks the metadata server for a token with this audience.
+Google Cloud only. The audience in your Databricks federation policy.
 
 ### Enable multiple catalogs
 
