@@ -221,7 +221,11 @@
         (testing "items in official collections score only with the official collections feature"
           (mt/with-premium-features #{:remote-sync}
             (mt/with-temporary-setting-values [git-sync-mark-official false]
-              (is (= {1 0, 2 0, 3 0, 4 0} (scores))))))))))
+              (is (= {1 0, 2 0, 3 0, 4 0} (scores))))))
+        (testing "while synced content is official, remote-synced items score without the official collections feature"
+          (mt/with-premium-features #{:remote-sync}
+            (mt/with-temporary-setting-values [git-sync-mark-official true]
+              (is (= {1 0, 2 1, 3 0, 4 1} (scores))))))))))
 
 (deftest data-picker-exact-name-match-outranks-library-metric-test
   (mt/id)
@@ -292,6 +296,34 @@
         (is (= [["card" 1 "card normal"]
                 ["card" 2 "card verified"]]
                (appdb.scoring-test/search-results* "card")))))))
+
+(deftest appdb-verified-follows-mark-official-test
+  (appdb.scoring-test/with-index-contents
+    [{:model "card" :id 1 :name "card normal" :verified false}
+     {:model "card" :id 2 :name "card verified" :verified true}]
+    (mt/with-premium-features #{:content-verification :remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url git-sync-url]
+        (testing "while synced content is official, verification doesn't change the rank"
+          (mt/with-temporary-setting-values [git-sync-mark-official true]
+            (is (= #{1 2} (set (map second (appdb.scoring-test/search-results* "card")))))
+            (is (appdb.scoring-test/indifferent? :verified "card"))))
+        (testing "while it isn't, verified items have higher rank"
+          (mt/with-temporary-setting-values [git-sync-mark-official false]
+            (is (= [["card" 2 "card verified"]
+                    ["card" 1 "card normal"]]
+                   (appdb.scoring-test/search-results :verified "card")))))))))
+
+(deftest in-place-verified-follows-mark-official-test
+  (let [item  {:name "foo foo" :model "card" :id :a :dashboardcard_count 0}
+        score #(:score (scoring/score-and-result % {:search-string "foo"}))]
+    (mt/with-premium-features #{:content-verification :remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url git-sync-url]
+        (testing "while synced content is official, a verified item scores as an unverified one"
+          (mt/with-temporary-setting-values [git-sync-mark-official true]
+            (is (= (score item) (score (assoc item :moderated_status "verified"))))))
+        (testing "while it isn't, a verified item scores higher"
+          (mt/with-temporary-setting-values [git-sync-mark-official false]
+            (is (> (score (assoc item :moderated_status "verified")) (score item)))))))))
 
 (deftest transforms-user-recency-test
   ;; Create the temporary index table before `with-temp` opens its transaction. On H2 and MySQL, DDL on the

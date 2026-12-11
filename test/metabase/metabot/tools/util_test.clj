@@ -9,6 +9,7 @@
    [metabase.metabot.tools.test-util :as tools.tu]
    [metabase.metabot.tools.util :as metabot.tools.util]
    [metabase.permissions.models.permissions :as perms]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -486,3 +487,27 @@
                 (catch clojure.lang.ExceptionInfo e e))]
     (doseq [handle-error [metabot.tools.util/handle-agent-error metabot.tools.util/handle-agent-or-api-error]]
       (is (identical? error (is (thrown? clojure.lang.ExceptionInfo (handle-error error))))))))
+
+(deftest get-metrics-and-models-follows-mark-official-test
+  (mt/with-premium-features #{:content-verification :official-collections :remote-sync}
+    (mt/with-temp [:model/Collection {official-id :id}   {:authority_level "official"}
+                   :model/Collection {synced-id :id}     {:is_remote_synced true}
+                   :model/Collection {plain-id :id}      {}
+                   :model/Card       {official-card :id} {:type :model :collection_id official-id}
+                   :model/Card       {synced-card :id}   {:type :model :collection_id synced-id}
+                   :model/Card       {verified-card :id} {:type :model :collection_id plain-id}
+                   :model/Card       {plain-card :id}    {:type :model :collection_id plain-id}
+                   :model/ModerationReview _             {:moderated_item_id   verified-card
+                                                          :moderated_item_type "card"
+                                                          :moderator_id        (mt/user->id :crowberto)
+                                                          :status              "verified"
+                                                          :most_recent         true}
+                   :model/Metabot    {metabot-id :id}    {:name "Curated Metabot" :use_verified_content true}]
+      (let [label   {official-card :official, synced-card :synced, verified-card :verified, plain-card :plain}
+            curated #(into #{} (keep (comp label :id)) (metabot.tools.util/get-metrics-and-models metabot-id))]
+        (testing "while synced content is official, a curated Metabot's metrics and models are the synced ones"
+          (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+            (is (= #{:synced} (curated)))))
+        (testing "while synced content isn't official, they are the verified ones and those in Official collections"
+          (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+            (is (= #{:official :verified} (curated)))))))))

@@ -1528,6 +1528,26 @@
             (mt/with-test-user :rasta
               (is (empty? (search/entity-refs->search-results refs))))))))))
 
+(deftest entity-refs->search-results-verified-follows-mark-official-test
+  (mt/with-test-user :crowberto
+    (mt/with-temp [:model/Card {verified-id :id} {:type :model}
+                   :model/Card {plain-id :id}    {:type :model}
+                   :model/ModerationReview _     {:moderated_item_id   verified-id
+                                                  :moderated_item_type "card"
+                                                  :moderator_id        (mt/user->id :crowberto)
+                                                  :status              "verified"
+                                                  :most_recent         true}]
+      (let [verified #(into #{}
+                            (comp (filter :verified) (map :id))
+                            (search/entity-refs->search-results [{:model "model" :id verified-id}
+                                                                 {:model "model" :id plain-id}]))]
+        (testing "while synced content is official, no model is verified"
+          (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+            (is (= #{} (verified)))))
+        (testing "while synced content isn't official, the model whose latest review is verified is verified"
+          (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+            (is (= #{verified-id} (verified)))))))))
+
 (def ^:private metric-source-keys
   "Every key [[metabase.metabot.tools.util/metric-source-fields]] can set, so `select-keys` over it asserts presence and
   absence in one comparison."
