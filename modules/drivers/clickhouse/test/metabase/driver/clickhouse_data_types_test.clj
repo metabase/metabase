@@ -419,7 +419,7 @@
           result (ctd/rows-without-index query-result)]
       (is (= [["[2eac427e-7596-11ed-a1eb-0242ac120002, 2eac44f4-7596-11ed-a1eb-0242ac120002]"], ["[]"]] result)))))
 
-(deftest clickhouse-array-inner-types
+(deftest ^:parallel clickhouse-array-inner-types
   (mt/test-driver :clickhouse
     (mt/dataset metabase_test
       (is (= [[1
@@ -458,7 +458,7 @@
                       :aggregation [:count]})
                    mt/first-row last)))))))
 
-(deftest clickhouse-non-latin-strings
+(deftest ^:parallel clickhouse-non-latin-strings
   (mt/test-driver :clickhouse
     (mt/dataset metabase_test
       (testing "basic filtering"
@@ -527,7 +527,7 @@
           result (map #(drop 1 %) rows)] ; remove db "index" which is the first column in the result set
       (is (= [row2 row3] result)))))
 
-(deftest clickhouse-enums-values-test
+(deftest ^:parallel clickhouse-enums-values-test
   (mt/test-driver :clickhouse
     (mt/dataset metabase_test
       (testing "select enums values as strings"
@@ -555,7 +555,7 @@
                      :fields [[:expression "test"]]
                      :filter [:= $enum1 "foo"]})))))))))
 
-(deftest clickhouse-ipv4query-test
+(deftest ^:parallel clickhouse-ipv4query-test
   (mt/test-driver :clickhouse
     (mt/dataset metabase_test
       (is (= [[1]]
@@ -568,7 +568,7 @@
                   {:filter [:= $ipvfour "127.0.0.1"]
                    :aggregation [[:count]]}))))))))
 
-(deftest clickhouse-ip-serialization-test
+(deftest ^:parallel clickhouse-ip-serialization-test
   (mt/test-driver :clickhouse
     (mt/dataset metabase_test
       (is (= [[1 "127.0.0.1" "0:0:0:0:0:0:0:1"]
@@ -580,7 +580,7 @@
 
 (defn- map-as-string [^java.util.LinkedHashMap m] (.toString m))
 
-(deftest clickhouse-simple-map-test
+(deftest ^:parallel clickhouse-simple-map-test
   (mt/test-driver :clickhouse
     (mt/dataset metabase_test
       (is (= [[1 "{key1=1, key2=10}"] [2 "{key1=2, key2=20}"] [3 "{key1=3, key2=30}"]]
@@ -592,7 +592,7 @@
                   maps_test
                   {}))))))))
 
-(deftest clickhouse-datetime-diff-nullable
+(deftest ^:parallel clickhouse-datetime-diff-nullable
   (mt/test-driver :clickhouse
     (mt/dataset metabase_test
       (is (= [[170 202] [nil nil] [nil nil] [nil nil]]
@@ -608,7 +608,7 @@
 
 ;; Metabase has pretty extensive testing for sum-where and count-where
 ;; However, this ClickHouse-specific corner case is not covered
-(deftest clickhouse-sum-where-numeric-types
+(deftest ^:parallel clickhouse-sum-where-numeric-types
   (mt/test-driver :clickhouse
     (mt/dataset metabase_test
       (testing "int values (with matching rows)"
@@ -648,7 +648,7 @@
                     sum_if_test_float
                     {:aggregation [[:sum-where $float_value [:= $discriminator "qaz"]]]})))))))))
 
-(deftest clickhouse-unsigned-integers
+(deftest ^:parallel clickhouse-unsigned-integers
   (mt/test-driver :clickhouse
     (mt/dataset metabase_test
       (is (= [[1 "255" "65535" "4294967295" "18446744073709551615"]]
