@@ -88,11 +88,18 @@ describe("extractFailedTests", () => {
   // The global afterEach restores the original via envBackups. Re-run cases
   // override process.env.GITHUB_RUN_ATTEMPT in the test body.
   beforeEach(() => {
-    envBackups.push({
-      key: "GITHUB_RUN_ATTEMPT",
-      previous: process.env.GITHUB_RUN_ATTEMPT,
-    });
+    envBackups.push(
+      {
+        key: "GITHUB_RUN_ATTEMPT",
+        previous: process.env.GITHUB_RUN_ATTEMPT,
+      },
+      {
+        key: "HOST_APP_LABEL",
+        previous: process.env.HOST_APP_LABEL,
+      },
+    );
     delete process.env.GITHUB_RUN_ATTEMPT;
+    delete process.env.HOST_APP_LABEL;
   });
 
   it("reports broken tests with the full displayError as message", () => {
@@ -194,6 +201,83 @@ describe("extractFailedTests", () => {
         message: "SyntaxError: Unexpected token\n  at compile",
       },
     ]);
+  });
+
+  it("attaches HOST_APP_LABEL as path on spec-level crashes so variants stay distinct", () => {
+    // Minimal Cypress.Spec fixture with only the fields extractFailedTests reads.
+    const sharedSpec = {
+      name: "compatibility.cy.spec.ts",
+      relative: "e2e/test-host-app/shared/compatibility.cy.spec.ts",
+    } as Cypress.Spec;
+    const crash = makeResults({
+      error: "Error: Failed to load spec",
+      tests: [],
+    });
+
+    process.env.HOST_APP_LABEL = "vite-6-host-app-e2e - production";
+    const [prodCrash] = extractFailedTests(sharedSpec, crash);
+
+    process.env.HOST_APP_LABEL = "vite-6-host-app-e2e - development";
+    const [devCrash] = extractFailedTests(sharedSpec, crash);
+
+    expect(prodCrash).toMatchObject({
+      name: "compatibility.cy.spec.ts",
+      path: "vite-6-host-app-e2e - production",
+      file: sharedSpec.relative,
+      status: "failure",
+    });
+    expect(devCrash).toMatchObject({
+      name: "compatibility.cy.spec.ts",
+      path: "vite-6-host-app-e2e - development",
+      file: sharedSpec.relative,
+      status: "failure",
+    });
+    expect(prodCrash.path).not.toEqual(devCrash.path);
+  });
+
+  it("reports distinct Conductor identities for the same shared test across two host-app variants", () => {
+    // Minimal Cypress.Spec fixture with only the fields extractFailedTests reads.
+    const sharedSpec = {
+      name: "compatibility.cy.spec.ts",
+      relative: "e2e/test-host-app/shared/compatibility.cy.spec.ts",
+    } as Cypress.Spec;
+    const testName = "renders interactive question";
+
+    const [prodFailure] = extractFailedTests(
+      sharedSpec,
+      makeResults({
+        tests: [
+          test(
+            [
+              "Embedding SDK: shared Host Apps compatibility tests (vite-6-host-app-e2e - production)",
+              testName,
+            ],
+            ["failed"],
+            "boom",
+          ),
+        ],
+      }),
+    );
+    const [devFailure] = extractFailedTests(
+      sharedSpec,
+      makeResults({
+        tests: [
+          test(
+            [
+              "Embedding SDK: shared Host Apps compatibility tests (vite-6-host-app-e2e - development)",
+              testName,
+            ],
+            ["failed"],
+            "boom",
+          ),
+        ],
+      }),
+    );
+
+    expect(prodFailure.name).toBe(testName);
+    expect(devFailure.name).toBe(testName);
+    expect(prodFailure.file).toBe(devFailure.file);
+    expect(prodFailure.path).not.toBe(devFailure.path);
   });
 
   it("prefers real failed tests over the spec-level error fallback", () => {
