@@ -31,11 +31,16 @@ import {
   closeSidebar as closeSidebarAction,
   openAddQuestionSidebar,
 } from "../../actions/ui";
+import { SIDEBAR_NAME } from "../../constants";
 import { useDashboardContext } from "../../context";
-import { getDashCardById } from "../../selectors";
+import {
+  getDashCardById,
+  getEditingParameterInlineDashcard,
+} from "../../selectors";
 import { type DashboardMode, useDashboardMode } from "../DashboardMode";
 
 import { CardDataEditor } from "./CardDataEditor";
+import { CardFilterSettings, CardFiltersTab } from "./CardFilters";
 import S from "./CardQuerySidebar.module.css";
 import { AxesSettings } from "./DisplayAxes";
 import { SeriesDetail, getSeriesItems } from "./DisplaySeries";
@@ -43,7 +48,7 @@ import { ChartSettings, DisplaySettings, type StyleTab } from "./DisplayTab";
 import DisplayS from "./DisplayTab.module.css";
 import { SeriesQueryEditor } from "./SeriesQueryEditor";
 import { SqlQueryEditor } from "./SqlQueryEditor";
-import { applyCardDraft } from "./actions";
+import { applyCardDraft, editCardQuery } from "./actions";
 import type { CardDraft } from "./card-draft";
 import { useStandaloneCard } from "./standalone-cards";
 import { isNativeDatasetQuery } from "./summarized-query";
@@ -58,7 +63,13 @@ import { useCardDraft } from "./use-card-draft";
  */
 export function CardQuerySidebar() {
   const { sidebar, closeSidebar } = useDashboardContext();
-  const { dashcardId } = sidebar.props;
+  // PROTOTYPE ("Filters tab"): while the settings of one of a card's filters are open, the panel
+  // is that card's, on the page of those settings
+  const isEditingFilter = sidebar.name === SIDEBAR_NAME.editParameter;
+  const filterDashcard = useSelector(getEditingParameterInlineDashcard);
+  const dashcardId = isEditingFilter
+    ? filterDashcard?.id
+    : sidebar.props.dashcardId;
   const dashcard = useSelector((state) =>
     dashcardId == null ? undefined : getDashCardById(state, dashcardId),
   );
@@ -82,6 +93,10 @@ export function CardQuerySidebar() {
     <CardPanel
       key={dashcard.id}
       dashcard={dashcard}
+      isEditingFilter={isEditingFilter}
+      startsOnFilters={
+        "isOnFilters" in sidebar.props && sidebar.props.isOnFilters === true
+      }
       startsWithNewQuery={
         "isNewQuery" in sidebar.props && sidebar.props.isNewQuery === true
       }
@@ -93,13 +108,22 @@ export function CardQuerySidebar() {
   );
 }
 
+/** The tabs of the card panel in "Build", in the "Filters tab" version */
+type BuildTab = "chart" | "filters";
+
 function CardPanel({
   dashcard,
+  isEditingFilter,
+  startsOnFilters,
   startsWithNewQuery,
   startsWithNewSql,
   onClose,
 }: {
   dashcard: DashboardCard;
+  /** The settings of one of the card's filters are open, in place of the panel's tabs */
+  isEditingFilter: boolean;
+  /** "Filters tab": open on the "Filters" tab, as the panel does after a filter is removed */
+  startsOnFilters: boolean;
   /** Open on a new query in the notebook, as "New" in the "Add" panel does */
   startsWithNewQuery: boolean;
   /** Open on a new SQL query, as "New > SQL query" in the "Add" panel does */
@@ -116,9 +140,30 @@ function CardPanel({
     seriesId: string | null;
   } | null>(startsWithNewQuery ? { seriesId: null } : null);
   const isEditingQuery = queryEditor != null && !isStyling;
+  // "Filters tab": going back from a filter's settings lands on the "Filters" tab
+  const [tab, setTab] = useState<BuildTab>(
+    isEditingFilter || startsOnFilters ? "filters" : "chart",
+  );
 
   const handleChange = (nextDraft: CardDraft) =>
     dispatch(applyCardDraft({ dashcardId: dashcard.id, draft: nextDraft }));
+
+  if (isEditingFilter) {
+    return (
+      <Box
+        component="aside"
+        className={S.Sidebar}
+        data-testid="card-query-sidebar"
+      >
+        <CardFilterSettings
+          onClose={() => {
+            setTab("filters");
+            dispatch(editCardQuery(dashcard.id, { isOnFilters: true }));
+          }}
+        />
+      </Box>
+    );
+  }
 
   if (isStyling) {
     return (
@@ -163,6 +208,13 @@ function CardPanel({
     );
   }
 
+  // "Filters tab": the card's filters have a tab of their own, next to what the card shows
+  const filtersDashcard =
+    version === "d" && !isEditingQuery && isQuestionDashCard(dashcard)
+      ? dashcard
+      : null;
+  const isFiltersTab = filtersDashcard != null && tab === "filters";
+
   return (
     <Box
       component="aside"
@@ -186,17 +238,36 @@ function CardPanel({
             onClick={() => setQueryEditor(null)}
           >{t`Done`}</Button>
         )}
-        {/* PROTOTYPE: the card's overflow menu comes later; the button does nothing yet */}
-        <ActionIcon
-          className={S.HeaderButton}
-          variant="subtle"
-          aria-label={t`More`}
-        >
-          <Icon name="ellipsis" />
-        </ActionIcon>
+        {/* PROTOTYPE: the card's overflow menu comes later; the button does nothing yet. The
+            "Filters tab" design has no such button */}
+        {version !== "d" && (
+          <ActionIcon
+            className={S.HeaderButton}
+            variant="subtle"
+            aria-label={t`More`}
+          >
+            <Icon name="ellipsis" />
+          </ActionIcon>
+        )}
       </PanelHeader>
+      {filtersDashcard != null && (
+        <Box className={S.TabBar}>
+          <SegmentedControl
+            className={DisplayS.Tabs}
+            fullWidth
+            aria-label={t`Card settings`}
+            value={tab}
+            data={[
+              { value: "chart" as const, label: t`Chart` },
+              { value: "filters" as const, label: t`Filters` },
+            ]}
+            onChange={setTab}
+          />
+        </Box>
+      )}
       <ScrollArea className={S.TabPanel}>
-        {isEditingQuery ? (
+        {isFiltersTab && <CardFiltersTab dashcard={filtersDashcard} />}
+        {isFiltersTab ? null : isEditingQuery ? (
           <SeriesQueryEditor
             key={queryEditor.seriesId ?? "new"}
             dashcardId={dashcard.id}

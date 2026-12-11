@@ -105,19 +105,25 @@ type EditCardQueryOptions = {
   isNewQuery?: boolean;
   /** Open the panel on a new SQL query */
   isNewSql?: boolean;
+  /** "Filters tab": open the panel on its "Filters" tab */
+  isOnFilters?: boolean;
 };
 
 /** Opens the side panel on a dashboard card's query. */
 export const editCardQuery =
   (
     dashcardId: DashCardId,
-    { isNewQuery = false, isNewSql = false }: EditCardQueryOptions = {},
+    {
+      isNewQuery = false,
+      isNewSql = false,
+      isOnFilters = false,
+    }: EditCardQueryOptions = {},
   ) =>
   (dispatch: Dispatch) =>
     dispatch(
       setSidebar({
         name: SIDEBAR_NAME.cardQuery,
-        props: { dashcardId, isNewQuery, isNewSql },
+        props: { dashcardId, isNewQuery, isNewSql, isOnFilters },
       }),
     );
 

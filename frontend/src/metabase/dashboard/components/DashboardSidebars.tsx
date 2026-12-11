@@ -2,6 +2,10 @@ import { useEffect } from "react";
 
 import { SIDEBAR_NAME } from "metabase/dashboard/constants";
 import { useDashboardContext } from "metabase/dashboard/context";
+import { getEditingParameterInlineDashcard } from "metabase/dashboard/selectors";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
+import { useSelector } from "metabase/redux";
+import { isQuestionDashCard } from "metabase/utils/dashboard";
 
 import { ActionSidebar } from "./ActionSidebar";
 import { AddCardSidebar } from "./AddCardSidebar";
@@ -29,6 +33,14 @@ export function DashboardSidebars() {
     }
   }, [isHiddenAddPanel, closeSidebar]);
 
+  // PROTOTYPE ("Filters tab"): the settings of a card's filter are a page of the card's panel
+  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const filterDashcard = useSelector(getEditingParameterInlineDashcard);
+  const isCardFilterInCardPanel =
+    version === "d" &&
+    filterDashcard != null &&
+    isQuestionDashCard(filterDashcard);
+
   if (isFullscreen || isHiddenAddPanel) {
     return null;
   }
@@ -43,7 +55,12 @@ export function DashboardSidebars() {
       return <ClickBehaviorSidebar />;
 
     case SIDEBAR_NAME.editParameter:
-      return <ParameterSidebar />;
+      // the same element as for `cardQuery`, so the panel keeps its state between the two
+      return isCardFilterInCardPanel ? (
+        <CardQuerySidebar />
+      ) : (
+        <ParameterSidebar />
+      );
     case SIDEBAR_NAME.settings:
       return <DashboardSettingsSidebar />;
     case SIDEBAR_NAME.sharing:

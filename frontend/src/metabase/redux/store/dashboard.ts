@@ -46,6 +46,8 @@ export interface ClickBehaviorSidebarState extends BaseSidebarState {
 type EditParameterSidebarProps = {
   dashcardId?: DashCardId;
   parameterId: ParameterId;
+  /** PROTOTYPE: the filter was just added, so its settings are titled "Add filter" */
+  isNew?: boolean;
 };
 
 export interface EditParameterSidebarState extends BaseSidebarState {

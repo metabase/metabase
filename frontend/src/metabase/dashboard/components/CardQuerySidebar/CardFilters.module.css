@@ -1,0 +1,25 @@
+/*
+ * PROTOTYPE ("Filters tab"): the "Filters" tab of the card panel, and the page of a filter's settings.
+ * Figma: "Replace the visualizer", nodes 203:25580 (the tab) and 203:26000 (the settings).
+ */
+
+/* The tab: the filters' pills, then "Add filter"; `gap` is the space between them */
+.Tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-lg);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-lg)
+    var(--mantine-spacing-xl);
+  border-bottom: 0.5px solid var(--mb-color-border-neutral-strong);
+}
+
+/* The icon of a filter's type, on its pill, in the filter color */
+.FilterIcon {
+  flex: none;
+  color: var(--mb-color-core-purple-saturated);
+}
+
+/* The settings, under the top bar: room below them before the "Remove" bar */
+.Settings {
+  padding-bottom: var(--mantine-spacing-lg);
+}
