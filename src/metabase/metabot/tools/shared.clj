@@ -12,8 +12,8 @@
   "The optional `show_chart` argument of the tools that build a query. Passing false shows the user nothing, for a
    query the model builds only to read its values with run_query."
   [:show_chart {:optional true
-                :description (str "Pass false for a query you build only to read its values with run_query: "
-                                  "the user is then shown no chart. Defaults to true.")}
+                :description (str "false: the user sees no chart; use it for a query you only read with run_query. "
+                                  "Default true.")}
    [:maybe :boolean]])
 
 (defn without-show-chart

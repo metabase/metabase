@@ -928,9 +928,10 @@
                               (update :order-by (fnil conj []) [:card.id])))))
 
 (mu/defn card-entity-ids
-  "A map of Card ID to entity ID for `card-ids`."
+  "A map of Card ID to entity ID for `card-ids`.
+  Selecting only the IDs skips saved-query and metric-dimension upgrades."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (mdb/select-batched-map #(t2/select-pk->fn :entity_id :model/Card :id [:in %]) card-ids))
+  (mdb/select-batched-map #(t2/select-pk->fn :entity_id [:model/Card :id :entity_id] :id [:in %]) card-ids))
 
 (mu/defn card-source-info
   "Return a map of Card IDs to stored metric definitions for `card-ids`.
@@ -1168,13 +1169,13 @@
              {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn documents-in-archived-state
-  "The Documents with `document-ids` whose archived flag matches `archived?`. The flag is the
-  caller's search state, not a constant: an archived search validates its hits against the
-  archived set, and hardcoding `false` here drops every archived hit while the caller's total
-  still counts it."
+  "Documents in `document-ids` whose live archived state matches `archived?`.
+  Select only the ID, collection ID and exploration ID used for permission checks."
   [document-ids :- [:set ms/PositiveInt]
    archived?    :- :boolean]
-  (mdb/select-batched #(t2/select :model/Document :id [:in %] :archived (boolean archived?)) document-ids))
+  (mdb/select-batched #(t2/select [:model/Document :id :collection_id :exploration_id]
+                                  :id [:in %] :archived (boolean archived?))
+                      document-ids))
 
 (mu/defn transforms
   "The Transforms with `transform-ids`."

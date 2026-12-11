@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouse-schema-rest.api.field-test
+(ns metabase.warehouse-schema-rest.api.field-test
   "Tests for `/api/field` endpoints."
   (:require
    [clojure.test :refer :all]
@@ -444,7 +444,7 @@
                                     [3 "Artisan"]]}
                         (mt/user-http-request :crowberto :get 200 (format "field/%d/values" (mt/id :venues :category_id))))))))))
 
-(deftest field-values-requests-share-in-flight-scan-test
+(deftest ^:mb/driver-tests field-values-requests-share-in-flight-scan-test
   (testing "GET /api/field/:id/values requests made while the values of the Field are being fetched wait on that fetch instead of each scanning the warehouse again (#66342)"
     (mt/test-driver :h2
       (mt/with-temp-copy-of-db
@@ -927,7 +927,7 @@
              (-> (mt/user-http-request :crowberto :get 200 (format "field/%d" (u/the-id field)))
                  :settings))))))
 
-(deftest ^:parallel search-values-test-everything
+(deftest ^:parallel ^:mb/driver-tests search-values-test-everything
   (mt/test-drivers (mt/normal-drivers)
     (testing "must supply a limit if value is omitted"
       (is (mt/user-http-request :crowberto :get 400 (format "field/%d/search/%d"
@@ -983,7 +983,7 @@
                   (mt/user-http-request :crowberto :post 500
                                         (format "field/%d/rescan_values" (mt/id :venues :price))))))))))
 
-(deftest json-unfolding-initially-true-test
+(deftest ^:mb/driver-tests json-unfolding-initially-true-test
   (mt/test-drivers (mt/normal-drivers-with-feature :nested-field-columns)
     (when-not (mysql/mariadb? (mt/db))
       (mt/dataset json
@@ -1024,7 +1024,7 @@
                   (set-json-unfolding-for-field! true)
                   (is (seq (nested-fields))))))))))))
 
-(deftest json-unfolding-initially-false-test
+(deftest ^:mb/driver-tests json-unfolding-initially-false-test
   (mt/test-drivers (mt/normal-drivers-with-feature :nested-field-columns)
     (when-not (mysql/mariadb? (mt/db))
       (mt/dataset json
@@ -1318,7 +1318,7 @@
           (is (= ["Bad" "Good"]
                  (t2/select-one-fn :human_readable_values :model/FieldValues :field_id (:id field)))))))))
 
-(deftest update-field-in-worktree-test
+(deftest ^:mb/driver-tests update-field-in-worktree-test
   (when config/ee-available?
     (mt/test-driver :h2
       (worktree.tu/with-worktree [worktree-id]
@@ -1338,7 +1338,7 @@
                       (mt/user-http-request :crowberto :get 200 path)))
               (is (= "Main name" (t2/select-one-fn :display_name :model/Field :id field-id))))))))))
 
-(deftest display-values-in-worktree-test
+(deftest ^:mb/driver-tests display-values-in-worktree-test
   (when config/ee-available?
     (mt/test-driver :h2
       (worktree.tu/with-worktree [worktree-id]

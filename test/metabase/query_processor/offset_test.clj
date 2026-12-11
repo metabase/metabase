@@ -213,33 +213,37 @@
                   (qp/process-query query)))))))))
 
 (deftest ^:parallel external-remapping-with-offset-test
-  (testing "External remapping works correctly with offset (#45348)"
-    (let [mp (lib.tu/remap-metadata-provider
-              (mt/metadata-provider)
-              (mt/id :orders :product_id)
-              (mt/id :products :title))]
-      (doseq [[multiple-breakouts? ofs-col-index]
-              [[false 2] [true 3]]]
-        (testing (format "multiple-breakouts? `%s`" multiple-breakouts?)
-          (let [q (as-> (lib/query mp (lib.metadata/table mp (mt/id :orders))) $
-                    (lib/aggregate $ (lib/offset (lib/sum (m/find-first (comp #{"TOTAL"} :name)
-                                                                        (lib/visible-columns $)))
-                                                 -1))
-                    (lib/aggregate $ (lib/sum (m/find-first (comp #{"TOTAL"} :name)
-                                                            (lib/visible-columns $))))
-                    (lib/breakout $ (m/find-first :lib/external-remap (lib/breakoutable-columns $)))
-                    (cond-> $
-                      multiple-breakouts?
-                      (lib/breakout (m/find-first (comp #{"USER_ID"} :name) (lib/breakoutable-columns $))))
-                    (lib/limit $ 10))
-                rows (mt/rows (qp/process-query q))
-                ofs-ag-col-vals (map #(nth % ofs-col-index) rows)
-                ag-col-vals (map #(nth % (inc ofs-col-index)) rows)]
-            (testing "Sanity: the first row of offset col is nil"
-              (is (nil? (first ofs-ag-col-vals))))
-            (testing "Offset column is correctly shifted according to aggregation column"
-              (is (= (butlast ag-col-vals)
-                     (drop 1 ofs-ag-col-vals))))))))))
+  (mt/test-drivers (mt/normal-drivers-with-feature :window-functions/offset :left-join)
+    (testing "External remapping works correctly with offset (#45348)"
+      (let [mp      (lib.tu/remap-metadata-provider
+                     (mt/metadata-provider)
+                     (mt/id :orders :product_id)
+                     (mt/id :products :title))
+            has-id? (fn [field-id]
+                      #(= (:id %) field-id))]
+        (doseq [[multiple-breakouts? ofs-col-index]
+                [[false 2] [true 3]]]
+          (testing (format "multiple-breakouts? `%s`" multiple-breakouts?)
+            (let [q (as-> (lib/query mp (lib.metadata/table mp (mt/id :orders))) $
+                      (lib/aggregate $ (lib/offset (lib/sum (m/find-first (has-id? (mt/id :orders :total))
+                                                                          (lib/visible-columns $)))
+                                                   -1))
+                      (lib/aggregate $ (lib/sum (m/find-first (has-id? (mt/id :orders :total))
+                                                              (lib/visible-columns $))))
+                      (lib/breakout $ (m/find-first :lib/external-remap (lib/breakoutable-columns $)))
+                      (cond-> $
+                        multiple-breakouts?
+                        (lib/breakout (m/find-first (has-id? (mt/id :orders :user_id))
+                                                    (lib/breakoutable-columns $))))
+                      (lib/limit $ 10))
+                  rows (mt/rows (qp/process-query q))
+                  ofs-ag-col-vals (map #(nth % ofs-col-index) rows)
+                  ag-col-vals (map #(nth % (inc ofs-col-index)) rows)]
+              (testing "Sanity: the first row of offset col is nil"
+                (is (nil? (first ofs-ag-col-vals))))
+              (testing "Offset column is correctly shifted according to aggregation column"
+                (is (= (butlast ag-col-vals)
+                       (drop 1 ofs-ag-col-vals)))))))))))
 
 (deftest ^:parallel offset-with-date-field-in-breakout-and-custom-expression
   (testing "A query with an offset and a date field in the breakout and a custom expression works (#65503)"
