@@ -120,13 +120,17 @@
                       :attributes {"price" "1"}}
       (let [query (mt/mbql-query venues)]
         (mt/with-test-user :rasta
-          (mt/with-temp [:model/Card card {:dataset_query query}]
+          (mt/with-temp [:model/Card card {:dataset_query query}
+                         :model/Dashboard {dashboard-id :id} {}
+                         :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id
+                                                                 :card_id      (u/the-id card)}]
             (mt/with-fake-inbox
               (mt/user-http-request :rasta :post 200 "pulse/test" {:name     "venues"
-                                                                   :alert_condition "rows"
-                                                                   :cards    [{:id          (u/the-id card)
-                                                                               :include_csv true
-                                                                               :include_xls false}]
+                                                                   :dashboard_id dashboard-id
+                                                                   :cards    [{:id                (u/the-id card)
+                                                                               :dashboard_card_id dashcard-id
+                                                                               :include_csv       true
+                                                                               :include_xls       false}]
                                                                    :channels [{:channel_type  :email
                                                                                :schedule_type "hourly"
                                                                                :enabled       :true
@@ -148,13 +152,17 @@
       (let [query (mt/mbql-query venues)]
         (mt/with-test-user :rasta
           (mt/with-temp [:model/Card                 {card-id :id}  {:dataset_query query}
-                         :model/Pulse                {pulse-id :id} {:name            "Pulse Name"
-                                                                     :skip_if_empty   false
-                                                                     :alert_condition "rows"}
-                         :model/PulseCard             _             {:pulse_id pulse-id
-                                                                     :card_id  card-id
-                                                                     :position 0
-                                                                     :include_csv true}
+                         :model/Dashboard            {dashboard-id :id} {}
+                         :model/DashboardCard        {dashcard-id :id} {:dashboard_id dashboard-id
+                                                                        :card_id      card-id}
+                         :model/Pulse                {pulse-id :id} {:name          "Pulse Name"
+                                                                     :skip_if_empty false
+                                                                     :dashboard_id  dashboard-id}
+                         :model/PulseCard             _             {:pulse_id          pulse-id
+                                                                     :card_id           card-id
+                                                                     :dashboard_card_id dashcard-id
+                                                                     :position          0
+                                                                     :include_csv       true}
                          :model/PulseChannel          {pc-id :id}   {:pulse_id pulse-id}
                          :model/PulseChannelRecipient _             {:user_id          (mt/user->id :rasta)
                                                                      :pulse_channel_id pc-id}]

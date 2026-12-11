@@ -172,29 +172,6 @@
                 (slurp content)))
             msgs))))
 
-(defn- alert-attachment!
-  [card {:keys [export-format format-rows pivot]}]
-  (letfn [(alert-attachment* [pulse]
-            (->> (run-pulse-and-return-attached-csv-data! pulse export-format)
-                 (process-results export-format)))]
-    (mt/with-temp [:model/Pulse {pulse-id :id
-                                 :as      pulse} {:name "Test Alert"
-                                                  :alert_condition "rows"}
-                   :model/PulseCard _ (merge
-                                       (when (= :csv  export-format) {:include_csv true})
-                                       (when (= :xlsx export-format) {:include_xls true})
-                                       {:format_rows format-rows}
-                                       {:pivot_results pivot}
-                                       {:pulse_id pulse-id
-                                        :card_id  (:id card)})
-                   :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
-                                                               :pulse_id     pulse-id
-                                                               :enabled      true}
-                   :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
-                                                   :user_id          (mt/user->id :rasta)}]
-      ;; TODO make sure this works for card notification
-      (alert-attachment* pulse))))
-
 (defn- subscription-attachment!
   [card-or-dashcard {:keys [export-format format-rows pivot]}]
   (letfn [(subscription-attachment* [pulse]
@@ -293,16 +270,11 @@
            (when-not (= (t2/model card-or-dashcard) :model/DashboardCard)
              {:unsaved-card-download    (delay (unsaved-card-download card-or-dashcard opts))
               :public-question-download (delay (public-question-download card-or-dashcard opts))
-              :card-download            (delay (card-download card-or-dashcard opts))
-              :alert-attachment         (delay (alert-attachment! card-or-dashcard opts))})
+              :card-download            (delay (card-download card-or-dashcard opts))})
            {:dashcard-download        (delay (card-download card-or-dashcard opts))
             :public-dashcard-download (delay (public-dashcard-download card-or-dashcard opts))
             :subscription-attachment  (delay (subscription-attachment! card-or-dashcard opts))})
     (:except opts) (#(apply dissoc % (:except opts)))
-
-    ;; format rows and pivot does not support alert, they're all off by default
-    (or (:format-rows opts) (:pivot opts))
-    (dissoc :alert-attachment)
 
     true (update-vals deref)))
 
@@ -1145,7 +1117,6 @@
           (is (=? {:card-download            110
                    :unsaved-card-download    110
                    :dashcard-download        110
-                   :alert-attachment         110
                    :subscription-attachment  110
                    :public-question-download 110
                    :public-dashcard-download 110}
@@ -1161,7 +1132,6 @@
             (is (=? {:card-download            110
                      :unsaved-card-download    110
                      :dashcard-download        110
-                     :alert-attachment         110
                      :subscription-attachment  110
                      :public-question-download 110
                      :public-dashcard-download 110}

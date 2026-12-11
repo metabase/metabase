@@ -31,6 +31,7 @@
                                                                          [:avg $price]]
                                                            :breakout    [$category
                                                                          !year.created_at]})}
+                       :model/Dashboard {dashboard-id :id} {}
                        :model/Pulse pulse {:creator_id (u/the-id user)}]
           (let [pulse-default {:name     "A Pulse"
                                :cards    [{:id          (:id card)
@@ -55,7 +56,7 @@
                 test-pulse   (fn [status]
                                (testing "test send pulse"
                                  (mt/user-http-request user :post status "pulse/test"
-                                                       pulse-default)))]
+                                                       (assoc pulse-default :dashboard_id dashboard-id))))]
             (testing "user's group has no subscription permissions"
               (perms/revoke-application-permissions! group :subscription)
               (testing "should succeed if `advanced-permissions` is disabled"
