@@ -4,6 +4,7 @@
    [clojure.set :as s]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase.channel.impl.slack :as channel.impl.slack]
    [metabase.channel.render.core :as channel.render]
@@ -11,6 +12,7 @@
    [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as slack]
    [metabase.events.core :as events]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -22,6 +24,16 @@
    (org.apache.http.client.utils URLEncodedUtils)))
 
 (use-fixtures :once (fixtures/initialize :notifications))
+
+(defn- lookups-handle []
+  @#'slack/lookups)
+
+(defn- with-fresh-lookups
+  "Call `thunk` with an empty memory of Slack name lookups."
+  [thunk]
+  (mc/with-bindings* {(lookups-handle) {}} thunk))
+
+(use-fixtures :each with-fresh-lookups)
 
 (set! *warn-on-reflection* true)
 
@@ -257,8 +269,7 @@
                  (reset! join-req req)
                  (mock-200-response (slurp "./test_resources/slack_conversations_join_response.json"))))
         (mt/with-temporary-setting-values [slack-app-token "test-token"]
-          (is (= "https://files.slack.com/files-pri/DDDDDDDDD-EEEEEEEEE/wow.gif"
-                 (slack/upload-file-to-channel! file-bytes filename "C0CHANNEL" "*Aviary KPIs*")))
+          (is (nil? (slack/upload-file-to-channel! file-bytes filename "C0CHANNEL" "*Aviary KPIs*")))
           (testing "joins the channel first (file sharing requires membership)"
             (is (= "C0CHANNEL"
                    (:channel (parse-query-string (:query-string @join-req))))))
@@ -302,8 +313,7 @@
                           (mock-200-response (slurp "./test_resources/slack_upload_file_response.json")))}]
       (http-fake/with-fake-routes fake-routes
         (mt/with-temporary-setting-values [slack-app-token "test-token"]
-          (is (= "https://files.slack.com/files-pri/DDDDDDDDD-EEEEEEEEE/wow.gif"
-                 (slack/upload-file-to-channel! file-bytes filename "U0USER123" "*Aviary KPIs*")))
+          (is (nil? (slack/upload-file-to-channel! file-bytes filename "U0USER123" "*Aviary KPIs*")))
           (testing "shares to the user ID itself, with the caption as the file's message"
             (let [params (parse-query-string (:query-string @complete-req))]
               (is (= "U0USER123" (:channels params)))
@@ -342,6 +352,331 @@
           (slack/upload-file-to-channel! file-bytes filename "@bob" "*Aviary KPIs*")
           (testing "shares to the resolved user ID, not the raw \"@bob\""
             (is (= "U0BOB1234" (:channels (parse-query-string (:query-string @complete-req)))))))))))
+
+(defn- slack-method-route [method]
+  (re-pattern (str "^https://slack\\.com/api/" (str/replace method "." "\\.") ".*")))
+
+(def ^:private rate-limited-response
+  {:status 429, :headers {"Retry-After" "30"}, :body ""})
+
+(defn- paged-list-route
+  "A fake `method` that serves `pages` under `results-key`, one page per cursor, and answers 429 for a page that is
+  `:rate-limited`."
+  [record! method results-key pages]
+  (fn [req]
+    (let [params (record! method req)
+          page   (parse-long (or (:cursor params) "0"))
+          data   (nth pages page)]
+      (if (= :rate-limited data)
+        rate-limited-response
+        (mock-200-response (cond-> {:ok true, results-key data}
+                             (< (inc page) (count pages))
+                             (assoc :response_metadata {:next_cursor (str (inc page))})))))))
+
+(defn- recipient-routes
+  "Fake Slack routes for sharing a file with a recipient. `auth.test` answers with `scopes` (or 429 for
+  `:rate-limited`), `conversations.list` and `users.list` serve `channel-pages` and `user-pages`,
+  `conversations.join` answers `join-response` (a response, or a fn that returns or throws one; ok by default), and
+  `files.completeUploadExternal` rejects a `channel_id` that isn't an ID, as Slack does. Its reply has an empty
+  `filetype`, as Slack's often does before the file is processed. Each Slack API call is appended to `calls` as
+  `[method params]`; the push of the file bytes to the upload URL is not."
+  [calls & {:keys [scopes channel-pages user-pages join-response]
+            :or   {scopes        "channels:read,groups:read,users:read"
+                   channel-pages [[]]
+                   user-pages    [[]]}}]
+  (let [upload-url "https://files.slack.com/upload/v1/CwABAAAAWgoAAZnBg"
+        record!    (fn [method req]
+                     (let [params (parse-query-string (:query-string req))]
+                       (swap! calls conj [method params])
+                       params))]
+    {(slack-method-route "auth.test")
+     (fn [req]
+       (record! "auth.test" req)
+       (if (= :rate-limited scopes)
+         rate-limited-response
+         {:status 200, :body (json/encode {:ok true}), :headers {"x-oauth-scopes" scopes}}))
+
+     conversations-endpoint
+     (paged-list-route record! "conversations.list" :channels channel-pages)
+
+     users-endpoint
+     (paged-list-route record! "users.list" :members user-pages)
+
+     (slack-method-route "conversations.join")
+     (fn [req]
+       (record! "conversations.join" req)
+       (if (fn? join-response)
+         (join-response)
+         (or join-response (mock-200-response {:ok true, :channel {:id "C0JOINED"}}))))
+
+     (slack-method-route "files.getUploadURLExternal")
+     (fn [req]
+       (record! "files.getUploadURLExternal" req)
+       (mock-200-response {:ok true, :upload_url upload-url, :file_id "F0FILE123"}))
+
+     upload-url
+     (fn [_] (mock-200-response "OK"))
+
+     (slack-method-route "files.completeUploadExternal")
+     (fn [req]
+       (let [{:keys [channel_id]} (record! "files.completeUploadExternal" req)]
+         (if (and channel_id (not (re-matches #"^[CGD][A-Z0-9]+$" channel_id)))
+           (mock-200-response {:ok false, :error "invalid_arguments"})
+           (mock-200-response {:ok true, :files [{:id "F0FILE123", :filetype ""}]}))))}))
+
+(defn- params-of
+  "The params of each recorded call to `method`."
+  [calls method]
+  (keep (fn [[method-name params]] (when (= method method-name) params)) @calls))
+
+(defn- methods-called [calls]
+  (set (map first @calls)))
+
+(defn- share!
+  "Share a fake PDF with `recipient`, with a caption."
+  [recipient]
+  (slack/upload-file-to-channel! (.getBytes "fake-pdf") "dashboard.pdf" recipient "*Aviary KPIs*"))
+
+(defn- share-error-type!
+  "Share a fake PDF with `recipient`, and return the `:error-type` it throws, or `::no-error`."
+  [recipient]
+  (try
+    (share! recipient)
+    ::no-error
+    (catch clojure.lang.ExceptionInfo e
+      (:error-type (ex-data e)))))
+
+(def ^:private europe-channel {:display-name "#europe", :name "europe", :id "C0EUROPE", :type "channel"})
+
+(deftest upload-file-to-channel!-resolves-uncached-channel-name-test
+  (doseq [[scopes expected-types] [["channels:read"             "public_channel"]
+                                   ["channels:read,groups:read" "public_channel,private_channel"]]]
+    (testing (str "a #name missing from the cache is looked up, with scopes " scopes)
+      (with-fresh-lookups
+        (fn []
+          (let [calls (atom [])]
+            (http-fake/with-fake-routes-in-isolation
+              (recipient-routes calls
+                                :scopes        scopes
+                                :channel-pages [[{:id "C0OTHER", :name "other"} {:id "C0EUROPE", :name "europe"}]])
+              (mt/with-temporary-setting-values [slack-app-token                     "test-token"
+                                                 slack-cached-channels-and-usernames {:channels []}]
+                (is (nil? (share! "#Europe ")))
+                (testing "asks for private channels only with groups:read"
+                  (is (= [expected-types] (map :types (params-of calls "conversations.list")))))
+                (testing "joins the resolved ID, then shares into it with one complete call and no polling"
+                  (is (= ["C0EUROPE"] (map :channel (params-of calls "conversations.join"))))
+                  (is (=? [{:channel_id "C0EUROPE", :initial_comment "*Aviary KPIs*"}]
+                          (params-of calls "files.completeUploadExternal")))))))))))
+  (testing "a value with no prefix"
+    (testing "resolves to the ID of the cached entry of that name"
+      (let [calls (atom [])]
+        (http-fake/with-fake-routes-in-isolation (recipient-routes calls)
+          (mt/with-temporary-setting-values [slack-app-token                     "test-token"
+                                             slack-cached-channels-and-usernames {:channels [europe-channel]}]
+            (is (nil? (share! "europe")))
+            (is (=? [{:channel_id "C0EUROPE"}] (params-of calls "files.completeUploadExternal")))
+            (is (not (contains? (methods-called calls) "conversations.list")))))))
+    (testing "is sent as it is when it isn't cached, with no lookup"
+      (let [calls (atom [])]
+        (http-fake/with-fake-routes-in-isolation
+          (recipient-routes calls :channel-pages [[{:id "C0EUROPE", :name "europe"}]])
+          (mt/with-temporary-setting-values [slack-app-token                     "test-token"
+                                             slack-cached-channels-and-usernames {:channels []}]
+            (is (= :slack/rejected (share-error-type! "europe")))
+            (is (= ["europe"] (map :channel_id (params-of calls "files.completeUploadExternal"))))
+            (is (not-any? #{"auth.test" "conversations.list" "users.list"} (methods-called calls))))))))
+  (testing "a prefix with no name fails without a lookup or an upload"
+    (doseq [recipient ["#" "@" "#  "]]
+      (testing (pr-str recipient)
+        (let [calls (atom [])]
+          (http-fake/with-fake-routes-in-isolation (recipient-routes calls)
+            (mt/with-temporary-setting-values [slack-app-token                     "test-token"
+                                               slack-cached-channels-and-usernames {:channels []}]
+              (is (= :slack/channel-not-found (share-error-type! recipient)))
+              (is (empty? @calls)))))))))
+
+(deftest upload-file-to-channel!-resolves-uncached-user-name-test
+  (testing "an @name missing from the cache is looked up in users.list and shared to the user ID"
+    (let [calls (atom [])]
+      (http-fake/with-fake-routes-in-isolation
+        (recipient-routes calls :user-pages [[{:id "U0GONE123", :name "bob", :deleted true}
+                                              {:id "U0BOB1234", :name "bob"}]])
+        (mt/with-temporary-setting-values [slack-app-token                     "test-token"
+                                           slack-cached-channels-and-usernames {:channels []}]
+          (is (nil? (share! "@bob")))
+          (let [[params :as all-params] (params-of calls "files.completeUploadExternal")]
+            (is (= 1 (count all-params)))
+            (is (= "U0BOB1234" (:channels params)))
+            (is (nil? (:channel_id params))))
+          (is (not-any? #(str/starts-with? % "conversations.") (methods-called calls)))))))
+  (testing "without users:read, an @name fails without reading users.list"
+    (with-fresh-lookups
+      (fn []
+        (let [calls (atom [])]
+          (http-fake/with-fake-routes-in-isolation
+            (recipient-routes calls
+                              :scopes     "channels:read,groups:read"
+                              :user-pages [[{:id "U0BOB1234", :name "bob"}]])
+            (mt/with-temporary-setting-values [slack-app-token                     "test-token"
+                                               slack-cached-channels-and-usernames {:channels []}]
+              (is (= :slack/channel-not-found (share-error-type! "@bob")))
+              (is (not-any? #{"users.list" "files.getUploadURLExternal" "files.completeUploadExternal"}
+                            (methods-called calls))))))))))
+
+(deftest lookup-memory-test
+  (mt/with-temporary-setting-values [slack-app-token                     "test-token"
+                                     slack-cached-channels-and-usernames {:channels []}]
+    (testing "a found name is looked up once across two sends"
+      (with-fresh-lookups
+        (fn []
+          (let [calls (atom [])]
+            (http-fake/with-fake-routes-in-isolation
+              (recipient-routes calls :channel-pages [[{:id "C0EUROPE", :name "europe"}]])
+              (share! "#europe")
+              (share! "#Europe")
+              (is (= 1 (count (params-of calls "conversations.list"))))
+              (is (= ["C0EUROPE" "C0EUROPE"] (map :channel_id (params-of calls "files.completeUploadExternal"))))
+              (is (=? {"#europe" {:id "C0EUROPE"}} @(lookups-handle))))))))
+    (testing "a name that isn't found fails before any upload call, and is remembered"
+      (with-fresh-lookups
+        (fn []
+          (let [calls (atom [])]
+            (http-fake/with-fake-routes-in-isolation
+              (recipient-routes calls :channel-pages [[{:id "C0EUROPE", :name "europe"}]])
+              (is (= :slack/channel-not-found (share-error-type! "#nowhere")))
+              (is (not-any? #{"conversations.join" "files.getUploadURLExternal" "files.completeUploadExternal"}
+                            (methods-called calls)))
+              (is (=? {"#nowhere" {:id nil}} @(lookups-handle)))
+              (reset! calls [])
+              (is (= :slack/channel-not-found (share-error-type! "#nowhere")))
+              (is (empty? @calls)))))))
+    (testing "a channel result never answers a user lookup"
+      (with-fresh-lookups
+        (fn []
+          (let [calls (atom [])]
+            (http-fake/with-fake-routes-in-isolation
+              (recipient-routes calls
+                                :channel-pages [[{:id "C0BOB1234", :name "bob"}]]
+                                :user-pages    [[{:id "U0BOB1234", :name "bob"}]])
+              (share! "#bob")
+              (share! "@bob")
+              (is (= 1 (count (params-of calls "users.list"))))
+              (is (=? {"#bob" {:id "C0BOB1234"}, "@bob" {:id "U0BOB1234"}} @(lookups-handle))))))))
+    (testing "a result is not remembered when the token changes during the lookup"
+      (with-fresh-lookups
+        (fn []
+          (let [calls      (atom [])
+                routes     (recipient-routes calls :channel-pages [[{:id "C0EUROPE", :name "europe"}]])
+                list-route (get routes conversations-endpoint)]
+            (http-fake/with-fake-routes-in-isolation
+              (assoc routes conversations-endpoint (fn [req]
+                                                     (channel.settings/slack-app-token! "new-token")
+                                                     (list-route req)))
+              (mt/with-temporary-setting-values [slack-app-token "test-token"]
+                (share! "#europe")
+                (is (= 1 (count (params-of calls "conversations.list"))))
+                (is (= {} @(lookups-handle)))))))))
+    (testing "an entry older than 10 minutes is not used, and is dropped on the next write"
+      (let [stale (t/minus (t/instant) (t/minutes 11))]
+        (mc/with-bindings {(lookups-handle) {"#europe" {:id "C0STALE", :at stale}
+                                             "#old"    {:id "C0OLD", :at stale}}}
+          (let [calls (atom [])]
+            (http-fake/with-fake-routes-in-isolation
+              (recipient-routes calls :channel-pages [[{:id "C0EUROPE", :name "europe"}]])
+              (share! "#europe")
+              (is (= ["C0EUROPE"] (map :channel_id (params-of calls "files.completeUploadExternal"))))
+              (is (= #{"#europe"} (set (keys @(lookups-handle))))))))))))
+
+(deftest lookup-rate-limited-test
+  (mt/with-temporary-setting-values [slack-app-token                     "test-token"
+                                     slack-cached-channels-and-usernames {:channels []}]
+    (doseq [[description routes] [["on auth.test" {:scopes :rate-limited}]
+                                  ["on page 1"    {:channel-pages [:rate-limited]}]
+                                  ["on page 2"    {:channel-pages [[{:id "C0OTHER", :name "other"}] :rate-limited]}]]]
+      (testing (str "an HTTP 429 " description " fails the send at once and is not remembered")
+        (with-fresh-lookups
+          (fn []
+            (let [calls (atom [])]
+              (http-fake/with-fake-routes-in-isolation (recipient-routes calls routes)
+                (is (= :slack/lookup-rate-limited (share-error-type! "#europe")))
+                (is (= {} @(lookups-handle)))
+                (is (not (contains? (methods-called calls) "files.getUploadURLExternal")))))))))))
+
+(deftest join-channel!-test
+  (mt/with-temporary-setting-values [slack-app-token "test-token"]
+    (doseq [[description join-response temporary?]
+            [["HTTP 503"         {:status 503, :body ""}                                                 true]
+             ["HTTP 429"         rate-limited-response                                                   true]
+             ["a socket timeout" #(throw (java.net.SocketTimeoutException. "Read timed out"))            true]
+             ["a refused connection" #(throw (java.net.ConnectException. "Connection refused"))          true]
+             ["internal_error"   (mock-200-response {:ok false, :error "internal_error"})                true]
+             ["method_not_supported_for_channel_type"
+              (mock-200-response {:ok false, :error "method_not_supported_for_channel_type"})            false]
+             ["missing_scope"    (mock-200-response {:ok false, :error "missing_scope"})                 false]
+             ["HTTP 403"         {:status 403, :body ""}                                                 false]]]
+      (testing description
+        (let [calls (atom [])]
+          (http-fake/with-fake-routes-in-isolation (recipient-routes calls :join-response join-response)
+            (if temporary?
+              (testing "is rethrown, so nothing is uploaded and the send retries"
+                (is (thrown? clojure.lang.ExceptionInfo (share! "C0CHANNEL")))
+                (is (not (contains? (methods-called calls) "files.getUploadURLExternal"))))
+              (testing "is swallowed, and the upload goes ahead"
+                (is (nil? (share! "C0CHANNEL")))
+                (is (= ["C0CHANNEL"] (map :channel_id (params-of calls "files.completeUploadExternal"))))))))))))
+
+(deftest cache-search-by-type-test
+  (let [europe-user {:display-name "@europe", :name "europe", :id "U0EUROPE1", :type "user"}
+        bob-user    {:display-name "@bob", :name "bob", :id "U0BOB1234", :type "user"}
+        capital-bob-user {:display-name "@Bob", :name "Bob", :id "U0BOB1234", :type "user"}]
+    (mt/with-temporary-setting-values [slack-app-token "test-token"]
+      (testing "with a channel and a user of the same name cached, the prefix chooses the entry"
+        (mt/with-temporary-setting-values [slack-cached-channels-and-usernames {:channels [europe-channel europe-user]}]
+          (let [calls (atom [])]
+            (http-fake/with-fake-routes-in-isolation (recipient-routes calls)
+              (share! "@europe")
+              (share! "#europe")
+              (is (= [["U0EUROPE1" nil] [nil "C0EUROPE"]]
+                     (map (juxt :channels :channel_id) (params-of calls "files.completeUploadExternal"))))
+              (is (not-any? #{"auth.test" "conversations.list" "users.list"} (methods-called calls)))))))
+      (testing "a #name is matched in lowercase and an @name as written"
+        (mt/with-temporary-setting-values [slack-cached-channels-and-usernames {:channels [europe-channel
+                                                                                           capital-bob-user]}]
+          (let [calls (atom [])]
+            (http-fake/with-fake-routes-in-isolation (recipient-routes calls)
+              (share! "#Europe")
+              (share! "@Bob")
+              (is (= [[nil "C0EUROPE"] ["U0BOB1234" nil]]
+                     (map (juxt :channels :channel_id) (params-of calls "files.completeUploadExternal"))))
+              (is (not-any? #{"auth.test" "conversations.list" "users.list"} (methods-called calls)))))))
+      (testing "a #name with only a user of that name cached is looked up as a channel"
+        (mt/with-temporary-setting-values [slack-cached-channels-and-usernames {:channels [bob-user]}]
+          (let [calls (atom [])]
+            (http-fake/with-fake-routes-in-isolation
+              (recipient-routes calls :channel-pages [[{:id "C0BOB1234", :name "bob"}]])
+              (share! "#bob")
+              (is (= 1 (count (params-of calls "conversations.list"))))
+              (is (= ["C0BOB1234"] (map :channel_id (params-of calls "files.completeUploadExternal")))))))))))
+
+(deftest lookup-stops-at-match-test
+  (mt/with-temporary-setting-values [slack-app-token                     "test-token"
+                                     slack-cached-channels-and-usernames {:channels []}]
+    (doseq [[recipient method pages-key entry]
+            [["#europe" "conversations.list" :channel-pages (fn [i n] {:id (str "C0" i), :name n})]
+             ["@bob"    "users.list"         :user-pages    (fn [i n] {:id (str "U0000000" i), :name n})]]
+            :let [target (subs recipient 1)
+                  others (fn [from] (map #(entry % (str "other" %)) (range from (+ from 40))))]
+            [description pages pages-read]
+            [["near the end of page 1" [(concat (others 10) [(entry 99 target)]) (others 60)] 1]
+             ["on page 2"              [(others 10) [(entry 99 target)] (others 60)]           2]]]
+      (testing (str method ", match " description)
+        (with-fresh-lookups
+          (fn []
+            (let [calls (atom [])]
+              (http-fake/with-fake-routes-in-isolation (recipient-routes calls pages-key (mapv vec pages))
+                (share! recipient)
+                (is (= pages-read (count (params-of calls method))))))))))))
 
 (deftest post-chat-message!-test
   (testing "post-chat-message!"

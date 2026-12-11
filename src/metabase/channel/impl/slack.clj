@@ -160,13 +160,8 @@
   (doseq [block-chunk (partition-all 50 blocks)]
     (slack/post-chat-message! {:channel channel :blocks block-chunk}))
   (when pdf
-    ;; Share the PDF as one message (its caption is the file's `initial_comment`); on failure, post just the caption.
-    (try
-      (slack/upload-file-to-channel! (:bytes pdf) (:filename pdf) channel (:comment pdf))
-      (catch Throwable e
-        (log/errorf "Error sharing dashboard subscription PDF to Slack; posting summary without the PDF: %s" (ex-message e))
-        (when (:comment pdf)
-          (slack/post-chat-message! {:channel channel :text (:comment pdf)}))))))
+    ;; Share the PDF as one message (its caption is the file's `initial_comment`); a failure fails the send.
+    (slack/upload-file-to-channel! (:bytes pdf) (:filename pdf) channel (:comment pdf))))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                    System Event Notifications                                   ;;

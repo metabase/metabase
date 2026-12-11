@@ -448,6 +448,15 @@
                                                                                  {:error-type :slack/rejected})))]
             (#'notification.send/channel-send-retrying! 1 :notification/card {:channel_type :channel/slack} fake-slack-notification)
             (is (= {:success false, :retries 0} @state))))))
+    (testing "a slack name lookup that is rate limited fails without retry"
+      (let [[hook state] (rt/retry-analytics-config-hook)
+            error        (ex-info "Slack rate-limited the lookup of europe"
+                                  {:status 429, :error-type :slack/lookup-rate-limited})]
+        (binding [retry/*test-time-config-hook* hook]
+          (mt/with-dynamic-fn-redefs [slack/post-chat-message! (fn [& _] (throw error))]
+            (#'notification.send/channel-send-retrying!
+             1 :notification/card {:channel_type :channel/slack} fake-slack-notification)
+            (is (= {:success false, :retries 0} @state))))))
     (testing "post slack message rate limited by slack is retried"
       (let [[hook state] (rt/retry-analytics-config-hook {:max-retries 1})]
         (binding [retry/*test-time-config-hook* hook]
