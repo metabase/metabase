@@ -1,6 +1,7 @@
 (ns metabase.sync.metadata-sync.receive-test
   (:require
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
    [metabase.config.core :as config]
    [metabase.search.core :as search]
    [metabase.sync.db :as sync.db]
@@ -271,6 +272,33 @@
          (is (=? {:tables_inserted 0 :link_tables_updated 3 :stats_tables_updated 3} counts))
          (is (= 2 rounds))))
      (is (= (metadata sender) (metadata receiver-id))))))
+
+(deftest an-answer-applied-twice-has-no-progress-and-the-copy-goes-on-test
+  (do-with-sender-and-receiver!
+   (fn [_tables sender-name receiver-id sender]
+     (let [lost  (sender-answer! sender-name (receive/request! receiver-id))
+           ;; built before the first answer is applied, as after a lost response while the first apply still runs
+           again (sender-answer! sender-name (receive/request! receiver-id))]
+       (is (=? {:more true :progress true} (receive/apply-response! receiver-id lost)))
+       (testing "the same answer again has more and no progress"
+         (is (=? {:more true :progress false} (receive/apply-response! receiver-id again))))
+       (testing "and the copy goes on to its end"
+         (seed! sender-name receiver-id)
+         (is (= (metadata sender) (metadata receiver-id))))))))
+
+(deftest an-answer-applied-after-a-later-one-undoes-it-test
+  (do-with-sender-and-receiver!
+   (fn [tables sender-name receiver-id _sender]
+     (let [description #(t2/select-one-fn :description :model/Table :db_id receiver-id :name "orders")
+           old-answer  (sender-answer! sender-name (receive/request! receiver-id))]
+       ;; stamped later: a test runs in one transaction, where the app DB's now does not move
+       (t2/update! :model/Table :id (tables "orders")
+                   {:description "New text" :updated_at #t "2037-01-01T00:00:00Z"})
+       (receive/apply-response! receiver-id (sender-answer! sender-name (receive/request! receiver-id)))
+       (is (= "New text" (description)))
+       (testing "the old answer is applied, and the old description is back"
+         (is (=? {:progress true} (receive/apply-response! receiver-id old-answer)))
+         (is (= "All orders" (description))))))))
 
 (deftest a-second-seed-changes-nothing-test
   (do-with-sender-and-receiver!
@@ -574,6 +602,9 @@
              ["a fingerprint that is not a fingerprint is left out, with its version and time"
               #(in-field % :fingerprint "none")
               #(is (=? {:fingerprint nil :fingerprint_version 0 :last_analyzed nil} (species %)))]
+             ["a fingerprint whose global stats are not a map is left out, with its version and time"
+              #(in-field % :fingerprint {:global "none"})
+              #(is (=? {:fingerprint nil :fingerprint_version 0 :last_analyzed nil} (species %)))]
              ["a display name that is not a string is left out" #(in-field % :display_name {:a 1})
               #(is (= "Species" (:display_name (species %))))]
              ["a time that is not a time is left out" #(in-field % :last_analyzed "not a time")
@@ -693,6 +724,59 @@
         (is (= 5 fingerprint_version))
         (is (NaN? (get-in fingerprint [:type :type/Number :min])))
         (is (= ##Inf (get-in fingerprint [:type :type/Number :max])))))))
+
+(defn- whole-doubles-as-integers
+  "`x`, a decoded JSON value, with each whole double as an integer, as a JavaScript client writes it: `0.0` as `0`."
+  [x]
+  (walk/postwalk #(if (and (double? %) (== % (Math/rint %))) (long %) %) x))
+
+(deftest whole-number-fingerprint-stats-are-stored-as-doubles-test
+  (testing "a JavaScript client writes 0.0 as 0, and the stats are still stored as the doubles that sync stores"
+    (doseq [fingerprint [{:global {:distinct-count 3 :nil% 0.0}
+                          :type   {:type/Number {:min 1.0 :max 100.0 :avg 50.5 :q1 22.0 :q3 80.0 :sd nil
+                                                 :mode-fraction 1.0 :zero-fraction 0.0}}}
+                         {:global {:distinct-count 3 :nil% 0.0}
+                          :type   {:type/Number {:min 0.0 :max ##Inf :avg ##Inf}}}
+                         {:global {:distinct-count 3 :nil% 1.0}
+                          :type   {:type/Text {:percent-json 0.0 :percent-blank 1.0 :average-length 7.0}}}
+                         {:global {:distinct-count 3 :nil% 0.0}
+                          :type   {:type/DateTime {:earliest "2026" :latest "2026-01-02T00:00:00Z"
+                                                   :mode-fraction 1.0}}}
+                         ;; older versions stored the distributions, and a Field can still have them
+                         {:global {:distinct-count 3 :nil% 0.0}
+                          :type   {:type/DateTime {:weekday-distribution [0.0 0.25 0.0 0.75 0.0 0.0 0.0]
+                                                   :hour-distribution    (into [1.0] (repeat 23 0.0))}}}
+                         {:global {:distinct-count 3 :nil% 0.25}}
+                         {:global {:distinct-count 3 :nil% nil}}]]
+      (testing (pr-str fingerprint)
+        (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
+          (receive/apply-response!
+           receiver-id
+           (whole-doubles-as-integers
+            (through-json (assoc-in (one-table-answer receiver-id) [:batches 0 :tables 0 :fields 1 :fingerprint]
+                                    fingerprint))))
+          ;; `=` tells 0 from 0.0
+          (is (= fingerprint
+                 (t2/select-one-fn :fingerprint :model/Field
+                                   :table_id (t2/select-one-pk :model/Table :db_id receiver-id) :name "species"))))))))
+
+(deftest integer-fingerprint-stats-of-an-earlier-copy-become-doubles-test
+  (testing "a Field that has integer stats from an earlier copy gets doubles when its Table is sent again"
+    (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
+      (let [answer      (fn [description]
+                          (-> (one-table-answer receiver-id)
+                              (update-in [:batches 0 :tables 0] #(-> % (dissoc :hash) (assoc :description description)))
+                              (assoc-in [:batches 0 :tables 0 :fields 1 :fingerprint]
+                                        {:global {:distinct-count 3 :nil% 0}})
+                              (update-in [:batches 0] with-hashes)
+                              through-json))
+            _           (receive/apply-response! receiver-id (answer "Every bird seen"))
+            species-id  (field-id (t2/select-one-pk :model/Table :db_id receiver-id) "species")
+            fingerprint #(t2/select-one-fn :fingerprint :model/Field :id species-id)]
+        (t2/update! :model/Field :id species-id {:fingerprint {:global {:distinct-count 3 :nil% 0}}})
+        (is (= {:global {:distinct-count 3 :nil% 0}} (fingerprint)))
+        (receive/apply-response! receiver-id (answer "Every bird seen this year"))
+        (is (= {:global {:distinct-count 3 :nil% 0.0}} (fingerprint)))))))
 
 (deftest a-database-value-longer-than-its-column-is-dropped-test
   (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
