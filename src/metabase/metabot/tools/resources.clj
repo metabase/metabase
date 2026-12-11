@@ -1412,7 +1412,8 @@
 
 (defn- description
   "What a caller is told `read_resource` is. Without `agent-loop?`, the chart and query URIs and the
-  `save_entity` note are left out, since they need the agent loop's conversation state and tools."
+  `save_entity` note are left out, since they need the agent loop's conversation state and tools. The collections
+  tip is left out too, since the Agent API's search returns collections."
   [agent-loop?]
   (str "Read detailed information about Metabase resources. Copy URIs from `search` or navigation results.\n"
        "Entity IDs are numeric. Use `collection/root` for the root collection. Schema names are case-sensitive\n"
@@ -1427,6 +1428,21 @@
        (str/join "\n" (for [[kind aliases] (sort-by key uri-aspect-aliases)
                             [alias canonical] (sort-by key aliases)]
                         (str "- metabase://" kind "/{id}/" alias " is an alias for /" canonical)))
+       "\n\nREADING TIPS:\n"
+       "- Read a URI that you already have instead of searching again for the same thing.\n"
+       (when agent-loop?
+         (str "- Collections never appear in search results. Reach one from `metabase://collections`,\n"
+              "  `metabase://collections?tree=true` or a parent collection's `/subcollections`.\n"))
+       "- An empty `/schemas` list means that the database has no schemas: read its `/tables` instead.\n"
+       "- Before you build on a raw table, read its `/derived`: the questions, models and metrics built on it, and\n"
+       "  the Python transforms that read it. A `query` transform is never in `/derived`, and its `/sources` gives\n"
+       "  only its database: read the transform itself to see which tables its query reads.\n"
+       "- A dashboard's `/items` lists its cards, headings, text cards, link cards and action buttons in layout\n"
+       "  order, each with its `dashcard_id`, position and size. On a dashboard with tabs it also lists every tab.\n"
+       "- `truncated=\"false\"` means only that no page comes after this one. A list with `pages=\"1\"` is\n"
+       "  complete. On the last of several pages, you have the whole list only if you also read the earlier\n"
+       "  pages. If you did not, read the list again without its `page` parameter and follow its\n"
+       "  `next-page-uri`. Before you say that something is missing, do this or narrow the request."
        "\n\nDocuments return a name and an indexed outline of top-level blocks."
        (when agent-loop?
          (str " The indices are valid\n"
