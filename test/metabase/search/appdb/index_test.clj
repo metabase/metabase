@@ -1271,3 +1271,38 @@
         (is (= {(str renamed)   "New name"
                 (str refreshed) "Rebuilt name"}
                (select-keys (names) (map str [renamed deleted refreshed]))))))))
+
+(deftest rebuild-keeps-a-document-restored-during-its-delete-check-test
+  ;; A document can come back, as when a table is unhidden, after the check found it gone and before the delete.
+  (search.tu/with-temp-index-table
+    (mt/with-temp [:model/Collection {id :id} {:name "Restored"}]
+      (let [table    (search.index/active-table)
+            docs     (into [] (#'search.ingestion/query->documents
+                               (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
+            indexed? #(t2/exists? table :model "collection" :model_id (str id))]
+        (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids
+                                    (fn [_model _ids]
+                                      ;; The incremental write that restores it lands after the check began.
+                                      (search.index/index-docs! :search/updating docs)
+                                      #{})]
+          (search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table)))
+        (is (true? (indexed?)))))))
+
+(deftest rebuild-survives-a-failed-delete-check-test
+  (search.tu/with-temp-index-table
+    (mt/with-temp [:model/Collection {id :id} {:name "Kept"}]
+      (let [table    (search.index/active-table)
+            docs     (into [] (#'search.ingestion/query->documents
+                               (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
+            indexed? #(t2/exists? table :model "collection" :model_id (str id))]
+        (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids              (constantly #{})
+                                    search.db/delete-index-rows-written-before! (fn [& _] (throw (ex-info "boom" {})))]
+          (testing "a lenient rebuild logs the failure and keeps the batch it wrote"
+            (binding [search.ingestion/*fail-on-error* :except-writes]
+              (search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table)))
+            (is (true? (indexed?))))
+          (testing "a strict rebuild propagates it"
+            (binding [search.ingestion/*fail-on-error* true]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                                    (search.index/index-docs! :search/reindexing docs
+                                                              (search.index/rebuild-context table)))))))))))

@@ -302,10 +302,13 @@
                                           [:in :model_id (mapv (comp str :model_id) model-entries)]]))]})))
 
 (defn current-timestamp
-  "The app DB's clock, on the same base as the `updated_at` of search index rows."
-  []
-  (t2/with-connection [conn (mdb/app-db)]
-    (:now (t2/query-one conn {:select [[[:clock-timestamp] :now]]}))))
+  "The app DB's clock, on the same base as the `updated_at` of search index rows.
+  Reads it on `conn` when given, otherwise on a connection of its own."
+  ([]
+   (t2/with-connection [conn (mdb/app-db)]
+     (current-timestamp conn)))
+  ([conn]
+   (:now (t2/query-one conn {:select [[[:clock-timestamp] :now]]}))))
 
 (mu/defn mysql-fulltext-options
   "The session stopword flag and server token-size limits for InnoDB full-text indexes."
@@ -371,6 +374,17 @@
     model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
    (mdb/sum-batched mdb/delete-partition-size
                     #(t2/delete! :conn conn table :model model :model_id [:in %]) model-ids)))
+
+(mu/defn delete-index-rows-written-before!
+  "Delete the rows of the search index `table` for `model` and `model-ids` whose `updated_at` is before `before`."
+  [conn      :- (ms/InstanceOfClass java.sql.Connection)
+   table     :- [:or :keyword :string]
+   model     :- [:or :keyword :string]
+   model-ids :- [:set :string]
+   before    :- (ms/InstanceOfClass java.time.temporal.Temporal)]
+  (mdb/sum-batched mdb/delete-partition-size
+                   #(t2/delete! :conn conn table :model model :model_id [:in %] :updated_at [:< before])
+                   model-ids))
 
 (mu/defn insert-rows!
   "Insert `entries` into the search index `table`, on `conn`."
