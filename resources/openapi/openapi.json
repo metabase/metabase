@@ -35643,6 +35643,110 @@
         "tags" : [ "/api/agent" ]
       }
     },
+    "/api/alert" : {
+      "get" : {
+        "description" : "Fetch alerts which the current user has created or will receive, or all alerts if the user is an admin.\n  The optional `user_id` will return alerts created by the corresponding user, but is ignored for non-admin users.",
+        "operationId" : "get-api-alert",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "archived",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "description" : "value must be a valid boolean string ('true' or 'false').",
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ],
+            "default" : false
+          }
+        }, {
+          "in" : "query",
+          "name" : "user_id",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "description" : "value must be an integer greater than zero.",
+              "minimum" : 1,
+              "type" : "integer"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "summary" : "GET /api/alert",
+        "tags" : [ "/api/alert" ]
+      }
+    },
+    "/api/alert/{id}" : {
+      "get" : {
+        "description" : "Fetch an alert by ID",
+        "operationId" : "get-api-alert-id",
+        "parameters" : [ {
+          "description" : "value must be an integer greater than zero.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "minimum" : 1,
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "summary" : "GET /api/alert/{id}",
+        "tags" : [ "/api/alert" ]
+      }
+    },
+    "/api/alert/{id}/subscription" : {
+      "delete" : {
+        "description" : "For users to unsubscribe themselves from the given alert.",
+        "operationId" : "delete-api-alert-id-subscription",
+        "parameters" : [ {
+          "description" : "value must be an integer greater than zero.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "minimum" : 1,
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "204" : {
+            "description" : "No content"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "summary" : "DELETE /api/alert/{id}/subscription",
+        "tags" : [ "/api/alert" ]
+      }
+    },
     "/api/analytics-proxy" : {
       "post" : {
         "description" : "Forward a Snowplow `tp2` payload to `sp.metabase.com` server-side, bypassing the customer page's\n  `connect-src` CSP.",
