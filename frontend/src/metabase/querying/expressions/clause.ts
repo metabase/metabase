@@ -43,6 +43,14 @@ export function getClauseDefinition(
   };
 }
 
+/**
+ * Whether the clause takes a trailing `"discrete"` argument as its percentile
+ * type. It takes no other option word.
+ */
+export function takesPercentileType(name: string): boolean {
+  return name === "median" || name === "percentile";
+}
+
 const EXPRESSION_TO_MBQL_NAME = new Map(
   Object.entries(MBQL_CLAUSES).map(([mbql, { displayName }]) => [
     // case-insensitive

@@ -16,6 +16,7 @@
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.card :as lib.card]
@@ -574,6 +575,15 @@
                 ["2016-05-01T00:00:00Z" 81.892]
                 ["2016-06-01T00:00:00Z" 71.954]]
                (mt/rows (qp/process-query q))))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql
+   {:engine       :clickhouse
+    :dbms-version {:version "24.4" :semantic-version {:major 24 :minor 4}}}
+   {:discrete-percentile   "quantileExactWeightedOrNull(0.9)(`PUBLIC`.`VENUES`.`PRICE`, 1)"
+    :discrete-median       "quantileExactWeightedOrNull(0.5)(`PUBLIC`.`VENUES`.`PRICE`, 1)"
+    :continuous-percentile "quantile(0.9)(`PUBLIC`.`VENUES`.`PRICE`)"
+    :continuous-median     "`median`(`PUBLIC`.`VENUES`.`PRICE`)"}))
 
 (deftest ^:parallel comment-question-mark-test
   (mt/test-driver :clickhouse

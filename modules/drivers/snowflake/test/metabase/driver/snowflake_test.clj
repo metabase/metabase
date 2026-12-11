@@ -25,6 +25,7 @@
    [metabase.driver.sql-jdbc.sync.interface :as sql-jdbc.sync.interface]
    [metabase.driver.sql.parameters.substitution :as sql.params.substitution]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
@@ -2288,6 +2289,10 @@
                 (format "ENDSWITH(LOWER(\"PUBLIC\".\"VENUES\".\"NAME\"), '%s')" escaped-breakout-payload)]]]
         (testing msg
           (is (str/includes? (compile! filter-clause) expected)))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql {:engine :snowflake, :details {:db "test-data"}}
+                                        sql.qp-test-util/standard-percentile-sql))
 
 (deftest ^:parallel snowflake-collate-comparison-test
   (mt/test-driver :snowflake

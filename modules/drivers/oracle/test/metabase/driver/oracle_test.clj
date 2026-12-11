@@ -16,6 +16,7 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -982,6 +983,11 @@
         (is (= [[1345 "Alice Connelly"]]
                (mt/formatted-rows [int str] result)
                (mt/formatted-rows [int str] (qp/process-query native-query))))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql {:engine :oracle}
+                                        (assoc sql.qp-test-util/standard-percentile-sql
+                                               :continuous-median "MEDIAN(\"PUBLIC\".\"VENUES\".\"PRICE\")")))
 
 (defn- keystore-data-uri [^String type ^String password]
   (let [store (doto (KeyStore/getInstance type)

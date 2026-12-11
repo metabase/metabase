@@ -255,6 +255,19 @@
                            :source-table (meta/id :venues)}]}
                 query))))))
 
+(deftest ^:parallel expression-parts-percentile-type-test
+  (testing "the expression editor gets :percentile-type, so it can print the \"discrete\" argument"
+    (let [query    (lib/query meta/metadata-provider (meta/table-metadata :venues))
+          price    (meta/field-metadata :venues :price)
+          discrete #(lib/update-options % assoc :percentile-type :discrete)]
+      (doseq [[label clause] [["median" (lib/median price)]
+                              ["percentile" (lib/percentile price 0.9)]]]
+        (testing label
+          (is (= {"percentile-type" "discrete"}
+                 (js->clj (.-options (lib.js/expression-parts query -1 (discrete clause))))))
+          (is (= {}
+                 (js->clj (.-options (lib.js/expression-parts query -1 clause))))))))))
+
 (deftest ^:parallel filter-drill-details-test
   (testing ":value field on the filter drill"
     (testing "returns directly for most values"

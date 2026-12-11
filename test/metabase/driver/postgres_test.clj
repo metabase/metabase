@@ -20,6 +20,7 @@
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -506,6 +507,10 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (testing ":percentile-type :discrete compiles to PERCENTILE_DISC; the default stays PERCENTILE_CONT"
+    (sql.qp-test-util/test-percentile-sql {:engine :postgres} sql.qp-test-util/standard-percentile-sql)))
 
 (deftest pinned-current-datetime-is-an-instant-literal-test
   (testing "while the clock is pinned, the current time is a literal of the pinned instant, with its offset"

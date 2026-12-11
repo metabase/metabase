@@ -1,10 +1,22 @@
 import { msgid, ngettext } from "ttag";
 
 import * as Lib from "metabase-lib";
+import type { MBQLClauseFunctionConfig } from "metabase-lib";
 
-import { getClauseDefinition } from "../../clause";
+import { getClauseDefinition, takesPercentileType } from "../../clause";
 import { visit } from "../../visitor";
 import { error } from "../utils";
+
+function getMaxArgCount(
+  clause: Pick<MBQLClauseFunctionConfig, "name" | "hasOptions" | "args">,
+  minArgCount: number,
+): number {
+  if (takesPercentileType(clause.name)) {
+    // the compiler has already turned a valid percentile type into an option
+    return minArgCount;
+  }
+  return clause.hasOptions ? minArgCount + 1 : clause.args.length;
+}
 
 export function checkArgCount({
   expressionParts,
@@ -41,7 +53,7 @@ export function checkArgCount({
       }
     } else {
       const minArgCount = args.length;
-      const maxArgCount = hasOptions ? minArgCount + 1 : clause.args.length;
+      const maxArgCount = getMaxArgCount(clause, minArgCount);
       if (operands.length < minArgCount || operands.length > maxArgCount) {
         const expectedArgsLength =
           operands.length > maxArgCount && !hasOptions

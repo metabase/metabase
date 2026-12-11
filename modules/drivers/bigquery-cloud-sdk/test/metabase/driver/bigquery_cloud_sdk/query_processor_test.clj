@@ -11,6 +11,7 @@
    [metabase.driver.bigquery-cloud-sdk.query-processor :as bigquery.qp]
    [metabase.driver.bigquery-cloud-sdk.query-processor-test.reconciliation-test-util :as bigquery.qp.reconciliation-tu]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.lib.core :as lib]
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
@@ -1237,6 +1238,18 @@
                       :limit       10})
                    qp.compile/compile
                    (update :query #(str/split-lines (driver/prettify-native-form :bigquery-cloud-sdk %))))))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (testing "APPROX_QUANTILES already returns actual column values, so discrete and continuous percentiles compile the same"
+    (let [database {:engine  :bigquery-cloud-sdk
+                    :details {:project-id-from-credentials "test-project"}}
+          sql      (sql.qp-test-util/compile-venues-percentiles database)]
+      (sql.qp-test-util/test-percentile-sql
+       database
+       {:discrete-percentile "APPROX_QUANTILES(`PUBLIC.VENUES`.`PRICE`, 10)[OFFSET(9)]"
+        :discrete-median     "APPROX_QUANTILES(`PUBLIC.VENUES`.`PRICE`, 10)[OFFSET(5)]"})
+      (is (= (:continuous-percentile sql) (:discrete-percentile sql)))
+      (is (= (:continuous-median sql) (:discrete-median sql))))))
 
 (deftest ^:parallel no-qualify-breakout-field-name-with-subquery-test
   (mt/test-driver :bigquery-cloud-sdk

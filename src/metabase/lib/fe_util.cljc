@@ -18,6 +18,7 @@
    [metabase.lib.query :as lib.query]
    [metabase.lib.ref :as lib.ref]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.filter :as lib.schema.filter]
@@ -50,10 +51,11 @@
    ::lib.schema.metadata/metric])
 
 (def ^:private ExpressionOptions
-  "Like `:metabase.lib.schema.common/options`, but `:lib/uuid` need not be set yet;
-  see [[metabase.lib.options/ensure-uuid]]."
+  "Like `:metabase.lib.schema.common/options` plus the options of `:percentile` and `:median`, but `:lib/uuid` need
+  not be set yet; see [[metabase.lib.options/ensure-uuid]]."
   [:merge
    ::lib.schema.common/options
+   ::lib.schema.aggregation/percentile-options
    [:map {:closed true}
     [:lib/uuid {:optional true} ::lib.schema.common/uuid]]])
 

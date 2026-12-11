@@ -5,6 +5,28 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 # Driver Interface Changelog
 
+## Metabase 0.67.0
+
+- New driver feature `:percentile-aggregations/discrete`: the driver can compute discrete percentiles, i.e.
+  `:percentile` and `:median` clauses whose options carry `:percentile-type :discrete`, which return an actual value
+  from the column instead of interpolating between the two nearest values. It defaults to false for every driver,
+  including `:sql`. A driver that declares it must honor the option in its `:percentile` and `:median`
+  implementations; you can use `metabase.lib.core/percentile-type` to check which type to use when compiling these
+  clauses. The `:sql` default emits `PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY x)` for a discrete `:percentile`, and
+  compiles a discrete `:median` as a discrete `:percentile` of 0.5, so a driver whose database has standard
+  `PERCENTILE_DISC` only needs to declare the feature.
+
+- Every driver: if your `:median` implementation delegates to `:percentile`, pass the clause's options through
+  instead of `{}`, whether or not the driver declares `:percentile-aggregations/discrete`. `[:sql :percentile]` now
+  validates the clause, so with `{}` every median fails the schema check in dev and tests. In prod, if the driver
+  declares the feature, a discrete median compiles as a continuous one.
+
+- New registered HoneySQL functions in `metabase.util.honey-sql-2`, used as qualified keywords like
+  `::h2x/percentile-cont`: `[::h2x/percentile-disc expr p]` compiles to
+  `PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY expr)`, and `[::h2x/percentile-within-group fn-name expr p]` compiles to
+  the same form with the SQL function named by the string `fn-name`, for databases whose percentile aggregate has
+  another name, e.g. `"APPROX_PERCENTILE_DISC"`.
+
 ## Metabase 0.66.0
 
 - `metabase.driver/revoke-workspace-read-access!` `[driver database workspace schemas]` -- new multimethod, the

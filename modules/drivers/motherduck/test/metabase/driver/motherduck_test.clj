@@ -15,6 +15,7 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
    [metabase.lib.convert :as lib.convert]
@@ -1338,3 +1339,7 @@
                   (driver/prettify-native-form
                    :motherduck
                    (:query (qp.compile/compile (nest-for-pivot/wrap-nested-field-breakouts pivot-q))))))))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (testing "MotherDuck declares :percentile-aggregations/discrete and compiles the same SQL as Postgres"
+    (sql.qp-test-util/test-percentile-sql {:engine :motherduck} sql.qp-test-util/standard-percentile-sql)))

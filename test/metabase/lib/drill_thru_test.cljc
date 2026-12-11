@@ -1182,3 +1182,44 @@
       (is (= input (-> input
                        lib.drill-thru.common/js->drill-value
                        lib.drill-thru.common/drill-value->js))))))
+
+(deftest ^:parallel aggregation-of-fk-column-gets-no-fk-drills-test
+  (testing "an aggregation of an FK column keeps :type/FK, but it has no FK target and its cells get no FK drills"
+    (let [user-id  (meta/field-metadata :orders :user-id)
+          discrete #(lib/update-options % assoc :percentile-type :discrete)]
+      (doseq [aggregation [(lib/min user-id)
+                           (lib/max user-id)
+                           (lib/avg user-id)
+                           (lib/median user-id)
+                           (discrete (lib/median user-id))
+                           (discrete (lib/percentile user-id 0.9))]]
+        (testing (first aggregation)
+          (let [query   (lib/aggregate orders-query aggregation)
+                column  (last (lib/returned-columns query))
+                context (basic-context column 1)]
+            (is (=? {:semantic-type      :type/FK
+                     :fk-target-field-id (symbol "nil #_\"key is not present.\"")}
+                    column))
+            (is (= [:drill-thru/pivot :drill-thru/underlying-records]
+                   (mapv :type (lib/available-drill-thrus query -1 (assoc context :row [context])))))))))))
+
+(deftest ^:parallel aggregation-of-fk-column-from-saved-question-gets-no-fk-filter-test
+  (testing "an aggregation of an FK column computed in a source card gets no fk-filter (#89566)"
+    (let [card-query   (-> orders-query
+                           (lib/aggregate (lib/max (meta/field-metadata :orders :user-id)))
+                           (lib/breakout (meta/field-metadata :orders :product-id)))
+          provider     (lib.tu/metadata-provider-with-cards-for-queries meta/metadata-provider [card-query])
+          on-card      (lib/query provider (lib.metadata/card provider 1))
+          provider     (lib.tu/metadata-provider-with-cards-for-queries provider [card-query on-card])
+          drill-types  (fn [query column-name]
+                         (let [column (m/find-first #(= (:name %) column-name) (lib/returned-columns query))]
+                           (is (=? {:semantic-type :type/FK, :lib/source :source/card} column))
+                           (into #{}
+                                 (map :type)
+                                 (lib/available-drill-thrus query -1 (basic-context column 1)))))]
+      (doseq [[query-desc query] {"on the card"         on-card
+                                  "on a card on a card" (lib/query provider (lib.metadata/card provider 2))}]
+        (testing query-desc
+          (is (not (contains? (drill-types query "max") :drill-thru/fk-filter)))
+          (testing "a breakout of an FK column in the card still gets fk-filter"
+            (is (contains? (drill-types query "PRODUCT_ID") :drill-thru/fk-filter))))))))
