@@ -4,6 +4,7 @@
   (:require
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.core :as collections]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
    [metabase.util :as u]
@@ -19,6 +20,7 @@
   [:and
    [:= :type "metric"]
    [:= :archived false]
+   (collections/not-sandbox-question-clause (u/qualified-key (t2/table-name :model/Card) :collection_id))
    (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Card) :collection_id) (api/current-user-info) {:include-trash-collection? false
                                                                                                                                   :include-archived-items    :exclude
                                                                                                                                   :permission-level          :read

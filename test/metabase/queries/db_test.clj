@@ -8,9 +8,10 @@
 (set! *warn-on-reflection* true)
 
 (deftest partitioned-reads-match-whole-reads-test
-  (mt/with-temp [:model/Card          {c1 :id} {}
-                 :model/Card          {c2 :id} {}
-                 :model/Card          {c3 :id} {}
+  (mt/with-temp [:model/Collection    {coll :id} {}
+                 :model/Card          {c1 :id} {:collection_id coll}
+                 :model/Card          {c2 :id} {:collection_id coll}
+                 :model/Card          {c3 :id} {:collection_id coll}
                  :model/Card          {c4 :id} {}
                  :model/Card          {c5 :id} {}
                  :model/Dashboard     {d1 :id} {}
@@ -25,7 +26,8 @@
                     :map-of-cards      #(queries.db/cards-by-ids card-ids)
                     :set-of-ids        #(queries.db/existing-card-ids card-ids)
                     :grouped-counts    #(set (queries.db/dashcard-counts-by-card card-ids))
-                    :showing-dashcards #(set (map :id (queries.db/dashcards-showing-cards card-ids)))}]
+                    :showing-dashcards #(set (map :id (queries.db/dashcards-showing-cards card-ids)))
+                    :ids-in-collection #(queries.db/card-ids-in-collection card-ids coll)}]
       (doseq [[read-name read-fn] reads]
         (testing read-name
           (let [whole (read-fn)]

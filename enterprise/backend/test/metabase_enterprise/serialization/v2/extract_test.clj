@@ -1106,3 +1106,20 @@
           (testing "without skip-archived"
             (is (set/subset? #{active-eid archived-eid} (eids :model/Card {})))
             (is (contains? (eids :model/Dashboard {}) archived-dash-eid))))))))
+
+(deftest skip-sandbox-questions-test
+  (testing "No export takes the Collection of sandbox questions or a Card in it"
+    (mt/with-empty-h2-app-db!
+      (let [sandbox-questions-id (t2/select-one-pk :model/Collection :namespace "sandbox-questions")]
+        (mt/with-temp [:model/Card {card-id :id card-eid :entity_id} {:name "Sandbox question" :collection_id sandbox-questions-id}
+                       :model/Card {control-eid :entity_id}          {:name "Ordinary question"}]
+          (let [collection-eid (t2/select-one-fn :entity_id :model/Collection :id sandbox-questions-id)]
+            (doseq [opts [{}
+                          {:targets [[:model/Card card-id]]}
+                          {:targets [[:model/Collection sandbox-questions-id]]}]]
+              (testing (pr-str opts)
+                (let [ser (into [] (extract/extract (merge {:no-settings true :no-data-model true} opts)))]
+                  (when (empty? opts)
+                    (is (contains? (ids-by-model "Card" ser) control-eid)))
+                  (is (not (contains? (ids-by-model "Card" ser) card-eid)))
+                  (is (not (contains? (ids-by-model "Collection" ser) collection-eid))))))))))))

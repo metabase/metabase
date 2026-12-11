@@ -587,6 +587,12 @@
                           (mapv #(convert-measure-or-segment % :filters) segments)
                           []))))))
 
+(defn- readable-metrics
+  "The metric cards among `metrics` that the current user can read."
+  [metrics]
+  (let [readable (metabot.tools.u/readable-source-cards (map :id metrics))]
+    (filterv #(contains? readable (:id %)) metrics)))
+
 (defn- convert-metric
   "Return metric metadata for the LLM, using trusted read permissions from `card-read-verdicts`.
 
@@ -683,7 +689,7 @@
            (m/assoc-some :description (:description base)
                          ;; Table queries can list card metrics through their base table; batch the source-card read checks.
                          :metrics (when with-metrics?
-                                    (let [metrics        (lib/available-metrics table-query)
+                                    (let [metrics        (readable-metrics (lib/available-metrics table-query))
                                           verdicts       (card-read-verdicts-for-metrics mp metrics)
                                           table-verdicts (table-query-verdicts-for-metrics mp metrics)]
                                       (when-let [ids (seq (keep (fn [[id readable?]] (when readable? id)) verdicts))]
@@ -856,7 +862,7 @@
                          shared.content-store/default-store))
           ;; These metrics require the source card already returned by `card-details`, so its read check is sufficient.
           :metrics (when with-metrics?
-                     (not-empty (let [metrics        (lib/available-metrics card-query)
+                     (not-empty (let [metrics        (readable-metrics (lib/available-metrics card-query))
                                       table-verdicts (table-query-verdicts-for-metrics metadata-provider metrics)]
                                   (mapv #(convert-metric % metadata-provider options {id true} table-verdicts) metrics))))
           :measures (when with-measures?

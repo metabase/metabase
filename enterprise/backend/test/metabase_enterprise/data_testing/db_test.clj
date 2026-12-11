@@ -5,6 +5,9 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.collections.core :as collections]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
    [metabase.util :as u]
    [methodical.core :as methodical]
@@ -140,3 +143,14 @@
           (let [selects (run-selects read)]
             (is (seq selects))
             (is (= [] (filterv #(re-find #"(?i)\bresult\b|\*" (selected-columns %)) selects)))))))))
+
+(deftest untested-cards-leave-sandbox-questions-out-test
+  (let [mp    (mt/metadata-provider)
+        model {:type          :model
+               :database_id   (mt/id)
+               :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}]
+    (mt/with-temp [:model/Card {card :id}    (assoc model :collection_id (collections/sandbox-questions-collection-id))
+                   :model/Card {control :id} model]
+      (let [found (into #{} (map :id) (data-testing.db/untested-cards {:database-ids [(mt/id)], :synced-only? false}))]
+        (is (contains? found control))
+        (is (not (contains? found card)))))))

@@ -64,8 +64,10 @@
   batch-fetch-dashboard-metadata
   batch-fetch-query-metadata]
  [metabase.queries.models.card
+  check-not-sandbox-questions
   current-card-schema-version
   model?
+  sandbox-question?
   native-audit-db-query?
   sole-dashboard-id
   starting-card-schema-version

@@ -103,6 +103,32 @@
   "Namespace for the collections of actions without a model"
   :data-actions)
 
+(def sandbox-questions-ns
+  "Namespace of the one Collection that holds sandbox questions: the copies of questions a sandbox's policy uses, which
+  only admins read or write and no listing returns."
+  :sandbox-questions)
+
+(let [get-id (mdb/memoize-for-application-db
+              (fn [_scope]
+                (collections.db/collection-id-in-namespace (name sandbox-questions-ns))))]
+  (defn sandbox-questions-collection-id
+    "The id of the Collection of sandbox questions in the remote sync worktree this thread works in, or nil where it
+    has none."
+    []
+    (get-id (mdb/worktree-scope))))
+
+(defn sandbox-questions-collection?
+  "Whether `collection`, a row with `:namespace`, is the Collection of sandbox questions."
+  [collection]
+  (= sandbox-questions-ns (some-> (:namespace collection) keyword)))
+
+(defn not-sandbox-question-clause
+  "A HoneySQL clause holding when `collection-id-column` is not the Collection of sandbox questions, or nil when there is
+  none."
+  [collection-id-column]
+  (when-let [id (sandbox-questions-collection-id)]
+    (collections.db/not-in-collection-clause collection-id-column id)))
+
 (defn- trash-collection* []
   (collections.db/collection-of-type trash-collection-type))
 
@@ -497,8 +523,9 @@
 
 (defn- hydrate-can-read
   "Keeps in the metadata of each of `collections`, under `:can_read`, whether the current user reads it: the trash,
-  and otherwise a Collection that is not the hidden audit Collection, on which they have read permission or which is
-  open to everyone. A root Collection among them answers for itself."
+  and otherwise a Collection that is neither the hidden audit Collection nor the Collection of sandbox questions, which
+  no one reads as a Collection, on which they have read permission or which is open to everyone. A root Collection
+  among them answers for itself."
   [collections]
   (let [rows        (into [] (remove #(or (nil? %) (collection.root/is-root-collection? %))) collections)
         _           (run! check-can-read-keys rows)
@@ -518,14 +545,15 @@
                    (boolean
                     (or (is-trash? collection)
                         (and (not (audit-collection-hidden? hidden-ids id))
+                             (not (sandbox-questions-collection? collection))
                              (or (collection.root/unrestricted-snippets? collection)
                                  (perms/collection-permission-at-least? (get permissions id) :read))))))))))
 
 (defn- hydrate-can-write
   "Sets `:can_write` on each of `collections` to whether the current user writes it: not the audit Collection, the
-  trash or anything in it, with write permission or open to everyone, and not kept read-only by remote sync. A root
-  Collection among them answers for itself, and is read-only where synced content is read-only and remote sync always
-  syncs its namespace."
+  trash or anything in it, or the Collection of sandbox questions, with write permission or open to everyone, and not
+  kept read-only by remote sync. A root Collection among them answers for itself, and is read-only where synced content
+  is read-only and remote sync always syncs its namespace."
   [collections]
   (let [rows        (into [] (remove #(or (nil? %) (collection.root/is-root-collection? %))) collections)
         _           (run! check-can-write-keys rows)
@@ -546,6 +574,7 @@
                (boolean
                 (and (not (default-audit-collection? audit-ids collection))
                      (not (is-trash-or-descendant? collection))
+                     (not (sandbox-questions-collection? collection))
                      (or (collection.root/unrestricted-snippets? collection)
                          (perms/collection-permission-at-least? (get permissions id) :read-and-write))
                      (remote-sync-writable? collection))))))))
@@ -1843,10 +1872,18 @@
     (check-placement row parent)
     row))
 
+(defn- check-not-sandbox-questions-collection
+  "Throws a 400 for a Collection of sandbox questions: the schema migrations create the only one."
+  [row]
+  (when (sandbox-questions-collection? row)
+    (throw (ex-info (tru "There is one Collection of sandbox questions; another cannot be created.")
+                    {:status-code 400}))))
+
 (t2/define-before-insert :model/Collection
   [row]
   (when (contains? row :location)
     (check-personal-collection-at-root row))
+  (check-not-sandbox-questions-collection row)
   (check-namespace-columns row)
   (assoc row :slug (slugify (:name row))))
 
@@ -2004,7 +2041,7 @@
        [:not= (maybe-alias :type) instance-analytics-collection-type]
        [:not= (maybe-alias :type) trash-collection-type]]]
      [:or [:= (maybe-alias :namespace) nil]
-      [:not= (maybe-alias :namespace) "analytics"]]
+      [:not-in (maybe-alias :namespace) ["analytics" (name sandbox-questions-ns)]]]
      [:not (maybe-alias :is_sample)]]))
 
 (defn- storage-paths

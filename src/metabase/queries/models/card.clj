@@ -297,6 +297,21 @@
   [card]
   (= (keyword (:type card)) :model))
 
+(defn sandbox-question?
+  "Whether `card`, a row with `:collection_id`, is a sandbox question: a Card in the Collection of sandbox questions."
+  [card]
+  (let [id (collection/sandbox-questions-collection-id)]
+    (boolean (and id (= id (:collection_id card))))))
+
+(defn check-not-sandbox-questions
+  "Throws a 400 when one of the Cards with `card-ids`, nil ids ignored, is a sandbox question."
+  [card-ids]
+  (let [card-ids (into [] (comp (remove nil?) (distinct)) card-ids)]
+    (when-let [sandbox-questions-id (and (seq card-ids) (collection/sandbox-questions-collection-id))]
+      (when-let [found (not-empty (queries.db/card-ids-in-collection card-ids sandbox-questions-id))]
+        (throw (ex-info (tru "A sandbox question cannot be used here.")
+                        {:status-code 400, :card-ids found}))))))
+
 (defn visible-metric-cards-where-clause
   "HoneySQL `:where` clause selecting non-archived metric Cards that the current user
    can read (collection visibility applied). Use with `t2/select` / `t2/count` against
@@ -305,6 +320,7 @@
   [:and
    [:= :type "metric"]
    [:= :archived false]
+   (collection/not-sandbox-question-clause (u/qualified-key (t2/table-name :model/Card) :collection_id))
    (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Card) :collection_id) (api/current-user-info) {:include-trash-collection? false
                                                                                                                                   :include-archived-items    :exclude
                                                                                                                                   :permission-level          :read
@@ -1593,6 +1609,15 @@
       (catch clojure.lang.ExceptionInfo e
         (throw (ex-info (ex-message e) (assoc (ex-data e) :status-code 400)))))))
 
+(defn- check-no-sandbox-question-sources
+  "Throws a 400 when the query of one of `cards` reads a sandbox question directly."
+  [cards]
+  (check-not-sandbox-questions
+   (into []
+         (comp (filter (comp seq :dataset_query))
+               (mapcat (comp lib/all-source-card-ids card-query)))
+         cards)))
+
 (defn- derive-model-display
   "`card` with the `:table` display a model has, unless it is a `:list`."
   [card]
@@ -1704,7 +1729,9 @@
 
 (defmethod mi/non-internal-filter-clause :model/Card
   [_model alias]
-  [:not= (u/qualified-key alias :creator_id) config/internal-mb-user-id])
+  [:and
+   [:not= (u/qualified-key alias :creator_id) config/internal-mb-user-id]
+   (collection/not-sandbox-question-clause (u/qualified-key alias :collection_id))])
 
 (defn sole-dashboard-id
   "Given a card, returns the dashboard_id of the *sole* dashboard it's in, or `nil` if it's not in exactly one dashboard."
@@ -1729,7 +1756,7 @@
 ;; A data app's resource collection holds the saved questions and metric copies the app runs.
 (defmethod collection/allowed-namespaces :model/Card
   [_]
-  (conj collection/default-allowed-namespaces collection/data-apps-ns))
+  (conj collection/default-allowed-namespaces collection/data-apps-ns collection/sandbox-questions-ns))
 
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
 
@@ -1993,11 +2020,16 @@
   "Throw unless every one of `rows`, the new Cards of one batch, with the `placement` they read, satisfies these rules:
 
   - it can go where it is put
+  - it is no sandbox question when `importing?`
   - its timeline ids are sequences of positive integers
   - its parameters and parameter mappings are well formed
-  - a native query that filters on Fields filters on Fields of its Database"
-  [rows placement]
+  - a native query that filters on Fields filters on Fields of its Database
+  - its query reads no sandbox question"
+  [rows placement importing?]
   (run! #(check-new-card-placement % placement) rows)
+  (when (and importing? (some sandbox-question? rows))
+    (throw (ex-info (tru "An import cannot create a sandbox question.") {:status-code 400})))
+  (check-no-sandbox-question-sources rows)
   (doseq [row rows]
     (check-timeline-settings row)
     (params/assert-valid-parameters row)
@@ -2021,7 +2053,7 @@
         dashboards (queries.db/dashboards-for-placement (into #{} (keep :dashboard_id) rows))
         rows       (derive-new-card-rows rows dashboards)
         placement  (load-placement rows dashboards)]
-    (check-new-cards rows placement)
+    (check-new-cards rows placement importing?)
     (insert-cards! rows)))
 
 (mu/defn create-cards! :- [:sequential :map]
@@ -2497,15 +2529,45 @@
        (queries.db/dashboards-for-placement
         (into #{} (keep #(:dashboard_id (merge (:before %) (:changes %)))) checked))))))
 
+(defn- check-sandbox-question-update
+  [sandbox-questions-id before changes]
+  (let [changing? (fn [k] (api/column-will-change? (get before k) (get changes k ::api/not-provided)))
+        sandbox?  (= sandbox-questions-id (:collection_id before))]
+    (when (and (changing? :collection_id)
+               (or sandbox? (= sandbox-questions-id (:collection_id changes))))
+      (throw (ex-info (tru "A sandbox question cannot be moved.") {:status-code 400})))
+    (when (and sandbox?
+               (or (and (changing? :archived) (:archived changes))
+                   (and (changing? :dashboard_id) (some? (:dashboard_id changes)))
+                   (and (changing? :document_id) (some? (:document_id changes)))
+                   (and (changing? :public_uuid) (some? (:public_uuid changes)))
+                   (and (changing? :enable_embedding) (:enable_embedding changes))))
+      (throw (ex-info (tru "A sandbox question only holds a query: it cannot be archived, put on a dashboard or in a document, shared, or embedded.")
+                      {:status-code 400})))))
+
+(defn- check-sandbox-question-updates
+  [entries]
+  (when-let [sandbox-questions-id (collection/sandbox-questions-collection-id)]
+    (doseq [{:keys [before changes]} entries]
+      (check-sandbox-question-update sandbox-questions-id before changes))))
+
 (defn- check-card-updates
   "Throw unless every one of `entries`, with the `placement` it reads, satisfies these rules:
 
+  - a sandbox question is not moved, archived, put in a Dashboard or Document, shared or embedded, and no Card is
+    moved into the Collection of sandbox questions
   - a Card that moves, changes type or goes in a Dashboard or Document can go where it is put
   - a change of the visualization settings keeps the timeline ids sequences of positive integers
   - a change of the parameters or parameter mappings keeps them well formed
   - a native query that filters on Fields filters on Fields of its Database
+  - a new query reads no sandbox question
   - a change of the result metadata is allowed by the sandboxes"
   [entries placement]
+  (check-sandbox-question-updates entries)
+  (check-no-sandbox-question-sources (into []
+                                           (comp (filter #(contains? (:changes %) :dataset_query))
+                                                 (map #(merge (:before %) (:changes %))))
+                                           entries))
   (doseq [{:keys [before changes]} (filterv (comp placement-needed? :changes) entries)]
     (check-card-update-placement (merge before changes) changes placement))
   (doseq [{:keys [changes]} entries]
@@ -3046,7 +3108,7 @@
            :metabase_version :type :initially_published_at :archived_directly
            :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema :document_id
            :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings :metabot_conversation_id
-           :metabot_chart_id]
+           :metabot_chart_id :sandbox_id]
    :skip  [:last_used_at :view_count :cache_invalidated_at]})
 
 (defmethod serialization/spec :model/Card [_]
@@ -3056,7 +3118,7 @@
                          :card_schema]
    :skip                [:metabase_version :cache_invalidated_at :view_count :last_used_at :initially_published_at
                          :dataset_query_metrics_v2_migration_backup :cache_ttl :legacy_query :query_type :table_id
-                         :source_card_id :metabot_conversation_id :metabot_chart_id :public_uuid_prefix]
+                         :source_card_id :metabot_conversation_id :metabot_chart_id :public_uuid_prefix :sandbox_id]
    :transform           {:database_id            queries.serialization/database-id-transform
                          :collection_id          (serialization/fk-transform :model/Collection)
                          :dashboard_id           (serialization/fk-transform :model/Dashboard)
@@ -3094,7 +3156,7 @@
    :skip          [:cache_invalidated_at :collection_position :creator_id :dimension_mappings :dimensions
                    :document_id :embedding_params :embedding_type :enable_embedding :entity_id
                    :initially_published_at :last_used_at :legacy_query :made_public_by_id :metabase_version
-                   :metabot_chart_id :metabot_conversation_id :public_uuid :public_uuid_prefix :view_count]
+                   :metabot_chart_id :metabot_conversation_id :public_uuid :public_uuid_prefix :sandbox_id :view_count]
    :same?         {:card_schema     queries.revisions/always-same?
                    :result_metadata queries.revisions/same-result-metadata?}
    :snapshot      queries.revisions/snapshot-metadata
@@ -3109,7 +3171,7 @@
                     :document_id :embedding_params :embedding_type :enable_embedding :initially_published_at
                     :legacy_query :made_public_by_id :metabase_version :metabot_chart_id :metabot_conversation_id
                     :parameter_mappings :parameters :public_uuid :public_uuid_prefix :query_type :result_metadata
-                    :source_card_id :type :visualization_settings]
+                    :sandbox_id :source_card_id :type :visualization_settings]
    :skip           [:cache_invalidated_at :collection_position :entity_id :last_used_at :view_count]
    :details        queries.audit/details
    :same?          {:result_metadata queries.revisions/same-result-metadata?}

@@ -785,3 +785,10 @@
   "A map of ID to active User for `user-ids`."
   [user-ids :- [:sequential ::lib.schema.id/user]]
   (mdb/select-batched-map #(t2/select-fn->fn :id identity :model/User :id [:in %] :is_active true) user-ids))
+
+(mu/defn card-ids-in-collection :- [:set ::lib.schema.id/card]
+  "The ids among `card-ids` of the Cards in the Collection with `collection-id`."
+  [card-ids      :- [:sequential ::lib.schema.id/card]
+   collection-id :- ::lib.schema.id/collection]
+  (or (mdb/select-batched-set #(t2/select-pks-set :model/Card :id [:in %] :collection_id collection-id) card-ids)
+      #{}))
