@@ -1329,18 +1329,13 @@
         (finally
           (try-execute! admin-spec (format "DROP SCHEMA IF EXISTS \"%s\" CASCADE" schema)))))))
 
-(deftest discrete-percentile-test
-  (let [price               (meta/field-metadata :venues :price)
-        compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation {:engine :redshift})
-        discrete            #(lib/update-options % assoc :percentile-type :discrete)]
-    (testing "Redshift's only discrete percentile aggregate is APPROXIMATE PERCENTILE_DISC"
-      (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
-        (discrete (lib/percentile price 0.9)) "APPROXIMATE PERCENTILE_DISC(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (discrete (lib/median price))         "APPROXIMATE PERCENTILE_DISC(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"))
-    (testing "continuous percentiles still use PERCENTILE_CONT"
-      (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
-        (lib/percentile price 0.9) "PERCENTILE_CONT(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (lib/median price)         "PERCENTILE_CONT(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"))))
+(deftest ^:parallel discrete-percentile-test
+  (testing "Redshift's only discrete percentile aggregate is APPROXIMATE PERCENTILE_DISC"
+    (sql.qp-test-util/test-percentile-sql
+     {:engine :redshift}
+     (-> sql.qp-test-util/standard-percentile-sql
+         (update :discrete-percentile #(str "APPROXIMATE " %))
+         (update :discrete-median #(str "APPROXIMATE " %))))))
 
 (deftest percentile-disc-group-limit-error-test
   (let [group-limit-error "ERROR: GROUP BY limit for approximate percentile_disc exceeded."

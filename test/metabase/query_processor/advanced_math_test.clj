@@ -116,22 +116,25 @@
 ;;; discrete percentile (2 and 3: the first value whose cumulative distribution reaches the percentile) is visibly
 ;;; different. The test takes these values from the IDs of `venues` instead of from a dataset of its own, so it also
 ;;; runs on drivers that cannot load a new dataset in CI, like Databricks.
-(deftest ^:parallel test-discrete-percentile
+(deftest ^:parallel discrete-percentile-test
   (mt/test-drivers (mt/normal-drivers-with-feature :percentile-aggregations/discrete)
     (let [mp        (mt/metadata-provider)
           venue-id  (lib.metadata/field mp (mt/id :venues :id))
-          aggregate (fn [clause]
+          aggregate (fn [ids clause]
                       (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-                          (lib/filter (lib/in venue-id 1 2 3 10))
+                          (lib/filter (apply lib/in venue-id ids))
                           (lib/aggregate (lib/update-options clause assoc :percentile-type :discrete))
                           qp/process-query
                           mt/rows
                           ffirst
-                          double))]
+                          (some-> double)))]
       (testing "a discrete median returns an actual value from the column"
-        (is (= 2.0 (aggregate (lib/median venue-id)))))
+        (is (= 2.0 (aggregate [1 2 3 10] (lib/median venue-id)))))
       (testing "a discrete percentile returns an actual value from the column"
-        (is (= 3.0 (aggregate (lib/percentile venue-id 0.75))))))))
+        (is (= 3.0 (aggregate [1 2 3 10] (lib/percentile venue-id 0.75)))))
+      (testing "with no rows the result is nil, not a value that is not in the column"
+        (is (nil? (aggregate [-1] (lib/median venue-id))))
+        (is (nil? (aggregate [-1] (lib/percentile venue-id 0.75))))))))
 
 (deftest ^:parallel test-nesting
   (mt/test-drivers (mt/normal-drivers-with-feature :advanced-math-expressions)

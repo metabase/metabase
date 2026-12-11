@@ -1340,13 +1340,6 @@
                    :motherduck
                    (:query (qp.compile/compile (nest-for-pivot/wrap-nested-field-breakouts pivot-q))))))))))))
 
-(deftest discrete-percentile-test
+(deftest ^:parallel discrete-percentile-test
   (testing "MotherDuck declares :percentile-aggregations/discrete and compiles the same SQL as Postgres"
-    (let [price               (meta/field-metadata :venues :price)
-          compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation {:engine :motherduck})
-          discrete            #(lib/update-options % assoc :percentile-type :discrete)]
-      (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
-        (discrete (lib/percentile price 0.9)) "PERCENTILE_DISC(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (discrete (lib/median price))         "PERCENTILE_DISC(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (lib/percentile price 0.9)            "PERCENTILE_CONT(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (lib/median price)                    "PERCENTILE_CONT(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"))))
+    (sql.qp-test-util/test-percentile-sql {:engine :motherduck} sql.qp-test-util/standard-percentile-sql)))

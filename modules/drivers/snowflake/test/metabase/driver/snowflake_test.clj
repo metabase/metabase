@@ -2290,16 +2290,9 @@
         (testing msg
           (is (str/includes? (compile! filter-clause) expected)))))))
 
-(deftest discrete-percentile-test
-  (let [price               (meta/field-metadata :venues :price)
-        compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation
-                                     {:engine :snowflake, :details {:db "test-data"}})
-        discrete            #(lib/update-options % assoc :percentile-type :discrete)]
-    (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
-      (discrete (lib/percentile price 0.9)) "PERCENTILE_DISC(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-      (discrete (lib/median price))         "PERCENTILE_DISC(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-      (lib/percentile price 0.9)            "PERCENTILE_CONT(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-      (lib/median price)                    "PERCENTILE_CONT(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")")))
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql {:engine :snowflake, :details {:db "test-data"}}
+                                        sql.qp-test-util/standard-percentile-sql))
 
 (deftest ^:parallel snowflake-collate-comparison-test
   (mt/test-driver :snowflake

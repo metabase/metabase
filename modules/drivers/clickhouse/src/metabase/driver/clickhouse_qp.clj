@@ -406,21 +406,22 @@
 
 (sql/register-fn! ::quantile #'format-quantile)
 
-(defn- format-quantile-exact-weighted
-  "Every row gets a weight of 1."
+(defn- format-quantile-exact-weighted-or-null
+  "Every row gets a weight of 1. With no rows the result is `NULL`, not the default value of the column's type."
   [_fn args]
-  (format-parametric-quantile "quantileExactWeighted(%s)(%s, 1)" args))
+  (format-parametric-quantile "quantileExactWeightedOrNull(%s)(%s, 1)" args))
 
-(sql/register-fn! ::quantile-exact-weighted #'format-quantile-exact-weighted)
+(sql/register-fn! ::quantile-exact-weighted-or-null #'format-quantile-exact-weighted-or-null)
 
 ;; `quantile` interpolates. `quantileExactWeighted` with a weight of 1 for every row returns the first value whose
 ;; cumulative weight reaches `ceil(p * n)`, which is the value `PERCENTILE_DISC` returns. `quantileExact` and
 ;; `quantileExactLow` are not equivalent: they return the value at index `p * n`, which is one row too far whenever
-;; `p * n` is a whole number. `quantileExactLow` corrects that only for the median.
+;; `p * n` is a whole number. `quantileExactLow` corrects that only for the median. The `OrNull` combinator makes it
+;; return `NULL` for no rows, as `PERCENTILE_DISC` does; without it, a non-nullable column gives 0.
 (defmethod sql.qp/->honeysql [:clickhouse :percentile]
   [driver [_ _opts field p :as clause]]
   [(case (lib/percentile-type clause)
-     :discrete   ::quantile-exact-weighted
+     :discrete   ::quantile-exact-weighted-or-null
      :continuous ::quantile)
    (sql.qp/->honeysql driver p)
    (sql.qp/->honeysql driver field)])

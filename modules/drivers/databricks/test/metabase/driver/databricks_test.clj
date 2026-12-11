@@ -18,7 +18,6 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.lib.test-metadata :as meta]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.test :as qp]
    [metabase.sync.core :as sync]
@@ -932,13 +931,11 @@
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
 
-(deftest discrete-percentile-test
-  (let [price               (meta/field-metadata :venues :price)
-        compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation {:engine :databricks})
-        discrete            #(lib/update-options % assoc :percentile-type :discrete)]
-    (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
-      (discrete (lib/percentile price 0.9)) "PERCENTILE_DISC(0.9) within group (order by `PUBLIC`.`VENUES`.`PRICE`)"
-      (discrete (lib/median price))         "PERCENTILE_DISC(0.5) within group (order by `PUBLIC`.`VENUES`.`PRICE`)"
-      (lib/percentile price 0.9)            "PERCENTILE(`PUBLIC`.`VENUES`.`PRICE`, 0.9)"
-      ;; the `:hive-like` median passes 0.5 as a parameter rather than inline
-      (lib/median price)                    "PERCENTILE(`PUBLIC`.`VENUES`.`PRICE`, ")))
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql
+   {:engine :databricks}
+   {:discrete-percentile   "PERCENTILE_DISC(0.9) within group (order by `PUBLIC`.`VENUES`.`PRICE`)"
+    :discrete-median       "PERCENTILE_DISC(0.5) within group (order by `PUBLIC`.`VENUES`.`PRICE`)"
+    :continuous-percentile "PERCENTILE(`PUBLIC`.`VENUES`.`PRICE`, 0.9)"
+    ;; the `:hive-like` median passes 0.5 as a parameter rather than inline
+    :continuous-median     "PERCENTILE(`PUBLIC`.`VENUES`.`PRICE`, "}))

@@ -308,8 +308,7 @@
 
 (mu/defn percentile-type :- ::lib.schema.aggregation/percentile-options.percentile-type
   "The percentile type of a `:percentile` or `:median` `clause`: `:discrete`, or `:continuous` when the option is
-  absent. This does not look at the driver: the QP rejects a `:discrete` clause before compilation when the driver
-  does not support `:percentile-aggregations/discrete`."
+  absent. It does not check whether the driver supports the type."
   [clause :- [:or :mbql.clause/percentile :mbql.clause/median]]
   (get (lib.options/options clause) :percentile-type :continuous))
 
@@ -520,14 +519,15 @@
     column                :- :metabase.lib.common/op-arg]
    (lib.options/ensure-uuid [(:short aggregation-operator) {} (lib.common/->op-arg column)])))
 
-(mu/defn- discrete-percentile? :- :boolean
-  [clause :- ::lib.schema.aggregation/aggregation]
+(defn discrete-percentile?
+  "Whether `clause` is a `:percentile` or `:median` clause with the `:discrete` percentile type."
+  [clause]
   (boolean (and (lib.util/clause-of-type? clause #{:median :percentile})
                 (= (percentile-type clause) :discrete))))
 
 (mu/defn selected-aggregation-operators :- [:maybe [:sequential ::selected-operator-with-columns]]
   "Mark the operator and the column (if any) in `agg-operators` selected by `agg-clause`. No operator is marked for a
-  discrete `:median`, because [[aggregation-clause]] cannot rebuild one from an operator."
+  discrete `:median`."
   [agg-operators :- [:maybe [:sequential ::operator-with-columns]]
    agg-clause    :- ::lib.schema.aggregation/aggregation]
   (when (seq agg-operators)

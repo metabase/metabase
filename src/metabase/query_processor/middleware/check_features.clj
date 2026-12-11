@@ -31,9 +31,7 @@
      (fn [_query _path-type _stage-or-join-path clause]
        (when (lib/clause-of-type? clause :stddev)
          (vswap! required-features conj! :standard-deviation-aggregations))
-       (when (and (or (lib/clause-of-type? clause :percentile)
-                      (lib/clause-of-type? clause :median))
-                  (= (lib/percentile-type clause) :discrete))
+       (when (lib/discrete-percentile? clause)
          (vswap! required-features conj! :percentile-aggregations/discrete))
        nil))
     (lib.walk/walk

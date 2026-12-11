@@ -510,14 +510,7 @@
 
 (deftest ^:parallel discrete-percentile-test
   (testing ":percentile-type :discrete compiles to PERCENTILE_DISC; the default stays PERCENTILE_CONT"
-    (let [price               (meta/field-metadata :venues :price)
-          compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation {:engine :postgres})
-          discrete            #(lib/update-options % assoc :percentile-type :discrete)]
-      (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
-        (discrete (lib/percentile price 0.9)) "PERCENTILE_DISC(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (discrete (lib/median price))         "PERCENTILE_DISC(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (lib/percentile price 0.9)            "PERCENTILE_CONT(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (lib/median price)                    "PERCENTILE_CONT(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"))))
+    (sql.qp-test-util/test-percentile-sql {:engine :postgres} sql.qp-test-util/standard-percentile-sql)))
 
 (deftest pinned-current-datetime-is-an-instant-literal-test
   (testing "while the clock is pinned, the current time is a literal of the pinned instant, with its offset"

@@ -561,12 +561,18 @@
 
 (mu/defn percentile-type :- ::lib.schema.aggregation/percentile-options.percentile-type
   "The percentile type of a `:percentile` or `:median` `clause`: `:discrete`, or `:continuous` when the option is
-  absent. This does not look at the driver: the QP rejects a `:discrete` clause before compilation when the driver
-  does not support `:percentile-aggregations/discrete`.
+  absent. It does not check whether the driver supports the type.
 
   **Code Health:** Healthy."
   [clause :- [:or :mbql.clause/percentile :mbql.clause/median]]
   (lib.aggregation/percentile-type clause))
+
+(defn discrete-percentile?
+  "Whether `clause` is a `:percentile` or `:median` clause with the `:discrete` percentile type.
+
+  **Code Health:** Healthy."
+  [clause]
+  (lib.aggregation/discrete-percentile? clause))
 
 ;;; These functions all directly construct an aggregation clause suitable for passing to [[aggregate]], taking
 ;;; input column and/or filter clauses as arguments, depending on the operator.

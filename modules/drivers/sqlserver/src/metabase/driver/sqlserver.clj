@@ -951,8 +951,8 @@
     (case (lib/percentile-type clause)
       ;; `APPROX_PERCENTILE_DISC` fails for a `decimal` or `numeric` value ("The data types numeric and decimal are
       ;; incompatible in the approx_percentile_disc operator"), so those are ordered as floats, and the result is a
-      ;; float. `APPROX_PERCENTILE_CONT` takes them as they are. A value whose type is not known is cast as well: an
-      ;; expression is often a `numeric`, e.g. an `int` column times the literal `1.5`.
+      ;; float. `APPROX_PERCENTILE_CONT` takes them as they are. A value with no database type is cast as well, unless its
+      ;; Metabase type is an integer: an expression is often a `numeric`, e.g. an `int` column times the literal `1.5`.
       :discrete   [::h2x/percentile-within-group
                    "APPROX_PERCENTILE_DISC"
                    (h2x/cast-unless-type-in "float" approx-percentile-disc-types :type/Integer expr)

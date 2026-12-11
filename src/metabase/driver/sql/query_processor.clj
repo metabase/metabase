@@ -1080,7 +1080,7 @@
 (defmethod ->honeysql [:sql :median]
   [driver [_ opts field :as clause]]
   (case (lib/percentile-type clause)
-    ;; `MEDIAN` has no discrete variant in any dialect; `PERCENTILE_DISC(0.5)` is the discrete median.
+    ;; standard SQL has no discrete `MEDIAN`; `PERCENTILE_DISC(0.5)` is the discrete median.
     :discrete   (->honeysql driver [:percentile opts field 0.5])
     :continuous [:median (->honeysql driver field)]))
 

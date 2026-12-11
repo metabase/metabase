@@ -226,6 +226,24 @@ describe("diagnostics", () => {
         ).toBeUndefined();
       });
 
+      it.each([
+        `"case-insensitive"`,
+        `"include-current"`,
+        `"continuous"`,
+        `"Discrete"`,
+        "0.5",
+      ])(
+        "should reject %s as the trailing argument of Median and Percentile",
+        (arg) => {
+          expect(err(`Median([Total], ${arg})`, "aggregation")).toBe(
+            "Function Median expects 1 argument",
+          );
+          expect(err(`Percentile([Total], 0.9, ${arg})`, "aggregation")).toBe(
+            "Function Percentile expects 2 arguments",
+          );
+        },
+      );
+
       it("should reject when there is not enough arguments for interval", () => {
         expect(err(`interval()`)).toBe(`Function interval expects 3 arguments`);
         expect(err(`interval([Created At])`)).toBe(

@@ -1202,3 +1202,24 @@
                     column))
             (is (= [:drill-thru/pivot :drill-thru/underlying-records]
                    (mapv :type (lib/available-drill-thrus query -1 (assoc context :row [context])))))))))))
+
+(deftest ^:parallel aggregation-of-fk-column-from-saved-question-gets-no-fk-filter-test
+  (testing "an aggregation of an FK column computed in a source card gets no fk-filter (#89566)"
+    (let [card-query   (-> orders-query
+                           (lib/aggregate (lib/max (meta/field-metadata :orders :user-id)))
+                           (lib/breakout (meta/field-metadata :orders :product-id)))
+          provider     (lib.tu/metadata-provider-with-cards-for-queries meta/metadata-provider [card-query])
+          on-card      (lib/query provider (lib.metadata/card provider 1))
+          provider     (lib.tu/metadata-provider-with-cards-for-queries provider [card-query on-card])
+          drill-types  (fn [query column-name]
+                         (let [column (m/find-first #(= (:name %) column-name) (lib/returned-columns query))]
+                           (is (=? {:semantic-type :type/FK, :lib/source :source/card} column))
+                           (into #{}
+                                 (map :type)
+                                 (lib/available-drill-thrus query -1 (basic-context column 1)))))]
+      (doseq [[query-desc query] {"on the card"         on-card
+                                  "on a card on a card" (lib/query provider (lib.metadata/card provider 2))}]
+        (testing query-desc
+          (is (not (contains? (drill-types query "max") :drill-thru/fk-filter)))
+          (testing "a breakout of an FK column in the card still gets fk-filter"
+            (is (contains? (drill-types query "PRODUCT_ID") :drill-thru/fk-filter))))))))

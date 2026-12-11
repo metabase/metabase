@@ -57,8 +57,8 @@
 (mr/def ::percentile-options.percentile-type
   "How a `:percentile` or `:median` clause picks its result. `:continuous`, the default when the option is absent,
   interpolates between the two nearest values. `:discrete` returns an actual value from the column: the first one
-  whose cumulative distribution reaches the percentile. Some drivers (Redshift, SQL Server, BigQuery) find that value
-  approximately, but still return a value from the column."
+  whose cumulative distribution reaches the percentile. A driver may find that value approximately, but still returns
+  a value from the column."
   [:enum {:decode/normalize common/normalize-keyword} :continuous :discrete])
 
 ;;; `:merge` also merges the properties of the maps, so this docstring becomes the description of the whole options

@@ -1239,20 +1239,17 @@
                    qp.compile/compile
                    (update :query #(str/split-lines (driver/prettify-native-form :bigquery-cloud-sdk %))))))))))
 
-(deftest discrete-percentile-test
+(deftest ^:parallel discrete-percentile-test
   (testing "APPROX_QUANTILES already returns actual column values, so discrete and continuous percentiles compile the same"
-    (let [price               (meta/field-metadata :venues :price)
-          compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation
-                                       {:engine  :bigquery-cloud-sdk
-                                        :details {:project-id-from-credentials "test-project"}})
-          discrete            #(lib/update-options % assoc :percentile-type :discrete)]
-      (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
-        (discrete (lib/percentile price 0.9)) "APPROX_QUANTILES(`PUBLIC.VENUES`.`PRICE`, 10)[OFFSET(9)]"
-        (discrete (lib/median price))         "APPROX_QUANTILES(`PUBLIC.VENUES`.`PRICE`, 10)[OFFSET(5)]")
-      (is (= (compile-aggregation (lib/percentile price 0.9))
-             (compile-aggregation (discrete (lib/percentile price 0.9)))))
-      (is (= (compile-aggregation (lib/median price))
-             (compile-aggregation (discrete (lib/median price))))))))
+    (let [database {:engine  :bigquery-cloud-sdk
+                    :details {:project-id-from-credentials "test-project"}}
+          sql      (sql.qp-test-util/compile-venues-percentiles database)]
+      (sql.qp-test-util/test-percentile-sql
+       database
+       {:discrete-percentile "APPROX_QUANTILES(`PUBLIC.VENUES`.`PRICE`, 10)[OFFSET(9)]"
+        :discrete-median     "APPROX_QUANTILES(`PUBLIC.VENUES`.`PRICE`, 10)[OFFSET(5)]"})
+      (is (= (:continuous-percentile sql) (:discrete-percentile sql)))
+      (is (= (:continuous-median sql) (:discrete-median sql))))))
 
 (deftest ^:parallel no-qualify-breakout-field-name-with-subquery-test
   (mt/test-driver :bigquery-cloud-sdk

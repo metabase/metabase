@@ -9,7 +9,7 @@
 
   - Selected column is `type/FK`
 
-  - Selected column is not an aggregation
+  - Selected column is not an aggregation, in this query or in a source card
 
   - Structured (MBQL) query
 
@@ -55,7 +55,8 @@
              (lib.types.isa/foreign-key? column)
              ;; An aggregation of an FK column, like `min(USER_ID)`, keeps the semantic type. A filter on it would
              ;; filter the aggregated rows, not find the rows of this table that have one foreign key value.
-             (not (lib.underlying/aggregation-sourced? query column)))
+             (not (lib.underlying/aggregation-sourced? query column))
+             (not (lib.underlying/aggregation-in-source-card? query column)))
     (let [filter-expr (if (= value :null)
                         (lib.options/ensure-uuid (lib.filter/is-null column-ref))
                         (lib.options/ensure-uuid (lib.filter/= column-ref value)))]

@@ -1585,7 +1585,7 @@
                     (.getPrepareMethod ^com.microsoft.sqlserver.jdbc.ISQLServerConnection sqlserver-conn))))))
         (is (= "prepexec" (.getPrepareMethod ^com.microsoft.sqlserver.jdbc.ISQLServerConnection @physical)))))))
 
-(deftest discrete-percentile-test
+(deftest ^:parallel discrete-percentile-test
   (let [price               (meta/field-metadata :venues :price)
         compile-aggregation (fn [major-version price-database-type aggregation]
                               (sql.qp-test-util/compile-venues-aggregation
@@ -1594,11 +1594,10 @@
                                aggregation))
         discrete            #(lib/update-options % assoc :percentile-type :discrete)]
     (testing "SQL Server 2022 (major version 16) and newer"
-      (are [aggregation expected] (str/includes? (compile-aggregation 16 "int" aggregation) expected)
-        (discrete (lib/percentile price 0.9)) "APPROX_PERCENTILE_DISC(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (discrete (lib/median price))         "APPROX_PERCENTILE_DISC(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (lib/percentile price 0.9)            "APPROX_PERCENTILE_CONT(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (lib/median price)                    "APPROX_PERCENTILE_CONT(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"))
+      (sql.qp-test-util/test-percentile-sql
+       {:engine :sqlserver, :dbms-version {:semantic-version [16 0]}}
+       [{:id (meta/id :venues :price), :database-type "int"}]
+       (update-vals sql.qp-test-util/standard-percentile-sql #(str "APPROX_" %))))
     (testing "APPROX_PERCENTILE_DISC cannot order by a decimal or numeric value, so those are cast to float"
       (are [database-type] (str/includes?
                             (compile-aggregation 16 database-type (discrete (lib/median price)))

@@ -576,17 +576,14 @@
                 ["2016-06-01T00:00:00Z" 71.954]]
                (mt/rows (qp/process-query q))))))))
 
-(deftest discrete-percentile-test
-  (let [price               (meta/field-metadata :venues :price)
-        compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation
-                                     {:engine       :clickhouse
-                                      :dbms-version {:version "24.4" :semantic-version {:major 24 :minor 4}}})
-        discrete            #(lib/update-options % assoc :percentile-type :discrete)]
-    (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
-      (discrete (lib/percentile price 0.9)) "quantileExactWeighted(0.9)(`PUBLIC`.`VENUES`.`PRICE`, 1)"
-      (discrete (lib/median price))         "quantileExactWeighted(0.5)(`PUBLIC`.`VENUES`.`PRICE`, 1)"
-      (lib/percentile price 0.9)            "quantile(0.9)(`PUBLIC`.`VENUES`.`PRICE`)"
-      (lib/median price)                    "`median`(`PUBLIC`.`VENUES`.`PRICE`)")))
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql
+   {:engine       :clickhouse
+    :dbms-version {:version "24.4" :semantic-version {:major 24 :minor 4}}}
+   {:discrete-percentile   "quantileExactWeightedOrNull(0.9)(`PUBLIC`.`VENUES`.`PRICE`, 1)"
+    :discrete-median       "quantileExactWeightedOrNull(0.5)(`PUBLIC`.`VENUES`.`PRICE`, 1)"
+    :continuous-percentile "quantile(0.9)(`PUBLIC`.`VENUES`.`PRICE`)"
+    :continuous-median     "`median`(`PUBLIC`.`VENUES`.`PRICE`)"}))
 
 (deftest ^:parallel comment-question-mark-test
   (mt/test-driver :clickhouse

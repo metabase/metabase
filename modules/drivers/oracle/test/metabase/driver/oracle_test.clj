@@ -20,7 +20,6 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.notebook-helpers :as lib.tu.notebook]
    [metabase.premium-features.core :as premium-features]
@@ -985,15 +984,10 @@
                (mt/formatted-rows [int str] result)
                (mt/formatted-rows [int str] (qp/process-query native-query))))))))
 
-(deftest discrete-percentile-test
-  (let [price               (meta/field-metadata :venues :price)
-        compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation {:engine :oracle})
-        discrete            #(lib/update-options % assoc :percentile-type :discrete)]
-    (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
-      (discrete (lib/percentile price 0.9)) "PERCENTILE_DISC(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-      (discrete (lib/median price))         "PERCENTILE_DISC(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-      (lib/percentile price 0.9)            "PERCENTILE_CONT(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
-      (lib/median price)                    "MEDIAN(\"PUBLIC\".\"VENUES\".\"PRICE\")")))
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql {:engine :oracle}
+                                        (assoc sql.qp-test-util/standard-percentile-sql
+                                               :continuous-median "MEDIAN(\"PUBLIC\".\"VENUES\".\"PRICE\")")))
 
 (defn- keystore-data-uri [^String type ^String password]
   (let [store (doto (KeyStore/getInstance type)
