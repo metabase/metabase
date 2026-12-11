@@ -27,7 +27,9 @@ export const PillValues = ({ parts, formatValues }: PillValuesProps) => {
         {hiddenCount > 0 ? ", …" : null}
       </PillPart>
       {hiddenCount > 0 && (
-        <span className={S.moreValues}>{`+${hiddenCount}`}</span>
+        <span className={S.moreValues} data-part="value">
+          {`+${hiddenCount}`}
+        </span>
       )}
     </>
   );

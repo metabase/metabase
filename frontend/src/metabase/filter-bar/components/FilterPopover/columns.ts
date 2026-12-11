@@ -10,15 +10,20 @@ import type {
   SuggestionRow,
 } from "./SuggestionList/utils";
 
-export const getItemDisplay = <F>(item: ColumnItem<F>) =>
-  item.type === "column" ? item.column : item;
+const getItemLabel = <F>(item: ColumnItem<F>) =>
+  item.type === "column" ? (item.label ?? item.column.label) : item.label;
 
 const toItemRow = <F>(
   key: string,
   item: ColumnItem<F>,
 ): SuggestionItem<DraftPick<F>> => {
-  const { label, icon } = getItemDisplay(item);
-  return { type: "item", key, label, icon, value: item };
+  return {
+    type: "item",
+    key,
+    label: getItemLabel(item),
+    icon: item.type === "column" ? item.column.icon : item.icon,
+    value: item,
+  };
 };
 
 const toColumnGroup = <F>(
@@ -31,7 +36,7 @@ const toColumnGroup = <F>(
     (section, sectionIndex): SuggestionRow<DraftPick<F>>[] => {
       const sectionKey = `${key}:${sectionIndex}`;
       const items = section.items.flatMap((item, itemIndex) =>
-        isMatch(getItemDisplay(item).label, query)
+        isMatch(getItemLabel(item), query)
           ? [toItemRow(`${sectionKey}:${itemIndex}`, item)]
           : [],
       );
@@ -68,7 +73,7 @@ const getTypedBoolOp = (query: string) => {
 const findExactColumn = <F>(groups: readonly ColumnGroup<F>[], query: string) =>
   findExact(
     groups.flatMap((group) => group.sections.flatMap(({ items }) => items)),
-    (item) => getItemDisplay(item).label,
+    (item) => getItemLabel(item),
     query,
   );
 

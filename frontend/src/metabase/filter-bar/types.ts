@@ -48,7 +48,12 @@ export type PillContent =
   | ExpressionPillContent;
 
 export type ColumnItem<F> =
-  | { type: "column"; column: FilterColumn; targetTree?: number }
+  | {
+      type: "column";
+      column: FilterColumn;
+      label?: string;
+      targetTree?: number;
+    }
   | { type: "filter"; filter: F; label: string; icon: IconName }
   | {
       type: "externalEditor";

@@ -22,8 +22,15 @@ import type {
 } from "../../types";
 import { tokensToContent } from "../document";
 
-import { addListValues, editPill, pickColumn, pickOperator } from "./actions";
-import { getInputRange, readDraft } from "./read";
+import {
+  addListValues,
+  commitDraft,
+  editPill,
+  pickColumn,
+  pickExternalEditor,
+  pickOperator,
+} from "./actions";
+import { getDraftRange, getInputRange, readDraft } from "./read";
 import type { DraftStep } from "./types";
 
 describe("addListValues", () => {
@@ -46,6 +53,7 @@ const SUBTOTAL: FilterColumn = {
   label: "Subtotal",
   icon: "int",
 };
+const COUNT: FilterColumn = { value: "count", label: "Count", icon: "sum" };
 const STATUS: FilterColumn = {
   value: "status",
   label: "Status",
@@ -139,11 +147,12 @@ describe("draft actions", () => {
       expect(getTokensByTree(editor)).toEqual([[]]);
     });
 
-    it("commits a filter with no values", () => {
+    it("commits a filter with no values at its operator step", () => {
       const filter = mockFilter("status", "is-empty");
-      const { editor, context } = setupPill(filter);
+      const { editor, context, read } = setupPill(filter);
       editPill(context, editor, 0);
-      press(editor, "Enter");
+      expect(read()).toMatchObject({ step: "operator" });
+      expect(commitDraft(context, editor, getCaretDraft(editor))).toBe(true);
       expect(findDraft(editor)).toBeNull();
       expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
     });
@@ -305,6 +314,58 @@ describe("draft actions", () => {
         values: [],
       });
     });
+
+    it("commits a kept operator with no values right away", () => {
+      const { editor, context } = setupPill(mockFilter("status", "is-empty"));
+      editPill(context, editor, 0, "column");
+      pickColumn(context, editor, START, SUBTOTAL, 0);
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([
+        [mockPill(mockFilter("subtotal", "is-empty"))],
+      ]);
+    });
+  });
+
+  describe("operator with no values", () => {
+    const filter = mockFilter("status", "is-empty");
+
+    it("goes from the column back to the operator on Escape", () => {
+      const { editor, context, read } = setupPill(filter);
+      editPill(context, editor, 0, "column");
+      press(editor, "Escape");
+      expect(read()).toMatchObject({
+        step: "operator",
+        edited: { type: "operator", operator: IS_EMPTY },
+      });
+    });
+
+    it.each(["ArrowRight", "Escape"])(
+      "puts the pill back on %s at the operator",
+      (key) => {
+        const { editor, context } = setupPill(filter);
+        editPill(context, editor, 0, "operator");
+        press(editor, key);
+        expect(findDraft(editor)).toBeNull();
+        expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
+      },
+    );
+  });
+
+  describe("pick external editor", () => {
+    it("opens the editor where the draft was when its tree is left empty", () => {
+      const { editor, context, openExternalEditor } = setupEditor({
+        tokensByTree: [[mockPill(mockFilter("id", ">", "1"))]],
+      });
+      pickColumn(context, editor, { from: 1, to: 1 }, COUNT, 1);
+      const range = getDraftRange(getCaretDraft(editor));
+      pickExternalEditor(context, editor, range, "custom-expression", 1);
+      expect(editor.state.doc.content.size).toBe(1);
+      expect(openExternalEditor).toHaveBeenCalledWith({
+        editor: "custom-expression",
+        pos: 1,
+        targetTree: 1,
+      });
+    });
   });
 
   describe("pick operator", () => {
@@ -365,12 +426,24 @@ describe("draft actions", () => {
   });
 
   describe("editSelectedPill", () => {
-    it("edits a selected pill on Enter", () => {
-      const { editor, read } = setupPill(mockFilter("subtotal", "=", "1"));
-      editor.commands.setNodeSelection(0);
-      expect(press(editor, "Enter")).toBe(true);
-      expect(read()).toMatchObject({ step: "value", values: ["1"] });
-    });
+    it.each([
+      {
+        filter: mockFilter("subtotal", "=", "1"),
+        expected: { step: "value", values: ["1"] },
+      },
+      {
+        filter: mockFilter("status", "is-empty"),
+        expected: { step: "operator", edited: { operator: IS_EMPTY } },
+      },
+    ])(
+      "edits a selected $filter.operator pill at its last step on Enter",
+      ({ filter, expected }) => {
+        const { editor, read } = setupPill(filter);
+        editor.commands.setNodeSelection(0);
+        expect(press(editor, "Enter")).toBe(true);
+        expect(read()).toMatchObject(expected);
+      },
+    );
 
     it.each<{
       name: string;

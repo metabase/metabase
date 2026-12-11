@@ -14,15 +14,14 @@ import {
   valueContent,
 } from "../nodes/nodes";
 
-import { findDraftAt, getInputs, readDraft } from "./read";
-import {
-  type ColumnPart,
-  type DraftLayout,
-  type DraftParts,
-  type DraftPos,
-  type DraftStep,
-  type ValuesPart,
-  isDraftStep,
+import { getDefaultStep, getInputs, readDraft } from "./read";
+import type {
+  ColumnPart,
+  DraftLayout,
+  DraftParts,
+  DraftPos,
+  DraftStep,
+  ValuesPart,
 } from "./types";
 
 const buildValuesPart = ({
@@ -45,7 +44,10 @@ const getCaretOffset = (nodes: readonly PmNode[], caretIndex: number) => {
   return before + 1 + (nodes[caretIndex]?.content.size ?? 0);
 };
 
-const layoutDraft = (parts: DraftParts, step: DraftStep): DraftLayout => {
+const layoutDraft = (
+  parts: DraftParts,
+  step: DraftStep | null,
+): DraftLayout => {
   const valuesPart = parts.valuesPart ?? buildValuesPart(parts);
   const texts = parts.values.map(String);
 
@@ -53,7 +55,7 @@ const layoutDraft = (parts: DraftParts, step: DraftStep): DraftLayout => {
   const operator = parts.operator ? [operatorContent(parts.operator)] : [];
   const listContent = valuesPart ? [valueContent(valuesPart)] : [];
   const fixed = [...column, ...operator];
-  return match(step)
+  return match(step ?? getDefaultStep(parts))
     .with("column", () => ({
       content: [inputContent(parts.column), ...operator, ...listContent],
       caretIndex: 0,
@@ -132,7 +134,7 @@ export const placeDraftInput = (
   editor: Editor,
   draft: DraftPos,
   parts: DraftParts,
-  step: DraftStep,
+  step: DraftStep | null,
 ) => {
   const { state } = editor;
   const { content, caretIndex } = layoutDraft(parts, step);
@@ -155,7 +157,7 @@ export const insertPillDraft = <F>(
   range: Range,
   pill: PillToken<F>,
   parts: DraftParts,
-  step: DraftStep,
+  step: DraftStep | null,
 ) => {
   const { state } = editor;
   const { content, caretIndex } = layoutDraft(parts, step);
@@ -179,22 +181,3 @@ export const setDraftValues = (
     { ...readDraft(draft), values, valuesPart: null },
     "value",
   );
-
-export const editClickedPart = (
-  editor: Editor,
-  node: PmNode,
-  nodePos: number,
-) => {
-  const step = isDraftStep(node.type.name) ? node.type.name : null;
-  const draft = findDraftAt(editor.state.doc.resolve(nodePos));
-  if (!step || !draft) {
-    return false;
-  }
-  return placeDraftInput(editor, draft, readDraft(draft), step);
-};
-
-export const placeCaretInField = (editor: Editor, index: number) => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  const input = draft ? getInputs(draft)[index] : undefined;
-  return input ? editor.commands.setTextSelection(input.to) : false;
-};

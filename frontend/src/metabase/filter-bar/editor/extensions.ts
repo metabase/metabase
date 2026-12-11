@@ -3,7 +3,6 @@ import { UndoRedo } from "@tiptap/extensions";
 
 import type { FilterBarAdapter, KeyHandler } from "../types";
 
-import { createDraftClick } from "./draft/plugins/click";
 import { createDraftKeys } from "./draft/plugins/keys";
 import { createDraftKeysBeforeSuggestion } from "./draft/plugins/keys-before-suggestion";
 import { createDraftLifecycle } from "./draft/plugins/lifecycle";
@@ -21,6 +20,7 @@ import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
 import { createParens } from "./plugins/parens";
+import { createTrailingThens } from "./plugins/trailing-thens";
 
 // Everything editor extensions need injected from the React side
 export type ExtensionContext<F> = {
@@ -51,6 +51,7 @@ export const createEditorExtensions = <F>({
     createParens(),
     createErrorHighlight(),
     createHiddenThen(),
+    createTrailingThens(),
     createBlankClick(),
     createCaret(caretClassName),
     createDraftLifecycle(),
@@ -59,6 +60,5 @@ export const createEditorExtensions = <F>({
     createDraftSuggestion(context),
     createDraftKeysBeforeSuggestion(context),
     createDraftValuePicker(context),
-    createDraftClick(context),
   ];
 };

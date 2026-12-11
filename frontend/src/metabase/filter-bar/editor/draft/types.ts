@@ -40,6 +40,8 @@ export type DraftPart = ColumnPart | OperatorPart | ValuesPart;
 
 export type DraftState = {
   step: DraftStep;
+  /** Steps the draft can be placed at, in order */
+  allowedSteps: readonly DraftStep[];
   edited: DraftPart | null;
   column: ColumnPart | null;
   operator: OperatorPart | null;

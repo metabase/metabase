@@ -34,7 +34,7 @@ const createHiddenThenDecorations = ({ doc }: EditorState) => {
 /**
  * Every tree but the first starts with a `then` node, even an empty one, so
  * the caret can get into it: before the `then` is the previous tree, after it
- * is its own.
+ * is its own. Empty trees at the end have no `then` (see `trailingThens`).
  *
  * The word "then" is only drawn when there are filters on both sides of it;
  * otherwise the node is there but takes no width.

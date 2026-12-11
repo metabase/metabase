@@ -16,7 +16,13 @@ import {
   isValueNode,
 } from "../nodes/types";
 
-import type { DraftPart, DraftPos, DraftState, DraftStep } from "./types";
+import type {
+  DraftPart,
+  DraftParts,
+  DraftPos,
+  DraftState,
+  DraftStep,
+} from "./types";
 
 const asColumnPart = (part: DraftPart | null) =>
   part?.type === "column" ? part : null;
@@ -51,6 +57,23 @@ export const getInputRange = (draft: DraftPos) => {
 };
 
 export const hasParts = (draft: DraftNode) => draft.childCount > 1;
+
+const getAllowedSteps = ({
+  column,
+  operator,
+}: Pick<DraftParts, "column" | "operator">): readonly DraftStep[] => {
+  if (!column) {
+    return ["column"];
+  }
+  if (!operator || operator.operator.valueKind === "none") {
+    return ["column", "operator"];
+  }
+  return ["column", "operator", "value"];
+};
+
+export const getDefaultStep = (
+  parts: Pick<DraftParts, "column" | "operator">,
+) => getAllowedSteps(parts).at(-1) ?? "column";
 
 const getStep = (before: readonly PmNode[]): DraftStep => {
   if (before.some(isOperatorNode)) {
@@ -90,6 +113,7 @@ export const readDraft = (draft: DraftPos): DraftState => {
   };
   return {
     ...fields,
+    allowedSteps: getAllowedSteps(fields),
     values: fields.valuesPart
       ? fields.valuesPart.parts.values
       : getFieldValues(fields),

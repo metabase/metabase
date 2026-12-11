@@ -326,6 +326,89 @@ describe("FilterBar", () => {
       expect(getPillTexts()).toEqual(["Active users"]);
     });
 
+    it("does not focus the bar when a pill is pressed", async () => {
+      await setup({ value: [leaf(mockFilter("status", "=", "paid"))] });
+      const operator = within(screen.getByTestId("filter-pill")).getByText(
+        "is",
+      );
+
+      await userEvent.pointer({ keys: "[MouseLeft>]", target: operator });
+
+      expect(getEditor()).not.toHaveFocus();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+    });
+
+    it("edits the clicked part of a pill", async () => {
+      await setup({ value: [leaf(mockFilter("status", "=", "paid"))] });
+
+      await click(within(screen.getByTestId("filter-pill")).getByText("is"));
+
+      expect(getEditor()).toHaveFocus();
+      expect(screen.getByText("is not")).toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+    });
+
+    it("edits the clicked part of a draft", async () => {
+      await setup({ value: [leaf(mockFilter("status", "=", "paid"))] });
+      await click(within(screen.getByTestId("filter-pill")).getByText("is"));
+
+      await click(within(getEditor()).getByText("Status"));
+
+      expect(screen.getByText("Orders")).toBeInTheDocument();
+      expect(screen.queryByText("is not")).not.toBeInTheDocument();
+    });
+
+    it("opens the editor of a clicked pill with no parts", async () => {
+      await setup({ value: [leaf(mockExpression("[Total] > 10"))] });
+
+      await click(screen.getByText("[Total] > 10"));
+
+      expect(
+        screen.getByText("Editor for custom-expression"),
+      ).toBeInTheDocument();
+    });
+
+    it("selects a clicked pill it can't edit", async () => {
+      await setup({ value: [leaf(mockSegment("Active users"))] });
+
+      await click(screen.getByText("Active users"));
+
+      expect(getEditor()).toHaveFocus();
+      expect(screen.getByTestId("filter-pill")).toHaveAttribute(
+        "data-selected",
+      );
+    });
+
+    it.each([
+      { clicked: "20", expected: "Subtotalis between205and100" },
+      { clicked: "100", expected: "Subtotalis between20and1005" },
+    ])(
+      "puts the caret in the clicked value $clicked of a range",
+      async ({ clicked, expected }) => {
+        await setup({
+          value: [leaf(mockFilter("subtotal", "between", "20", "100"))],
+        });
+
+        await click(
+          within(screen.getByTestId("filter-pill")).getByText(clicked),
+        );
+        await typeText("5");
+        await userEvent.keyboard("{Enter}");
+
+        expect(getPillTexts()).toEqual([expected]);
+      },
+    );
+    it("edits the values when their hidden count is clicked", async () => {
+      await setup({
+        value: [leaf(mockFilter("state", "=", "CA", "NY", "TX", "WA", "OR"))],
+      });
+
+      await click(screen.getByText("+2"));
+      await typeText("NV");
+      await userEvent.keyboard("{Enter}");
+
+      expect(getPillTexts()).toEqual(["StateisCA, NY, TX, …+3"]);
+    });
     it("does not call onChange while a filter is being typed", async () => {
       const { onChange } = await setup();
 
@@ -712,6 +795,12 @@ describe("FilterBar", () => {
       await setup({ autoFocus: true });
 
       await waitFor(() => expect(getEditor()).toHaveFocus());
+    });
+
+    it("puts the caret in the first tree when the last trees are empty", async () => {
+      await setup({ value: [leaf(mockSegment("A")), and()], autoFocus: true });
+
+      expect(await screen.findByText("Active users")).toBeInTheDocument();
     });
   });
 });
