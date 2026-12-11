@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupCreateTestFixtureEndpoint,
   setupCreateTestFixtureEndpointError,
+  setupListTestFixturesEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -14,25 +15,35 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import type * as Analytics from "metabase/analytics";
+import { Link } from "metabase/common/components/Link";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { createMockTestFixture } from "metabase-types/api/mocks";
 
+import { TestFixtureListPage } from "../TestFixtureListPage";
+
 import { NewTestFixturePage } from "./NewTestFixturePage";
 
-const { trackSimpleEvent } = jest.requireMock<{
-  trackSimpleEvent: jest.Mock;
-}>("metabase/analytics");
+const { trackSimpleEvent } =
+  jest.requireMock<typeof Analytics>("metabase/analytics");
 
 const CREATED_FIXTURE = createMockTestFixture({ id: 9, name: "People" });
 
 type SetupOpts = {
   isRemoteSyncReadOnly?: boolean;
+  initialRoute?: string;
+  withListPage?: boolean;
 };
 
-function setup({ isRemoteSyncReadOnly = false }: SetupOpts = {}) {
+function setup({
+  isRemoteSyncReadOnly = false,
+  initialRoute = Urls.newDataStudioTestFixture(),
+  withListPage = false,
+}: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  renderWithProviders(
+  setupListTestFixturesEndpoint([CREATED_FIXTURE]);
+  return renderWithProviders(
     <>
       <Route
         path="/data-studio/test-fixtures/new"
@@ -40,17 +51,19 @@ function setup({ isRemoteSyncReadOnly = false }: SetupOpts = {}) {
       />
       <Route
         path="/data-studio/test-fixtures/:fixtureId"
-        element={<div>Fixture page</div>}
+        element={<Link to={Urls.dataStudioTestFixtures()}>Fixture page</Link>}
       />
       <Route
         path="/data-studio/test-fixtures"
-        element={<div>Fixture list</div>}
+        element={
+          withListPage ? <TestFixtureListPage /> : <div>Fixture list</div>
+        }
       />
     </>,
     {
       withRouter: true,
       withUndos: true,
-      initialRoute: Urls.newDataStudioTestFixture(),
+      initialRoute,
       storeInitialState: createMockState({
         settings: mockSettings({
           "git-sync-enabled": isRemoteSyncReadOnly,
@@ -91,15 +104,15 @@ async function editColumn(
   }
 }
 
-async function importFile(name: string, text: string) {
-  const file = new File([text], name);
+async function importFile(name: string, text: string, type?: string) {
+  const file = new File([text], name, { type });
   file.text = async () => text;
   await userEvent.upload(screen.getByLabelText("Fixture file"), file);
 }
 
 describe("NewTestFixturePage", () => {
   beforeEach(() => {
-    trackSimpleEvent.mockClear();
+    jest.mocked(trackSimpleEvent).mockClear();
   });
 
   it("creates a fixture edited in the grid and opens it", async () => {
@@ -117,7 +130,7 @@ describe("NewTestFixturePage", () => {
       },
       CREATED_FIXTURE,
     );
-    setup();
+    const { router } = setup();
 
     await typeName("People");
     await editCell("1", "Row 1, id", "7");
@@ -129,6 +142,9 @@ describe("NewTestFixturePage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
+    expect(router?.location.pathname).toBe(
+      Urls.dataStudioTestFixture(CREATED_FIXTURE.id),
+    );
     expect(fetchMock.callHistory.called("create-test-fixture")).toBe(true);
     expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
     expect(trackSimpleEvent).toHaveBeenCalledWith({
@@ -367,6 +383,117 @@ describe("NewTestFixturePage", () => {
     );
     await typeName("People");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("loads the fixture list again after a fixture is created", async () => {
+    setupCreateTestFixtureEndpoint(
+      {
+        name: "People",
+        columns: [{ name: "id", cast_type: "integer" }],
+        rows: [{ id: 1 }],
+      },
+      CREATED_FIXTURE,
+    );
+    setup({ initialRoute: Urls.dataStudioTestFixtures(), withListPage: true });
+    const listUrl = "path:/api/ee/test-fixture";
+
+    await userEvent.click(await screen.findByRole("link", { name: /New/ }));
+    await typeName("People");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.click(await screen.findByText("Fixture page"));
+
+    expect(await screen.findByText("People")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(listUrl, { method: "GET" }),
+      ).toHaveLength(2),
+    );
+  });
+
+  it("cannot save a name made only of spaces", async () => {
+    setup();
+
+    await typeName("   ");
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("does not accept a column name made only of spaces", async () => {
+    setup();
+
+    await editColumn("id", { name: "   " });
+
+    expect(screen.getByText("Give the column a name.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+  });
+
+  it("saves a renamed column with its name trimmed", async () => {
+    setupCreateTestFixtureEndpoint(
+      {
+        name: "People",
+        columns: [{ name: "person_id", cast_type: "integer" }],
+        rows: [{ person_id: 1 }],
+      },
+      CREATED_FIXTURE,
+    );
+    setup();
+
+    await typeName("People");
+    await editColumn("id", { name: "  person_id  " });
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Fixture page")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("create-test-fixture")).toBe(true);
+  });
+
+  it("keeps a cell as it was when its edit is cancelled with Escape", async () => {
+    setup();
+
+    const [cell] = within(screen.getByRole("grid")).getAllByText("1");
+    await userEvent.click(cell);
+    const input = screen.getByRole("textbox", { name: "Row 1, id" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "7{escape}");
+
+    expect(
+      screen.queryByRole("textbox", { name: "Row 1, id" }),
+    ).not.toBeInTheDocument();
+    const grid = screen.getByRole("grid");
+    expect(within(grid).getAllByText("1")[0]).toBeInTheDocument();
+    expect(within(grid).queryByText("7")).not.toBeInTheDocument();
+  });
+
+  it("reads a file of type application/json as JSON whatever its name", async () => {
+    setup();
+
+    await importFile(
+      "people.txt",
+      '{"columns": [{"name": "id", "cast_type": "bigint"}], "rows": [{"id": 7}]}',
+      "application/json",
+    );
+
+    expect(
+      await within(screen.getByRole("grid")).findByText("bigint"),
+    ).toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_imported",
+      event_detail: "json",
+      result: "success",
+    });
+  });
+
+  it("explains that an empty file cannot be imported and keeps the fixture", async () => {
+    setup();
+
+    await importFile("people.csv", "");
+
+    expect(
+      await screen.findByText("Couldn't import people.csv: The file is empty."),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("grid")).getByText("integer"),
+    ).toBeInTheDocument();
   });
 
   it("is not available when synced content is read-only", () => {

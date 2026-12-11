@@ -72,10 +72,11 @@ export function setupUpdateTestFixtureEndpoint(
 export function setupUpdateTestFixtureEndpointError(
   fixtureId: TestFixtureId,
   message: string,
+  { respondAfter }: { respondAfter?: Promise<void> } = {},
 ) {
-  fetchMock.put(`path:/api/ee/test-fixture/${fixtureId}`, {
-    status: 400,
-    body: { message },
+  fetchMock.put(`path:/api/ee/test-fixture/${fixtureId}`, async () => {
+    await respondAfter;
+    return { status: 400, body: { message } };
   });
 }
 
