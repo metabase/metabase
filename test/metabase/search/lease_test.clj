@@ -820,11 +820,15 @@
                            (swap! seen assoc step (:idle-ms (search.db/postgres-fence-timeouts-ms conn)))
                            (apply f conn args))))]
       (try
-        (mt/with-dynamic-fn-redefs [search.db/insert-lease! (record :write #'search.db/insert-lease!)
-                                    search.db/live-lease?   (record :confirm #'search.db/live-lease?)
-                                    search.db/delete-lease! (record :release #'search.db/delete-lease!)]
-          (is (true? (lease/release! (lease/try-acquire! coordinate {:lease-duration (t/seconds 5)})))))
-        (is (= {:write 5000, :confirm 5000, :release 5000} @seen))
+        (mt/with-dynamic-fn-redefs
+          [search.db/insert-lease!           (record :write #'search.db/insert-lease!)
+           search.db/live-lease?             (record :confirm #'search.db/live-lease?)
+           search.db/collect-expired-leases! (record :collect #'search.db/collect-expired-leases!)
+           search.db/delete-lease!           (record :release #'search.db/delete-lease!)]
+          (is (true? (:acquired? (lease/do-with-lease coordinate (constantly nil)
+                                                      {:lease-duration (t/seconds 5), :wait? false})))))
+        ;; Collection deletes other coordinates' leases, so it takes the default lease's limit, capped at a minute.
+        (is (= {:write 5000, :confirm 5000, :collect 60000, :release 5000} @seen))
         (finally
           (delete-coordinate! coordinate))))))
 

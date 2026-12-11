@@ -166,7 +166,7 @@
 
 (defn- with-lease-transaction-limits
   "Call `thunk` with `conn`'s lock waits limited to `lock-ms`.
-  On PostgreSQL `thunk` runs in a transaction that may also sit idle no longer than `claim`'s lease."
+  On PostgreSQL `thunk` runs in a transaction that may also sit idle no longer than `claim`'s `:lease-duration`."
   [conn lock-ms claim thunk]
   (mdb/do-with-lock-timeout
    conn lock-ms
@@ -531,7 +531,8 @@
 (defn- collect-expired! [coordinate]
   (try
     (do-with-lifecycle-connection
-     #(mdb/do-with-lock-timeout % 1000 (fn [] (search.db/collect-expired-leases! % (where-coordinate coordinate)))))
+     #(with-lease-transaction-limits % 1000 (select-keys default-timings [:lease-duration])
+        (fn [] (search.db/collect-expired-leases! % (where-coordinate coordinate)))))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
       (throw e))
