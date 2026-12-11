@@ -4,6 +4,8 @@ import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
+import { CloseModal, useCloseModal } from "../Editor/CloseModal";
+
 import { FormulaDraftEditor } from "./FormulaDraftEditor";
 import { type FormulaDraft, useFormulaDraft } from "./use-formula-draft";
 
@@ -56,6 +58,10 @@ export function FormulaDraftPopover({
     onApply: handleApply,
     onClose,
   });
+  const hasUnappliedText = draft.isDirty && draft.source.trim() !== "";
+  const { showModal, closeModal } = useCloseModal({
+    allowPopoverExit: !hasUnappliedText,
+  });
 
   return (
     <Box data-ignore-editor-clicks="true">
@@ -71,6 +77,9 @@ export function FormulaDraftPopover({
         variant="popover"
         onCancel={onCancel}
       />
+      {showModal && (
+        <CloseModal onKeepEditing={closeModal} onDiscardChanges={onCancel} />
+      )}
     </Box>
   );
 }
