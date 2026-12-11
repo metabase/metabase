@@ -78,6 +78,7 @@ const EXISTING_TEST = createMockTransformTest({
 });
 
 type SetupOpts = {
+  existingTest?: TransformTest;
   initialRoute: string;
   canWrite?: boolean;
   createdTest?: TransformTest;
@@ -97,7 +98,8 @@ function setup({
     transform_id: TRANSFORM_ID,
   }),
   createError,
-  updatedTest = EXISTING_TEST,
+  existingTest = EXISTING_TEST,
+  updatedTest = existingTest,
   updateError,
   testStatus,
   hasFixturesError = false,
@@ -126,10 +128,10 @@ function setup({
       body: { message: "Test unavailable" },
     });
   } else if (refetchedTest !== undefined) {
-    setupGetDataTestEndpoint("transform", EXISTING_TEST, { repeat: 1 });
+    setupGetDataTestEndpoint("transform", existingTest, { repeat: 1 });
     fetchMock.get(TEST_PATH, () => refetchedTest);
   } else {
-    setupGetDataTestEndpoint("transform", EXISTING_TEST);
+    setupGetDataTestEndpoint("transform", existingTest);
   }
   if (updateError !== undefined) {
     setupUpdateDataTestEndpointError("transform", TEST_ID, {
@@ -450,6 +452,28 @@ describe("TransformTestEditPage", () => {
 
     expect(await screen.findByText("Test unavailable")).toBeInTheDocument();
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+  });
+
+  it("says when a test fixture of the test no longer exists", async () => {
+    setup({
+      initialRoute: EDIT_TEST_URL,
+      existingTest: {
+        ...EXISTING_TEST,
+        inputs: [
+          {
+            table: { schema: "public", name: "orders" },
+            format: "fixture",
+            fixture_id: "fixture-deleted",
+          },
+        ],
+      },
+    });
+
+    expect(
+      await screen.findByText(
+        "This test fixture doesn't exist or you can't see it.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("says when the test fixtures can't be loaded", async () => {

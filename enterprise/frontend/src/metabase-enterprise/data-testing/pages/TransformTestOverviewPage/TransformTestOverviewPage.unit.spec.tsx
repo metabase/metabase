@@ -304,6 +304,12 @@ describe("TransformTestOverviewPage", () => {
     expect(
       screen.getAllByText("Refunded orders are excluded"),
     ).not.toHaveLength(0);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_deleted",
+      event_detail: "transform",
+      target_id: 2,
+      result: "failure",
+    });
   });
 
   it("doesn't offer to edit tests of a transform the user can't edit", async () => {

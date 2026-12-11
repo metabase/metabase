@@ -61,12 +61,14 @@ const SLOW_RESPONSE_DELAY = 500;
 type SetupOpts = {
   tests?: CardTest[];
   isArchived?: boolean;
+  canWriteCard?: boolean;
   listRequest?: "succeeds" | "fails" | "slow";
 };
 
 function setup({
   tests = [],
   isArchived = false,
+  canWriteCard = true,
   listRequest = "succeeds",
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -76,6 +78,7 @@ function setup({
     type: "metric",
     name: "Revenue",
     archived: isArchived,
+    can_write: canWriteCard,
     database_id: SAMPLE_DB_ID,
     table_id: ORDERS_ID,
     dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
@@ -352,6 +355,28 @@ describe("CardTestListPage", () => {
         method: "DELETE",
       }),
     ).toBe(true);
+  });
+
+  it("offers neither editing nor deleting a test of a metric the user can't edit", async () => {
+    setup({
+      canWriteCard: false,
+      tests: [createMockCardTest({ id: 5, card_id: CARD_ID, name: "Refunds" })],
+    });
+
+    const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
+    expect(
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Edit test/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Delete test/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /New test/ }),
+    ).not.toBeInTheDocument();
   });
 
   it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {

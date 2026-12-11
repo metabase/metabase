@@ -11,7 +11,10 @@ import type {
   WritebackParameter,
 } from "metabase-types/api";
 
-import { parseNumberText } from "../../../components/DataTestEditor";
+import {
+  getCellText,
+  parseNumberText,
+} from "../../../components/DataTestEditor";
 import { DataTestSection } from "../../../components/DataTestSection";
 
 type ActionTestParametersEditorProps = {
@@ -64,7 +67,7 @@ export function ActionTestParametersEditor({
                     aria-label={t`Value of ${entry.name}`}
                     placeholder={isSet ? "null" : t`Default`}
                     disabled={!isSet}
-                    value={getParameterText(parameters[entry.key])}
+                    value={getCellText(parameters[entry.key] ?? null)}
                     onChange={(event) =>
                       handleValueChange(entry, event.target.value)
                     }
@@ -115,10 +118,6 @@ function getParameterKey(
   return Object.hasOwn(parameters, parameter.id)
     ? parameter.id
     : parameter.slug;
-}
-
-function getParameterText(value: ActionTestParameterValue | undefined) {
-  return value === null || value === undefined ? "" : String(value);
 }
 
 function parseParameterValue(

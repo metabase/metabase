@@ -1,4 +1,4 @@
-import { getNowFromPickerValue } from "./now";
+import { getNowFromPickerValue, getNowPickerValue } from "./now";
 
 function getInstant(value: string | null) {
   return value === null ? null : new Date(value).toISOString();
@@ -30,5 +30,14 @@ describe("fixed current time", () => {
         getNowFromPickerValue("2026-03-08 03:00:00", "America/New_York"),
       ),
     ).toBe("2026-03-08T07:00:00.000Z");
+  });
+
+  it("shows a stored time as the wall time of the system time zone, whatever the browser's daylight saving", () => {
+    expect(getNowPickerValue("2026-06-15T16:00:00Z", "America/New_York")).toBe(
+      "2026-06-15 12:00:00",
+    );
+    expect(getNowPickerValue("2026-03-08T07:00:00Z", "America/New_York")).toBe(
+      "2026-03-08 03:00:00",
+    );
   });
 });
