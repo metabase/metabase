@@ -1164,7 +1164,7 @@
                        {:payload_type           :notification/dashboard
                         :creator_id             (mt/user->id :rasta)
                         :handlers               []
-                        :dashboard_subscription {:dashboard_id  dashboard-id
+                        :payload                {:dashboard_id  dashboard-id
                                                  :skip_if_empty true}})]
           (is (= [[:tab-title "Full tab"] [:card nil]]
                  (map (juxt :type :text) (:dashboard_parts payload))))
@@ -1196,7 +1196,7 @@
                      {:payload_type           :notification/dashboard
                       :creator_id             (mt/user->id :rasta)
                       :handlers               []
-                      :dashboard_subscription {:dashboard_id  dashboard-id
+                      :payload                {:dashboard_id  dashboard-id
                                                :skip_if_empty true}})
                     :dashboard_parts
                     (map (juxt :type :text)))))))))
