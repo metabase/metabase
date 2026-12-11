@@ -2,7 +2,8 @@ import { useEffect } from "react";
 
 import { getIsLocalhost } from "embedding-sdk-bundle/lib/get-is-localhost";
 import {
-  getHostReactMajorVersion,
+  getHostReactVersion,
+  isDeprecatedReactVersion,
   isHostReactVersionSupported,
   useLogUnsupportedReactVersion,
 } from "embedding-sdk-bundle/lib/host-react-version";
@@ -65,8 +66,8 @@ const useLogVersionInfoOnSupportedReact = () => {
     // Development hosts already get this warning from the usage problem banner.
     const isProductionHost = !getIsLocalhost() && !isHostAppInDevMode();
 
-    if (getHostReactMajorVersion() === 18 && isProductionHost) {
-      printUsageProblemToConsole(toWarning("REACT_18_DEPRECATED"));
+    if (isDeprecatedReactVersion(getHostReactVersion()) && isProductionHost) {
+      printUsageProblemToConsole(toWarning("REACT_VERSION_DEPRECATED"));
     }
   }, []);
 };

@@ -1,6 +1,7 @@
 (ns metabase.embedding.sdk-react-18
-  "Records the host apps that use the React embedding SDK with React 18, so admins can update them before Metabase 66
-  drops React 18. Temporary: it goes away with React 18 support."
+  "Records the host apps that use the React embedding SDK with a React version below 19.2, so admins can update them
+  before Metabase requires React 19.2. Temporary: it goes away once Metabase requires React 19.2. The names still say
+  React 18, the version it first tracked."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
@@ -20,9 +21,14 @@
 
 (def ^:private loopback-hosts #{"localhost" "127.0.0.1" "[::1]"})
 
-(defn- react-18-sdk-request? [{:keys [headers] :as request}]
+(defn- outdated-react-version?
+  "19.2.0 prereleases, like the canary Next 15 bundles, lack what Mantine 9 needs."
+  [version]
+  (some? (some->> version (re-find #"^(18\.|19\.([01]\.|2\.0-))"))))
+
+(defn- outdated-react-sdk-request? [{:keys [headers] :as request}]
   (and (embedding.util/has-react-sdk-header? request)
-       (some-> (get headers "x-metabase-client-react-version") (str/starts-with? "18."))))
+       (outdated-react-version? (get headers "x-metabase-client-react-version"))))
 
 (defn- record-host? [{:keys [headers request-method uri metabase-user-id]} {:keys [status]}]
   (and (= request-method :get)
@@ -41,12 +47,12 @@
     ;; the SELECT and the UPDATE of the upsert.
     (embedding.db/delete-sdk-react-18-hosts-last-seen-before! (last-seen-cutoff))
     (catch Throwable e
-      (log/warn e "Failed to delete the expired hosts that use the React embedding SDK with React 18")))
+      (log/warn e "Failed to delete the expired hosts that use the React embedding SDK with React below 19.2")))
   (doseq [[host seen] (group-by :host submitted)]
     (try
       (embedding.db/save-sdk-react-18-host! host (apply t/max (map :timestamp seen)))
       (catch Throwable e
-        (log/warn e "Failed to save a host that uses the React embedding SDK with React 18")))))
+        (log/warn e "Failed to save a host that uses the React embedding SDK with React below 19.2")))))
 
 (defonce ^:private save-hosts-queue
   (delay (grouper/start! #'save-hosts!
@@ -63,17 +69,17 @@
         (grouper/submit! @save-hosts-queue {:host host, :timestamp (t/offset-date-time)})))))
 
 (defn wrap-record-react-18-sdk-host
-  "Ring middleware that saves the host apps that use the React embedding SDK with React 18. It must run after
+  "Ring middleware that saves the host apps that use the React embedding SDK with React below 19.2. It must run after
   `wrap-current-user-info`, because it reads the `:metabase-user-id` that the auth middleware sets."
   [handler]
   (fn [request respond raise]
-    (if-not (react-18-sdk-request? request)
+    (if-not (outdated-react-sdk-request? request)
       (handler request respond raise)
       (handler request
                (fn [response]
                  (try
                    (maybe-record-host! request response)
                    (catch Throwable e
-                     (log/warn e "Failed to record a host that uses the React embedding SDK with React 18")))
+                     (log/warn e "Failed to record a host that uses the React embedding SDK with React below 19.2")))
                  (respond response))
                raise))))
