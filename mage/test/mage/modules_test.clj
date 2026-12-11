@@ -1106,3 +1106,74 @@
     (testing "broken markers throw instead of splicing at the wrong place"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"has a broken generated block"
                             (splice (str "src/a.clj @owner\n" end "\n") block))))))
+
+(deftest drivers-with-file-changes-test
+  (let [changed #'mage.modules/drivers-with-file-changes]
+    (testing "matches external driver modules and built-in driver paths"
+      (are [files expected] (= expected (changed files))
+        ["modules/drivers/oracle/src/metabase/driver/oracle.clj"]   #{:oracle}
+        ["modules/drivers/mongo/test/metabase/driver/mongo_test.clj"] #{:mongo :mongo-ssl :mongo-sharded-cluster}
+        ["src/metabase/driver/postgres.clj"]                        #{:postgres}
+        ["src/metabase/driver/postgres/actions.clj"]                #{:postgres}
+        ["test/metabase/driver/postgres_test.clj"]                  #{:postgres}
+        ["test/metabase/driver/postgres/actions_test.clj"]          #{:postgres}
+        ["test/metabase/test/data/postgres.clj"]                    #{:postgres}
+        ["src/metabase/driver/mysql.clj"]                           #{:mysql-mariadb}
+        ["src/metabase/driver/mysql/ddl.clj"]                       #{:mysql-mariadb}
+        ["test/metabase/driver/mysql_test.clj"]                     #{:mysql-mariadb}
+        ["test/metabase/test/data/mysql.clj"]                       #{:mysql-mariadb}
+        ["src/metabase/driver/h2.clj"]                              #{:h2}
+        ["src/metabase/driver/sqlite.clj"]                          #{:sqlite}
+        ["src/metabase/api/card.clj"
+         "src/metabase/app_db/liquibase/mysql.clj"
+         "src/metabase/driver/sql_jdbc/execute.clj"]                #{}))))
+
+(deftest all-versions-file-changed-test
+  (let [changed? #'mage.modules/all-versions-file-changed?]
+    (are [files expected] (= expected (changed? files))
+      ["deps.edn"]                                      true
+      ["modules/drivers/deps.edn"]                      true
+      ["src/metabase/driver/sql.clj"]                   true
+      ["src/metabase/driver/sql/query_processor.clj"]   true
+      ["src/metabase/driver/sql_jdbc.clj"]              true
+      ["src/metabase/driver/sql_jdbc/execute.clj"]      true
+      ["src/metabase/api/card.clj"]                     false
+      ["test/metabase/driver/sql_jdbc/execute_test.clj"] false)))
+
+(deftest driver-decisions-run-all-versions-test
+  (let [by-driver (fn [ctx analysis]
+                    (into {} (map (juxt :driver identity))
+                          (#'mage.modules/driver-decisions ctx analysis)))]
+    (testing "regular PR without driver/SQL/deps changes runs latest version only"
+      (let [res (by-driver (make-ctx {}) {:driver-affected? true})]
+        (doseq [d [:postgres :mysql-mariadb :mongo :oracle]]
+          (is (true? (:should-run (res d))))
+          (is (false? (:run-all-versions (res d))) (str d " should run latest only on unrelated PR")))))
+    (testing "touching a specific driver runs all versions for that driver only"
+      (let [res (by-driver (make-ctx {}) {:driver-affected? true
+                                          :particular-driver-changed? #{:postgres}})]
+        (is (true? (:run-all-versions (res :postgres))))
+        (is (false? (:run-all-versions (res :mysql-mariadb))))
+        (is (false? (:run-all-versions (res :mongo))))
+        (is (false? (:run-all-versions (res :oracle))))))
+    (testing "touching shared SQL/JDBC base files or deps.edn runs all versions for every running driver"
+      (let [res (by-driver (make-ctx {}) {:driver-affected? true
+                                          :all-versions-file-changed? true})]
+        (doseq [d [:postgres :mysql-mariadb :mongo :oracle]]
+          (is (true? (:run-all-versions (res d)))))))
+    (testing "force-run, ci:run-all-drivers, ci:run-<driver>, and --only-driver run all versions"
+      (is (every? :run-all-versions
+                  (vals (select-keys (by-driver (make-ctx {:force-run true}) nil)
+                                     [:postgres :mysql-mariadb :mongo :oracle]))))
+      (is (every? :run-all-versions
+                  (vals (select-keys (by-driver (make-ctx {:pr-labels #{"ci:run-all-drivers"}}) {})
+                                     [:postgres :mysql-mariadb :mongo :oracle]))))
+      (let [res (by-driver (make-ctx {:pr-labels #{"ci:run-mysql-mariadb"}}) {:driver-affected? true})]
+        (is (true? (:run-all-versions (res :mysql-mariadb))))
+        (is (false? (:run-all-versions (res :postgres)))))
+      (let [res (by-driver (make-ctx {:only-driver :oracle}) nil)]
+        (is (true? (:run-all-versions (res :oracle))))
+        (is (false? (:run-all-versions (res :postgres))))))
+    (testing "skipped drivers never run all versions"
+      (let [res (by-driver (make-ctx {:skip true}) {:all-versions-file-changed? true})]
+        (is (every? (comp false? :run-all-versions) (vals res)))))))

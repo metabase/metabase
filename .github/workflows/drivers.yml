@@ -68,6 +68,10 @@ jobs:
       sqlserver-should-run: ${{ steps.driver-decisions.outputs.sqlserver-should-run }}
       starburst-should-run: ${{ steps.driver-decisions.outputs.starburst-should-run }}
       vertica-should-run: ${{ steps.driver-decisions.outputs.vertica-should-run }}
+      mongo-run-all-versions: ${{ steps.driver-decisions.outputs.mongo-run-all-versions }}
+      mysql-mariadb-run-all-versions: ${{ steps.driver-decisions.outputs.mysql-mariadb-run-all-versions }}
+      oracle-run-all-versions: ${{ steps.driver-decisions.outputs.oracle-run-all-versions }}
+      postgres-run-all-versions: ${{ steps.driver-decisions.outputs.postgres-run-all-versions }}
     steps:
       - name: Checkout repository
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -465,6 +469,11 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        # Run older versions on master, release branches, driver/SQL/deps changes, and force-run labels
+        exclude: >-
+          ${{ needs.determine-driver-skips.outputs.mysql-mariadb-run-all-versions != 'true'
+          && fromJSON('[{"version":{"name":"MariaDB 10.6"}},{"version":{"name":"MySQL 8"}}]')
+          || fromJSON('[]') }}
 
     services:
       mysql:
@@ -563,6 +572,11 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        # Run older version on master, release branches, driver/deps changes, and force-run labels
+        exclude: >-
+          ${{ needs.determine-driver-skips.outputs.mongo-run-all-versions != 'true'
+          && fromJSON('[{"version":{"name":"MongoDB 6.0"}}]')
+          || fromJSON('[]') }}
     env:
       CI: 'true'
       DRIVERS: mongo
@@ -787,6 +801,11 @@ jobs:
               user: ''
               password: ''
               enable-ssl-tests: true
+        # Run older version on master, release branches, driver/SQL/deps changes, and force-run labels
+        exclude: >-
+          ${{ needs.determine-driver-skips.outputs.oracle-run-all-versions != 'true'
+          && fromJSON('[{"version":{"name":"Oracle 18.4"}}]')
+          || fromJSON('[]') }}
     env:
       CI: 'true'
       DRIVERS: oracle
@@ -870,6 +889,11 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        # Run older version on master, release branches, driver/SQL/deps changes, and force-run labels
+        exclude: >-
+          ${{ needs.determine-driver-skips.outputs.postgres-run-all-versions != 'true'
+          && fromJSON('[{"version":{"name":"Postgres 14.x"}}]')
+          || fromJSON('[]') }}
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     env:
       # __ADDITIONAL_EXCLUDED_TAG__: ${{ !inputs.force-run && ':mb/old-migrations-test' || '' }}

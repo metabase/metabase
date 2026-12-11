@@ -852,14 +852,43 @@
    "starburst" [:starburst]
    "vertica" [:vertica]})
 
+(def ^:private multi-version-drivers
+  "Drivers with multiple DB versions in drivers.yml where older versions only run on master/release,
+   driver/SQL/deps changes, or explicit force-run labels."
+  #{:mongo :mysql-mariadb :oracle :postgres})
+
+(def ^:private builtin-driver-path-patterns
+  "Maps built-in driver keywords to path patterns matching their driver source, tests, and test-data files."
+  {:h2            [#"^(?:src|test)/metabase/driver/h2(?:/|\.clj$|_test\.clj$)"
+                   #"^test/metabase/test/data/h2\.clj$"]
+   :mysql-mariadb [#"^(?:src|test)/metabase/driver/mysql(?:/|\.clj$|_test\.clj$)"
+                   #"^test/metabase/test/data/mysql\.clj$"]
+   :postgres      [#"^(?:src|test)/metabase/driver/postgres(?:/|\.clj$|_test\.clj$)"
+                   #"^test/metabase/test/data/postgres\.clj$"]
+   :sqlite        [#"^(?:src|test)/metabase/driver/sqlite(?:/|\.clj$|_test\.clj$)"
+                   #"^test/metabase/test/data/sqlite\.clj$"]})
+
 (defn- drivers-with-file-changes
-  "Returns a set of driver keywords that have file changes in modules/drivers/<driver>/."
+  "Returns a set of driver keywords that have file changes in modules/drivers/<driver>/ or built-in driver paths."
   [updated-files]
   (into #{}
         (mapcat (fn [filename]
-                  (when-let [[_ dir-name] (re-matches #"modules/drivers/([^/]+)/.*" filename)]
-                    (get driver-directory->drivers dir-name))))
+                  (or (when-let [[_ dir-name] (re-matches #"modules/drivers/([^/]+)/.*" filename)]
+                        (get driver-directory->drivers dir-name))
+                      (for [[driver patterns] builtin-driver-path-patterns
+                            :when (some #(re-find % filename) patterns)]
+                        driver))))
         updated-files))
+
+(defn- all-versions-file-changed?
+  "True when `updated-files` touches shared driver dependency or SQL/JDBC base files that could affect older DB versions."
+  [updated-files]
+  (boolean
+   (some (fn [filename]
+           (or (= filename "deps.edn")
+               (= filename "modules/drivers/deps.edn")
+               (boolean (re-find #"^src/metabase/driver/sql(?:_jdbc)?(?:/|\.clj$)" filename))))
+         updated-files)))
 
 (defn- parse-bool
   "Parse a string boolean from CLI args. Returns true for 'true', false otherwise."
@@ -982,25 +1011,45 @@
 
 (defn- change-analysis
   "What [[driver-decision]] needs to know about a change to `updated-files`, whose modules are `updated`.
-  Returns a map of `:updated`, `:driver-affected?`, `:important-file-changed?` and `:particular-driver-changed?`."
+  Returns a map of `:updated`, `:driver-affected?`, `:important-file-changed?`, `:particular-driver-changed?`,
+  and `:all-versions-file-changed?`."
   [deps updated-files updated]
   {:updated                    (into (sorted-set) updated)
    :driver-affected?           (driver-deps-affected? deps updated)
    :important-file-changed?    (boolean (changes-important-file-for-drivers? updated-files))
-   :particular-driver-changed? (drivers-with-file-changes updated-files)})
+   :particular-driver-changed? (drivers-with-file-changes updated-files)
+   :all-versions-file-changed? (all-versions-file-changed? updated-files)})
+
+(defn- run-all-versions?
+  "Whether `driver` should run all configured DB versions (including older compatibility versions) rather than latest only."
+  [driver
+   {:keys [force-run pr-labels only-driver particular-driver-changed? all-versions-file-changed?]}
+   should-run]
+  (boolean
+   (and should-run
+        (or force-run
+            (= driver only-driver)
+            (contains? pr-labels "ci:run-all-drivers")
+            (contains? pr-labels (run-driver-label driver))
+            (contains? particular-driver-changed? driver)
+            all-versions-file-changed?))))
 
 (defn- driver-decisions
-  "One [[driver-decision]] per driver in [[all-drivers]], each with its `:driver`.
+  "One [[driver-decision]] per driver in [[all-drivers]], each with its `:driver` and `:run-all-versions`.
   Takes the `ctx` of [[driver-decision]] without `:particular-driver-changed?`, and a [[change-analysis]] or nil."
-  [ctx {:keys [updated driver-affected? important-file-changed? particular-driver-changed?]}]
-  (let [ctx (assoc ctx :particular-driver-changed? (or particular-driver-changed? #{}))]
+  [ctx {:keys [updated driver-affected? important-file-changed? particular-driver-changed? all-versions-file-changed?]}]
+  (let [ctx (assoc ctx
+                   :particular-driver-changed? (or particular-driver-changed? #{})
+                   :all-versions-file-changed? (boolean all-versions-file-changed?))]
     (mapv (fn [driver]
-            (assoc (driver-decision driver
-                                    ctx
-                                    ;; module dependency check combines both conditions
-                                    (boolean (or driver-affected? important-file-changed?))
-                                    (or updated #{}))
-                   :driver driver))
+            (let [decision (driver-decision driver
+                                            ctx
+                                            ;; module dependency check combines both conditions
+                                            (boolean (or driver-affected? important-file-changed?))
+                                            (or updated #{}))]
+              (assoc decision
+                     :driver driver
+                     :run-all-versions (run-all-versions? driver ctx (:should-run decision)))))
           all-drivers)))
 
 (defn driver-tests-needed?
@@ -1045,8 +1094,10 @@
         decisions (driver-decisions ctx analysis)]
     (if github-output-only?
       ;; In github-output-only mode, print just the key=value lines (no colors)
-      (doseq [{:keys [driver should-run]} decisions]
-        (println (str (name driver) "-should-run=" should-run)))
+      (doseq [{:keys [driver should-run run-all-versions]} decisions]
+        (println (str (name driver) "-should-run=" should-run))
+        (when (contains? multi-version-drivers driver)
+          (println (str (name driver) "-run-all-versions=" run-all-versions))))
       (do
         ;; Print module analysis summary
         (when analysis
@@ -1059,20 +1110,27 @@
         (println "")
         ;; Print human-readable decision summary
         (println "=== Driver Decisions ===")
-        (doseq [{:keys [driver should-run reason]} decisions]
-          (println (format "%-25s %s - %s"
+        (doseq [{:keys [driver should-run run-all-versions reason]} decisions]
+          (println (format "%-25s %s%s - %s"
                            (name driver)
                            (if should-run (c/green "RUN ") (c/yellow "SKIP"))
+                           (if (and should-run (contains? multi-version-drivers driver))
+                             (if run-all-versions " [all versions]" " [latest only]")
+                             "")
                            reason)))
         (println "")
         ;; Print GITHUB_OUTPUT preview with colors
         (let [{drivers-to-run true drivers-to-skip false} (group-by :should-run decisions)]
           (println (c/green (str "\n=== Drivers to Run (" (count drivers-to-run) ") ===")))
-          (doseq [{:keys [driver]} drivers-to-run]
-            (println (str (name driver) "-should-run=true")))
+          (doseq [{:keys [driver run-all-versions]} drivers-to-run]
+            (println (str (name driver) "-should-run=true"))
+            (when (contains? multi-version-drivers driver)
+              (println (str (name driver) "-run-all-versions=" run-all-versions))))
           (println (c/yellow (str "\n=== Drivers to Skip (" (count drivers-to-skip) ") ===")))
           (doseq [{:keys [driver]} drivers-to-skip]
-            (println (str (name driver) "-should-run=false"))))))
+            (println (str (name driver) "-should-run=false"))
+            (when (contains? multi-version-drivers driver)
+              (println (str (name driver) "-run-all-versions=false")))))))
     (u/exit 0)))
 
 (defn -main
