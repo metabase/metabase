@@ -10,7 +10,6 @@
    [metabase.driver.presto-jdbc :as presto-jdbc]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
-   [metabase.driver.sql-jdbc.sync.describe-database :as sql-jdbc.describe-database]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
@@ -47,22 +46,6 @@
                                                           "test_data_checkins"
                                                           "test_data_users"}
                                                         :name)) %)))))))
-
-(deftest describe-database-skips-unreadable-tables-test
-  (mt/test-driver :presto-jdbc
-    (testing "a table whose SELECT probe fails is left out"
-      ;; resolve the database first, so a first-time sync of the test data runs without the override
-      (let [database (lib.metadata/database (mt/metadata-provider))]
-        (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/simple-select-probe-query
-                                    (fn [_driver _schema table-name]
-                                      [(if (= table-name "test_data_checkins")
-                                         "SELECT * FROM no_such_table_for_the_probe"
-                                         "SELECT 1")])]
-          (is (= #{"test_data_categories" "test_data_users" "test_data_venues"}
-                 (into #{}
-                       (comp (map :name)
-                             (filter #{"test_data_categories" "test_data_venues" "test_data_checkins" "test_data_users"}))
-                       (:tables (driver/describe-database :presto-jdbc database))))))))))
 
 (deftest ^:parallel exceeded-time-limit-is-query-canceled-test
   (testing "Presto's time-limit error counts as a canceled query, so a slow SELECT probe keeps its table; an access error does not"
@@ -253,6 +236,31 @@
                    (map #(select-keys % [:name :schema :db_id]) (t2/select :model/Table :db_id (mt/id)))))))
         (execute-ddl! [(format "DROP TABLE %s.%s" s t)
                        (format "DROP SCHEMA %s" s)])))))
+
+(deftest describe-database-skips-unreadable-tables-test
+  (mt/test-driver :presto-jdbc
+    (testing "describe-database skips a view whose source table was dropped"
+      (let [schema "unreadable_schema"
+            drop-all [(format "DROP VIEW IF EXISTS %s.broken_view" schema)
+                      (format "DROP TABLE IF EXISTS %s.dropped_table" schema)
+                      (format "DROP TABLE IF EXISTS %s.readable_table" schema)
+                      (format "DROP SCHEMA IF EXISTS %s" schema)]]
+        (execute-ddl! drop-all)
+        (try
+          ;; The view still appears in SHOW TABLES, but SELECT on it fails.
+          (execute-ddl! [(format "CREATE SCHEMA %s" schema)
+                         (format "CREATE TABLE %s.readable_table (pk INTEGER)" schema)
+                         (format "CREATE TABLE %s.dropped_table (pk INTEGER)" schema)
+                         (format "CREATE VIEW %s.broken_view AS SELECT pk FROM %s.dropped_table" schema schema)
+                         (format "DROP TABLE %s.dropped_table" schema)])
+          (mt/with-temp [:model/Database db {:engine  :presto-jdbc
+                                             :name    "Temp Presto JDBC unreadable tables DB"
+                                             :details (assoc (clone-db-details) :schema schema)}]
+            (mt/with-db db
+              (is (= #{{:name "readable_table" :schema schema}}
+                     (:tables (driver/describe-database :presto-jdbc (lib.metadata/database (mt/metadata-provider))))))))
+          (finally
+            (execute-ddl! drop-all)))))))
 
 (deftest test-database-connection-test
   (mt/test-driver :presto-jdbc
