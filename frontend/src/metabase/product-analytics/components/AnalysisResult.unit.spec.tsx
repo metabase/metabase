@@ -2,7 +2,7 @@ import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders, screen } from "__support__/ui";
 import { registerVisualizations } from "metabase/visualizations/register";
-import type { RawSeries } from "metabase-types/api";
+import type { CardDisplayType, RawSeries } from "metabase-types/api";
 import {
   createMockCard,
   createMockColumn,
@@ -43,7 +43,25 @@ const createScalarSeries = (value: number): RawSeries => [
 const FIRST_RESULT = createScalarSeries(111);
 const SECOND_RESULT = createScalarSeries(222);
 
+/** A cohort table's result, where the second cohort hasn't reached week 1. */
+const COHORTS_SERIES: RawSeries = [
+  {
+    card: createMockCard({ display: "cohort" }),
+    data: createMockDatasetData({
+      cols: ["cohort", "offset", "cohort_size", "retained"].map((name) =>
+        createMockColumn({ name, base_type: "type/Integer" }),
+      ),
+      rows: [
+        [1, 0, 10, 10],
+        [1, 1, 10, 5],
+        [2, 0, 20, 20],
+      ],
+    }),
+  },
+];
+
 type SetupOpts = {
+  display?: CardDisplayType;
   rawSeries?: RawSeries | null;
   isRunning?: boolean;
   error?: string;
@@ -53,6 +71,7 @@ type SetupOpts = {
 const setup = (opts: SetupOpts) => {
   const onToggleDisplay = jest.fn<void, []>();
   const getResult = ({
+    display = "bar",
     rawSeries = null,
     isRunning = false,
     error,
@@ -60,7 +79,7 @@ const setup = (opts: SetupOpts) => {
   }: SetupOpts) => (
     <AnalysisResult
       title={TITLE}
-      display="bar"
+      display={display}
       rawSeries={rawSeries}
       isRunning={isRunning}
       error={error}
@@ -128,6 +147,36 @@ describe("AnalysisResult", () => {
 
     expect(screen.getByText("The table is gone")).toBeInTheDocument();
     expect(screen.queryByTestId("visualization-root")).not.toBeInTheDocument();
+  });
+
+  describe("cohort table", () => {
+    it("starts the title where the table's first column starts", async () => {
+      setup({ display: "cohort", rawSeries: COHORTS_SERIES });
+      await screen.findByRole("table", { name: "Cohorts" });
+
+      expect(screen.getByRole("heading", { name: TITLE })).toHaveStyle({
+        paddingLeft: "1rem",
+      });
+    });
+
+    it("leaves the title of other charts where it is", async () => {
+      setup({ rawSeries: RAW_SERIES });
+      await screen.findByTestId("visualization-root");
+
+      expect(screen.getByRole("heading", { name: TITLE })).not.toHaveStyle({
+        paddingLeft: "1rem",
+      });
+    });
+
+    it("explains the table's blank cells behind a warning icon", async () => {
+      setup({ display: "cohort", rawSeries: COHORTS_SERIES });
+
+      await userEvent.hover(await screen.findByLabelText("warning icon"));
+
+      expect(
+        await screen.findByText(/Later cohorts have had less time/),
+      ).toBeInTheDocument();
+    });
   });
 
   describe("display options", () => {

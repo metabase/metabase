@@ -22,6 +22,10 @@ import type { CardDisplayType, RawSeries } from "metabase-types/api";
 
 import S from "./AnalysisResult.module.css";
 
+// Where the cohort table's "Cohort" header text starts: the grid's padding
+// plus the header cell's, in CohortTable.module.css. The title lines up with it.
+const COHORT_LABEL_INSET = "1rem";
+
 type AnalysisResultProps = {
   title: string | undefined;
   display: CardDisplayType | undefined;
@@ -52,7 +56,14 @@ export const AnalysisResult = ({
   return (
     <Stack flex={1} mih={0}>
       <Group align="flex-start" wrap="nowrap">
-        {title !== undefined && <Title order={4}>{title}</Title>}
+        {title !== undefined && (
+          <Title
+            order={4}
+            pl={display === "cohort" ? COHORT_LABEL_INSET : undefined}
+          >
+            {title}
+          </Title>
+        )}
         <Tooltip label={displayLabel}>
           <ActionIcon
             ml="auto"

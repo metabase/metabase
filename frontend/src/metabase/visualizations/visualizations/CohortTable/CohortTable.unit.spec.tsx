@@ -68,6 +68,8 @@ const setup = ({
   const onHoverChange: jest.MockedFunction<
     VisualizationProps["onHoverChange"]
   > = jest.fn();
+  const onRender: jest.MockedFunction<VisualizationProps["onRender"]> =
+    jest.fn();
   const series = createMockSingleSeries(
     createMockCard({ display: "cohort", visualization_settings: settings }),
     createMockDataset({ data: createMockDatasetData({ cols, rows }) }),
@@ -80,13 +82,14 @@ const setup = ({
         rawSeries: [series],
         settings: getComputedSettingsForSeries([series]),
         visualizationIsClickable: () => isClickable,
+        onRender,
         onVisualizationClick,
         onHoverChange,
       })}
     />,
   );
 
-  return { onVisualizationClick, onHoverChange, unmount };
+  return { onVisualizationClick, onHoverChange, onRender, unmount };
 };
 
 const getRow = (name: RegExp) => screen.getByRole("row", { name });
@@ -141,6 +144,24 @@ describe("CohortTable", () => {
 
     expect(screen.getByRole("columnheader", { name: "0" })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: "Pro" })).toBeInTheDocument();
+  });
+
+  describe("warnings", () => {
+    it("explains the blank cells of cohorts that haven't reached a period", () => {
+      const { onRender } = setup();
+
+      expect(onRender).toHaveBeenLastCalledWith({
+        warnings: [
+          "Later cohorts have had less time to come back, so their later periods are blank. That is not missing data.",
+        ],
+      });
+    });
+
+    it("has nothing to explain when every cohort has reached every period", () => {
+      const { onRender } = setup({ rows: ROWS.slice(0, 3) });
+
+      expect(onRender).toHaveBeenLastCalledWith({ warnings: [] });
+    });
   });
 
   describe("settings", () => {

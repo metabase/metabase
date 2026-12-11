@@ -134,6 +134,9 @@ export const pivotCohorts = (
   return { rows, offsets };
 };
 
+export const hasUnreachedPeriods = (grid: CohortGrid): boolean =>
+  grid.rows.some((row) => row.cells.size < grid.offsets.length);
+
 export const getCellValue = (
   cell: CohortCell,
   format: CohortValueFormat,

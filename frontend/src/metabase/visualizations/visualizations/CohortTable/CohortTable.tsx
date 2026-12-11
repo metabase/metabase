@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { c, t } from "ttag";
 
 import { Box, UnstyledButton, useMantineTheme } from "metabase/ui";
@@ -21,12 +21,14 @@ import {
   getCellValue,
   getCohortColumns,
   getScaleMaxes,
+  hasUnreachedPeriods,
   pivotCohorts,
 } from "./utils";
 
 const CohortTableComponent = ({
   rawSeries,
   settings,
+  onRender,
   onVisualizationClick,
   visualizationIsClickable,
   onHoverChange,
@@ -55,6 +57,17 @@ const CohortTableComponent = ({
     [grid, valueFormat, colorScale],
   );
 
+  const hasBlankCells = hasUnreachedPeriods(grid);
+  useEffect(() => {
+    onRender({
+      warnings: hasBlankCells
+        ? [
+            t`Later cohorts have had less time to come back, so their later periods are blank. That is not missing data.`,
+          ]
+        : [],
+    });
+  }, [onRender, hasBlankCells]);
+
   if (columns === null) {
     return null;
   }
@@ -66,7 +79,7 @@ const CohortTableComponent = ({
   return (
     // The scroller is absolutely positioned so the grid adds nothing to the
     // card's height: the card keeps its size and the grid scrolls inside it.
-    <Box flex={1} pos="relative">
+    <Box className={S.container} flex={1} pos="relative">
       <Box pos="absolute" inset={0} style={{ overflow: "auto" }}>
         <div
           role="table"

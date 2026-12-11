@@ -1,3 +1,9 @@
+/* Keeps the sticky header and columns below what the host puts over the
+   chart, like its warning icon. */
+.container {
+  isolation: isolate;
+}
+
 .root {
   --cohort-cell-min-width: 4.5rem;
 
