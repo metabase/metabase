@@ -378,10 +378,9 @@
                                                :title       "Seat check"
                                                :description "Total order count."})]
               (is (= :required (declares-show-chart? tools "construct_notebook_query")))
-              (testing "the call runs instead of failing validation"
-                (is (not (str/includes? (str (:output result)) "Invalid tool arguments"))))
-              (testing "and its query is shown"
-                (is (seq (:data-parts result)))))))))))
+              (testing "the call passes validation and shows its query"
+                (is (=? [{:data {:type "card", :id "c-1", :query {:id "q-1"}}}]
+                        (:data-parts result)))))))))))
 
 (deftest sql-tools-declare-show-chart-only-where-sql-results-can-be-read-test
   (let [rasta     (mt/user->id :rasta)

@@ -32,8 +32,12 @@ import {
 } from "metabase-types/api/mocks";
 
 import { MetabotProvider } from "../context";
+import { getMetabotState } from "../state";
 import { sendAgentRequest } from "../state/actions";
-import { getNavigateToPath } from "../state/selectors";
+import {
+  getMetabotSuggestedCodeEdit,
+  getNavigateToPath,
+} from "../state/selectors";
 
 import { convoForAgent, createTestMetabotState } from "./utils";
 
@@ -234,17 +238,35 @@ describe("metabot > where a sidebar turn leaves the user", () => {
   it("doesn't leave a code edit the turn proposed in the open editor", async () => {
     mockedGetRouterLocation.mockReturnValue(viewing("/question/12-orders"));
 
-    await streamTurn({
+    const card = createCard();
+    const store = await streamTurn({
       parts: [
         {
           type: "data-code_edit",
           data: { buffer_id: "qb", mode: "rewrite", value: "SELECT 1" },
         },
-        cardPart(createCard()),
+        cardPart(card),
       ],
     });
 
     expect(mockedNavigate).not.toHaveBeenCalled();
+    const state = store.getState();
+    expect(getMetabotSuggestedCodeEdit(state, "qb")).toMatchObject({
+      value: "SELECT 1",
+      active: true,
+    });
+    expect(
+      getMetabotState(state).conversations[
+        convoForAgent(store).conversationId
+      ]?.messages.at(-1),
+    ).toMatchObject({
+      parts: expect.arrayContaining([
+        expect.objectContaining({
+          type: "data_part",
+          part: expect.objectContaining({ data: card }),
+        }),
+      ]),
+    });
   });
 
   it("doesn't move a user who moved during the turn", async () => {
