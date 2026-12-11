@@ -654,33 +654,33 @@
   [status table]
   (mc/swap! indexes-component #(cond-> % (= table (get % status)) (assoc status nil))))
 
+(defn- remove-deleted-model-documents!
+  "Delete the rows of `table` for those of `model`'s `ids` that it no longer produces.
+  Leaves a row written after the check began, since that write saw the document exist again."
+  [conn table model ids]
+  (let [checked-at (search.db/current-timestamp conn)
+        ;; Nil means too many ids to check, which a single batch never reaches.
+        existing   (search.ingestion/existing-doc-ids model ids)
+        deleted    (when existing (remove existing ids))]
+    (when (seq deleted)
+      (search.db/delete-index-rows-written-before! conn table model (set (map str deleted)) checked-at))))
+
 (defn- remove-deleted-documents!
   "Delete the rows of `table` for those of `documents` that their search model no longer produces.
-  Leaves a row written after the check began, since that write saw the document exist again."
+  Each model's cleanup runs in a savepoint of its own. Strict rebuild population propagates a failure; otherwise it
+  is logged and leaves that model's rows as written."
   [conn table documents]
-  (t2/with-connection [_ conn]
-    (let [checked-at (search.db/current-timestamp conn)]
-      (doseq [[model ids] (u/group-by :model :id documents)
-              ;; Nil means too many ids to check, which a single batch never reaches.
-              :let  [existing (search.ingestion/existing-doc-ids model ids)]
-              :when existing
-              :let  [deleted (remove existing ids)]
-              :when (seq deleted)]
-        (search.db/delete-index-rows-written-before! conn table model (set (map str deleted)) checked-at)))))
-
-(defn- safe-remove-deleted-documents!
-  "[[remove-deleted-documents!]] in a savepoint of its own.
-  Strict rebuild population propagates a failure; otherwise it is logged and leaves the rows as written."
-  [conn table documents]
-  (try
-    (t2.conn/do-with-transaction conn {} (fn [_] (remove-deleted-documents! conn table documents)))
-    (catch InterruptedException ie
-      (.interrupt (Thread/currentThread))
-      (throw ie))
-    (catch Exception e
-      (when (true? search.ingestion/*fail-on-error*)
-        (throw e))
-      (log/warnf "Could not remove deleted documents from search index table %s: %s" table (ex-message e)))))
+  (doseq [[model ids] (u/group-by :model :id documents)]
+    (try
+      (t2.conn/do-with-transaction conn {} (fn [_] (remove-deleted-model-documents! conn table model ids)))
+      (catch InterruptedException ie
+        (.interrupt (Thread/currentThread))
+        (throw ie))
+      (catch Exception e
+        (when (true? search.ingestion/*fail-on-error*)
+          (throw e))
+        (log/warnf "Could not remove deleted %s documents from search index table %s: %s"
+                   model table (ex-message e))))))
 
 (defn- batch-update!
   "Create the given search index entries in bulk.
@@ -748,7 +748,7 @@
         (when reindexing?
           ;; A document deleted after the rebuild read it may have had its row removed before this batch wrote it
           ;; back. Its delete committed before that removal, so a check after this batch commits sees it.
-          (with-write-connection #(safe-remove-deleted-documents! % reindex-table documents)))))))
+          (with-write-connection #(remove-deleted-documents! % reindex-table documents)))))))
 
 (defn clear-active-table!
   "Delete the active table's contents on the lease's mutation connection."

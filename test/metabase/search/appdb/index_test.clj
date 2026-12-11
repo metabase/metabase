@@ -1294,15 +1294,20 @@
       (let [table    (search.index/active-table)
             docs     (into [] (#'search.ingestion/query->documents
                                (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
-            indexed? #(t2/exists? table :model "collection" :model_id (str id))]
+            indexed? #(t2/exists? table :model "collection" :model_id (str id))
+            rebuild! #(search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table))
+            ;; A real statement error, which aborts the enclosing transaction on PostgreSQL unless it is isolated.
+            fail!    (fn [conn & _] (t2/query conn {:select [:*] :from [:search_index_intentionally_missing]}))]
         (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids              (constantly #{})
-                                    search.db/delete-index-rows-written-before! (fn [& _] (throw (ex-info "boom" {})))]
+                                    search.db/delete-index-rows-written-before! fail!]
           (testing "a lenient rebuild logs the failure and keeps the batch it wrote"
-            (binding [search.ingestion/*fail-on-error* :except-writes]
-              (search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table)))
-            (is (true? (indexed?))))
+            (t2/with-transaction [_]
+              (binding [search.ingestion/*fail-on-error* :except-writes
+                        search.ingestion/*force-sync*    true]
+                (rebuild!))
+              (is (true? (indexed?)))
+              (testing "\nthe enclosing transaction remains usable"
+                (is (true? (t2/exists? :model/User))))))
           (testing "a strict rebuild propagates it"
             (binding [search.ingestion/*fail-on-error* true]
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
-                                    (search.index/index-docs! :search/reindexing docs
-                                                              (search.index/rebuild-context table)))))))))))
+              (is (thrown? Exception (rebuild!))))))))))
