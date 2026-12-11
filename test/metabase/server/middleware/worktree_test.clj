@@ -5,7 +5,8 @@
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.server.middleware.worktree :as mw.worktree]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copy-worktrees]]))
 
 (set! *warn-on-reflection* true)
 
@@ -25,8 +26,13 @@
 
 (deftest request-without-worktree-runs-across-every-worktree-test
   (testing "signed-in request runs in every worktree while none but default one exists"
-    (is (= {:type :all} (run-middleware (mt/user->id :crowberto) true nil)))
-    (is (= {:type :all} (run-middleware (mt/user->id :rasta) false nil))))
+    (with-copy-worktrees []
+      (is (= {:type :all} (run-middleware (mt/user->id :crowberto) true nil)))
+      (is (= {:type :all} (run-middleware (mt/user->id :rasta) false nil)))))
+  (testing "but in default worktree while that one has copy records, which only a worktree's scope reads"
+    (with-copy-worktrees [mdb/default-worktree-id]
+      (is (= mdb/default-worktree-scope (run-middleware (mt/user->id :crowberto) true nil)))
+      (is (= mdb/default-worktree-scope (run-middleware (mt/user->id :rasta) false nil)))))
   (testing "request without user runs in default worktree"
     (is (= mdb/default-worktree-scope (run-middleware nil false nil))))
   (testing "header naming default worktree by id works while worktrees are not enabled"

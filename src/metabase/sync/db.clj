@@ -145,16 +145,20 @@
 
 (mu/defn tables-to-archive
   "The inactive, unarchived, non-transform-target Tables of the Database with `database-id` deactivated more than
-  `amount` `unit`s (e.g. `-14 :day`) before the app DB's now."
+  `amount` `unit`s (e.g. `-14 :day`) before the app DB's now, but for those that a remote sync worktree has a copy
+  record of: that worktree still lists the Table, under its name."
   [database-id :- ::lib.schema.id/database
    amount      :- :int
    unit        :- :keyword]
-  (t2/select :model/Table
-             :db_id database-id
-             :active false
-             :archived_at nil
-             :transform_target false
-             :deactivated_at [:< [:date-add [:now] amount unit]]))
+  (app-db/with-all-worktrees-scope
+    (t2/select :model/Table
+               :db_id database-id
+               :active false
+               :archived_at nil
+               :transform_target false
+               :deactivated_at [:< [:date-add [:now] amount unit]]
+               :id [:not-in ^:allow-subquery {:select [:table_id]
+                                              :from   [(t2/table-name :model/TableWorkspaceCopy)]}])))
 
 (mu/defn table-database-ids
   "A map of Table ID to Database ID for `table-ids`."
@@ -292,6 +296,16 @@
                                      :table_id table-id
                                      :parent_id parent-id
                                      :active false
+                                     {:where [:in [:lower :name] %]})
+                         (distinct lower-names)))
+
+(mu/defn top-level-fields-by-lower-name
+  "The top-level Fields of the Table with `table-id`, active or not, whose lower-cased name is one of `lower-names`."
+  [table-id    :- ::lib.schema.id/table
+   lower-names :- [:sequential :string]]
+  (app-db/select-batched #(t2/select :model/Field
+                                     :table_id table-id
+                                     :parent_id nil
                                      {:where [:in [:lower :name] %]})
                          (distinct lower-names)))
 

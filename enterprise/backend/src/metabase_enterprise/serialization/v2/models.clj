@@ -216,4 +216,7 @@
    :model/UserParameterValue
    :model/ViewLog
    :model/Workspace
-   :model/WorkspaceDatabase])
+   :model/WorkspaceDatabase
+   ;; what a workspace's transform runs wrote, which each instance records for itself
+   :model/TableWorkspaceCopy
+   :model/FieldWorkspaceCopy])

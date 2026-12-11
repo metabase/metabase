@@ -11,6 +11,7 @@
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.format :as app-db.format]
    [metabase.app-db.query :as mdb.query]
+   [metabase.app-db.worktree :as mdb.worktree]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -141,6 +142,15 @@
         changes->pks (group-by pk->changes pks)]
     (into [] (comp (map pk->changes) (distinct) (map (juxt identity changes->pks))) pks)))
 
+(defn- call-reading-stored-rows
+  "Call `thunk`, which reads rows in order to update them, so that in the default worktree it reads the stored Table and
+  Field rows. Toucan writes only the columns that differ from the row it read, which must be the row it writes."
+  [thunk]
+  (if (= mdb.worktree/default-worktree-id (mdb.worktree/worktree-id))
+    (mdb.worktree/with-stored-rows-scope
+      (thunk))
+    (thunk)))
+
 (defn update-grouped!
   "Apply each of `updates`, the primary key of a row of `model` and the columns to change.
   The rows of one key merge first, so the last value of a column wins.
@@ -153,10 +163,10 @@
       (let [pk (first pk-columns)]
         (doseq [[changes pks] (grouped-updates updates pk #(dissoc % pk))
                 pks           (partition-all mdb.query/update-partition-size pks)]
-          (t2/update! model pk [:in (vec pks)] changes)))
+          (call-reading-stored-rows #(t2/update! model pk [:in (vec pks)] changes))))
       (doseq [[changes pks] (grouped-updates updates (apply juxt pk-columns) #(apply dissoc % pk-columns))
               pk            pks]
-        (t2/update! model :toucan/pk pk changes)))))
+        (call-reading-stored-rows #(t2/update! model :toucan/pk pk changes))))))
 
 (defn insert-returning-instances!
   "Insert the `rows` of `model` with one statement for each set of columns they have, and return the new instances in
@@ -200,7 +210,7 @@
   stored before and, with `reread?`, after."
   [model pk updates {:keys [before-update reread?]}]
   (let [pks        (mapv pk updates)
-        id->stored (t2/select-pk->fn identity model pk [:in pks])
+        id->stored (call-reading-stored-rows #(t2/select-pk->fn identity model pk [:in pks]))
         updates    (or (when before-update (before-update updates id->stored))
                        updates)]
     (update-grouped! model updates)

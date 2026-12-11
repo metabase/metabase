@@ -777,8 +777,8 @@
       (update-vals #(mapv :id %))))
 
 (mu/defn expired-advanced-ids-of-database :- [:sequential ms/PositiveInt]
-  "The ids of the advanced FieldValues older than [[advanced-field-values-max-age]] of the active, normal-visibility
-  Fields of the synced Tables of the Database with `database-id`."
+  "The ids of the advanced FieldValues older than [[advanced-field-values-max-age]] of the Fields of the Database with
+  `database-id`, inactive ones too: a Field that only the copy of a Table has is stored as inactive."
   [database-id :- ::lib.schema.id/database]
   (warehouse-schema.db/expired-field-values-ids-of-database database-id
                                                             advanced-field-values-types

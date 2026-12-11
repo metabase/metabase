@@ -8,10 +8,13 @@
    [metabase.config.core :as config]
    [metabase.models.resolution :as models.resolution]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copy-worktrees]]
+   [toucan2.core :as t2]
+   [toucan2.tools.compile :as t2.compile]))
 
 (set! *warn-on-reflection* true)
 
@@ -73,7 +76,10 @@
     :model/QueryExecution
     :model/RemoteSyncTask
     :model/TaskHistory
-    :model/TaskRun})
+    :model/TaskRun
+    ;; The copies of tables that the transforms of a worktree wrote into a workspace.
+    :model/FieldWorkspaceCopy
+    :model/TableWorkspaceCopy})
 
 (def ^:private unscoped-tables
   "The models of other tables, without `worktree_id` or the hook; leave instance-wide data unscoped."
@@ -323,3 +329,62 @@
             (testing "entity id names default worktree row in default worktree"
               (is (= main-card-id (mdb/with-default-worktree-scope
                                     (t2/select-one-pk :model/Card :entity_id entity-id)))))))))))
+
+(defn- compiled-select
+  "The SQL of a select of `model` in `scope`, on H2."
+  [scope model]
+  (mdb/do-with-worktree-scope scope #(first (t2.compile/compile (t2/select model :id 5 :active true)))))
+
+(deftest views-without-copy-records-test
+  (testing "on an instance with no copy record, a worktree reads the views it always read, and the default worktree the
+            stored rows; a change of these strings can change which indexes a query uses"
+    (when (= :h2 (mdb/db-type))
+      (with-copy-worktrees []
+        (let [worktree {:type :worktree :worktree-id 7}]
+          (is (= (str "SELECT * FROM \"V_WORKTREE_TABLE\" AS \"METABASE_TABLE\" "
+                      "WHERE ((\"ACTIVE\" = true) AND (\"ID\" = 5)) AND (\"METABASE_TABLE\".\"WORKTREE_ID\" = 7)")
+                 (compiled-select worktree :model/Table)))
+          (is (= (str "SELECT * FROM \"V_WORKTREE_FIELD\" AS \"METABASE_FIELD\" "
+                      "WHERE ((\"ACTIVE\" = true) AND (\"ID\" = 5)) AND (\"METABASE_FIELD\".\"WORKTREE_ID\" = 7)")
+                 (compiled-select worktree :model/Field)))
+          (is (= "SELECT * FROM \"METABASE_TABLE\" WHERE (\"ACTIVE\" = true) AND (\"ID\" = 5)"
+                 (compiled-select mdb/default-worktree-scope :model/Table)))
+          (is (= "SELECT * FROM \"METABASE_FIELD\" WHERE (\"ACTIVE\" = true) AND (\"ID\" = 5)"
+                 (compiled-select mdb/default-worktree-scope :model/Field))))))))
+
+(deftest shared-rows-read-the-same-through-the-views-test
+  (testing "a Table and a Field with no copy record read through the workspace views as their stored rows, flags
+            included"
+    (doseq [flag (when config/ee-available? [true false])]
+      (testing (str "flags " flag)
+        (mt/with-temp [:model/Table {table-id :id} {:active                  flag
+                                                    :show_in_getting_started flag
+                                                    :is_upload               flag
+                                                    :is_writable             flag
+                                                    :database_require_filter flag}
+                       :model/Field {field-id :id} {:table_id                   table-id
+                                                    :active                     flag
+                                                    :json_unfolding             flag
+                                                    :preview_display            flag
+                                                    :database_indexed           flag
+                                                    :database_is_auto_increment flag
+                                                    :database_is_generated      flag
+                                                    :database_is_nullable       flag
+                                                    :database_is_pk             flag
+                                                    :database_partitioned       flag
+                                                    :database_required          flag}]
+          (worktree.tu/with-worktree [worktree-id]
+            (doseq [[model id] {:model/Table table-id, :model/Field field-id}
+                    :let [stored (into {} (mdb/with-stored-rows-scope (t2/select-one model :id id)))]]
+              (testing (str model)
+                (testing "premise: the row has the flag"
+                  (is (= flag (:active stored))))
+                (with-copy-worktrees [mdb/default-worktree-id]
+                  (when (= :h2 (mdb/db-type))
+                    (testing "premise: the default worktree reads the view"
+                      (is (str/includes? (compiled-select mdb/default-worktree-scope model) "V_WORKSPACE_"))))
+                  (testing "in the default worktree"
+                    (is (= stored (into {} (t2/select-one model :id id)))))
+                  (testing "in another worktree"
+                    (is (= stored (select-keys (mdb/with-worktree-scope worktree-id (t2/select-one model :id id))
+                                               (keys stored))))))))))))))

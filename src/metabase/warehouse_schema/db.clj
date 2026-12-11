@@ -775,8 +775,8 @@
   (app-db/select-batched #(t2/select [:model/FieldValues :id :field_id] :field_id [:in %]) field-ids))
 
 (mu/defn expired-field-values-ids-of-database :- [:sequential ms/PositiveInt]
-  "The ids of the FieldValues of `types` of the active, normal-visibility Fields of the synced Tables of the Database
-  with `database-id` created more than `max-age-days` days ago."
+  "The ids of the FieldValues of `types` of the Fields of the Database with `database-id` created more than
+  `max-age-days` days ago."
   [database-id  :- ::lib.schema.id/database
    types        :- [:set :keyword]
    max-age-days :- :int]
@@ -791,11 +791,7 @@
                                      :join   [[(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
                                      :where  [:and
                                               [:= :f.id (u/qualified-key (t2/table-name :model/FieldValues) :field_id)]
-                                              [:= :f.active true]
-                                              [:= :f.visibility_type "normal"]
-                                              [:= :t.db_id database-id]
-                                              [:= :t.active true]
-                                              [:not= :t.data_layer "hidden"]]}]]})))
+                                              [:= :t.db_id database-id]]}]]})))
 
 ;;; ------------------------------------------------- ::warehouse-schema.schema/table -------------------------------------------------
 
@@ -1109,3 +1105,129 @@
   statement that publishes no event, returning the number updated."
   [count->ids :- [:map-of ms/PositiveInt [:sequential ms/PositiveInt]]]
   (app-db/increment-counts! :model/Table :view_count count->ids))
+
+;;; ------------------------------------------------- Workspace copies ------------------------------------------------
+
+(mu/defn delete-table-workspace-copies! :- :int
+  "Delete the Table copy records with `ids` in the remote sync worktree this thread works in, returning the number
+  deleted."
+  [ids :- [:sequential pos-int?]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableWorkspaceCopy :id [:in %]) ids))
+
+(mu/defn delete-field-workspace-copies! :- :int
+  "Delete the Field copy records with `ids` in the remote sync worktree this thread works in, returning the number
+  deleted."
+  [ids :- [:sequential pos-int?]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/FieldWorkspaceCopy :id [:in %]) ids))
+
+(mu/defn delete-table-workspace-copy-of-table! :- :int
+  "Delete the Table copy record of the Table with `table-id` in the remote sync worktree this thread works in, returning
+  the number deleted."
+  [table-id :- ::lib.schema.id/table]
+  (t2/delete! :model/TableWorkspaceCopy :table_id table-id))
+
+(mu/defn table-ids-of-fields :- [:set ::lib.schema.id/table]
+  "The ids of the Tables of the Fields with `field-ids`."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (set (app-db/select-batched-set #(t2/select-fn-set :table_id [:model/Field :table_id] :id [:in %]) field-ids)))
+
+(mu/defn lock-table-workspace-copies! :- [:set pos-int?]
+  "Lock, until the current transaction ends, the copy records of the Tables with `table-ids` in the remote sync worktree
+  this thread works in, and return the ids of those records. In the order of the Tables, so that two callers cannot each
+  wait for the other."
+  [table-ids :- [:set ::lib.schema.id/table]]
+  (into #{}
+        (mapcat #(t2/select-pks-vec :model/TableWorkspaceCopy
+                                    :table_id [:in %]
+                                    {:order-by [[:table_id :asc]], :for :update}))
+        (partition-all app-db/select-partition-size (sort table-ids))))
+
+(mu/defn delete-workspace-copies-of-table! :- :int
+  "Delete the copy records of the Table with `table-id` and of its Fields, `field-ids`, in the remote sync worktree
+  this thread works in, returning the number deleted. Takes the Field ids rather than reading them in the statement:
+  in a worktree that read goes through `v_worktree_field`, which joins the table the statement deletes from, and MySQL
+  refuses that."
+  [table-id  :- ::lib.schema.id/table
+   field-ids :- [:sequential ::lib.schema.id/field]]
+  ;; the Table record first: see the order of the writes in `metabase.warehouse-schema.models.table-workspace-copy`
+  (+ (delete-table-workspace-copy-of-table! table-id)
+     (app-db/sum-batched app-db/delete-partition-size
+                         #(t2/delete! :model/FieldWorkspaceCopy :field_id [:in %])
+                         field-ids)))
+
+(mu/defn delete-all-workspace-copies! :- :int
+  "Delete every Table and Field copy record of the remote sync worktree this thread works in, returning the number
+  deleted."
+  []
+  (+ (t2/delete! :model/TableWorkspaceCopy)
+     (t2/delete! :model/FieldWorkspaceCopy)))
+
+(mu/defn insert-table-workspace-copies! :- :nil
+  "Insert the Table copy records `rows` in the remote sync worktree this thread works in."
+  [rows :- [:sequential :map]]
+  (run! #(t2/insert! :model/TableWorkspaceCopy %) (partition-all app-db/create-partition-size rows)))
+
+(mu/defn insert-field-workspace-copies! :- :nil
+  "Insert the Field copy records `rows` in the remote sync worktree this thread works in, with one statement per
+  partition for each set of columns that they have, so that a column that a row leaves out gets its default."
+  [rows :- [:sequential :map]]
+  (doseq [rows (vals (group-by (comp set keys) rows))
+          rows (partition-all app-db/create-partition-size rows)]
+    (t2/insert! :model/FieldWorkspaceCopy rows)))
+
+(mu/defn field-workspace-copies :- [:sequential (ms/InstanceOf :model/FieldWorkspaceCopy)]
+  "The copy records of the Fields with `field-ids` in the remote sync worktree this thread works in."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (app-db/select-batched #(t2/select :model/FieldWorkspaceCopy :field_id [:in %]) field-ids))
+
+(mu/defn table-workspace-copies :- [:sequential [:map
+                                                 [:id      ::lib.schema.id/table]
+                                                 [:schema  [:maybe :string]]
+                                                 [:name    :string]
+                                                 [:copy_id [:maybe pos-int?]]]]
+  "The id, schema and name of each of the Tables with `table-ids`, with the id of its copy record in the remote sync
+  worktree this thread works in, or nil."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched #(t2/query {:select    [:t.id :t.schema :t.name [:copy.id :copy_id]]
+                                     :from      [[(t2/table-name :model/Table) :t]]
+                                     :left-join [[(t2/table-name :model/TableWorkspaceCopy) :copy]
+                                                 [:= :copy.table_id :t.id]]
+                                     :where     [:in :t.id %]})
+                         table-ids))
+
+(mu/defn table-workspace-copy-ids-of-database :- [:set pos-int?]
+  "The ids of the copy records, in the remote sync worktree this thread works in, of the Tables of the Database with
+  `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (or (t2/select-pks-set :model/TableWorkspaceCopy :database_id database-id) #{}))
+
+(mu/defn workspace-copy-ids-of-databases :- [:map
+                                             [:table-ids      [:set ::lib.schema.id/table]]
+                                             [:table-copy-ids [:set pos-int?]]
+                                             [:field-copy-ids [:set pos-int?]]]
+  "The ids of the Table and Field copy records, in the remote sync worktree this thread works in, of the Tables of the
+  Databases with `database-ids`, and of those of the Tables that have one."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (let [table-copies (app-db/select-batched #(t2/select [:model/TableWorkspaceCopy :id :table_id] :database_id [:in %])
+                                            database-ids)
+        table-ids    (into #{} (map :table_id) table-copies)]
+    {:table-ids      table-ids
+     :table-copy-ids (into #{} (map :id) table-copies)
+     :field-copy-ids (set (app-db/select-batched-set
+                           #(t2/select-pks-set :model/FieldWorkspaceCopy
+                                               :field_id [:in ^:allow-subquery
+                                                          {:select [:id]
+                                                           :from   [(t2/table-name :model/Field)]
+                                                           :where  [:in :table_id %]}])
+                           (vec table-ids)))}))
+
+(mu/defn table-ids-with-workspace-copies :- [:set ::lib.schema.id/table]
+  "The ids of the Tables that the remote sync worktree this thread works in has copy records of."
+  []
+  (or (t2/select-fn-set :table_id [:model/TableWorkspaceCopy :table_id]) #{}))
+
+(mu/defn worktree-ids-with-workspace-copies :- [:set pos-int?]
+  "The ids of the remote sync worktrees that have a copy record of a Table, among the worktrees this thread works in."
+  []
+  (into #{} (map :worktree_id) (t2/query {:select-distinct [:worktree_id]
+                                          :from            [(t2/table-name :model/TableWorkspaceCopy)]})))

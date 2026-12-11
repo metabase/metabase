@@ -7,6 +7,7 @@
    [metabase.util :as u]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-values :as field-values]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [toucan2.core :as t2]))
 
 (declare get-or-create-field-values! get-or-create-field-values-with-hash-input!)
@@ -47,13 +48,25 @@
   (merge (field-values/hash-input-for-impersonation database-id)
          (field-values/hash-input-for-database-routing database-id)))
 
+(defn- copies-hash-input
+  "The part of the [[hash-input-for-field-values]] of `field`, in the Database with `database-id`, that names the copies
+  of tables that the query for its values reads in place of the tables: that of the Table of `field`, and with
+  `constraints`, whose query also reads other Tables, every one in the Database."
+  [{:keys [table_id] :as _field} database-id constraints]
+  (when-let [copy-ids (not-empty (if (and table_id (empty? constraints))
+                                   (set (vals (table-workspace-copy/read-copy-ids [table_id])))
+                                   (table-workspace-copy/read-copy-ids-in-database database-id)))]
+    {:table-copy-ids copy-ids}))
+
 (defn- hash-input-in-database
-  "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database."
-  [field database-input constraints extra]
+  "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database
+  and `copies-input` its [[copies-hash-input]]."
+  [field database-input copies-input constraints extra]
   (let [hash-input (merge
                     {:field-id (u/the-id field)}
                     (field-values/hash-input-for-sandbox field)
                     database-input
+                    copies-input
                     (field-values/hash-input-for-linked-filters field constraints)
                     (when (seq extra) {:extra extra}))]
     (when (every? some? (vals hash-input))
@@ -70,6 +83,8 @@
     - impersonation context.
     - linked-filter constraints (optionally provided).
     - database routing context.
+    - the copy of the field's table that a transform wrote into a workspace, when there is one, or, with constraints,
+      all such copies in the database.
     - `extra`, if any — a caller-supplied map whose entries affect query shape but aren't part of
       constraints (e.g. chain-filter's `:via-path`/`:fk-pairs` hints from the card's joins).
 
@@ -79,10 +94,12 @@
   be keyed, because its premium feature is unavailable or it can't be resolved. No cached FieldValues may be served to
   or created for such a user."
   [field & [constraints extra]]
-  (hash-input-in-database field
-                          (database-hash-input (field/field-id->database-id (u/the-id field)))
-                          constraints
-                          extra))
+  (let [database-id (field/field-id->database-id (u/the-id field))]
+    (hash-input-in-database field
+                            (database-hash-input database-id)
+                            (copies-hash-input field database-id constraints)
+                            constraints
+                            extra)))
 
 (defn- hash-inputs-by-table
   "A function from each of `fields` to its [[hash-input-for-field-values]], computed once per Table and its Database
@@ -98,11 +115,14 @@
         table-id->database-id (merge hydrated (parameters.db/table-database-ids missing))
         database-id->input    (into {} (map (juxt identity database-hash-input))
                                     (set (vals table-id->database-id)))
+        table-id->copy-id     (table-workspace-copy/read-copy-ids (vec (keys table-id->fields)))
         table-id->hash-input  (into {}
                                     (map (fn [[table-id table-fields]]
                                            [table-id (hash-input-in-database
                                                       (first table-fields)
                                                       (database-id->input (table-id->database-id table-id))
+                                                      (when-let [copy-id (table-id->copy-id table-id)]
+                                                        {:table-copy-ids #{copy-id}})
                                                       nil
                                                       nil)]))
                                     table-id->fields)]

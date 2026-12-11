@@ -22,4 +22,6 @@
           (mdb/with-worktree-scope worktree-id
             (sync/sync-table! (t2/select-one :model/Table :id (mt/id :venues)))
             (sync/update-field-values-for-on-demand-dbs! #{(mt/id :venues :name)})))
-        (is (= [mdb/default-worktree-scope mdb/default-worktree-scope] @scopes))))))
+        (testing "sync runs in the default worktree, on the stored rows"
+          (let [stored-rows-scope (mdb/with-stored-rows-scope (mdb/worktree-scope))]
+            (is (= [stored-rows-scope stored-rows-scope] @scopes))))))))

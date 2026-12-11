@@ -86,6 +86,27 @@ inserted rows. It throws for `[:param ...]` values, a CTE named like a filtered 
 or selecting `*`, and an upsert with RETURNING. The hooked-table list is built once by `init-worktree-tables!` in
 `mdb/setup-db!`; until then queries are not filtered.
 
+## Copies of tables in a workspace
+
+A transform run on a workspace writes a copy of its target table and leaves the target as it is. Sync describes the
+warehouse, so it never records the copy: the run records it, in `metabase_table_workspace_copy` and
+`metabase_field_workspace_copy`, through the write functions of `metabase.warehouse-schema.models.table-workspace-copy`.
+The stored Table and Field rows keep describing the warehouse.
+
+- For now the views read only the copy records of the default worktree, and every worktree reads those. While
+  this process knows of such records, the default worktree reads `v_workspace_table`/`v_workspace_field` in place of
+  `metabase_table`/`metabase_field`, and another worktree `v_worktree_workspace_table`/`v_worktree_workspace_field` in
+  place of `v_worktree_table`/`v_worktree_field`. In them the Table is active, and a top-level Field has the copy's
+  name, types and analysis, and is active only when the copy has it.
+- A process learns of the records from `mdb/add-copy-worktree!`, which a writer calls before its insert and again after
+  the commit, and reads the worktrees with records again at most every 60 seconds. Another process can therefore read
+  the stored rows for up to 60 seconds after a first copy is recorded.
+- `mdb/with-stored-rows-scope` reads the stored rows in the default worktree, without the records. Sync, its jobs, and
+  code that compares rows with the warehouse or reads a row in order to write it run in it; a write of a Table or
+  Field compares its changes with the stored row.
+- What Metabase keeps of the values of a table, such as list values, cached results and dependency statuses, is keyed
+  by, or marked from, the ids of the copy records, so that a new run of the transform gets new values.
+
 In a worktree other than the default one, `v_worktree_field` computes `fk_target_field_id`, so no index serves a filter
 on it. A query that finds Fields by their FK target filters on `fk_target_field_id` and, for the index, on the column
 that `warehouse-schema/field-fk-target-column` or `warehouse-schema/settings-fk-target-column` returns: the view's
