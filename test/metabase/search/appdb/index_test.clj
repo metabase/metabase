@@ -685,7 +685,8 @@
         (testing "an old row is deleted, and a reindex rotates the index"
           (t2/update! :model/SearchIndexMetadata
                       {:index_name (name orphan)}
-                      {:created_at (t/minus (t/offset-date-time) (t/minutes 10))})
+                      ;; By the app DB's clock, as the gate is. Under a day old, or the 1-day expiry would delete it.
+                      {:created_at [:date-add [:current-timestamp] -10 :minute]})
           (search.engine/reindex! :search.engine/appdb {})
           (is (= {:rotated? true, :active-exists? true, :orphan-row? false}
                  (state))))))))
