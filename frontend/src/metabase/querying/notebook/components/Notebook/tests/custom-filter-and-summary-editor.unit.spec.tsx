@@ -505,6 +505,7 @@ describe("Notebook > custom filter and summary pills from the keyboard", () => {
     expect(filterPill).toHaveAttribute("aria-current", "true");
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(filterPill).toHaveFocus();
 
     const summaryPill = within(getSummarizeStep()).getByRole("group", {
       name: "Average order",
