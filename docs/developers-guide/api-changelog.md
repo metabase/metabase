@@ -24,8 +24,7 @@ summary: Breaking changes to the Metabase API, listed by release.
   `GET /api/dashboard/:id`, or `GET /api/apps/:slug` from the host page for a Data App.
 
 - `GET /api/search` has a `curated=true` filter, for verified items, items in official or remote-synced collections,
-  and Library content. `verified=true` is now an alias for it: it returns that curated content, not only verified
-  items, and no longer needs the Content verification feature.
+  and Library content. Use `verified=true` for verified items only.
 
 - The `created_at` and `last_edited_at` filters on `GET /api/search` now consistently exclude the given day or minute
   for Before (`~<date>`) and After (`<date>~`).

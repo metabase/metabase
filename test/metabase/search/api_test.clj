@@ -1683,37 +1683,71 @@
         (mt/with-temp [:model/Dashboard {v-dash-id :id} {:name (format "%s Verified Dashboard" search-term)}]
           (mt/with-verified! {:card      [v-card-id v-model-id]
                               :dashboard [v-dash-id]}
-            (let [search      (fn [& params]
-                                (apply mt/user-http-request :crowberto :get 200 "search"
-                                       :q search-term :calculate_available_models true params))
-                  result-keys (fn [resp]
-                                {:data             (set (map (juxt :id :model :name) (:data resp)))
-                                 :available_models (set (:available_models resp))})]
-              (mt/with-premium-features #{:content-verification}
-                (testing "`verified` is an alias for the curated filter"
-                  (let [resp (search :verified true)]
-                    (is (= (result-keys (search :curated true))
-                           (result-keys resp)))
-                    (testing "and returns the verified items once each"
-                      (is (=? {:data #(every? % #{[v-card-id  "card"      "Verified filter Verified Card"]
-                                                  [v-model-id "dataset"   "Verified filter Verified Model"]
-                                                  [v-dash-id  "dashboard" "Verified filter Verified Dashboard"]})}
-                              (result-keys resp)))
-                      (is (= 1 (count (filter #(= {:model "card" :id v-card-id} (select-keys % [:model :id]))
-                                              (:data resp))))))))
-                (testing "Returns schema error if attempt to search for non-verified items"
-                  (is (= {:verified "nullable true"}
-                         (:errors (mt/user-http-request :crowberto :get 400 "search" :q "x" :verified false)))))
-                (testing "Works with models filter"
+            (mt/with-premium-features #{:content-verification}
+              (testing "Able to filter only verified items"
+                (let [resp (mt/user-http-request :crowberto :get 200 "search"
+                                                 :q search-term
+                                                 :verified true
+                                                 :calculate_available_models true)]
+                  (testing "do not returns duplicated verified cards"
+                    (is (= 1 (->> resp
+                                  :data
+                                  (filter #(= {:model "card" :id v-card-id} (select-keys % [:model :id])))
+                                  count))))
+                  (testing "only a subset of models are applicable"
+                    (is (= #{"card" "dataset" "dashboard"} (set (:available_models resp)))))
+                  (testing "results contains only verified entities"
+                    (is (= #{[v-card-id  "card"       "Verified filter Verified Card"]
+                             [v-model-id "dataset"    "Verified filter Verified Model"]
+                             [v-dash-id  "dashboard"  "Verified filter Verified Dashboard"]}
+                           (->> (:data resp)
+                                (map (juxt :id :model :name))
+                                set))))))
+              (testing "Returns schema error if attempt to search for non-verified items"
+                (is (= {:verified "nullable true"}
+                       (:errors (mt/user-http-request :crowberto :get 400 "search" :q "x" :verified false)))))
+              (testing "Works with models filter"
+                (testing "return intersections of supported models with provided models"
                   (is (= #{"card" "dashboard"}
-                         (->> (search :verified true :models "card" :models "dashboard")
+                         (->> (mt/user-http-request :crowberto :get 200 "search"
+                                                    :q search-term :verified true :models "card" :models "dashboard" :model "table")
                               :data
                               (map :model)
-                              set)))))
-              (testing "does not need the Content verification feature, as curated does not"
-                (mt/with-premium-features #{:official-collections}
-                  (is (= (result-keys (search :curated true))
-                         (result-keys (search :verified true)))))))))))))
+                              set))))))
+            (mt/with-premium-features #{:content-verification}
+              (testing "Returns verified cards and models only if :content-verification is enabled"
+                (let [resp (mt/user-http-request :crowberto :get 200 "search"
+                                                 :q search-term
+                                                 :verified true
+                                                 :calculate_available_models true)]
+                  (testing "only a subset of models are applicable"
+                    (is (= #{"card" "dataset" "dashboard"} (set (:available_models resp)))))
+                  (testing "results contains only verified entities"
+                    (is (= #{[v-card-id  "card"    "Verified filter Verified Card"]
+                             [v-model-id "dataset" "Verified filter Verified Model"]
+                             [v-dash-id  "dashboard" "Verified filter Verified Dashboard"]}
+                           (->> (:data resp)
+                                (map (juxt :id :model :name))
+                                set)))))))
+            (testing "error with official collections and without content verification"
+              (mt/with-premium-features #{:official-collections}
+                (mt/assert-has-premium-feature-error
+                 "Content verification"
+                 (mt/user-http-request :crowberto :get 402 "search" :q search-term :verified true))))))))))
+
+(deftest curated-and-verified-filters-differ-test
+  (mt/with-premium-features #{:content-verification :official-collections}
+    (let [search-term (mt/random-name)]
+      (mt/with-temp [:model/Collection {coll-id :id} {:authority_level :official}
+                     :model/Card {official-id :id} {:name search-term, :collection_id coll-id}
+                     :model/Card {verified-id :id} {:name search-term}]
+        (mt/with-verified! {:card [verified-id]}
+          (letfn [(search-ids [filter-key]
+                    (into #{} (map :id)
+                          (:data (mt/user-http-request :crowberto :get 200 "search"
+                                                       :q search-term :models "card" filter-key true))))]
+            (is (= #{official-id verified-id} (search-ids :curated)))
+            (is (= #{verified-id} (search-ids :verified)))))))))
 
 (deftest created-at-api-test
   (let [search-term "created-at-filtering"]

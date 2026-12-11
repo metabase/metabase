@@ -250,8 +250,6 @@
    :created_by                  [:filters :creator-id]
    :last_edited_by              [:filters :last-editor-id]
    :search_native_query         [:search-native-query]
-   ;; `verified` is the older name of the curated filter, kept as an alias for existing callers
-   :verified                    [:filters :curated]
    :calculate_available_models  [:calculate-available-models?]
    :include_dashboard_questions [:include-dashboard-questions?]
    :include_metadata            [:include-metadata?]
@@ -321,7 +319,7 @@
   - `last_edited_at`: search for items last edited at a specific timestamp
   - `last_edited_by`: search for items last edited by a specific user
   - `search_native_query`: set to true to search the content of native queries
-  - `verified`: the older name of `curated`, with the same meaning
+  - `verified`: set to true to search for verified items only (requires the Content verification premium feature)
   - `curated`: set to true to search for curated items only: verified items, items in official or remote-synced
     collections, and Library content (a published table only at the `final` data layer); the in-place engine leaves
     out Library cards and dashboards

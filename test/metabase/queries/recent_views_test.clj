@@ -56,6 +56,26 @@
                                  (map :id))
                            models))))))))))
 
+(deftest recent-personal-model-collection-test
+  (mt/with-premium-features #{:content-verification}
+    (mt/with-temp [:model/User {owner-id :id} {}
+                   :model/Collection {personal-id :id} {:personal_owner_id owner-id}
+                   :model/Collection {nested-id :id} {:location (str "/" personal-id "/")}
+                   :model/Card {personal-model :id} {:type :model, :collection_id personal-id}
+                   :model/Card {nested-model :id} {:type :model, :collection_id nested-id}
+                   :model/Card {root-model :id} {:type :model}]
+      (let [ids [personal-model nested-model root-model]]
+        (mt/with-verified! {:card ids}
+          (mt/with-test-user :crowberto
+            (is (= {personal-model {:curated true, :collection_is_personal true}
+                    nested-model   {:curated true, :collection_is_personal true}
+                    root-model     {:curated true}}
+                   (into {}
+                         (map (fn [{:keys [id] :as card}]
+                                [id (select-keys (recent-views/render-model card {:model_id id})
+                                                 [:curated :collection_is_personal])]))
+                         (recent-views/load-cards ids))))))))))
+
 (deftest recent-document-owned-model-is-not-curated-test
   (mt/with-premium-features #{:library}
     (collections.tu/with-library [{data :data}]

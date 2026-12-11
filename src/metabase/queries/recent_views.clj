@@ -23,10 +23,14 @@
   [card-ids]
   (let [cards       (queries.db/recent-view-cards card-ids)
         models      (filterv #(= :model (:type %)) cards)
-        curated-ids (when (seq models) (curated-model-ids models))]
+        curated-ids (when (seq models) (curated-model-ids models))
+        personal-ids (when (seq curated-ids)
+                       (queries.db/personal-collection-card-ids
+                        (filterv #(contains? curated-ids (:id %)) models)))]
     (mapv (fn [card]
             (cond-> card
-              (= :model (:type card)) (assoc :curated (contains? curated-ids (:id card)))))
+              (= :model (:type card)) (assoc :curated (contains? curated-ids (:id card)))
+              (contains? personal-ids (:id card)) (assoc :collection_is_personal true)))
           cards)))
 
 (defn render-card
@@ -70,7 +74,8 @@
              :timestamp         (str timestamp)
              :moderated_status  (:moderated-status dataset)
              :parent_collection (recent-views.render/parent-collection dataset)}
-      (contains? dataset :curated) (assoc :curated (:curated dataset)))))
+      (contains? dataset :curated) (assoc :curated (:curated dataset))
+      (:collection_is_personal dataset) (assoc :collection_is_personal true))))
 
 (defn render-metric
   "The recent view item of the loaded Metric `metric`, or nil when it must not be shown."

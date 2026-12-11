@@ -88,6 +88,8 @@ export type RecentCollectionItem = BaseRecentCollectionItem & {
 export type RecentModel = BaseRecentCollectionItem & {
   model: "dataset";
   curated: boolean;
+  /** Present when a curated Model is in a personal collection or a descendant. */
+  collection_is_personal?: boolean;
 };
 
 /**
