@@ -1074,21 +1074,45 @@
   (and (:order-by stage)
        (not (:limit stage))))
 
+(declare fix-order-bys fix-query-like)
+
+(defn- fix-ctes
+  "Apply [[fix-query-like]] to each CTE body — always treated as an inner subquery."
+  [ctes]
+  (mapv #(update % :query fix-query-like true) ctes))
+
+(defn- fix-query-like
+  "Apply `fix-order-bys` to the stages of a query-like (a CTE body or a set-op branch), recursing into nested `:ctes`
+  and set-op branches. Leaves keys the shape doesn't carry untouched (a set-op body has no `:stages`; a pipeline body
+  has no `:set-operation`)."
+  [body inner-subquery?]
+  (cond-> body
+    (seq (:stages body))
+    (update :stages fix-order-bys inner-subquery?)
+
+    (seq (:ctes body))
+    (update :ctes fix-ctes)
+
+    (seq (-> body :set-operation :branches))
+    (update-in [:set-operation :branches]
+               (fn [branches] (mapv #(fix-query-like % inner-subquery?) branches)))))
+
 (defn- fix-order-bys
-  [stages join-source?]
+  "`inner-subquery?` = these stages are inside a join or CTE body."
+  [stages inner-subquery?]
   (let [n (count stages)]
     (vec
      (map-indexed
       (fn [i stage]
         (let [last? (= i (dec n))
-              ;; recurse into any joins first — each join's own `:stages` is a fresh derived table
+              ;; recurse into any joins first — each join's own `:stages` is a fresh derived table, and the join may
+              ;; carry its own `:ctes` that compile to the same top-level WITH as the outer query.
               stage (cond-> stage
                       (:joins stage)
-                      (update :joins (fn [joins]
-                                       (mapv #(update % :stages fix-order-bys true) joins))))]
+                      (update :joins (fn [joins] (mapv #(fix-query-like % true) joins))))]
           (cond
-            ;; last stage of a join = the derived table directly under JOIN → dropping the ORDER BY is fine
-            (and last? join-source? (has-order-by-without-limit? stage))
+            ;; last stage inside a subquery → the outer context controls ordering, drop the ORDER BY
+            (and last? inner-subquery? (has-order-by-without-limit? stage))
             (dissoc stage :order-by)
 
             ;; any non-final subquery stage → make the ORDER BY legal by giving it a TOP
@@ -1099,9 +1123,13 @@
       stages))))
 
 (defmethod sql.qp/preprocess :sqlserver
-  [driver inner-query]
-  (let [parent-method (get-method sql.qp/preprocess :sql)]
-    (fix-order-bys (parent-method driver inner-query) false)))
+  [driver query]
+  (let [parent-method (get-method sql.qp/preprocess :sql)
+        preprocessed  (parent-method driver query)]
+    (-> preprocessed
+        (update :stages fix-order-bys false)
+        (cond-> (seq (:ctes preprocessed))
+          (update :ctes fix-ctes)))))
 
 ;; SQL server only supports setting holdability at the connection level, not the statement level, as per
 ;; https://docs.microsoft.com/en-us/sql/connect/jdbc/using-holdability?view=sql-server-ver15

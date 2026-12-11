@@ -60,6 +60,7 @@
    [metabase.lib.common :as lib.common]
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.convert.metadata-to-legacy]
+   [metabase.lib.cte :as lib.cte]
    [metabase.lib.database :as lib.database]
    [metabase.lib.dispatch]
    [metabase.lib.drill-thru :as lib.drill-thru]
@@ -113,6 +114,7 @@
    [metabase.lib.schema.util]
    [metabase.lib.segment :as lib.segment]
    [metabase.lib.serialize]
+   [metabase.lib.set-operation :as lib.set-operation]
    [metabase.lib.stage :as lib.stage]
    [metabase.lib.swap :as lib.swap]
    [metabase.lib.table :as lib.table]
@@ -176,6 +178,7 @@
          lib.common/keep-me
          lib.convert/keep-me
          metabase.lib.convert.metadata-to-legacy/keep-me
+         lib.cte/keep-me
          lib.database/keep-me
          metabase.lib.dispatch/keep-me
          lib.drill-thru.column-extract/keep-me
@@ -408,7 +411,19 @@
   split-part
   collate
   integer
-  float])
+  float
+  window
+  row-number
+  rank
+  dense-rank
+  percent-rank
+  cume-dist
+  ntile
+  lag
+  lead
+  first-value
+  last-value
+  nth-value])
 
 ;;; ## Aggregations
 ;;; Aggregations are either "canned" aggregate functions like `Count`, `Sum` and `Max`, or a custom expression written
@@ -1522,6 +1537,18 @@
  [metabase.lib.convert.metadata-to-legacy
   lib-metadata-column->legacy-metadata-column
   lib-metadata-column-key->legacy-metadata-column-key]
+ [lib.cte
+  cte-by-name
+  cte-metadata
+  ctes
+  with-source-cte
+  wrap-as-cte]
+ [lib.set-operation
+  query-for-branch
+  set-operation
+  set-operation?
+  union
+  union-all]
  [lib.database
   database-id]
  [metabase.lib.dispatch

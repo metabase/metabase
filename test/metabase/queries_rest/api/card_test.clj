@@ -25,6 +25,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.metadata.column :as lib.metadata.column]
    [metabase.models.interface :as mi]
    [metabase.native-query-snippets.models.native-query-snippet :as snippet]
    [metabase.notification.api.notification-test :as api.notification-test]
@@ -950,11 +951,9 @@
 (deftest ^:parallel create-card-validation-test
   (testing "POST /api/card"
     (is (=? {:errors {:name                   "value must be a non-blank string."
-                      :dataset_query          "value must be a valid MBQL query."
                       :display                "value must be a non-blank string."
                       :visualization_settings "Value must be a map."}
              :specific-errors {:name                   ["missing required key, received: nil"]
-                               :dataset_query          ["missing required key, received: nil"]
                                :display                ["missing required key, received: nil"]
                                :visualization_settings ["Value must be a map., received: \"ABC\""]}}
             (mt/user-http-request :crowberto :post 400 "card" {:visualization_settings "ABC"})))))
@@ -970,11 +969,9 @@
 (deftest ^:parallel create-card-validation-test-1b
   (testing "POST /api/card"
     (is (=? {:errors {:name          "value must be a non-blank string."
-                      :dataset_query "value must be a valid MBQL query."
                       :parameters    "nullable sequence of parameter must be a map with :id and :type keys"
                       :display       "value must be a non-blank string."}
              :specific-errors {:name          ["missing required key, received: nil"]
-                               :dataset_query ["missing required key, received: nil"]
                                :parameters    ["invalid type, received: \"abc\""]
                                :display       ["missing required key, received: nil"]}}
             (mt/user-http-request :crowberto :post 400 "card" {:visualization_settings {:global {:title nil}}
@@ -6684,6 +6681,211 @@
                             (call-count))))]
           (refuse! 1)
           (is (= (refuse! 2) (refuse! 6))))))))
+
+(defn- orders-habit-analysis
+  "A Habit analysis of the orders table, as a request sends it."
+  []
+  (let [mp         (mt/metadata-provider)
+        base-query (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        column-key (fn [column-name]
+                     (lib.metadata.column/column-unique-key
+                      (m/find-first (comp #{column-name} :name) (lib/returned-columns base-query))))]
+    {:kind              "habit"
+     :base_query        base-query
+     :date_range        "past100years"
+     :columns.person    (column-key "USER_ID")
+     :columns.timestamp (column-key "CREATED_AT")
+     :habit.values      "count"
+     :granularity       "day"}))
+
+(deftest product-analysis-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-model-cleanup [:model/Card]
+      (testing "creating a new product analysis card"
+        (let [mp (mt/metadata-provider)
+              base-query (lib/query mp (lib.metadata/table mp (u/the-id (mt/id :orders))))
+              user-id-column (m/find-first (comp #{"USER_ID"} :name)
+                                           (lib/returned-columns base-query))
+              user-id-field (lib.metadata.column/column-unique-key user-id-column)
+              created-at-field (lib.metadata.column/column-unique-key
+                                (m/find-first (comp #{"CREATED_AT"} :name)
+                                              (lib/returned-columns base-query)))
+              analysis {:kind "habit"
+                        :base_query base-query
+                        :date_range "past100years"
+                        :columns.person user-id-field
+                        :columns.timestamp created-at-field
+                        :habit.values "count"
+                        :granularity "day"}
+              card (-> (card-with-name-and-query (mt/random-name) {})
+                       (dissoc :dataset_query)
+                       (assoc :type "product-analysis"
+                              :product_analysis analysis))
+              {:keys [id] :as response} (mt/user-http-request :rasta :post 200 "card" card)
+              db-card (t2/select-one :model/Card :id id)]
+          (is (=? {:type "product-analysis"
+                   :dataset_query {:lib/type "mbql/query"}
+                   :product_analysis {:kind "habit"
+                                      :columns.person user-id-field
+                                      :columns.timestamp created-at-field
+                                      :habit.values "count"
+                                      :granularity "day"}}
+                  response))
+          (is (=? {:type :product-analysis
+                   :product_analysis {:kind :habit
+                                      :columns.person user-id-field
+                                      :columns.timestamp created-at-field
+                                      :habit.values :count
+                                      :granularity :day}}
+                  db-card))
+          (testing "updating that card"
+            (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
+                                  {:product_analysis (assoc analysis :granularity :week)})
+            (let [db-card2 (t2/select-one :model/Card :id id)]
+              (is (= :week (:granularity (:product_analysis db-card2))))
+              (is (not= (:dataset_query db-card) (:dataset_query db-card2)))
+              (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
+                                    {:name "haha"})
+              (testing "with habit.active"
+                (let [active {:name "something" :conditions [(lib/!= user-id-column 999215)]}
+                      card2 (assoc-in db-card2 [:product_analysis :habit.active] active)
+                      response (mt/user-http-request :crowberto :put 200
+                                                     (str "card/" (:id response)) card2)
+                      db-card3 (t2/select-one :model/Card :id id)]
+                  (is (=? ["expression" {:effective-type "type/Boolean"} "habit.active"]
+                          (-> (:dataset_query response) :stages first :filters second)))
+                  (is (=? [:expression {:effective-type :type/Boolean} "habit.active"]
+                          (-> (:dataset_query db-card3) :stages first :filters second)))
+                  (testing "without a name"
+                    (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
+                                          (assoc-in card2 [:product_analysis :habit.active :name] nil))
+                    (let [habit-active (:habit.active (t2/select-one-fn :product_analysis :model/Card :id id))]
+                      (is (contains? habit-active :name))
+                      (is (nil? (:name habit-active)))))))))
+          (testing "creating a bogus card"
+            (mt/user-http-request :rasta :post 400 "card"
+                                  (assoc-in card [:product_analysis :kind] "determination"))
+            (mt/user-http-request :rasta :post 400 "card"
+                                  (assoc-in card [:product_analysis :date_range]
+                                            "since the dawn of time")))
+          (testing "running a card's query"
+            (is (=? {:row_count 35
+                     :status "completed"}
+                    (mt/user-http-request :crowberto :post 202
+                                          (format "card/%d/query" id)))))
+          (testing "running a card's query in a specific format"
+            (is (= 35
+                   (count (mt/user-http-request :crowberto :post 200
+                                                (format "card/%d/query/json" id)
+                                                {:format_rows true})))))
+          (testing "updating date range affects results"
+            (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
+                                  {:product_analysis (assoc analysis :date_range "past1days")})
+            (is (=? {:row_count 0
+                     :status "completed"}
+                    (mt/user-http-request :crowberto :post 202
+                                          (format "card/%d/query" id))))))))))
+
+(deftest product-analysis-display-settings-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-model-cleanup [:model/Card]
+      (let [;; A column setting's key is JSON, which may hold a `/`.
+            column-setting (keyword "[\"ref\",[\"field\",1,{\"base-type\":\"type/Integer\"}]]")
+            display        {:display.settings {:graph.show_values true
+                                               :graph.goal_value  5
+                                               :column_settings   {column-setting {:number_style "percent"}}}
+                            :display.colors   {:series "#EF8C8C"
+                                               :step.0 "#509EE3"}}
+            analysis       (merge (orders-habit-analysis) display)
+            display-of     (fn [card]
+                             (select-keys (:product_analysis card) (keys display)))
+            created        (mt/user-http-request :crowberto :post 200 "card"
+                                                 (-> (card-with-name-and-query (mt/random-name) {})
+                                                     (dissoc :dataset_query)
+                                                     (assoc :type "product-analysis"
+                                                            :product_analysis analysis)))
+            card-url       (str "card/" (:id created))
+            fetch-display  #(display-of (mt/user-http-request :crowberto :get 200 card-url))]
+        (testing "a new card keeps the display settings, with the keys inside them as they were sent"
+          (is (= display (display-of created)))
+          (is (= display (fetch-display))))
+        (testing "an update replaces them"
+          (let [new-display {:display.settings {:graph.show_values false}
+                             :display.colors   {}}]
+            (is (= new-display
+                   (display-of (mt/user-http-request :crowberto :put 200 card-url
+                                                     {:product_analysis (merge analysis new-display)}))))
+            (is (= new-display (fetch-display)))))
+        (testing "they aren't required"
+          (mt/user-http-request :crowberto :put 200 card-url
+                                {:product_analysis (apply dissoc analysis (keys display))})
+          (is (= {} (fetch-display))))
+        (testing "a color that isn't a string is dropped"
+          (mt/user-http-request :crowberto :put 200 card-url
+                                {:product_analysis (assoc analysis :display.colors {:series 1, :step.0 "#509EE3"})})
+          (is (= {:step.0 "#509EE3"} (:display.colors (fetch-display)))))
+        (testing "they don't change the card's query"
+          (is (=? {:status "completed"}
+                  (mt/user-http-request :crowberto :post 202 (str card-url "/query")))))))))
+
+(defn- create-analysis-card!
+  [analysis]
+  (:id (mt/user-http-request :crowberto :post 200 "card"
+                             (-> (card-with-name-and-query (mt/random-name) {})
+                                 (dissoc :dataset_query)
+                                 (assoc :type "product-analysis"
+                                        :product_analysis analysis)))))
+
+(deftest product-analysis-model-read-matches-schema-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-model-cleanup [:model/Card]
+      (let [card-id  (create-analysis-card! (assoc (orders-habit-analysis)
+                                                   :display.settings {:graph.show_values true}
+                                                   :display.colors   {:series "#EF8C8C"}))
+            analysis (t2/select-one-fn :product_analysis :model/Card :id card-id)]
+        (is (= {"series" "#EF8C8C"} (:display.colors analysis)))
+        (is (nil? (mr/explain :metabase.lib.schema/product-analysis analysis)))))))
+
+(deftest product-analysis-query-metadata-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-model-cleanup [:model/Card]
+      (let [card-id (create-analysis-card! (orders-habit-analysis))]
+        (is (contains? (into #{} (map :id)
+                             (:tables (mt/user-http-request :crowberto :get 200 (format "card/%d/query_metadata" card-id))))
+                       (mt/id :orders)))))))
+
+(deftest product-analysis-revert-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-model-cleanup [:model/Card]
+      (let [first-analysis (assoc (orders-habit-analysis)
+                                  :display.settings {:graph.show_values true}
+                                  :display.colors   {:series "#EF8C8C"})
+            card-id        (create-analysis-card! first-analysis)
+            first-name     (t2/select-one-fn :name :model/Card :id card-id)
+            first-revision (t2/select-one :model/Revision :model "Card" :model_id card-id {:order-by [[:id :asc]]})]
+        (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
+                              {:name             "Weekly"
+                               :product_analysis (assoc (orders-habit-analysis)
+                                                        :granularity      "week"
+                                                        :display.settings {:graph.show_values false}
+                                                        :display.colors   {:series "#000000"})})
+        (mt/user-http-request :crowberto :post 200 "revision/revert"
+                              {:entity "card" :id card-id :revision_id (:id first-revision)})
+        (testing "a revert restores the card's name"
+          (is (= first-name (t2/select-one-fn :name :model/Card :id card-id))))
+        (testing "a revert restores the card's analysis"
+          (is (=? {:kind              :habit
+                   :granularity       :day
+                   :habit.values      :count
+                   :date-range        "past100years"
+                   :columns.person    (:columns.person first-analysis)
+                   :columns.timestamp (:columns.timestamp first-analysis)
+                   :display.settings  {:graph.show_values true}
+                   :display.colors    {"series" "#EF8C8C"}}
+                  (t2/select-one-fn :product_analysis :model/Card :id card-id))))
+        (testing "the restored analysis runs"
+          (is (=? {:status "completed"}
+                  (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id)))))))))
 
 (deftest card-write-entity-id-test
   (testing "PUT and DELETE /api/card/:id accept an entity id"

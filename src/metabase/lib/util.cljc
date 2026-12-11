@@ -1,5 +1,5 @@
 (ns metabase.lib.util
-  (:refer-clojure :exclude [format every? mapv select-keys update-keys some get-in #?(:clj for)])
+  (:refer-clojure :exclude [format every? mapv not-empty select-keys update-keys some get-in #?(:clj for)])
   (:require
    #?@(:clj
        ([potemkin :as p])
@@ -26,7 +26,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [every? mapv select-keys update-keys some get-in dropv #?(:clj for)]]))
+   [metabase.util.performance :refer [every? mapv not-empty select-keys update-keys some get-in dropv #?(:clj for)]]))
 
 #?(:clj
    (set! *warn-on-reflection* true))
@@ -327,15 +327,18 @@
   `stages`. `-1` = the last stage, `-2` = the penultimate stage, etc."
   [query        :- ::legacy-or-mbql5-query
    stage-number :- :int]
-  (let [{:keys [stages]} (pipeline query)
-        stage-number'    (if (neg? stage-number)
-                           (+ (count stages) stage-number)
-                           stage-number)]
-    (when (or (>= stage-number' (count stages))
-              (neg? stage-number'))
-      (throw (ex-info (i18n/tru "Stage {0} does not exist" stage-number)
-                      {:num-stages (count stages)})))
-    stage-number'))
+  (let [{:keys [stages], :as q} (pipeline query)]
+    (when (contains? q :set-operation)
+      (throw (ex-info (i18n/tru "Can''t apply a pipeline operation to a set-operation query. Wrap it as a CTE first.")
+                      {:query q})))
+    (let [stage-number' (if (neg? stage-number)
+                          (+ (count stages) stage-number)
+                          stage-number)]
+      (when (or (>= stage-number' (count stages))
+                (neg? stage-number'))
+        (throw (ex-info (i18n/tru "Stage {0} does not exist" stage-number)
+                        {:num-stages (count stages)})))
+      stage-number')))
 
 (mu/defn previous-stage-number :- [:maybe [:int {:min 0}]]
   "The index of the previous stage, if there is one. `nil` if there is no previous stage."
@@ -405,6 +408,19 @@
         stage-number'               (canonical-stage-index query stage-number)
         stages'                     (apply update (vec stages) stage-number' f args)]
     (assoc query :stages stages')))
+
+(mu/defn query-for-join :- ::lib.schema/query
+  "A workable query whose shape is the stages of `join` executed in the scope of `outer-query`. The join's `:ctes`
+  extend the outer query's, so `:source-cte` refs inside the join resolve against either scope."
+  [outer-query :- ::lib.schema/query
+   join        :- ::lib.schema.join/join]
+  (let [join-cte-names (into #{} (map :cte-name) (:ctes join))
+        visible-outer-ctes (filterv (complement (comp join-cte-names :cte-name)) (:ctes outer-query))
+        all-ctes (into visible-outer-ctes (:ctes join))]
+    (-> outer-query
+        (assoc :stages (:stages join))
+        (dissoc :ctes)
+        (m/assoc-some :ctes (not-empty all-ctes)))))
 
 (mu/defn drop-later-stages :- ::lib.schema/query
   "Drop any stages in the `query` that come after `stage-number`."

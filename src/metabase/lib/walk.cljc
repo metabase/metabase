@@ -3,6 +3,7 @@
   (:refer-clojure :exclude [mapv empty? get-in])
   (:require
    [medley.core :as m]
+   [metabase.lib.cte :as lib.cte]
    [metabase.lib.dispatch :as lib.dispatch]
    [metabase.lib.hierarchy :as lib.hierarchy]
    [metabase.lib.join :as lib.join]
@@ -10,6 +11,7 @@
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.join :as lib.schema.join]
    [metabase.lib.schema.mbql-clause :as lib.schema.mbql-clause]
+   [metabase.lib.set-operation :as lib.set-operation]
    [metabase.lib.util :as lib.util]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -48,9 +50,23 @@
     (walk-items-backward* query path-to-items walk-item-fn f)
     (walk-items-forward*  query path-to-items walk-item-fn f)))
 
+(declare walk-ctes* walk-branches*)
+
 (defn- walk-join* [query path-to-join f opts]
-  (let [path-to-join-stages (conj (vec path-to-join) :stages)
-        query'              (walk-stages* query path-to-join-stages f opts)]
+  (let [base-path (vec path-to-join)
+        path-to-join-stages   (conj base-path :stages)
+        path-to-join-ctes     (conj base-path :ctes)
+        path-to-join-branches (conj base-path :set-operation :branches)
+        query' (cond-> query
+                 (seq (get-in query path-to-join-ctes))
+                 (walk-ctes* path-to-join-ctes f opts))
+        query' (cond-> query'
+                 (not (reduced? query'))
+                 (walk-stages* path-to-join-stages f opts))
+        query' (cond-> query'
+                 (and (not (reduced? query'))
+                      (seq (get-in query' path-to-join-branches)))
+                 (walk-branches* path-to-join-branches f opts))]
     (if (reduced? query')
       query'
       (f query' :lib.walk/join path-to-join))))
@@ -63,10 +79,10 @@
         path-to-joins (conj (vec path-to-stage) :joins)
         ;; only walk joins in MBQL stages, if someone tries to put them in a native stage ignore them since they're
         ;; not allowed there anyway.
-        query'        (if (and (= (:lib/type stage :mbql.stage/mbql) :mbql.stage/mbql)
-                               (seq (get-in query path-to-joins)))
-                        (walk-joins* query path-to-joins f opts)
-                        query)]
+        query' (cond-> query
+                 (and (= (:lib/type stage :mbql.stage/mbql) :mbql.stage/mbql)
+                      (seq (get-in query path-to-joins)))
+                 (walk-joins* path-to-joins f opts))]
     (if (reduced? query')
       query'
       (f query' :lib.walk/stage path-to-stage))))
@@ -74,8 +90,58 @@
 (defn- walk-stages* [query path-to-stages f opts]
   (walk-items* query path-to-stages #(walk-stage* %1 %2 %3 opts) f opts))
 
+(defn- walk-cte* [query path-to-cte f opts]
+  (let [base-path (conj (vec path-to-cte) :query)
+        path-to-cte-body-stages   (conj base-path :stages)
+        path-to-cte-body-ctes     (conj base-path :ctes)
+        path-to-cte-body-branches (conj base-path :set-operation :branches)
+        query' (cond-> query
+                 (seq (get-in query path-to-cte-body-ctes))
+                 (walk-ctes* path-to-cte-body-ctes f opts))
+        query' (cond-> query'
+                 (and (not (reduced? query'))
+                      (seq (get-in query' path-to-cte-body-stages)))
+                 (walk-stages* path-to-cte-body-stages f opts))]
+    (cond-> query'
+      (and (not (reduced? query'))
+           (seq (get-in query' path-to-cte-body-branches)))
+      (walk-branches* path-to-cte-body-branches f opts))))
+
+(defn- walk-ctes* [query path-to-ctes f opts]
+  (walk-items* query path-to-ctes #(walk-cte* %1 %2 %3 opts) f opts))
+
+(defn- walk-branch* [query path-to-branch f opts]
+  (let [base-path (vec path-to-branch)
+        path-to-branch-ctes     (conj base-path :ctes)
+        path-to-branch-stages   (conj base-path :stages)
+        path-to-branch-branches (conj base-path :set-operation :branches)
+        query' (cond-> query
+                 (seq (get-in query path-to-branch-ctes))
+                 (walk-ctes* path-to-branch-ctes f opts))
+        query' (cond-> query'
+                 (and (not (reduced? query'))
+                      (seq (get-in query' path-to-branch-stages)))
+                 (walk-stages* path-to-branch-stages f opts))]
+    (cond-> query'
+      (and (not (reduced? query'))
+           (seq (get-in query' path-to-branch-branches)))
+      (walk-branches* path-to-branch-branches f opts))))
+
+(defn- walk-branches* [query path-to-branches f opts]
+  (walk-items* query path-to-branches #(walk-branch* %1 %2 %3 opts) f opts))
+
 (defn- walk-query* [query f opts]
-  (walk-stages* query [:stages] f opts))
+  (let [query' (cond-> query
+                 (seq (:ctes query))
+                 (walk-ctes* [:ctes] f opts))
+        query' (cond-> query'
+                 (and (not (reduced? query'))
+                      (seq (:stages query')))
+                 (walk-stages* [:stages] f opts))]
+    (cond-> query'
+      (and (not (reduced? query'))
+           (seq (get-in query' [:set-operation :branches])))
+      (walk-branches* [:set-operation :branches] f opts))))
 
 (defn- splice-at-point
   "Splice multiple `new-items` into `m` at `path`.
@@ -209,13 +275,30 @@
    [:= :joins]
    nat-int?])
 
-;;; A path to a specific stage.
+(mr/def ::path.ctes-part
+  [:cat
+   [:= :ctes]
+   nat-int?
+   [:= :query]])
+
+(mr/def ::path.set-op-branches-part
+  [:cat
+   [:= :set-operation]
+   [:= :branches]
+   nat-int?])
+
+(mr/def ::path.descent-part
+  [:alt ::path.ctes-part ::path.set-op-branches-part])
+
+;;; A path to a specific stage, possibly nested inside CTE bodies, set-op branches, and/or joins.
 (mr/def ::stage-path
   [:cat
+   [:* ::path.descent-part]
    ::path.stages-part
    [:*
     [:cat
      ::path.joins-part
+     [:* ::path.descent-part]
      ::path.stages-part]]])
 
 ;; a path to a specific stage OR a specific join.
@@ -232,15 +315,27 @@
    A join path will return `0` for `stage-number`
 
    Lets you use stuff like [[metabase.lib.aggregation/resolve-aggregation]] in combination with [[walk-stages]]."
-  [query      :- ::lib.schema/query
+  [query :- ::lib.schema/query
    stage-path :- ::path]
-  (let [[_stages stage-number & more] stage-path]
-    (if (empty? more)
-      {:query query, :stage-number stage-number}
-      (let [[_joins join-number & more] more
-            join                        (nth (lib.join/joins query stage-number) join-number)
-            query'                      (assoc query :stages (:stages join))]
-        (recur query' (if (empty? more) [:stages 0] more))))))
+  (case (first stage-path)
+    :ctes
+    (let [[_ctes cte-number _query-kw & more] stage-path]
+      (recur (lib.cte/query-for-cte-body query (nth (:ctes query) cte-number))
+             (if (empty? more) [:stages 0] more)))
+
+    :set-operation
+    (let [[_set-op _branches-kw branch-number & more] stage-path
+          branch (nth (-> query :set-operation :branches) branch-number)]
+      (recur (lib.set-operation/query-for-branch query branch)
+             (if (empty? more) [:stages 0] more)))
+
+    :stages
+    (let [[_stages stage-number & more] stage-path]
+      (if (empty? more)
+        {:query query :stage-number stage-number}
+        (let [[_joins join-number & more] more
+              join (nth (lib.join/joins query stage-number) join-number)]
+          (recur (lib.util/query-for-join query join) (if (empty? more) [:stages 0] more)))))))
 
 (mr/def ::walked-clause
   "An MBQL clause, or a literal or keyword (e.g. a temporal unit) argument of one, as [[walk-clause]] visits it."
@@ -328,6 +423,22 @@
       4
       (let [default' (walk-clause* default f)]
         [tag opts if-then-pairs' default']))))
+
+;; `:window` carries a window-spec map as its last arg. Walk the inner call and the clause-valued parts
+;; of the spec (`:partition-by` refs, `:order-by` [expr dir] pairs); leave `:frame` and `:exclude` alone.
+(mu/defmethod walk-subclauses-method :window
+  [[_tag opts inner spec] f]
+  (let [inner-walked (walk-clause* inner f)
+        pb           (:partition-by spec)
+        pb-walked    (some->> pb (mapv #(walk-clause* % f)))
+        ob           (:order-by spec)
+        ob-walked    (some->> ob (mapv (fn [[expr dir]] [(walk-clause* expr f) dir])))]
+    (when (or (not= inner-walked inner) (not= pb-walked pb) (not= ob-walked ob))
+      [:window opts
+       (if (= inner-walked inner) inner inner-walked)
+       (cond-> spec
+         (not= pb-walked pb) (assoc :partition-by pb-walked)
+         (not= ob-walked ob) (assoc :order-by ob-walked))])))
 
 (defn- walk-subclauses [clause f]
   (let [clause' (walk-subclauses-method clause f)]

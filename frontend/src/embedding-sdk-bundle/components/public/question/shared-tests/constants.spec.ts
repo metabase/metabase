@@ -38,6 +38,7 @@ export interface SetupOpts {
   canManageSubscriptions?: boolean;
   isSuperuser?: boolean;
   isModel?: boolean;
+  isProductAnalysis?: boolean;
   notifications?: ReturnType<typeof createMockNotification>[];
   collectionType?: CollectionType;
   tokenFeatures?: Partial<TokenFeatures>;

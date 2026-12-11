@@ -33,9 +33,12 @@ import {
 } from "metabase/dashboard/context/mock-context";
 import * as dashboardSelectors from "metabase/dashboard/selectors";
 import { registerDashboardVisualizations } from "metabase/dashboard/visualizations/register";
+import { mockIsEmbeddingSdk } from "metabase/embedding-sdk/mocks/config-mock";
 import { reinitialize } from "metabase/plugins";
 import { SERVER_ERROR_TYPES } from "metabase/utils/errors";
+import { createSmallMultiplesSeries } from "metabase/visualizations/components/SmallMultiplesVisualization/test-utils";
 import { registerVisualizations } from "metabase/visualizations/register";
+import type { ClickActionsMode } from "metabase/visualizations/types";
 import { loadVisualizationComponents } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -67,6 +70,7 @@ import {
   createMockNumericColumn,
   createMockParameter,
   createMockPlaceholderDashboardCard,
+  createMockProductAnalysis,
   createMockTextDashboardCard,
   createMockTimeline,
   createMockTimelineEvent,
@@ -153,6 +157,7 @@ function setup({
   dashcardMenu,
   withTimelineEvents = false,
   navigateToNewCardFromDashboard = jest.fn(),
+  clickActionMode,
   tokenFeatures,
   ...props
 }: Partial<DashCardProps> &
@@ -163,6 +168,7 @@ function setup({
     | "isEditingParameter"
     | "withTimelineEvents"
     | "navigateToNewCardFromDashboard"
+    | "clickActionMode"
   > & {
     dashboard?: NonNullable<MockDashboardContextProps["dashboard"]>;
     dashcardData?: DashCardDataMap;
@@ -220,6 +226,7 @@ function setup({
       dashboardId={dashboard.id}
       dashboard={dashboard}
       navigateToNewCardFromDashboard={navigateToNewCardFromDashboard}
+      clickActionMode={clickActionMode}
       onChangeLocation={jest.fn()}
       downloadsEnabled={{ results: true }}
       slowCards={{}}
@@ -304,6 +311,34 @@ describe("DashCard", () => {
     expect(within(visualizationRoot).getByText("NAME")).toBeVisible();
     expect(within(visualizationRoot).getByText("Davy Crocket")).toBeVisible();
     expect(within(visualizationRoot).getByText("Daniel Boone")).toBeVisible();
+  });
+
+  it("should show a card without small multiples as one chart", () => {
+    setup();
+    act(() => {
+      jest.runAllTimers();
+    });
+
+    expect(screen.getByTestId("visualization-root")).toBeInTheDocument();
+    expect(screen.queryByTestId("small-multiples")).not.toBeInTheDocument();
+  });
+
+  it("should show a chart per group for a card with small multiples", () => {
+    const { card, data } = createSmallMultiplesSeries();
+    const dashcard = createMockDashboardCard({ card });
+
+    setup({
+      dashcard,
+      dashcardData: {
+        [dashcard.id]: { [card.id]: createMockDataset({ data }) },
+      },
+    });
+    act(() => {
+      jest.runAllTimers();
+    });
+
+    expect(screen.getByTestId("small-multiples")).toBeInTheDocument();
+    expect(screen.getByText("States by plan")).toBeInTheDocument();
   });
 
   it.each([true, false])(
@@ -989,6 +1024,61 @@ describe("DashCard", () => {
       },
     );
 
+    describe("of a product analysis", () => {
+      const card = createMockCard({
+        id: 7,
+        name: "Weekly habit",
+        display: "line",
+        type: "product-analysis",
+        product_analysis: createMockProductAnalysis(),
+        dataset_query: ORDERS_QUERY,
+      });
+      const dashcard = createMockDashboardCard({ card_id: card.id, card });
+      const dataset = createMockDataset({
+        data: createMockDatasetData({
+          cols: [createdAtColumn, countColumn],
+          rows: [["2025-01-01T00:00:00Z", 10]],
+        }),
+      });
+
+      const setupAnalysis = () => {
+        const navigateToNewCardFromDashboard = jest.fn();
+        setup({
+          dashboard: createMockDashboard({ dashcards: [dashcard] }),
+          dashcard,
+          dashcardData: { [dashcard.id]: { [card.id]: dataset } },
+          withMetadata: true,
+          navigateToNewCardFromDashboard,
+        });
+        return { navigateToNewCardFromDashboard };
+      };
+
+      afterEach(() => mockIsEmbeddingSdk(false));
+
+      it("should link the title", async () => {
+        setupAnalysis();
+
+        expect(
+          await screen.findByRole("link", { name: "Weekly habit" }),
+        ).toBeInTheDocument();
+      });
+
+      it("should not open the analysis from its title in the SDK", async () => {
+        await mockIsEmbeddingSdk();
+        const user = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        const { navigateToNewCardFromDashboard } = setupAnalysis();
+
+        await user.click(await screen.findByText("Weekly habit"));
+
+        expect(
+          screen.queryByRole("link", { name: "Weekly habit" }),
+        ).not.toBeInTheDocument();
+        expect(navigateToNewCardFromDashboard).not.toHaveBeenCalled();
+      });
+    });
+
     it("should keep the map title a placeholder link until it is hovered", async () => {
       const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
       const card = createMockCard({
@@ -1168,6 +1258,54 @@ describe("DashCard", () => {
       expect(screen.queryByText(card.name)).not.toBeInTheDocument();
     },
   );
+
+  describe("click actions of a product analysis", () => {
+    beforeAll(() => loadVisualizationComponents(["scalar"]));
+
+    afterEach(() => mockIsEmbeddingSdk(false));
+
+    it("should show click actions in the SDK, though the analysis can't be opened", async () => {
+      await mockIsEmbeddingSdk();
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const card = createMockCard({
+        id: 7,
+        name: "Weekly habit",
+        display: "scalar",
+        type: "product-analysis",
+        product_analysis: createMockProductAnalysis(),
+        dataset_query: ORDERS_QUERY,
+      });
+      const dashcard = createMockDashboardCard({ card_id: card.id, card });
+      const dataset = createMockDataset({
+        data: createMockDatasetData({
+          cols: [createMockNumericColumn({ name: "count" })],
+          rows: [[10]],
+        }),
+      });
+      const clickActionMode: ClickActionsMode = {
+        actionsForClick: () => [
+          {
+            name: "host-action",
+            title: "Host action",
+            section: "custom",
+            buttonType: "horizontal",
+            type: "custom",
+          },
+        ],
+      };
+
+      setup({
+        dashboard: createMockDashboard({ dashcards: [dashcard] }),
+        dashcard,
+        dashcardData: { [dashcard.id]: { [card.id]: dataset } },
+        withMetadata: true,
+        clickActionMode,
+      });
+      await user.click(await screen.findByTestId("scalar-value"));
+
+      expect(await screen.findByText("Host action")).toBeInTheDocument();
+    });
+  });
 
   describe("visualizer dashcard download permissions", () => {
     const sourceCard = createMockCard({

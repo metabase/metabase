@@ -41,6 +41,14 @@
 
 (defmethod sql.qp/quote-style :clickhouse [_] ::clickhouse)
 
+;; ClickHouse rejects plain `UNION` without a `union_default_mode` setting — it requires `UNION ALL` or
+;; `UNION DISTINCT`.
+(defmethod sql.qp/set-operation-honeysql-op :clickhouse
+  [_driver op]
+  (case op
+    :union :union-distinct
+    op))
+
 ;; without try, there might be test failures when QP is not yet initialized
 ;; e.g., when a test is preparing the dataset
 (defn- get-report-timezone-id-safely

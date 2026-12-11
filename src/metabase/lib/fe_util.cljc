@@ -943,7 +943,11 @@
      (for [stage     (:stages query-or-join)
            join      (:joins stage)
            dependent (query-dependents metadata-providerable join)]
-       dependent))))
+       dependent)
+     (mapcat #(query-dependents metadata-providerable (:query %))
+             (:ctes query-or-join))
+     (mapcat #(query-dependents metadata-providerable %)
+             (-> query-or-join :set-operation :branches)))))
 
 (def ^:private DependentItem
   [:and

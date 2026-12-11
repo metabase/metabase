@@ -176,6 +176,12 @@
   [query]
   query)
 
+;;; CTE definitions stay in MBQL 5 form even inside legacy queries — the legacy `::ctes` schema references the MBQL 5
+;;; definition, so there's no "legacy CTE" shape to convert to or from.
+(defmethod ->mbql5 :mbql/cte
+  [cte]
+  cte)
+
 (def ^:private legacy-default-join-alias
   "In legacy MBQL, join `:alias` was optional, and if unspecified, this was the default alias used. In reality all joins
   normally had an explicit `:alias` since the QB would generate one and you generally need one to do useful things

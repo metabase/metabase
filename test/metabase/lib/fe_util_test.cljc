@@ -1130,6 +1130,46 @@
                {:type :native-query-snippet :id 20}]
               (lib/dependent-metadata query nil :question))))))
 
+(deftest ^:parallel dependent-metadata-cte-and-set-op-test
+  (let [table-deps (fn [query]
+                     (into #{} (comp (filter #(= (:type %) :table))
+                                     (map :id))
+                           (lib/dependent-metadata query nil :question)))
+        orders-table-deps #{(meta/id :orders) (meta/id :people) (meta/id :products)}]
+    (testing "dependencies inside a CTE body are reported"
+      (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                      (lib/wrap-as-cte "orders_cte"))]
+        (is (= orders-table-deps (table-deps query)))))
+    (testing "dependencies inside each set-op branch are reported"
+      (let [orders-id  (m/find-first #(= (:name %) "ID")
+                                     (lib/returned-columns (lib/query meta/metadata-provider
+                                                                      (meta/table-metadata :orders))))
+            reviews-id (m/find-first #(= (:name %) "ID")
+                                     (lib/returned-columns (lib/query meta/metadata-provider
+                                                                      (meta/table-metadata :reviews))))
+            orders-1   (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                           (lib/with-fields [(lib/ref orders-id)]))
+            reviews    (-> (lib/query meta/metadata-provider (meta/table-metadata :reviews))
+                           (lib/with-fields [(lib/ref reviews-id)]))
+            both       (lib/union-all [orders-1 reviews])]
+        (is (= (conj orders-table-deps (meta/id :reviews))
+               (table-deps both)))))
+    (testing "dependencies inside a set-op's branches inside a CTE body are reported"
+      (let [orders-id  (m/find-first #(= (:name %) "ID")
+                                     (lib/returned-columns (lib/query meta/metadata-provider
+                                                                      (meta/table-metadata :orders))))
+            reviews-id (m/find-first #(= (:name %) "ID")
+                                     (lib/returned-columns (lib/query meta/metadata-provider
+                                                                      (meta/table-metadata :reviews))))
+            orders-1   (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                           (lib/with-fields [(lib/ref orders-id)]))
+            reviews    (-> (lib/query meta/metadata-provider (meta/table-metadata :reviews))
+                           (lib/with-fields [(lib/ref reviews-id)]))
+            wrapped    (-> (lib/union-all [orders-1 reviews])
+                           (lib/wrap-as-cte "both"))]
+        (is (= (conj orders-table-deps (meta/id :reviews))
+               (table-deps wrapped)))))))
+
 (deftest ^:parallel recursive-snippet-dependencies-test
   (testing "Recursive snippet dependencies should be resolved"
     (let [metadata-provider (lib.tu/mock-metadata-provider

@@ -1,10 +1,12 @@
 import { createMockMetadata } from "__support__/metadata";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import type { ProductAnalysis } from "metabase-types/api";
 import {
   createMockColumn,
   createMockDatasetData,
   createMockParameter,
+  createMockProductAnalysis,
 } from "metabase-types/api/mocks";
 import {
   ORDERS,
@@ -403,6 +405,24 @@ describe("Question", () => {
         });
         expect(
           underlyingDataQuestion.isDirtyComparedTo(orders_count_question),
+        ).toBe(true);
+      });
+
+      it("changing the product analysis makes the question dirty", () => {
+        const getQuestion = (analysis: ProductAnalysis) =>
+          new Question(
+            { ...orders_count_card, product_analysis: analysis },
+            metadata,
+          );
+        const original = getQuestion(createMockProductAnalysis());
+
+        expect(
+          getQuestion(createMockProductAnalysis()).isDirtyComparedTo(original),
+        ).toBe(false);
+        expect(
+          getQuestion(
+            createMockProductAnalysis({ granularity: "week" }),
+          ).isDirtyComparedTo(original),
         ).toBe(true);
       });
 

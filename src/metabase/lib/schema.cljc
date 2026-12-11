@@ -6,7 +6,7 @@
   Some primitives below are duplicated from [[metabase.util.malli.schema]] since that's not `.cljc`. Other stuff is
   copied from [[metabase.legacy-mbql.schema]] so this can exist completely independently; hopefully at some point in the
   future we can deprecate that namespace and eventually do away with it entirely."
-  (:refer-clojure :exclude [ref every? some select-keys empty? get-in])
+  (:refer-clojure :exclude [ref every? some select-keys empty? get-in update-keys])
   (:require
    [medley.core :as m]
    [metabase.lib.options :as lib.options]
@@ -37,7 +37,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [every? select-keys some empty? get-in]]))
+   [metabase.util.performance :refer [every? select-keys some empty? get-in update-keys]]))
 
 (comment metabase.lib.schema.expression.arithmetic/keep-me
          metabase.lib.schema.expression.conditional/keep-me
@@ -367,12 +367,10 @@
      [:order-by           {:optional true} [:ref ::order-by/order-bys]]
      [:source-table       {:optional true} [:ref ::id/table]]
      [:source-card        {:optional true} [:ref ::id/card]]
+     [:source-cte         {:optional true} [:ref ::common/uuid]]
      [:page               {:optional true} [:ref ::page]]
      [:limit              {:optional true} nat-int?]
      [:pivot              {:optional true} [:ref ::pivot]]]]
-   [:fn
-    {:error/message "A query must have exactly one of :source-table or :source-card"}
-    (complement (comp #(= (count %) 1) #{:source-table :source-card}))]
    [:ref ::stage.valid-refs]
    [:ref ::stage.page-and-limit-are-mutually-exclusive]
    (common/disallowed-keys
@@ -401,7 +399,7 @@
         ((some-fn :lib/type #(get % "lib/type")) stage)
         stage
 
-        ((some-fn :source-table :source-card) stage)
+        ((some-fn :source-table :source-card :source-cte) stage)
         (assoc stage :lib/type :mbql.stage/mbql)
 
         (:native stage)
@@ -440,8 +438,10 @@
            :json-schema   {}}
    [:mbql.stage/native [:fn {:error/message "Initial native stage"} map?]]
    [:mbql.stage/mbql   [:fn
-                        {:error/message "Initial MBQL stage must have either :source-table or :source-card (but not both)"}
-                        (some-fn :source-table :source-card)]]])
+                        {:error/message "Initial MBQL stage must have exactly one of :source-table, :source-card, or :source-cte"}
+                        (fn [stage]
+                          (= 1 (count (filter #(contains? stage %)
+                                              [:source-table :source-card :source-cte]))))]]])
 
 (mr/def ::stage.additional
   [:multi {:dispatch      lib-type
@@ -449,8 +449,8 @@
            :json-schema   {}}
    [:mbql.stage/native (mu/never {:error/message "Native stages are only allowed as the first stage of a query or join."})]
    [:mbql.stage/mbql   [:fn
-                        {:error/message "Only the initial stage of a query can have a :source-table or :source-card"}
-                        (complement (some-fn :source-table :source-card))]]])
+                        {:error/message "Only the initial stage of a query can have a :source-table, :source-card, or :source-cte"}
+                        (complement (some-fn :source-table :source-card :source-cte))]]])
 
 (defn- visible-join-alias?-fn
   "Apparently you're allowed to use a join alias for a join that appeared in any previous stage or the current stage, or
@@ -528,6 +528,36 @@
     [:* [:schema [:ref ::stage.additional]]]]
    [:ref ::stages.valid-refs]])
 
+(mr/def ::cte-definition
+  "One named common table expression. `:cte-name` is the alias the compiler emits for this CTE."
+  [:map
+   {:closed true}
+   [:lib/type [:= {:decode/normalize common/normalize-keyword} :mbql/cte]]
+   [:lib/uuid [:ref ::common/uuid]]
+   [:cte-name [:ref ::common/non-blank-string]]
+   [:query    [:ref ::query.map]]])
+
+(mr/def ::ctes
+  [:and
+   [:sequential [:ref ::cte-definition]]
+   [:fn
+    {:error/message "`:cte-name` must be unique within one `:ctes` vector"}
+    (fn [ctes]
+      (or (empty? ctes)
+          (apply distinct? (map :cte-name ctes))))]])
+
+(mr/def ::set-operation.op
+  "SQL set operation."
+  ;; :intersect, :except can be added later
+  [:enum {:decode/normalize common/normalize-keyword} :union-all :union])
+
+(mr/def ::set-operation
+  "A composite of branch queries combined with a \"set\" operation."
+  [:map
+   {:closed true}
+   [:op       [:ref ::set-operation.op]]
+   [:branches [:sequential {:min 1} [:ref ::query]]]])
+
 (defn- normalize-query [query]
   (when-let [query (common/normalize-map query)]
     (reduce-kv (fn [query k v]
@@ -536,6 +566,7 @@
                                    (nil? v) (dissoc k))
                    (:constraints
                     :create-row
+                    :ctes
                     :info
                     :middleware
                     :parameters
@@ -561,6 +592,7 @@
 
 (defn- encode-query-for-hashing [query]
   (let [keys-for-hashing #{:constraints
+                           :ctes
                            :database
                            :destination-database/id
                            :impersonation/role
@@ -698,7 +730,9 @@
    [:database {:optional true} [:multi {:dispatch (partial = id/saved-questions-virtual-database-id)}
                                 [true  ::id/saved-questions-virtual-database]
                                 [false ::id/database]]]
-   [:stages   [:ref ::stages]]
+   [:ctes {:optional true} [:ref ::ctes]]
+   [:stages        {:optional true} [:ref ::stages]]
+   [:set-operation {:optional true} [:ref ::set-operation]]
    [:parameters {:optional true} [:ref ::lib.schema.parameter/parameters]]
    ;;
    ;; OPTIONS
@@ -778,6 +812,9 @@
    query-map
    ;;
    ;; CONSTRAINTS
+   [:fn
+    {:error/message "A query must have exactly one of :stages or :set-operation"}
+    (fn [q] (= 1 (count (filter #(contains? q %) [:stages :set-operation]))))]
    [:ref ::lib.schema.util/unique-uuids]
    [:ref ::pivot-only-on-last-stage]
    (common/disallowed-keys
@@ -822,3 +859,27 @@
   [:and
    [:ref ::query]
    [:fn {:error/message "native-only query"} native-only-query?]])
+
+(mr/def ::product-analysis
+  [:map {:closed true}
+   [:kind [:enum {:decode/normalize keyword} :habit]]
+   [:base-query ::query]
+   [:date-range :string]
+   [:columns.person :string]
+   [:columns.timestamp :string]
+   [:habit.active {:optional true} [:maybe [:map
+                                            [:name [:maybe :string]]
+                                            [:conditions [:sequential {:min 1}
+                                                          ::expression/boolean]]]]]
+   [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
+   [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]
+   [:breakout {:optional true} [:maybe ::breakout]]
+   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
+   ;; analysis's color slot.
+   [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
+   [:display.colors {:optional true} [:map-of
+                                      ;; The keys are color slot names like "series", so they are strings. The
+                                      ;; Card model reads its JSON with keyword keys, so without this an analysis
+                                      ;; with a picked color wouldn't match its own schema once it's read.
+                                      {:decode/normalize #(cond-> % (map? %) (update-keys common/normalize-string-key))}
+                                      :string :string]]])
