@@ -46,7 +46,8 @@
 (deftest ^:parallel ->applicable-models-test-2
   (testing "optional filters will return intersection of support models and provided models\n"
     (testing "created by"
-      (is (= #{"dashboard" "dataset" "document" "exploration" "action" "card" "metric" "measure" "segment"}
+      (is (= #{"dashboard" "dataset" "document" "exploration" "action" "card"
+               "metric" "measure" "segment" "product-analysis"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
                      {:created-by #{1}}))))
@@ -56,7 +57,8 @@
                      {:models #{"dashboard" "dataset" "table"}
                       :created-by #{1}})))))
     (testing "created at"
-      (is (= (cond-> #{"dashboard" "table" "dataset" "document" "exploration" "collection" "database" "action" "card"
+      (is (= (cond-> #{"dashboard" "table" "dataset" "document" "exploration"
+                       "collection" "product-analysis" "database" "action" "card"
                        "metric" "transform" "measure"}
                config/ee-available? (conj "data-app"))
              (search.filter/search-context->applicable-models
@@ -68,7 +70,7 @@
                      {:models #{"dashboard" "dataset" "table"}
                       :created-at "past3days"})))))
     (testing "verified"
-      (is (= #{"dashboard" "dataset" "card" "metric"}
+      (is (= #{"dashboard" "dataset" "card" "metric" "product-analysis"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
                      {:verified true}))))
@@ -78,7 +80,7 @@
                      {:models   #{"dashboard" "dataset" "table"}
                       :verified true})))))
     (testing "last edited by"
-      (is (= #{"dashboard" "dataset" "card" "metric"}
+      (is (= #{"dashboard" "dataset" "card" "metric" "product-analysis"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
                      {:last-edited-by #{1}}))))
@@ -88,7 +90,7 @@
                      {:models         #{"dashboard" "dataset" "table"}
                       :last-edited-by #{1}})))))
     (testing "last edited at"
-      (is (= #{"dashboard" "dataset" "action" "metric" "card"}
+      (is (= #{"dashboard" "dataset" "action" "metric" "card" "product-analysis"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
                      {:last-edited-at "past3days"}))))
@@ -98,7 +100,7 @@
                      {:models   #{"dashboard" "dataset" "table"}
                       :last-edited-at "past3days"})))))
     (testing "search native query"
-      (is (= #{"dataset" "action" "card" "metric" "transform"}
+      (is (= #{"dataset" "action" "card" "metric" "transform" "product-analysis"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
                      {:search-native-query true})))))))

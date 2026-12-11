@@ -37,6 +37,7 @@
              ;; - cost (e.g. large text payloads and native-query parsing for cards)
              "table"
              "metric"
+             "product-analysis"
              "card"
              "dataset"
              ;; These can easily dwarf the cardinality of other entities, hence being dead last.

@@ -50,6 +50,7 @@
   `no_models` is for nilling out the set because a nil model set is actually the total model set"
   #{"action"
     "card"                              ; SavedQuestion
+    "product-analysis"
     "dataset"                           ; Model. TODO : update this
     "document"
     "exploration"
