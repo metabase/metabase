@@ -5,6 +5,7 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.app-db.connection :as mdb.connection]
    [metabase.driver :as driver]
    [metabase.events.core :as events]
    [metabase.permissions.data-permissions :as data-perms]
@@ -548,8 +549,13 @@
   [driver dbdef]
   (initialize/initialize-if-needed! :plugins :db)
   (let [dbdef (tx/get-dataset-definition dbdef)]
-    (or
-     (when-let [existing-database (get-existing-database-with-read-lock driver dbdef)]
-       (reload-data-if-needed! driver dbdef existing-database)
-       existing-database)
-     (create-and-sync-database-with-write-lock! driver dbdef))))
+    ;; The first caller can be inside a test's app DB transaction, often a `:rollback-only` one. Creating the Database
+    ;; there would hide it from other threads until that transaction ends, roll it back afterwards, and hold its row
+    ;; locks while another thread creates it again, so look it up and create it on a connection of its own.
+    (#'mdb.connection/call-outside-transaction
+     (fn []
+       (or
+        (when-let [existing-database (get-existing-database-with-read-lock driver dbdef)]
+          (reload-data-if-needed! driver dbdef existing-database)
+          existing-database)
+        (create-and-sync-database-with-write-lock! driver dbdef))))))
