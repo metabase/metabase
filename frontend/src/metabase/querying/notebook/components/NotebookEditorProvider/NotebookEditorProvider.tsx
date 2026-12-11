@@ -26,6 +26,7 @@ const NotebookEditorContext = createContext<NotebookEditorContextValue | null>(
 
 type NotebookEditorProviderProps = {
   rootRef?: RefObject<HTMLElement | null>;
+  sidePanelContainer?: HTMLElement | null;
   children: ReactNode;
 };
 
@@ -35,6 +36,7 @@ type NotebookEditorProviderProps = {
  */
 export function NotebookEditorProvider({
   rootRef,
+  sidePanelContainer = null,
   children,
 }: NotebookEditorProviderProps) {
   const [activeEditor, setActiveEditor] = useState<NotebookEditor | null>(null);
@@ -97,8 +99,16 @@ export function NotebookEditorProvider({
       closeEditor,
       setIsDirty,
       runAfterDiscard,
+      sidePanelContainer,
     }),
-    [activeEditor, openEditor, closeEditor, setIsDirty, runAfterDiscard],
+    [
+      activeEditor,
+      openEditor,
+      closeEditor,
+      setIsDirty,
+      runAfterDiscard,
+      sidePanelContainer,
+    ],
   );
 
   return (

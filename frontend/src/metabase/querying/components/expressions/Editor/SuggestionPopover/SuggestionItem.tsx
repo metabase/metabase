@@ -3,9 +3,10 @@ import { type MouseEvent, useEffect, useRef } from "react";
 
 import { QueryColumnInfoIcon } from "metabase/common/components/MetadataInfo/QueryColumnInfoIcon";
 import {
+  EXPRESSION_LIST_COMPLETION_TYPE,
   type ExpressionSuggestion,
   type FunctionSummaryOptions,
-  getFunctionSummary,
+  getShortSummary,
 } from "metabase/querying/expressions";
 import { Box, Flex, Icon } from "metabase/ui";
 import { isEmpty } from "metabase/utils/validate";
@@ -53,7 +54,7 @@ export function SuggestionItem({
   const description =
     column?.source ??
     (!isEmpty(option.clauseName)
-      ? getFunctionSummary(option.clauseName, { database, reportTimezone })
+      ? getShortSummary(option.clauseName, { database, reportTimezone })
       : undefined);
   const hasDescription = !isEmpty(description);
 
@@ -77,7 +78,10 @@ export function SuggestionItem({
         gap="sm"
         miw={0}
         flex={hasDescription ? "0 0 12.5rem" : 1}
-        className={cx(S.name, { [S.columnName]: !isEmpty(column) })}
+        className={cx(S.name, {
+          [S.columnName]: !isEmpty(column),
+          [S.textName]: option.type === EXPRESSION_LIST_COMPLETION_TYPE,
+        })}
       >
         {!isEmpty(option.column) && (
           <QueryColumnInfoIcon
