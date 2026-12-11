@@ -43,12 +43,21 @@
   [scope]
   (every? api-scope/registered-scope? (api-scope/parse-scopes scope)))
 
-(defn registered-scopes-only
-  "The space-delimited `scope` string with every scope that is not registered via
-  [[metabase.api-scope.core/defscope]] removed, keeping the requested order, or nil when none remain."
+(defn- grantable-scope?
+  "True when `scope` is registered via [[metabase.api-scope.core/defscope]] and a token can use it. An `agent:` scope
+  qualifies only when MCP accepts it. The other `agent:` scopes gate Metabot tools, and the Agent API endpoints that
+  accepted some of them were removed in 0.67, so a client registered before then can still ask for one."
+  [scope]
+  (and (api-scope/registered-scope? scope)
+       (or (not (str/starts-with? scope "agent:"))
+           (contains? (set (mcp/v2-scopes)) scope))))
+
+(defn grantable-scopes-only
+  "The space-delimited `scope` string with every scope that is not [[grantable-scope?]] removed, keeping the requested
+  order, or nil when none remain."
   [scope]
   (some->> (str/split (str scope) #"\s+")
-           (filter api-scope/registered-scope?)
+           (filter grantable-scope?)
            seq
            (str/join " ")))
 

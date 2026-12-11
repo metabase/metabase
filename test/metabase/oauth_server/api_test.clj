@@ -1816,9 +1816,9 @@
             (consent! (authorize! dynamic-id 200))))))))
 
 (defn- first-non-mcp-default-scope
-  "A registered scope that the MCP surface does not accept."
+  "A grantable scope that the MCP surface does not accept."
   []
-  "agent:question:create")
+  "data-apps:base")
 
 (defn- do-with-non-mcp-scope-in-ceiling
   "Call `thunk` with [[first-non-mcp-default-scope]] added to the default grant ceiling. The ceiling holds only the MCP
@@ -1940,11 +1940,11 @@
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (let [client-id (:client_id (create-test-client!
-                                     {:scopes ["agent:question:create" "agent:sql:execute"]}))
+                                     {:scopes ["mb:full" "data-apps:base"]}))
               response  (authorize-request! 400
                                             :client_id     client-id
-                                            ;; both are v1-only: the v2 resource accepts neither
-                                            :scope         "agent:question:create agent:sql:execute"
+                                            ;; both are REST scopes: the MCP resource accepts neither
+                                            :scope         "mb:full data-apps:base"
                                             :redirect_uri  "https://example.com/callback"
                                             :response_type "code"
                                             :resource      (str "http://localhost:3000" (mcp/mcp-canonical-path))
@@ -1990,9 +1990,12 @@
                   ["mb:full" "agent:table:read"] "agent:table:read mb:full" nil
                   "mb:full" ["agent:table:read"]]
                  ["several survivors, keeping the requested order"
-                  ["mb:full" "agent:question:create" "agent:table:read"]
-                  "agent:table:read mb:full agent:question:create" nil
-                  "mb:full agent:question:create" ["agent:table:read"]]
+                  ["mb:full" "data-apps:base" "agent:table:read"]
+                  "agent:table:read mb:full data-apps:base" nil
+                  "mb:full data-apps:base" ["agent:table:read"]]
+                 ["a scope of the Agent API removed in 0.67"
+                  ["mb:full" "agent:question:create"] "agent:question:create mb:full" nil
+                  "mb:full" ["agent:question:create"]]
                  ["a resource indicator narrowing the survivors further"
                   ["agent:content:read" "agent:question:create" "agent:table:read"]
                   "agent:table:read agent:content:read agent:question:create"
@@ -2013,6 +2016,25 @@
               (doseq [scope absent]
                 (is (not (str/includes? body scope))
                     "a dropped scope is nowhere on the consent page")))))))))
+
+(deftest authorize-drops-removed-agent-api-scopes-before-choosing-resource-test
+  (testing "A client registered before 0.67 can ask for an MCP scope and a scope of the removed Agent API, with no
+            resource indicator. The Agent API scope is dropped before the resource is chosen, so the request gets the
+            MCP resource and keeps the MCP scope. Without the drop it is a REST request: the MCP scope goes and the user
+            is asked for a scope no endpoint accepts."
+    (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [client-id (:client_id (create-test-client! {:scopes ["agent:content:read" "agent:question:create"]}))
+              body      (:body (authorize-request! 200
+                                                   :client_id     client-id
+                                                   :redirect_uri  "https://example.com/callback"
+                                                   :response_type "code"
+                                                   :scope         "agent:content:read agent:question:create"
+                                                   :state         "test-state"))]
+          (is (= "agent:content:read" (extract-hidden-field "scope" body)))
+          (is (= (mcp-resource-uri) (extract-hidden-field "resource" body)))
+          (is (not (str/includes? body "agent:question:create")))
+          (is (not (str/includes? body "Create saved questions"))))))))
 
 (deftest authorize-dropping-unregistered-scopes-never-widens-test
   (testing "GHY-4542: dropping an unregistered scope must narrow the grant, never widen it. `*` is honored as a

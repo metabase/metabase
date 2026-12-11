@@ -189,7 +189,7 @@
        (authorization-server-metadata-url)))
 
 (defn- no-supported-scopes-description
-  "The `error_description` for an authorization request in which no requested scope is registered."
+  "The `error_description` for an authorization request in which no requested scope is grantable."
   []
   (str "None of the requested scopes are supported. Request only scopes listed in scopes_supported at "
        (authorization-server-metadata-url)))
@@ -567,9 +567,9 @@
                :error_description (error-description data invalid-token-request-description)}}))
 
 (defn- scope-to-grant
-  "The scope a parsed authorization request may be granted: its requested scopes filtered to the registered ones,
-  then narrowed to the `resource` indicator it names (none means REST). Throws `ex-info` carrying `:oauth-error` and
-  `:error-description` when the request names no scope, when none of its scopes are registered, when none of them
+  "The scope a parsed authorization request may be granted: its requested scopes filtered to the grantable ones (see
+  [[oauth-server/grantable-scopes-only]]), then narrowed to the `resource` indicator it names (none means REST). Throws `ex-info` carrying `:oauth-error` and
+  `:error-description` when the request names no scope, when none of its scopes are grantable, when none of them
   survive narrowing, or when incompatible resources are requested.
 
   Applied by the consent page, the decision endpoint, and a refresh that names a `scope`. The consent form's
@@ -591,9 +591,9 @@
         ;; honor `*` or `agent:*` as a wildcard grant, so one must never survive. Dropping rather than refusing (RFC
         ;; 6749 section 3.3) keeps a client that still holds a since-deprecated scope able to re-authorize, and the
         ;; refusal would reach a browser tab rather than the client program. Filtered before narrowing, so this filter
-        ;; does not depend on `resource`.
-        registered (or (oauth-server/registered-scopes-only (:scope parsed))
-                       (throw (ex-info "no requested scope is a registered scope"
+        ;; does not depend on `resource`. The same filter drops the scopes of the Agent API removed in 0.67.
+        registered (or (oauth-server/grantable-scopes-only (:scope parsed))
+                       (throw (ex-info "no requested scope is a grantable scope"
                                        {:oauth-error       "invalid_scope"
                                         :error-description (no-supported-scopes-description)})))]
     (or (narrow-scope-to-resource (:resource parsed) registered)
@@ -604,11 +604,11 @@
 
 (defn- with-default-mcp-resource
   "The `request` map of `:scope` and `:resource`, with the MCP server's resource indicator as its `:resource` when it
-  names none and every registered scope it asks for is an MCP scope.
+  names none and every grantable scope it asks for is an MCP scope.
   Returns the map unchanged otherwise, and when no Site URL is set."
   [request]
   (let [mcp-resource (oauth-server/mcp-resource-url)
-        scopes       (scope-tokens (oauth-server/registered-scopes-only (:scope request)))]
+        scopes       (scope-tokens (oauth-server/grantable-scopes-only (:scope request)))]
     (cond-> request
       (and (empty? (:resource request))
            mcp-resource
@@ -616,9 +616,9 @@
            (every? (set (mcp/v2-scopes)) scopes))
       ;; Some MCP clients, Microsoft Copilot Studio among them, never send `resource`. Without this, [[scope-to-grant]]
       ;; reads the request as one for a REST token and drops every MCP scope, leaving nothing to grant. A request that
-      ;; also asks for a registered non-MCP scope stays a REST request, so MCP and REST tokens stay separate. A scope
-      ;; Metabase no longer registers, such as the retired `agent:table:read`, does not count, so a request for it
-      ;; alongside MCP scopes gets the MCP resource.
+      ;; also asks for a grantable non-MCP scope stays a REST request, so MCP and REST tokens stay separate. A scope
+      ;; that is not grantable, such as the retired `agent:table:read` or a scope of the Agent API removed in 0.67, does
+      ;; not count, so a request for it alongside MCP scopes gets the MCP resource.
       (assoc :resource [mcp-resource]))))
 
 (defn- refreshable-token
@@ -668,7 +668,7 @@
     (let [body         (dissoc body :scope)
           stored       (when (empty? resource)
                          (some->> (not-empty refresh_token) (oidc.store/get-refresh-token (:token-store provider))))
-          ;; Not [[with-default-mcp-resource]], which looks only at the registered scopes.
+          ;; Not [[with-default-mcp-resource]], which looks only at the grantable scopes.
           mcp-resource (when (and stored
                                   (empty? (:resource stored))
                                   (seq (:scope stored))
