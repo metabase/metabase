@@ -15,6 +15,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import { createMockNotebookStep } from "../../test-utils";
+import { NotebookEditorProvider } from "../NotebookEditorProvider";
 
 import { FilterStep } from "./FilterStep";
 
@@ -59,15 +60,17 @@ function setup(step = createMockNotebookStep()) {
   const updateQuery = jest.fn();
 
   renderWithProviders(
-    <FilterStep
-      step={step}
-      stageIndex={step.stageIndex}
-      query={step.query}
-      color="core-filter"
-      isLastOpened={false}
-      reportTimezone="UTC"
-      updateQuery={updateQuery}
-    />,
+    <NotebookEditorProvider>
+      <FilterStep
+        step={step}
+        stageIndex={step.stageIndex}
+        query={step.query}
+        color="core-filter"
+        isLastOpened={false}
+        reportTimezone="UTC"
+        updateQuery={updateQuery}
+      />
+    </NotebookEditorProvider>,
   );
 }
 
@@ -105,7 +108,11 @@ function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
     );
   }
 
-  renderWithProviders(<FilterStepWithQueryUpdates />);
+  renderWithProviders(
+    <NotebookEditorProvider>
+      <FilterStepWithQueryUpdates />
+    </NotebookEditorProvider>,
+  );
 
   function getRecentQuery(): Lib.Query {
     expect(onQueryChange).toHaveBeenCalled();

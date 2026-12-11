@@ -4,7 +4,7 @@ import type { NotebookStep } from "../../types";
 
 export type NotebookEditorTarget =
   | { type: "new" }
-  | { type: "edit"; clause: Lib.ExpressionClause };
+  | { type: "edit"; clause: Lib.Expressionable };
 
 export type NotebookEditor = {
   stepId: NotebookStep["id"];

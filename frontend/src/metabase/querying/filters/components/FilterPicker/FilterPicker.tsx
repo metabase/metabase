@@ -15,6 +15,11 @@ import {
   ExpressionWidgetHeader,
 } from "../../../components/expressions";
 import { prefetchExpressionWidget } from "../../../components/expressions/ExpressionWidget";
+import {
+  FormulaDraftPopover,
+  prefetchFormulaDraftPopover,
+} from "../../../components/expressions/FormulaDraftEditor/lazy";
+import { isCustomExpressionFilter } from "../../utils/custom-filter";
 
 import {
   FilterColumnPicker,
@@ -38,6 +43,8 @@ export type FilterPickerProps = {
   onClose?: () => void;
   onBack?: () => void;
   readOnly?: boolean;
+  /** Edits a custom filter in the formula editor, in place of the expression widget. */
+  withFormulaEditor?: boolean;
 } & Pick<
   FilterColumnPickerProps,
   "withColumnItemIcon" | "withColumnGroupIcon" | "withCustomExpression"
@@ -56,6 +63,7 @@ export function FilterPicker({
   withColumnGroupIcon,
   withCustomExpression,
   readOnly,
+  withFormulaEditor = false,
 }: FilterPickerProps) {
   const [filter, setFilter] = useState(initialFilter);
   const [column, setColumn] = useState(
@@ -103,8 +111,11 @@ export function FilterPicker({
   // list, and switching in a transition, keeps this list on screen until the whole
   // widget is ready, so it appears complete rather than as a shell that fills in.
   useEffect(() => {
+    if (withFormulaEditor) {
+      prefetchFormulaDraftPopover();
+    }
     prefetchExpressionWidget();
-  }, []);
+  }, [withFormulaEditor]);
 
   const handleExpressionSelect = (clause?: Lib.DefinedClauseName) => {
     setInitialExpressionClause(clause ?? null);
@@ -131,6 +142,28 @@ export function FilterPicker({
     },
     [onSelect, onClose],
   );
+
+  const isEditingFilterFormula =
+    withFormulaEditor &&
+    !readOnly &&
+    filter != null &&
+    initialExpressionClause === null;
+
+  if (isEditingExpression && isEditingFilterFormula) {
+    return (
+      <FormulaDraftPopover
+        query={query}
+        stageIndex={stageIndex}
+        expressionMode="filter"
+        clause={filter}
+        availableColumns={availableColumns}
+        header={<ExpressionWidgetHeader onBack={closeExpressionEditor} />}
+        onApply={onSelect}
+        onCancel={closeExpressionEditor}
+        onClose={onClose ?? closeExpressionEditor}
+      />
+    );
+  }
 
   if (isEditingExpression) {
     return (
@@ -194,9 +227,5 @@ function isExpressionEditorInitiallyOpen(
   stageIndex: number,
   filter?: Lib.FilterClause,
 ) {
-  return (
-    filter != null &&
-    !Lib.isStandardFilter(query, stageIndex, filter) &&
-    !Lib.isSegmentFilter(query, stageIndex, filter)
-  );
+  return filter != null && isCustomExpressionFilter(query, stageIndex, filter);
 }

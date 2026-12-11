@@ -1,14 +1,19 @@
 import { useMemo } from "react";
+import { useUnmount } from "react-use";
 import { t } from "ttag";
 
 import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
-import { AggregationPicker } from "metabase/querying/common/components/AggregationPicker";
+import {
+  AggregationPicker,
+  isExpressionAggregation,
+} from "metabase/querying/common/components/AggregationPicker";
 import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
 import { ClauseStep } from "../ClauseStep";
+import { useNotebookEditor } from "../NotebookEditorProvider";
 
 export function AggregateStep({
   query,
@@ -22,6 +27,15 @@ export function AggregateStep({
   const isMetric = question.type() === "metric";
   const tc = useTranslateContent();
   const { locale } = useLocale();
+  const { activeEditor, openEditor, closeEditor, runAfterDiscard } =
+    useNotebookEditor();
+  const editor = activeEditor?.stepId === step.id ? activeEditor : null;
+
+  useUnmount(() => {
+    if (editor != null) {
+      closeEditor();
+    }
+  });
 
   const aggregations = useMemo(() => {
     return Lib.aggregations(query, stageIndex);
@@ -44,8 +58,29 @@ export function AggregateStep({
   };
 
   const handleRemoveAggregation = (clause: Lib.AggregationClause) => {
-    const nextQuery = Lib.removeClause(query, stageIndex, clause);
-    updateQuery(nextQuery);
+    const remove = () =>
+      updateQuery(Lib.removeClause(query, stageIndex, clause));
+    const isEdited =
+      editor?.target.type === "edit" &&
+      Lib.isSameClause(editor.target.clause, clause);
+    if (isEdited) {
+      runAfterDiscard(() => {
+        closeEditor();
+        remove();
+      });
+    } else {
+      remove();
+    }
+  };
+
+  const getInlineEditAction = (aggregation: Lib.AggregationClause) => {
+    const operators = Lib.selectedAggregationOperators(
+      Lib.availableAggregationOperators(query, stageIndex),
+      aggregation,
+    );
+    return isExpressionAggregation(query, stageIndex, aggregation, operators)
+      ? () => openEditor(step.id, { type: "edit", clause: aggregation })
+      : undefined;
   };
 
   const renderAggregationName = (aggregation: Lib.AggregationClause) =>
@@ -77,6 +112,7 @@ export function AggregateStep({
           readOnly={readOnly}
         />
       )}
+      getInlineEditAction={getInlineEditAction}
       onReorder={handleReorderAggregation}
       onRemove={handleRemoveAggregation}
       data-testid="aggregate-step"

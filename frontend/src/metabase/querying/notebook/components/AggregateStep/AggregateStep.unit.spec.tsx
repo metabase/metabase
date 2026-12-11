@@ -37,8 +37,8 @@ import {
 
 import { DEFAULT_QUESTION, createMockNotebookStep } from "../../test-utils";
 import type { NotebookStep } from "../../types";
-
-import { AggregateStep } from "./AggregateStep";
+import { NotebookEditorProvider } from "../NotebookEditorProvider";
+import { SummarizeStep } from "../SummarizeStep";
 
 function createMetricAggregatedQuery() {
   const metric = createMockCard({
@@ -152,15 +152,17 @@ function setup({ step = createMockNotebookStep() }: SetupOpts = {}) {
   setupDatabaseEndpoints(createSampleDatabase());
 
   renderWithProviders(
-    <AggregateStep
-      step={step}
-      stageIndex={step.stageIndex}
-      query={step.query}
-      color="core-summarize"
-      isLastOpened={false}
-      reportTimezone="UTC"
-      updateQuery={updateQuery}
-    />,
+    <NotebookEditorProvider>
+      <SummarizeStep
+        step={step}
+        stageIndex={step.stageIndex}
+        query={step.query}
+        color="core-summarize"
+        isLastOpened={false}
+        reportTimezone="UTC"
+        updateQuery={updateQuery}
+      />
+    </NotebookEditorProvider>,
     {
       storeInitialState: createMockState({
         qb: createMockQueryBuilderState({
@@ -207,7 +209,7 @@ function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
     };
 
     return (
-      <AggregateStep
+      <SummarizeStep
         step={step}
         stageIndex={step.stageIndex}
         query={step.query}
@@ -219,13 +221,18 @@ function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
     );
   }
 
-  renderWithProviders(<AggregateStepWithQueryUpdates />, {
-    storeInitialState: createMockState({
-      qb: createMockQueryBuilderState({
-        card: createMockCard(),
+  renderWithProviders(
+    <NotebookEditorProvider>
+      <AggregateStepWithQueryUpdates />
+    </NotebookEditorProvider>,
+    {
+      storeInitialState: createMockState({
+        qb: createMockQueryBuilderState({
+          card: createMockCard(),
+        }),
       }),
-    }),
-  });
+    },
+  );
 
   function getRecentAggregation() {
     expect(onQueryChange).toHaveBeenCalled();
@@ -455,11 +462,13 @@ describe("AggregateStep", () => {
     });
 
     await userEvent.click(screen.getByText("CountIfIn"));
-    await enterCustomExpression({
-      formula: "countIf(notIn([[ID], 1, 2))",
-      name: "CountIfIn",
-    });
-    await userEvent.click(screen.getByRole("button", { name: "Update" }));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await waitFor(() => expect(input).not.toHaveValue(""));
+    await userEvent.clear(input);
+    await userEvent.click(input);
+    await userEvent.paste("countIf(notIn([ID], 1, 2))");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Done" }));
 
     expect(await screen.findByText("CountIfIn")).toBeInTheDocument();
     expect(getRecentAggregation()).toMatchObject({

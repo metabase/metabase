@@ -8,7 +8,7 @@ import { SortableContext, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useMergedRef } from "@mantine/hooks";
 import type { JSX, ReactNode, Ref } from "react";
-import { forwardRef, useCallback } from "react";
+import { Fragment, forwardRef, useCallback } from "react";
 
 import { useDndSensors } from "metabase/common/hooks";
 import { Icon } from "metabase/ui";
@@ -47,6 +47,8 @@ export type ClauseStepProps<T> = {
   hasRemoveButton?: boolean;
   renderName: (item: T, index: number) => JSX.Element | string;
   renderPopover: (opts: RenderPopoverOpts<T>) => JSX.Element | null;
+  /** Returns the action that opens an item in the step's inline editor, in place of its popover. */
+  getInlineEditAction?: (item: T, index: number) => (() => void) | undefined;
   onRemove: (item: T, index: number) => void;
   onReorder: (sourceItem: T, targetItem: T) => void;
   "data-testid"?: string;
@@ -63,6 +65,7 @@ export const ClauseStep = <T,>({
   hasRemoveButton = !readOnly,
   renderName,
   renderPopover,
+  getInlineEditAction,
   onRemove,
   onReorder,
   ...props
@@ -107,16 +110,30 @@ export const ClauseStep = <T,>({
   return (
     <NotebookCell color={color} data-testid={props["data-testid"]}>
       <ClauseStepDndContext items={items} onReorder={onReorder}>
-        {items.map((item, index) => (
-          <ClausePopover
-            key={index}
-            disabled={readOnly}
-            renderItem={(onOpen, hasPopover) =>
-              renderItem({ item, index, onOpen, hasPopover })
-            }
-            renderPopover={(onClose) => renderPopover({ item, index, onClose })}
-          />
-        ))}
+        {items.map((item, index) => {
+          const openInlineEditor = readOnly
+            ? undefined
+            : getInlineEditAction?.(item, index);
+          if (openInlineEditor !== undefined) {
+            return (
+              <Fragment key={index}>
+                {renderItem({ item, index, onOpen: openInlineEditor })}
+              </Fragment>
+            );
+          }
+          return (
+            <ClausePopover
+              key={index}
+              disabled={readOnly}
+              renderItem={(onOpen, hasPopover) =>
+                renderItem({ item, index, onOpen, hasPopover })
+              }
+              renderPopover={(onClose) =>
+                renderPopover({ item, index, onClose })
+              }
+            />
+          );
+        })}
       </ClauseStepDndContext>
       {hasAddButton && (
         <ClausePopover

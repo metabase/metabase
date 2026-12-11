@@ -121,15 +121,17 @@ function setupAggregateStep({
   const step = createMockNotebookStep({ type: "summarize", query });
   setupDatabaseEndpoints(database);
   renderWithProviders(
-    <AggregateStep
-      step={step}
-      color="core-summarize"
-      stageIndex={step.stageIndex}
-      query={step.query}
-      updateQuery={jest.fn()}
-      isLastOpened={false}
-      reportTimezone="UTC"
-    />,
+    <NotebookEditorProvider>
+      <AggregateStep
+        step={step}
+        color="core-summarize"
+        stageIndex={step.stageIndex}
+        query={step.query}
+        updateQuery={jest.fn()}
+        isLastOpened={false}
+        reportTimezone="UTC"
+      />
+    </NotebookEditorProvider>,
     {
       storeInitialState: createMockState({
         entities: createMockEntitiesState({ databases: [database] }),

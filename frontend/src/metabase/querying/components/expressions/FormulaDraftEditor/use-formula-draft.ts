@@ -1,0 +1,362 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useMount } from "react-use";
+
+import {
+  type ExpressionError,
+  diagnoseAndCompile,
+  format,
+} from "metabase/querying/expressions";
+import * as Lib from "metabase-lib";
+import type { Database } from "metabase-types/api";
+
+import { isSameQuery } from "../../../notebook/utils/queries";
+
+/** The editor shows the formula on lines of this width, as the base editor does. */
+const DISPLAY_PRINT_WIDTH = 55;
+
+export type FormulaDraftAction = "cancel" | "run" | "done";
+
+export type FormulaDraft = {
+  clause: Lib.ExpressionClause;
+  /** The formula on one line. The default column name comes from it. */
+  formula: string;
+};
+
+export type FormulaDraftQuery = {
+  query: Lib.Query;
+  name?: string;
+};
+
+/** Shows a query that the working question doesn't have yet in the preview of the step. */
+export type FormulaDraftPreview = {
+  show: (query: Lib.Query) => void;
+  discard: () => void;
+  commit: () => void;
+};
+
+type InitialDraft = { source: string; formula: string };
+
+type DraftRun = {
+  baseQuery: Lib.Query;
+  source: string;
+  formula: string;
+  name: string | undefined;
+  previewQuery: Lib.Query | null;
+};
+
+type UseFormulaDraftOptions = {
+  query: Lib.Query;
+  stageIndex: number;
+  expressionMode: Lib.ExpressionMode;
+  expressionIndex?: number;
+  /** The clause to edit, or `undefined` for a new one. */
+  initialClause: Lib.Expressionable | undefined;
+  availableColumns: Lib.ColumnMetadata[];
+  availableMetrics?: Lib.MetricMetadata[];
+  database: Pick<Database, "features"> | undefined;
+  /**
+   * The query with the draft in place of the edited clause, or `undefined` when that
+   * clause is gone. `initialFormula` is the formula of the edited clause. Without it, the
+   * draft has no preview, and the host applies the clause itself.
+   */
+  getDraftQuery?: (
+    query: Lib.Query,
+    draft: FormulaDraft,
+    initialFormula: string | undefined,
+  ) => FormulaDraftQuery | undefined;
+  /** Without a Run step, the action is Done, which checks the text first. */
+  hasRunStep?: boolean;
+  preview?: {
+    draftPreview: FormulaDraftPreview;
+    clauseType: Lib.ClauseType;
+    clauseIndex: number | null;
+  };
+  onApply: (
+    draft: FormulaDraft,
+    draftQuery: FormulaDraftQuery,
+  ) => Promise<void> | void;
+  onClose: () => void;
+};
+
+/**
+ * The formula that the user edits, and its Run and Done steps. Run checks the formula
+ * and shows it in the step preview. Only Done applies it, once.
+ */
+export function useFormulaDraft({
+  query,
+  stageIndex,
+  expressionMode,
+  expressionIndex,
+  initialClause,
+  availableColumns,
+  availableMetrics,
+  database,
+  getDraftQuery = getUnchangedQuery,
+  hasRunStep = true,
+  preview,
+  onApply,
+  onClose,
+}: UseFormulaDraftOptions) {
+  const [initialDraft, setInitialDraft] = useState<InitialDraft | null>(
+    initialClause == null ? { source: "", formula: "" } : null,
+  );
+  const [source, setSource] = useState("");
+  const [lastRun, setLastRun] = useState<DraftRun | null>(null);
+  const [error, setError] = useState<ExpressionError | null>(null);
+  const [isApplying, setIsApplying] = useState(false);
+  // a Run result applies only while its submission is the latest one
+  const submissionRef = useRef(0);
+  // a Run that formats while the query changes ends without a result
+  const queryRef = useRef(query);
+  useEffect(() => {
+    queryRef.current = query;
+  }, [query]);
+  const draftPreview = preview?.draftPreview;
+
+  useMount(() => {
+    if (initialClause == null) {
+      return;
+    }
+    const submission = submissionRef.current;
+    formatClause(initialClause, query, stageIndex).then(
+      ([display, formula]) => {
+        if (submission !== submissionRef.current) {
+          return;
+        }
+        setInitialDraft({ source: display, formula });
+        setSource(display);
+      },
+    );
+  });
+
+  useEffect(() => {
+    return () => {
+      submissionRef.current += 1;
+      draftPreview?.discard();
+    };
+  }, [draftPreview]);
+
+  const compile = useCallback(
+    (source: string) =>
+      diagnoseAndCompile({
+        source,
+        expressionMode,
+        query,
+        stageIndex,
+        expressionIndex,
+        availableColumns,
+        availableMetrics,
+        database,
+      }),
+    [
+      expressionMode,
+      query,
+      stageIndex,
+      expressionIndex,
+      availableColumns,
+      availableMetrics,
+      database,
+    ],
+  );
+
+  const handleSourceChange = useCallback((source: string) => {
+    submissionRef.current += 1;
+    setSource(source);
+    setError(null);
+  }, []);
+
+  /** Checks and formats the text. Returns the draft run, or `null` when it is stale or invalid. */
+  const check = useCallback(
+    async (source: string): Promise<DraftRun | null> => {
+      if (initialDraft == null) {
+        return null;
+      }
+      const submission = ++submissionRef.current;
+      const { error, expressionClause } = compile(source);
+      if (error != null || expressionClause == null) {
+        setError(error);
+        return null;
+      }
+
+      const [display, formula] = await formatClause(
+        expressionClause,
+        query,
+        stageIndex,
+        source,
+      );
+      const isStale =
+        submission !== submissionRef.current ||
+        !isSameQuery(query, queryRef.current);
+      if (isStale) {
+        return null;
+      }
+      const draft = getDraftQuery(
+        query,
+        { clause: expressionClause, formula },
+        initialDraft.formula,
+      );
+      if (draft == null) {
+        return null;
+      }
+
+      const previewQuery =
+        preview != null
+          ? Lib.previewQuery(
+              draft.query,
+              stageIndex,
+              preview.clauseType,
+              preview.clauseIndex,
+            )
+          : null;
+      const run: DraftRun = {
+        baseQuery: query,
+        source: display,
+        formula,
+        name: draft.name,
+        previewQuery,
+      };
+      setSource(display);
+      setLastRun(run);
+      return run;
+    },
+    [compile, query, stageIndex, initialDraft, getDraftQuery, preview],
+  );
+
+  const run = useCallback(
+    async (source: string) => {
+      const run = await check(source);
+      if (run?.previewQuery != null) {
+        draftPreview?.show(run.previewQuery);
+      }
+    },
+    [check, draftPreview],
+  );
+
+  const apply = useCallback(async () => {
+    if (isApplying || initialDraft == null) {
+      return;
+    }
+    const isUnchanged = initialClause != null && source === initialDraft.source;
+    if (isUnchanged) {
+      draftPreview?.commit();
+      onClose();
+      return;
+    }
+
+    const checkedRun = hasRunStep
+      ? getCurrentRun(source, lastRun)
+      : await check(source);
+    if (checkedRun == null) {
+      return;
+    }
+    // the query can change after Run, so the formula is checked again against it
+    const { error, expressionClause } = compile(checkedRun.source);
+    if (error != null || expressionClause == null) {
+      setError(error);
+      return;
+    }
+    const draft = { clause: expressionClause, formula: checkedRun.formula };
+    const draftQuery = getDraftQuery(query, draft, initialDraft.formula);
+    if (draftQuery == null) {
+      onClose();
+      return;
+    }
+
+    setIsApplying(true);
+    try {
+      await onApply(draft, draftQuery);
+      draftPreview?.commit();
+      onClose();
+    } catch {
+      // the draft stays open, so the user can try again
+    } finally {
+      setIsApplying(false);
+    }
+  }, [
+    isApplying,
+    initialDraft,
+    initialClause,
+    source,
+    hasRunStep,
+    lastRun,
+    check,
+    compile,
+    getDraftQuery,
+    query,
+    onApply,
+    draftPreview,
+    onClose,
+  ]);
+
+  /**
+   * Mod+Enter: Run a changed formula. Shows the last Run again while the query is the
+   * one that it was compiled against, and runs the formula again after a query change.
+   */
+  const submit = () => {
+    const action = getAction(source, lastRun, hasRunStep);
+    const isLastRunCurrent =
+      source === lastRun?.source && isSameQuery(lastRun.baseQuery, query);
+    if (isLastRunCurrent) {
+      if (lastRun.previewQuery != null) {
+        draftPreview?.show(lastRun.previewQuery);
+      }
+    } else if (action !== "cancel") {
+      run(source);
+    }
+  };
+
+  return {
+    isLoading: initialDraft == null,
+    isDirty: initialDraft != null && source !== initialDraft.source,
+    isApplying,
+    source,
+    error,
+    action: getAction(source, lastRun, hasRunStep),
+    draftName: lastRun?.name,
+    onSourceChange: handleSourceChange,
+    run: () => run(source),
+    apply,
+    submit,
+  };
+}
+
+export type FormulaDraftState = ReturnType<typeof useFormulaDraft>;
+
+function getCurrentRun(source: string, lastRun: DraftRun | null) {
+  return lastRun?.source === source ? lastRun : null;
+}
+
+function getUnchangedQuery(query: Lib.Query): FormulaDraftQuery {
+  return { query };
+}
+
+function getAction(
+  source: string,
+  lastRun: DraftRun | null,
+  hasRunStep: boolean,
+): FormulaDraftAction {
+  if (source.trim() === "") {
+    return "cancel";
+  }
+  if (!hasRunStep || source === lastRun?.source) {
+    return "done";
+  }
+  return "run";
+}
+
+/** Returns the formula as the editor shows it, and on one line for the column name. */
+async function formatClause(
+  clause: Lib.Expressionable,
+  query: Lib.Query,
+  stageIndex: number,
+  fallback = "",
+): Promise<[string, string]> {
+  try {
+    return await Promise.all([
+      format(clause, { query, stageIndex, printWidth: DISPLAY_PRINT_WIDTH }),
+      format(clause, { query, stageIndex, printWidth: Infinity }),
+    ]);
+  } catch {
+    return [fallback, fallback.replace(/\s+/g, " ").trim()];
+  }
+}
