@@ -182,12 +182,25 @@
     notification-info))
 
 (defmulti do-after-notification-sent
-  "Performs post-notification actions based on the notification type."
-  {:arglists '([notification-info notification-payload skipped?])}
-  (fn [notification-info _notification-payload _skipped?]
+  "Runs after the handlers of a send, by `:payload_type`, also when the send was skipped or a message failed.
+  `skipped?` is true when the send sent nothing and nothing failed: the payload gave a skip reason, or the handlers
+  built no message. `delivery-status` is the value of [[delivery-status]]."
+  {:arglists '([notification-info notification-payload skipped? delivery-status])}
+  (fn [notification-info _notification-payload _skipped? _delivery-status]
     (:payload_type notification-info)))
 
-(defmethod do-after-notification-sent :default [_notification-info _notification-payload _skipped?] nil)
+(defmethod do-after-notification-sent :default [_notification-info _notification-payload _skipped? _delivery-status]
+  nil)
+
+(defn- delivery-status
+  "The outcome of the messages of a send, from the `failures` of its handlers and the count of `delivered` messages:
+  `:failed` when something failed and no message was delivered, `:partial` when something failed and at least one
+  message was delivered, and `:delivered` otherwise."
+  [failures delivered]
+  (cond
+    (empty? failures) :delivered
+    (zero? delivered) :failed
+    :else             :partial))
 
 (def ^:private payload-labels         (for [payload-type (keys (methods notification.payload/payload))]
                                         {:payload-type payload-type}))
@@ -229,7 +242,8 @@
         (let [hydrated-notification (-> (hydrate-notification notification-info)
                                         (update :handlers models.notification/remove-disallowed-email-recipients))
               handlers              (:handlers hydrated-notification)
-              failures              (volatile! [])]
+              failures              (volatile! [])
+              delivered             (volatile! 0)]
           (task-history/with-task-history {:task          "notification-send"
                                            :task_details {:notification_id       id
                                                           :notification_handlers (map #(select-keys % [:id :channel_type :channel_id :template_id]) handlers)}}
@@ -238,9 +252,9 @@
             (let [notification-payload (-> hydrated-notification
                                            notification.payload/notification-payload
                                            (dissoc :handlers))
-                  skip-reason          (notification.payload/skip-reason notification-payload)]
-              (if skip-reason
-                (log/info "Skipping" {:skip-reason skip-reason})
+                  payload-skip-reason  (notification.payload/skip-reason notification-payload)]
+              (if payload-skip-reason
+                (log/info "Skipping" {:skip-reason payload-skip-reason})
                 (do
                   (log/debugf "Found %d handlers" (count handlers))
                   (doseq [handler handlers
@@ -258,21 +272,31 @@
                                       (handler->channel-name handler)
                                       (-> handler :template :id))
                           (doseq [message messages]
-                            (when-let [error (channel-send-retrying! id payload_type handler message)]
-                              (vswap! failures conj (handler-failure handler error)))))
+                            (if-let [error (channel-send-retrying! id payload_type handler message)]
+                              (vswap! failures conj (handler-failure handler error))
+                              (vswap! delivered inc))))
                         (catch Exception e
                           (log/errorf "Error sending to channel %s: %s" (handler->channel-name handler) (failure-message e))
                           (vswap! failures conj (handler-failure handler (failure-error e))))
                         (finally
                           (channel/delete-attachment-dir! attachment-dir)))))
                   (log/info "Done processing notification")))
-              (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason))
-              (throw-when-handlers-failed id @failures)
-              (analytics/inc! :metabase-notification/send-ok {:payload-type payload_type})
-              (if skip-reason
-                {:status :skipped
-                 :skip_reason (str (skip-reason notification.payload/skip-reason->message (name skip-reason)))}
-                {:status :sent}))))
+              (let [skip-reason (or payload-skip-reason
+                                    ;; the handlers built no message, for example because every email recipient was
+                                    ;; removed, so nothing was sent and nothing failed
+                                    (when (and (empty? @failures) (zero? @delivered))
+                                      :no-recipients))]
+                (when (and skip-reason (not payload-skip-reason))
+                  (log/info "Skipping" {:skip-reason skip-reason}))
+                ;; before the throw, so that a send that failed still gets its audit row
+                (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason)
+                                            (delivery-status @failures @delivered))
+                (throw-when-handlers-failed id @failures)
+                (analytics/inc! :metabase-notification/send-ok {:payload-type payload_type})
+                (if skip-reason
+                  {:status :skipped
+                   :skip_reason (str (skip-reason notification.payload/skip-reason->message (name skip-reason)))}
+                  {:status :sent})))))
         (catch Exception e
           (let [undelivered? (delivery-failure? e)]
             ;; a delivery failure is already logged per channel, and the caller or the notification worker logs it

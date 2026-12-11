@@ -163,7 +163,7 @@ How to label the currency. For example, for Canadian dollars:
 
 ### Currency label position
 
-Whether to put the currency label before or after the amount. Currency names always appear after the amount.
+Whether to put the currency label before or after the amount. Currency names always appear after the amount. On tables, this option is only available if you show the unit of currency in every table cell.
 
 ### Where to display the unit of currency
 
