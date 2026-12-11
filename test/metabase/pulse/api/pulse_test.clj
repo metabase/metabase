@@ -1356,6 +1356,14 @@
         (with-pulses-in-nonreadable-collection! [pulse]
           (mt/user-http-request :rasta :get 200 (str "pulse/" (u/the-id pulse))))))))
 
+(deftest leftover-alert-pulse-is-not-found-test
+  (testing "GET and PUT /api/pulse/:id answer 404 for a leftover alert row"
+    (mt/with-temp [:model/Pulse alert {:alert_condition "rows"
+                                       :creator_id      (mt/user->id :rasta)}]
+      (doseq [user [:rasta :crowberto]]
+        (mt/user-http-request user :get 404 (str "pulse/" (u/the-id alert)))
+        (mt/user-http-request user :put 404 (str "pulse/" (u/the-id alert)) {:name "renamed"})))))
+
 (deftest send-test-pulse-delivery-failure-test
   (testing "POST /api/pulse/test answers 502 when the channel does not deliver (GDGT-3144)"
     (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Daily Sad Toucans"}
