@@ -28,6 +28,7 @@
    "/api/dataset/parameter/values"
    "/api/dataset/pivot"
    "/api/dataset/query_metadata"
+   "/api/dataset/stats"
    "/api/dataset/:export-format"])
 
 (def ^:private reading-post-matchers

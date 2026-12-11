@@ -1,0 +1,441 @@
+import userEvent from "@testing-library/user-event";
+import { type Ref, createRef, useImperativeHandle, useState } from "react";
+
+import {
+  editPill,
+  focusBar,
+  getEditor,
+  getPillTexts,
+  getTiptapEditor,
+  typeText,
+} from "__support__/filter-bar";
+import {
+  setupDatabaseEndpoints,
+  setupFieldSearchValuesEndpoint,
+  setupFieldSearchValuesErrorEndpoint,
+  setupFieldValuesEndpoint,
+  setupFieldValuesErrorEndpoint,
+} from "__support__/server-mocks";
+import {
+  act,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
+import { checkNotNull } from "metabase/utils/types";
+import * as Lib from "metabase-lib";
+import { createMockFieldValues } from "metabase-types/api/mocks";
+import {
+  PEOPLE,
+  PRODUCTS,
+  PRODUCT_CATEGORY_VALUES,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
+
+import {
+  createQuery,
+  createQueryWithNumberFilter,
+  createSummarizedQuery,
+  findStringColumn,
+  storeInitialState,
+} from "../FilterPicker/test-utils";
+
+import { QueryFilterBar } from "./QueryFilterBar";
+
+type SetupOpts = {
+  query?: Lib.Query;
+};
+
+type HostHandle = {
+  setQuery: (query: Lib.Query) => void;
+};
+
+const setup = async ({ query = createQuery() }: SetupOpts = {}) => {
+  const onChange = jest.fn<void, [Lib.Query]>();
+
+  setupDatabaseEndpoints(createSampleDatabase());
+
+  const hostRef = createRef<HostHandle>();
+
+  const Wrapper = ({ ref }: { ref: Ref<HostHandle> }) => {
+    const [currentQuery, setCurrentQuery] = useState(query);
+    useImperativeHandle(ref, () => ({ setQuery: setCurrentQuery }));
+    const handleChange = (newQuery: Lib.Query) => {
+      setCurrentQuery(newQuery);
+      onChange(newQuery);
+    };
+    return <QueryFilterBar query={currentQuery} onChange={handleChange} />;
+  };
+
+  renderWithProviders(<Wrapper ref={hostRef} />, { storeInitialState });
+  await act(() => Promise.resolve());
+
+  const getNewQuery = () => checkNotNull(onChange.mock.lastCall)[0];
+
+  const sendQuery = (nextQuery: Lib.Query) =>
+    act(async () => hostRef.current?.setQuery(nextQuery));
+
+  return { getNewQuery, onChange, sendQuery };
+};
+
+const createQueryWithOpaqueFilters = (values: string[]) => {
+  const query = createQuery();
+  const column = findStringColumn(query);
+  return values.reduce(
+    (query, value) =>
+      Lib.filter(
+        query,
+        0,
+        Lib.stringFilterClause({
+          operator: "contains",
+          column,
+          values: [value],
+          options: { caseSensitive: true },
+        }),
+      ),
+    query,
+  );
+};
+
+const getFilterNames = (query: Lib.Query, stageIndex: number) =>
+  Lib.filters(query, stageIndex).map(
+    (filter) => Lib.displayInfo(query, stageIndex, filter).displayName,
+  );
+
+describe("QueryFilterBar", () => {
+  it("shows a number operator as a math symbol", async () => {
+    const { query } = createQueryWithNumberFilter({
+      operator: "!=",
+      values: [5],
+    });
+    await setup({ query });
+
+    expect(getPillTexts()).toEqual(["Total≠5"]);
+  });
+
+  it("adds a filter typed by column, operator and value", async () => {
+    const { getNewQuery } = await setup();
+    await focusBar();
+
+    await typeText("tax");
+    await userEvent.keyboard("{Enter}");
+    await typeText("greater than");
+    await userEvent.keyboard("{Enter}");
+    await typeText("5");
+    await userEvent.keyboard("{Enter}");
+
+    expect(getFilterNames(getNewQuery(), 0)).toEqual(["Tax is greater than 5"]);
+  });
+
+  it("does not add a number filter with a text value", async () => {
+    const { onChange } = await setup();
+    await focusBar();
+
+    await typeText("tax");
+    await userEvent.keyboard("{Enter}");
+    await typeText("greater than");
+    await userEvent.keyboard("{Enter}");
+    await typeText("abc");
+    await userEvent.keyboard("{Enter}");
+
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("puts a filter on a summary into the next stage", async () => {
+    const { getNewQuery } = await setup({ query: createSummarizedQuery() });
+    await focusBar();
+
+    await typeText("count");
+    await userEvent.click(screen.getByRole("option", { name: /Count$/ }));
+    await typeText("greater than");
+    await userEvent.keyboard("{Enter}");
+    await typeText("5");
+    await userEvent.keyboard("{Enter}");
+
+    expect(getFilterNames(getNewQuery(), 1)).toEqual([
+      "Count is greater than 5",
+    ]);
+  });
+
+  it("opens the filter picker with the edited filter", async () => {
+    await setup({ query: createQueryWithOpaqueFilters(["Gi", "Ba"]) });
+
+    await editPill(0);
+
+    expect(screen.getByText("Gi")).toBeInTheDocument();
+    expect(screen.queryByText("Ba")).not.toBeInTheDocument();
+  });
+
+  it("adds a filter from the custom expression editor", async () => {
+    const { getNewQuery } = await setup();
+    await focusBar();
+
+    await userEvent.click(screen.getByText("Custom expression"));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await waitFor(() => expect(input).toHaveProperty("readOnly", false));
+    await userEvent.type(input, "[[Total] > [[Discount]");
+    await userEvent.tab();
+    const button = screen.getByRole("button", { name: "Done" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+
+    const [filter] = Lib.filters(getNewQuery(), 0);
+    expect(Lib.displayInfo(getNewQuery(), 0, filter).displayName).toBe(
+      "Total is greater than Discount",
+    );
+  });
+
+  it("shows the filters of a query changed outside the bar", async () => {
+    const { onChange, sendQuery } = await setup();
+
+    const { query } = createQueryWithNumberFilter({
+      operator: ">",
+      values: [5],
+    });
+    await sendQuery(query);
+
+    expect(getPillTexts()).toEqual(["Total>5"]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the typed parentheses after its own change", async () => {
+    const { query } = createQueryWithNumberFilter({
+      operator: ">",
+      values: [5],
+    });
+    const { onChange } = await setup({ query });
+    act(() => {
+      const editor = getTiptapEditor();
+      editor?.view.focus();
+      editor?.commands.setTextSelection(editor.state.doc.content.size);
+    });
+
+    await typeText("and");
+    await userEvent.keyboard("{Enter}");
+    await typeText("(");
+    await typeText("tax");
+    await userEvent.keyboard("{Enter}");
+    await typeText("greater than");
+    await userEvent.keyboard("{Enter}");
+    await typeText("5");
+    await userEvent.keyboard("{Enter}");
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+  });
+
+  describe("value list", () => {
+    const goToValues = async (column: string, operator: string) => {
+      await focusBar();
+      await typeText(column);
+      await userEvent.keyboard("{Enter}");
+      await userEvent.click(screen.getByText(operator, { exact: true }));
+    };
+
+    const getValueOption = (name: string) =>
+      screen.findByRole("option", { name });
+
+    const getFilterValues = (query: Lib.Query) =>
+      Lib.filters(query, 0).map((filter) => {
+        const parts = Lib.filterParts(query, 0, filter);
+        return parts && "values" in parts ? parts.values : null;
+      });
+
+    beforeEach(() => {
+      setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
+    });
+
+    it("adds the checked values on Enter", async () => {
+      const { onChange, getNewQuery } = await setup();
+      await goToValues("category", "Is");
+
+      expect(await getValueOption("Select all")).toBeInTheDocument();
+      await userEvent.click(await getValueOption("Gadget"));
+      await userEvent.click(await getValueOption("Widget"));
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(await getValueOption("Gadget")).toBeChecked();
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(getFilterValues(getNewQuery())).toEqual([["Gadget", "Widget"]]);
+    });
+
+    it("checks the first match of the typed text on Enter", async () => {
+      const { onChange, getNewQuery } = await setup();
+      await goToValues("category", "Is not");
+      await getValueOption("Gadget");
+
+      await typeText("wid");
+      await userEvent.keyboard("{Enter}");
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(await getValueOption("Widget")).toBeChecked();
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Category is not Widget",
+      ]);
+    });
+
+    it("adds a typed value the list does not have", async () => {
+      const { getNewQuery } = await setup();
+      await goToValues("category", "Is");
+      await getValueOption("Gadget");
+
+      await typeText("Gear");
+
+      expect(screen.getByText("Press Enter to add “Gear”")).toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["Gear"]]);
+    });
+
+    it("does not show a list for an operator that matches part of a value", async () => {
+      await setup();
+
+      await goToValues("category", "Contains");
+
+      expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    });
+
+    it("searches the values of a column that is too large to list", async () => {
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, "bob", [
+        ["bob@example.com"],
+        ["bobby@example.com"],
+      ]);
+      const { onChange, getNewQuery } = await setup();
+      await goToValues("email", "Is");
+
+      expect(screen.getByText(/^Search by .*Email$/)).toBeInTheDocument();
+
+      await typeText("bob");
+      await userEvent.click(await getValueOption("bobby@example.com"));
+      await userEvent.keyboard("{Enter}");
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(getFilterValues(getNewQuery())).toEqual([["bobby@example.com"]]);
+    });
+
+    it("adds a typed value the search does not find", async () => {
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, "zed");
+      const { getNewQuery } = await setup();
+      await goToValues("email", "Is");
+
+      await typeText("zed");
+
+      expect(
+        await screen.findByText("Press Enter to add “zed”"),
+      ).toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["zed"]]);
+    });
+
+    it("searches the values of a list that has more values than it loaded", async () => {
+      setupFieldValuesEndpoint(
+        createMockFieldValues({
+          field_id: PRODUCTS.VENDOR,
+          values: [["Acme"], ["Balistreri"]],
+          has_more_values: true,
+        }),
+      );
+      setupFieldSearchValuesEndpoint(PRODUCTS.VENDOR, PRODUCTS.VENDOR, "nol", [
+        ["Nolan Inc"],
+      ]);
+      const { getNewQuery } = await setup();
+      await goToValues("vendor", "Is");
+
+      expect(await getValueOption("Acme")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("option", { name: "Select all" }),
+      ).not.toBeInTheDocument();
+
+      await typeText("nol");
+      await userEvent.click(await getValueOption("Nolan Inc"));
+      await userEvent.keyboard("{Enter}");
+
+      expect(getFilterValues(getNewQuery())).toEqual([["Nolan Inc"]]);
+    });
+
+    it("shows only a loader while it searches", async () => {
+      setupFieldValuesEndpoint(
+        createMockFieldValues({
+          field_id: PRODUCTS.VENDOR,
+          values: [["Acme"], ["Balistreri"]],
+          has_more_values: true,
+        }),
+      );
+      setupFieldSearchValuesEndpoint(PRODUCTS.VENDOR, PRODUCTS.VENDOR, "nol", [
+        ["Nolan Inc"],
+      ]);
+      await setup();
+      await goToValues("vendor", "Is");
+      await getValueOption("Acme");
+
+      await typeText("nol");
+
+      expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();
+      expect(screen.queryByRole("option")).not.toBeInTheDocument();
+      expect(screen.queryByText(/Press Enter to add/)).not.toBeInTheDocument();
+
+      expect(await getValueOption("Nolan Inc")).toBeInTheDocument();
+      expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+    });
+
+    it("offers the typed text for a column without values to list or search", async () => {
+      const { getNewQuery } = await setup();
+      await goToValues("password", "Is");
+
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+      await typeText("secret");
+
+      expect(
+        await screen.findByText("Press Enter to add “secret”"),
+      ).toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["secret"]]);
+    });
+
+    it("offers the typed text when the values fail to load", async () => {
+      setupFieldValuesErrorEndpoint(PRODUCTS.VENDOR);
+      const { getNewQuery } = await setup();
+      await goToValues("vendor", "Is");
+
+      expect(await screen.findByText("An error occurred.")).toBeInTheDocument();
+
+      await typeText("Acme");
+
+      expect(
+        await screen.findByText("Press Enter to add “Acme”"),
+      ).toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["Acme"]]);
+    });
+
+    it("offers the typed text when the search fails", async () => {
+      setupFieldSearchValuesErrorEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL);
+      const { getNewQuery } = await setup();
+      await goToValues("email", "Is");
+
+      await typeText("bob");
+
+      expect(
+        await screen.findByText("Press Enter to add “bob”"),
+      ).toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["bob"]]);
+    });
+
+    it("keeps the picker open when its message is clicked", async () => {
+      await setup();
+      await goToValues("email", "Is");
+
+      await userEvent.click(screen.getByText(/^Search by .*Email$/));
+
+      expect(screen.getByText(/^Search by .*Email$/)).toBeInTheDocument();
+    });
+  });
+});

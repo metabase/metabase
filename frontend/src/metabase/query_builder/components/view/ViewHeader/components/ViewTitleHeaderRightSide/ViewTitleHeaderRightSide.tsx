@@ -21,8 +21,10 @@ import type Question from "metabase-lib/v1/Question";
 import type { Dataset } from "metabase-types/api";
 
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
+import { useIsQueryFilterBarEnabled } from "../../use-is-query-filter-bar-enabled";
 import { canExploreResults } from "../../utils";
 import { ExploreResultsLink } from "../ExploreResultsLink";
+import { FilterBarButton } from "../FilterBarButton";
 import { FilterHeaderButton } from "../FilterHeaderButton";
 import { QuestionActions } from "../QuestionActions";
 import { QuestionNotebookButton } from "../QuestionNotebookButton";
@@ -102,6 +104,7 @@ export function ViewTitleHeaderRightSide({
 }: ViewTitleHeaderRightSideProps): React.JSX.Element {
   const isShowingNotebook = queryBuilderMode === "notebook";
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
+  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
 
   const hasExploreResultsLink =
     canExploreResults(question) &&
@@ -170,14 +173,22 @@ export function ViewTitleHeaderRightSide({
         queryBuilderMode,
         isObjectDetail,
         isActionListVisible,
-      }) && (
-        <FilterHeaderButton
-          question={question}
-          isExpanded={areFiltersExpanded}
-          onExpand={onExpandFilters}
-          onCollapse={onCollapseFilters}
-        />
-      )}
+      }) &&
+        (isFilterBarEnabled ? (
+          <FilterBarButton
+            question={question}
+            isExpanded={areFiltersExpanded}
+            onExpand={onExpandFilters}
+            onCollapse={onCollapseFilters}
+          />
+        ) : (
+          <FilterHeaderButton
+            question={question}
+            isExpanded={areFiltersExpanded}
+            onExpand={onExpandFilters}
+            onCollapse={onCollapseFilters}
+          />
+        ))}
       {QuestionSummarizeWidget.shouldRender({
         question,
         queryBuilderMode,
