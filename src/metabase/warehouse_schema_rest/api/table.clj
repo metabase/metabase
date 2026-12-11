@@ -276,7 +276,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
   "Update `Table` with ID."
-  {:worktree-scope :any}
+  {:worktrees :any}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -290,7 +290,7 @@
 (api.macros/defendpoint :put "/by-name"
   "Update the Table named by `db`, `schema` and `table`, as `PUT /api/table/:id` does. See `GET /api/table/by-name`.
   A 409 refuses a name that several Tables the user can read share."
-  {:worktree-scope :any}
+  {:worktrees :any}
   [_route-params
    query-params :- natural-keys/TableQuery
    body :- TableUpdateBodySingle]
@@ -304,7 +304,7 @@
   "Update all `Table` in `ids`.
 
   Deprecated: use `POST /api/data-studio/table/edit`."
-  {:worktree-scope :any}
+  {:worktrees :any}
   [_route-params
    _query-params
    {:keys [ids], :as body} :- TableUpdateBodyBulk]
@@ -381,7 +381,7 @@
 (api.macros/defendpoint :post "/:id/rescan_values" :- [:map {:closed true} [:status [:= :success]]]
   "Manually trigger an update for the FieldValues for the Fields belonging to this Table. Only applies to Fields that
    are eligible for FieldValues."
-  {:worktree-scope :main}
+  {:worktrees :default-only}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [table (api/write-check (warehouse-schema-rest.db/table id))]
@@ -402,7 +402,7 @@
 (api.macros/defendpoint :post "/:id/discard_values" :- [:map {:closed true} [:status [:= :success]]]
   "Discard the FieldValues belonging to the Fields in this Table. Only applies to fields that have FieldValues. If
    this Table's Database is set up to automatically sync FieldValues, they will be recreated during the next cycle."
-  {:worktree-scope :main}
+  {:worktrees :default-only}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/write-check (warehouse-schema-rest.db/table id))
@@ -423,7 +423,7 @@
 (api.macros/defendpoint :put "/:id/fields/order" :- [:map
                                                      [:success [:= true]]]
   "Reorder fields"
-  {:worktree-scope :any}
+  {:worktrees :any}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -479,7 +479,7 @@
   uploading a CSV file.
 
   The file may be at most 50 MB; larger uploads are rejected with a 413 response."
-  {:worktree-scope :main
+  {:worktrees :default-only
    :multipart {:max-file-size  upload/max-upload-size-bytes
                :max-file-count upload/max-upload-part-count}}
   [{:keys [id]} :- [:map {:closed true}
@@ -500,7 +500,7 @@
   been created by uploading a CSV file.
 
   The file may be at most 50 MB; larger uploads are rejected with a 413 response."
-  {:worktree-scope :main
+  {:worktrees :default-only
    :multipart {:max-file-size  upload/max-upload-size-bytes
                :max-file-count upload/max-upload-part-count}}
   [{:keys [id]} :- [:map {:closed true}
@@ -522,7 +522,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/sync_schema" :- [:map {:closed true} [:status [:= :ok]]]
   "Trigger a manual update of the schema metadata for this `Table`."
-  {:worktree-scope :main}
+  {:worktrees :default-only}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [table    (api/check-404 (warehouse-schema-rest.db/table id))

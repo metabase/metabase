@@ -97,7 +97,7 @@
 (api.macros/defendpoint :post "/set-refresh-schedule" :- ::api/generic-204-no-content
   "Set the cron schedule to refresh persisted models.
    Shape should be JSON like {cron: \"0 30 1/8 * * ? *\"}."
-  {:worktree-scope :main}
+  {:worktrees :default-only}
   [_route-params
    _query-params
    {:keys [cron], :as _body} :- [:map {:closed true}
@@ -115,7 +115,7 @@
 
 (api.macros/defendpoint :post "/enable" :- ::api/generic-204-no-content
   "Enable global setting to allow databases to persist models."
-  {:worktree-scope :main}
+  {:worktrees :default-only}
   []
   (workspaces/check-not-in-workspace-mode! "Model persistence")
   (perms/check-has-application-permission :setting)
@@ -142,7 +142,7 @@
 (api.macros/defendpoint :post "/disable" :- ::api/generic-204-no-content
   "Disable global setting to allow databases to persist models. This will remove all tasks to refresh tables, remove
   that option from databases which might have it enabled, and delete all cached tables."
-  {:worktree-scope :main}
+  {:worktrees :default-only}
   []
   (perms/check-has-application-permission :setting)
   (when (model-persistence.settings/persisted-models-enabled)
@@ -161,7 +161,7 @@
 (api.macros/defendpoint :post "/card/:card-id/persist" :- ::api/generic-204-no-content
   "Mark the model (card) as persisted. Runs the query and saves it to the database backing the card and hot swaps this
   query in place of the model's query."
-  {:worktree-scope :any}
+  {:worktrees :any}
   [{:keys [card-id]} :- [:map {:closed true}
                          [:card-id ms/PositiveInt]]]
   (workspaces/check-not-in-workspace-mode! "Model persistence")
@@ -186,7 +186,7 @@
 
 (api.macros/defendpoint :post "/card/:card-id/refresh" :- ::api/generic-204-no-content
   "Refresh the persisted model caching `card-id`."
-  {:worktree-scope :any}
+  {:worktrees :any}
   [{:keys [card-id]} :- [:map {:closed true}
                          [:card-id ms/PositiveInt]]]
   (workspaces/check-not-in-workspace-mode! "Model persistence")
@@ -204,7 +204,7 @@
 (api.macros/defendpoint :post "/card/:card-id/unpersist" :- ::api/generic-204-no-content
   "Unpersist this model. Deletes the persisted table backing the model and all queries after this will use the card's
   query rather than the saved version of the query."
-  {:worktree-scope :any}
+  {:worktrees :any}
   [{:keys [card-id]} :- [:map {:closed true}
                          [:card-id ms/PositiveInt]]]
   (premium-features/assert-has-feature :cache-granular-controls (tru "Granular cache controls"))
@@ -225,7 +225,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/database/:id/persist"
   "Attempt to enable model persistence for a database. If already enabled returns a generic 204."
-  {:worktree-scope :main}
+  {:worktrees :default-only}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (workspaces/check-not-in-workspace-mode! "Model persistence")
@@ -253,7 +253,7 @@
 
 (api.macros/defendpoint :post "/database/:id/unpersist" :- ::api/generic-204-no-content
   "Attempt to disable model persistence for a database. If already not enabled, just returns a generic 204."
-  {:worktree-scope :main}
+  {:worktrees :default-only}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/let-404 [database (model-persistence.db/database id)]

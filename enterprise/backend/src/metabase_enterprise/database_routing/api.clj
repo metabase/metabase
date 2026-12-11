@@ -31,7 +31,7 @@
   Note that unlike the normal `POST /api/database` endpoint, this endpoint does not test that the database is actually
   reachable before adding it — destination details are not required to be valid at creation time, and an
   unreachable destination is fine."
-  {:worktree-scope :main}
+  {:worktrees :default-only}
   [_route-params
    {:keys [check_connection_details]} :- [:map {:closed true}
                                           [:check_connection_details {:optional true} ms/MaybeBooleanValue]]
@@ -114,7 +114,7 @@
 
   `anonymous_access_granted` states that anonymous traffic may query this router database. Sent without
   `user_attribute`, it changes only the grant of an existing Router database."
-  {:worktree-scope :main}
+  {:worktrees :default-only}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    {:keys [user_attribute anonymous_access_granted] :as body}
