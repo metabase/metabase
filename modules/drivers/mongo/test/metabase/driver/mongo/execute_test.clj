@@ -67,7 +67,7 @@
                     :columns ["_id" "name" "last_login" "alias"]}
                    (mt/rows+column-names (qp/process-query query))))))))))
 
-(deftest kill-an-in-flight-query-test
+(deftest ^:parallel kill-an-in-flight-query-test
   (mt/test-driver
     :mongo
     (mt/dataset
