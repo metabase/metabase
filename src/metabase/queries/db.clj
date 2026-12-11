@@ -37,11 +37,6 @@
      [:= (u/qualified-key alias :archived) false])
    (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)])
 
-(mu/defn card
-  "The Card with `card-id`, or nil."
-  [card-id :- ::lib.schema.id/card]
-  (t2/select-one :model/Card :id card-id))
-
 (mu/defn cards
   "The Cards with `card-ids` (nil entries, e.g. from virtual dashcards, are ignored)."
   [card-ids :- [:maybe [:or [:set [:maybe ::lib.schema.id/card]] [:sequential [:maybe ::lib.schema.id/card]]]]]
@@ -72,25 +67,10 @@
                                    [:include {:optional true} [:seqable :keyword]]]]]
   (t2/select-one (queries.card-schema/selection include) :id card-id))
 
-(mu/defn card-dataset-query
-  "The `:dataset_query` of the Card with `card-id`."
-  [card-id :- ::lib.schema.id/card]
-  (:dataset_query (card-query-info card-id)))
-
-(mu/defn card-document-id
-  "The `:document_id` of the Card with `card-id`."
-  [card-id :- ::lib.schema.id/card]
-  (t2/select-one-fn :document_id :model/Card :id card-id))
-
 (mu/defn card-document-ids
   "The `:document_id` of each of the Cards with `card-ids`, by Card id."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-pk->fn :document_id [:model/Card :id :document_id] :id [:in %]) card-ids))
-
-(mu/defn card-parameters
-  "The `:parameters` of the Card with `card-id`."
-  [card-id :- ::lib.schema.id/card]
-  (t2/select-one-fn :parameters [:model/Card :parameters] :id card-id))
 
 (mu/defn card-parameters-for-cards
   "The id, `:parameters`, and `:embedding_params` of the Cards with `card-ids`."
@@ -168,11 +148,6 @@
              :archived false
              :type :metric
              {:order-by [[:name :asc]]}))
-
-(mu/defn document-collection-and-exploration
-  "The Document with `document-id` narrowed to `:id`, `:collection_id` and `:exploration_id`, or nil."
-  [document-id :- ms/PositiveInt]
-  (t2/select-one [:model/Document :id :collection_id :exploration_id] :id document-id))
 
 (mu/defn documents-collection-and-exploration
   "The Documents with `document-ids` narrowed to `:id`, `:collection_id` and `:exploration_id`."
@@ -384,30 +359,15 @@
   [dashboard-ids :- [:set ::lib.schema.id/dashboard]]
   (mdb/select-batched #(t2/select :model/Dashboard :id [:in %]) dashboard-ids))
 
-(mu/defn dashboard-archived?
-  "Whether the Dashboard with `dashboard-id` is archived."
-  [dashboard-id :- ::lib.schema.id/dashboard]
-  (t2/exists? :model/Dashboard :id dashboard-id :archived true))
-
 (mu/defn dashboard-collection-id
   "The `:collection_id` of the Dashboard with `dashboard-id`."
   [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-one-fn :collection_id [:model/Dashboard :collection_id] :id dashboard-id))
 
-(mu/defn dashboard-parameters
-  "The `:parameters` of the Dashboard with `dashboard-id`."
-  [dashboard-id :- ::lib.schema.id/dashboard]
-  (t2/select-one-fn :parameters [:model/Dashboard :parameters] :id dashboard-id))
-
 (mu/defn dashboards-parameters
   "A map of ID to `:parameters` for the Dashboards with `dashboard-ids`."
   [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
   (mdb/select-batched-map #(t2/select-pk->fn :parameters [:model/Dashboard :id :parameters] :id [:in %]) dashboard-ids))
-
-(mu/defn dashcards-for-card
-  "The DashboardCards showing the Card with `card-id`."
-  [card-id :- ::lib.schema.id/card]
-  (t2/select :model/DashboardCard :card_id card-id))
 
 (mu/defn dashcards-for-cards
   "The DashboardCards showing the Cards with `card-ids`."
@@ -439,14 +399,6 @@
                                   :where  [:in :dcs.card_id %]})
                       card-ids))
 
-(mu/defn implicit-action-ids-for-model
-  "The IDs of the implicit Actions of the model Card with `model-id`."
-  [model-id :- ms/PositiveInt]
-  (t2/select-pks-set :model/Action {:select [(u/qualified-key (t2/table-name :model/Action) :id)]
-                                    :from   [(t2/table-name :model/Action)]
-                                    :join   [(t2/table-name :model/ImplicitAction) [:= (u/qualified-key (t2/table-name :model/Action) :id) (u/qualified-key (t2/table-name :model/ImplicitAction) :action_id)]]
-                                    :where  [:= (u/qualified-key (t2/table-name :model/Action) :model_id) model-id]}))
-
 (mu/defn implicit-action-ids-for-models
   "The IDs of the implicit Actions of the model Cards with `model-ids`."
   [model-ids :- [:sequential ::lib.schema.id/card]]
@@ -467,11 +419,6 @@
                                                                                    :from   [(t2/table-name :model/NotificationCard)]
                                                                                    :where  [:in :card_id %]}]) card-ids)
     #{}))
-
-(mu/defn parameter-cards-for-card
-  "The ParameterCards drawing values from the Card with `card-id`."
-  [card-id :- ::lib.schema.id/card]
-  (t2/select :model/ParameterCard :card_id card-id))
 
 (mu/defn parameter-cards-for-cards
   "The ParameterCards drawing values from the Cards with `card-ids`."

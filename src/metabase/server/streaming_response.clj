@@ -111,16 +111,6 @@
                 (committed?))
     (.setStatus ^HttpServletResponse *response* (int code))))
 
-(defn set-header!
-  "Set a header on the HTTP response. No-op if the response is already committed
-   or the async context has already been completed (response may be recycled).
-   Raises if called outside a `streaming-response` context."
-  [name value]
-  (assert-response-bound!)
-  (when-not (or (async-context-completed?)
-                (committed?))
-    (.setHeader ^HttpServletResponse *response* (str name) (str value))))
-
 (defn set-content-type!
   "Set the Content-Type on the HTTP response. No-op if the response is already committed
    or the async context has already been completed (response may be recycled).

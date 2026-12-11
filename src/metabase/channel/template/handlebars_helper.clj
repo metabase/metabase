@@ -20,11 +20,6 @@
   [^Options option]
   (.inverse option))
 
-(defn safe-str
-  "A wrapper of Handlebars.SafeString"
-  [& text]
-  (Handlebars$SafeString. (apply str text)))
-
 (defmacro defhelper
   "Define a helper function.
 

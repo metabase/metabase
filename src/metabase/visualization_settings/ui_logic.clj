@@ -102,21 +102,6 @@
             res
             nil))))))
 
-(defn mult-x-axis-rowfn
-  "This is used as the X-axis column in the UI
-  when we have comboes, which have more than one x axis."
-  [card results]
-  (let [dimensions  (some-> card
-                            (get-in [:visualization_settings :graph.dimensions]))
-        col-indices (keep #(column-name->index % results) dimensions)]
-    (when (seq col-indices)
-      (fn [row]
-        (let [res (vec (for [idx col-indices]
-                         (nth row idx)))]
-          (if (every? some? res)
-            res
-            nil))))))
-
 (defn make-goal-comparison-rowfn
   "For a given resultset, return the index of the column that should be used for the goal comparison. This can come
   from the visualization settings if the column is specified, or from our default column logic"

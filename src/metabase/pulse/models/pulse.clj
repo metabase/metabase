@@ -437,27 +437,6 @@
           hydrate-notification
           notification->alert))
 
-(def ^:private RetrieveAlertsOpts
-  [:map {:closed true}
-   [:archived? {:optional true} [:maybe :boolean]]
-   [:user-id   {:optional true} [:maybe ms/PositiveInt]]])
-
-(mu/defn retrieve-alerts :- [:sequential (ms/InstanceOf :model/Pulse)]
-  "Fetch all Alerts."
-  ([]
-   (retrieve-alerts nil))
-
-  ([{:keys [archived? user-id]
-     :or   {archived? false}} :- [:maybe RetrieveAlertsOpts]]
-   (assert boolean? archived?)
-   (for [alert (hydrate-notifications (pulse.db/alerts archived? user-id))
-         :let  [alert (notification->alert alert)]
-         ;; if for whatever reason the Alert doesn't have a Card associated with it (e.g. the Card was deleted) don't
-         ;; return the Alert -- it's basically orphaned/invalid at this point. See #13575 -- we *should* be deleting
-         ;; Alerts if their associated PulseCard is deleted, but that's not currently the case.
-         :when (:card alert)]
-     alert)))
-
 (def ^:private RetrievePulsesOpts
   [:map {:closed true}
    [:archived?    {:optional true} [:maybe :boolean]]
@@ -584,17 +563,6 @@
   being the creator or a recipient, we return it with some metadata removed."
   [pulse]
   (first (maybe-strip-pulses-sensitive-metadata [pulse])))
-
-(mu/defn retrieve-user-alerts-for-card
-  "Find all alerts for `card-id` that `user-id` is set to receive"
-  [{:keys [archived? card-id user-id]
-    :or   {archived? false}} :- [:map {:closed true}
-                                 [:card-id pos-int?]
-                                 [:user-id pos-int?]
-                                 [:archived? {:optional true} boolean?]]]
-  (assert boolean? archived?)
-  (map (comp notification->alert hydrate-notification)
-       (pulse.db/alerts-for-card-and-user card-id user-id archived?)))
 
 (mu/defn retrieve-alerts-for-cards
   "Find all alerts for `card-ids`, used for admin users"

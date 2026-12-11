@@ -124,11 +124,6 @@
   [pulse-id :- ::lib.schema.id/pulse]
   (t2/select-one-pk :model/Pulse :id pulse-id))
 
-(mu/defn pulse-id-of-channel
-  "The id of the Pulse of the PulseChannel with `pulse-channel-id`, or nil."
-  [pulse-channel-id :- ms/PositiveInt]
-  (t2/select-one-fn :pulse_id :model/PulseChannel :id pulse-channel-id))
-
 (mu/defn unarchived-pulse
   "The unarchived Pulse with `pulse-id`, or nil."
   [pulse-id :- ::lib.schema.id/pulse]
@@ -250,12 +245,6 @@
                     :from   [[(t2/table-name :model/Dashboard) :d]]
                     :where  [:= :d.id dashboard-id]})
 
-(mu/defn update-pulse!
-  "Apply `changes` to the Pulse with `pulse-id`."
-  [pulse-id :- ::lib.schema.id/pulse
-   changes  :- (mut/dissoc ::pulse.schema/pulse.update :id)]
-  (t2/update! :model/Pulse :id pulse-id changes))
-
 (mu/defn update-pulses!
   "Apply to the Pulse rows their changes in `updates`, each the `:id` of a row and the columns to change."
   [updates :- [:sequential ::pulse.schema/pulse.update]]
@@ -360,11 +349,6 @@
                                                      (change-log/log-rows! :model/PulseCard :delete :id [:in (vec chunk)])
                                                      (t2/delete! :model/PulseCard :id [:in (vec chunk)])) ids))
 
-(mu/defn pulse-channels-for-pulse
-  "The PulseChannels of the Pulse with `pulse-id`."
-  [pulse-id :- ::lib.schema.id/pulse]
-  (t2/select :model/PulseChannel :pulse_id pulse-id))
-
 (mu/defn pulse-channels-for-pulses
   "The PulseChannels of the Pulses with `pulse-ids`."
   [pulse-ids :- [:sequential ::lib.schema.id/pulse]]
@@ -445,11 +429,6 @@
   (app-db/sum-batched app-db/update-partition-size (fn [chunk]
                                                      (change-log/log-rows! :model/PulseChannel :update :pulse_id [:in (vec chunk)] :enabled (not enabled?))
                                                      (t2/update! :model/PulseChannel :pulse_id [:in (vec chunk)] :enabled (not enabled?) {:enabled enabled?})) pulse-ids))
-
-(mu/defn pulse-channel
-  "The PulseChannel with `channel-id`, or nil."
-  [channel-id :- ms/PositiveInt]
-  (t2/select-one :model/PulseChannel :id channel-id))
 
 (mu/defn pulse-channels-with-ids
   "The PulseChannels with `channel-ids`."

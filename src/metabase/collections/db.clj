@@ -60,17 +60,6 @@
   [user-id :- ::lib.schema.id/user]
   (t2/select-one :model/Collection :personal_owner_id user-id))
 
-(mu/defn collection-exists?
-  "Whether a ::collections.schema/collection with `collection-id` exists. `collection-id` may be nil for an item in the root
-  ::collections.schema/collection, which always answers false."
-  [collection-id :- [:maybe ::lib.schema.id/collection]]
-  (t2/exists? :model/Collection :id collection-id))
-
-(mu/defn unarchived-collection-exists?
-  "Whether an unarchived ::collections.schema/collection with `collection-id` exists."
-  [collection-id :- ::lib.schema.id/collection]
-  (t2/exists? :model/Collection :id collection-id :archived false))
-
 (mu/defn personal-collection?
   "Whether the ::collections.schema/collection with `collection-id` is a personal ::collections.schema/collection."
   [collection-id :- ::lib.schema.id/collection]
@@ -628,11 +617,6 @@
           (app-db/select-batched #(t2/select [:model/Permissions :object :group_id] :object [:in %]) objects)))
 
 ;;; ---------------------------------------------------- Users ----------------------------------------------------
-
-(mu/defn user-type
-  "The type of the User with `user-id`."
-  [user-id :- ::lib.schema.id/user]
-  (t2/select-one-fn :type :model/User :id user-id))
 
 (mu/defn user-name-parts-by-id
   "A map of ID to the first name, last name, and email of the Users with `user-ids`."

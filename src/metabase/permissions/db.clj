@@ -658,15 +658,6 @@
   [rows :- [:sequential ::permissions.schema/permissions.create]]
   (t2/insert! :model/Permissions rows))
 
-(mu/defn permission-objects-for-user
-  "The Permissions objects granted, via group membership, to the User with `user-id`."
-  [user-id :- ::lib.schema.id/user]
-  (map :object (mdb/query {:select [:p.object]
-                           :from   [[(t2/table-name :model/PermissionsGroupMembership) :pgm]]
-                           :join   [[(t2/table-name :model/PermissionsGroup) :pg] [:= :pgm.group_id :pg.id]
-                                    [(t2/table-name :model/Permissions) :p]        [:= :p.group_id :pg.id]]
-                           :where  [:= :pgm.user_id user-id]})))
-
 ;;; --------------------------------------------- PermissionsGroup ---------------------------------------------
 
 (mu/defn magic-group
@@ -1342,9 +1333,3 @@
   "The ID, visibility type, and Table ID of the Fields with `field-ids`."
   [field-ids :- [:set ::lib.schema.id/field]]
   (mdb/select-batched #(t2/select [:model/Field :id :visibility_type :table_id] :id [:in %]) field-ids))
-
-(mu/defn instance-by-id
-  "The instance of `model` with `id`, or nil."
-  [model :- :keyword
-   id    :- ms/PositiveInt]
-  (t2/select-one model :id id))

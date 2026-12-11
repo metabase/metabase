@@ -170,11 +170,6 @@
   [field-id :- ::lib.schema.id/field]
   (t2/select-one [:model/Field :base_type :visibility_type :has_field_values :preview_display] :id field-id))
 
-(mu/defn field-ids-for-table
-  "The IDs of the Fields of the ::warehouse-schema.schema/table with `table-id`."
-  [table-id :- ::lib.schema.id/table]
-  (t2/select-pks-set :model/Field {:where [:= :table_id table-id]}))
-
 (mu/defn active-field-ids-for-table
   "The IDs of the active Fields of the ::warehouse-schema.schema/table with `table-id`."
   [table-id :- ::lib.schema.id/table]
@@ -645,11 +640,6 @@
    field-ids :- [:set ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select columns :field_id [:in %] :type :full) field-ids))
 
-(mu/defn dimension-for-field
-  "The Dimension of the ::warehouse-schema.schema/field with `field-id`, or nil."
-  [field-id :- ::lib.schema.id/field]
-  (t2/select-one :model/Dimension :field_id field-id))
-
 (mu/defn dimensions-of-field
   "The `dimension-type` Dimensions of the Field with `field-id`."
   [field-id       :- ::lib.schema.id/field
@@ -843,13 +833,6 @@
   [table-ids :- [:or [:set ::lib.schema.id/table] [:sequential ::lib.schema.id/table]]]
   (app-db/select-batched #(t2/select :model/Table :id [:in %]) table-ids))
 
-(mu/defn table-by-name
-  "The ::warehouse-schema.schema/table named `table-name` in `schema` of the ::warehouses.schema/database with `database-id`, or nil."
-  [database-id :- ::lib.schema.id/database
-   schema      :- [:maybe :string]
-   table-name  :- :string]
-  (t2/select-one :model/Table :name table-name :db_id database-id :schema schema))
-
 (mu/defn table-name-and-schema
   "The name and schema of the ::warehouse-schema.schema/table with `table-id`."
   [table-id :- ::lib.schema.id/table]
@@ -938,11 +921,6 @@
   [database-id :- [:maybe ::lib.schema.id/database]]
   (t2/select-one :model/Database :id database-id))
 
-(mu/defn database-engine
-  "The engine of the ::warehouses.schema/database with `database-id`."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select-one-fn :engine :model/Database :id database-id))
-
 (mu/defn collections-for-content-checks
   "The ID, namespace, type and `archived` flag of each of the Collections with `collection-ids`, by id."
   [collection-ids :- [:set ::lib.schema.id/collection]]
@@ -953,11 +931,6 @@
   "The engine of each of the Databases with `database-ids`, by id."
   [database-ids :- [:set ::lib.schema.id/database]]
   (app-db/select-batched-map #(t2/select-pk->fn :engine :model/Database :id [:in %]) database-ids))
-
-(mu/defn database-name
-  "The name of the ::warehouses.schema/database with `database-id`."
-  [database-id :- [:maybe ::lib.schema.id/database]]
-  (t2/select-one-fn :name :model/Database :id database-id))
 
 ;;; ---------------------------------------------- Other models ----------------------------------------------
 

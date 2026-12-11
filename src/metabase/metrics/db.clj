@@ -55,11 +55,6 @@
   [ids :- [:sequential ::lib.schema.id/measure]]
   (mdb/select-batched #(t2/select :model/Measure :id [:in %]) ids))
 
-(mu/defn measure
-  "The Measure with `id`, or nil."
-  [id :- ::lib.schema.id/measure]
-  (t2/select-one :model/Measure :id id))
-
 (mu/defn fields-with-columns
   "The id and `columns` of the Fields with `field-ids`."
   [columns   :- [:sequential :keyword]

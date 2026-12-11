@@ -48,6 +48,8 @@
   {:pre [(map? db-details) (seq service-account-json)]}
   (service-account-json->service-account-credential service-account-json))
 
+;; disabled since we haven't been able to confirm it actually works.
+#_
 (defn credential-config-json->credentials
   "Returns `GoogleCredentials` (not scoped) for a credential configuration file: the JSON that
   `GOOGLE_APPLICATION_CREDENTIALS` could point at, most usefully an `external_account` one for Workload Identity

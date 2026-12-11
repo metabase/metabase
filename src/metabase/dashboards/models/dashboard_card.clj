@@ -307,11 +307,6 @@
 (def ^:private link-card-models
   (set (keys serialization/link-card-model->toucan-model)))
 
-(defn link-card-entity
-  "The instance of the link-card `model` (a string like \"card\" or \"table\") with `id`, or nil."
-  [model id]
-  (dashboards.db/link-card-entity model id))
-
 (defn link-card-entities
   "The instances of the link-card `model` (a string like \"card\" or \"table\") with integer `ids`."
   [model ids]

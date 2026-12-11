@@ -171,13 +171,6 @@
                             :target [:dimension [:template-tag "date"]]
                             :value "past30years"}]}))))))
 
-(defn- check-read-only-statements [query]
-  (mt/with-metadata-provider (mt/id)
-    (-> query
-        qp.preprocess/preprocess
-        qp.compile/attach-compiled-query
-        (#'h2/check-read-only-statements))))
-
 (deftest ^:parallel check-read-only-test
   (testing "read only statements should pass"
     (are [query] (nil?

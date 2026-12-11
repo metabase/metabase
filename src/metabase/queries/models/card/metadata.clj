@@ -105,13 +105,6 @@ saved later when it is ready."
       (= result ::recompute-failed) {:metadata original-metadata}
       :else                       {:metadata result})))
 
-(defn normalize-dataset-query
-  "Normalize the query `dataset-query` received via an HTTP call.
-  Handles both (legacy) MBQL and MBQL 5 queries."
-  {:deprecated "0.57.0"}
-  [dataset-query]
-  (lib-be/normalize-query dataset-query))
-
 (mu/defn maybe-async-result-metadata :- ::maybe-async-result-metadata
   "Return result metadata for the passed in `query`. If metadata needs to be recalculated, waits up to
   [[metadata-sync-wait-ms]] for it to be recalculated; if not recalculated by then, returns a map with

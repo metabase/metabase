@@ -259,11 +259,6 @@
   {:in  identity
    :out (fn [v] (if (number? v) (pos? v) v))})
 
-(def transform-trim
-  "Transform that trims whitespace on input and output. Useful for fixed-width char columns that pad with spaces."
-  {:in  str/trim
-   :out str/trim})
-
 (def transform-json-no-keywordization
   "Transform for json-no-keywordization"
   {:in  json-in
@@ -619,14 +614,6 @@
 (methodical/prefer-method! #'t2.before-insert/before-insert :hook/updated-at-timestamped? :hook/entity-id)
 (methodical/prefer-method! #'t2.before-insert/before-insert :hook/created-at-timestamped? :hook/entity-id)
 
-(defn prefer-hook-trait!
-  "Orders the hooks of `trait` after those of the timestamp and entity id traits, so they see the row those complete."
-  [trait]
-  (doseq [hook [:hook/timestamped? :hook/created-at-timestamped? :hook/updated-at-timestamped? :hook/entity-id]]
-    (methodical/prefer-method! #'t2.before-insert/before-insert hook trait))
-  (doseq [hook [:hook/timestamped? :hook/updated-at-timestamped?]]
-    (methodical/prefer-method! #'t2.before-update/before-update hook trait)))
-
 (methodical/defmethod t2.pipeline/results-transform :around [:toucan.result-type/instances :hook/worktree-id]
   "Leaves `worktree_id` out of the rows of a model with `:hook/worktree-id` before its after-select hooks see them."
   [query-type model]
@@ -744,13 +731,7 @@
   (install-uniform-update-guard!)
   (install-sql-string-guard!))
 
-;; --- helper fns
-(defn changes-with-pk
-  "The row merged with the changes in pre-update hooks.
-  This is to match the input of pre-update for toucan1 methods"
-  [row]
-  (t2.protocols/with-current row (merge (t2.model/primary-key-values-map row)
-                                        (t2.protocols/changes row))))
+;; --- helper fn
 
 (defn effective-changes
   "The columns of `changes` whose value differs from the one in `stored`, the row as read, compared as Toucan compares

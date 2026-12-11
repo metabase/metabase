@@ -630,21 +630,9 @@
      :clj  query-fragment))
 
 (defn js-legacy-query->mbql5
-  "Given a JSON-formatted legacy MBQL query, transform it to MBQL 5.
-
-  If you have only the inner query map (`{:source-table 2 ...}` or similar), call [[js-legacy-inner-query->mbql5]]
-  instead."
+  "Given a JSON-formatted legacy MBQL query, transform it to MBQL 5."
   [query-map]
   (let [clj-map (from-json query-map)]
     (if (= (:lib/type clj-map) "mbql/query")
       (lib.normalize/normalize clj-map)
       (-> clj-map (u/assoc-default :type :query) mbql.normalize/normalize ->mbql5))))
-
-(defn js-legacy-inner-query->mbql5
-  "Given a JSON-formatted *inner* query, transform it to MBQL 5.
-
-  If you have a complete legacy query (`{:type :query, :query {...}}` or similar), call [[js-legacy-query->mbql5]]
-  instead."
-  [inner-query]
-  (js-legacy-query->mbql5 {:type  :query
-                           :query (from-json inner-query)}))

@@ -2159,15 +2159,6 @@
                                :collection-namespace collection-namespace
                                :response/keys        #{:allowed-namespaces :collection-namespace}})))))))
 
-(defn check-collection-for
-  "Throws unless the Collection of `row`, if any, can hold `model`, is in an allowed namespace, and is not archived
-  unless `row` is."
-  [model {:keys [collection_id archived]}]
-  (when-let [parent (content-parent collection_id)]
-    (check-allowed-content model parent)
-    (check-collection-namespace model parent)
-    (check-collection-not-archived archived parent)))
-
 (def ^:private blocked-content-types
   "The `:type` of the Collections that hold no ordinary content, which a check of the content put in a Collection looks
   at: the library, its Data and its Metrics."
@@ -2385,18 +2376,6 @@
                                           (:archived item)
                                           (get can-write [(t2/model item) (:id item)]))))))))
 
-;;;; ------------------------------------------------- Search ----------------------------------------------------------
-
-(defn is-library-collection?
-  "Return true if the given collection ID corresponds to a collection in the library."
-  [collection-id]
-  (when collection-id
-    (pos-int? (collections.db/collection-count-of-types collection-id (vec library-collection-types)))))
-
-(defn collections-in-namespace
-  "Return all collections in the given namespace."
-  [namespace]
-  (collections.db/collections-in-namespace (name namespace)))
 
 ;;; ---------------------------------------------- SerDes dependencies -------------------------------------------------
 

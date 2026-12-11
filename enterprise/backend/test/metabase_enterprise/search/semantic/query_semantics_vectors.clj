@@ -116,14 +116,3 @@
          (str/join "\n  " (for [[input encoded] entries]
                             (str (pr-str input) " " (pr-str encoded))))
          "}}\n")))
-
-(defn freeze!
-  "Embed every corpus input with a local Ollama and rewrite the vectors file in test_resources.
-  Returns the number of vectors written."
-  [& {:keys [ollama-url] :or {ollama-url "http://localhost:11434"}}]
-  (check-model! ollama-url)
-  (let [entries (into (sorted-map)
-                      (for [input (embedding-inputs fixtures/cases)]
-                        [input (encode (embed ollama-url input))]))]
-    (spit (io/file "test_resources" resource-path) (file-contents entries))
-    (count entries)))

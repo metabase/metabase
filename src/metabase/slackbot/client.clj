@@ -136,34 +136,6 @@
   [client message]
   (:body (slack-post-json client "/chat.postEphemeral" message)))
 
-(defn post-image
-  "Upload a PNG image and send in a message.
-   Optional initial-comment adds context text alongside the image."
-  [client image-bytes filename channel thread-ts & {:keys [initial-comment]}]
-  (let [{:keys [ok upload_url file_id] :as res} (get-upload-url client {:filename filename
-                                                                        :length (alength ^bytes image-bytes)})]
-    (when ok
-      (http/post upload_url
-                 {:headers {"Content-Type" "image/png"}
-                  :body    image-bytes})
-      (:body (slack-post-json client "/files.completeUploadExternal"
-                              (cond-> {:files      [{:id file_id
-                                                     :title filename}]
-                                       :channel_id channel
-                                       :thread_ts  thread-ts}
-                                initial-comment (assoc :initial_comment initial-comment))))
-      res)))
-
-(defn fetch-message
-  "Fetch a single Slack message by channel and timestamp."
-  [client channel ts]
-  (let [{:keys [messages]} (:body (slack-get client "/conversations.history"
-                                             {:channel   channel
-                                              :latest    ts
-                                              :limit     1
-                                              :inclusive true}))]
-    (first messages)))
-
 (defn get-permalink
   "Fetch a stable Slack permalink for a message."
   [client {:keys [channel ts]}]
