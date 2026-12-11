@@ -13,6 +13,7 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.ingestion.query :as search.ingestion.query]
    [metabase.search.instrumentation :as search.instrumentation]
+   [metabase.search.lease :as search.lease]
    [metabase.search.spec :as search.spec]
    [metabase.search.util :as search.util]
    [metabase.settings.core :as setting]
@@ -84,6 +85,14 @@
   (for [model (keys (search.spec/specifications))]
     {:model model}))
 
+(defmethod analytics.core/known-labels :metabase-search/reindex-lease-events
+  [_]
+  ;; In-place search keeps no index, so it never takes a lease.
+  (for [engine (map name (remove #{:search.engine/in-place} (search.engine/known-engines)))
+        event  [:acquired :busy :taken-over :heartbeat-error :lost :coordinate-obsolete :release-error
+                :refused-in-transaction :cleanup-error]]
+    {:engine engine, :event event}))
+
 (defmethod analytics.core/known-labels :metabase-search/engine-default
   [_]
   (analytics.core/known-labels :metabase-search/engine-active))
@@ -114,6 +123,28 @@
   [[metabase.search.engine/results]]."
   [e]
   (boolean (:search/index-not-found? (u/all-ex-data e))))
+(defn- report-failure!
+  "Log an `operation` failure and count it unless it is expected contention or a lease abort."
+  [operation e]
+  (if (or (= ::index-busy (:type (ex-data e)))
+          (search.lease/expected-abort? e))
+    (log/infof "Search %s stopped safely: %s" operation (ex-message e))
+    (do
+      (log/errorf "Search %s failed: %s" operation (ex-message e))
+      (analytics/inc! :metabase-search/index-error))))
+
+(defn- with-engine-lease
+  [engine operation thunk]
+  ;; A forced-synchronous run is a single-process test scenario: there is no other node to coordinate with, and the
+  ;; index writes should stay on the caller's connection (and roll back with a test's transaction). Leases refuse to
+  ;; be acquired inside a transaction, so skipping acquisition here is what lets those tests exist at all.
+  (if search.ingestion/*force-sync*
+    {:acquired? true, :result (thunk)}
+    (let [{:keys [acquired?] :as outcome}
+          (search.lease/do-with-lease (search.lease/coordinates engine) thunk)]
+      (when-not acquired?
+        (log/infof "Skipping search %s for %s; another node holds its lease" operation engine))
+      outcome)))
 
 (defn check-for-removed-env-vars!
   "Fail startup when the removed MB_SEMANTIC_SEARCH_ENABLED kill switch is false, and would have been
@@ -165,21 +196,38 @@
 (defmethod startup/def-startup-validation! ::check-for-removed-env-vars [_]
   (check-for-removed-env-vars!))
 
+(defn- reset-order
+  "The order to reset `engines` in. A forced reset takes the app-DB engine first: its lease is the one the hourly
+  reindex holds, and its rebuild costs only database work. A semantic reset replaces the index and re-embeds every
+  document, so it runs only once the app-DB reset has gone through."
+  [engines]
+  (sort-by #(if (= :search.engine/appdb %) 0 1) engines))
+
 (defn init-index!
-  "Ensure there is an index ready to be populated."
+  "Ensure there is an index ready to be populated. A contended force-reset request throws `::index-busy`, after
+  resetting only the engines ordered before the busy one by [[reset-order]]."
   [& {:as opts}]
   (search.engine/log-resolution!)
-  (when-let [engines (seq (search.engine/active-engines))]
+  (when-let [engines (seq (cond-> (search.engine/active-engines)
+                            (:force-reset? opts) reset-order))]
     (log/info "Initializing search indexes")
     (tracing/with-span :search "search.init-index" {}
       (lib-be/with-metadata-provider-cache
         ;; If there are multiple indexes, return the peak inserted for each type. In practice, they should all be the same.
         (try
           (let [timer    (u/start-timer)
+                outcomes (mapv (fn [engine]
+                                 (let [outcome (with-engine-lease engine "initialization"
+                                                 #(search.engine/init! engine opts))]
+                                   (when (and (:force-reset? opts) (not (:acquired? outcome)))
+                                     (throw (ex-info "Search index reset is busy; retry after the current operation finishes"
+                                                     {:engine engine, :type ::index-busy})))
+                                   outcome))
+                               engines)
+                acquired? (some :acquired? outcomes)
                 report   (reduce (partial merge-with max)
                                  nil
-                                 (for [e engines]
-                                   (search.engine/init! e opts)))
+                                 (keep :result outcomes))
                 duration (u/since-ms timer)]
             (if (seq report)
               (do
@@ -189,9 +237,10 @@
                   (analytics/inc! :metabase-search/index-reindexes {:model model} cnt))
                 (log/infof "Index initialized in %.0fms %s" duration (sort-by (comp - val) report))
                 report)
-              (log/info "Found existing search index, and using it.")))
+              (when acquired?
+                (log/info "Found existing search index, and using it."))))
           (catch Exception e
-            (analytics/inc! :metabase-search/index-error)
+            (report-failure! "initialization" e)
             (throw e)))))))
 
 (defn- reindex-logic! [opts]
@@ -200,20 +249,24 @@
       (lib-be/with-metadata-provider-cache
         (try
           (log/info "Reindexing searchable entities")
-          (let [timer    (u/start-timer)
-                report   (reduce (partial merge-with max)
-                                 nil
-                                 (for [e engines]
-                                   (search.engine/reindex! e opts)))
+          (let [timer     (u/start-timer)
+                outcomes  (for [engine engines]
+                            (with-engine-lease engine "reindex"
+                              #(search.engine/reindex! engine opts)))
+                acquired? (some :acquired? outcomes)
+                report    (reduce (partial merge-with max)
+                                  nil
+                                  (keep :result outcomes))
                 duration (u/since-ms timer)]
-            (analytics/inc! :metabase-search/index-reindex-ms duration)
-            (analytics/observe! :metabase-search/index-reindex-duration-ms duration)
-            (doseq [[model cnt] report]
-              (analytics/inc! :metabase-search/index-reindexes {:model model} cnt))
-            (log/infof "Done reindexing in %.0fms %s" duration (sort-by (comp - val) report))
+            (when acquired?
+              (analytics/inc! :metabase-search/index-reindex-ms duration)
+              (analytics/observe! :metabase-search/index-reindex-duration-ms duration)
+              (doseq [[model cnt] report]
+                (analytics/inc! :metabase-search/index-reindexes {:model model} cnt))
+              (log/infof "Done reindexing in %.0fms %s" duration (sort-by (comp - val) report)))
             report)
           (catch Exception e
-            (analytics/inc! :metabase-search/index-error)
+            (report-failure! "reindex" e)
             (throw e)))))))
 
 (defn reindex!
@@ -221,20 +274,14 @@
   By default, stages a new index and activates it once populated.
   The active index keeps receiving updates meanwhile.
   With `:in-place? true`, empties and repopulates the active index instead.
+  Each engine uses a renewable app-db lease scoped to its engine, index version, and locale.
   Runs asynchronously and returns a future.
   Runs synchronously and returns a delivered promise when `:async?` is false or
   [[search.ingestion/*force-sync*]] is true."
   [& {:keys [async?] :or {async? true} :as opts}]
-  (let [f (fn []
-            (try
-              (reindex-logic! opts)
-              (catch Exception e
-                (log/errorf "Reindex failed: %s" (ex-message e))
-                (analytics/inc! :metabase-search/index-error)
-                (throw e))))]
-    (if (or search.ingestion/*force-sync* (not async?))
-      (doto (promise) (deliver (f)))
-      (future (f)))))
+  (if (or search.ingestion/*force-sync* (not async?))
+    (doto (promise) (deliver (reindex-logic! opts)))
+    (future (reindex-logic! opts))))
 
 (defn reset-tracking!
   "Stop tracking the current indexes. Used when resetting the appdb."

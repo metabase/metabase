@@ -6268,6 +6268,29 @@
           (migrate!)
           (is (= (not off?) (t2/exists? :setting :key "remote-sync-auto-import"))))))))
 
+(deftest create-search-index-lease-table-test
+  (testing "search reindexes get a granular renewable lease table"
+    (impl/test-migrations ["r428su" "cw6hb9"] [migrate!]
+      (migrate!)
+      (let [row {:engine          "appdb"
+                 :version         "test-version"
+                 :lang_code       "en"
+                 :owner           (str (random-uuid))
+                 :acquired_at     [:current-timestamp 6]
+                 :last_renewed_at [:current-timestamp 6]
+                 :expires_at      [:current-timestamp 6]}]
+        (is (= 1 (t2/insert! :search_index_lease row)))
+        (is (thrown? Exception (t2/insert! :search_index_lease (assoc row :owner (str (random-uuid)))))
+            "engine/version/locale is unique")
+        (is (= (select-keys row [:engine :version :lang_code])
+               (some-> (t2/select-one :search_index_lease)
+                       (select-keys [:engine :version :lang_code]))))
+        (testing "a renewal keeps the acquisition time"
+          (let [acquired-at (t2/select-one-fn :acquired_at :search_index_lease)]
+            (Thread/sleep 10)
+            (t2/update! :search_index_lease {:engine "appdb"} {:last_renewed_at [:current-timestamp 6]})
+            (is (= acquired-at (t2/select-one-fn :acquired_at :search_index_lease)))))))))
+
 (deftest remote-sync-auto-import-off-runs-before-rename-test
   (doseq [[label library-synced? auto-import-value]
           [["with the Library unsynced, zecel9 deletes the row before tes70v could move it" false nil]

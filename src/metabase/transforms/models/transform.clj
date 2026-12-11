@@ -822,8 +822,9 @@
                    :created-at    true
                    :updated-at    true
                    :view-count    false
-                   :native-query  {:fn transforms.search/maybe-extract-transform-query-text
-                                   :fields [:source :source_type]}
+                   :native-query  {:fn             transforms.search/maybe-extract-transform-query-text
+                                   :fields         [:source :source_type]
+                                   :omit-on-error? true}
                    :database-id   :source_database_id
                    :source-type   true}
     :search-terms [:name :description]

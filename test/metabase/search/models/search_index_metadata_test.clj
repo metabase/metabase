@@ -1,7 +1,6 @@
 (ns metabase.search.models.search-index-metadata-test
   (:require
    [clojure.test :refer :all]
-   [java-time.api :as t]
    [metabase.search.db :as search.db]
    [metabase.search.models.search-index-metadata :as search-index-metadata]
    [metabase.test :as mt]
@@ -13,7 +12,7 @@
 (use-fixtures :once (fixtures/initialize :db))
 
 (deftest lifecycle-test
-  (t2/with-transaction [_ t2.connection/*current-connectable* {:rollback-only true}]
+  (t2/with-transaction [conn t2.connection/*current-connectable* {:rollback-only true}]
     (let [engine  :something-futureproof
           [version
            index-1
@@ -25,6 +24,8 @@
       (testing "You can create a pending index."
         (is (search-index-metadata/create-pending! engine version index-1)))
       (is (= {:pending index-1} (indexes)))
+      (is (= {:pending index-1}
+             (search-index-metadata/indexes conn engine version)))
       (testing "You cannot make a new index while there is already one pending."
         (is (false? (search-index-metadata/create-pending! engine version index-2))))
       (testing "You can activate an index"
@@ -93,35 +94,72 @@
         (deliver release-lock true)
         (t2/delete! :model/SearchIndexMetadata :engine engine :version version)))))
 
-(deftest delete-obsolete!-test
-  (t2/with-transaction [_ t2.connection/*current-connectable* {:rollback-only true}]
-    (let [engine        :something-futureproof
-          n             5
-          kept          3
-          versions      (map str (repeatedly n random-uuid))
-          ;; to make things interesting, we're not using the latest one
-          our-version   (nth versions 3)
-          index-count   #(t2/count :model/SearchIndexMetadata)
-          initial-count (index-count)]
-      ;; create a bunch of indexes, more than we will want to keep
-      (doseq [v versions]
-        ;; use the version as the index name, for convenience
-        (search-index-metadata/create-pending! engine v v))
-      (is (= n (- (index-count) initial-count)))
-      (testing "It deletes all but N of the versions"
-        (search-index-metadata/delete-obsolete! our-version)
-        (is (= kept (index-count))))
-      (testing "It is idempotent"
-        (search-index-metadata/delete-obsolete! our-version)
-        (is (= kept (index-count))))
-      (testing "It keeps the latest versions"
-        (is (= (set (take-last 3 versions))
-               (t2/select-fn-set :version :model/SearchIndexMetadata))))
-      (testing "After 1 day, it deletes version which are neither the latest, nor used by this instance"
-        (mt/with-dynamic-fn-redefs [t/zoned-date-time (constantly (t/plus (t/zoned-date-time) (t/days 1) (t/minutes 1)))]
-          (search-index-metadata/delete-obsolete! our-version)
-          (is (= #{our-version (last versions)}
-                 (t2/select-fn-set :version :model/SearchIndexMetadata))))))))
+(deftest promotion-retains-other-index-versions-test
+  (t2/with-transaction [conn t2.connection/*current-connectable* {:rollback-only true}]
+    (let [engine      :something-futureproof
+          old-version (str (random-uuid))
+          new-version (str (random-uuid))
+          old-index   (str (random-uuid))
+          new-index   (str (random-uuid))]
+      (is (search-index-metadata/create-pending! engine old-version old-index))
+      (is (= old-index (search-index-metadata/activate-named-pending! conn engine old-version old-index)))
+      (is (search-index-metadata/create-pending! engine new-version new-index))
+      (is (= new-index (search-index-metadata/activate-named-pending! conn engine new-version new-index)))
+      (is (= {:active old-index} (search-index-metadata/indexes conn engine old-version)))
+      (is (= {:active new-index} (search-index-metadata/indexes conn engine new-version))))))
 
-(comment
-  (t2/delete! :model/SearchIndexMetadata :engine :something-futureproof))
+(def ^:private week-millis (* 7 24 60 60 1000))
+
+(defn- insert-index-row!
+  "Insert a metadata row last updated `age-millis` ago by the database clock."
+  [conn engine version lang-code status age-millis]
+  (t2/insert! :conn conn :search_index_metadata
+              {:engine     (name engine)
+               :version    version
+               :lang_code  lang-code
+               :status     status
+               :index_name (str "search_index__" (u/generate-nano-id))
+               :created_at [:current-timestamp-plus-ms (- age-millis)]
+               :updated_at [:current-timestamp-plus-ms (- age-millis)]}))
+
+(deftest delete-unused-index-metadata-test
+  (t2/with-transaction [conn t2.connection/*current-connectable* {:rollback-only true}]
+    (let [engine   :something-futureproof
+          [ours stale fresh leased half] (map str (repeatedly 5 random-uuid))
+          day      (* 24 60 60 1000)
+          coords   #(set (t2/select-fn-set (juxt :version :lang_code) :search_index_metadata
+                                           :engine (name engine)))]
+      (insert-index-row! conn engine ours "en" "active" (* 30 day))
+      (insert-index-row! conn engine stale "en" "active" (* 8 day))
+      (insert-index-row! conn engine stale "en" "retired" (* 9 day))
+      (insert-index-row! conn engine ours "fr" "active" (* 8 day))
+      (insert-index-row! conn engine fresh "en" "active" day)
+      (insert-index-row! conn engine leased "en" "active" (* 8 day))
+      (t2/insert! :conn conn :search_index_lease {:engine          (name engine)
+                                                  :version         leased
+                                                  :lang_code       "en"
+                                                  :owner           "node"
+                                                  :last_renewed_at [:current-timestamp]
+                                                  :expires_at      [:current-timestamp-plus-ms 60000]})
+      ;; A coordinate one of whose rows is recent is in use.
+      (insert-index-row! conn engine half "en" "active" (* 8 day))
+      (insert-index-row! conn engine half "en" "pending" day)
+      (is (= 3 (search.db/delete-unused-index-metadata! conn {:engine engine :version ours :lang-code "en"} week-millis)))
+      (is (= #{[ours "en"] [fresh "en"] [leased "en"] [half "en"]} (coords))))))
+
+(deftest touch-active-index-metadata-test
+  (t2/with-transaction [conn t2.connection/*current-connectable* {:rollback-only true}]
+    (let [engine     :something-futureproof
+          version    (str (random-uuid))
+          coordinate {:engine engine :version version :lang-code "en"}
+          hour       (* 60 60 1000)]
+      (insert-index-row! conn engine version "en" "active" (* 2 hour))
+      (insert-index-row! conn engine version "en" "retired" (* 2 hour))
+      (testing "an active row older than the threshold is touched"
+        (is (= 1 (search.db/touch-active-index-metadata! conn coordinate hour))))
+      (testing "a freshly touched row is left alone"
+        (is (= 0 (search.db/touch-active-index-metadata! conn coordinate hour))))
+      (testing "a touched coordinate is not unused"
+        (is (= 0 (search.db/delete-unused-index-metadata!
+                  conn {:engine engine :version (str (random-uuid)) :lang-code "en"} hour)))
+        (is (= #{"active" "retired"} (t2/select-fn-set :status :search_index_metadata :engine (name engine))))))))

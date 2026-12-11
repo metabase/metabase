@@ -1,6 +1,5 @@
 (ns metabase.search.db
-  "Application database queries for the search module. Every function here is a direct Toucan 2 call with no
-  additional logic, so no other namespace in the module runs a query itself (connection and transaction handling still use `toucan2.core`)."
+  "Application database statements for the search module. Callers handle connections, transactions and business logic."
   (:require
    [honey.sql.helpers :as sql.helpers]
    [metabase.api.common :as api]
@@ -20,7 +19,12 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.jdbc.options :as jdbc.options])
+  (:import
+   (java.sql Connection)))
+
+(set! *warn-on-reflection* true)
 
 (def ^:private SearchIndexRow
   "A row of the search index table: `search.spec/attr-columns` (with `:id`/`:created_at`/`:updated_at` renamed the
@@ -173,29 +177,34 @@
   (t2/query (specialization/view-count-percentile-query index-table p-value)))
 
 (mu/defn drop-search-index-table-if-exists!
-  "Drop the search index table named `table-name`, if it exists."
-  [table-name :- [:or :keyword :string]]
-  (t2/query (sql.helpers/drop-table :if-exists table-name)))
+  "Drop the search index table named `table-name` on `conn`, if it exists."
+  ([table-name :- [:or :keyword :string]]
+   (drop-search-index-table-if-exists! nil table-name))
+  ([conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    table-name :- [:or :keyword :string]]
+   (t2/query conn (sql.helpers/drop-table :if-exists table-name))))
 
 (mu/defn drop-search-index-table!
-  "Drop the search index table named `table-name`, throwing if it is already gone."
-  [table-name :- [:or :keyword :string]]
+  "Drop the search index table named `table-name` on `conn`, throwing if it is already gone."
+  [conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   table-name :- [:or :keyword :string]]
   ;; `IF EXISTS` cannot reliably report whether it dropped a table.
   ;; PostgreSQL emits only a JDBC warning, which Toucan does not expose, and H2 emits nothing.
   ;; Let an absent table throw so callers can detect races.
-  (t2/query (sql.helpers/drop-table table-name)))
+  (t2/query conn (sql.helpers/drop-table table-name)))
 
 (mu/defn create-search-index-table!
-  "Create the search index table named `table-name`: the columns of `metabase.search.appdb.index-schema/base-schema`
-  as shaped by the active search engine specialization, then that specialization's post-creation statements (index
-  creation and the like)."
-  [table-name :- [:or :keyword :string]]
-  (t2/query (merge (-> (sql.helpers/create-table table-name)
-                       (sql.helpers/with-columns (specialization/table-schema index-schema/base-schema)))
-                   (specialization/table-options)))
+  "Create the search index table named `table-name` on `conn`: the columns of
+  `metabase.search.appdb.index-schema/base-schema` as shaped by the active search engine specialization,
+  then that specialization's post-creation statements (index creation and the like)."
+  [conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   table-name :- [:or :keyword :string]]
+  (t2/query conn (merge (-> (sql.helpers/create-table table-name)
+                            (sql.helpers/with-columns (specialization/table-schema index-schema/base-schema)))
+                        (specialization/table-options)))
   (let [table-name (name table-name)]
     (doseq [statement (specialization/post-create-statements table-name table-name)]
-      (t2/query statement))))
+      (t2/query conn statement))))
 
 (mu/defn analyze-search-index-table!
   "Run `ANALYZE` on the search index table `table-name` (Postgres only)."
@@ -216,29 +225,41 @@
                           [:= :table_schema [:database]]
                           [:= :table_name table-name]]}))
 
+(defn- postgres-batch-upsert-query
+  [table entries]
+  ;; The entries are not guaranteed to be homogeneous -- some may be missing nullable columns -- so
+  ;; the updated columns come from the keys of *all* of them.
+  (let [update-keys (vec (disj (set (mapcat keys entries)) :id :model :model_id))
+        excluded-kw (fn [column] (keyword (str "excluded." (name column))))]
+    {:insert-into   table
+     :values        entries
+     :on-conflict   [:model :model_id]
+     :do-update-set (with-meta (zipmap update-keys (map excluded-kw update-keys))
+                               {:allow-subquery true})}))
+
 (mu/defn postgres-batch-upsert!
-  "Upsert `entries` into the search index `table`, on conflict of `(model, model_id)` overwriting every other column
-  with the new value."
-  [table   :- [:or :keyword :string]
+  "Upsert `entries` into the search index `table` on `conn`, overwriting every other column on a
+  `(model, model_id)` conflict."
+  [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   table   :- [:or :keyword :string]
    entries :- [:sequential SearchIndexRow]]
   (when (seq entries)
-    (let [update-keys (vec (disj (set (mapcat keys entries)) :id :model :model_id))]
-      (t2/query {:insert-into   table
-                 :values        entries
-                 :on-conflict   [:model :model_id]
-                 :do-update-set (with-meta (zipmap update-keys (map #(u/qualified-key :excluded %) update-keys))
-                                           {:allow-subquery true})}))))
+    (t2/query conn (postgres-batch-upsert-query table entries))))
 
 (mu/defn mysql-batch-upsert!
   "Upsert search index entries by `(model, model_id)`, replacing every other supplied column."
-  [table   :- [:or :keyword :string]
-   entries :- [:sequential SearchIndexRow]]
-  (when (seq entries)
-    (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)]
-      (t2/query {:insert-into             table
-                 :values                  entries
-                 :on-duplicate-key-update (with-meta (into {} (map (fn [column] [column [:values column]])) update-keys)
-                                                     {:allow-subquery true})}))))
+  ([table   :- [:or :keyword :string]
+    entries :- [:sequential SearchIndexRow]]
+   (mysql-batch-upsert! nil table entries))
+  ([conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    table   :- [:or :keyword :string]
+    entries :- [:sequential SearchIndexRow]]
+   (when (seq entries)
+     (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)]
+       (t2/query conn {:insert-into             table
+                       :values                  entries
+                       :on-duplicate-key-update (with-meta (into {} (map (fn [column] [column [:values column]])) update-keys)
+                                                           {:allow-subquery true})})))))
 
 (mu/defn mysql-fulltext-options
   "The session stopword flag and server token-size limits for InnoDB full-text indexes."
@@ -287,22 +308,30 @@
   (t2/select-one table :model model :model_id model-id))
 
 (mu/defn delete-all-rows!
-  "Delete every row of the search index `table`."
-  [table :- [:or :keyword :string]]
-  (t2/delete! table))
+  "Delete every row of the search index `table`, on `conn`."
+  [conn  :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   table :- [:or :keyword :string]]
+  (t2/delete! :conn conn table))
 
 (mu/defn delete-index-rows!
-  "Delete the rows of the search index `table` for `model` and `model-ids`."
-  [table      :- [:or :keyword :string]
-   model      :- [:or :keyword :string]
-   model-ids  :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
-  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! table :model model :model_id [:in %]) model-ids))
+  "Delete the rows of the search index `table` for `model` and `model-ids`, on `conn` when given."
+  ([table     :- [:or :keyword :string]
+    model     :- [:or :keyword :string]
+    model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
+   (delete-index-rows! nil table model model-ids))
+  ([conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    table     :- [:or :keyword :string]
+    model     :- [:or :keyword :string]
+    model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
+   (mdb/sum-batched mdb/delete-partition-size
+                    #(t2/delete! :conn conn table :model model :model_id [:in %]) model-ids)))
 
 (mu/defn insert-rows!
-  "Insert `entries` into the search index `table`."
-  [table   :- [:or :keyword :string]
+  "Insert `entries` into the search index `table`, on `conn`."
+  [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   table   :- [:or :keyword :string]
    entries :- [:sequential SearchIndexRow]]
-  (t2/insert! table entries))
+  (t2/insert! :conn conn table entries))
 
 (mu/defn index-entry-count
   "The number of entries in the search index table `index-table`."
@@ -315,10 +344,10 @@
   (if (= :mysql (mdb/db-type)) [:database] [:current_schema]))
 
 (mu/defn table-exists?
-  "Whether a table named `table-name` exists in the app DB."
-  [table-name :- :string]
-  ;; MySQL's `information_schema` lists the tables of every database the user can see.
-  (t2/exists? :information_schema.tables :table_schema [:= (current-schema)] :table_name table-name))
+  "Whether a table named `table-name` exists in the app DB, read on `conn`."
+  [conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   table-name :- :string]
+  (t2/exists? :conn conn :information_schema.tables :table_schema [:= (current-schema)] :table_name table-name))
 
 (mu/defn mysql-index-names :- [:set :string]
   "The names of the indexes on the table `table-name` in the current MySQL database."
@@ -392,9 +421,12 @@
                     {:order-by [[:created_at :desc]]}))
 
 (mu/defn insert-index-metadata!
-  "Insert the SearchIndexMetadata `row`."
-  [row :- ::search.schema/search-index-metadata.create]
-  (t2/insert! :model/SearchIndexMetadata row))
+  "Insert the SearchIndexMetadata `row`, on `conn` when given."
+  ([row  :- ::search.schema/search-index-metadata.create]
+   (insert-index-metadata! nil row))
+  ([conn :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    row  :- ::search.schema/search-index-metadata.create]
+   (t2/insert! :conn conn :model/SearchIndexMetadata row)))
 
 (mu/defn delete-index-metadata-by-version!
   "Delete the SearchIndexMetadata rows of `version`."
@@ -407,13 +439,24 @@
    index-name :- :string]
   (t2/delete! :conn conn :model/SearchIndexMetadata :index_name index-name))
 
+(mu/defn delete-pending-index-metadata!
+  "Delete the pending SearchIndexMetadata row of `engine`, `version`, and `lang-code`, on `conn`."
+  [conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine    :- :keyword
+   version   :- :string
+   lang-code :- :string]
+  (t2/delete! :conn conn :model/SearchIndexMetadata
+              :engine engine :version version :lang_code lang-code :status :pending))
+
 (mu/defn delete-non-active-index-metadata!
-  "Delete the pending or retired SearchIndexMetadata rows of `engine`, `version`, `lang-code`, and `index-name`."
-  [engine     :- :keyword
+  "Delete the pending or retired SearchIndexMetadata rows of `engine`, `version`, `lang-code`, and `index-name`.
+  Writes on `conn`."
+  [conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine     :- :keyword
    version    :- :string
    lang-code  :- :string
    index-name :- :string]
-  (t2/delete! :model/SearchIndexMetadata
+  (t2/delete! :conn conn :model/SearchIndexMetadata
               :engine engine
               :version version
               :lang_code lang-code
@@ -421,98 +464,324 @@
               :status [:not= :active]))
 
 (mu/defn index-metadata
-  "The name, status, and creation time of the active and pending SearchIndexMetadata rows of `engine`, `version`, and
-  `lang-code`."
-  [engine    :- :keyword
+  "The name, status, and creation time of the active and pending SearchIndexMetadata rows of `engine`,
+  `version`, and `lang-code`, read on `conn`."
+  [conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine    :- :keyword
    version   :- :string
    lang-code :- :string]
-  (t2/select [:model/SearchIndexMetadata :index_name :status :created_at]
+  (t2/select :conn conn [:model/SearchIndexMetadata :index_name :status :created_at]
              :engine engine
              :version version
              :lang_code lang-code
              :status [:in [:active :pending]]))
 
 (mu/defn delete-expired-pending-index-metadata!
-  "Delete the pending SearchIndexMetadata rows of `lang-code` created before `created-before`."
-  [lang-code      :- :string
+  "Delete expired pending metadata only for the requested engine, version, and locale."
+  [conn           :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   {:keys [engine version lang-code]} :- ::search.schema/index-coordinate
    created-before :- ms/TemporalInstant]
-  (t2/delete! :model/SearchIndexMetadata
+  (t2/delete! :conn conn :model/SearchIndexMetadata
               {:where [:and
+                       [:= :engine (name engine)]
+                       [:= :version version]
                        [:= :lang_code lang-code]
                        [:= :status "pending"]
                        [:< :created_at created-before]]}))
 
 (mu/defn pending-index-metadata-exists?
-  "Whether a pending SearchIndexMetadata row of `engine`, `version`, and `lang-code` exists."
-  [engine    :- :keyword
+  "Whether the pending SearchIndexMetadata row of `engine`, `version`, and `lang-code` exists, read on
+  `conn`."
+  [conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine    :- :keyword
    version   :- :string
    lang-code :- :string]
-  (t2/exists? :model/SearchIndexMetadata :engine engine :version version :lang_code lang-code :status :pending))
+  (t2/exists? :conn conn :model/SearchIndexMetadata
+              :engine engine :version version :lang_code lang-code :status :pending))
 
 (mu/defn lock-pending-index-metadata!
   "Lock and return the pending SearchIndexMetadata row of `engine`, `version`, and `lang-code`, if one exists.
   Must be called inside the transaction that will promote the row."
-  [engine    :- :keyword
+  [conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine    :- :keyword
    version   :- :string
    lang-code :- :string]
-  (t2/select-one [:model/SearchIndexMetadata :id]
+  (t2/select-one :conn conn [:model/SearchIndexMetadata :id]
                  :engine engine
                  :version version
                  :lang_code lang-code
                  :status :pending
                  {:for :update}))
 
+(mu/defn lock-named-pending-index-metadata!
+  "Lock and return the pending SearchIndexMetadata row of `engine`, `version`, `lang-code`, and
+  `index-name`, if one exists. Must be called inside the transaction that will promote the row."
+  [conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine     :- :keyword
+   version    :- :string
+   lang-code  :- :string
+   index-name :- :string]
+  (t2/select-one :conn conn [:model/SearchIndexMetadata :id]
+                 :engine engine
+                 :version version
+                 :lang_code lang-code
+                 :index_name index-name
+                 :status :pending
+                 {:for :update}))
+
+(mu/defn touch-active-index-metadata! :- :int
+  "Record that a node still serves the active index at `coordinate`, when the record is older than `older-than-millis`.
+  The marker is `updated_at`, which [[delete-unused-index-metadata!]] reads.
+  Returns the number of rows updated."
+  [conn                               :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   {:keys [engine version lang-code]} :- ::search.schema/index-coordinate
+   older-than-millis                  :- ms/PositiveInt]
+  (t2/update! :conn conn :search_index_metadata
+              :engine (name engine) :version version :lang_code lang-code :status "active"
+              :updated_at [:< [:current-timestamp-plus-ms (- older-than-millis)]]
+              {:updated_at [:current-timestamp]}))
+
+(mu/defn delete-unused-index-metadata! :- :int
+  "Delete the metadata of every `engine` index coordinate other than `coordinate` that no node has used for
+  `grace-millis`, and that holds no unexpired rebuild lease.
+  A coordinate is unused when none of its rows was updated within the grace; nodes serving it keep its active row fresh
+  with [[touch-active-index-metadata!]], and its rebuilds update its rows too.
+  The tables those rows named are left as orphans for the sweep to drop.
+  Returns the number of rows deleted."
+  [conn                               :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   {:keys [engine version lang-code]} :- ::search.schema/index-coordinate
+   grace-millis                       :- ms/PositiveInt]
+  (let [engine (name engine)
+        cutoff [:current-timestamp-plus-ms (- grace-millis)]]
+    (reduce
+     +
+     0
+     (for [{unused-version :version, unused-locale :lang_code}
+           (t2/query conn {:select   [:version :lang_code]
+                           :from     [:search_index_metadata]
+                           :where    [:and
+                                      [:= :engine engine]
+                                      [:not [:and [:= :version version] [:= :lang_code lang-code]]]]
+                           :group-by [:version :lang_code]
+                           :having   [:< [:max :updated_at] cutoff]})]
+       ;; Repeat the age test, so a row a node touched or activated since the SELECT survives.
+       ;; MySQL cannot read the table it deletes from in a subquery, so the whole coordinate is not re-checked.
+       (t2/delete! :conn conn :search_index_metadata
+                   :engine engine :version unused-version :lang_code unused-locale
+                   {:where [:and
+                            [:< :updated_at cutoff]
+                            [:not [:exists ^:allow-subquery {:select [1]
+                                                             :from   [:search_index_lease]
+                                                             :where  [:and
+                                                                      [:= :search_index_lease.engine engine]
+                                                                      [:= :search_index_lease.version unused-version]
+                                                                      [:= :search_index_lease.lang_code unused-locale]
+                                                                      [:> :search_index_lease.expires_at [:clock-timestamp]]]}]]]})))))
+
 (mu/defn delete-retired-index-metadata!
-  "Delete the retired SearchIndexMetadata rows of `engine`, `version`, and `lang-code`."
-  [engine    :- :keyword
+  "Delete the retired SearchIndexMetadata rows of `engine`, `version`, and `lang-code`, on `conn`."
+  [conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine    :- :keyword
    version   :- :string
    lang-code :- :string]
-  (t2/delete! :model/SearchIndexMetadata :engine engine :version version :lang_code lang-code :status :retired))
+  (t2/delete! :conn conn :model/SearchIndexMetadata
+              :engine engine :version version :lang_code lang-code :status :retired))
 
 (mu/defn retire-active-index-metadata!
-  "Retire the active SearchIndexMetadata rows of `engine`, `version`, and `lang-code`."
-  [engine    :- :keyword
+  "Retire the active SearchIndexMetadata rows of `engine`, `version`, and `lang-code`, on `conn`."
+  [conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine    :- :keyword
    version   :- :string
    lang-code :- :string]
-  (t2/update! :model/SearchIndexMetadata {:engine engine :version version :lang_code lang-code :status :active} {:status :retired}))
+  (t2/update! :conn conn :model/SearchIndexMetadata
+              {:engine engine :version version :lang_code lang-code :status :active}
+              {:status :retired}))
 
 (mu/defn activate-pending-index-metadata!
-  "Activate the pending SearchIndexMetadata rows of `engine`, `version`, and `lang-code`."
-  [engine    :- :keyword
+  "Activate the pending SearchIndexMetadata row of `engine`, `version`, and `lang-code`, on `conn`.
+  The caller must have cleared the retired row and retired the active one first."
+  [conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine    :- :keyword
    version   :- :string
    lang-code :- :string]
-  (t2/update! :model/SearchIndexMetadata {:engine engine :version version :lang_code lang-code :status :pending} {:status :active}))
+  ;; `idx_search_index_metadata_unique_status` is unique on `(engine, version, lang_code, status)`, so there is at
+  ;; most one pending row to promote -- and retiring before clearing would collide with the row already retired.
+  (t2/update! :conn conn :model/SearchIndexMetadata
+              {:engine engine, :version version, :lang_code lang-code, :status :pending}
+              {:status :active}))
+
+(mu/defn activate-named-pending-index-metadata!
+  "Activate the pending SearchIndexMetadata row of `engine`, `version`, `lang-code`, and `index-name`, on
+  `conn`."
+  [conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine     :- :keyword
+   version    :- :string
+   lang-code  :- :string
+   index-name :- :string]
+  (t2/update! :conn conn :model/SearchIndexMetadata
+              {:engine engine, :version version, :lang_code lang-code, :index_name index-name, :status :pending}
+              {:status :active}))
 
 (mu/defn active-index-name
-  "The name of the active SearchIndexMetadata row of `engine`, `version`, and `lang-code`, or nil."
-  [engine    :- :keyword
+  "The name of the active SearchIndexMetadata row of `engine`, `version`, and `lang-code` on `conn`, or nil."
+  [conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine    :- :keyword
    version   :- :string
    lang-code :- :string]
-  (t2/select-one-fn :index_name :model/SearchIndexMetadata :engine engine :version version :lang_code lang-code :status :active))
+  (t2/select-one-fn :index_name :conn conn :model/SearchIndexMetadata
+                    :engine engine :version version :lang_code lang-code :status :active))
 
-(mu/defn recent-index-versions
-  "The `:version`s of the `limit` most recently updated SearchIndexMetadata versions."
-  [limit :- ms/PositiveInt]
-  (t2/query {:select   [:version]
-             :from     [(t2/table-name :model/SearchIndexMetadata)]
-             :group-by [:version]
-             ;; use pk as a tie-breaker
-             :order-by [[[:max :updated_at] :desc]
-                        [[:max :id] :desc]]
-             :limit    limit}))
+(mu/defn lease-times
+  "The app database's current time, and the lease expiry `duration-millis` later, read on `conn` without
+  converting JDBC time types."
+  [conn            :- (ms/InstanceOfClass java.sql.Connection)
+   duration-millis :- :int]
+  (t2/query-one conn {:select [[[:clock-timestamp] :now]
+                               [[:current-timestamp-plus-ms duration-millis] :expires_at]]}))
 
-(mu/defn delete-obsolete-index-metadata!
-  "Delete the SearchIndexMetadata rows whose version is not in `recent-versions`, or not in `keep-versions` and last
-  updated before `updated-before`."
-  [recent-versions :- [:sequential :string]
-   keep-versions   :- [:sequential :string]
-   updated-before  :- ms/TemporalInstant]
-  (t2/query-one {:delete-from [(t2/table-name :model/SearchIndexMetadata)]
-                 :where       [:or
-                               [:not-in :version recent-versions]
-                               [:and
-                                [:not-in :version keep-versions]
-                                [:< :updated_at updated-before]]]}))
+(defn postgres-fence-timeouts-ms
+  "Read the PostgreSQL idle transaction and lock timeouts on `conn`. Zero means unlimited."
+  [^Connection conn]
+  (with-open [statement (.createStatement conn)
+              result    (.executeQuery statement "SELECT max(setting::bigint) FILTER (WHERE name = 'idle_in_transaction_session_timeout'),
+                                                         max(setting::bigint) FILTER (WHERE name = 'lock_timeout')
+                                                  FROM pg_catalog.pg_settings
+                                                  WHERE name IN ('idle_in_transaction_session_timeout', 'lock_timeout')")]
+    (.next result)
+    {:idle-ms (.getLong result 1), :lock-ms (.getLong result 2)}))
+
+(defn set-local-postgres-fence-timeouts!
+  "Set the supplied PostgreSQL idle transaction and lock timeouts in the current transaction on `conn`."
+  [^Connection conn {:keys [idle-ms lock-ms]}]
+  ;; Use literal SET LOCAL so transaction pooling proxies can recognize its scope.
+  (when (or idle-ms lock-ms)
+    (with-open [statement (.createStatement conn)]
+      (when idle-ms
+        (.execute statement (str "SET LOCAL idle_in_transaction_session_timeout = " (long idle-ms))))
+      (when lock-ms
+        (.execute statement (str "SET LOCAL lock_timeout = " (long lock-ms)))))))
+
+(def ^:private LeaseCoordinate
+  [:map {:closed true}
+   [:engine :string]
+   [:version :string]
+   [:lang_code :string]])
+
+(def ^:private LeaseClaimUpdate
+  [:map {:closed true}
+   [:owner :string]
+   [:acquired_at ms/TemporalInstant]
+   [:last_renewed_at ms/TemporalInstant]
+   [:expires_at ms/TemporalInstant]])
+
+(def ^:private LeaseRow
+  [:map {:closed true}
+   [:engine :string]
+   [:version :string]
+   [:lang_code :string]
+   [:owner :string]
+   [:acquired_at ms/TemporalInstant]
+   [:last_renewed_at ms/TemporalInstant]
+   [:expires_at ms/TemporalInstant]])
+
+(mu/defn insert-lease! :- :boolean
+  "Insert the search index lease `row` on `conn`, and return true.
+  On PostgreSQL, return false when a lease already holds the coordinate.
+  Other app databases throw a duplicate-key error then."
+  [conn :- (ms/InstanceOfClass java.sql.Connection)
+   row  :- LeaseRow]
+  (if (= :postgres (mdb/db-type))
+    ;; A failed INSERT would abort the caller's transaction.
+    (pos? (t2/query-one conn {:insert-into :search_index_lease
+                              :values      [row]
+                              :on-conflict [:engine :version :lang_code]
+                              :do-nothing  true}))
+    (do
+      (t2/insert! :conn conn :search_index_lease row)
+      true)))
+
+(mu/defn lease-status
+  "Return the lease status at the sampled database time. Return nil when the row is absent."
+  [conn :- (ms/InstanceOfClass java.sql.Connection)
+   {:keys [engine version lang_code]} :- LeaseCoordinate
+   now :- ms/TemporalInstant]
+  (:status (t2/query-one conn {:select [[[:case [:<= :expires_at now] "expired" :else "live"] :status]]
+                               :from   [:search_index_lease]
+                               :where  [:and [:= :engine engine] [:= :lang_code lang_code] [:= :version version]]})))
+
+(mu/defn take-over-expired-lease!
+  "Take over the lease at `coordinate` on `conn`, if it expired at or before `now`, by writing `claim`.
+  Returns the number of rows updated."
+  [conn       :- (ms/InstanceOfClass java.sql.Connection)
+   coordinate :- LeaseCoordinate
+   now        :- ms/TemporalInstant
+   claim      :- LeaseClaimUpdate]
+  (t2/update! :conn conn :search_index_lease (assoc coordinate :expires_at [:<= now]) claim))
+
+(mu/defn live-lease? :- :boolean
+  "Whether `owner` still owns an unexpired lease at `coordinate`, using current database time."
+  [conn :- (ms/InstanceOfClass java.sql.Connection)
+   {:keys [engine lang_code version]} :- LeaseCoordinate
+   owner :- :string]
+  (t2/exists? :conn conn :search_index_lease
+              :engine engine :lang_code lang_code :version version :owner owner
+              :expires_at [:> [:clock-timestamp]]))
+
+(mu/defn lock-lease-owner!
+  "Lock the lease row on `conn` if it still belongs to `owner`. Requires an open transaction."
+  [conn :- (ms/InstanceOfClass java.sql.Connection)
+   {:keys [engine version lang_code]} :- LeaseCoordinate
+   owner :- :string]
+  (t2/select-one-fn :owner :conn conn :search_index_lease
+                    :engine engine :version version :lang_code lang_code :owner owner {:for :update}))
+
+(mu/defn renew-lease!
+  "Extend the unexpired lease at `coordinate` held by `owner` by `duration-millis`, on `conn`.
+  Returns the number of rows updated."
+  [conn            :- (ms/InstanceOfClass java.sql.Connection)
+   coordinate      :- LeaseCoordinate
+   owner           :- :string
+   duration-millis :- :int]
+  (t2/update! :conn conn :search_index_lease
+              (assoc coordinate :owner owner :expires_at [:> [:clock-timestamp]])
+              {:last_renewed_at [:clock-timestamp]
+               :expires_at      [:current-timestamp-plus-ms duration-millis]}))
+
+(mu/defn delete-lease!
+  "Delete the lease of `engine`, `version`, and `lang-code` on `conn`, if `owner` still holds it.
+  Returns the number of rows deleted."
+  [conn      :- (ms/InstanceOfClass java.sql.Connection)
+   engine    :- [:maybe :string]
+   version   :- [:maybe :string]
+   lang-code :- [:maybe :string]
+   owner     :- [:maybe :string]]
+  (t2/delete! :conn conn :search_index_lease
+              :engine engine :version version :lang_code lang-code :owner owner))
+
+(defn collect-expired-leases!
+  "Collect at most eight expired leases other than `coordinate`.
+  The scan has a one-second query timeout. Servers that reject the JDBC timeout get MySQL's native limits instead."
+  [conn {engine :engine, version :version, lang-code :lang_code}]
+  (let [now     [:clock-timestamp]
+        expired (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout 1)]
+                  (t2/query conn {:select [:engine :version :lang_code :owner]
+                                  :from   [:search_index_lease]
+                                  :where  [:and [:<= :expires_at now]
+                                           [:not [:and [:= :engine engine]
+                                                  [:= :version version]
+                                                  [:= :lang_code lang-code]]]]
+                                  :limit  8}))]
+    ;; The caller limits the deletes' lock waits.
+    (doseq [{expired-engine :engine, expired-version :version, expired-locale :lang_code, owner :owner} expired]
+      ;; An owner may have renewed or been replaced since the SELECT ran.
+      (t2/delete! :conn conn :search_index_lease
+                  :engine expired-engine :version expired-version :lang_code expired-locale
+                  :owner owner :expires_at [:<= now]))))
+
+(mu/defn non-destination-database-ids
+  "The ids of the Databases that are not routing destinations, or nil."
+  []
+  (t2/select-pks-set :model/Database :router_database_id nil))
 
 (mu/defn user-common-names
   "A map of User id to common name for the Users with `user-ids`."

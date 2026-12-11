@@ -19,11 +19,25 @@
    [metabase.util.malli :as mu]
    [metabase.util.performance :as perf]
    [metabase.util.queue :as queue]
+   [toucan2.core :as t2]
    [toucan2.realize :as t2.realize])
   (:import
    (java.util.concurrent DelayQueue)))
 
 (set! *warn-on-reflection* true)
+
+;; A rebuild's failure policy, which holds for its whole dynamic extent like `*force-sync*` below: it is read inside
+;; the lazy reducible [[searchable-documents]] returns, in attribute evaluation, and in the index's batch writes.
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *fail-on-error*
+  "How population treats failures.
+  False is for ordinary updates, which log and skip what fails.
+  True is for a rebuild, which must not activate an index that is missing documents or attribute values.
+  A required attribute that fails drops its document instead of leaving the column nil, a failed batch write aborts,
+  and the rebuild aborts at the end if more documents failed than [[rebuild-failures-allowed]].
+  The value `:except-writes` is the same, except that a failed batch write is skipped as in an ordinary update.
+  It is for filling a table that is already active, where an abort would only leave it partly filled."
+  false)
 
 ;; Currently we use a single queue, even if multiple engines are enabled, but may want to revisit this.
 (defonce ^:private ^DelayQueue queue (queue/delay-queue))
@@ -87,18 +101,25 @@
 (defn- display-data [m]
   (perf/select-keys m [:name :display_name :description :collection_name]))
 
+(defn- rethrow-interruption!
+  "Throw the InterruptedException in `error`'s cause chain, if there is one, with the thread's interrupt flag restored."
+  [error]
+  (when-let [interruption (some #(when (instance? InterruptedException %) %) (u/full-exception-chain error))]
+    (.interrupt (Thread/currentThread))
+    (throw interruption)))
+
+(defn- check-attribute-error! [error omit-on-error?]
+  (rethrow-interruption! error)
+  (when (and *fail-on-error* (not omit-on-error?))
+    (throw error)))
+
 (defn- execute-function-attr
-  "Execute a single function attribute and return the result, or nil if the function throws.
-  nil is valid for every column type, so a failure can never poison the document's insert batch."
-  [attr-key attr-def record]
+  "Compute an attribute. During rebuilds, errors propagate unless the spec allows omission."
+  [attr-key {f :fn, :keys [fields omit-on-error?]} record]
   (try
-    (let [f (:fn attr-def)
-          fields (:fields attr-def)
-          input (if fields
-                  (select-keys record fields)
-                  record)]
-      (f input))
+    (f (if fields (select-keys record fields) record))
     (catch Exception e
+      (check-attribute-error! e omit-on-error?)
       (log/warn "Function execution failed for attribute" attr-key ":" (ex-message e))
       nil)))
 
@@ -117,13 +138,14 @@
    (:attrs spec)))
 
 (defn- execute-batch-function-attr
-  "The values of the batch function attribute `attr-def` for `records`, in order, or nils when the function throws."
-  [attr-key {f :batch-fn fields :fields} records]
+  "Compute a batch attribute in record order. During rebuilds, errors propagate unless the spec allows omission."
+  [attr-key {f :batch-fn, :keys [fields omit-on-error?]} records]
   (try
     (vec (f (if fields
               (mapv #(select-keys % fields) records)
               (vec records))))
     (catch Exception e
+      (check-attribute-error! e omit-on-error?)
       (log/warn "Batch function execution failed for attribute" attr-key ":" (ex-message e))
       (vec (repeat (count records) nil)))))
 
@@ -203,32 +225,74 @@
 
 (def ^:private max-document-error-logs 10)
 
+(defn- rebuild-failures-allowed
+  "How many of `documents` may fail to build before a rebuild aborts: 1%, and at least 10, so that a few bad rows don't
+  keep a small instance on its old index."
+  [documents]
+  (max 10 (quot documents 100)))
+
+(defn- isolated
+  "Call `f` in a savepoint while a rebuild streams its records inside a transaction.
+  Attribute functions query on that transaction's connection, and on PostgreSQL a failed statement would abort the
+  transaction, failing every later query and the next cursor fetch too."
+  [f]
+  (if (and *fail-on-error* (mdb/in-transaction?))
+    (t2/with-transaction [_conn]
+      (f))
+    (f)))
+
+(defn- batch-function-attrs-or-retry
+  "Pair each record with its batch attribute values.
+  During a rebuild, a failed batch pairs each record with nil, so the record's own values are computed alone and one
+  bad record fails only its own document."
+  [records]
+  (map vector records (try
+                        (isolated #(execute-batch-function-attrs records))
+                        (catch Exception e
+                          (rethrow-interruption! e)
+                          (when-not *fail-on-error*
+                            (throw e))
+                          (repeat nil)))))
+
+(defn- build-document [m batch-results]
+  (if batch-results
+    (->document m batch-results)
+    ;; Only after its batch failed, so the savepoint costs nothing on the common path.
+    (isolated #(->document m))))
+
 (def ^:private document-batch-size
   "Records whose batch function attributes are computed together, see [[execute-batch-function-attrs]]."
   150)
 
 (defn- query->documents [query-reducible]
-  (let [failures (volatile! 0)]
+  (let [failures  (volatile! 0)
+        documents (volatile! 0)]
     (->> query-reducible
          (eduction
           (comp
            (map t2.realize/realize)
            (partition-all document-batch-size)
-           (mapcat (fn [records] (map vector records (execute-batch-function-attrs records))))
+           (mapcat batch-function-attrs-or-retry)
            (fn [rf]
              (fn
                ([] (rf))
                ([result]
                 (when (pos? @failures)
-                  (log/warnf "Failed to build %d search documents; they were skipped" @failures))
+                  (log/warnf "Failed to build %d of %d search documents; they were skipped" @failures @documents)
+                  (when (and *fail-on-error* (> @failures (rebuild-failures-allowed @documents)))
+                    (throw (ex-info (format "Search rebuild failed to build %d of %d documents"
+                                            @failures @documents)
+                                    {:failures @failures, :documents @documents}))))
                 (rf result))
                ([result [m batch-results]]
+                (vswap! documents inc)
                 (if-let [doc (try
-                               (->document m batch-results)
+                               (build-document m batch-results)
                                (catch InterruptedException ie
                                  (.interrupt (Thread/currentThread))
                                  (throw ie))
                                (catch Exception t
+                                 (rethrow-interruption! t)
                                  (analytics/inc! :metabase-search/index-documents-skipped {:model (:model m)})
                                  (let [n (vswap! failures inc)]
                                    (cond

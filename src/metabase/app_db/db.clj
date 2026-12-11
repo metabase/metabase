@@ -48,6 +48,89 @@
                            :uncompiled sql-args-or-honey-sql-map}
                           e)))))))
 
+(defn- set-mysql-session-timeouts!
+  [conn row-lock-seconds metadata-lock-seconds select-millis]
+  (t2/query conn [(str "SET SESSION innodb_lock_wait_timeout = ?, "
+                       "lock_wait_timeout = ?, max_execution_time = ?")
+                  (long row-lock-seconds) (long metadata-lock-seconds) (long select-millis)]))
+
+(defn do-with-mysql-session-timeouts
+  "Run `thunk` with native MySQL lock and SELECT time limits, then restore the session settings.
+  Preserve any shorter limits already set on the connection."
+  [conn timeout-seconds thunk]
+  (let [{row-lock-seconds :row_lock, metadata-lock-seconds :metadata_lock, select-millis :select_ms}
+        (t2/query-one conn {:select [[[:system-variable :innodb_lock_wait_timeout] :row_lock]
+                                     [[:system-variable :lock_wait_timeout] :metadata_lock]
+                                     [[:system-variable :max_execution_time] :select_ms]]})
+        timeout-ms (min (u/seconds->ms timeout-seconds) Integer/MAX_VALUE)]
+    (set-mysql-session-timeouts! conn
+                                 (min row-lock-seconds timeout-seconds)
+                                 (min metadata-lock-seconds timeout-seconds)
+                                 (if (pos? select-millis) (min select-millis timeout-ms) timeout-ms))
+    (try
+      (thunk)
+      (finally
+        (set-mysql-session-timeouts! conn row-lock-seconds metadata-lock-seconds select-millis)))))
+
+(defn- read-session-timeout [^Connection conn sql]
+  (with-open [statement (.createStatement conn)
+              result    (.executeQuery statement sql)]
+    (.next result)
+    (.getLong result 1)))
+
+(defn- set-session-timeout! [^Connection conn sql value]
+  (with-open [statement (.createStatement conn)]
+    (.execute statement (str sql (long value)))))
+
+(defn- with-session-timeout
+  [conn read-sql set-sql maximum unlimited? thunk]
+  (let [previous (read-session-timeout conn read-sql)
+        timeout  (if (unlimited? previous) maximum (min maximum previous))
+        restore! #(set-session-timeout! conn set-sql previous)]
+    (if (= timeout previous)
+      (thunk)
+      (do
+        (set-session-timeout! conn set-sql timeout)
+        (let [result (try
+                       (thunk)
+                       (catch Throwable e
+                         ;; The caller may catch this and keep using the connection. After a database error inside a
+                         ;; PostgreSQL transaction the restore fails, and the rollback drops the limit instead.
+                         (try
+                           (restore!)
+                           (catch Throwable restore-error
+                             (.addSuppressed e restore-error)))
+                         (throw e)))]
+          (restore!)
+          result)))))
+
+(defn- do-with-postgres-lock-timeout
+  [^Connection conn timeout-ms thunk]
+  (if (.getAutoCommit conn)
+    (mdb.connection/do-with-independent-connection-transaction
+     conn (fn [conn] (do-with-postgres-lock-timeout conn timeout-ms thunk)))
+    ;; SET LOCAL ends with the transaction, so a transaction-pooling proxy such as PgBouncer applies the limit to the
+    ;; server connection that runs the statements and never hands it to another client.
+    (with-session-timeout conn "SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'"
+      "SET LOCAL lock_timeout = " timeout-ms zero? thunk)))
+
+(defn do-with-lock-timeout
+  "Run `thunk` with the app DB's native lock wait limited to `timeout-ms`.
+  Keep shorter session limits and restore them after the call.
+  On PostgreSQL, `thunk` runs in a transaction on `conn`, joining the open one if there is one.
+  MySQL and MariaDB use whole seconds, with a one-second minimum."
+  [conn timeout-ms thunk]
+  (case (mdb.connection/db-type)
+    :postgres (do-with-postgres-lock-timeout conn timeout-ms thunk)
+    :h2       (with-session-timeout conn "SELECT LOCK_TIMEOUT()" "SET LOCK_TIMEOUT " timeout-ms (constantly false) thunk)
+    :mysql    (let [seconds (max 1 (quot timeout-ms 1000))]
+                (with-session-timeout
+                  conn "SELECT @@SESSION.innodb_lock_wait_timeout" "SET SESSION innodb_lock_wait_timeout = "
+                  seconds (constantly false)
+                  #(with-session-timeout
+                     conn "SELECT @@SESSION.lock_wait_timeout" "SET SESSION lock_wait_timeout = "
+                     seconds (constantly false) thunk)))))
+
 (defn streaming-reducible
   "Returns a reducible that, when reduced, opens a transaction (autoCommit=false) with a
   fetch-size set to enable server-side cursor streaming on PostgreSQL app databases.
