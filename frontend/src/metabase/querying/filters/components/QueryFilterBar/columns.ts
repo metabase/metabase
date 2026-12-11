@@ -47,11 +47,14 @@ export const getColumnGroups = (
           })),
         },
         {
-          items: columnItems.map(({ column, displayName }) => ({
-            type: "column",
-            column: toFilterColumn(column, displayName),
-            targetTree: stageIndex,
-          })),
+          items: columnItems.map(
+            ({ column, displayName, longDisplayName }) => ({
+              type: "column",
+              column: toFilterColumn(column, longDisplayName),
+              label: displayName,
+              targetTree: stageIndex,
+            }),
+          ),
         },
       ],
     }),

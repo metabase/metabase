@@ -4,7 +4,7 @@ import type { DraftPick } from "../../editor";
 import type { ColumnGroup, ColumnItem } from "../../types";
 
 import type { SuggestionGroup } from "./SuggestionList/utils";
-import { getColumnSuggestions, getItemDisplay } from "./columns";
+import { getColumnSuggestions } from "./columns";
 
 const ICON: IconName = "string";
 
@@ -117,6 +117,6 @@ describe("getColumnSuggestions", () => {
 
   it("finds an exact column match in a later group", () => {
     const { exact: found } = getColumnSuggestions([ORDERS, PEOPLE], "email");
-    expect(found && getItemDisplay(found).label).toBe("Email");
+    expect(found).toEqual(item("Email"));
   });
 });

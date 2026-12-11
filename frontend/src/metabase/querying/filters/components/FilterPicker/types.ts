@@ -25,6 +25,7 @@ export type ColumnListItem = {
   stageIndex: number;
   filterPositions?: number[];
   combinedDisplayName: string;
+  longDisplayName: string;
 };
 
 export type SegmentListItem = Lib.SegmentDisplayInfo & {

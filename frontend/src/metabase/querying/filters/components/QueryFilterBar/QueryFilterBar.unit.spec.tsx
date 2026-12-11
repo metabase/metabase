@@ -128,6 +128,23 @@ describe("QueryFilterBar", () => {
     expect(getFilterNames(getNewQuery(), 0)).toEqual(["Tax is greater than 5"]);
   });
 
+  it("names a column of a joined table with its table in the draft and in the pill", async () => {
+    setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
+    await setup();
+    await focusBar();
+
+    await typeText("categ");
+    expect(await screen.findByText("Category")).toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByText("Product → Category")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Is", { exact: true }));
+    await userEvent.click(await screen.findByRole("option", { name: "Gizmo" }));
+    await userEvent.keyboard("{Enter}");
+
+    expect(getPillTexts()).toEqual(["Product → CategoryIsGizmo"]);
+  });
+
   it("does not add a number filter with a text value", async () => {
     const { onChange } = await setup();
     await focusBar();
