@@ -66,7 +66,7 @@
           t/format))
 
 (defn- validate-select-query
-  "Validate that a parsed HoneySQL map is a SELECT-only query (has :select but no mutation keys)."
+  "Validate that a parsed HoneySQL map is a SELECT-only query (has :select, no mutation keys and no :raw)."
   [query driver-key]
   (when-not (map? query)
     (throw (ex-info "Matching query must be a map" {:driver driver-key :query query})))
@@ -76,6 +76,9 @@
         found         (set/intersection mutation-keys (set (keys query)))]
     (when (seq found)
       (throw (ex-info "Matching query must be SELECT-only, found mutation keys" {:driver driver-key :keys found}))))
+  ;; `:raw` text is copied into the SQL as is, so it could carry a second statement.
+  (when (some #(and (ident? %) (= "raw" (name %))) (tree-seq coll? seq query))
+    (throw (ex-info "Matching query must not contain :raw" {:driver driver-key})))
   query)
 
 (defn- parse-matching-query

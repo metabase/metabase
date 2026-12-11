@@ -48,13 +48,26 @@ const postcssConfig = require(
   resolve(repoRoot, "postcss.config.js"),
 ) as typeof SharedPostcssConfig;
 
-const externalNames = [
+const externalNames = new Set([
   ...Object.keys(pkg.dependencies ?? {}),
   ...Object.keys(pkg.peerDependencies ?? {}),
-];
-const externalPattern = new RegExp(
-  `^(${externalNames.map((n) => n.replace(/[/@.-]/g, "\\$&")).join("|")})(/|$)`,
-);
+]);
+
+function isDeclaredDependency(id: string) {
+  const [root, ...subpath] = id.split("/");
+  const name = root.startsWith("@") ? `${root}/${subpath.shift() ?? ""}` : root;
+  return (
+    /^(?:@[a-z\d][\w.-]*\/)?[a-z\d][\w.-]*$/i.test(name) &&
+    externalNames.has(name) &&
+    subpath.every(
+      (segment) =>
+        segment !== "" &&
+        segment !== "." &&
+        segment !== ".." &&
+        !/[\\\s\0?#%]/.test(segment),
+    )
+  );
+}
 
 // Unique per source file and `mbui-` prefixed, so it cannot collide with the
 // app's or the embedding SDK's hashed class names.
@@ -109,7 +122,7 @@ function rejectUndeclaredBareImports(): Plugin {
       if (
         !/^([./\\\0]|[A-Za-z]:)/.test(id) &&
         !id.startsWith("dayjs/plugin/") &&
-        !externalPattern.test(id)
+        !isDeclaredDependency(id)
       ) {
         throw new Error(
           APP_SPECIFIER.test(id)
@@ -287,10 +300,12 @@ export default defineConfig({
     stylesAndFonts(),
   ],
   resolve: {
-    // Only /ui self-imports and the allowlisted app files; any other `metabase/...` fails the build.
+    // CSS @imports use Vite's internal alias resolver, not user resolveId hooks.
     alias: [
       ...Object.entries(APP_ALLOWLIST).map(([specifier, replacement]) => ({
-        find: new RegExp(`^${specifier.replace(/[./]/g, "\\$&")}$`),
+        find: new RegExp(
+          `^${specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+        ),
         replacement,
       })),
       { find: /^metabase\/ui$/, replacement: `${uiDir}/index.ts` },
@@ -325,7 +340,7 @@ export default defineConfig({
       external: (id) =>
         !esmAdapters.has(id) &&
         !id.startsWith("dayjs/plugin/") &&
-        externalPattern.test(id),
+        isDeclaredDependency(id),
       output: {
         preserveModules: true,
         preserveModulesRoot: resolve(repoRoot, "frontend"),

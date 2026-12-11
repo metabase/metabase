@@ -202,3 +202,37 @@
           (testing "delete a non-existent timeline-event `id`"
             (is (= "Not found."
                    (mt/user-http-request :rasta :get 404 (str "timeline-event/" Integer/MAX_VALUE))))))))))
+
+(deftest timeline-event-entity-id-test
+  (testing "GET, PUT and DELETE /api/timeline-event/:id accept an entity id"
+    (mt/with-temp [:model/Timeline      {timeline-id :id} {:name "Timeline"}
+                   :model/TimelineEvent {event-id :id entity-id :entity_id} {:name        "Entity id event"
+                                                                             :timeline_id timeline-id}]
+      (testing "GET"
+        (is (=? {:id event-id :name "Entity id event"}
+                (mt/user-http-request :crowberto :get 200 (str "timeline-event/" entity-id)))))
+      (testing "PUT"
+        (is (=? {:id event-id :name "Renamed by entity id"}
+                (mt/user-http-request :crowberto :put 200 (str "timeline-event/" entity-id)
+                                      {:name "Renamed by entity id"}))))
+      (testing "an unknown entity id is a 404"
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "timeline-event/aaaaaaaaaaaaaaaaaaaaa"))))
+      (testing "DELETE"
+        (mt/user-http-request :crowberto :delete 204 (str "timeline-event/" entity-id))
+        (is (not (t2/exists? :model/TimelineEvent :id event-id)))))))
+
+(deftest get-timeline-event-timeline-test
+  (testing "GET /api/timeline-event/:id includes the timeline of the event, with its Collection and whether the user can write it"
+    (mt/with-temp [:model/Collection    {coll-id :id}     {}
+                   :model/Timeline      {timeline-id :id} {:collection_id coll-id}
+                   :model/TimelineEvent {event-id :id}    {:timeline_id timeline-id}]
+      (is (=? {:timeline {:id         timeline-id
+                          :collection {:id coll-id :can_write true}}}
+              (mt/user-http-request :crowberto :get 200 (str "timeline-event/" event-id))))))
+  (testing "a timeline in the root Collection has the root Collection"
+    (mt/with-temp [:model/Timeline      {timeline-id :id} {:collection_id nil}
+                   :model/TimelineEvent {event-id :id}    {:timeline_id timeline-id}]
+      (is (=? {:timeline {:id         timeline-id
+                          :collection {:id "root" :can_write true}}}
+              (mt/user-http-request :crowberto :get 200 (str "timeline-event/" event-id)))))))

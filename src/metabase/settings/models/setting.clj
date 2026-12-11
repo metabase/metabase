@@ -1970,6 +1970,26 @@
   [setting-key :- [:or :keyword :string]]
   (settings.db/delete-setting! setting-key))
 
+(mu/defn create-settings! :- [:sequential :map]
+  "Insert the Setting `rows`, each a key and a value, and return the inserted instances in the order of `rows`."
+  [rows :- [:sequential [:map {:closed true} [:key :string] [:value [:maybe :string]]]]]
+  (t2/with-transaction [_conn]
+    (into [] (mapcat #(settings.db/insert-settings! (vec %))) (partition-all app-db/create-partition-size rows))))
+
+(mu/defn update-settings! :- :nil
+  "Apply `rows`, each the key of a Setting and its new value, in one transaction."
+  [rows :- [:sequential [:map {:closed true} [:key :string] [:value {:optional true} [:maybe :string]]]]]
+  (t2/with-transaction [_conn]
+    (settings.db/update-settings! rows))
+  nil)
+
+(mu/defn delete-settings! :- :nil
+  "Delete the Settings with `setting-keys` in one transaction."
+  [setting-keys :- [:sequential :string]]
+  (t2/with-transaction [_conn]
+    (settings.db/delete-settings! setting-keys))
+  nil)
+
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/Setting [_model]
@@ -1984,4 +2004,7 @@
    :skip         [:value_with_aad]
    :transform    {:key {:export export-keys
                         :import import-keys}}
-   :rows-by-refs serialization/setting-rows-by-refs})
+   :rows-by-refs serialization/setting-rows-by-refs
+   :insert!      create-settings!
+   :update!      #(do (update-settings! %) %)
+   :delete!      delete-settings!})

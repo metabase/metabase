@@ -78,6 +78,9 @@ import {
   ORDERS_ID,
   PEOPLE,
   PEOPLE_ID,
+  PRODUCTS,
+  REVIEWS,
+  REVIEWS_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 import { createMockRevision } from "metabase-types/api/mocks/revision";
@@ -1372,6 +1375,262 @@ describe("DashboardApp", () => {
       expect(
         within(filters).queryByLabelText("Number"),
       ).not.toBeInTheDocument();
+    });
+  });
+  // A filter connected to a SQL question's field filter loses its connection
+  // when the question is reverted to a GUI version (metabase#35954)
+  describe("filter whose card was reverted from SQL to GUI", () => {
+    const SAMPLE_DATABASE = createSampleDatabase();
+    const NUMBER_PARAMETER = createMockParameter({
+      id: "f8ec7c71",
+      name: "Number",
+      slug: "number",
+      type: "number/=",
+      sectionId: "number",
+    });
+    const REVIEWS_CARD = createMockCard({
+      id: 21,
+      name: "35954",
+      display: "table",
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: REVIEWS_ID }, limit: 2 }],
+        }),
+      ),
+    });
+    // The mapping the dashcard kept from the SQL version of the card
+    const SQL_MAPPING = createMockParameterMapping({
+      parameter_id: NUMBER_PARAMETER.id,
+      card_id: REVIEWS_CARD.id,
+      target: ["dimension", ["template-tag", "RATING"]],
+    });
+    const REVIEWS_DASHCARD = createMockDashboardCard({
+      id: 22,
+      dashboard_id: 1,
+      card_id: REVIEWS_CARD.id,
+      card: REVIEWS_CARD,
+      size_x: 16,
+      size_y: 8,
+      parameter_mappings: [SQL_MAPPING],
+    });
+    const DASHCARD_QUERY_URL = `path:/api/dashboard/1/dashcard/${REVIEWS_DASHCARD.id}/card/${REVIEWS_CARD.id}/query`;
+
+    const isEqual = (a: unknown, b: unknown) =>
+      JSON.stringify(a) === JSON.stringify(b);
+
+    function isNumberArray(value: unknown): value is number[] {
+      return (
+        Array.isArray(value) && value.every((item) => typeof item === "number")
+      );
+    }
+
+    function getMappedFieldId(target: unknown) {
+      const fieldRef: unknown = Array.isArray(target) ? target[1] : undefined;
+      return Array.isArray(fieldRef) && fieldRef[0] === "field"
+        ? fieldRef[1]
+        : undefined;
+    }
+
+    // Like the backend, the card is filtered only when the saved dashcard maps
+    // the filter to Product.Price, and the query asks for Price = 3. A mapping
+    // to the SQL template tag is ignored.
+    function setupRevertedDashboardEndpoints(dashboard: Dashboard) {
+      let persistedDashboard = dashboard;
+      fetchMock.get(
+        `path:/api/dashboard/${dashboard.id}`,
+        () => persistedDashboard,
+      );
+      fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (!isObject(body) || !Array.isArray(body.dashcards)) {
+          throw new Error("Expected a dashboard update with dashcards");
+        }
+        persistedDashboard = {
+          ...persistedDashboard,
+          dashcards: body.dashcards.map((dashcard: unknown) => ({
+            ...REVIEWS_DASHCARD,
+            ...(isObject(dashcard) ? dashcard : {}),
+            card: REVIEWS_CARD,
+          })),
+        };
+        return persistedDashboard;
+      });
+      fetchMock.post(DASHCARD_QUERY_URL, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        const parameters: unknown[] =
+          isObject(body) && Array.isArray(body.parameters)
+            ? body.parameters
+            : [];
+        const parameter = parameters
+          .filter(isObject)
+          .find(({ id }) => id === NUMBER_PARAMETER.id);
+        const value = parameter?.value;
+        // Like the backend, the query stores the user's last used value,
+        // which the dashboard returns from now on
+        persistedDashboard = {
+          ...persistedDashboard,
+          last_used_param_values: {
+            [NUMBER_PARAMETER.id]: isNumberArray(value) ? value : null,
+          },
+        };
+        const isMappedToPrice = persistedDashboard.dashcards.some(
+          (dashcard) =>
+            dashcard.id === REVIEWS_DASHCARD.id &&
+            dashcard.parameter_mappings?.some(
+              (mapping) =>
+                mapping.parameter_id === NUMBER_PARAMETER.id &&
+                getMappedFieldId(mapping.target) === PRODUCTS.PRICE,
+            ),
+        );
+        const isFiltered =
+          isMappedToPrice &&
+          parameter?.type === "number/=" &&
+          isEqual(value, [3]);
+
+        return createMockDataset({
+          data: {
+            cols: [
+              createMockColumn({ name: "REVIEWER", display_name: "Reviewer" }),
+              createMockColumn({ name: "RATING", display_name: "Rating" }),
+            ],
+            rows: isFiltered
+              ? [
+                  ["kale", 3],
+                  ["pete", 3],
+                ]
+              : [
+                  ["christ", 5],
+                  ["xavier", 4],
+                ],
+          },
+        });
+      });
+    }
+
+    function getDashcard() {
+      return screen.getByTestId("dashcard");
+    }
+
+    async function expectFilterIsApplied() {
+      expect(
+        await within(getDashcard()).findByText("kale"),
+      ).toBeInTheDocument();
+      expect(within(getDashcard()).getByText("pete")).toBeInTheDocument();
+      expect(
+        within(getDashcard()).queryByText("xavier"),
+      ).not.toBeInTheDocument();
+    }
+
+    async function expectFilterIsDisconnected() {
+      expect(
+        await within(getDashcard()).findByText("christ"),
+      ).toBeInTheDocument();
+      expect(within(getDashcard()).getByText("xavier")).toBeInTheDocument();
+      expect(within(getDashcard()).queryByText("kale")).not.toBeInTheDocument();
+    }
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("should remove the broken connection and connect the filter to the GUI question", async () => {
+      // the table virtualizes its rows, so it needs a size to render them
+      mockGetBoundingClientRect({ width: 800, height: 400 });
+      // Registered before `setup` so these routes win over its static mocks
+      fetchMock.get(
+        "path:/api/dashboard/1/query_metadata",
+        createMockDashboardQueryMetadata({ databases: [SAMPLE_DATABASE] }),
+      );
+      setupRevertedDashboardEndpoints(
+        createMockDashboard({
+          id: 1,
+          parameters: [NUMBER_PARAMETER],
+          dashcards: [REVIEWS_DASHCARD],
+        }),
+      );
+      setupSubscriptionsEndpoint([]);
+      // The filter value comes from the URL, as after the drill back from the question
+      const { router } = await setup({ slug: "1?number=3" });
+      await expectFilterIsDisconnected();
+
+      await userEvent.click(screen.getByLabelText("Edit dashboard"));
+      await userEvent.click(
+        within(
+          screen.getByTestId("edit-dashboard-parameters-widget-container"),
+        ).getByText("Number"),
+      );
+      expect(
+        await within(getDashcard()).findByText("Column to filter on"),
+      ).toBeInTheDocument();
+      expect(
+        within(getDashcard()).getByText("Unknown Field"),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        within(getDashcard()).getByRole("button", { name: "Disconnect" }),
+      );
+      expect(
+        within(getDashcard()).queryByText("Unknown Field"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(getDashcard()).queryByRole("button", { name: "Disconnect" }),
+      ).not.toBeInTheDocument();
+      await userEvent.click(
+        within(getDashcard()).getByRole("button", { name: /Select…/ }),
+      );
+      // Reviews.Rating is the first option, so a picker that always maps the
+      // first option would pass. Product.Price is not.
+      const priceOption = await screen.findByRole("option", { name: "Price" });
+      await userEvent.click(within(priceOption).getByText("Price"));
+      expect(
+        await within(getDashcard()).findByRole("button", {
+          name: /Product\.Price/,
+        }),
+      ).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByLabelText("Edit dashboard");
+
+      const putCall = fetchMock.callHistory.lastCall("path:/api/dashboard/1", {
+        method: "PUT",
+      });
+      const body: unknown = JSON.parse(String(putCall?.options.body));
+      expect(body).toHaveProperty("dashcards", [
+        expect.objectContaining({
+          id: REVIEWS_DASHCARD.id,
+          parameter_mappings: [
+            {
+              parameter_id: NUMBER_PARAMETER.id,
+              card_id: REVIEWS_CARD.id,
+              target: [
+                "dimension",
+                [
+                  "field",
+                  PRODUCTS.PRICE,
+                  expect.objectContaining({
+                    "source-field": REVIEWS.PRODUCT_ID,
+                  }),
+                ],
+                expect.anything(),
+              ],
+            },
+          ],
+        }),
+      ]);
+      await expectFilterIsApplied();
+      expect(router.location.search).toBe("?number=3");
+      const queryBody: unknown = JSON.parse(
+        String(
+          fetchMock.callHistory.lastCall(DASHCARD_QUERY_URL)?.options.body,
+        ),
+      );
+      expect(queryBody).toHaveProperty("parameters", [
+        expect.objectContaining({
+          id: NUMBER_PARAMETER.id,
+          type: "number/=",
+          value: [3],
+        }),
+      ]);
     });
   });
   describe("filter settings sidebar", () => {

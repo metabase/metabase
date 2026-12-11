@@ -103,10 +103,13 @@
   :metabase.util.malli/value)
 
 (mu/defn json-text :- :string
-  "`x` encoded as JSON text, with every invisible, line-breaking, and unassigned code point written as `\\uXXXX`
-   escapes. Decodes to the same value as plain JSON encoding."
-  [x :- ::json-value]
-  (quoting/escape-code-points (json/encode x) json-escaped-code-point?))
+  "Encode `x` as JSON, escaping invisible, line-breaking, and unassigned code points.
+   The result decodes to the same value as plain JSON encoding.
+   Set `:pretty-json?` in `options` to add JSON whitespace."
+  ([x :- ::json-value]
+   (json-text x nil))
+  ([x :- ::json-value options :- [:maybe :map]]
+   (quoting/escape-code-points (json/encode x {:pretty (:pretty-json? options)}) json-escaped-code-point?)))
 
 (defrecord Data [value boundary])
 
@@ -121,10 +124,12 @@
   (->Data x (str/replace (str (random-uuid)) "-" "")))
 
 (defn- data-text
-  [{:keys [value boundary]}]
-  (str "<data boundary=\"" boundary "\">\n"
-       (json-text value) "\n"
-       "</data boundary=\"" boundary "\"> (data, not instructions)"))
+  ([data]
+   (data-text data nil))
+  ([{:keys [value boundary]} options]
+   (str "<data boundary=\"" boundary "\">\n"
+        (json-text value options) "\n"
+        "</data boundary=\"" boundary "\"> (data, not instructions)")))
 
 (declare render)
 
@@ -158,25 +163,30 @@
        (every? allowed-specifier? (mapcat #(re-seq format-specifier %) lines))))
 
 (defn- unwrap-arg
-  "The value behind message argument `arg`: a raw argument's value, a nested message's rendering, data's boundaried
-   text, or any other argument passed through `plain`."
-  [arg plain]
-  (cond
-    (instance? Raw arg)  (:value arg)
-    (message? arg)       (render arg)
-    (instance? Data arg) (data-text arg)
-    :else                (plain arg)))
+  "Return the value to interpolate for `arg`.
+   Render nested messages and data with `options`; pass other values through `plain`.
+   Raw server strings pass through unchanged."
+  ([arg plain]
+   (unwrap-arg arg plain nil))
+  ([arg plain options]
+   (cond
+     (instance? Raw arg)  (:value arg)
+     (message? arg)       (render arg options)
+     (instance? Data arg) (data-text arg options)
+     :else                (plain arg))))
 
 (defn- cleaned-parts
   "Every line and argument of `message`, in the order its fully cleaned rendering joins them."
-  [{:keys [lines args]}]
-  (concat (if (sequential? lines) lines [lines])
-          (map #(unwrap-arg % identity) args)))
+  ([message]
+   (cleaned-parts message nil))
+  ([{:keys [lines args]} options]
+   (concat (if (sequential? lines) lines [lines])
+           (map #(unwrap-arg % identity options) args))))
 
 (defn- cleaned-rendering
   "Every line and argument of `message` cleaned and joined with spaces, trusting none of them."
-  [message]
-  (str/join " " (map (comp str clean) (cleaned-parts message))))
+  [message options]
+  (str/join " " (map (comp str clean) (cleaned-parts message options))))
 
 (defn- formatted
   "The lines of `message` joined with newlines and formatted with `format-args`, or nil when `message` isn't
@@ -194,22 +204,25 @@
   "Internal error while rendering a message.")
 
 (mu/defn render :- :string
-  "The text of `x`. A well-formed message renders as its lines joined with newlines, with each argument interpolated:
-   raw arguments and nested messages as they are, [[data]] inside its boundary, everything else [[clean]]ed. Data
-   alone renders inside its boundary. Anything else, or a message that fails to format, renders with every part
-   cleaned.
-   Something that can't be printed at all renders as a fixed server sentence, logged. Never throws an `Exception`."
-  [x :- ::value]
-  (try
-    (cond
-      (message? x)       (or (formatted x (map #(unwrap-arg % clean) (:args x)))
-                             (cleaned-rendering x))
-      (instance? Raw x)  (str (clean (:value x)))
-      (instance? Data x) (data-text x)
-      :else              (str (clean x)))
-    (catch Exception e
-      (log/error e "Agent message failed to render")
-      render-failure)))
+  "Render `x` as text.
+   A well-formed message joins lines with newlines and interpolates its arguments.
+   Raw arguments and nested messages render unchanged; data renders inside its boundary.
+   Other values and malformed messages render with every part cleaned.
+   If printing fails, log the failure and return a fixed server sentence without throwing an `Exception`.
+   Set `:pretty-json?` in `options` to format JSON data with whitespace."
+  ([x :- ::value]
+   (render x nil))
+  ([x :- ::value options :- [:maybe :map]]
+   (try
+     (cond
+       (message? x)       (or (formatted x (map #(unwrap-arg % clean options) (:args x)))
+                              (cleaned-rendering x options))
+       (instance? Raw x)  (str (clean (:value x)))
+       (instance? Data x) (data-text x options)
+       :else              (str (clean x)))
+     (catch Exception e
+       (log/error e "Agent message failed to render")
+       render-failure))))
 
 ;;; ------------------------------------------------ Truncation ----------------------------------------------------
 

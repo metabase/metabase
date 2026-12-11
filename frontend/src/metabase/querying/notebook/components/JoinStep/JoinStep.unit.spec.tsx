@@ -1,14 +1,18 @@
 import _userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
+  setupCardEndpoints,
+  setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupDatabasesEndpoints,
+  setupGetCardEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
   setupSearchEndpoints,
+  setupTableQueryMetadataEndpoint,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
@@ -21,7 +25,9 @@ import {
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
+import { useMetadataProvider } from "metabase/metadata-store";
 import { METAKEY } from "metabase/utils/browser";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import {
@@ -31,13 +37,17 @@ import {
   createMetadataProvider,
 } from "metabase-lib/test-helpers";
 import type {
+  Card,
   CollectionItem,
   RecentItem,
+  Table,
+  TableId,
   TestColumnWithBinningSpec,
   TestExpressionSpec,
 } from "metabase-types/api";
 import {
   createMockCard,
+  createMockCardQueryMetadata,
   createMockCollection,
   createMockCollectionItem,
   createMockDatabase,
@@ -50,6 +60,7 @@ import {
   PEOPLE_ID,
   PRODUCTS_ID,
   REVIEWS_ID,
+  createOrdersTable,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
@@ -108,6 +119,33 @@ const PEOPLE_QUESTION = createMockCard({
   }),
 });
 
+const UNLOADED_PRODUCTS_QUESTION = createMockCard({
+  id: 302,
+  name: "Expensive Products",
+  database_id: SAMPLE_DATABASE.id,
+  dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+  }),
+});
+
+const ANOTHER_UNLOADED_PRODUCTS_QUESTION = createMockCard({
+  id: 303,
+  name: "Cheap Products",
+  database_id: SAMPLE_DATABASE.id,
+  dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+  }),
+});
+
+const UNLOADED_REVIEWS_QUESTION = createMockCard({
+  id: 304,
+  name: "Product Reviews",
+  database_id: SAMPLE_DATABASE.id,
+  dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: REVIEWS_ID } }],
+  }),
+});
+
 const ROOT_COLLECTION = createMockCollection({
   id: "root",
   name: "Our Analytics",
@@ -158,6 +196,89 @@ function getJoinedQuery() {
       },
     ],
   });
+}
+
+function getJoinedQueryWithCustomColumnAndFields() {
+  const query = Lib.createTestQuery(provider, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        expressions: [
+          {
+            name: "Net",
+            value: {
+              type: "operator",
+              operator: "-",
+              args: [
+                { type: "column", name: "TOTAL" },
+                { type: "column", name: "TAX" },
+              ],
+            },
+          },
+        ],
+        joins: [
+          {
+            source: { type: "table", id: PRODUCTS_ID },
+            strategy: "left-join",
+            conditions: [
+              {
+                operator: "=",
+                left: { type: "column", name: "PRODUCT_ID" },
+                right: { type: "column", name: "ID" },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const findColumn = columnFinder(query, Lib.fieldableColumns(query, 0));
+  return Lib.removeField(query, 0, findColumn("ORDERS", "TAX"));
+}
+
+function getPeopleThenProductsJoinedQuery() {
+  return Lib.createTestQuery(provider, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        joins: [
+          {
+            source: { type: "table", id: PEOPLE_ID },
+            strategy: "left-join",
+            conditions: [
+              {
+                operator: "=",
+                left: { type: "column", name: "USER_ID" },
+                right: { type: "column", name: "ID" },
+              },
+            ],
+          },
+          {
+            source: { type: "table", id: PRODUCTS_ID },
+            strategy: "left-join",
+            conditions: [
+              {
+                operator: "=",
+                left: { type: "column", name: "PRODUCT_ID" },
+                right: { type: "column", name: "ID" },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+}
+
+function changeFirstJoinTable(query: Lib.Query, tableId: TableId) {
+  const [firstJoin] = Lib.joins(query, 0);
+  const table = checkNotNull(Lib.tableOrCardMetadata(query, tableId));
+  const newJoin = Lib.joinClause(
+    table,
+    Lib.suggestedJoinConditions(query, 0, table, 0),
+    Lib.joinStrategy(firstJoin),
+  );
+  return Lib.replaceClause(query, 0, firstJoin, newJoin);
 }
 
 function getQueryWithMultipleJoins() {
@@ -301,6 +422,11 @@ function setup({
 
   function Wrapper({ sourceQuery }: { sourceQuery: Lib.Query }) {
     const [query, setQuery] = useState(sourceQuery);
+    const metadataProvider = useMetadataProvider(Lib.databaseID(query));
+    const storeQuery = useMemo(
+      () => Lib.fromJsQuery(metadataProvider, Lib.toJsQuery(query)),
+      [metadataProvider, query],
+    );
 
     useEffect(() => setQuery(sourceQuery), [sourceQuery]);
 
@@ -314,7 +440,7 @@ function setup({
         <JoinStep
           step={step}
           stageIndex={step.stageIndex}
-          query={query}
+          query={storeQuery}
           color="background_surface-brand-strong"
           isLastOpened={false}
           readOnly={readOnly}
@@ -382,6 +508,42 @@ async function submitCustomExpression() {
   const button = screen.getByRole("button", { name: /(Done|Update)/ });
   await waitFor(() => expect(button).toBeEnabled());
   await userEvent.click(button);
+}
+
+function setupDeferredCardEndpoints(card: Card) {
+  const cardResponse = defer<Card>();
+  setupGetCardEndpoint(card.id, () => cardResponse.promise);
+  setupCardQueryMetadataEndpoint(
+    card,
+    createMockCardQueryMetadata({ cards: [card] }),
+  );
+  return { resolveCard: () => cardResponse.resolve(card) };
+}
+
+function createCardCollectionItem(card: Card) {
+  return createMockCollectionItem({
+    id: card.id,
+    name: card.name,
+    model: "card",
+    database_id: SAMPLE_DATABASE.id,
+  });
+}
+
+async function changeRhsTableToCard(card: Card) {
+  const rhsTablePicker = screen.getByLabelText("Right table");
+  await userEvent.click(within(rhsTablePicker).getByText("Products"));
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: /Sample Database/ }),
+  );
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: /Browse all/ }),
+  );
+  const modal = await screen.findByTestId("entity-picker-modal");
+  await userEvent.click(await within(modal).findByText("Our analytics"));
+  await userEvent.click(await within(modal).findByText(card.name));
+  await waitFor(() =>
+    expect(screen.queryByTestId("entity-picker-modal")).not.toBeInTheDocument(),
+  );
 }
 
 describe("Notebook Editor > Join Step", () => {
@@ -618,6 +780,149 @@ describe("Notebook Editor > Join Step", () => {
     expect(condition.operator).toBe("=");
     expect(condition.lhsExpression.longDisplayName).toBe("Total");
     expect(condition.rhsExpression.longDisplayName).toBe("Reviews → ID");
+  });
+
+  it("should not add new join alias to LHS column when changing RHS table to saved question that is not loaded yet (metabase#86663)", async () => {
+    setupCardEndpoints(UNLOADED_PRODUCTS_QUESTION);
+    setupCardQueryMetadataEndpoint(
+      UNLOADED_PRODUCTS_QUESTION,
+      createMockCardQueryMetadata({ cards: [UNLOADED_PRODUCTS_QUESTION] }),
+    );
+    const { getRecentJoin } = setup({
+      step: createMockNotebookStep({ query: getJoinedQuery() }),
+      rootCollectionItems: [
+        createCardCollectionItem(UNLOADED_PRODUCTS_QUESTION),
+      ],
+    });
+
+    await changeRhsTableToCard(UNLOADED_PRODUCTS_QUESTION);
+
+    await waitFor(() => expect(getRecentJoin().conditions).toHaveLength(1));
+    const [condition] = getRecentJoin().conditions;
+    expect(condition.lhsExpression.longDisplayName).toBe("Product ID");
+    expect(condition.rhsExpression.longDisplayName).toBe(
+      "Expensive Products - Product → ID",
+    );
+  });
+
+  it("should not add new join alias to LHS column in stage with custom column and fields when changing RHS table to saved question that is not loaded yet (metabase#86663)", async () => {
+    setupCardEndpoints(UNLOADED_PRODUCTS_QUESTION);
+    setupCardQueryMetadataEndpoint(
+      UNLOADED_PRODUCTS_QUESTION,
+      createMockCardQueryMetadata({ cards: [UNLOADED_PRODUCTS_QUESTION] }),
+    );
+    const { getRecentJoin } = setup({
+      step: createMockNotebookStep({
+        query: getJoinedQueryWithCustomColumnAndFields(),
+      }),
+      rootCollectionItems: [
+        createCardCollectionItem(UNLOADED_PRODUCTS_QUESTION),
+      ],
+    });
+
+    await changeRhsTableToCard(UNLOADED_PRODUCTS_QUESTION);
+
+    await waitFor(() => expect(getRecentJoin().conditions).toHaveLength(1));
+    const [condition] = getRecentJoin().conditions;
+    expect(condition.lhsExpression.longDisplayName).toBe("Product ID");
+    expect(condition.rhsExpression.longDisplayName).toBe(
+      "Expensive Products - Product → ID",
+    );
+  });
+
+  it("should apply second RHS table pick when first pick finishes loading first", async () => {
+    const firstCard = setupDeferredCardEndpoints(UNLOADED_PRODUCTS_QUESTION);
+    const secondCard = setupDeferredCardEndpoints(
+      ANOTHER_UNLOADED_PRODUCTS_QUESTION,
+    );
+    const { getRecentJoin, updateQuery } = setup({
+      step: createMockNotebookStep({ query: getJoinedQuery() }),
+      rootCollectionItems: [
+        createCardCollectionItem(UNLOADED_PRODUCTS_QUESTION),
+        createCardCollectionItem(ANOTHER_UNLOADED_PRODUCTS_QUESTION),
+      ],
+    });
+
+    await changeRhsTableToCard(UNLOADED_PRODUCTS_QUESTION);
+    await changeRhsTableToCard(ANOTHER_UNLOADED_PRODUCTS_QUESTION);
+    expect(updateQuery).not.toHaveBeenCalled();
+
+    firstCard.resolveCard();
+    await waitFor(() => expect(updateQuery).toHaveBeenCalledTimes(1));
+    expect(getRecentJoin().conditions[0].rhsExpression.longDisplayName).toBe(
+      "Expensive Products - Product → ID",
+    );
+
+    secondCard.resolveCard();
+    await waitFor(() => expect(updateQuery).toHaveBeenCalledTimes(2));
+    const { conditions } = getRecentJoin();
+    expect(conditions).toHaveLength(1);
+    expect(conditions[0].lhsExpression.longDisplayName).toBe("Product ID");
+    expect(conditions[0].rhsExpression.longDisplayName).toBe(
+      "Cheap Products - Product → ID",
+    );
+  });
+
+  it("should not suggest join conditions from earlier join changed while RHS table is loading", async () => {
+    const card = setupDeferredCardEndpoints(UNLOADED_REVIEWS_QUESTION);
+    const query = getPeopleThenProductsJoinedQuery();
+    const { changeQuery, updateQuery } = setup({
+      step: createMockNotebookStep({ query, itemIndex: 1 }),
+      rootCollectionItems: [
+        createCardCollectionItem(UNLOADED_REVIEWS_QUESTION),
+      ],
+    });
+
+    await changeRhsTableToCard(UNLOADED_REVIEWS_QUESTION);
+    changeQuery(changeFirstJoinTable(query, PRODUCTS_ID));
+    card.resolveCard();
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Right table")).toHaveTextContent(
+        UNLOADED_REVIEWS_QUESTION.name,
+      ),
+    );
+    expect(updateQuery).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("lhs-column-picker")).toBeInTheDocument();
+  });
+
+  it("should not reuse alias of later join removed while RHS table is loading", async () => {
+    const productsTable = checkNotNull(
+      SAMPLE_DATABASE.tables?.find((table) => table.id === PRODUCTS_ID),
+    );
+    const productsTableResponse = defer<Table>();
+    setupTableQueryMetadataEndpoint(productsTable, {
+      response: () => productsTableResponse.promise,
+    });
+    const query = getPeopleThenProductsJoinedQuery();
+    const { changeQuery, updateQuery, getRecentJoin } = setup({
+      step: createMockNotebookStep({ query }),
+    });
+
+    const rhsTablePicker = screen.getByLabelText("Right table");
+    await userEvent.click(within(rhsTablePicker).getByText("People"));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Sample Database/ }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Browse all/ }),
+    );
+    const modal = await screen.findByTestId("entity-picker-modal");
+    await userEvent.click(await within(modal).findByText("Products"));
+    changeQuery(Lib.removeClause(query, 0, Lib.joins(query, 0)[1]));
+    expect(updateQuery).not.toHaveBeenCalled();
+    productsTableResponse.resolve({ ...productsTable, db: SAMPLE_DATABASE });
+
+    await waitFor(() => expect(updateQuery).toHaveBeenCalledTimes(1));
+    const { query: nextQuery, join } = getRecentJoin();
+    expect(
+      Lib.displayInfo(nextQuery, 0, Lib.joinedThing(nextQuery, join))
+        .displayName,
+    ).toBe("Products");
+    const joinAliases = Lib.joins(nextQuery, 0).map(
+      (stageJoin) => Lib.displayInfo(nextQuery, 0, stageJoin).name,
+    );
+    expect(joinAliases).toEqual([...new Set(joinAliases)]);
   });
 
   it("should highlight selected LHS column", async () => {
@@ -2116,6 +2421,24 @@ describe("Notebook Editor > Join Step", () => {
       expect(
         screen.queryByLabelText("Remove condition"),
       ).not.toBeInTheDocument();
+    });
+
+    it("shouldn't open join data picker without joined table (metabase#76815)", () => {
+      const missingTableProvider = createMetadataProvider({
+        metadata: createMockMetadata({
+          databases: [createSampleDatabase({ tables: [createOrdersTable()] })],
+        }),
+      });
+      const query = Lib.fromJsQuery(
+        missingTableProvider,
+        Lib.toJsQuery(getJoinedQuery()),
+      );
+      setup({
+        step: createMockNotebookStep({ query }),
+        readOnly: true,
+      });
+
+      expect(screen.queryByTestId("mini-picker")).not.toBeInTheDocument();
     });
   });
 

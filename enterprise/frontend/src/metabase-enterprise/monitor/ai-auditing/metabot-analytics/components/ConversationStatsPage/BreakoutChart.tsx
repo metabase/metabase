@@ -2,9 +2,8 @@ import { useMemo } from "react";
 import { t } from "ttag";
 
 import { Skeleton, useMantineTheme } from "metabase/ui";
+import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/hooks/useAdhocBreakoutQuery";
 import type { Query } from "metabase-lib";
-
-import { useAdhocBreakoutQuery } from "../../hooks/useAdhocBreakoutQuery";
 
 import { BreakoutChartCard } from "./BreakoutChartCard";
 import {

@@ -12,7 +12,7 @@
    [metabase.mcp.v2.queries :as v2.queries]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
-   ;; Registers execute_sql, whose policy entry the native source gates read.
+   ;; Register the tools that question_write checks or its tests call.
    [metabase.mcp.v2.tools.query]
    [metabase.mcp.v2.tools.question :as v2.question]
    [metabase.permissions.core :as perms]
@@ -20,6 +20,7 @@
    [metabase.queries.core :as queries]
    [metabase.test :as mt]
    [metabase.util.json :as json]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -68,7 +69,7 @@
   (testing "GHY-4544: a normalizer exception with no message contributes no text, rather than `null`"
     (mt/with-current-user (mt/user->id :rasta)
       (mt/with-dynamic-fn-redefs [lib-be/normalize-query (fn [& _] (throw (ex-info nil {})))]
-        (is (= "Invalid inline query — see learn(\"query-dialect\")."
+        (is (= "Invalid inline query."
                (try
                  (#'v2.question/resolve-query-source {:query {:database (mt/id) :stages [{}]}} nil v2.tu/all-scopes)
                  nil
@@ -256,6 +257,143 @@
           (is (int? card-id))
           (is (= "Agent Q" (t2/select-one-fn :name :model/Card :id card-id)))
           (is (= :question (t2/select-one-fn :type :model/Card :id card-id))))))))
+
+(defn- reaggregate-orders-query
+  "An inline query that sums order counts from the previous stage using `field-name`."
+  [field-name]
+  {:database (mt/id)
+   :stages   [{:source-table (mt/id :orders)
+               :aggregation  [["count" {"name" "orders"}]]
+               :breakout     [["field" {} (mt/id :orders :product_id)]]}
+              {:aggregation [["sum" {} ["field" {} field-name]]]}]})
+
+(deftest create-inline-query-with-previous-stage-column-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mu/disable-enforcement
+        (let [sid    (str (random-uuid))
+              result (call-tool #{"agent:content:write"} sid "question_write"
+                                {:method "create"
+                                 :name   "Sum of order counts"
+                                 :query  (reaggregate-orders-query "orders")})]
+          (is (not (:isError result)) (-> result :content first :text))
+          (when-not (:isError result)
+            (let [card-id    (:id (payload result))
+                  saved      (t2/select-one-fn :dataset_query :model/Card :id card-id)
+                  run-result (call-tool v2.tu/all-scopes sid "run_saved_question" {:id card-id})]
+              (is (lib/can-run saved :question))
+              (is (=? [:field {:base-type :type/Integer} "orders"]
+                      (get-in saved [:stages 1 :aggregation 0 2])))
+              (is (not (:isError run-result)) (-> run-result :content first :text))
+              (when-not (:isError run-result)
+                (is (= [[18760]] (:rows (payload run-result))))))))))))
+
+(deftest create-inline-query-with-already-typed-column-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [query  (-> (reaggregate-orders-query "orders")
+                       (assoc-in [:stages 1 :aggregation 0 2 1] {:base_type "type/Integer"})
+                       (assoc-in [:stages 1 :page] {:page 1, :items 10}))
+            result (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write"
+                              {:method "create"
+                               :name   "Paged order counts"
+                               :query  query})]
+        (is (not (:isError result)) (-> result :content first :text))
+        (when-not (:isError result)
+          (let [saved (t2/select-one-fn :dataset_query :model/Card :id (:id (payload result)))]
+            (is (= {:page 1, :items 10} (get-in saved [:stages 1 :page])))
+            (is (= :type/Integer (get-in saved [:stages 1 :aggregation 0 2 1 :base-type])))))))))
+
+(deftest create-inline-query-rejects-unknown-previous-stage-column-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mu/disable-enforcement
+        (let [card-name "Unknown order count"
+              args      {:method "create"
+                         :name   card-name
+                         :query  (reaggregate-orders-query "unknown_count")}]
+          (let [result (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write" args)
+                text   (-> result :content first :text)]
+            (is (:isError result))
+            (is (= "Could not resolve the inline query. Check its column names and types." text)))
+          (let [result (call-tool #{"agent:content:write" "agent:query:run"} (str (random-uuid)) "question_write" args)
+                text   (-> result :content first :text)]
+            (is (:isError result))
+            (is (str/includes? text "Available column names")))
+          (is (not (t2/exists? :model/Card :name card-name))))))))
+
+(deftest inline-query-repair-details-require-execute-query-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :rasta)
+      (mt/with-temp [:model/Card {source-id :id} {:dataset_query (orders-query)}]
+        (let [mp   (lib-be/application-database-metadata-provider (mt/id))
+              base (lib/query mp (lib.metadata/card mp source-id))]
+          (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
+                                                      :dataset_query (lib/aggregate base (lib/count))}]
+            (let [card-name "Incompatible card metric"
+                  query     (assoc-in (reaggregate-orders-query "count")
+                                      [:stages 0 :aggregation] [["metric" {} metric-id]])
+                  args      {:method "create"
+                             :name   card-name
+                             :query  query}
+                  read      #{"agent:content:read" "agent:content:write"}
+                  run       #{"agent:content:write" "agent:query:run"}
+                  policy    {"browse_data" "yes", "get_content" "yes"}]
+              (doseq [[label scopes execute-policy details?]
+                      ;; The metric's incompatible source is a saved card named only in its definition.
+                      [["query scope and tool allowed"  run  "yes" true]
+                       ["query scope and tool denied"   run  "no"  false]
+                       ["content read and tool allowed" read "yes" false]
+                       ["content read and tool denied"  read "no"  false]]]
+                (testing label
+                  (mt/with-dynamic-fn-redefs [mcp.perms/effective-policy
+                                              (constantly [(assoc policy "execute_query" execute-policy)])]
+                    (let [result (call-tool scopes (str (random-uuid)) "question_write" args)
+                          text   (-> result :content first :text)]
+                      (is (:isError result))
+                      (if details?
+                        (let [validation (call-tool scopes (str (random-uuid)) "execute_query"
+                                                    {:query query, :validate_only true})]
+                          (is (:isError validation))
+                          (is (str/includes? text (str "needs `\"source-card\": " source-id "`")) text)
+                          (is (= (-> validation :content first :text) text)))
+                        (is (= "Could not resolve the inline query. Check its column names and types." text)))))))
+              (is (not (t2/exists? :model/Card :name card-name))))))))))
+
+(deftest update-inline-query-rejects-unknown-previous-stage-column-test
+  (mt/with-temp [:model/Card {card-id :id, before :dataset_query} {:dataset_query (orders-query)}]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mu/disable-enforcement
+        (let [result (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write"
+                                {:method "update"
+                                 :id     card-id
+                                 :query  (reaggregate-orders-query "unknown_count")})
+              after  (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+          (is (:isError result))
+          (is (str/includes? (-> result :content first :text) "Check its column names and types"))
+          (is (= (lib/prepare-for-serialization before)
+                 (lib/prepare-for-serialization after))))))))
+
+(deftest create-inline-query-rejects-invalid-query-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mu/disable-enforcement
+        (let [card-name "Invalid orders query"
+              stage     {:source-table (mt/id :orders)}]
+          (doseq [[query cause]
+                  ;; Errors from normalization and schema validation name the invalid input.
+                  [[{:stages [stage]}                                      "database"]
+                   [{:database (mt/id), :stages [(assoc stage :limit -1)]} "limit"]]]
+            (testing cause
+              (let [result (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write"
+                                      {:method "create"
+                                       :name   card-name
+                                       :query  query})
+                    text   (-> result :content first :text)]
+                (is (:isError result))
+                (is (str/includes? text cause))
+                (is (not (str/includes? text "learn"))))))
+          (is (not (t2/exists? :model/Card :name card-name))))))))
 
 (deftest write-result-is-text-only-test
   (testing "GHY-4554: a successful question_write result has no structuredContent, and its text block opens

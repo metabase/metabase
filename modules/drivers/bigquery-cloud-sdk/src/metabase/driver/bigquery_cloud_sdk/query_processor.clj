@@ -1113,6 +1113,13 @@
   [_driver _semantic_type expr]
   (h2x/->time expr))
 
+;; BigQuery rejects a bare `UNION` — it demands `UNION ALL` or `UNION DISTINCT` after the keyword.
+(defmethod sql.qp/set-operation-honeysql-op :bigquery-cloud-sdk
+  [_driver op]
+  (case op
+    :union :union-distinct
+    op))
+
 ;; BigQuery infers untyped `NULL` in `UNION ALL` as `INT64` and then rejects the union against
 ;; sibling `TIMESTAMP` / `STRING` columns. Emit `CAST(NULL AS <type>)` so the branch's null-padded
 ;; column carries the same type as its counterpart in the full-breakout branch.

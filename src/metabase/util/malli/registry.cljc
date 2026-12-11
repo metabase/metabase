@@ -181,10 +181,20 @@
 
 (malli.registry/set-default-registry! registry)
 
+#?(:cljs
+   (defn- remove-descriptions
+     "Remove `:description`s from a schema form. They are only read by [[metabase.util.malli.describe]] for API docs,
+  which never runs in CLJS."
+     [schema]
+     (match/replace-all schema
+       {:description _} (dissoc &match :description))))
+
 (defn register!
   "Register a spec with our Malli spec registry."
   [schema definition]
-  (swap! registry* assoc schema definition)
+  (swap! registry* assoc schema #?(:clj definition
+                                   ;; Ignore descriptions for CLJS.
+                                   :cljs (remove-descriptions definition)))
   (reset! cache {})
   nil)
 

@@ -14,7 +14,11 @@ export type MetabaseProviderPropsStoreInternalProps<TStore = unknown> = {
   /** The bundle's redux store. Opaque here; the bundle owns its type. */
   reduxStore?: TStore | null;
   singleInstanceIdsMap?: Record<string, string[]>;
-  dataApp?: { name: string; isDev?: boolean } | null;
+  dataApp?: {
+    name: string;
+    isDev?: boolean;
+    exportIframeGrant?: <T>(fn: () => Promise<T>) => Promise<T>;
+  } | null;
 };
 
 /**

@@ -10,7 +10,7 @@ import {
 import { toCountBreakoutRawSeries } from "metabase-enterprise/monitor/ai-auditing/cli-analytics/raw-series";
 import { BreakoutChartCard } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationStatsPage/BreakoutChartCard";
 import { mapBreakoutDimension } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationStatsPage/breakout-raw-series";
-import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAdhocBreakoutQuery";
+import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/hooks/useAdhocBreakoutQuery";
 import type {
   CardMetadata,
   MetadataProvider,

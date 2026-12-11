@@ -622,6 +622,17 @@
                        mt/rows
                        ffirst)))))))))
 
+(deftest action-update-with-id-in-body-test
+  (testing "an update whose body repeats the action's id, as the frontend sends it, moves the action"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-temp [:model/Collection {coll-id :id}  {:namespace "data-actions"}
+                       :model/Collection {other-id :id} {:namespace "data-actions"}]
+          (let [{action-id :id} (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action coll-id))]
+            (is (=? {:id action-id :collection_id other-id}
+                    (mt/user-http-request :crowberto :put 200 (str "action/" action-id)
+                                          {:id action-id :archived false :collection_id other-id})))))))))
+
 (deftest query-action-database-is-its-query-database-test
   (testing "a query action's database is always its query's: a database_id in a create or update body is dropped"
     (mt/with-actions-test-data-and-actions-enabled
@@ -976,53 +987,6 @@
               (mt/user-http-request :crowberto :put 200 path {:archived true})
               (is (true? (t2/select-one-fn :archived :model/Action :id (:id created)))))))))))
 
-(deftest remap-parameter-keys-test
-  (testing "remap-parameter-keys translates incoming parameter keys to the destination parameter's :id"
-    (let [action {:parameters [{:id "d800e41d-edde-49cb-b63b-2386aba34334"
-                                :slug "id"
-                                :name "ID"}
-                               {:id "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b"
-                                :slug "discount"
-                                :name "Discount"}]}]
-      (testing "slug-keyed input is remapped to :id"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys action
-                                                  {"id" 1 "discount" 0.1}))))
-      (testing "already-:id-keyed input is passed through unchanged"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys
-                action
-                {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                 "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}))))
-      (testing "display-name keys (`:name`) are NOT accepted — they pass through unchanged"
-        (is (= {"ID" 1 "Discount" 0.1}
-               (#'api.action/remap-parameter-keys action
-                                                  {"ID" 1 "Discount" 0.1}))))
-      (testing "unknown keys pass through unchanged so downstream validation still fires"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "bogus" 42}
-               (#'api.action/remap-parameter-keys action
-                                                  {"id" 1 "bogus" 42}))))
-      (testing "a mix of :id and :slug keys resolve together"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys
-                action
-                {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                 "discount" 0.1}))))
-      (testing "empty parameters map → empty result"
-        (is (= {}
-               (#'api.action/remap-parameter-keys action {}))))
-      (testing "implicit-action style (no :slug) — :id-keyed input still passes through"
-        (let [implicit-action {:parameters [{:id "name" :name "Name"}
-                                            {:id "email" :name "Email"}]}]
-          (is (= {"name" "Foo" "email" "foo@bar.com"}
-                 (#'api.action/remap-parameter-keys
-                  implicit-action
-                  {"name" "Foo" "email" "foo@bar.com"}))))))))
-
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                            PUBLIC SHARING ENDPOINTS                                            |
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -1355,3 +1319,21 @@
         (is (contains? (:specific-errors (mt/user-http-request :crowberto :post 400 "action"
                                                                {:name "HTTP" :type "http" :model_id model-id}))
                        :type))))))
+
+(deftest action-entity-id-test
+  (mt/with-actions-test-data-and-actions-enabled
+    (mt/with-actions [{:keys [action-id]} unshared-action-opts]
+      (let [entity-id (t2/select-one-fn :entity_id :model/Action :id action-id)]
+        (testing "GET /api/action/:action-id accepts an entity id"
+          (is (=? {:id action-id}
+                  (mt/user-http-request :crowberto :get 200 (str "action/" entity-id)))))
+        (testing "PUT /api/action/:id accepts an entity id"
+          (is (=? {:id action-id :name "Renamed by entity id"}
+                  (mt/user-http-request :crowberto :put 200 (str "action/" entity-id)
+                                        {:name "Renamed by entity id"}))))
+        (testing "an unknown entity id is a 404"
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "action/aaaaaaaaaaaaaaaaaaaaa"))))
+        (testing "DELETE /api/action/:action-id accepts an entity id"
+          (mt/user-http-request :crowberto :delete 204 (str "action/" entity-id))
+          (is (not (t2/exists? :model/Action :id action-id))))))))

@@ -1,0 +1,188 @@
+## Adds action_test: a test of one action, replacing the tables it modifies and reads with fixture data, running it
+## with the test's parameter values, and checking the tables afterwards. The parameters, inputs and expectations are JSON
+## documents validated by metabase-enterprise.data-testing.schema, as for card_test. An action's tests are deleted with it.
+## Its rows belong to a remote sync worktree, as card_test's do after 20261128_remote_sync_worktrees.yaml, which creates
+## remote_sync_worktree and so has to run first.
+
+databaseChangeLog:
+  - changeSet:
+      id: zr2g4p
+      author: galdre
+      comment: Add action_test
+      changes:
+        - createTable:
+            tableName: action_test
+            remarks: A test of an action, with fixture inputs, parameter values, and expectations on the tables after it runs
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  remarks: Unique ID
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: entity_id
+                  type: ${entity_id.type}
+                  remarks: NanoID for serdes, unique in each worktree
+                  constraints:
+                    nullable: false
+              - column:
+                  name: worktree_id
+                  type: int
+                  remarks: The worktree of the test, the default one (1) for the main app
+                  defaultValueNumeric: 1
+                  constraints:
+                    nullable: false
+              - column:
+                  name: action_id
+                  type: int
+                  remarks: The action under test
+                  constraints:
+                    nullable: false
+              - column:
+                  name: creator_id
+                  type: int
+                  remarks: The user who created the test
+                  constraints:
+                    nullable: false
+              - column:
+                  name: name
+                  type: ${text.type}
+                  remarks: The name of the test
+                  constraints:
+                    nullable: false
+              - column:
+                  name: description
+                  type: ${text.type}
+                  remarks: A description of the test
+              - column:
+                  name: parameters
+                  type: ${text.type}
+                  remarks: JSON object of the value of each parameter of the action, by parameter id or slug
+              - column:
+                  name: inputs
+                  type: ${text.type}
+                  remarks: JSON array of the input tables replaced with fixture data
+                  constraints:
+                    nullable: false
+              - column:
+                  name: expectations
+                  type: ${text.type}
+                  remarks: JSON array of the expectations checked against the tables after the action runs
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp this test was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp this test was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: 50b235
+      author: galdre
+      comment: Make action_test.entity_id unique in each worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: action_test
+            columnNames: entity_id, worktree_id
+            constraintName: uq_action_test_entity_id_worktree_id
+
+  - changeSet:
+      id: ua8es7
+      author: galdre
+      comment: Index the rows of each worktree in action_test, which deleting a worktree deletes
+      changes:
+        - createIndex:
+            tableName: action_test
+            indexName: idx_action_test_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: fdq3wk
+      author: galdre
+      comment: Delete the action_test rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: action_test
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_action_test_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: symypj
+      author: galdre
+      comment: Index action_test.action_id
+      changes:
+        - createIndex:
+            tableName: action_test
+            indexName: idx_action_test_action_id
+            columns:
+              - column:
+                  name: action_id
+
+  - changeSet:
+      id: 5lrb7k
+      author: galdre
+      comment: Add FK constraint on action_test.action_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: action_test
+            baseColumnNames: action_id
+            referencedTableName: action
+            referencedColumnNames: id
+            constraintName: fk_action_test_action_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: szyjjj
+      author: galdre
+      comment: Index the worktree and action_id of action_test, which a query keeping to a worktree reads
+      changes:
+        - createIndex:
+            tableName: action_test
+            indexName: idx_action_test_action_wt
+            columns:
+              - column:
+                  name: worktree_id
+              - column:
+                  name: action_id
+
+  - changeSet:
+      id: amygu3
+      author: galdre
+      comment: Index action_test.creator_id
+      changes:
+        - createIndex:
+            tableName: action_test
+            indexName: idx_action_test_creator_id
+            columns:
+              - column:
+                  name: creator_id
+
+  - changeSet:
+      id: 5mdmx3
+      author: galdre
+      comment: Add FK constraint on action_test.creator_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: action_test
+            baseColumnNames: creator_id
+            referencedTableName: core_user
+            referencedColumnNames: id
+            constraintName: fk_action_test_creator_id
+            onDelete: CASCADE

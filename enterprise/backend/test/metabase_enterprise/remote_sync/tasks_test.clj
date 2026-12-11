@@ -24,10 +24,10 @@
   (with-no-tasks
     (let [task (tasks/run-now! {:type "import" :branch "feature" :user-id (mt/user->id :crowberto)}
                                (fn [_report] {:status :success :version "abc123" :outcome {:kind "pulled" :count 2}}))]
-      (testing "a successful task records the version it synced, and syncs its branch"
+      (testing "a successful task records the version it synced, and keeps the synced branch"
         (is (remote-sync.task/successful? (t2/select-one :model/RemoteSyncTask :id (:id task))))
         (is (= "abc123" (tasks/base-version)))
-        (is (= "feature" (setting/get :remote-sync-branch)))
+        (is (= "main" (setting/get :remote-sync-branch)))
         (is (= {:kind "pulled" :count 2 :branch "feature"}
                (t2/select-one-fn :outcome :model/RemoteSyncTask :id (:id task))))))))
 
@@ -75,9 +75,9 @@
     (tasks/run-now! {:type "import" :branch "main"} (fn [_report] {:status :success :version "v1"}))
     (testing "a task asked to stop stops at its next progress report, before it changes anything"
       (let [task (tasks/run-now! {:type "import" :branch "main"}
-                                 (fn [report]
+                                 (fn [report-progress]
                                    (remote-sync.task/cancel-sync-task! (:id (remote-sync.task/current-task)))
-                                   (report 0.5)
+                                   (report-progress 0.5)
                                    {:status :success :version "v2"}))]
         (is (remote-sync.task/cancelled? (t2/select-one :model/RemoteSyncTask :id (:id task))))
         (is (some? (t2/select-one-fn :ended_at :model/RemoteSyncTask :id (:id task))))

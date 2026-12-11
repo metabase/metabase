@@ -241,7 +241,7 @@
           state     @#'embedding-health/recovery-state
           before    @state]
       (try
-        (reset! state {:running? false, :last-start-ns nil})
+        (reset! state @#'embedding-health/initial-recovery-state)
         (mt/with-dynamic-fn-redefs
           [semantic.embedding/get-configured-model (constantly {:model-name "m"})
            semantic.embedding/get-embedding
@@ -251,7 +251,7 @@
              [0.1])]
           (mt/with-dynamic-fn-redefs
             [semantic.embedding/embedder-circuit-untrusted? #(< @calls 2)
-             embedding-health/schedule-recovery!            future-call]
+             embedding-health/schedule-recovery!            (fn [f _delay-ms] (future-call f))]
             (is (nil? (embedding-health/request-circuit-recovery!)))
             (is (.await completed 5 TimeUnit/SECONDS) "recovery trials did not finish")
             (is (= 2 @calls))))

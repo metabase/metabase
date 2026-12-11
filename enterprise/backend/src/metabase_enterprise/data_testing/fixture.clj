@@ -1,0 +1,93 @@
+(ns metabase-enterprise.data-testing.fixture
+  "Test fixtures as tests use them: an input names a fixture by entity id, and a run reads the fixture's rows in its
+  place."
+  (:require
+   [clojure.set :as set]
+   [clojure.string :as str]
+   [malli.core :as mc]
+   [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.permissions :as data-testing.permissions]
+   [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
+   [metabase.models.interface :as mi]
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
+   [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
+
+(def ^:private column->key
+  "The columns of the `test_fixture` table whose key outside the table differs: `ROWS` is a reserved word in MySQL."
+  {:fixture_rows :rows})
+
+(defn row->fixture
+  "The TestFixture `row`, as selected from the `test_fixture` table, with its rows under `:rows`, or nil."
+  [row]
+  (some-> row (set/rename-keys column->key)))
+
+(defn fixture->row
+  "`fixture`, a TestFixture or the keys to write of one, with its rows under the table's column `:fixture_rows`."
+  [fixture]
+  (set/rename-keys fixture (set/map-invert column->key)))
+
+(mu/defn fixture-ids :- [:sequential :string]
+  "The entity ids of the fixtures that `inputs` name, each once, in the order of the inputs."
+  [inputs :- ::data-testing.schema/inputs]
+  (into [] (comp (filter #(= :fixture (:format %))) (map :fixture_id) (distinct)) inputs))
+
+(mu/defn resolve-inputs :- ::data-testing.schema/inputs
+  "`inputs` with each input that names a fixture replaced by a `:rows` input for the same table, with the fixture's
+  columns and rows.
+
+  Throws `::data-testing.errors/unreadable-fixture` when the inputs name a fixture and the current user may not read
+  fixtures, and otherwise `::data-testing.errors/missing-fixture`, listing the entity ids, when this instance has no
+  fixture with one of the entity ids that the inputs name."
+  [inputs :- ::data-testing.schema/inputs]
+  (let [ids (fixture-ids inputs)]
+    (if (empty? ids)
+      inputs
+      (let [_       (when-not (data-testing.permissions/may-read?)
+                      (throw (data-testing.errors/ex
+                              ::data-testing.errors/unreadable-fixture
+                              (tru "This test names a test fixture, and you do not have permission to read test fixtures.")
+                              {})))
+            by-id   (into {} (map (juxt :entity_id row->fixture)) (data-testing.db/test-fixtures-by-entity-ids ids))
+            missing (remove by-id ids)]
+        (when (seq missing)
+          (throw (data-testing.errors/ex
+                  ::data-testing.errors/missing-fixture
+                  (tru "There is no test fixture with these entity ids: {0}" (str/join ", " missing))
+                  {:fixture_ids   (vec missing)
+                   :response/keys #{:fixture_ids}})))
+        (mapv (fn [{:keys [format fixture_id table] :as input}]
+                (if (= :fixture format)
+                  (let [{:keys [columns rows]} (by-id fixture_id)]
+                    {:table table :format :rows :columns columns :rows rows})
+                  input))
+              inputs)))))
+
+(def ^:private test-types
+  "Every type of saved test. An input of a test of any type can name a fixture."
+  (mc/children (mr/resolve-schema ::data-testing.schema/test-type)))
+
+(mu/defn tests-naming :- [:sequential [:map
+                                       [:test_type ::data-testing.schema/test-type]
+                                       [:id pos-int?]
+                                       [:name :string]
+                                       [:can_read :boolean]]]
+  "The saved tests, of every type, with an input that names the fixture with `entity-id`, by type and then by name,
+  each with whether the current user can read it."
+  [entity-id :- :string]
+  (->> test-types
+       (mapcat (fn [test-type]
+                 (let [model      (:model (data-testing.test-type/spec test-type))
+                       candidates (data-testing.db/saved-tests-with-inputs-containing model entity-id)]
+                   (for [saved-test (t2/hydrate (filterv #(some #{entity-id} (fixture-ids (:inputs %))) candidates)
+                                                :can_read)]
+                     {:test_type test-type
+                      :id        (:id saved-test)
+                      :name      (:name saved-test)
+                      :can_read  (boolean (mi/can-read? saved-test))}))))
+       (sort-by (juxt :test_type :name :id))))

@@ -62,11 +62,19 @@ export const testApiKeys: ApiKey[] = [
   },
 ];
 
-export const setup = async (
-  extraSettings?: Partial<EnterpriseSettings>,
+export interface SetupOpts {
+  extraSettings?: Partial<EnterpriseSettings>;
+  isEnterprise?: boolean;
+  tab?: AuthSettingsPageTab;
+  apiKeys?: ApiKey[];
+}
+
+export const setup = async ({
+  extraSettings,
   isEnterprise = false,
-  tab: AuthSettingsPageTab = "authentication",
-) => {
+  tab = "authentication",
+  apiKeys = testApiKeys,
+}: SetupOpts = {}) => {
   const settings = createMockSettings({
     "google-auth-enabled": false,
     "ldap-enabled": false,
@@ -91,11 +99,11 @@ export const setup = async (
   setupPropertiesEndpoints(settings);
   setupUpdateSettingEndpoint();
   setupSettingsEndpoints([]);
-  setupApiKeyEndpoints(testApiKeys);
+  setupApiKeyEndpoints(apiKeys);
   setupTokenStatusEndpoint({ valid: isEnterprise });
   fetchMock.get("path:/api/ee/sso/oidc", []);
 
-  renderWithProviders(
+  const rendered = renderWithProviders(
     <div>
       <AuthenticationSettingsPage tab={tab} />
       <UndoListing />
@@ -107,7 +115,7 @@ export const setup = async (
     },
   );
 
-  return { settings };
+  return { ...rendered, settings };
 };
 
 export type AuthCardCase = {

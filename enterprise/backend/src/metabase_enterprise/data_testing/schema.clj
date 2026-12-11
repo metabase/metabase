@@ -59,10 +59,11 @@
    [:cast_type ::lib.schema.common/non-blank-string]])
 
 (mr/def ::result-column
-  "A column reported by a test run, with its database native type."
+  "A column reported by a test run, with its database native type. Either can be empty; SQL Server gives an unaliased
+  expression an empty name."
   [:map {:closed true}
-   [:name          ::lib.schema.common/non-blank-string]
-   [:database_type ::lib.schema.common/non-blank-string]])
+   [:name          :string]
+   [:database_type :string]])
 
 (mr/def ::row
   "A row of inline test data, keyed by column name, with `:string` first so request decoding keeps every cell as sent."
@@ -87,18 +88,110 @@
     [:rows    [:sequential ::row]]]
    [:fn {:error/fn rows-match-columns-message} rows-match-columns?]])
 
+(mr/def ::fixture-data
+  "Test data from a saved test fixture, named by the fixture's entity id. A run reads the fixture's columns and rows as
+  it reads the same rows written in the test."
+  [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
+   [:format     {:decode/normalize lib.schema.common/normalize-keyword} [:= :fixture]]
+   [:fixture_id ::lib.schema.common/non-blank-string]])
+
 (mr/def ::input
   "An input table of the query under test, replaced with test data."
   [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
            :dispatch         (comp keyword :format)
            :error/fn         (unknown-dispatch :format)}
+   [:fixture [:merge [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case} [:table ::table]] ::fixture-data]]
    [:sql  [:merge [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case} [:table ::table]] ::sql-data]]
    [:rows [:merge [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case} [:table ::table]] ::rows-data]]])
 
 (mr/def ::inputs
-  "Test data for the tables the query under test reads. Every table it reads needs one, and an input for
-  a table it does not read is refused."
+  "Test data for the tables the query under test reads or modifies. Every such table needs one, and an input for
+  any other table is refused."
   [:sequential ::input])
+
+(mr/def ::fixture-columns
+  "The columns of a test fixture, each with the type its cells are cast to."
+  [:sequential {:min 1} ::column])
+
+(mr/def ::fixture-row-list
+  "The rows of a test fixture, each keyed by column name."
+  [:sequential ::row])
+
+(def ^:private rows-match
+  "The check that every row carries exactly the declared columns."
+  [:fn {:error/fn rows-match-columns-message} rows-match-columns?])
+
+(mr/def ::fixture-rows
+  "The columns and rows of a test fixture. Every row carries exactly the declared columns."
+  [:and
+   [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
+    [:columns ::fixture-columns]
+    [:rows    ::fixture-row-list]]
+   rows-match])
+
+(def ^:private fixture-format
+  "The format of a test fixture: rows, the only one."
+  [:= {:decode/normalize lib.schema.common/normalize-keyword} :rows])
+
+(mr/def ::test-fixture.update
+  "What an update of a test fixture takes: its `:id` and the keys to change. The write checks the rows against the
+  fixture's declared `:columns` after the update."
+  [:map {:closed true}
+   [:id         ms/PositiveInt]
+   [:name       {:optional true} ::lib.schema.common/non-blank-string]
+   [:format     {:optional true} fixture-format]
+   [:columns    {:optional true} ::fixture-columns]
+   [:rows       {:optional true} ::fixture-row-list]
+   [:creator_id {:optional true} ::lib.schema.id/user]
+   [:entity_id  {:optional true} [:maybe :string]]])
+
+(mr/def ::test-fixture.update-request
+  "What a client sends to update a test fixture: an update without the `:id`, the creator or the entity id. Omitted
+  fields are left unchanged."
+  (-> ::test-fixture.update (mut/dissoc :id) (mut/dissoc :creator_id) (mut/dissoc :entity_id)))
+
+(mr/def ::test-fixture.request
+  "What a client sends to create a test fixture: an update request with its name, columns and rows. Every row carries
+  exactly the declared columns."
+  [:and (mut/required-keys ::test-fixture.update-request [:name :columns :rows]) rows-match])
+
+(mr/def ::test-fixture.create
+  "What creating a test fixture takes: an update without the `:id`, with its name, columns, rows and creator, and the
+  entity id of an import. Every row carries exactly the declared columns."
+  [:and (mut/required-keys (mut/dissoc ::test-fixture.update :id) [:name :columns :rows :creator_id]) rows-match])
+
+(def ^:private fixture-fields
+  "The fields of a saved test fixture that the app DB and serialization share, as `:map` entries. They are schema forms,
+  not schemas, so that `::lib.schema.id/user` resolves in the registry of the schema they go into."
+  [[:entity_id  :string]
+   [:name       ::lib.schema.common/non-blank-string]
+   [:columns    ::fixture-columns]
+   [:rows       ::fixture-row-list]
+   [:creator_id ::lib.schema.id/user]])
+
+(mr/def ::test-fixture
+  "A saved test fixture: rows for one table, which any number of tests use as the data of an input. It names no table;
+  the input that uses it does."
+  (into [:map {:closed true}
+         [:id         ms/PositiveInt]
+         [:format     fixture-format]
+         [:created_at ms/TemporalInstant]
+         [:updated_at ms/TemporalInstant]]
+        fixture-fields))
+
+(mr/def ::test-fixture.synced-item
+  "A test fixture as remote sync lists it."
+  [:map {:closed true}
+   [:id   ms/PositiveInt]
+   [:name :string]])
+
+(mr/def ::external-test-fixture
+  "A TestFixture as serialization writes it. An import's write refuses rows that do not carry exactly the columns."
+  [:schema {:registry lib.schema.id/external-registry}
+   (into [:map {:closed true}
+          [:format      [:enum :rows "rows"]]
+          [:serdes/meta {:optional true} ::models.schema/external-meta]]
+         fixture-fields)])
 
 (mr/def ::expectation.equals
   "A check that the output of the query under test holds exactly the expected rows, over exactly their columns."
@@ -117,14 +210,16 @@
            ::rows-data]]])
 
 (mr/def ::expectation.empty
-  "A check that a SQL query over the output of the query under test returns no rows."
+  "A check that a SQL query returns no rows. The query runs after the query under test. It may read the output of the
+  query under test, when there is one, and the tables the test has inputs for, as the query under test left them."
   [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
    [:type {:decode/normalize lib.schema.common/normalize-keyword} [:= :empty]]
    [:name ::lib.schema.common/non-blank-string]
    [:sql  ::lib.schema.common/non-blank-string]])
 
 (mr/def ::expectation
-  "A check on the output of the query under test."
+  "A check made after the query under test has run: on its output, when there is one, or on the tables the test has
+  inputs for, as the query under test left them."
   [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
            :dispatch         (comp keyword :type)
            :error/fn         (unknown-dispatch :type)}
@@ -132,14 +227,18 @@
    [:empty  ::expectation.empty]])
 
 (mr/def ::expectations
-  "The checks run against the output of the query under test. Names must be unique within a test,
-  case-sensitively."
+  "The checks made after the query under test has run, on its output, when there is one, and on the tables the test
+  has inputs for, as the query under test left them. Names must be unique within a test, case-sensitively."
   [:and
    [:sequential ::expectation]
    [:fn {:error/message "expectation names must be unique within a test"}
     (fn [expectations]
       (let [names (map :name expectations)]
         (or (empty? names) (apply distinct? names))))]])
+
+(mr/def ::parameters
+  "The value of each parameter of the subject, by the parameter's id or slug."
+  (ms/string-keyed-map [:maybe [:or :string :boolean number?]]))
 
 (defn- ->offset-date-time
   "`x` as an OffsetDateTime when it is one, an ISO-8601 date-time string with an offset, an Instant or a
@@ -209,8 +308,8 @@
     #(or (not (string? %)) (mr/validate ::now (->offset-date-time %)))]])
 
 (def ^:private subject-keys-with-now
-  "The subject keys of the test types that have `now`. The `segment_test` table has no `now` column."
-  #{:card_id :transform_id})
+  "The subject keys of the test types that have `now`: those whose table has a `now` column."
+  #{:card_id :transform_id :segment_id :measure_id})
 
 (defn- with-now
   "`map-schema`, a closed map schema of a test of the subject under `subject-key`, with an optional `now` entry of
@@ -227,10 +326,6 @@
    [:inputs       ::inputs]
    [:expectations ::expectations]])
 
-(mr/def ::test.definition
-  "A test as a client writes it, without the subject it covers. Without `now`, the subject reads the real clock."
-  (conj definition [:now {:optional true} [:maybe ::now]]))
-
 (defn test-create
   "What a client sends to create a test: the id of its subject under `subject-key`, of schema `subject-id-schema`, and
   its `now` of schema `now-schema`."
@@ -245,7 +340,7 @@
 (defn- saved-test
   "A saved test: the id of its subject under `subject-key`, of schema `subject-id-schema`, the subject itself when
   hydrated under `subject`, of schema `subject-schema`, the inputs that stand in for the tables the subject reads, the
-  expectations checked against its output, and its `now` when its test type has one."
+  expectations checked after the subject runs, and its `now` when its test type has one."
   [subject-key subject-id-schema subject subject-schema]
   (with-now [:map {:closed true}
              [:id           ms/PositiveInt]
@@ -283,13 +378,28 @@
   "A saved card test."
   (saved-test :card_id ::lib.schema.id/card :card :metabase.queries.schema/card))
 
+(mr/def ::action-test.parameters
+  "The parameter values an action test gives its action, by the parameter's id or slug."
+  [:map {:closed true}
+   [:parameters {:optional true} [:maybe ::parameters]]])
+
+(mr/def ::action-test
+  "A saved action test."
+  [:merge
+   (saved-test :action_id ::lib.schema.id/action :action :metabase.actions.schema/action)
+   ::action-test.parameters])
+
 (mr/def ::segment-test
   "A saved segment test."
   (saved-test :segment_id ::lib.schema.id/segment :segment :metabase.segments.schema/segment))
 
+(mr/def ::measure-test
+  "A saved measure test."
+  (saved-test :measure_id ::lib.schema.id/measure :measure :metabase.measures.schema/measure))
+
 (defn- without-now
-  "`snapshot`, a snapshot of a saved test, with a nil `:now` when it has none: a Revision written before tests had `now`
-  has none, and the test then read the real clock."
+  "`snapshot`, a snapshot of a saved test, with a nil `:now` when it has none: a Revision written before its test type
+  had `now` has none, and the test read the real clock when the Revision was written."
   [snapshot]
   (cond->> snapshot
     (map? snapshot) (merge {:now nil})))
@@ -304,7 +414,15 @@
 
 (mr/def ::segment-test.revision
   "A segment test as a Revision stores it: its tracked columns."
-  (test-update :segment_id ::lib.schema.id/segment))
+  [:schema {:decode/normalize without-now} (test-update :segment_id ::lib.schema.id/segment)])
+
+(mr/def ::action-test.revision
+  "An action test as a Revision stores it: its tracked columns."
+  [:merge (test-update :action_id ::lib.schema.id/action) ::action-test.parameters])
+
+(mr/def ::measure-test.revision
+  "A measure test as a Revision stores it: its tracked columns."
+  [:schema {:decode/normalize without-now} (test-update :measure_id ::lib.schema.id/measure)])
 
 (def ^:private row-now
   "The `now` of a row a write takes, as an import reads it, before the column transform normalizes it: a moment or its
@@ -357,17 +475,35 @@
   "What creating a segment test takes."
   (write-create :segment_id ::lib.schema.id/segment))
 
+(mr/def ::action-test.update
+  "What an update of an action test takes: its `:id` and the columns to change."
+  [:merge (write-update :action_id ::lib.schema.id/action) ::action-test.parameters])
+
+(mr/def ::action-test.create
+  "What creating an action test takes."
+  [:merge (write-create :action_id ::lib.schema.id/action) ::action-test.parameters])
+
+(mr/def ::measure-test.update
+  "What an update of a measure test takes: its `:id` and the columns to change."
+  (write-update :measure_id ::lib.schema.id/measure))
+
+(mr/def ::measure-test.create
+  "What creating a measure test takes."
+  (write-create :measure_id ::lib.schema.id/measure))
+
 (mr/def ::saved-test.create
   "What creating a saved test of any subject type takes."
-  [:or ::transform-test.create ::card-test.create ::segment-test.create])
+  [:or ::transform-test.create ::card-test.create ::action-test.create ::segment-test.create
+   ::measure-test.create])
 
 (mr/def ::saved-test.update
   "What an update of a saved test of any subject type takes."
-  [:or ::transform-test.update ::card-test.update ::segment-test.update])
+  [:or ::transform-test.update ::card-test.update ::action-test.update ::segment-test.update
+   ::measure-test.update])
 
 (mr/def ::saved-test
   "A saved test of any subject type."
-  [:or ::transform-test ::card-test ::segment-test])
+  [:or ::transform-test ::card-test ::action-test ::segment-test ::measure-test])
 
 (mr/def ::run-status
   "The persisted lifecycle state of a test run."
@@ -377,7 +513,7 @@
 (mr/def ::test-type
   "The kind of test a run ran. It selects the table that `test_id` points into."
   [:enum {:decode/normalize lib.schema.common/normalize-keyword}
-   :transform :card :segment])
+   :transform :card :action :segment :measure])
 
 (mr/def ::data-test-run
   "A persisted execution of a test of any type. Deleting the test through its model sets `:test_id` to nil. A delete
@@ -388,6 +524,7 @@
    [:test_type      ::test-type]
    [:test_id        [:maybe ms/PositiveInt]]
    [:initiated_by   [:maybe ::lib.schema.id/user]]
+   [:database_id    [:maybe ::lib.schema.id/database]]
    [:start_time     ms/TemporalInstant]
    [:end_time       [:maybe ms/TemporalInstant]]
    [:status         ::run-status]
@@ -438,10 +575,24 @@
    [:map {:closed true}
     [:last_run [:maybe ::data-test-run]]]])
 
+(mr/def ::action-test.response
+  "An action test as the read endpoints return it, with its newest run."
+  [:merge
+   ::action-test
+   [:map {:closed true}
+    [:last_run [:maybe ::data-test-run]]]])
+
 (mr/def ::segment-test.response
   "A segment test as the read endpoints return it, with its newest run."
   [:merge
    ::segment-test
+   [:map {:closed true}
+    [:last_run [:maybe ::data-test-run]]]])
+
+(mr/def ::measure-test.response
+  "A measure test as the read endpoints return it, with its newest run."
+  [:merge
+   ::measure-test
    [:map {:closed true}
     [:last_run [:maybe ::data-test-run]]]])
 
@@ -561,7 +712,7 @@
 (mr/def ::expectation-result
   "What one expectation found. Each type owns the schema of its own result, registered under the key
   named here."
-  [:multi {:dispatch :type}
+  [:multi {:dispatch (comp keyword :type)}
    [:equals :metabase-enterprise.data-testing.expectations.equals/result]
    [:empty  :metabase-enterprise.data-testing.expectations.empty/result]])
 
@@ -572,7 +723,27 @@
   [:map {:closed true}
    [:status       ::status]
    [:expectations [:sequential ::expectation-result]]
-   [:tables       [:map-of :string :string]]])
+   [:tables       (ms/string-keyed-map :string)]])
+
+(mr/def ::run-refusal
+  "A run refused after it started: the message, and the `:error-code` naming the refusal."
+  [:map {:closed true}
+   [:message    :string]
+   [:error-code :string]])
+
+(mr/def ::stored-run-result
+  "The run's result or refusal, with string values limited to 1,000 characters. If the result exceeds the storage
+  limit, its row samples and cell mismatches are dropped. If it still exceeds the limit, no result is stored."
+  [:or ::run-result ::run-refusal])
+
+(mr/def ::data-test-run.detail
+  "One test run with the user who started it. `:can_read_result` indicates whether the caller may read the result.
+  `:result` is nil when access is denied or no stored result is available."
+  [:merge
+   ::data-test-run.response
+   [:map {:closed true}
+    [:result          [:maybe ::stored-run-result]]
+    [:can_read_result :boolean]]])
 
 (mr/def ::test-suite-run.member-status
   "The outcome of one member of a suite run. The suite passes only when every member is `:passed`.
@@ -660,11 +831,13 @@
 
 (defn- external-test
   "A saved test of schema `saved-test-schema` as serialization writes it, with references in place of ids: its subject
-  under `subject-key`, and its `now` as an ISO-8601 string when its test type has one."
-  [saved-test-schema subject-key]
+  under `subject-key`, the `extra-keys` of `saved-test-schema` its subject type adds, and its `now` as an ISO-8601
+  string when its test type has one."
+  [saved-test-schema subject-key & extra-keys]
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
-    [:select-keys saved-test-schema [:entity_id :name :description :inputs :expectations subject-key :creator_id]]
+    [:select-keys saved-test-schema (into [:entity_id :name :description :inputs :expectations subject-key :creator_id]
+                                          extra-keys)]
     (with-now [:map {:closed true}
                [:serdes/meta {:optional true} ::models.schema/external-meta]]
       subject-key ::now-string)]])
@@ -714,6 +887,14 @@
   "A CardTest as serialization writes it, with references in place of ids."
   (external-test ::card-test :card_id))
 
+(mr/def ::external-action-test
+  "An ActionTest as serialization writes it, with references in place of ids."
+  (external-test ::action-test :action_id :parameters))
+
 (mr/def ::external-segment-test
   "A SegmentTest as serialization writes it, with references in place of ids."
   (external-test ::segment-test :segment_id))
+
+(mr/def ::external-measure-test
+  "A MeasureTest as serialization writes it, with references in place of ids."
+  (external-test ::measure-test :measure_id))

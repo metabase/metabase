@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.impersonation.db :as impersonation.db]
    [metabase-enterprise.impersonation.util-test :as impersonation.util-test]
+   [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase.collections.models.collection :as collection]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
@@ -22,11 +23,11 @@
 (defn- policy-reads
   "How many times `thunk` reads whether a Database has impersonation policies."
   [thunk]
-  (let [reads (atom 0)
-        read  (mt/original-fn #'impersonation.db/impersonation-exists-for-database?)]
+  (let [reads    (atom 0)
+        original (mt/original-fn #'impersonation.db/impersonation-exists-for-database?)]
     (mt/with-dynamic-fn-redefs [impersonation.db/impersonation-exists-for-database? (fn [database-id]
                                                                                       (swap! reads inc)
-                                                                                      (read database-id))]
+                                                                                      (original database-id))]
       (thunk))
     @reads))
 
@@ -126,11 +127,14 @@
                             (t2/with-call-count [call-count]
                               (query-perms/query-run-answers queries)
                               (call-count))))]
-            (mt/with-test-user :rasta
-              (counts (take 2 (drop 6 cards)))
-              (is (= (counts (take 2 cards))
-                     (counts (take 6 (drop 2 cards)))))
-              (testing "while each native query still reads the policies of its Database"
-                (natives (take 2 (drop 6 tables)))
-                (is (= (+ (natives (take 2 tables)) 4)
-                       (natives (take 6 (drop 2 tables)))))))))))))
+            ;; The default store reads the app DB again when its cache of the Databases with remappings expires, which
+            ;; can happen in either counted window.
+            (binding [ws.remapping/*remapping-store* (ws.remapping/map-store {})]
+              (mt/with-test-user :rasta
+                (counts (take 2 (drop 6 cards)))
+                (is (= (counts (take 2 cards))
+                       (counts (take 6 (drop 2 cards)))))
+                (testing "while each native query still reads the policies of its Database"
+                  (natives (take 2 (drop 6 tables)))
+                  (is (= (+ (natives (take 2 tables)) 4)
+                         (natives (take 6 (drop 2 tables))))))))))))))

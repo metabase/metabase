@@ -2,7 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
-   [metabase-enterprise.security-center.health-checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.util :as health-check.util]
    [metabase-enterprise.security-center.metrics :as metrics]
    [metabase.analytics.core :as analytics.core]
    [metabase.initialization-status.core :as init-status]
@@ -180,7 +181,7 @@
    :requires-restart? false
    :applicable?       (constantly true)
    :refresh           #(do (swap! refreshes inc) {:status "pass"})
-   :run               #(if-let [{:keys [status]} (health-checks/stored-result :supported-version)]
+   :run               #(if-let [{:keys [status]} (health-check.util/stored-result :supported-version)]
                          [{:status (keyword status)}]
                          [{:status :unknown}])})
 

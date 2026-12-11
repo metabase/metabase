@@ -135,8 +135,8 @@ Leave existing ones alone unless the task is to move them. Store new state as a 
 global system (`metabase.global-system.system`) instead. Then tests can bind it per thread, and a component started
 through the system is stopped at shutdown.
 
-- Keep the handle private, and give other namespaces functions over it, as `metabase.app-db.connection` does with
-  `with-application-db`, so callers don't depend on how the value is held.
+- Keep the handle private, and give other namespaces functions over it, so callers don't depend on how the value is
+  held. For example, `metabase.change-log.numbering` exposes only `stay-awake!`.
 - For plain state, give the handle its initial value, as in
   `(system/mutable-component-handle ::my-thing (constantly {}))`. Deref it to read, and write with `mc/swap!` and
   `mc/reset!` from `metabase.global-system.mutable-component`.
@@ -145,14 +145,14 @@ through the system is stopped at shutdown.
   started it. `halt!` then stops it at shutdown. Don't install a resource with `mc/reset!`, since the halt only stops
   what the lifecycle started. If it uses another component, add the edge to `system-dependencies` in
   `metabase.core.core`.
-- In tests, override a component with `(mc/binding handle value (fn [] ...))`. Threads that inherit the binding, like a
-  `future`, share the value and its writes. This is safe in `^:parallel` tests. Avoid `mc/binding` under `src`, and
-  give any production use a comment saying why. Use `metabase.global-system.test-util/with-root` only when other
-  threads, like Quartz workers or the threads serving `mt/client`, must see the value; it fails a `^:parallel` test.
+- In tests, override a component with `(mc/with-bindings {handle value} ...)`, or with `mc/with-bindings*` when you
+  already have a function. Threads that inherit the binding, like a `future`, share the value and its writes. This is
+  safe in `^:parallel` tests. Use `metabase.global-system.test-util/with-root` only when other threads, like Quartz
+  workers or the threads serving `mt/client`, must see the value; it fails a `^:parallel` test.
 - See `metabase.change-log.numbering` (a lazily started resource), `metabase.premium-features.token-check` (explicit
   start and stop) and `metabase.search.appdb.index` (plain state) for examples.
 
-Plain immutable constants and per-call local atoms are fine.
+Immutable values, including a `delay` that computes one once, and per-call local atoms are fine.
 
 ## Moving or Renaming Quartz Jobs
 

@@ -37,6 +37,7 @@
              ;; - cost (e.g. large text payloads and native-query parsing for cards)
              "table"
              "metric"
+             "product-analysis"
              "card"
              "dataset"
              ;; These can easily dwarf the cardinality of other entities, hence being dead last.
@@ -134,7 +135,6 @@
    :collection-location     :text
    :root-collection-type    :text
    :data-layer              :text
-   :data-authority          :text
    ;; Precomputed at ingestion (see metabase.search.ingestion) from the curation signals above, so the
    ;; "verified or curated content" filter is a single indexed boolean rather than a composite OR.
    :curated                 :boolean})
@@ -165,8 +165,7 @@
          :collection-type                                   ;;  surfaced for downstream consumers (metabase.search.impl/serialize)
          :collection-location                               ;;  surfaced for downstream consumers (add-dataset-collection-hierarchy)
          :root-collection-type                              ;;  indexed for :library scorer — type of the top-level ancestor collection
-         :data-layer                                        ;;  indexed for the :data-layer scorer (table.data_layer; per-tier weights under :data-layer/*)
-         :data-authority])                                  ;;  input to the precomputed :curated flag (authoritative tables)
+         :data-layer])                                      ;;  indexed for the :data-layer scorer (table.data_layer; per-tier weights under :data-layer/*)
        distinct
        vec))
 

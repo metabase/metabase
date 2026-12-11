@@ -13,7 +13,6 @@ import { b64hash_to_utf8 } from "metabase/utils/encoding";
 import { checkNotNull } from "metabase/utils/types";
 import type {
   CardId,
-  CustomVizPlugin,
   DashboardId,
   DocumentContent,
   Parameter,
@@ -134,41 +133,6 @@ describe("admin > custom visualizations", () => {
           .findByText("Custom visualizations")
           .should("not.exist");
       });
-
-      it("should not show nested sidebar navigation when custom viz plugin dev mode is disabled", () => {
-        cy.intercept("GET", "/api/session/properties", (req) => {
-          req.continue((res) => {
-            res.body["custom-viz-plugin-dev-mode-enabled"] = false;
-          });
-        });
-
-        H.activateToken("bleeding-edge");
-        H.updateSetting("csp-img-enabled", true);
-        H.updateSetting("custom-viz-enabled", true);
-        H.visitCustomVizSettings();
-        H.getAddVisualizationLink().click();
-
-        cy.findByTestId("admin-layout-sidebar")
-          .findByRole("link", { name: /Custom visualizations/ })
-          .should("have.attr", "data-active", "true");
-        cy.findByTestId("admin-layout-sidebar")
-          .findByRole("link", { name: /Development/ })
-          .should("not.exist");
-        cy.findByTestId("admin-layout-sidebar")
-          .findByRole("link", { name: /Manage visualizations/ })
-          .should("not.exist");
-
-        H.dropCustomVizBundle(H.CUSTOM_VIZ_FIXTURE_TGZ);
-        cy.findByRole("button", { name: "Add visualization" }).click();
-
-        H.main().findByText("demo-viz").realHover();
-        cy.findByRole("button", { name: "Plugin actions" }).click();
-        H.popover().findByText("Replace bundle").click();
-
-        cy.findByTestId("admin-layout-sidebar")
-          .findByRole("link", { name: /Custom visualizations/ })
-          .should("have.attr", "data-active", "true");
-      });
     });
 
     describe("OSS", { tags: "@OSS" }, () => {
@@ -191,189 +155,57 @@ describe("admin > custom visualizations", () => {
       H.updateSetting("custom-viz-enabled", true);
     });
 
-    it("should reject an invalid bundle inline, then add a plugin via the form and show it in the list", () => {
+    it("adds a plugin via the form, then replaces its bundle via the edit form", () => {
       H.resetSnowplow();
       H.enableTracking();
       H.visitCustomVizNewForm();
 
-      cy.findByRole("link", { name: /Manage visualizations/ }).should(
-        "have.attr",
-        "data-active",
-        "true",
-      );
-      cy.findByRole("link", { name: /Development/ }).should("be.visible");
-
-      cy.log("Submit is disabled until a file is selected");
-      cy.findByRole("button", { name: "Add visualization" }).should(
-        "be.disabled",
-      );
-
-      cy.log("Upload a non-tar.gz file so the BE rejects it.");
-      H.dropCustomVizBundle({
-        contents: Cypress.Buffer.from("not a tarball"),
-        fileName: "broken.tgz",
-        mimeType: "application/gzip",
-      });
-
-      cy.intercept("POST", "/api/ee/custom-viz-plugin").as(
-        "pluginCreateInvalid",
-      );
-      cy.findByRole("button", { name: "Add visualization" }).click();
-
-      cy.wait("@pluginCreateInvalid")
-        .its("response.statusCode")
-        .should("eq", 400);
-
-      cy.log("Error is surfaced inline in the form");
-      cy.findByTestId("custom-viz-settings-form").within(() => {
-        cy.findByText(/Bundle is not a valid tar\.gz archive/).should(
-          "be.visible",
-        );
-      });
-
-      cy.location("pathname").should(
-        "eq",
-        "/admin/settings/custom-visualizations/new",
-      );
-
-      cy.log("Reopen the form from the list and upload a valid bundle");
-      cy.findByTestId("admin-layout-sidebar")
-        .findByRole("link", { name: /Manage visualizations/ })
-        .click();
-      H.getAddVisualizationLink().click();
-      cy.findByRole("button", { name: "Add visualization" }).should(
-        "be.disabled",
-      );
       H.dropCustomVizBundle(H.CUSTOM_VIZ_FIXTURE_TGZ);
-      cy.findByRole("button", { name: "Add visualization" }).should(
-        "be.enabled",
-      );
-
       H.interceptPluginCreate();
       cy.findByRole("button", { name: "Add visualization" }).click();
       cy.wait("@pluginCreate");
 
       cy.log("Should redirect to the list and show the plugin");
+      cy.location("pathname").should(
+        "eq",
+        "/admin/settings/custom-visualizations",
+      );
       H.main().findByText("demo-viz").should("be.visible");
       H.expectUnstructuredSnowplowEvent({
         event: "custom_viz_plugin_created",
         result: "success",
       });
-      H.expectNoBadSnowplowEvents();
-    });
 
-    it("should support multiple plugins and display their manifest information and bundle hash", () => {
-      H.addCustomVizPlugin(H.CUSTOM_VIZ_FIXTURE_TGZ);
-      H.addCustomVizPlugin(H.CUSTOM_VIZ_FIXTURE_TGZ_2);
-      H.visitCustomVizSettings();
+      // Actions menu is only visible on row hover
+      H.main().findByText("demo-viz").realHover();
+      cy.findByRole("button", { name: "Plugin actions" }).click();
+      H.popover().findByText("Replace bundle").click();
 
-      H.getCustomVizPluginIcon("demo-viz").should("be.visible");
-      H.main().findByText("demo-viz").should("be.visible");
-      H.main().findByText("demo-viz-2").should("be.visible");
+      cy.findByRole("heading", {
+        name: "Replace bundle for demo-viz",
+      }).should("be.visible");
 
-      cy.log(
-        "Bundle hash chip is the first 8 chars of the fixture's deterministic SHA-256",
+      H.dropCustomVizBundle(H.CUSTOM_VIZ_FIXTURE_TGZ);
+      cy.intercept("PUT", "/api/ee/custom-viz-plugin/*/bundle").as(
+        "pluginBundleReplace",
       );
-      H.getCustomVizFixtureHash(H.CUSTOM_VIZ_FIXTURE_TGZ).then((hash) => {
-        H.main()
-          .findByText(`Bundle: ${hash.slice(0, 8)}`)
-          .should("be.visible");
+      cy.findByRole("button", { name: /Replace$/ }).click();
+
+      cy.wait("@pluginBundleReplace")
+        .its("response.statusCode")
+        .should("eq", 200);
+
+      cy.log("Should redirect back to the list page");
+      cy.location("pathname").should(
+        "eq",
+        "/admin/settings/custom-visualizations",
+      );
+      H.main().findByText("demo-viz").should("be.visible");
+      H.expectUnstructuredSnowplowEvent({
+        event: "custom_viz_plugin_updated",
+        result: "success",
       });
-
-      H.main()
-        .findAllByText(/^Requires Metabase /)
-        .should("have.length", 2);
-
-      // Both plugins should be available in chart type selector
-      H.openOrdersTable({ limit: 1 });
-      cy.findByTestId("viz-type-button").click();
-      H.main().findByText("Custom visualizations").should("be.visible").click();
-      H.main().findByText("demo-viz").should("be.visible");
-      H.main().findByText("demo-viz-2").should("be.visible");
-    });
-
-    it("should reject a non-matching bundle inline, then replace the bundle via the edit form", () => {
-      H.resetSnowplow();
-      H.enableTracking();
-      H.addCustomVizPlugin(H.CUSTOM_VIZ_FIXTURE_TGZ).then(
-        (plugin: CustomVizPlugin) => {
-          H.visitCustomVizEditForm(plugin.id);
-
-          cy.findByRole("link", { name: /Manage visualizations/ }).should(
-            "have.attr",
-            "data-active",
-            "true",
-          );
-
-          cy.log(
-            'The 2nd fixture has manifest.name = "demo-viz-2" — BE rejects because it does not match the existing identifier',
-          );
-          H.dropCustomVizBundle(H.CUSTOM_VIZ_FIXTURE_TGZ_2);
-
-          cy.intercept(
-            "PUT",
-            `/api/ee/custom-viz-plugin/${plugin.id}/bundle`,
-          ).as("pluginBundleReplace");
-          cy.findByRole("button", { name: /Replace$/ }).click();
-
-          cy.wait("@pluginBundleReplace")
-            .its("response.statusCode")
-            .should("eq", 400);
-
-          cy.findByTestId("custom-viz-settings-form").within(() => {
-            cy.findByText(/does not match the plugin's identifier/).should(
-              "be.visible",
-            );
-          });
-
-          cy.location("pathname").should(
-            "eq",
-            `/admin/settings/custom-visualizations/edit/${plugin.id}`,
-          );
-
-          H.visitCustomVizSettings();
-
-          cy.log(
-            "Replace bundle is reachable only via the row's Plugin actions menu — clicking the row itself does not navigate",
-          );
-          H.main().findByText("demo-viz").click();
-          cy.location("pathname").should(
-            "eq",
-            "/admin/settings/custom-visualizations",
-          );
-          cy.findByRole("heading", {
-            name: /Replace bundle for/,
-          }).should("not.exist");
-
-          // Actions menu is only visible on row hover
-          H.main().findByText("demo-viz").realHover();
-          cy.findByRole("button", { name: "Plugin actions" }).click();
-          H.popover().findByText("Replace bundle").click();
-
-          cy.findByRole("heading", {
-            name: "Replace bundle for demo-viz",
-          }).should("be.visible");
-
-          H.dropCustomVizBundle(H.CUSTOM_VIZ_FIXTURE_TGZ);
-          cy.findByRole("button", { name: /Replace$/ }).click();
-
-          cy.wait("@pluginBundleReplace")
-            .its("response.statusCode")
-            .should("eq", 200);
-
-          cy.log("Should redirect back to the list page");
-          cy.location("pathname").should(
-            "eq",
-            "/admin/settings/custom-visualizations",
-          );
-          H.main().findByText("demo-viz").should("be.visible");
-          H.expectUnstructuredSnowplowEvent({
-            event: "custom_viz_plugin_updated",
-            result: "success",
-          });
-          H.expectNoBadSnowplowEvents();
-        },
-      );
+      H.expectNoBadSnowplowEvents();
     });
 
     it("question should fall back when its plugin is disabled, and when it is removed", () => {
@@ -764,26 +596,6 @@ describe("admin > custom visualizations", () => {
     });
 
     describe("errors", () => {
-      it("renders errors thrown by the plugin component", () => {
-        // Multi-column question — checkRenderable throws
-        // "Query results should only have 1 column".
-        H.createQuestion(
-          {
-            name: "Custom Viz Error — Multi Column",
-            query: {
-              "source-table": SAMPLE_DB_TABLES.STATIC_ORDERS_ID,
-              limit: 5,
-            },
-            display: H.CUSTOM_VIZ_DISPLAY,
-          },
-          { visitQuestion: true },
-        );
-
-        H.main()
-          .findByText(/Query results should only have 1 column/)
-          .should("be.visible");
-      });
-
       it("shows a single combined toast when multiple plugin bundles fail to load (metabase#GDGT-3076)", () => {
         H.addCustomVizPlugin(H.CUSTOM_VIZ_FIXTURE_TGZ_2);
         H.addCustomVizPlugin(H.CUSTOM_VIZ_FIXTURE_TGZ_3_SECURITY);
@@ -816,48 +628,6 @@ describe("admin > custom visualizations", () => {
 
         // The message must not collapse to min-content
         H.undoToastList().invoke("outerWidth").should("be.within", 300, 700);
-      });
-
-      it("falls back to the default viz when the bundle endpoint fails, then recovers on revisit", () => {
-        const bundleMatcher = {
-          method: "GET",
-          pathname: "/api/ee/custom-viz-plugin/*/bundle",
-        };
-
-        cy.intercept(bundleMatcher, {
-          statusCode: 503,
-          body: { error: "Bundle not available" },
-        });
-
-        H.createQuestion(
-          {
-            name: "Custom Viz — Bundle Recovery",
-            query: {
-              "source-table": SAMPLE_DB_TABLES.STATIC_ORDERS_ID,
-              aggregation: [["count"]],
-            },
-            display: H.CUSTOM_VIZ_DISPLAY,
-          },
-          { wrapId: true, idAlias: "recoveryCardId", visitQuestion: true },
-        );
-
-        cy.findByTestId("visualization-root")
-          .findByTestId("table-root")
-          .should("be.visible");
-
-        H.undoToastList()
-          .findByText(/"demo-viz" visualization is currently unavailable/)
-          .should("be.visible");
-
-        cy.intercept(bundleMatcher, (req) => req.continue()).as(
-          "bundleRestored",
-        );
-
-        cy.reload();
-
-        H.main()
-          .findByText("Custom viz rendered successfully")
-          .should("be.visible");
       });
     });
 

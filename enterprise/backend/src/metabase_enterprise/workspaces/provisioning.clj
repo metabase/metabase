@@ -28,6 +28,8 @@
     "Grant read access on `schemas` to the workspace user/role. `schemas` is a
      vector of driver-opaque schema-name strings. 3-slot drivers (SQL Server,
      BigQuery) derive the catalog from `database.details`.")
+  (revoke!  [this driver database workspace schemas]
+    "Revoke the read access [[grant!]] gave on `schemas`. Idempotent.")
   (destroy! [this driver database workspace]
     "Tear down isolated schema + user. Should be idempotent."))
 
@@ -51,6 +53,9 @@
     (grant! [_ driver database workspace schemas]
       (driver.conn/with-admin-connection
         (driver/grant-workspace-read-access! driver database workspace schemas)))
+    (revoke! [_ driver database workspace schemas]
+      (driver.conn/with-admin-connection
+        (driver/revoke-workspace-read-access! driver database workspace schemas)))
     (destroy! [_ driver database workspace]
       (driver.conn/with-admin-connection
         (driver/destroy-workspace-isolation! driver database workspace)))))
@@ -83,12 +88,46 @@
   [workspace-database-id & body]
   `(do-with-workspace-database-lock ~workspace-database-id (fn [] ~@body)))
 
+(def ^:private schema-change-lock-timeout-seconds
+  "Max wait of a schema change for the per-row lock. The holder may be in a warehouse call for minutes, and a waiter
+  holds a connection of the application database's pool."
+  2)
+
+(defn do-with-workspace-database-lock-or-busy
+  "Run `thunk` while holding the per-row lock for `workspace-database-id`, as [[do-with-workspace-database-lock]] does,
+  but throw `busy`, without running `thunk`, when another holder keeps the lock for
+  [[schema-change-lock-timeout-seconds]]. There is no retry. On an H2 application database the lock is in-process and
+  the call waits, holding no connection. An error of `thunk` reaches the caller as `thunk` threw it."
+  [workspace-database-id busy thunk]
+  (let [started? (volatile! false)]
+    (try
+      (cluster-lock/with-cluster-lock {:lock            (wsd-lock-key workspace-database-id)
+                                       :timeout-seconds schema-change-lock-timeout-seconds
+                                       :retry-config    {:max-retries 0}}
+        (vreset! started? true)
+        (thunk))
+      (catch clojure.lang.ExceptionInfo e
+        ;; the lock marks with `:lock-names` what it counts as a failure to take the lock, and that test also matches
+        ;; a cancelled statement of `thunk`, after its warehouse calls may have changed the warehouse
+        (throw (cond
+                 (not (:lock-names (ex-data e))) e
+                 @started?                       (or (ex-cause e) e)
+                 :else                           busy))))))
+
 (defn- wsd-iso-workspace
   "The synthetic workspace map from which all warehouse identifiers for a
   WorkspaceDatabase row are derived. Every provision/deprovision/teardown path
   must build the exact same map — teardown recomputes what provision computed."
   [workspace-database-id]
   {:id workspace-database-id :name (str "wsd-" workspace-database-id)})
+
+(defn- provisioned-workspace
+  "The workspace map of the provisioned WorkspaceDatabase `wsd`: [[wsd-iso-workspace]] with the row's stored `:schema`
+  and `:database_details`."
+  [wsd]
+  (assoc (wsd-iso-workspace (:id wsd))
+         :schema           (:output_namespace wsd)
+         :database_details (:database_details wsd)))
 
 ;;; ---------------------------------------- Single-database operations -----------------------------------------------
 
@@ -182,9 +221,7 @@
                           {:id workspace-database-id :status (:status wsd)})))
         (let [db        (ws.db/database (:database_id wsd))
               driver    (driver.u/database->driver db)
-              workspace (assoc (wsd-iso-workspace workspace-database-id)
-                               :schema           (:output_namespace wsd)
-                               :database_details (:database_details wsd))]
+              workspace (provisioned-workspace wsd)]
           (try
             (destroy! provisioner driver db workspace)
             (finally
@@ -216,6 +253,29 @@
                                                                             :updated_at (mi/current-timestamp)})
       (throw t)))
   (ws.db/workspace-database workspace-database-id))
+
+(defn change-input-schemas!
+  "Revoke read access on `revoke-schemas`, then grant it on `grant-schemas`, for the user of the provisioned
+  WorkspaceDatabase `wsd`, then set its `input_schemas` to `input-schemas`. Revoking first means a failed grant never
+  leaves a removed schema readable. A failed revoke throws before the row changes. When a grant follows a revoke that
+  succeeded, the row first drops the revoked schemas, on its own connection, so a failed grant leaves no schema listed
+  that the user can no longer read; unless that would leave no schema, since an empty list filters no schema, and the
+  row then keeps its list. The row's `updated_at` does not change. The caller must hold the per-row lock
+  ([[do-with-workspace-database-lock-or-busy]])."
+  [wsd provisioner revoke-schemas grant-schemas input-schemas]
+  (let [db        (ws.db/database (:database_id wsd))
+        driver    (driver.u/database->driver db)
+        workspace (provisioned-workspace wsd)]
+    (when (seq revoke-schemas)
+      (revoke! provisioner driver db workspace revoke-schemas)
+      (let [remaining (vec (remove (set revoke-schemas) (:input_schemas wsd)))]
+        (when (and (seq grant-schemas) (seq remaining))
+          ;; a fresh autocommit connection: a failed grant rolls back the lock's transaction
+          (binding [t2.connection/*current-connectable* nil]
+            (workspace-database/update-workspace-database! (:id wsd) {:input_schemas remaining})))))
+    (when (seq grant-schemas)
+      (grant! provisioner driver db workspace grant-schemas))
+    (workspace-database/update-workspace-database! (:id wsd) {:input_schemas input-schemas})))
 
 ;;; ----------------------------------- High-level entry points (blocking) --------------------------------------------
 

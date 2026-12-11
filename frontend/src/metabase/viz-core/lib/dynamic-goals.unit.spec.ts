@@ -215,7 +215,7 @@ describe("resolveGoalValue", () => {
       card: {
         7: {
           status: "completed",
-          data: { cols: [createMockColumn({ name: "total" })], rows: [] },
+          data: { cols: [{ name: "total" }], rows: [] },
         },
       },
     };
@@ -982,10 +982,7 @@ function createMultiColumnSourceResults(rows: RowValue[][]): GoalSourceResults {
       9: {
         status: "completed",
         data: {
-          cols: [
-            createMockColumn({ name: "LOW" }),
-            createMockColumn({ name: "HIGH" }),
-          ],
+          cols: [{ name: "LOW" }, { name: "HIGH" }],
           rows,
         },
       },

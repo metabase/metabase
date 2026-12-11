@@ -81,7 +81,7 @@ export function getSdkUsageProblem(
   } = options;
 
   const { apiKey } = authConfig;
-  const { isMcpApp } = EMBEDDING_SDK_CONFIG;
+  const { isMcpApp, isPermissionPreview } = EMBEDDING_SDK_CONFIG;
 
   const isSSO = !apiKey;
   const isApiKey = !!apiKey;
@@ -116,9 +116,12 @@ export function getSdkUsageProblem(
       isEnabled,
       session,
       isMcpApp,
+      isPermissionPreview,
     })
       // MCP Apps uses temporary sessions created by MCP backend.
       .with({ isMcpApp: true }, () => null)
+      // The Preview access frame never shows a license or SDK setting error, even on localhost: only admins can open it, on Metabase's own address.
+      .with({ isPermissionPreview: true }, () => null)
       .with({ isSSO: true, hasTokenFeature: false, isLocalhost: true }, () =>
         toError("SSO_WITHOUT_LICENSE"),
       )

@@ -20,8 +20,8 @@ import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { getDataStudioMetadataRoutes } from "metabase/data-studio/data-model/routes";
+import { CanAccessDataStudio } from "metabase/data-studio/route-guards";
 import { createSegmentFilterDefinition } from "metabase/data-studio/segments/test-utils";
-import { IsAdmin } from "metabase/route-guards";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { defer } from "metabase/utils/promise";
@@ -88,6 +88,7 @@ type SetupOpts = {
   initialRoute: string;
   segments?: Segment[];
   isAdmin?: boolean;
+  isGuarded?: boolean;
   ordersTable?: Table;
   /** The schemas response, which the breadcrumbs wait for, waits for this. */
   schemasGate?: Promise<unknown>;
@@ -97,11 +98,12 @@ function setup({
   initialRoute,
   segments = [],
   isAdmin = true,
+  isGuarded = false,
   ordersTable = ORDERS_TABLE,
   schemasGate,
 }: SetupOpts) {
-  [ordersTable, PRODUCTS_TABLE, PEOPLE_TABLE].forEach(
-    setupTableQueryMetadataEndpoint,
+  [ordersTable, PRODUCTS_TABLE, PEOPLE_TABLE].forEach((table) =>
+    setupTableQueryMetadataEndpoint(table),
   );
   // Registered before the database mocks below, so that these routes win.
   setupListDatabaseSchemasEndpoint(SAMPLE_DB_ID, ["PUBLIC"], {
@@ -133,6 +135,7 @@ function setup({
       is_data_analyst: !isAdmin,
     }),
     settings: mockSettings({
+      "has-user-setup": true,
       "token-features": createMockTokenFeatures({
         dependencies: true,
         library: true,
@@ -143,8 +146,8 @@ function setup({
 
   const { router } = renderWithProviders(
     <>
-      <Route path="data-studio/data">
-        {getDataStudioMetadataRoutes(IsAdmin)}
+      <Route element={isGuarded ? <CanAccessDataStudio /> : undefined}>
+        <Route path="data-studio/data">{getDataStudioMetadataRoutes()}</Route>
       </Route>
       <Route path="unauthorized" element={<h1>Unauthorized page</h1>} />
     </>,
@@ -671,6 +674,7 @@ describe("segment pages in the data model", () => {
       const { getPathname } = setup({
         initialRoute: newSegmentUrl(ORDERS_ID),
         isAdmin: false,
+        isGuarded: true,
       });
 
       expect(await screen.findByText("Unauthorized page")).toBeInTheDocument();

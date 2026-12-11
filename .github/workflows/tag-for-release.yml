@@ -13,6 +13,11 @@ on:
         required: true
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       version:
         description: 'Metabase version (e.g. v0.46.3)'
         type: string
@@ -30,8 +35,17 @@ permissions:
   actions: read
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: tag-for-release.yml
+      map: ${{ inputs.runner-map }}
+
   start-message:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - start-message'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -79,7 +93,8 @@ jobs:
               .write();
 
   check-version:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - check-version'] }}
     timeout-minutes: 10
     outputs:
       ee: ${{ fromJson(steps.canonical_version.outputs.result).ee }}
@@ -131,7 +146,8 @@ jobs:
           return versions;
 
   check-commit:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - check-commit'] }}
     timeout-minutes: 10
     steps:
     - name: Check out the code to verify the release branch
@@ -168,18 +184,19 @@ jobs:
     # milestone (not the one about to be released).
     #
     # NOTE: this workflow only runs in https://github.com/metabase/metabase.
-    needs: [check-version, check-commit]
+    needs: [check-version, check-commit, runners]
     permissions:
       contents: read
       issues: write
     uses: ./.github/workflows/release-milestone-manage.yml
     secrets: inherit
     with:
+      runner: ${{ fromJSON(needs.runners.outputs.map)['release-milestone-manage - manage-milestones'] }}
       version: ${{ inputs.version }}
 
   tag-uberjar-for-release:
-    needs: [check-version, check-commit]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [check-version, check-commit, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - tag-uberjar-for-release'] }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -238,8 +255,8 @@ jobs:
           ./SHA256.sum
 
   upload-to-cloud:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: tag-uberjar-for-release
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - upload-to-cloud'] }}
+    needs: [tag-uberjar-for-release, runners]
     timeout-minutes: 15
     steps:
     - name: Configure AWS credentials
@@ -276,22 +293,24 @@ jobs:
         AWS_S3_CLOUD_DEPLOY_BUCKET: ${{ secrets.AWS_S3_CLOUD_DEPLOY_BUCKET }}
   run-pre-release-tests:
     name: Run pre-release tests for ${{ inputs.version }}
-    needs: tag-uberjar-for-release
+    needs: [tag-uberjar-for-release, runners]
     uses: ./.github/workflows/pre-release.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       commit: ${{ inputs.commit }}
       version: ${{ inputs.version }}
 
   notify-failure:
     needs:
+      - runners
       - start-message
       - check-version
       - check-commit
       - tag-uberjar-for-release
       - upload-to-cloud
     if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - notify-failure'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7

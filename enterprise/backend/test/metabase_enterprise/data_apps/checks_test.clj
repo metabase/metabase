@@ -134,6 +134,21 @@
        (is (= "Not found." (mt/user-http-request :rasta :post 404 "dataset" as-data-app (card-query card-id))))
        (is (= "completed" (:status (run-query 202 (card-query card-id)))))))))
 
+(deftest preview-needs-superuser-test
+  (do-with-app-card!
+   (fn [card-id _collection-id]
+     (let [preview-of (fn [app-name] (assoc-in (as-app app-name) [:request-options :headers "x-metabase-data-app-dev"] "true"))
+           venues     (-> (table-query :venues) (lib/limit 1))]
+       (testing "non-superuser's preview request is checked as its app's"
+         (is (= "Not found." (mt/user-http-request :rasta :post 404 "dataset" (preview-of "no-such-app") venues)))
+         (is (= "You don't have permissions to do that."
+                (mt/user-http-request :rasta :post 403 "dataset" (preview-of "birds") venues)))
+         (group-access/add-groups! (t2/select-one :model/DataApp :slug "birds") [(:id (perms/all-users-group))])
+         (is (= (error-message :tables (mt/id :venues))
+                (mt/user-http-request :rasta :post 400 "dataset" (preview-of "birds") venues)))
+         (is (= "completed" (:status (mt/user-http-request :rasta :post 202 "dataset" (preview-of "birds")
+                                                           (card-query card-id))))))))))
+
 (deftest foreign-keys-are-followed-test
   (do-with-app-card!
    (fn [card-id _collection-id]

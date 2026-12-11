@@ -1,27 +1,36 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  findRequestBodies,
   setupAdhocQueryMetadataEndpoint,
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
+  setupUserAttributesEndpoint,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
   waitForLoaderToBeRemoved,
+  within,
 } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import { PLUGIN_ADMIN_PERMISSIONS_TABLE_GROUP_ROUTES } from "metabase/plugins";
+import { Outlet, Route } from "metabase/router";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
   DatabaseFeature,
   GroupTableAccessPolicy,
+  ParameterTarget,
 } from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
@@ -29,10 +38,14 @@ import {
   createMockCardQueryMetadata,
   createMockCollection,
   createMockGroup,
+  createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 import {
   PEOPLE,
   PEOPLE_ID,
+  PRODUCTS,
+  PRODUCTS_ID,
+  SAMPLE_DB_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
@@ -61,15 +74,22 @@ const TEST_CARD = createMockCard({
   ),
 });
 
+const SANDBOX_TYPE_ERROR =
+  "Sandbox Questions can't return columns that have different types than the Table they are sandboxing.";
+
+interface SetupOpts {
+  shouldMockQuestions?: boolean;
+  policy?: GroupTableAccessPolicy;
+  features?: DatabaseFeature[];
+  hasDifferentlyTypedCard?: boolean;
+}
+
 const setup = async ({
   shouldMockQuestions = false,
   policy = undefined,
   features = COMMON_DATABASE_FEATURES,
-}: {
-  shouldMockQuestions?: boolean;
-  policy?: GroupTableAccessPolicy;
-  features?: DatabaseFeature[];
-} = {}) => {
+  hasDifferentlyTypedCard = false,
+}: SetupOpts = {}) => {
   mockGetBoundingClientRect();
   const database = createSampleDatabase({ features: features });
 
@@ -84,7 +104,19 @@ const setup = async ({
     createMockCardQueryMetadata({ databases: [database] }),
   );
 
-  fetchMock.post("path:/api/mt/gtap/validate", 204);
+  fetchMock.post("path:/api/mt/gtap/validate", async (call) => {
+    const body: unknown = await call.request?.json();
+    const isTestCard =
+      typeof body === "object" &&
+      body !== null &&
+      "card_id" in body &&
+      body.card_id === TEST_CARD.id;
+    // The backend rejects a card whose columns have other types than the
+    // sandboxed table's (metabase#14612).
+    return hasDifferentlyTypedCard && isTestCard
+      ? { status: 400, body: { message: SANDBOX_TYPE_ERROR } }
+      : 204;
+  });
   fetchMock.get(
     "path:/api/permissions/group/1",
     createMockGroup({ members: [] }),
@@ -122,6 +154,65 @@ const setup = async ({
   await waitForLoaderToBeRemoved();
 
   return { onSave };
+};
+
+const DATA_GROUP_ID = 4;
+
+interface SetupRouteOpts {
+  target: ParameterTarget;
+}
+
+/**
+ * Opens the policy of the data group on Products through the real modal route
+ * the permissions editor navigates to, so the policy comes from the gtap
+ * endpoint rather than from props.
+ */
+const setupRoute = async ({ target }: SetupRouteOpts) => {
+  mockGetBoundingClientRect();
+  const database = createSampleDatabase();
+  setupDatabasesEndpoints([database]);
+  setupAdhocQueryMetadataEndpoint(
+    createMockCardQueryMetadata({ databases: [database] }),
+  );
+  setupUserAttributesEndpoint(["attr_uid", "attr_cat"]);
+  fetchMock.get(
+    `path:/api/permissions/group/${DATA_GROUP_ID}`,
+    createMockGroup({ id: DATA_GROUP_ID, name: "data", members: [] }),
+  );
+
+  const policy: GroupTableAccessPolicy = {
+    id: 7,
+    group_id: DATA_GROUP_ID,
+    table_id: PRODUCTS_ID,
+    card_id: null,
+    permission_id: null,
+    attribute_remappings: { attr_cat: target },
+  };
+  fetchMock.get("path:/api/mt/gtap", (call) => {
+    const params = new URL(call.url).searchParams;
+    const isPolicyRequest =
+      params.get("group_id") === String(DATA_GROUP_ID) &&
+      params.get("table_id") === String(PRODUCTS_ID);
+    return { status: 200, body: isPolicyRequest ? policy : null };
+  });
+
+  renderWithProviders(
+    <Route
+      path="/admin/permissions/data/database/:databaseId/schema/:schemaName/table/:tableId"
+      element={<Outlet />}
+    >
+      {PLUGIN_ADMIN_PERMISSIONS_TABLE_GROUP_ROUTES}
+    </Route>,
+    {
+      withRouter: true,
+      initialRoute: `/admin/permissions/data/database/${SAMPLE_DB_ID}/schema/PUBLIC/table/${PRODUCTS_ID}/segmented/group/${DATA_GROUP_ID}`,
+      storeInitialState: createMockState({
+        settings: mockSettings({
+          "token-features": createMockTokenFeatures({ sandboxes: true }),
+        }),
+      }),
+    },
+  );
 };
 
 describe("EditSandboxingModal", () => {
@@ -248,6 +339,44 @@ describe("EditSandboxingModal", () => {
           });
         });
       });
+
+      it("should show the backend error when the card has differently-typed columns (metabase#14612)", async () => {
+        const { onSave } = await setup({
+          shouldMockQuestions: true,
+          hasDifferentlyTypedCard: true,
+        });
+
+        await userEvent.click(
+          await screen.findByText(
+            "Use a saved question to create a custom view for this table",
+          ),
+        );
+        await userEvent.click(await screen.findByText("Select a question"));
+        await screen.findByTestId("entity-picker-modal");
+        await userEvent.click(
+          await screen.findByRole("link", { name: /sandbox question/i }),
+        );
+        await userEvent.click(
+          await screen.findByRole("button", { name: "Select" }),
+        );
+        await userEvent.click(await screen.findByText("Save"));
+
+        expect(await screen.findByText(SANDBOX_TYPE_ERROR)).toBeInTheDocument();
+        expect(
+          await findRequestBodies({
+            method: "POST",
+            urlSuffix: "/api/mt/gtap/validate",
+          }),
+        ).toEqual([
+          {
+            attribute_remappings: {},
+            card_id: TEST_CARD.id,
+            group_id: 1,
+            table_id: PEOPLE_ID,
+          },
+        ]);
+        expect(onSave).not.toHaveBeenCalled();
+      });
     });
   });
 
@@ -350,6 +479,57 @@ describe("EditSandboxingModal", () => {
           await screen.findByTestId("entity-picker-modal"),
         ).toBeInTheDocument();
       });
+    });
+  });
+  describe("matching the target of an existing policy", () => {
+    beforeAll(() => {
+      mockSettings({
+        "token-features": createMockTokenFeatures({ sandboxes: true }),
+      });
+      setupEnterpriseOnlyPlugin("sandboxes");
+    });
+
+    it.each<[string, ParameterTarget]>([
+      [
+        "without dimension or field ref options",
+        ["dimension", ["field", PRODUCTS.CATEGORY, null]],
+      ],
+      [
+        "with dimension options",
+        [
+          "dimension",
+          ["field", PRODUCTS.CATEGORY, null],
+          { "stage-number": 0 },
+        ],
+      ],
+      [
+        "with field ref options",
+        [
+          "dimension",
+          ["field", PRODUCTS.CATEGORY, { "base-type": "type/Text" }],
+          { "stage-number": 0 },
+        ],
+      ],
+    ])("selects the column of a target %s", async (_name, target) => {
+      await setupRoute({ target });
+
+      const modal = await screen.findByRole("dialog", {
+        name: "Configure row and column security for this table",
+      });
+      const columnButton = await within(modal).findByRole("button", {
+        name: "Category",
+      });
+      expect(
+        within(modal).getByText("attr_cat", { selector: "span" }),
+      ).toBeInTheDocument();
+
+      await userEvent.click(columnButton);
+      expect(
+        await within(modal).findByRole("option", { name: "Category" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expect(
+        within(modal).getByRole("option", { name: "Title" }),
+      ).toHaveAttribute("aria-selected", "false");
     });
   });
 });

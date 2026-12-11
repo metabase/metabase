@@ -8,6 +8,9 @@
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.query-processor :as qp]
    [metabase.sync.core :as sync]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.fields :as sync-fields]
@@ -16,6 +19,8 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util :as tu]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
    [metabase.util.quick-task :as quick-task]
    [toucan2.core :as t2]))
 
@@ -97,9 +102,14 @@
 
 (defn only-step-keys
   "This function removes the generic keys for the step metadata, returning only the step specific keypairs to make
-  validating the results for the given step easier."
+  validating the results for the given step easier. The generic keys are the times of the step and the counters of
+  the queries it ran, which any step can have, and the count of the tables the field sync searched for nested fields.
+  Works on the `:task_details` of a step too."
   [step-info]
-  (dissoc step-info :start-time :end-time :log-summary-fn))
+  (dissoc step-info
+          :start-time :end-time :log-summary-fn
+          :nested-field-tables
+          :query-calls :query-call-ms :query-rows))
 
 (defn- validate-times [{:keys [start-time end-time]}]
   (every? (partial instance? java.time.temporal.Temporal) [start-time end-time]))
@@ -139,6 +149,79 @@
     (testing "step 2 history"
       (is (=? (merge default-task-history {:task step-2-name, :task_details nil})
               (fetch-task-history-row step-2-name))))))
+
+(deftest query-call-stats-test
+  (testing "a step records the warehouse queries it runs through the query processor"
+    (let [process-name (mt/random-name)
+          query-step   (mt/random-name)
+          quiet-step   (mt/random-name)
+          database     (driver.u/lib-database (mt/id))
+          mp           (mt/metadata-provider)
+          venues       (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          sync-steps   [(sync-util/create-sync-step query-step
+                                                    (fn [_]
+                                                      (qp/process-query (lib/limit venues 3))
+                                                      (qp/process-query (lib/limit venues 2))
+                                                      {:total-tables 1}))
+                        (sync-util/create-sync-step quiet-step (fn [_] {:total-tables 2}))]
+          results      (sync-util/run-sync-operation process-name database sync-steps)
+          step-info    (into {} (:steps results))
+          expected     {:total-tables 1, :query-calls 2, :query-rows 5, :query-call-ms nat-int?}]
+      (testing "in the step result"
+        (is (=? expected
+                (get step-info query-step))))
+      (testing "in task history"
+        (is (=? {:task_details expected}
+                (t2/select-one :model/TaskHistory :task query-step))))
+      (testing "a step that runs no query gets no counters"
+        (is (= {:total-tables 2}
+               (only-step-keys (get step-info quiet-step))))))))
+
+(deftest query-call-stats-prometheus-test
+  (testing "the warehouse queries of a step are Prometheus metrics, by driver and step"
+    (mt/with-prometheus-system! [_ system]
+      (let [query-step (mt/random-name)
+            mp         (mt/metadata-provider)
+            venues     (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+            labels     {:driver "h2" :step query-step}]
+        (sync-util/run-sync-operation (mt/random-name)
+                                      (driver.u/lib-database (mt/id))
+                                      [(sync-util/create-sync-step query-step
+                                                                   (fn [_]
+                                                                     (qp/process-query (lib/limit venues 3))
+                                                                     (qp/process-query (lib/limit venues 2))
+                                                                     {:total-tables 1}))])
+        (testing "the histogram counts the queries, so there is no counter of its own for them"
+          (is (=? {:count 2.0} (mt/metric-value system :metabase-sync/step-query-duration-ms labels)))
+          (is (nil? (mt/metric-value system :metabase-sync/step-queries labels))))
+        (is (= 5.0 (mt/metric-value system :metabase-sync/step-query-rows labels)))))))
+
+(deftest call-stats-on-tracing-span-test
+  (testing "the call counters of a step are attributes of its tracing span"
+    (tracing.tu/with-span-exporter [exporter]
+      (try
+        (tracing/init-enabled-groups! "sync" "INFO")
+        (let [query-step (mt/random-name)
+              quiet-step (mt/random-name)
+              mp         (mt/metadata-provider)
+              venues     (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+              sync-steps [(sync-util/create-sync-step query-step
+                                                      (fn [_]
+                                                        (qp/process-query (lib/limit venues 3))
+                                                        {:total-tables 1}))
+                          (sync-util/create-sync-step quiet-step (fn [_] {:total-tables 2}))]
+              _          (sync-util/run-sync-operation (mt/random-name) (driver.u/lib-database (mt/id)) sync-steps)
+              span-attrs (into {} (map (juxt :name :attrs)) (tracing.tu/finished-spans exporter))]
+          (testing "a step that made calls"
+            (is (=? {"sync.query_calls"   1
+                     "sync.query_rows"    3
+                     "sync.query_call_ms" nat-int?}
+                    (get span-attrs (str "sync.step." query-step)))))
+          (testing "a step that made no call has no such attributes"
+            (is (empty? (filter #(re-find #"^sync\.query" %)
+                                (keys (get span-attrs (str "sync.step." quiet-step))))))))
+        (finally
+          (tracing/shutdown-groups!))))))
 
 (deftest run-sync-operation-record-failed-task-history-test
   (let [process-name (mt/random-name)
@@ -332,6 +415,26 @@
                                                         :initial_sync_error  nil})
             db (t2/select-one :model/Database :id (mt/id))]
         (sync/sync-database! (:id db))
+        (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :id (:id db))))))))
+
+(deftest sync-failure-aborts-initial-sync-test
+  (mt/with-temp [:model/Database db {:initial_sync_status "incomplete"}]
+    (with-redefs [driver/sync-in-context (fn [_driver _database _f]
+                                           (throw (ex-info "Using DNS SRV requires a FQDN for host" {})))]
+      (testing "a first sync that fails before its steps marks the database aborted with the error's message"
+        (doseq [sync! [#(sync/sync-database! (:id db))
+                       #(sync-metadata/sync-db-metadata! (:id db))]]
+          (t2/update! :model/Database :id (:id db) {:initial_sync_status "incomplete", :initial_sync_error nil})
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"FQDN" (sync!)))
+          (is (= {:initial_sync_status "aborted", :initial_sync_error "Using DNS SRV requires a FQDN for host"}
+                 (t2/select-one [:model/Database :initial_sync_status :initial_sync_error] :id (:id db))))))
+      (testing "a failed analysis leaves the initial sync status alone"
+        (t2/update! :model/Database :id (:id db) {:initial_sync_status "incomplete", :initial_sync_error nil})
+        (is (thrown? clojure.lang.ExceptionInfo (sync/analyze-db! (:id db))))
+        (is (= "incomplete" (t2/select-one-fn :initial_sync_status :model/Database :id (:id db)))))
+      (testing "a database whose first sync completed stays complete"
+        (t2/update! :model/Database :id (:id db) {:initial_sync_status "complete", :initial_sync_error nil})
+        (is (thrown? clojure.lang.ExceptionInfo (sync/sync-database! (:id db))))
         (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :id (:id db))))))))
 
 (deftest initial-sync-status-table-only-test

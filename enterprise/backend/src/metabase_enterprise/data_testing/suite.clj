@@ -8,6 +8,7 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
+   [metabase.api.common :as api]
    [metabase.models.interface :as mi]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -126,10 +127,9 @@
     rows))
 
 (mu/defn runs-for-reader :- [:sequential ::data-testing.schema/test-suite-run]
-  "`runs` with the `:error` removed from each member unless the member's test exists and the current user may run it.
-  An error can quote the SQL of the test's query and of the cards and snippets that query includes; reading the test
-  does not grant reading that SQL, and permission to run the test does. When the permission check throws, the error is
-  withheld and the history is still returned. Every member keeps its status."
+  "`runs` with the `:error` removed from each member unless the member's test exists, the current user may run it, and
+  they are an admin or started the suite run. An error can quote SQL and warehouse values that no data permission
+  limited. When the permission check throws, the error is withheld. Every member keeps its status."
   [runs :- [:sequential ::data-testing.schema/test-suite-run]]
   (let [refs  (into [] (comp (mapcat :members) (filter :error) (map member-ref) (distinct)) runs)
         tests (saved-tests-by :entity_id refs)
@@ -141,9 +141,10 @@
                               (when answer ref))))
                     (runnable-answers tests))]
     (mapv (fn [run]
-            (cond-> run
-              (seq (:members run))
-              (update :members (partial mapv #(cond-> %
-                                                (not (contains? shown (member-ref %)))
-                                                (dissoc :error))))))
+            (let [own? (or (mi/superuser?) (= (:initiated_by run) api/*current-user-id*))]
+              (cond-> run
+                (seq (:members run))
+                (update :members (partial mapv #(cond-> %
+                                                  (not (and own? (contains? shown (member-ref %))))
+                                                  (dissoc :error)))))))
           runs)))

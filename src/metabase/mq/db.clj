@@ -3,15 +3,9 @@
   additional logic, so the rest of the module never talks to `toucan2.core` itself."
   (:require
    [metabase.app-db.core :as mdb]
-   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
-
-(defn quartz-table
-  "The Quartz table `table`, upper case on MySQL and lower case elsewhere, as Quartz's schema creates it."
-  [table]
-  (if (= :mysql (mdb/db-type)) table (keyword (u/lower-case-en (name table)))))
 
 (mu/defn waiting-queue-triggers-before
   "The `{:trigger_name :job_name}` rows of `trigger-group` triggers in `sched-name`'s Quartz store that are `WAITING`
@@ -20,7 +14,7 @@
    trigger-group :- :string
    threshold     :- :int]
   (t2/query {:select [:trigger_name :job_name]
-             :from   [(quartz-table :QRTZ_TRIGGERS)]
+             :from   [(mdb/quartz-table :QRTZ_TRIGGERS)]
              :where  [:and
                       [:= :sched_name sched-name]
                       [:= :trigger_group trigger-group]

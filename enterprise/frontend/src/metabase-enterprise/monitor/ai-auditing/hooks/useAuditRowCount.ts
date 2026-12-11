@@ -5,8 +5,8 @@ import {
   type TabCountState,
   getTabCount,
 } from "metabase/common/components/PillTabNavigation";
-import { DEFAULT_DATE_FILTER } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationFilters/useFilterOptions";
-import type { useAuditTable } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAuditTable";
+import { DEFAULT_DATE_FILTER } from "metabase-enterprise/monitor/components/MonitorFilters";
+import type { useAuditTable } from "metabase-enterprise/monitor/hooks/useAuditTable";
 import { applyDateFilter } from "metabase-enterprise/monitor/query-utils";
 import * as Lib from "metabase-lib";
 

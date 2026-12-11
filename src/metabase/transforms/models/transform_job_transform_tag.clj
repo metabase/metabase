@@ -23,10 +23,23 @@
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
-(mu/defn create-transform-job-transform-tags! :- :nil
-  "Insert the TransformJobTransformTag `rows`."
+(mu/defn create-transform-job-transform-tags! :- [:sequential (ms/InstanceOf :model/TransformJobTransformTag)]
+  "Insert the TransformJobTransformTag `rows` and return the inserted instances in the order of `rows`."
   [rows :- [:sequential ::transforms.schema/transform-job-transform-tag.create]]
-  (transforms.db/insert-job-tag-links! rows)
+  (transforms.db/insert-job-tag-links! rows))
+
+(mu/defn update-transform-job-transform-tags! :- :nil
+  "Apply `updates`, each the `:id` of a TransformJobTransformTag and the columns to change."
+  [updates :- [:sequential [:merge
+                            ::transforms.schema/transform-job-transform-tag.update
+                            [:map {:closed true} [:id ms/PositiveInt]]]]]
+  (transforms.db/update-job-tag-links-by-ids! updates)
+  nil)
+
+(mu/defn delete-transform-job-transform-tags! :- :nil
+  "Delete the TransformJobTransformTags with `ids`."
+  [ids :- [:sequential ms/PositiveInt]]
+  (transforms.db/delete-job-tag-links-by-ids! ids)
   nil)
 
 (mu/defn update-transform-job-transform-tags-for-job! :- :nil
@@ -55,4 +68,7 @@
    :copy      [:entity_id :position]
    :parent    {:model :model/TransformJob :key :job_id :order (juxt :position :entity_id)}
    :transform {:job_id serialization/import-only-transform
-               :tag_id (serialization/fk-transform :model/TransformTag)}})
+               :tag_id (serialization/fk-transform :model/TransformTag)}
+   :insert!   create-transform-job-transform-tags!
+   :update!   #(do (update-transform-job-transform-tags! %) %)
+   :delete!   delete-transform-job-transform-tags!})

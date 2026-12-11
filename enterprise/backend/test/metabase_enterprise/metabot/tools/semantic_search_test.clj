@@ -79,14 +79,12 @@
                 (is (some #(= (:id %) 1) results))
                 (is (some #(= (:id %) 2) results)))))
           (testing "with no semantic engine active, semantic queries fold into the default engine"
-            (with-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
-                          ;; Pass terms through uncombined: Postgres appdb would OR them into one string,
-                          ;; which breaks the per-query mock keying below. Keeps this deterministic on any app-db.
-                          search.engine/disjunction (fn [_ terms] terms)
-                          search-core/ranked-results (fn [context]
-                                                       (if (= (:search-string context) "orders")
-                                                         [order-table]
-                                                         [dashboard]))]
+            (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
+                                        search.engine/default-engine (constantly :search.engine/appdb)
+                                        search-core/ranked-results (fn [context]
+                                                                     (if (= (:search-string context) "orders")
+                                                                       [order-table]
+                                                                       [dashboard]))]
               (let [args {:term-queries ["orders"]
                           :semantic-queries ["sales"]
                           :entity-types ["table" "dashboard"]}
@@ -162,26 +160,32 @@
                                      :semantic-queries []}))))))))))))))
 
 (deftest split-keyword-and-semantic-test
-  (testing "search returns only exact matches for keyword terms\n"
+  (testing "keyword terms match exactly and semantic terms can add weak matches"
     (mt/with-test-user :rasta
       (semantic.tu/with-test-db! {:mode :mock-initialized}
         (with-semantic-search-if-available! test-mock-embeddings
           (search.tu/with-appdb-search-and-legacy-search
             ;; "belligerent" and "baseline" will match via keyword search (exact match in term-queries)
             ;; "ancillary" and "adjunct" will match via semantic search (similar embeddings)
-            ;; "bellicose" and "quixotic" should NOT match (not in search terms)
+            ;; "bellicose" and "quixotic" are only weak matches.
             (mt/with-model-cleanup [:model/Dashboard]
               (let [[{id-1 :id} {id-2 :id} {id-3 :id} {id-4 :id} {id-5 :id} {id-6 :id}]
                     (dashboard/create-dashboards! (for [dashboard-name ["belligerent" "bellicose" "ancillary" "adjunct" "quixotic" "baseline"]]
                                                     {:name dashboard-name :creator_id (mt/user->id :rasta)}))]
                 (semantic.tu/index-all!)
-                (let [test-entity? (every-pred (comp #{"dashboard"} :type) (comp #{id-1 id-2 id-3 id-4 id-5 id-6} :id))
-                      query        (fn [base-query]
-                                     (->> (search/search base-query)
-                                          (filter test-entity?)
-                                          (map :name)
-                                          set))]
-                  (testing "Semantic results are only returned for semantic terms"
-                    (is (= #{"baseline" "belligerent" "ancillary" "adjunct"}
-                           (query {:term-queries     ["baseline" "belligerent"]
-                                   :semantic-queries ["ancillary"]})))))))))))))
+                ;; Leave room for the test dashboards alongside other indexed dashboards.
+                (mt/with-temporary-setting-values [metabot-search-vector-k 100]
+                  (let [test-ids #{id-1 id-2 id-3 id-4 id-5 id-6}
+                        results  (filter (comp test-ids :id)
+                                         (search/search {:term-queries     ["baseline" "belligerent"]
+                                                         :semantic-queries ["ancillary"]
+                                                         :entity-types     ["dashboard"]
+                                                         :limit            100}))]
+                    (testing "only the keyword and close vector matches are strong"
+                      (is (= #{"baseline" "belligerent" "ancillary" "adjunct"}
+                             (into #{} (comp (remove :weak_match) (map :name)) results))))
+                    (testing "the floor adds weak matches after the strong matches"
+                      (is (= #{"bellicose" "quixotic"}
+                             (into #{} (comp (filter :weak_match) (map :name)) results)))
+                      (is (= [false false false false true true]
+                             (mapv (comp boolean :weak_match) results))))))))))))))

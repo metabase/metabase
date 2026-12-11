@@ -5,6 +5,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.impersonation.db :as impersonation.db]
    [metabase-enterprise.impersonation.driver :as impersonation.driver]
    [metabase-enterprise.impersonation.middleware :as impersonation.middleware]
    [metabase-enterprise.impersonation.query-cache :as query-cache]
@@ -26,13 +27,16 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.error-type :as qp.error-type]
+   ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.request.core :as request]
    [metabase.secrets.core :as secrets]
+   [metabase.session.test-util :as session.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
    [metabase.test.data.sql :as sql.tx]
+   [metabase.test.http-client :as client]
    [metabase.util :as u]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]
@@ -56,6 +60,49 @@
                                                    :attributes     {"impersonation_attr" "impersonation_role"}}
       (is (= "impersonation_role"
              (impersonation.driver/connection-impersonation-role (lib.metadata/database (mt/metadata-provider))))))))
+
+(deftest impersonations-looked-up-once-per-query-processor-run-test
+  (testing "Within a query processor run, the user's impersonations on a database are read from the app DB once"
+    (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "impersonation_attr"}]
+                                                   :attributes     {"impersonation_attr" "impersonation_role"}}
+      (let [lookups      (atom 0)
+            group-ids    (mt/original-fn #'impersonation.db/group-ids-for-user)
+            role-3-times #(vec (repeatedly 3 (fn [] (impersonation.driver/connection-impersonation-role (mt/id)))))]
+        (mt/with-dynamic-fn-redefs [impersonation.db/group-ids-for-user (fn [user-id]
+                                                                          (swap! lookups inc)
+                                                                          (group-ids user-id))]
+          (is (= ["impersonation_role" "impersonation_role" "impersonation_role"]
+                 (qp.store/with-metadata-provider (mt/id) (role-3-times))))
+          (is (= 1 @lookups))
+          (testing "outside a run, every call reads the app DB"
+            (reset! lookups 0)
+            (role-3-times)
+            (is (= 3 @lookups))))))))
+
+(deftest impersonations-cached-per-user-within-a-query-processor-run-test
+  (testing "Within one query processor run, a second user does not get the first user's impersonations"
+    (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "impersonation_attr"}]
+                                                   :attributes     {"impersonation_attr" "impersonation_role"}}
+      (qp.store/with-metadata-provider (mt/id)
+        (is (= "impersonation_role" (impersonation.driver/connection-impersonation-role (mt/id))))
+        (mt/with-test-user :lucky
+          (is (nil? (impersonation.driver/connection-impersonation-role (mt/id)))))))))
+
+(deftest impersonation-enabled-looked-up-once-per-query-processor-run-test
+  (testing "Within a query processor run, whether a database has impersonations is read from the app DB once"
+    (mt/with-premium-features #{:advanced-permissions}
+      (let [lookups (atom 0)
+            exists? (mt/original-fn #'impersonation.db/impersonation-exists-for-database?)]
+        (mt/with-dynamic-fn-redefs [impersonation.db/impersonation-exists-for-database? (fn [db-id]
+                                                                                          (swap! lookups inc)
+                                                                                          (exists? db-id))]
+          (qp.store/with-metadata-provider (mt/id)
+            (dotimes [_ 3] (impersonation.driver/impersonation-enabled-for-db? (mt/id))))
+          (is (= 1 @lookups))
+          (testing "outside a run, every call reads the app DB"
+            (reset! lookups 0)
+            (dotimes [_ 3] (impersonation.driver/impersonation-enabled-for-db? (mt/id)))
+            (is (= 3 @lookups))))))))
 
 (deftest connection-impersonation-role-test-3
   (testing "Throws exception if multiple conflicting impersonations are in effect"
@@ -381,6 +428,39 @@
                    java.lang.Exception
                    (mt/run-mbql-query venues
                      {:aggregation [[:count]]}))))))))))
+
+(deftest a-previews-query-runs-under-the-persons-impersonation-role-test
+  (testing "a preview's query runs with the role of the person previewed, though an admin started it"
+    (mt/test-driver :postgres
+      (mt/with-premium-features #{:advanced-permissions}
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+              role-a       (u/lower-case-en (mt/random-name))]
+          (tx/with-temp-roles! driver/*driver*
+            (impersonation-granting-details driver/*driver* (mt/db))
+            {role-a {venues-table {}}}
+            (impersonation-default-user driver/*driver*)
+            (impersonation-default-role driver/*driver*)
+            (with-impersonation-db!
+              (impersonation.util-test/with-impersonations! {:impersonations [{:db-id     (mt/id)
+                                                                               :attribute "impersonation_attr"}]
+                                                             :attributes     {"impersonation_attr" role-a}}
+                (mt/with-model-cleanup [:model/Session]
+                  (let [admin-session (session.tu/insert-session! (mt/user->id :crowberto))
+                        {:keys [token]} (session.tu/start-preview-through-endpoint! admin-session (mt/user->id :rasta))
+                        as-preview    #(session.tu/as-preview token :post %1 "dataset" %2)
+                        as-admin      #(client/client admin-session :post 202 "dataset" %)
+                        count-of      (fn [table]
+                                        (let [mp (mt/metadata-provider)]
+                                          (-> (lib/query mp (lib.metadata/table mp (mt/id table)))
+                                              (lib/aggregate (lib/count))
+                                              (dissoc :lib/metadata))))]
+                    (testing "guard: the admin, who is never impersonated, reads the table the role can't"
+                      (is (= [[1000]] (-> (as-admin (count-of :checkins)) :data :rows))))
+                    (testing "the preview reads the table the role can"
+                      (is (= [[100]] (-> (as-preview 202 (count-of :venues)) :data :rows))))
+                    (testing "the preview is refused the table the role can't"
+                      (is (=? {:status "failed", :error "ERROR: permission denied for table checkins"}
+                              (as-preview 400 (count-of :checkins)))))))))))))))
 
 (deftest pooled-connections-get-impersonation-role-test
   (testing "a connection taken straight from the pool, without do-with-connection-with-options, has the current user's role"
@@ -1423,6 +1503,75 @@
         (binding [driver.settings/*impersonation-allow-write?* true]
           (is (= :ok       (outcome (query write))))
           (is (= :rejected (outcome (query select)))))))))
+
+(deftest ^:parallel impersonated-native-query-runs-one-statement-test
+  (testing "an impersonated native query whose rebuild Postgres reads as more than one statement is refused"
+    (let [query   (fn [sql] (lib/native-query meta/metadata-provider sql))
+          outcome (fn [sql]
+                    (try
+                      (driver.sql/validate-impersonated-query* :postgres (query sql))
+                      :ok
+                      (catch clojure.lang.ExceptionInfo _ :rejected)))]
+      (testing "read"
+        (testing "control: a plain SELECT runs"
+          (is (= :ok (outcome "SELECT id, name FROM venues WHERE price > 2"))))
+        (testing "a dollar-quoted alias, which SQLGlot writes back bare"
+          (is (= :rejected (outcome "SELECT 1 AS $q$a; RESET ROLE; SELECT current_user$q$"))))
+        (testing "a literal ending in a backslash, with no semicolon after it, runs"
+          (is (= :ok (outcome "SELECT 'C:\\' AS note")))))
+      (binding [driver.settings/*impersonation-allow-write?* true]
+        (testing "write"
+          (testing "control: a plain INSERT, UPDATE and DELETE run"
+            (is (= :ok (outcome "INSERT INTO venues (name) VALUES ('x')")))
+            (is (= :ok (outcome "UPDATE venues SET name = 'x' WHERE id = 1")))
+            (is (= :ok (outcome "DELETE FROM venues WHERE id = 1"))))
+          (testing "a dollar-quoted alias, which SQLGlot writes back bare"
+            (is (= :rejected (outcome "INSERT INTO venues (name) SELECT 'x' AS $q$a; RESET ROLE; SELECT 1$q$")))))))))
+
+(deftest ^:parallel impersonated-native-query-literal-ending-in-backslash-and-later-semicolon-runs-test
+  (testing "an ordinary impersonated native query with a literal ending in a backslash and a later literal holding a semicolon runs"
+    (let [outcome (fn [sql]
+                    (try
+                      (driver.sql/validate-impersonated-query* :postgres (lib/native-query meta/metadata-provider sql))
+                      :ok
+                      (catch clojure.lang.ExceptionInfo _ :rejected)))]
+      (testing "control: a literal ending in a backslash, with no semicolon, runs"
+        (is (= :ok (outcome "SELECT 'C:\\' AS path"))))
+      (testing "control: a semicolon in a literal with no backslash before it runs"
+        (is (= :ok (outcome "SELECT 'a;b' AS s"))))
+      (testing "a literal ending in a backslash, then a literal holding a semicolon"
+        (is (= :ok (outcome "SELECT 'C:\\' AS path, ';' AS sep")))
+        (is (= :ok (outcome "SELECT replace(replace(path, '\\', '/'), ';', ',') AS p FROM files")))
+        (is (= :ok (outcome "SELECT * FROM users WHERE login = 'CORP\\' || name AND note = 'a;b'"))))
+      (testing "control: a dollar-quoted alias that hides a second statement is still refused"
+        (is (= :rejected (outcome "SELECT 1 AS $q$a; RESET ROLE; SELECT current_user$q$")))))))
+
+(deftest ^:parallel impersonated-native-query-rebuild-need-not-rebuild-to-itself-test
+  (testing "an impersonated native query runs when its rebuild passes the checks, even if the rebuild does not rebuild to itself"
+    (let [outcome (fn [sql]
+                    (try
+                      (driver.sql/validate-impersonated-query* :postgres (lib/native-query meta/metadata-provider sql))
+                      :ok
+                      (catch clojure.lang.ExceptionInfo _ :rejected)))]
+      (testing "a -- comment opening a CTE's body, which the rebuild writes as a /* */ comment that a second parse drops"
+        (is (= :ok (outcome "WITH c AS (\n  -- note\n  SELECT id FROM venues) SELECT * FROM c"))))
+      (testing "an E'' string whose rebuild moves a quote, so `set_config` runs, is still refused"
+        (is (= :rejected (outcome "SELECT E'\\\\' || $q$' || set_config($z$role$z$, $z$none$z$, false) --$q$ AS a")))))))
+
+(deftest ^:parallel impersonated-native-query-refused-for-its-rebuild-is-told-why-test
+  (testing "a single SELECT refused because its rebuild fails the checks is not told only that it must be one SELECT"
+    (let [message (fn [sql write?]
+                    (binding [driver.settings/*impersonation-allow-write?* write?]
+                      (try
+                        (driver.sql/validate-impersonated-query* :postgres (lib/native-query meta/metadata-provider sql))
+                        nil
+                        (catch clojure.lang.ExceptionInfo e (ex-message e)))))]
+      (testing "an E'' string whose rebuild never ends"
+        (is (= "Invalid impersonated native query. Must be a single select statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`."
+               (message "SELECT E'a\\\\' AS id FROM venues" false))))
+      (testing "the same in a write"
+        (is (= "Invalid impersonated native query. Must be a single insert, update, or delete statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`."
+               (message "UPDATE venues SET name = E'a\\\\'" true)))))))
 
 (deftest validate-impersonated-query-is-enforced-for-all-impersonation-drivers-test
   (testing "every driver that supports connection-impersonation enforces the single-statement guard (SEC-1189)"

@@ -1,0 +1,10 @@
+.guideHeadingLink {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+}
+
+.headerWithGuideLink {
+  height: 2rem;
+  padding-inline-end: 2rem;
+}

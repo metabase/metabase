@@ -147,7 +147,11 @@
                     :parameters       nil
                     :tenant_id        nil
                     :user_agent       nil
-                    :sanitized_user_agent nil}
+                    :sanitized_user_agent nil
+                    :metabot_conversation_id nil
+                    :metabot_message_id nil
+                    :metabot_tool_call_id nil
+                    :metabot_rerun    nil}
                    (format-response (most-recent-query-execution-for-query query))))))))))
 
 (deftest failure-test
@@ -1351,3 +1355,23 @@
         (let [response (mt/user-http-request :rasta :post 202 (format "card/%d/query" card-id))]
           (is (= "completed" (:status response)))
           (is (nil? (get-in response [:data :native_form]))))))))
+
+(deftest legacy-absolute-datetime-filter-applied-test
+  (testing "POST /api/dataset applies legacy between filter with absolute-datetime bounds (#85072)"
+    (mt/test-drivers (mt/normal-drivers)
+      (let [mp       (mt/metadata-provider)
+            date     (lib.metadata/field mp (mt/id :checkins :date))
+            query    (-> (lib/query mp (lib.metadata/table mp (mt/id :checkins)))
+                         (lib/aggregate (lib/count)))
+            expected (->> (lib/filter query (lib/between date "2014-03-01" "2014-03-31"))
+                          qp/process-query
+                          (mt/formatted-rows [int]))
+            legacy   {:database (mt/id)
+                      :type     :query
+                      :query    {:source-table (mt/id :checkins)
+                                 :aggregation  [[:count]]
+                                 :filter       [:between [:field (mt/id :checkins :date) nil]
+                                                [:absolute-datetime "2014-03-01" :day]
+                                                [:absolute-datetime "2014-03-31" :day]]}}]
+        (is (= expected
+               (mt/formatted-rows [int] (mt/user-http-request :crowberto :post 202 "dataset" legacy))))))))

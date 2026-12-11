@@ -37,6 +37,7 @@
    [metabase.mq.queue.impl :as q.impl]
    [metabase.mq.queue.registry :as q.registry]
    [metabase.task.core :as task]
+   [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
    (java.util Date)
@@ -50,7 +51,7 @@
 
 ;; Install the queue node-affinity `DriverDelegate` when Quartz's JDBC properties are set.
 ;; This registers here rather than in `metabase.mq.init` because the delegate belongs to this backend alone.
-;; If the affinity subclass can't be loaded, `install-delegate!` falls back to the plain per-database delegate.
+;; If the affinity subclass can't be loaded, `install-delegate!` keeps the secure per-database delegate already set.
 (app-db.quartz/register-jdbc-property-setter! quartz-affinity/install-delegate!)
 
 (def ^:private job-group
@@ -212,7 +213,7 @@
               (q.impl/handle-batch-failure-policy!
                queue payload attempt result
                #(schedule-message-trigger! scheduler queue payload next-attempt
-                                           (Date. (long (+ (System/currentTimeMillis) (retry-delay-ms next-attempt)))))
+                                           (Date. (long (u/wallclock-ms-in (retry-delay-ms next-attempt)))))
                (constantly nil))))))
       ;; `with-slot` has returned, so the slot is already released — and a freed slot is invisible to
       ;; Quartz's acquire loop, which may be parked for up to `idleWaitTime` with this queue filtered

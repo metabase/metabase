@@ -104,11 +104,13 @@
 
  TODO (Cam 10/21/25) -- we wouldn't need to do this at all if we further reworked the X-Ray code to either fetch
  `:metadata/column`s directly or use Metadata Providers."
-  [{fk-target-field-id :fk_target_field_id, base-type :base_type, :keys [id link aggregation], :as field} :- (ms/InstanceOf :model/Field)]
-  (let [col (if fk-target-field-id
-              (-> (xrays.db/metadata-column fk-target-field-id)
-                  (assoc :fk-field-id id, :lib/source :source/implicitly-joinable))
-              (lib-be/instance->metadata (apply dissoc field xray-field-keys) :metadata/column))]
+  [{fk-target-field-id :fk_target_field_id, base-type :base_type, card-column :xrays/card-column, :keys [id link aggregation], :as field}
+   :- (ms/InstanceOf :model/Field)]
+  (let [col (cond
+              fk-target-field-id (-> (xrays.db/metadata-column fk-target-field-id)
+                                     (assoc :fk-field-id id, :lib/source :source/implicitly-joinable))
+              card-column        card-column
+              :else              (lib-be/instance->metadata (apply dissoc field xray-field-keys) :metadata/column))]
     (cond-> col
       link
       (assoc :fk-field-id link, :lib/source :source/implicitly-joinable)

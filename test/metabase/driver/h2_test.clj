@@ -17,6 +17,7 @@
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql-jdbc.actions :as sql-jdbc.actions]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
+   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
@@ -383,6 +384,21 @@
       "SELECT FILE_READ('a','UTF-8')"
       "CALL CSVREAD('a')"
       "CALL LINK_SCHEMA('LK','org.h2.Driver','jdbc:h2:mem:t','sa','','PUBLIC')")))
+
+(deftest check-read-only-sql!-test
+  (mt/test-driver :h2
+    (sql-jdbc.execute/do-with-connection-with-options
+     :h2 (mt/id) nil
+     (fn [conn]
+       (testing "a single SELECT passes"
+         (is (nil? (h2/check-read-only-sql! conn "SELECT 1"))))
+       (testing "anything else throws"
+         (are [sql] (thrown? clojure.lang.ExceptionInfo (h2/check-read-only-sql! conn sql))
+           "CREATE TABLE SEC_1459 (ID INT)"
+           "SELECT 1; CREATE TABLE SEC_1459 (ID INT)"
+           "SELECT 1; DROP TABLE SEC_1459"
+           "SELECT FILE_WRITE('x', '/tmp/sec-1459')"
+           "not sql at all"))))))
 
 (deftest disallowed-commands-in-action-test
   (mt/test-driver :h2

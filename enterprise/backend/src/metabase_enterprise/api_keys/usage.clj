@@ -29,7 +29,7 @@
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent Executors ScheduledExecutorService ThreadFactory TimeUnit)))
+   (java.util.concurrent Executors ScheduledExecutorService TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -189,11 +189,7 @@
   [[flush-interval-seconds]]. Idempotent. Returns `true` if THIS call created the executor, `false`
   if one was already running."
   []
-  (let [exec (Executors/newSingleThreadScheduledExecutor
-              (reify ThreadFactory
-                (newThread [_ r]
-                  (doto (Thread. r "api-key-usage-flush")
-                    (.setDaemon true)))))]
+  (let [exec (Executors/newSingleThreadScheduledExecutor (u/thread-factory "api-key-usage-flush"))]
     (if (compare-and-set! flush-executor nil exec)
       (do (.scheduleAtFixedRate exec ^Runnable safe-flush! flush-interval-seconds flush-interval-seconds TimeUnit/SECONDS)
           true)

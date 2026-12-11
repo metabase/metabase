@@ -4,8 +4,15 @@
   pointer-events: all;
 }
 
-/* the default variant's translucent hover would let the map bleed through */
 .pinMapButton[data-variant="default"]:hover {
   opacity: 1;
+}
+
+/* the default variant's translucent hover would let the map bleed through */
+.pinMapButton[data-variant="default"][data-size]:hover:not(
+    :disabled,
+    [data-disabled],
+    [data-loading]
+  ) {
   background-color: var(--mb-color-background_page-secondary);
 }

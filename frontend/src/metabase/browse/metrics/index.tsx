@@ -1,6 +1,3 @@
 export { BrowseMetrics } from "./BrowseMetrics";
-export type {
-  MetricFilterControlsProps,
-  MetricFilterSettings,
-  RecentMetric,
-} from "./types";
+export { VERIFIED_METRICS_SETTING_KEY } from "./selectors";
+export type { RecentMetric } from "./types";

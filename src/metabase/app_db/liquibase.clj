@@ -310,7 +310,7 @@
   "A new Liquibase-style deployment id: the last 10 digits of the current epoch millis (the same format
   `liquibase.Scope/generateDeploymentId` uses, fitting the `varchar(10)` DEPLOYMENT_ID column)."
   ^String []
-  (let [s (str (System/currentTimeMillis))]
+  (let [s (str (u/now-epoch-ms))]
     (subs s (max 0 (- (count s) 10)))))
 
 (defn run-in-scope-locked

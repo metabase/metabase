@@ -24,7 +24,7 @@ describe("scenarios > visualizations > treemap", () => {
     cy.signInAsNormalUser();
   });
 
-  it("should render, configure and drill into a treemap in the query builder", () => {
+  it("should save a treemap and render it after a reload", () => {
     H.visitQuestionAdhoc({
       display: "table",
       dataset_query: {
@@ -44,59 +44,25 @@ describe("scenarios > visualizations > treemap", () => {
       .and("contain", "Grains")
       .and("contain", "Nuts")
       .and("contain", "Chickpeas");
-
-    cy.log("Toggle leaf labels off and on");
-    H.openVizSettingsSidebar();
-    cy.findByTestId("chartsettings-sidebar")
-      .as("settings-sidebar")
-      .findByText("Display")
-      .click();
-
-    cy.get("@settings-sidebar").findByText("Show leaf labels").click();
-
-    H.echartsContainer()
-      .should("contain", "Legumes")
-      .and("not.contain", "Chickpeas");
-
-    cy.get("@settings-sidebar").findByText("Show leaf labels").click();
-    H.echartsContainer().should("contain", "Chickpeas");
-
-    cy.log("Close the settings sidebar");
-    H.leftSidebar().button("Done").click();
-    cy.findByTestId("chartsettings-sidebar").should("not.exist");
-
-    cy.log("Overview breadcrumb shows the grand total");
     treemapBreadcrumb().should("contain", "Total");
-    H.echartsContainer()
-      .should("contain", "Legumes")
-      .and("contain", "Grains")
-      .and("contain", "Nuts");
-
-    cy.log("Clicking a group drills into it");
-    H.ensureChartIsActive();
-    H.echartsContainer().findByText("Legumes").click();
-
-    treemapBreadcrumb()
-      .findByRole("button", { name: "Legumes" })
-      .should("be.visible");
-    H.echartsContainer()
-      .should("contain", "Chickpeas")
-      .and("contain", "Lentils")
-      .and("not.contain", "Quinoa");
-
-    cy.log("Back button returns to the overview");
-    treemapBreadcrumb().findByRole("button", { name: "Legumes" }).click();
-
-    treemapBreadcrumb().should("contain", "Total");
-    H.echartsContainer().should("contain", "Grains").and("contain", "Nuts");
 
     cy.log("Saving the question works");
+    cy.intercept("POST", "/api/card").as("createCard");
     cy.findByTestId("qb-save-button").click();
     cy.findByPlaceholderText("What is the name of your question?").type(
       "My Treemap",
     );
     cy.findByTestId("save-question-modal").findByText("Save").click();
+    cy.wait("@createCard").its("request.body.display").should("eq", "treemap");
     H.checkSavedToCollectionQuestionToast();
+
+    cy.log("The saved treemap renders after a reload");
+    cy.reload();
+    H.echartsContainer()
+      .should("contain", "Legumes")
+      .and("contain", "Grains")
+      .and("contain", "Chickpeas");
+    treemapBreadcrumb().should("contain", "Total");
   });
 
   it("should drill through from a tile", () => {

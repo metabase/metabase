@@ -92,6 +92,17 @@ describe("Admin Settings Routing - OSS", () => {
       expect(screen.queryByText(/Billing/)).not.toBeInTheDocument();
     });
 
+    it("shows the authentication page on the user provisioning route", async () => {
+      await setup({
+        isAdmin: true,
+        initialRoute: "/authentication/user-provisioning",
+      });
+      expect(
+        await screen.findByText(/Sign in with Google/i),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("User provisioning")).not.toBeInTheDocument();
+    });
+
     it.each(notFoundRoutes)(
       "should not find the $name enterprise route",
       async ({ path, testPattern }) => {

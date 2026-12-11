@@ -156,7 +156,7 @@ describe("TransformTestListPage", () => {
       screen.getAllByText(
         (_content, element) =>
           element?.textContent ===
-          "Create tests with the mb CLI or with remote sync.",
+          "Create tests with the mb CLI or with git integration.",
       ),
     ).not.toHaveLength(0);
     expect(screen.getByText("mb", { selector: "code" })).toBeInTheDocument();

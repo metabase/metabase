@@ -30,10 +30,13 @@
                                        (seq db-settings) (assoc :settings db-settings))
                   :model/Table table (assoc table :db_id (u/the-id db))]
      (let [update-operations (atom [])]
-       (mt/with-dynamic-fn-redefs [t2/update! (fn [model _pk-column id updates]
-                                                (doseq [id (updated-ids id)]
-                                                  (swap! update-operations conj [(name model) id updates]))
-                                                (count updates))]
+       (mt/with-dynamic-fn-redefs [t2/update! (fn
+                                                ([model _pk-column id updates]
+                                                 (doseq [id (updated-ids id)]
+                                                   (swap! update-operations conj [(name model) id updates]))
+                                                 (count updates))
+                                                ([_model _k1 _v1 _k2 _v2 & _more]
+                                                 0))]
          (sync-metadata/update-metadata!
           (driver.u/lib-database (:id db))
           table
@@ -234,6 +237,23 @@
            (updates-that-will-be-performed!
             (merge default-metadata {:database-partitioned false})
             (merge default-metadata {:database-partitioned true :id 9999999}))))))
+
+(deftest update-visibility-type-test
+  (testing "a visibility type from the warehouse that the Field already has is not written again"
+    (is (= []
+           (updates-that-will-be-performed!
+            (merge default-metadata {:visibility-type :details-only})
+            (merge default-metadata {:visibility-type :details-only :id 9999999})))))
+  (testing "metadata with no visibility type leaves the Field's visibility type as it is"
+    (is (= []
+           (updates-that-will-be-performed!
+            default-metadata
+            (merge default-metadata {:visibility-type :details-only :id 9999999})))))
+  (testing "a different visibility type from the warehouse is written"
+    (is (= [["Field" 9999999 {:visibility_type :details-only}]]
+           (updates-that-will-be-performed!
+            (merge default-metadata {:visibility-type :details-only})
+            (merge default-metadata {:visibility-type :normal :id 9999999}))))))
 
 (deftest update-nfc-path-test
   (testing "nil -> vector"

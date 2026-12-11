@@ -209,28 +209,32 @@
     (table metadata-providerable table-id)))
 
 (defn- editable-shape?
-  "`shape` is anything carrying `:stages` and optionally `:ctes` — the top-level query, a join, or a CTE body."
+  "`shape` is a query-like value — the top-level query, a CTE body, a set-op branch, or a join. A set-op is
+  editable iff every branch is; a pipeline is editable iff stage 0's source is reachable and every stage-join
+  and (recursive) set-op branch is editable. Sibling `:ctes` are walked regardless of shape."
   [query shape]
-  (let [{stages :stages, ctes :ctes} shape
-        {:keys [source-table source-card source-cte] :as stage0} (first stages)]
+  (let [{stages :stages, ctes :ctes, set-op :set-operation} shape]
     (boolean (and (when-let [{:keys [id]} (database query)]
                     (= (:database query) id))
-                  (or (and source-table (table query source-table))
-                      (and source-card  (card  query source-card))
-                      ;; Can't use `lib.cte/find-cte` here — it would create a require cycle via
-                      ;; `lib.cte` → `lib.metadata.calculation`'s dispatch registration → `lib.metadata`. The check is
-                      ;; just a presence test anyway, and the walk below visits every CTE body so an inherited CTE
-                      ;; gets validated when we recurse into it.
-                      (and source-cte   (some #(= (:lib/uuid %) source-cte) ctes))
-                      (and
-                       (= (:lib/type stage0) :mbql.stage/native)
-                       ;; Couldn't import and use `lib.native/has-write-permissions` here due to a circular dependency
-                       ;; TODO Find a way to unify has-write-permissions and this function?
-                       (= :write (:native-permissions (database query)))))
-                  (every? #(editable-shape? query %)
-                          (concat
-                           (map :query ctes)
-                           (for [a-stage stages, a-join (:joins a-stage)] a-join)))))))
+                  (if set-op
+                    (every? #(editable-shape? query %) (:branches set-op))
+                    (let [{:keys [source-table source-card source-cte] :as stage0} (first stages)]
+                      (and (or (and source-table (table query source-table))
+                               (and source-card  (card  query source-card))
+                               ;; Can't use `lib.cte/find-cte` here — it would create a require cycle via
+                               ;; `lib.cte` → `lib.metadata.calculation`'s dispatch registration → `lib.metadata`.
+                               ;; The check is just a presence test anyway, and the walk below visits every CTE body
+                               ;; so an inherited CTE gets validated when we recurse into it.
+                               (and source-cte   (some #(= (:lib/uuid %) source-cte) ctes))
+                               (and
+                                (= (:lib/type stage0) :mbql.stage/native)
+                                ;; Couldn't import and use `lib.native/has-write-permissions` here due to a circular
+                                ;; dependency
+                                ;; TODO Find a way to unify has-write-permissions and this function?
+                                (= :write (:native-permissions (database query)))))
+                           (every? #(editable-shape? query %)
+                                   (for [a-stage stages, a-join (:joins a-stage)] a-join)))))
+                  (every? #(editable-shape? query (:query %)) ctes)))))
 
 (mu/defn editable? :- :boolean
   "Given a query, returns whether it is considered editable.

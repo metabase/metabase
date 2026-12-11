@@ -91,9 +91,11 @@ Search for a person and look for an icon beside their name.
 
 The type of user is set when the account is first created: if you create a user in Metabase, but that person then logs in via Google or some other form of SSO, the latter's icon will _not_ show up next to their name.
 
-## Signing in via SSO disables your password login
+## Signing in via SSO keeps your password login
 
-If someone who had originally set up a Metabase account with a username and password first signs in via SSO, Metabase links their account to the SSO provider. The person will no longer be able to sign in with their username and password; they'll only be able to sign in via SSO. If you need to restore password authentication for an account, [contact support](https://www.metabase.com/help-premium).
+If someone who had originally set up a Metabase account with an email and password signs in via SSO, Metabase links their account to the SSO provider and keeps their password. They can sign in with either their password or SSO, unless an admin [turns off password logins](./changing-password-complexity.md#disable-password-logins). If they've signed in with their password at least once, they can also change and reset their password.
+
+Accounts first created via SSO don't have passwords. People with these accounts sign in via SSO. While that SSO method is turned on, they can't reset their password, and admins can't set a password or create a reset link for them.
 
 ## Resetting someone’s password
 

@@ -7,6 +7,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.request.core :as request]
    [metabase.util.date-2 :as u.date]
@@ -67,6 +68,49 @@
      :limit  limit
      :offset offset
      :total  (data-testing.db/test-run-count filters)}))
+
+(defn- can-read-rows-of-database?
+  "Whether the current user sees every row of the Database `database-id`: unrestricted view-data, no sandbox, no
+  connection impersonation."
+  [database-id]
+  (and (perms/at-least-as-permissive? :perms/view-data
+                                      (get (perms/every-table-in-database-permissions-for-user
+                                            (perms/user-info api/*current-user-id*) :perms/view-data [database-id])
+                                           database-id)
+                                      :unrestricted)
+       (not (perms/sandboxed-user-for-db? database-id))
+       (not (perms/impersonation-enforced-for-db? database-id))))
+
+(mu/defn- can-read-result? :- :boolean
+  "Whether the current user may read the stored result of `run`, a run of `saved-test`.
+
+  The result can hold rows that no data permission limited. So it goes to an admin, and to the user who started the
+  run while they may still run the test and see every row of the Database the run recorded, its `:database_id`. A run
+  with no `:database_id` is admin-only."
+  [run        :- ::data-testing.schema/stored-data-test-run
+   saved-test :- ::data-testing.schema/saved-test]
+  (boolean
+   (or (mi/superuser?)
+       (and (some? (:initiated_by run))
+            (= (:initiated_by run) api/*current-user-id*)
+            (mi/can-query? (t2/hydrate saved-test :can_query))
+            (some-> (:database_id run) can-read-rows-of-database?)))))
+
+(api.macros/defendpoint :get "/:id" :- ::data-testing.schema/data-test-run.detail
+  "Get a run with the user who started it and its stored result. The caller needs read access to the run's test. The
+  run of a deleted test is not found.
+
+  `:result` is nil and `:can_read_result` false unless the caller may see the result."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (let [{test-type :test_type, test-id :test_id, :as run} (api/check-404 (data-testing.db/test-run id))
+        model                                             (:model (data-testing.test-type/spec test-type))]
+    (api/check-404 (and model test-id))
+    (let [readable? (can-read-result? run (api/read-check model test-id))]
+      (-> (api/check-404 (data-testing.db/test-run-detail test-type test-id id readable?))
+          (t2/hydrate :initiated_by_user)
+          (cond-> (not readable?) (assoc :result nil))
+          (assoc :can_read_result readable?)))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/data-test-run` routes."

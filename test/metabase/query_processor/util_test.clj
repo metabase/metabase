@@ -35,3 +35,19 @@
                           :query-hash  (byte-array [1 2 3 4])
                           :card-id     10
                           :context     :question}))))))
+
+(deftest ^:parallel query->remark-data-compiled-from-mbql-test
+  (testing "A query compiled from MBQL reaches the driver as a native query; its query type is still MBQL"
+    (let [original-stages (:stages (venues-query))]
+      (testing "in the MBQL 5 shape"
+        (is (=? {:query-type "MBQL"}
+                (qp.util/query->remark-data
+                 (-> (lib/native-query meta/metadata-provider "SELECT * FROM VENUES")
+                     (assoc :qp/original-stages original-stages))))))
+      (testing "in the legacy shape, for a driver that does not support :mbql-5-native-query-execution"
+        (is (=? {:query-type "MBQL"}
+                (qp.util/query->remark-data
+                 {:database           (meta/id)
+                  :type               :native
+                  :native             {:query "SELECT * FROM VENUES"}
+                  :qp/original-stages original-stages})))))))

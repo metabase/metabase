@@ -19,7 +19,7 @@ import {
 } from "__support__/ui";
 import { useListDatabasesQuery } from "metabase/api";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import { CSVPanel } from "metabase/nav/containers/MainNavbar/MainNavbarContainer/AddDataModal/Panels/CSVPanel";
+import { CSVPanel } from "metabase/nav/components/AddDataModal/Panels/CSVPanel";
 import type {
   Database,
   ICloudAddOnProduct,

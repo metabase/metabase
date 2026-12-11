@@ -24,8 +24,10 @@ import type {
   ClickBehavior,
   ClickBehaviorParameterMapping,
   ClickBehaviorSource,
+  DashboardCard,
   ParameterValueOrArray,
 } from "metabase-types/api";
+import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
 import { getStructuredQuestionUrlWithParameters } from "./question-url";
 import type {
@@ -197,6 +199,12 @@ export function getClickBehavior(
     ? settings.column?.(clicked.column)
     : undefined;
 
+  if (dashcard && isObjectDetailDashCard(dashcard)) {
+    return hasStoredCardClickBehavior(dashcard)
+      ? settings.click_behavior
+      : columnSettings?.click_behavior;
+  }
+
   if (dashcard) {
     return hasColumnLevelClickBehavior(dashcard)
       ? columnSettings?.click_behavior
@@ -205,6 +213,22 @@ export function getClickBehavior(
 
   // Standalone SDK questions can have column links without a dashboard card.
   return columnSettings?.click_behavior || settings.click_behavior;
+}
+
+function isObjectDetailDashCard(dashcard: DashboardCard) {
+  return (
+    !isVisualizerDashboardCard(dashcard) && dashcard.card.display === "object"
+  );
+}
+
+function hasStoredCardClickBehavior({
+  card,
+  visualization_settings,
+}: DashboardCard) {
+  return (
+    visualization_settings?.click_behavior != null ||
+    card.visualization_settings?.click_behavior != null
+  );
 }
 
 export function getClickBehaviorData(

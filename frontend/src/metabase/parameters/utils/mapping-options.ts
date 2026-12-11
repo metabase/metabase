@@ -274,6 +274,7 @@ export function getMappingOptionByTarget(
   target?: ParameterTarget | null,
   question?: Question,
   parameter?: Parameter,
+  opts?: GetParameterMappingOptionsOpts,
 ): ParameterMappingOption | undefined {
   if (!target) {
     return;
@@ -294,7 +295,7 @@ export function getMappingOptionByTarget(
     return undefined;
   }
 
-  const { query, columns } = getParameterColumns(question, parameter);
+  const { query, columns } = getParameterColumns(question, parameter, opts);
   const stageCount = Lib.stageCount(query);
   const lastStageIndex = stageCount - 1;
   const stageIndex = getStageIndexFromTarget(target) ?? lastStageIndex;

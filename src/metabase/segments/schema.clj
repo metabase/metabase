@@ -11,8 +11,9 @@
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema]))
 
-(mr/def ::definition
-  "Schema for a segment's `:definition`; accepts a full MBQL query, converting legacy MBQL on decode."
+(mr/def ::segment.definition
+  "The `:definition` column of a Segment, decoded: a single-stage query with a source table and filters only, converting
+  legacy MBQL on decode."
   [:schema
    {:description (deferred-tru "value must be a valid MBQL query with a source table and filters.")}
    [:and
@@ -29,10 +30,6 @@
             (empty? (lib/aggregations query))
             (empty? (lib/order-bys query))
             (nil? (lib/current-limit query))))]]])
-
-(mr/def ::segment.definition
-  "The `:definition` column of a Segment, decoded."
-  ::lib-be.schema/maybe-legacy-query)
 
 (mr/def ::segment.name
   ms/NonBlankString)
@@ -79,8 +76,9 @@
     [:definition ::segment.definition]]])
 
 (mr/def ::external-segment
-  "A Segment as serialization writes it, with portable references in place of ids."
-  [:schema {:registry lib-be.schema/external-registry}
+  "A Segment as serialization writes it, with portable references in place of ids, whose definition an import checks
+  against [[::segment.definition]] once its references resolve."
+  [:schema {:registry (assoc lib-be.schema/external-registry ::segment.definition ::lib-be.schema/maybe-legacy-query)}
    [:merge
     [:select-keys ::segment [:name :points_of_interest :archived :caveats :description :entity_id
                              :show_in_getting_started :creator_id :definition]]

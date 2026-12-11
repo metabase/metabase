@@ -31,9 +31,9 @@ import { CliAnalyticsSectionLayout } from "metabase-enterprise/monitor/ai-auditi
 import { CliCallsPage } from "metabase-enterprise/monitor/ai-auditing/cli-analytics/components/CliCallsPage";
 import { McpAnalyticsSectionLayout } from "metabase-enterprise/monitor/ai-auditing/mcp-analytics/components/McpAnalyticsSectionLayout";
 import { McpEventsPage } from "metabase-enterprise/monitor/ai-auditing/mcp-analytics/components/McpEventsPage";
-import { AUDIT_DB_ID } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/constants";
 import { ApiKeyUsageEventsPage } from "metabase-enterprise/monitor/api-key-usage/components/ApiKeyUsageEventsPage";
 import { ApiKeyUsageSectionLayout } from "metabase-enterprise/monitor/api-key-usage/components/ApiKeyUsageSectionLayout";
+import { AUDIT_DB_ID } from "metabase-enterprise/monitor/constants";
 import * as Lib from "metabase-lib";
 import type { Dataset, Field, Table } from "metabase-types/api";
 import {

@@ -2,6 +2,7 @@
   "Shared polling infrastructure for appdb and memory mq backends:
   time-gated execution and polling thread lifecycle."
   (:require
+   [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
    (java.util.concurrent Future)))
@@ -9,16 +10,16 @@
 (set! *warn-on-reflection* true)
 
 (defn periodically!
-  "Runs `f` at most once per `interval-ms`. Uses `state-atom` (an atom holding a long timestamp)
-   to track the last run time. Catches and logs exceptions using `label` for context."
+  "Runs `f` at most once per `interval-ms`.
+  Keeps the next run's [[u/deadline-in]] deadline in `state-atom`, which holds nil before the first run.
+  Catches and logs exceptions from `f`, with `label` for context."
   [state-atom interval-ms label f]
-  (let [now (System/currentTimeMillis)]
-    (when (> (- now @state-atom) interval-ms)
-      (reset! state-atom now)
-      (try
-        (f)
-        (catch Exception e
-          (log/error (str "Error in " label ":") (ex-message e)))))))
+  (when (u/deadline-passed? @state-atom)
+    (reset! state-atom (u/deadline-in interval-ms))
+    (try
+      (f)
+      (catch Exception e
+        (log/error (str "Error in " label ":") (ex-message e))))))
 
 (def ^:private active-poll-states
   "Set of poll states that currently have a running polling thread."

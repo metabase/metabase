@@ -3,6 +3,7 @@
    [clojure.test :refer [deftest is testing]]
    [metabase.oauth-server.task.cleanup-expired-tokens :as cleanup]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -11,7 +12,7 @@
 
 (deftest cleanup-expired-tokens-test
   (mt/with-empty-h2-app-db!
-    (let [now                    (System/currentTimeMillis)
+    (let [now                    (u/now-epoch-ms)
           past-ms                (- now 60000)
           future-ms              (+ now 3600000)
           client-id              (uuid)

@@ -12,47 +12,89 @@
    [metabase.test :as mt]
    [metabase.test.data.dataset-definitions :as defs]))
 
+(deftest ^:parallel assign-cte-names-walks-set-op-branches-test
+  (let [branch (fn [] (lib/append-stage (lib.tu/venues-query)))
+        set-op (lib/union-all [(branch) (branch)])]
+    (testing "stages inside each set-op branch get ::cte-name assigned"
+      ;; Two branches × first compiled stage per branch = at least 2 named stages.
+      (is (<= 2 (count (filter ::sql.qp/cte-name
+                               (#'sql.qp/all-stages (#'sql.qp/assign-cte-names set-op)))))))))
+
+(deftest ^:parallel all-stages-collection-test
+  (let [venues lib.tu/venues-query]
+    (testing "top-level stages + their joins' stages"
+      ;; 1 outer stage + 1 stage inside a join = 2 reachable stages.
+      (let [q    (venues)
+            j    (venues)
+            join (lib/join-clause j
+                                  [(lib/= (first (lib/orderable-columns q))
+                                          (first (lib/orderable-columns j)))])
+            q    (lib/join q join)]
+        (is (= 2 (count (#'sql.qp/all-stages q))))))
+    (testing "stages inside a CTE body"
+      ;; wrap-as-cte makes an outer stage reading the CTE; the CTE body has 1 stage.
+      (let [q (lib/wrap-as-cte (venues) "venues_cte")]
+        (is (= 2 (count (#'sql.qp/all-stages q))))))
+    (testing "stages inside a set-op branch"
+      ;; 0 outer stages (set-op has no :stages) + 1 stage per branch = 2 reachable stages.
+      (let [q (lib/union-all [(venues) (venues)])]
+        (is (= 2 (count (#'sql.qp/all-stages q))))))))
+
 (deftest ^:parallel all-user-ctes-collection-test
-  (let [cte (fn [cte-name & {:keys [ctes stages]}]
+  (let [cte (fn [cte-name & {:keys [ctes stages set-operation]}]
               {:lib/type :mbql/cte
                :lib/uuid cte-name       ; unique in this test
                :cte-name cte-name
-               :query    (cond-> {:lib/type :mbql/query, :stages (or stages [])}
-                           ctes (assoc :ctes ctes))})
+               :query    (cond-> {:lib/type :mbql/query}
+                           stages        (assoc :stages stages)
+                           ctes          (assoc :ctes ctes)
+                           set-operation (assoc :set-operation set-operation))})
+        q (fn [& {:keys [ctes stages set-operation]}]
+            (cond-> {}
+              ctes          (assoc :ctes ctes)
+              stages        (assoc :stages stages)
+              set-operation (assoc :set-operation set-operation)))
         all-user-ctes @#'sql.qp/all-user-ctes]
     (testing "flat list of top-level CTEs — order preserved"
       (let [a (cte "a")
             b (cte "b")]
         (is (= ["a" "b"]
-               (mapv :cte-name (all-user-ctes [a b] []))))))
+               (mapv :cte-name (all-user-ctes (q :ctes [a b])))))))
     (testing "CTEs nested inside another CTE's body are discovered and come before their parent"
       (let [inner (cte "inner")
             outer (cte "outer" :ctes [inner])]
         (is (= ["inner" "outer"]
-               (mapv :cte-name (all-user-ctes [outer] []))))))
+               (mapv :cte-name (all-user-ctes (q :ctes [outer])))))))
     (testing "transitive nesting: deepest-first"
       (let [z (cte "z")
             y (cte "y" :ctes [z])
             x (cte "x" :ctes [y])]
         (is (= ["z" "y" "x"]
-               (mapv :cte-name (all-user-ctes [x] []))))))
+               (mapv :cte-name (all-user-ctes (q :ctes [x])))))))
     (testing "CTEs attached to joins in the top stages are discovered"
       (let [in-join (cte "in_join")
             stages  [{:joins [{:lib/type :mbql/join, :ctes [in-join]}]}]]
         (is (= ["in_join"]
-               (mapv :cte-name (all-user-ctes [] stages))))))
+               (mapv :cte-name (all-user-ctes (q :stages stages)))))))
     (testing "CTEs attached to joins inside a CTE body are discovered"
       (let [deep        (cte "deep")
             body-stages [{:joins [{:lib/type :mbql/join, :ctes [deep]}]}]
             parent      (cte "parent" :stages body-stages)]
         (is (= ["deep" "parent"]
-               (mapv :cte-name (all-user-ctes [parent] []))))))
+               (mapv :cte-name (all-user-ctes (q :ctes [parent])))))))
     (testing "duplicate uuid reached via multiple paths appears once"
       (let [shared (cte "shared")
             branch (cte "branch" :ctes [shared]) ; shared via body of branch (deepest)
             stages [{:joins [{:lib/type :mbql/join, :ctes [shared]}]}]]
         (is (= ["shared" "branch"]
-               (mapv :cte-name (all-user-ctes [branch] stages))))))))
+               (mapv :cte-name (all-user-ctes (q :ctes [branch] :stages stages)))))))
+    (testing "CTEs inside a set-op branch's body are discovered"
+      (let [in-branch (cte "in_branch")
+            branch-1  (q :ctes [in-branch] :stages [{:source-cte "in_branch"}])
+            branch-2  (q :stages [])]
+        (is (= ["in_branch"]
+               (mapv :cte-name
+                     (all-user-ctes (q :set-operation {:op :union-all, :branches [branch-1 branch-2]})))))))))
 
 (deftest ^:parallel wrap-as-cte-compile-and-run-test
   (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes], :+parent :sql})

@@ -441,6 +441,37 @@
                                     [3 "Artisan"]]}
                         (mt/user-http-request :crowberto :get 200 (format "field/%d/values" (mt/id :venues :category_id))))))))))
 
+(deftest field-values-requests-share-in-flight-scan-test
+  (testing "GET /api/field/:id/values requests made while the values of the Field are being fetched wait on that fetch instead of each scanning the warehouse again (#66342)"
+    (mt/test-driver :h2
+      (mt/with-temp-copy-of-db
+        (let [field-id             (mt/id :categories :name)
+              scans                (atom 0)
+              started              (promise)
+              release              (promise)
+              real-distinct-values (mt/original-fn #'field-values/distinct-values)
+              request              #(mt/user-http-request :crowberto :get 200 (format "field/%d/values" field-id))]
+          (mt/user-http-request :crowberto :post 200 (format "field/%d/discard_values" field-id))
+          (mt/with-dynamic-fn-redefs [field-values/distinct-values (fn [field]
+                                                                     (swap! scans inc)
+                                                                     (deliver started true)
+                                                                     @release
+                                                                     (real-distinct-values field))]
+            (try
+              (let [first-request (future (request))]
+                (is (true? (deref started 30000 ::timed-out)))
+                (let [later-requests (doall (repeatedly 3 #(future (request))))]
+                  (testing "no request returns while the scan is running"
+                    (is (every? #{::waiting} (map #(deref % 1000 ::waiting) later-requests))))
+                  (deliver release true)
+                  (is (=? (repeat 4 {:field_id field-id, :values seq})
+                          (map #(deref % 30000 ::timed-out) (cons first-request later-requests))))
+                  (is (= 1 @scans))
+                  (testing "the fetched values are saved"
+                    (is (seq (:values (t2/select-one :model/FieldValues :field_id field-id :type :full)))))))
+              (finally
+                (deliver release true)))))))))
+
 (def ^:private list-field {:name "Field Test", :base_type :type/Integer, :has_field_values "list"})
 
 (deftest update-field-values-no-human-readable-values-test
@@ -670,6 +701,17 @@
       (is (= "Target field must belong to the same database"
              (-> (create-dimension-via-API! (:id field1)
                                             {:name "test dim" :type "external" :human_readable_field_id (:id field2)}
+                                            :expected-status-code 400)
+                 :errors vals first))))))
+
+(deftest dimension-human-readable-field-missing-test
+  (testing "POST /api/field/:id/dimension rejects human_readable_field_id of a Field that does not exist"
+    (mt/with-temp [:model/Database db1    {:name "db1" :engine :h2}
+                   :model/Table    table1 {:schema "PUBLIC" :name "t1" :db_id (:id db1)}
+                   :model/Field    field1 {:name "Field 1" :table_id (:id table1) :base_type :type/Integer}]
+      (is (= "Invalid target field"
+             (-> (create-dimension-via-API! (:id field1)
+                                            {:name "test dim" :type "external" :human_readable_field_id Integer/MAX_VALUE}
                                             :expected-status-code 400)
                  :errors vals first))))))
 
@@ -1082,6 +1124,28 @@
         (is (= {:status "success"}
                (mt/user-http-request :crowberto :post 200 (format "field/%d/discard_values" fid))))
         (is (not (t2/exists? :model/FieldValues :id fv)))))))
+
+(deftest update-unrelated-property-keeps-custom-mapping-test
+  (testing "PUT /api/field/:id keeps the internal dimension and human-readable values of a field"
+    (mt/with-temp
+      [:model/Database    db    {:name "field-db" :engine :h2}
+       :model/Table       table {:schema "PUBLIC" :name "reviews" :db_id (:id db)}
+       :model/Field       field {:name "RATING" :display_name "Rating" :table_id (:id table)
+                                 :base_type :type/Integer :semantic_type :type/Score}
+       :model/FieldValues _fv   {:field_id (:id field) :values [1 2] :human_readable_values ["Bad" "Good"]}
+       :model/Dimension   _dim  {:field_id (:id field) :name "Rating" :type :internal}]
+      (let [update-field! #(mt/user-http-request :crowberto :put 200 (format "field/%d" (:id field)) %)]
+        (testing "description update response"
+          (is (=? {:dimensions [{:type "internal"}]}
+                  (update-field! {:description "The rating a user left"}))))
+        (testing "display name update response"
+          (is (=? {:dimensions [{:type "internal"}]}
+                  (update-field! {:display_name "Stars"}))))
+        (testing "persisted after the updates"
+          (is (=? {:type :internal}
+                  (dimension-for-field (:id field))))
+          (is (= ["Bad" "Good"]
+                 (t2/select-one-fn :human_readable_values :model/FieldValues :field_id (:id field)))))))))
 
 (deftest update-field-in-worktree-test
   (when config/ee-available?

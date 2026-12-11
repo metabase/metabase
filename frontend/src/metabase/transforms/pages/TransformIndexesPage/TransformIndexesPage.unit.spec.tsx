@@ -32,6 +32,7 @@ import {
   createMockCollection,
   createMockDatabase,
   createMockRequestableIndexes,
+  createMockTable,
   createMockTableIndexEntry,
   createMockTableIndexRequest,
   createMockTokenFeatures,
@@ -59,6 +60,7 @@ function setup({
     id: 1,
     name: "Test Transform",
     source: QUERY_SOURCE,
+    requestable_indexes: createMockRequestableIndexes(),
   }),
   indexes = [],
   users = [],
@@ -260,7 +262,7 @@ describe("TransformIndexesPage", () => {
     await waitForLoaderToBeRemoved();
 
     expect(screen.getByText("idx_city_country")).toBeInTheDocument();
-    expect(screen.getByText("btree")).toBeInTheDocument();
+    expect(screen.getByText("B-Tree")).toBeInTheDocument();
     expect(screen.getByText("City name, Country")).toBeInTheDocument();
     expect(screen.getByText("Managed")).toBeInTheDocument();
     expect(screen.getByText("Pending")).toBeInTheDocument();
@@ -310,6 +312,32 @@ describe("TransformIndexesPage", () => {
 
     expect(
       screen.queryByRole("button", { name: "Create index" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says database does not support indexes instead of offering to create one", async () => {
+    setup({
+      transform: createMockTransform({
+        id: 1,
+        source: QUERY_SOURCE,
+        table: createMockTable(),
+        requestable_indexes: null,
+      }),
+    });
+    await waitForLoaderToBeRemoved();
+
+    expect(
+      screen.getByText(
+        "This database doesn't support indexes on transform tables.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Create index" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Index the key columns of your transforms to make them faster and more efficient.",
+      ),
     ).not.toBeInTheDocument();
   });
 

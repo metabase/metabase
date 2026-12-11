@@ -33,6 +33,7 @@
    [metabase.activity-feed.collection-recent-views]
    [metabase.activity-feed.db :as activity-feed.db]
    [metabase.activity-feed.recent-views.spec :as recent-views.spec]
+   [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.batch-processing.core :as grouper]
    [metabase.config.core :as config]
@@ -167,7 +168,8 @@
      [:id [:int {:min 1}]]
      [:name :string]
      [:description [:maybe :string]]
-     [:model [:enum :dataset :card :metric :dashboard :collection :table :document]]
+     [:model [:enum :dataset :card :metric :dashboard :collection :table
+              :product-analysis :document]]
      [:can_write :boolean]
      [:timestamp :string]]
     ;; database_id was commented out below because this schema was not actually being used correctly
@@ -180,6 +182,10 @@
              #_[:database_id :int]
              [:parent_collection ::pc]
              [:moderated_status ::verified]]]
+     [:product-analysis [:map
+                         [:display :string]
+                         [:parent_collection ::pc]
+                         [:moderated_status ::verified]]]
      [:dataset [:map
                 #_[:database_id :int]
                 [:parent_collection ::pc]
@@ -338,12 +344,13 @@
 
 (mu/defn update-users-recent-views-of-each!
   "Updates the RecentViews table for a given user with a new view of each of the `model` rows with `model-ids`, and
-  prunes old views, together."
+  prunes old views, together. While an admin previews the app as someone, nothing is saved."
   [user-id   :- [:maybe ms/PositiveInt]
    model     :- [:enum :model/Card :model/Table :model/Dashboard :model/Collection :model/Document]
    model-ids :- [:sequential ms/PositiveInt]
    context   :- [:enum :view :selection]]
-  (when user-id
+  ;; a preview's views would change the person's Recents and search
+  (when (and user-id (not api/*previewing-admin-id*))
     (grouper/submit-all! @recent-views-queue (for [model-id model-ids]
                                                {:user-id   user-id
                                                 :model     model

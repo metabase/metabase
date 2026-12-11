@@ -2,6 +2,12 @@ name: Driver Tests
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-drivers
@@ -18,6 +24,14 @@ env:
   PROFILE_TESTS: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: drivers.yml
+      map: ${{ inputs.runner-map }}
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
@@ -26,9 +40,9 @@ jobs:
   # This job determines which driver tests should run based on PR context.
   # All decision logic is consolidated in mage driver-decisions.
   determine-driver-skips:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - determine-driver-skips'] }}
     timeout-minutes: 10
     outputs:
       # All driver run decisions (from mage driver-decisions)
@@ -56,7 +70,7 @@ jobs:
       vertica-should-run: ${{ steps.driver-decisions.outputs.vertica-should-run }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       - name: Fetch base branch
@@ -98,9 +112,9 @@ jobs:
         shell: bash
 
   be-tests-athena-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.athena-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-athena-ee'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -120,7 +134,7 @@ jobs:
       MB_ATHENA_TEST_WITHOUT_GET_TABLE_METADATA_SECRET_KEY: ${{ secrets.MB_ATHENA_TEST_WITHOUT_GET_TABLE_METADATA_SECRET_KEY }}
     name: Athena Driver Tests ${{ matrix.runner-index }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test Athena driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -136,9 +150,9 @@ jobs:
         artifact-suffix: runner-${{ matrix.runner-index }}
 
   be-tests-bigquery-cloud-sdk-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.bigquery-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-bigquery-cloud-sdk-ee'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -156,7 +170,7 @@ jobs:
       MB_BIGQUERY_CLOUD_SDK_TEST_SERVICE_ACCOUNT_JSON_ROUTING: ${{ secrets.MB_BIGQUERY_CLOUD_SDK_TEST_SERVICE_ACCOUNT_JSON_ROUTING }}
     name: BigQuery Driver Tests ${{ matrix.runner-index }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test BigQuery Cloud SDK driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -173,9 +187,9 @@ jobs:
         artifact-suffix: runner-${{ matrix.runner-index }}
 
   be-tests-bigquery-transforms-python-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.bigquery-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-bigquery-transforms-python-ee'] }}
     timeout-minutes: 30
     env:
       CI: 'true'
@@ -189,7 +203,7 @@ jobs:
       MB_BIGQUERY_CLOUD_SDK_TEST_SERVICE_ACCOUNT_JSON_ROUTING: ${{ secrets.MB_BIGQUERY_CLOUD_SDK_TEST_SERVICE_ACCOUNT_JSON_ROUTING }}
     name: BigQuery Transforms Python Tests
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Setup python-runner
       uses: ./.github/actions/setup-python-runner
       with:
@@ -211,9 +225,9 @@ jobs:
         logs-artifact-suffix: transforms-python
 
   be-tests-clickhouse-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.clickhouse-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-clickhouse-ee'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -236,7 +250,7 @@ jobs:
       MB_CLICKHOUSE_TEST_NGINX_PORT: 8127
     name: Clickhouse ${{ matrix.job.name }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Setup python-runner
       if: ${{ matrix.job.needs-python-runner == true }}
       uses: ./.github/actions/setup-python-runner
@@ -273,9 +287,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }}
 
   be-tests-druid-jdbc-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.druid-jdbc-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-druid-jdbc-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -289,7 +303,7 @@ jobs:
           CLUSTER_SIZE: nano-quickstart
     name: Druid (JDBC)
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test Druid JDBC driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -300,9 +314,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-databricks-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.databricks-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-databricks-ee'] }}
     timeout-minutes: 50
     permissions:
       id-token: write
@@ -343,7 +357,7 @@ jobs:
           fi
           echo "MB_DATABRICKS_TEST_${name}=${!var}" >> "$GITHUB_ENV"
         done
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test Databricks driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -360,15 +374,15 @@ jobs:
         artifact-suffix: runner-${{ matrix.runner-index }}
 
   be-tests-h2:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.h2-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-h2'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
     name: H2
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test H2 driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -379,15 +393,15 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-h2-oss:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.h2-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-h2-oss'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
     name: H2 (OSS)
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test H2 driver (OSS)
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -399,10 +413,11 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-mysql-mariadb:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mysql-mariadb-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mysql-mariadb'] }}
     # On slow runners MySQL Driver Tests run past 40 minutes and time out a few namespaces short of the end.
+    # `job-timeout-minutes` below must match.
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -501,7 +516,7 @@ jobs:
     # "be-tests-mariadb-10-2-ee (0)"
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Setup python-runner
         if: ${{ matrix.job.needs-python-runner == true }}
         uses: ./.github/actions/setup-python-runner
@@ -513,6 +528,7 @@ jobs:
         with:
           junit-name: ${{ matrix.version.junit-name }}
           artifact-suffix: ${{ matrix.version.name }}-${{ matrix.job.name }}
+          job-timeout-minutes: 50
           test-args: >-
             ${{ matrix.job.test-args }}
             :exclude-tags '[ ${{ matrix.job.exclude-tag }} ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]'
@@ -524,9 +540,9 @@ jobs:
           logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-mongo:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -562,7 +578,7 @@ jobs:
           MONGO_INITDB_ROOT_PASSWORD: metasample123
     name: ${{ matrix.version.name }} ${{ matrix.job.name }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Setup python-runner
       if: ${{ matrix.job.needs-python-runner == true }}
       uses: ./.github/actions/setup-python-runner
@@ -583,9 +599,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-mongo-ssl:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-ssl-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo-ssl'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -602,7 +618,7 @@ jobs:
       MB_TEST_MONGO_REQUIRES_SSL: true
     name: "${{ matrix.version.name }} (SSL)"
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Spin up Mongo docker container
         run: >-
           docker run -d
@@ -638,9 +654,9 @@ jobs:
             :only-tags [:mb/driver-tests]
 
   be-tests-mongo-sharded-cluster-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-sharded-cluster-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo-sharded-cluster-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -652,7 +668,7 @@ jobs:
           - "27017:17017"
     name: MongoDB Sharded Cluster
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test MongoDB driver (Sharded cluster)
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -662,9 +678,9 @@ jobs:
           :only metabase.driver.mongo.sharded-cluster-test
 
   be-tests-motherduck-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.motherduck-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-motherduck-ee'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -676,7 +692,7 @@ jobs:
       MB_MOTHERDUCK_TEST_TOKEN: ${{ secrets.MB_MOTHERDUCK_TEST_TOKEN }}
     name: MotherDuck Driver Tests ${{ matrix.runner-index }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test MotherDuck driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -692,9 +708,9 @@ jobs:
         artifact-suffix: runner-${{ matrix.runner-index }}
 
   be-tests-motherduck-upload-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.motherduck-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-motherduck-upload-ee'] }}
     timeout-minutes: 30
     env:
       CI: 'true'
@@ -702,7 +718,7 @@ jobs:
       MB_MOTHERDUCK_TEST_TOKEN: ${{ secrets.MB_MOTHERDUCK_TEST_TOKEN }}
     name: MotherDuck Upload Tests
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test MotherDuck driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -714,9 +730,9 @@ jobs:
         artifact-suffix: upload
 
   be-tests-motherduck-transforms-python-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.motherduck-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-motherduck-transforms-python-ee'] }}
     timeout-minutes: 30
     env:
       CI: 'true'
@@ -724,7 +740,7 @@ jobs:
       MB_MOTHERDUCK_TEST_TOKEN: ${{ secrets.MB_MOTHERDUCK_TEST_TOKEN }}
     name: MotherDuck Transforms Python Tests
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Setup python-runner
       uses: ./.github/actions/setup-python-runner
       with:
@@ -747,9 +763,9 @@ jobs:
         logs-artifact-suffix: motherduck-transforms-python
 
   be-tests-oracle:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.oracle-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-oracle'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -802,7 +818,7 @@ jobs:
           - "1521:${{ matrix.version.port }}"
     name: ${{ matrix.version.name }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test ${{ matrix.version.name }}
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -814,9 +830,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-postgres:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.postgres-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-postgres'] }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -889,7 +905,7 @@ jobs:
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Setup python-runner
         if: ${{ matrix.job.needs-python-runner == true }}
         uses: ./.github/actions/setup-python-runner
@@ -915,9 +931,9 @@ jobs:
   # the app DB and the warehouse, so impersonation runs for real. Not in `drivers-tests-result`: the
   # Java backend is opt-in, so this job reports but does not gate merges.
   be-tests-postgres-sqlglot-java:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.postgres-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-postgres-sqlglot-java'] }}
     timeout-minutes: 50
     name: "Postgres sqlglot-java Parser Tests"
     env:
@@ -940,7 +956,7 @@ jobs:
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Test Postgres sqlglot-java Parser Tests
         uses: ./.github/actions/test-driver
         with:
@@ -962,9 +978,9 @@ jobs:
             :exclude-tags '[:mb/old-migrations-test :mb/transforms-python-test]'
 
   be-tests-presto-jdbc-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.presto-jdbc-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-presto-jdbc-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -986,7 +1002,7 @@ jobs:
         env:
           JAVA_TOOL_OPTIONS: "-Xmx2g"
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - uses: ./.github/actions/await-port
       with:
          port: ${{ env.MB_PRESTO_JDBC_TEST_PORT }}
@@ -1022,9 +1038,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-redshift-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.redshift-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-redshift-ee'] }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -1095,7 +1111,7 @@ jobs:
       MB_REDSHIFT_TEST_PASSWORD: ${{ secrets.MB_REDSHIFT_TEST_PASSWORD }}
     name: ${{ matrix.job.name }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Setup python-runner
       if: ${{ matrix.job.needs-python-runner == true }}
       uses: ./.github/actions/setup-python-runner
@@ -1118,9 +1134,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }}
 
   be-tests-snowflake-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.snowflake-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-snowflake-ee'] }}
     timeout-minutes: 40
     permissions:
       # Required to mint a GitHub Actions OIDC token for the Snowflake WIF live test.
@@ -1177,7 +1193,7 @@ jobs:
       MB_SNOWFLAKE_TEST_OAUTH_CC_SCOPE:             default-m2m-resource-server-c8qxtq/read
     name: Snowflake Driver Tests ${{ matrix.runner-index }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test Snowflake driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -1194,9 +1210,9 @@ jobs:
         artifact-suffix: runner-${{ matrix.runner-index }}
 
   be-tests-snowflake-upload-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.snowflake-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-snowflake-upload-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1219,7 +1235,7 @@ jobs:
       MB_SNOWFLAKE_TEST_RSA_ROLE_TEST_DB: RSA_ROLE_TEST_DB
     name: Snowflake Upload Tests
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test Snowflake driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -1231,9 +1247,9 @@ jobs:
         artifact-suffix: upload
 
   be-tests-snowflake-transforms-python-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.snowflake-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-snowflake-transforms-python-ee'] }}
     timeout-minutes: 30
     env:
       CI: 'true'
@@ -1256,7 +1272,7 @@ jobs:
       MB_SNOWFLAKE_TEST_RSA_ROLE_TEST_DB: RSA_ROLE_TEST_DB
     name: Snowflake Transforms Python Tests
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Setup python-runner
       uses: ./.github/actions/setup-python-runner
       with:
@@ -1280,9 +1296,9 @@ jobs:
         logs-artifact-suffix: snowflake-transforms-python
 
   be-tests-sparksql-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sparksql-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sparksql-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1294,7 +1310,7 @@ jobs:
           - "10000:10000"
     name: Spark SQL
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test Spark driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -1305,16 +1321,16 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-sqlite-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sqlite-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sqlite-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
       DRIVERS: sqlite
     name: SQLite
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test SQLite driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -1325,9 +1341,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-sqlserver:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sqlserver-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sqlserver'] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -1365,7 +1381,7 @@ jobs:
           MSSQL_MEMORY_LIMIT_MB: 1024
     name: ${{ matrix.version.name }} ${{ matrix.job.name }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Setup python-runner
       if: ${{ matrix.job.needs-python-runner == true }}
       uses: ./.github/actions/setup-python-runner
@@ -1386,12 +1402,14 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-starburst-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.starburst-should-run == 'true' }}
-    # trino is a memory hog and frequently runs out of memory on 16GB runners.
-    # note that running out of memory manifests as random job cancellations
-    # that give no indication of memory being the root cause of the problem.
-    runs-on: ubuntu-latest-8-cores
+    # trino is a memory hog and frequently runs out of memory on 16GB runners,
+    # so ci-conductor's runner rules should give this job more memory (it ran
+    # on ubuntu-latest-8-cores before). Running out of memory manifests as
+    # random job cancellations that give no indication of memory being the
+    # root cause of the problem.
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-starburst-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1405,7 +1423,7 @@ jobs:
           - "8080:8080"
     name: Starburst
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test Starburst driver
       id: test-driver
       uses: ./.github/actions/test-driver
@@ -1448,9 +1466,9 @@ jobs:
       docker_password: ${{ steps.login-ecr.outputs.docker_password }}
 
   be-tests-vertica-ee:
-    needs: [determine-driver-skips, login-to-ecr]
+    needs: [determine-driver-skips, login-to-ecr, runners]
     if: ${{ needs.determine-driver-skips.outputs.vertica-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-vertica-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1465,7 +1483,7 @@ jobs:
           password: ${{ needs.login-to-ecr.outputs.docker_password }}
     name: Vertica
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Test Vertica driver
       id: test-driver
       uses: ./.github/actions/test-driver

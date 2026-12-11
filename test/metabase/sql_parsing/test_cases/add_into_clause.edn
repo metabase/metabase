@@ -17,6 +17,132 @@
    :table-name "#tmp_set"
    :expected   "SELECT id INTO [#tmp_set] FROM (SELECT * FROM a UNION ALL SELECT * FROM a WHERE 1 = 0) AS a INTERSECT SELECT id FROM (SELECT * FROM b UNION ALL SELECT * FROM b WHERE 1 = 0) AS b EXCEPT SELECT id FROM (SELECT * FROM c UNION ALL SELECT * FROM c WHERE 1 = 0) AS c"}
 
+  {:name       "a table named with a reserved word keeps its brackets in the derived table's alias"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM [order]"
+   :table-name "#tmp_order"
+   :expected   "SELECT * INTO [#tmp_order] FROM (SELECT * FROM [order] UNION ALL SELECT * FROM [order] WHERE 1 = 0) AS [order]"}
+
+  {:name       "an alias that is a reserved word keeps its brackets in the derived table's alias"
+   :dialect    "tsql"
+   :sql        "SELECT [exec].id FROM users AS [exec]"
+   :table-name "#tmp_exec"
+   :expected   "SELECT [exec].id INTO [#tmp_exec] FROM (SELECT * FROM users UNION ALL SELECT * FROM users WHERE 1 = 0) AS [exec]"}
+
+  ;; A derived table takes one alias: the last identifier of the table's name (its table part), quoted as it was. A
+  ;; name of four parts (linked server, catalog, schema, table) must not give the dotted rest of the name.
+  {:name       "a four-part linked-server table is aliased by its table part alone"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM [srv].[erp].[dbo].[orders]"
+   :table-name "#tmp_linked"
+   :expected   "SELECT * INTO [#tmp_linked] FROM (SELECT * FROM [srv].[erp].[dbo].[orders] UNION ALL SELECT * FROM [srv].[erp].[dbo].[orders] WHERE 1 = 0) AS [orders]"}
+
+  {:name       "control: a four-part linked-server table with an explicit alias keeps that alias"
+   :dialect    "tsql"
+   :sql        "SELECT o.id FROM [srv].[erp].[dbo].[orders] AS o"
+   :table-name "#tmp_linked"
+   :expected   "SELECT o.id INTO [#tmp_linked] FROM (SELECT * FROM [srv].[erp].[dbo].[orders] UNION ALL SELECT * FROM [srv].[erp].[dbo].[orders] WHERE 1 = 0) AS o"}
+
+  {:name       "a four-part name in double quotes is aliased by its table part, which keeps its quoting"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM \"srv\".\"erp\".\"dbo\".\"order\""
+   :table-name "#tmp_linked"
+   :expected   "SELECT * INTO [#tmp_linked] FROM (SELECT * FROM [srv].[erp].[dbo].[order] UNION ALL SELECT * FROM [srv].[erp].[dbo].[order] WHERE 1 = 0) AS [order]"}
+
+  {:name       "a four-part name without brackets is aliased by its bare table part"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM srv.erp.dbo.orders"
+   :table-name "#tmp_linked"
+   :expected   "SELECT * INTO [#tmp_linked] FROM (SELECT * FROM srv.erp.dbo.orders UNION ALL SELECT * FROM srv.erp.dbo.orders WHERE 1 = 0) AS orders"}
+
+  {:name       "a four-part name that leaves out the schema is aliased by its table part"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM srv.erp..orders"
+   :table-name "#tmp_linked"
+   :expected   "SELECT * INTO [#tmp_linked] FROM (SELECT * FROM srv.erp..orders UNION ALL SELECT * FROM srv.erp..orders WHERE 1 = 0) AS orders"}
+
+  ;; SQL Server has no five-part name; this pins that the alias does not depend on how deep the parser nests a name.
+  {:name       "a name of five parts is aliased by its last part alone"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM [a].[srv].[erp].[dbo].[orders]"
+   :table-name "#tmp_five"
+   :expected   "SELECT * INTO [#tmp_five] FROM (SELECT * FROM [a].[srv].[erp].[dbo].[orders] UNION ALL SELECT * FROM [a].[srv].[erp].[dbo].[orders] WHERE 1 = 0) AS [orders]"}
+
+  {:name       "a four-part name in another dialect is aliased by its last part alone"
+   :dialect    "postgres"
+   :sql        "SELECT * FROM a.b.c.d"
+   :table-name "#tmp_pg"
+   :expected   "SELECT * INTO \"#tmp_pg\" FROM (SELECT * FROM a.b.c.d UNION ALL SELECT * FROM a.b.c.d WHERE 1 = 0) AS d"}
+
+  {:name       "a three-part table is aliased by its table part alone"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM [erp].[dbo].[orders]"
+   :table-name "#tmp_three"
+   :expected   "SELECT * INTO [#tmp_three] FROM (SELECT * FROM [erp].[dbo].[orders] UNION ALL SELECT * FROM [erp].[dbo].[orders] WHERE 1 = 0) AS [orders]"}
+
+  {:name       "a two-part table is aliased by its table part alone"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM [dbo].[orders]"
+   :table-name "#tmp_two"
+   :expected   "SELECT * INTO [#tmp_two] FROM (SELECT * FROM [dbo].[orders] UNION ALL SELECT * FROM [dbo].[orders] WHERE 1 = 0) AS [orders]"}
+
+  {:name       "a one-part bracketed table keeps its brackets in the alias"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM [orders]"
+   :table-name "#tmp_one"
+   :expected   "SELECT * INTO [#tmp_one] FROM (SELECT * FROM [orders] UNION ALL SELECT * FROM [orders] WHERE 1 = 0) AS [orders]"}
+
+  ;; A stray `;` leaves an empty statement. SQL Server accepts `;WITH ...` (a CTE after another statement needs the
+  ;; semicolon), so empty statements are skipped and the INTO goes in the one real statement.
+  {:name       "control: a CTE query gets the INTO in its final SELECT"
+   :dialect    "tsql"
+   :sql        "WITH cte AS (SELECT 1 AS x) SELECT x FROM cte"
+   :table-name "#tmp_cte"
+   :expected   "WITH cte AS (SELECT 1 AS x) SELECT x INTO [#tmp_cte] FROM cte"}
+
+  {:name       "a leading semicolon before a CTE query is skipped"
+   :dialect    "tsql"
+   :sql        ";WITH cte AS (SELECT 1 AS x) SELECT x FROM cte"
+   :table-name "#tmp_cte"
+   :expected   "WITH cte AS (SELECT 1 AS x) SELECT x INTO [#tmp_cte] FROM cte"}
+
+  {:name       "several leading empty statements are skipped"
+   :dialect    "tsql"
+   :sql        ";;  ; SELECT id FROM a"
+   :table-name "#tmp_stmt"
+   :expected   "SELECT id INTO [#tmp_stmt] FROM (SELECT * FROM a UNION ALL SELECT * FROM a WHERE 1 = 0) AS a"}
+
+  {:name       "trailing empty statements are skipped"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a ; ;  "
+   :table-name "#tmp_stmt"
+   :expected   "SELECT id INTO [#tmp_stmt] FROM (SELECT * FROM a UNION ALL SELECT * FROM a WHERE 1 = 0) AS a"}
+
+  {:name       "a comment after the final semicolon is skipped"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a; -- done"
+   :table-name "#tmp_stmt"
+   :expected   "SELECT id INTO [#tmp_stmt] FROM (SELECT * FROM a UNION ALL SELECT * FROM a WHERE 1 = 0) AS a"}
+
+  ;; Two real statements are refused; the second is never dropped.
+  {:name       "a second statement fails"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a; DROP TABLE a"
+   :table-name "#tmp_stmt"
+   :error      "ValueError: SQL must be a SELECT statement, or a set operation whose first query is one"}
+
+  {:name       "a second statement after a leading semicolon fails"
+   :dialect    "tsql"
+   :sql        ";SELECT id FROM a; SELECT id FROM b"
+   :table-name "#tmp_stmt"
+   :error      "ValueError: SQL must be a SELECT statement, or a set operation whose first query is one"}
+
+  {:name       "SQL with no statement fails"
+   :dialect    "tsql"
+   :sql        ";"
+   :table-name "#tmp_stmt"
+   :error      "ParseError: No expression was parsed from ';'"}
+
   {:name       "a set operation whose first query is in parentheses fails"
    :dialect    "tsql"
    :sql        "(SELECT id FROM a) UNION SELECT id FROM b"

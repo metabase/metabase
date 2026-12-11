@@ -8,17 +8,17 @@
 (set! *warn-on-reflection* true)
 
 (defn label
-  "The name of the entity of `key` for people, from whichever of `docs` has it."
+  "The name of the entity of `key` for people, from whichever of the loaded `docs` has it."
   [key & docs]
   (let [[model ref] key]
-    (or (some #(some->> (:entity %) (remote-sync/synced-name model)) docs)
+    (or (some #(some->> (content/entity %) (remote-sync/synced-name model)) docs)
         (if (sequential? ref) (str (last ref)) (str (name model) " " ref)))))
 
 (defn merge-documents
   "The merge of `ours` and `theirs`, maps from key to document, since `base`, the documents of the tree the app DB last
-  synced with: `:merged`, the documents to keep; `:conflicts`, the labels of the entities both sides changed
-  differently; `:summary`, the counts of their changes merged in; and `:casualties`, the labels of their changes that
-  taking ours instead would discard."
+  synced with: `:merged`, the documents to keep; `:conflicts`, the keys of the entities both sides changed
+  differently; `:summary`, the counts of their changes merged in; and `:casualties`, the keys of the entities whose
+  changes of theirs taking ours instead would discard, comparing only the blob ids of the documents."
   [base ours theirs]
   (reduce (fn [acc k]
             (let [b       (get base k)
@@ -35,13 +35,13 @@
                 (assoc-in [:merged k] kept)
 
                 (and ours? theirs? (not (content/same? o t)))
-                (update :conflicts conj (label k o t))
+                (update :conflicts conj k)
 
                 (and theirs? (not ours?))
                 (update-in [:summary (cond (nil? b) :added (nil? t) :removed :else :updated)] inc)
 
                 (and theirs? (not (content/same? o t)))
-                (update-in [:casualties (if o :overwritten :deleted)] conj (label k t b)))))
+                (update-in [:casualties (if o :overwritten :deleted)] conj k))))
           {:merged     {}
            :conflicts  []
            :summary    {:added 0 :updated 0 :removed 0}

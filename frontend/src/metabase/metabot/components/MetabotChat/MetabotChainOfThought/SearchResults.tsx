@@ -1,5 +1,6 @@
 import cx from "classnames";
 import { Fragment } from "react";
+import { t } from "ttag";
 
 import type { SearchResultItem } from "metabase/api/ai-streaming/schemas";
 import { EntityIcon } from "metabase/common/components/EntityIcon";
@@ -88,6 +89,14 @@ const SearchResultRow = ({
     <Text component="span" className={S.resultName} c="inherit" lh="inherit">
       {result.display_name ?? result.name}
     </Text>
+    {result.weak_match && (
+      <Text
+        component="span"
+        size="sm"
+        flex="0 0 auto"
+        lh="inherit"
+      >{t`Weak match`}</Text>
+    )}
     <ResultContext result={result} />
   </Link>
 );

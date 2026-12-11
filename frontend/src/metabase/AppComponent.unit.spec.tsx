@@ -4,34 +4,56 @@ import _ from "underscore";
 
 import {
   setupAdhocQueryEndpoint,
+  setupAlertsEndpoints,
   setupBookmarksEndpoints,
   setupBugReportingDetailsEndpoint,
+  setupCardDashboardsEndpoint,
   setupCardEndpoints,
+  setupCardQueryEndpoints,
+  setupCardQueryMetadataEndpoint,
+  setupCollectionByIdEndpoint,
   setupCollectionsEndpoints,
   setupDashboardEndpoints,
   setupDatabasesEndpoints,
   setupDocumentErrorEndpoint,
+  setupGetUserKeyValueEndpoint,
   setupListLogsEndpoint,
+  setupModelIndexEndpoints,
+  setupNativeDatasetEndpoint,
+  setupNativeQuerySnippetEndpoints,
   setupPropertiesEndpoints,
+  setupRecentViewsAndSelectionsEndpoints,
   setupRecentViewsEndpoints,
+  setupRootCollectionItemsEndpoint,
   setupSearchEndpoints,
   setupSettingEndpoint,
+  setupSettingsEndpoints,
   setupTimelinesEndpoints,
+  setupUpdateSettingEndpoint,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
-import { act, renderRoutes, screen, waitFor, within } from "__support__/ui";
+import {
+  act,
+  fireEvent,
+  renderRoutes,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import { trackPageView } from "metabase/analytics";
 import { DocumentPageOuter } from "metabase/documents/routes";
-import { Outlet } from "metabase/router";
+import { loadQueryBuilder } from "metabase/query_builder";
+import { Outlet, type RouteObject } from "metabase/router";
 import { getCollectionTimelineRoutes } from "metabase/timelines/collections/routes";
 import { setupTimelineServer } from "metabase/timelines/collections/test-utils/fake-timeline-server";
 import * as iframeUtils from "metabase/utils/iframe";
 import * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { Log, User } from "metabase-types/api";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import type { Database, Log, User } from "metabase-types/api";
 import {
   createMockCard,
+  createMockCardQueryMetadata,
   createMockCollection,
   createMockDashboard,
   createMockDashboardCard,
@@ -39,28 +61,41 @@ import {
   createMockDatasetData,
   createMockSettings,
   createMockUser,
+  createMockUserPermissions,
   createMockVersionInfo,
 } from "metabase-types/api/mocks";
-import { ORDERS_ID } from "metabase-types/api/mocks/presets";
+import {
+  ORDERS_ID,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 
 import { App } from "./AppComponent";
 
 interface SetupOpts {
   initialRoute: string;
   user?: User;
+  /** Routes rendered in the app, before its catch-all page */
+  pageRoutes?: RouteObject[];
+  databases?: Database[];
 }
 
-const setup = ({ initialRoute, user = createMockUser() }: SetupOpts) => {
+const setup = ({
+  initialRoute,
+  user = createMockUser(),
+  pageRoutes = [],
+  databases = [],
+}: SetupOpts) => {
   setupPropertiesEndpoints(createMockSettings());
   setupSettingEndpoint({
     settingKey: "version-info",
     settingValue: createMockVersionInfo(),
   });
-  setupDatabasesEndpoints([]);
+  setupDatabasesEndpoints(databases);
   setupSearchEndpoints([]);
   setupUserMetabotPermissionsEndpoint();
   setupBookmarksEndpoints([]);
   setupCollectionsEndpoints({ collections: [] });
+  setupRootCollectionItemsEndpoint({ rootCollectionItems: [] });
   setupTimelinesEndpoints([]);
 
   const { router } = renderRoutes(
@@ -74,6 +109,7 @@ const setup = ({ initialRoute, user = createMockUser() }: SetupOpts) => {
             element: <CollectionPage />,
             children: getCollectionTimelineRoutes(),
           },
+          ...pageRoutes,
           { path: "*", element: <div>Page content</div> },
         ],
       },
@@ -413,6 +449,126 @@ describe("App", () => {
         expect(fetchMock.callHistory.called("list-logs")).toBe(false);
       });
     });
+  });
+
+  describe("user settings (metabase#39221)", () => {
+    const CARD = createMockCard({
+      id: 1,
+      name: "Orders question",
+      dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+    });
+    const MIN_SIDEBAR_WIDTH = 428;
+    const SAMPLE_DATABASE = createSampleDatabase();
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    function setupNotebookWithNativePreview(user: User) {
+      // leaves the sidebar room to grow next to the notebook
+      jest.replaceProperty(window, "innerWidth", 1280);
+      setupUpdateSettingEndpoint();
+      setupSettingsEndpoints([]);
+      setupNativeDatasetEndpoint();
+      setupNativeQuerySnippetEndpoints();
+      setupCardEndpoints(CARD);
+      setupCardQueryMetadataEndpoint(
+        CARD,
+        createMockCardQueryMetadata({ databases: [SAMPLE_DATABASE] }),
+      );
+      setupCardQueryEndpoints(CARD, createMockDataset());
+      setupAlertsEndpoints(CARD, []);
+      setupModelIndexEndpoints(CARD.id, []);
+      setupCardDashboardsEndpoint(CARD.id, []);
+      setupCollectionByIdEndpoint({ collections: [] });
+      setupRecentViewsAndSelectionsEndpoints([]);
+      setupGetUserKeyValueEndpoint({
+        namespace: "user_acknowledgement",
+        key: "turn_into_model_modal",
+        value: true,
+      });
+
+      setup({
+        initialRoute: `/question/${CARD.id}/notebook`,
+        databases: [SAMPLE_DATABASE],
+        user: {
+          ...user,
+          permissions: createMockUserPermissions({
+            can_create_queries: true,
+            can_create_native_queries: true,
+          }),
+        },
+        pageRoutes: [
+          {
+            path: "/question/:slug/notebook",
+            lazy: () =>
+              loadQueryBuilder().then(({ QueryBuilder }) => ({
+                Component: QueryBuilder,
+              })),
+          },
+        ],
+      });
+    }
+
+    // jsdom has no layout, so react-resizable computes the new width from the
+    // pointer movement alone
+    function dragResizeHandle(deltaX: number) {
+      const handle = screen.getByTestId(
+        "notebook-native-preview-resize-handle",
+      );
+      const startX = 1000;
+      fireEvent.mouseDown(handle, { button: 0, clientX: startX, clientY: 0 });
+      fireEvent.mouseMove(document, { clientX: startX + deltaX, clientY: 0 });
+      fireEvent.mouseUp(document, { clientX: startX + deltaX, clientY: 0 });
+    }
+
+    function getSettingUpdates() {
+      return fetchMock.callHistory.calls("update-setting").map((call) => ({
+        url: new URL(call.url).pathname,
+        body: getRequestBody(call),
+      }));
+    }
+
+    it.each([
+      ["an admin", createMockUser({ is_superuser: true })],
+      ["a normal user", createMockUser({ is_superuser: false })],
+    ])(
+      "refetches only the session properties, not all site settings, when %s resizes the SQL preview",
+      async (_userDescription, user) => {
+        setupNotebookWithNativePreview(user);
+        await userEvent.click(await screen.findByLabelText("View SQL"));
+        expect(
+          await screen.findByTestId("native-query-preview-sidebar"),
+        ).toBeVisible();
+        await waitFor(() =>
+          expect(
+            fetchMock.callHistory.calls("path:/api/session/properties"),
+          ).toHaveLength(1),
+        );
+        // Let the boot-time settings arrive, so that the next settings
+        // request can only come from the write
+        await act(() => fetchMock.callHistory.flush(true));
+
+        dragResizeHandle(-200);
+
+        await waitFor(() =>
+          expect(getSettingUpdates()).toEqual([
+            {
+              url: "/api/setting/notebook-native-preview-sidebar-width",
+              body: { value: MIN_SIDEBAR_WIDTH + 200 },
+            },
+          ]),
+        );
+        await waitFor(() =>
+          expect(
+            fetchMock.callHistory.calls("path:/api/session/properties"),
+          ).toHaveLength(2),
+        );
+        expect(fetchMock.callHistory.calls("path:/api/setting")).toHaveLength(
+          0,
+        );
+      },
+    );
   });
 });
 

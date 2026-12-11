@@ -6,7 +6,8 @@
    [metabase.server.middleware.log :as mw.log]
    [metabase.server.middleware.route-template-carrier :as mw.route-template-carrier]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures]))
+   [metabase.test.fixtures :as fixtures]
+   [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
 
@@ -157,3 +158,35 @@
                  identity
                  identity)
         (is (= 42 (deref logged-user-id 1000 :timed-out)))))))
+
+(defn- look-up-a-database-id
+  "An app DB lookup in a named function, as the call site the request log should name."
+  []
+  (t2/select-one-pk :model/Database))
+
+(deftest call-sites-logged-past-threshold-test
+  (testing "a request making more app DB statements than the threshold logs where the ones past it came from"
+    (let [handler (fn [n]
+                    (mw.log/log-api-call
+                     (fn [_request respond _raise]
+                       (dotimes [_ n] (look-up-a-database-id))
+                       (respond {:status 200 :body "ok"}))))
+          logged  (fn [n request]
+                    (mt/with-log-messages-for-level [messages [metabase.server.middleware.log :info]]
+                      ((handler n) (merge {:request-method :get} request) identity identity)
+                      (filter #(re-find #"top call sites" %) (map :message (messages)))))]
+      (is (=? [#"GET /api/embed/card/:token/query made 250 app DB statements; top call sites past the first 200: 50 x metabase\.server\.middleware\.log_test\$look_up_a_database_id:\d+.*"]
+              (logged 250 {:uri                                  "/api/embed/card/secret-token/query"
+                           api.macros/route-template-carrier-key (volatile! "/api/embed/card/:token/query")})))
+      (testing "the path, which can hold a token, is never logged, even when no route template matched"
+        (is (=? [#"GET <no route template> made 250 app DB statements.*"]
+                (logged 250 {:uri "/api/embed/card/secret-token/query"}))))
+      (testing "and a request within the threshold logs nothing extra"
+        (is (= [] (logged 50 {:uri "/api/database/1"})))))))
+
+(deftest ^:parallel parse-call-site-threshold-test
+  (testing "A value that is not a whole number falls back to the default rather than stopping startup"
+    (is (= 200 (#'mw.log/parse-call-site-threshold nil 200)))
+    (is (= 200 (#'mw.log/parse-call-site-threshold "" 200)))
+    (is (= 50 (#'mw.log/parse-call-site-threshold " 50 " 200)))
+    (is (= 200 (#'mw.log/parse-call-site-threshold "fifty" 200)))))

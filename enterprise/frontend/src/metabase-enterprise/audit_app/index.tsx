@@ -21,8 +21,10 @@ import type { User } from "metabase-types/api";
 
 import { AnalyticsExportStatus } from "./components/AnalyticsExportStatus";
 import { CollectionExportAnalytics } from "./components/CollectionExportAnalytics";
+import { CollectionInstanceAnalyticsIcon } from "./components/CollectionInstanceAnalyticsIcon";
 import { InsightsLink } from "./components/InsightsLink";
 import { InsightsMenuItem } from "./components/InsightsMenuItem";
+import { useGetDefaultCollectionId } from "./hooks";
 import { getUserMenuRoutes } from "./routes";
 import { isAuditDb } from "./utils";
 
@@ -49,6 +51,9 @@ export function initializePlugin() {
     PLUGIN_AUDIT.InsightsMenuItem = InsightsMenuItem;
     PLUGIN_AUDIT.AnalyticsExportStatus = AnalyticsExportStatus;
     PLUGIN_AUDIT.CollectionExportAnalytics = CollectionExportAnalytics;
+    PLUGIN_AUDIT.CollectionInstanceAnalyticsIcon =
+      CollectionInstanceAnalyticsIcon;
+    PLUGIN_AUDIT.useGetDefaultCollectionId = useGetDefaultCollectionId;
     PLUGIN_AUDIT.isAiAuditingEnabled = true;
     if (hasPremiumFeature("ai_controls")) {
       PLUGIN_AUDIT.getAiAuditingRoutes = getAiAuditingRoutes;

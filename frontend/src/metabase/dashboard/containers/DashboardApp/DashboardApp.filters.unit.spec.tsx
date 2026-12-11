@@ -12,12 +12,14 @@ import {
   setupDashboardParameterSearchEndpoint,
   setupDashboardParameterValuesEndpoint,
   setupDashboardQueryMetadataEndpoint,
+  setupDashboardStoreEndpoints,
   setupDatabasesEndpoints,
   setupParameterRemappingEndpoint,
   setupParameterSearchValuesEndpoint,
   setupParameterValuesEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
+import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
 import {
   setupNotificationChannelsEndpoints,
   setupSubscriptionsEndpoint,
@@ -51,6 +53,7 @@ import type {
   Parameter,
   ParameterTarget,
   ParameterValues,
+  QuestionDashboardCard,
   RowValue,
   VisualizationSettings,
 } from "metabase-types/api";
@@ -76,6 +79,7 @@ import {
   createPeopleIdField,
   createPeopleNameField,
   createPeopleSourceField,
+  createPeopleStateField,
   createProductsIdField,
   createProductsTitleField,
   createSampleDatabase,
@@ -115,13 +119,34 @@ type SentParameter = {
 };
 
 type ResultRule = {
+  /**
+   * Matches when exactly these parameters have exactly these values, for a
+   * card filtered by more than one parameter at once
+   */
+  values?: Record<string, unknown>;
   /** Omitted for a filter created in the test, whose id is generated */
   parameterId?: string;
   /** Defaults to the type of the fixture parameter with `parameterId` */
   type?: string;
-  value: unknown;
+  value?: unknown;
+  /** The values of the other parameters sent with this one, in any order */
+  otherValues?: unknown[];
   total: RowValue;
 };
+
+type LastUsedValues = Dashboard["last_used_param_values"];
+
+function isLastUsedValue(value: unknown): value is LastUsedValues[string] {
+  const isList = (type: "string" | "number") =>
+    Array.isArray(value) && value.every((item) => typeof item === type);
+  return (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    isList("string") ||
+    isList("number")
+  );
+}
 
 function isSentParameter(value: unknown): value is SentParameter {
   return isObject(value) && "id" in value && "value" in value;
@@ -142,31 +167,71 @@ function isSameValue(a: unknown, b: unknown) {
 
 // Like the real backend, the card returns the filtered row only when exactly
 // the expected parameter has the expected value, and the unfiltered row when
-// no parameter has a value.
+// no parameter has a value. With `lastUsedValues`, it also stores the values
+// that it gets, like the backend does for `last_used_param_values`.
 function setupFilteredDashcardQueryEndpoint(
   rules: ResultRule[],
   {
     column = TOTAL_COLUMN,
     unfilteredTotal = UNFILTERED_TOTAL,
-  }: { column?: DatasetColumn; unfilteredTotal?: RowValue } = {},
+    lastUsedValues,
+  }: {
+    column?: DatasetColumn;
+    unfilteredTotal?: RowValue;
+    lastUsedValues?: LastUsedValues;
+  } = {},
 ) {
-  fetchMock.post(DASHCARD_QUERY_URL, (call) => {
-    const sent = getSentParameters(call.options.body).filter(
-      ({ value }) => value != null,
-    );
-    const rule = rules.find(
-      ({ parameterId, type, value }) =>
-        sent.length === 1 &&
-        (parameterId == null || sent[0].id === parameterId) &&
-        sent[0].type === type &&
-        isSameValue(sent[0].value, value),
-    );
-    const total =
-      rule?.total ?? (sent.length === 0 ? unfilteredTotal : "No match");
-    return createMockDataset({
-      data: { rows: [[total]], cols: [column] },
-    });
-  });
+  setupDashcardQueryEndpoints(
+    DASHBOARD_ID,
+    { id: DASHCARD_ID, card_id: ORDERS_CARD.id },
+    (call) => {
+      const allSent = getSentParameters(call.options.body);
+      if (lastUsedValues != null) {
+        allSent.forEach(({ id, value }) => {
+          if (isLastUsedValue(value)) {
+            lastUsedValues[id] = value;
+          } else {
+            delete lastUsedValues[id];
+          }
+        });
+      }
+      const sent = allSent.filter(({ value }) => value != null);
+      const sentValues = Object.fromEntries(
+        sent.map(({ id, value }) => [id, value]),
+      );
+      const rule = rules.find(
+        ({ values, parameterId, type, value, otherValues = [] }) => {
+          if (values != null) {
+            return isSameValue(
+              Object.entries(sentValues).sort(),
+              Object.entries(values).sort(),
+            );
+          }
+          const main = sent.find(
+            (parameter) =>
+              (parameterId == null || parameter.id === parameterId) &&
+              parameter.type === type &&
+              isSameValue(parameter.value, value),
+          );
+          const others = sent.filter((parameter) => parameter !== main);
+          return (
+            main != null &&
+            others.length === otherValues.length &&
+            otherValues.every((otherValue) =>
+              others.some((parameter) =>
+                isSameValue(parameter.value, otherValue),
+              ),
+            )
+          );
+        },
+      );
+      const total =
+        rule?.total ?? (sent.length === 0 ? unfilteredTotal : "No match");
+      return createMockDataset({
+        data: { rows: [[total]], cols: [column] },
+      });
+    },
+  );
 }
 
 function getLastSentParameters() {
@@ -199,46 +264,48 @@ function getMappedFieldId(mapping: unknown): [string, number] | undefined {
 function setupPersistedDashboardEndpoints(
   dashboard: Dashboard,
   fieldsById: Record<number, Field>,
+  lastUsedValues?: LastUsedValues,
 ) {
-  let persistedDashboard = dashboard;
-  fetchMock.get(
-    `path:/api/dashboard/${dashboard.id}`,
-    () => persistedDashboard,
-  );
-  fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
-    const body: unknown = JSON.parse(String(call.options.body));
-    if (!isObject(body) || Array.isArray(body)) {
-      throw new Error("Expected a dashboard update object");
-    }
-    const savedDashcards: unknown[] = Array.isArray(body.dashcards)
-      ? body.dashcards
-      : [];
-    const savedParamFields = Object.fromEntries(
-      savedDashcards
-        .flatMap((item) =>
-          isObject(item) && Array.isArray(item.parameter_mappings)
-            ? item.parameter_mappings.map(getMappedFieldId)
-            : [],
-        )
-        .filter((entry): entry is [string, number] => entry != null)
-        .filter(([, fieldId]) => fieldsById[fieldId] != null)
-        .map(([parameterId, fieldId]) => [parameterId, [fieldsById[fieldId]]]),
-    );
-    persistedDashboard = {
-      ...persistedDashboard,
-      ...body,
-      // The real API returns each dashcard with its card, which the PUT body omits
-      dashcards: persistedDashboard.dashcards.map((dashcard) => {
-        const saved = savedDashcards.find(
-          (item) => isObject(item) && item.id === dashcard.id,
-        );
-        return isObject(saved) && Array.isArray(saved.parameter_mappings)
-          ? { ...dashcard, parameter_mappings: saved.parameter_mappings }
-          : dashcard;
-      }),
-      param_fields: { ...persistedDashboard.param_fields, ...savedParamFields },
-    };
-    return persistedDashboard;
+  setupDashboardStoreEndpoints(dashboard, {
+    // The backend adds the last used values of the current user
+    serveDashboard: (storedDashboard) =>
+      lastUsedValues != null
+        ? { ...storedDashboard, last_used_param_values: { ...lastUsedValues } }
+        : storedDashboard,
+    updateDashboard: (storedDashboard, body) => {
+      const savedDashcards = body.dashcards;
+      const savedDashcardList: unknown[] = Array.isArray(savedDashcards)
+        ? savedDashcards
+        : [];
+      const savedParamFields = Object.fromEntries(
+        savedDashcardList
+          .flatMap((item) =>
+            isObject(item) && Array.isArray(item.parameter_mappings)
+              ? item.parameter_mappings.map(getMappedFieldId)
+              : [],
+          )
+          .filter((entry): entry is [string, number] => entry != null)
+          .filter(([, fieldId]) => fieldsById[fieldId] != null)
+          .map(([parameterId, fieldId]) => [
+            parameterId,
+            [fieldsById[fieldId]],
+          ]),
+      );
+      return {
+        ...storedDashboard,
+        ...body,
+        // The real API returns each dashcard with its card, which the PUT body omits
+        dashcards: storedDashboard.dashcards.map((dashcard) => {
+          const saved = savedDashcardList.find(
+            (item) => isObject(item) && item.id === dashcard.id,
+          );
+          return isObject(saved) && Array.isArray(saved.parameter_mappings)
+            ? { ...dashcard, parameter_mappings: saved.parameter_mappings }
+            : dashcard;
+        }),
+        param_fields: { ...storedDashboard.param_fields, ...savedParamFields },
+      };
+    },
   });
 }
 
@@ -254,77 +321,111 @@ function getSavedParameters(): unknown {
 
 interface SetupOpts {
   parameters: Parameter[];
+  /** A parameter without a target is not connected to the card */
   targets: Record<string, ParameterTarget>;
+  card?: Card;
+  /** Without the dashcard, the dashboard is empty */
+  hasDashcard?: boolean;
   /** The fields that the API returns for each parameter of a saved dashboard */
   paramFields?: Record<string, Field[]>;
   rules?: ResultRule[];
   initialSearch?: string;
-  /** A card with the id of `ORDERS_CARD`, so that it answers `DASHCARD_QUERY_URL` */
-  card?: Card;
   resultColumn?: DatasetColumn;
   unfilteredTotal?: RowValue;
   dashcardSettings?: VisualizationSettings;
+  /** Like the backend, return the last used values with the dashboard */
+  hasLastUsedValues?: boolean;
+  /** Unfiltered dashcards next to the orders dashcard */
+  otherDashcards?: QuestionDashboardCard[];
 }
 
 async function setup({
   parameters,
   targets,
   paramFields = {},
+  card = ORDERS_CARD,
+  hasDashcard = true,
   rules = [],
   initialSearch = "",
-  card = ORDERS_CARD,
   resultColumn,
   unfilteredTotal,
   dashcardSettings = {},
+  hasLastUsedValues = false,
+  otherDashcards = [],
 }: SetupOpts) {
   const database = createSampleDatabase();
+  const lastUsedValues: LastUsedValues | undefined = hasLastUsedValues
+    ? {}
+    : undefined;
   const dashboard: Dashboard = createMockDashboard({
     id: DASHBOARD_ID,
     parameters,
     param_fields: paramFields,
     dashcards: [
-      createMockDashboardCard({
-        id: DASHCARD_ID,
-        dashboard_id: DASHBOARD_ID,
-        card_id: card.id,
-        card,
-        size_x: 24,
-        size_y: 8,
-        visualization_settings: dashcardSettings,
-        parameter_mappings: parameters.map((parameter) =>
-          createMockParameterMapping({
-            parameter_id: parameter.id,
-            card_id: card.id,
-            target: targets[parameter.id],
-          }),
-        ),
-      }),
+      ...(hasDashcard
+        ? [
+            createMockDashboardCard({
+              id: DASHCARD_ID,
+              dashboard_id: DASHBOARD_ID,
+              card_id: card.id,
+              card,
+              size_x: 24,
+              size_y: 8,
+              visualization_settings: dashcardSettings,
+              parameter_mappings: parameters
+                .filter((parameter) => targets[parameter.id] != null)
+                .map((parameter) =>
+                  createMockParameterMapping({
+                    parameter_id: parameter.id,
+                    card_id: card.id,
+                    target: targets[parameter.id],
+                  }),
+                ),
+            }),
+          ]
+        : []),
+      ...otherDashcards,
     ],
   });
 
   setupNotificationChannelsEndpoints({});
   setupSubscriptionsEndpoint([]);
   setupDatabasesEndpoints([database]);
-  setupPersistedDashboardEndpoints(dashboard, {
-    [PEOPLE.CITY]: createPeopleCityField(),
-    [PEOPLE.SOURCE]: createPeopleSourceField(),
-  });
+  setupPersistedDashboardEndpoints(
+    dashboard,
+    {
+      [PEOPLE.CITY]: createPeopleCityField(),
+      [PEOPLE.SOURCE]: createPeopleSourceField(),
+    },
+    lastUsedValues,
+  );
   setupDashboardQueryMetadataEndpoint(
     dashboard,
     createMockDashboardQueryMetadata({ databases: [database] }),
   );
   setupFilteredDashcardQueryEndpoint(
-    rules.map((rule) => ({
-      ...rule,
-      type:
-        rule.type ??
-        checkNotNull(parameters.find(({ id }) => id === rule.parameterId)).type,
-    })),
-    { column: resultColumn, unfilteredTotal },
+    rules.map((rule) =>
+      rule.values != null
+        ? rule
+        : {
+            ...rule,
+            type:
+              rule.type ??
+              checkNotNull(parameters.find(({ id }) => id === rule.parameterId))
+                .type,
+          },
+    ),
+    { column: resultColumn, unfilteredTotal, lastUsedValues },
   );
   setupCollectionsEndpoints({ collections: [] });
   setupSearchEndpoints([]);
-  setupCardsEndpoints([card]);
+  otherDashcards.forEach((dashcard) =>
+    setupDashcardQueryEndpoints(DASHBOARD_ID, dashcard, createMockDataset()),
+  );
+  setupCardsEndpoints([
+    card,
+    ...otherDashcards.map((dashcard) => dashcard.card),
+  ]);
   setupBookmarksEndpoints([]);
   setupActionsEndpoints([]);
 
@@ -368,6 +469,14 @@ async function expectDashcardTotal(total: string) {
       within(dashcard).queryByText(UNFILTERED_TOTAL),
     ).not.toBeInTheDocument();
   }
+}
+
+function getDashcardByCardName(cardName: string) {
+  return checkNotNull(
+    screen
+      .getAllByTestId("dashcard")
+      .find((dashcard) => within(dashcard).queryByText(cardName) != null),
+  );
 }
 
 async function clearFilterWidget(name: string) {
@@ -641,6 +750,36 @@ const SOURCE_TARGET: ParameterTarget = [
   { "stage-number": 0 },
 ];
 
+const STATE_TARGET: ParameterTarget = [
+  "dimension",
+  [
+    "field",
+    PEOPLE.STATE,
+    { "base-type": "type/Text", "source-field": ORDERS.USER_ID },
+  ],
+  { "stage-number": 0 },
+];
+
+const NAME_TARGET: ParameterTarget = [
+  "dimension",
+  [
+    "field",
+    PEOPLE.NAME,
+    { "base-type": "type/Text", "source-field": ORDERS.USER_ID },
+  ],
+  { "stage-number": 0 },
+];
+
+const CATEGORY_TARGET: ParameterTarget = [
+  "dimension",
+  [
+    "field",
+    PRODUCTS.CATEGORY,
+    { "base-type": "type/Text", "source-field": ORDERS.PRODUCT_ID },
+  ],
+  { "stage-number": 0 },
+];
+
 const USER_ID_TARGET: ParameterTarget = [
   "dimension",
   ["field", ORDERS.USER_ID, { "base-type": "type/Integer" }],
@@ -677,6 +816,11 @@ const TITLE_TARGET: ParameterTarget = [
 const USER_ID_PARAM_FIELD = createOrdersUserIdField({
   target: createPeopleIdField({ name_field: createPeopleNameField() }),
 });
+
+const CATEGORY_VALUES: ParameterValues = {
+  values: [["Doohickey"], ["Gadget"], ["Gizmo"], ["Widget"]],
+  has_more_values: false,
+};
 
 const SOURCE_VALUES: ParameterValues = {
   values: [["Affiliate"], ["Facebook"], ["Google"], ["Organic"], ["Twitter"]],
@@ -858,6 +1002,45 @@ describe("DashboardApp > filters", () => {
         jest.useRealTimers();
       });
 
+      it("should include the current day in a Next relative date filter (metabase#17551)", async () => {
+        const { router } = await setup({
+          parameters: [ALL_OPTIONS_PARAMETER],
+          targets: { [ALL_OPTIONS_PARAMETER.id]: CREATED_AT_TARGET },
+          rules: [
+            {
+              parameterId: ALL_OPTIONS_PARAMETER.id,
+              value: "next30days~",
+              total: "Today and tomorrow",
+            },
+            {
+              parameterId: ALL_OPTIONS_PARAMETER.id,
+              value: "next30days",
+              total: "Tomorrow only",
+            },
+          ],
+        });
+        await expectDashcardTotal(UNFILTERED_TOTAL);
+
+        const dropdown = await openFilterWidget("Date Filter");
+        await userEvent.click(
+          within(dropdown).getByText("Relative date range…"),
+        );
+        await userEvent.click(within(dropdown).getByText("Next"));
+        const includeCurrent = within(dropdown).getByLabelText(/Include today/);
+        expect(includeCurrent).not.toBeChecked();
+        await userEvent.click(includeCurrent);
+        expect(includeCurrent).toBeChecked();
+        await userEvent.click(
+          within(dropdown).getByRole("button", { name: "Add filter" }),
+        );
+
+        await expectDashcardTotal("Today and tomorrow");
+        expect(getLastSentValues()).toEqual({
+          [ALL_OPTIONS_PARAMETER.id]: "next30days~",
+        });
+        expect(router.location.search).toBe("?date_filter=next30days~");
+      });
+
       it("should round the relative date range preview to whole months (metabase#22482)", async () => {
         jest.useFakeTimers({ advanceTimers: true });
         jest.setSystemTime(new Date(2026, 10, 26, 12));
@@ -887,6 +1070,49 @@ describe("DashboardApp > filters", () => {
             screen.queryByTestId("parameter-value-dropdown"),
           ).not.toBeInTheDocument(),
         );
+      });
+
+      it("should show the offset date range of a relative default value (metabase#54236)", async () => {
+        jest.useFakeTimers({ advanceTimers: true });
+        jest.setSystemTime(new Date(2028, 1, 26, 12));
+        await setupAllOptions();
+        await startEditing();
+        const sidebar = await openParameterSidebar("Date Filter");
+
+        const dropdown = await openDefaultValuePicker(sidebar);
+        await userEvent.click(
+          within(dropdown).getByText("Relative date range…"),
+        );
+        await userEvent.click(within(dropdown).getByText("Next"));
+        const intervalInput = within(dropdown).getByLabelText("Interval");
+        expect(intervalInput).toHaveValue("30");
+        await userEvent.clear(intervalInput);
+        await userEvent.type(intervalInput, "1");
+        const unitInput = within(dropdown).getByRole("textbox", {
+          name: "Unit",
+        });
+        expect(unitInput).toHaveValue("day");
+        await userEvent.click(unitInput);
+        await userEvent.click(
+          await screen.findByRole("option", { name: "quarter" }),
+        );
+        await userEvent.click(
+          within(dropdown).getByLabelText("Starting from…"),
+        );
+
+        const offsetInput = within(dropdown).getByLabelText(
+          "Starting from interval",
+        );
+        expect(offsetInput).toHaveValue("4");
+        await userEvent.clear(offsetInput);
+        await userEvent.type(offsetInput, "1");
+
+        expect(
+          within(dropdown).getByText("Jul 1 – Sep 30, 2028"),
+        ).toBeInTheDocument();
+        expect(
+          within(dropdown).queryByText("Apr 1 – Jun 30, 2028"),
+        ).not.toBeInTheDocument();
       });
 
       it("should unselect every excluded hour when select all is clicked twice (metabase#27579)", async () => {
@@ -1120,6 +1346,65 @@ describe("DashboardApp > filters", () => {
   });
 
   describe("number", () => {
+    it("should map a filter to a native question next to a structured question (metabase#44266)", async () => {
+      const parameter = createMockParameter({
+        id: "equal-to",
+        name: "Equal to",
+        slug: "equal_to",
+        type: "number/=",
+        sectionId: "number",
+      });
+      const regularCard = createMockCard({
+        id: 4,
+        name: "regular",
+        dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: PRODUCTS_ID }, limit: 2 }],
+        }),
+      });
+      const nativeCard = createMockCard({
+        id: 5,
+        name: "native",
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestNativeQuery(SAMPLE_PROVIDER, {
+            query:
+              "SELECT * from products where true [[ and price > {{price}}]] limit 5;",
+            templateTags: {
+              price: { type: "number", name: "price", "display-name": "Price" },
+            },
+          }),
+        ),
+      });
+      await setup({
+        parameters: [parameter],
+        targets: {},
+        otherDashcards: [regularCard, nativeCard].map((card, index) =>
+          createMockDashboardCard({
+            id: DASHCARD_ID + 1 + index,
+            dashboard_id: DASHBOARD_ID,
+            card_id: card.id,
+            card,
+            row: 8 * (index + 1),
+            size_x: 24,
+            size_y: 8,
+          }),
+        ),
+      });
+      await startEditing();
+      await openParameterSidebar("Equal to");
+
+      const nativeDashcard = getDashcardByCardName("native");
+      await userEvent.click(within(nativeDashcard).getByText("Select…"));
+      const priceOption = await screen.findByRole("option", { name: "Price" });
+      await userEvent.click(within(priceOption).getByText("Price"));
+
+      expect(
+        await within(nativeDashcard).findByText("Price"),
+      ).toBeInTheDocument();
+      expect(
+        within(nativeDashcard).queryByText("Select…"),
+      ).not.toBeInTheDocument();
+    });
+
     const NUMBER_PARAMETERS = [
       createMockParameter({
         id: "equal",
@@ -1255,6 +1540,38 @@ describe("DashboardApp > filters", () => {
       },
     );
 
+    it("should show the default value, not the URL value, of a between filter that is not connected (metabase#31662)", async () => {
+      const parameter = createMockParameter({
+        id: "between",
+        name: "Between",
+        slug: "between",
+        type: "number/between",
+        sectionId: "number",
+        default: [3, 5],
+      });
+      await setup({
+        parameters: [parameter],
+        targets: {},
+        hasDashcard: false,
+        initialSearch: "?between=10&between=20",
+      });
+      expect(screen.getByTestId("dashboard-empty-state")).toBeInTheDocument();
+
+      await startEditing();
+      const sidebar = await openParameterSidebar("Between");
+      await userEvent.click(within(sidebar).getByText("2 selections"));
+
+      const dropdown = await screen.findByTestId("parameter-value-dropdown");
+      expect(within(dropdown).getByDisplayValue("3")).toBeInTheDocument();
+      expect(within(dropdown).getByDisplayValue("5")).toBeInTheDocument();
+      expect(
+        within(dropdown).queryByDisplayValue("10"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(dropdown).queryByDisplayValue("20"),
+      ).not.toBeInTheDocument();
+    });
+
     it("should send a between filter without its min or its max (metabase#54364)", async () => {
       await setup({
         parameters: NUMBER_PARAMETERS,
@@ -1353,6 +1670,116 @@ describe("DashboardApp > filters", () => {
         });
       },
     );
+
+    it("should not show the no match message once a searched value is picked (metabase#17211)", async () => {
+      const parameter = createMockParameter({
+        id: "location",
+        name: "Location",
+        slug: "location",
+        type: "string/=",
+        sectionId: "location",
+      });
+      // Like the sample City field, the list has more values than it returns,
+      // so typing searches the backend
+      setupDashboardParameterValuesEndpoint({
+        dashboardId: DASHBOARD_ID,
+        parameterId: parameter.id,
+        parameterValues: {
+          values: [["Lake Ann"], ["Rabbit Hash"], ["Wood River"]],
+          has_more_values: true,
+        },
+      });
+      // The search finds the value outside of the listed ones. It is the only
+      // match, so picking it leaves no option to show (the case of the bug)
+      setupDashboardParameterSearchEndpoint({
+        dashboardId: DASHBOARD_ID,
+        parameterId: parameter.id,
+        parameterValues: {
+          values: [["Lake Ann"], ["Abbeville"], ["Wood River"]],
+          has_more_values: false,
+        },
+      });
+      await setup({
+        parameters: [parameter],
+        targets: { [parameter.id]: CITY_TARGET },
+        paramFields: {
+          [parameter.id]: [createPeopleCityField({ has_field_values: "list" })],
+        },
+        rules: [
+          { parameterId: parameter.id, value: ["Abbeville"], total: "1510" },
+        ],
+      });
+
+      const dropdown = await openFilterWidget("Location");
+      const input =
+        await within(dropdown).findByPlaceholderText("Search the list");
+
+      // Positive control: a search without a match shows the message
+      await userEvent.type(input, "xyz");
+      expect(
+        await within(await screen.findByRole("listbox")).findByText(
+          "No matching City found.",
+        ),
+      ).toBeVisible();
+      await userEvent.clear(input);
+
+      await userEvent.type(input, "abb");
+      await userEvent.click(
+        await screen.findByRole("option", { name: "Abbeville" }),
+      );
+      expect(
+        fetchMock.callHistory.calls(
+          `path:/api/dashboard/${DASHBOARD_ID}/params/${parameter.id}/search/abb`,
+        ).length,
+      ).toBeGreaterThan(0);
+      expect(within(dropdown).getByTestId("token-field")).toHaveTextContent(
+        "Abbeville",
+      );
+      // The closed dropdown stays mounted with `display: none`, so the
+      // listbox query skips it
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+
+      await userEvent.click(
+        within(dropdown).getByRole("button", { name: "Add filter" }),
+      );
+      await expectDashcardTotal("1510");
+      expect(getLastSentValues()).toEqual({ [parameter.id]: ["Abbeville"] });
+    });
+
+    it("should show a loader while the values of a list filter load (metabase#25322)", async () => {
+      const parameter = createMockParameter({
+        id: "location",
+        name: "Location",
+        slug: "location",
+        type: "string/=",
+        sectionId: "location",
+      });
+      setupDashboardParameterValuesEndpoint({
+        dashboardId: DASHBOARD_ID,
+        parameterId: parameter.id,
+        parameterValues: {
+          values: [["AK"], ["AL"], ["AR"]],
+          has_more_values: false,
+        },
+        delay: 300,
+      });
+      await setup({
+        parameters: [parameter],
+        targets: { [parameter.id]: STATE_TARGET },
+        paramFields: { [parameter.id]: [createPeopleStateField()] },
+      });
+
+      const dropdown = await openFilterWidget("Location");
+
+      expect(
+        within(dropdown).getByTestId("loading-indicator"),
+      ).toBeInTheDocument();
+      expect(within(dropdown).queryByText("AL")).not.toBeInTheDocument();
+      expect(await within(dropdown).findByText("AL")).toBeInTheDocument();
+      expect(
+        within(dropdown).queryByTestId("loading-indicator"),
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe("text", () => {
@@ -1645,6 +2072,89 @@ describe("DashboardApp > filters", () => {
   });
 
   describe("default values", () => {
+    it("should ignore a filter that is not saved yet when running the card in edit mode, and apply it once saved (metabase#49319)", async () => {
+      const parameter = createMockParameter({
+        id: "source",
+        name: "Source",
+        slug: "source",
+        type: "string/=",
+        sectionId: "string",
+      });
+      const SAVED_VALUE = ["Google", "Twitter"];
+      const NEW_VALUE = ["Gizmo"];
+      // Like the real API, the values depend on the field of the filter
+      setupParameterValuesEndpoints((call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        const fieldIds: unknown =
+          isObject(body) && "field_ids" in body ? body.field_ids : [];
+        const hasField = (fieldId: number) =>
+          Array.isArray(fieldIds) && fieldIds.includes(fieldId);
+        if (hasField(PRODUCTS.CATEGORY)) {
+          return CATEGORY_VALUES;
+        }
+        if (hasField(PEOPLE.SOURCE)) {
+          return SOURCE_VALUES;
+        }
+        return { values: [], has_more_values: false };
+      });
+      await setup({
+        parameters: [parameter],
+        targets: { [parameter.id]: SOURCE_TARGET },
+        paramFields: { [parameter.id]: [createPeopleSourceField()] },
+        rules: [
+          { parameterId: parameter.id, value: SAVED_VALUE, total: "38.11" },
+          {
+            parameterId: parameter.id,
+            value: SAVED_VALUE,
+            otherValues: [NEW_VALUE],
+            total: "36.2",
+          },
+        ],
+      });
+      await expectDashcardTotal(UNFILTERED_TOTAL);
+      await startEditing();
+
+      await userEvent.click(screen.getByLabelText("Add a filter or parameter"));
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Text or Category" }),
+      );
+      let sidebar = await screen.findByTestId("dashboard-parameter-sidebar");
+      await mapDashcardTo("Category");
+      let dropdown = await openDefaultValuePicker(sidebar);
+      await userEvent.click(await within(dropdown).findByText("Gizmo"));
+      await userEvent.click(
+        within(dropdown).getByRole("button", { name: "Add filter" }),
+      );
+      await userEvent.click(
+        within(sidebar).getByRole("button", { name: "Done" }),
+      );
+
+      sidebar = await openParameterSidebar("Source");
+      dropdown = await openDefaultValuePicker(sidebar);
+      await userEvent.click(await within(dropdown).findByText("Google"));
+      await userEvent.click(within(dropdown).getByText("Twitter"));
+      await userEvent.click(
+        within(dropdown).getByRole("button", { name: "Add filter" }),
+      );
+      await userEvent.click(
+        within(sidebar).getByRole("button", { name: "Done" }),
+      );
+
+      await expectDashcardTotal("38.11");
+      expect(getLastSentValues()).toEqual({ [parameter.id]: SAVED_VALUE });
+
+      await saveDashboard();
+      const created = getCreatedParameter([parameter.id]);
+      await expectDashcardTotal("36.2");
+      expect(getLastSentValues()).toEqual({
+        [parameter.id]: SAVED_VALUE,
+        [created.id]: NEW_VALUE,
+      });
+      expect(
+        getLastSentParameters().find(({ id }) => id === created.id),
+      ).toMatchObject({ type: "string/=", target: CATEGORY_TARGET });
+    });
+
     it("should apply a default location value, clear it, and offer to set it back", async () => {
       const parameter = createMockParameter({
         id: "city",
@@ -2335,6 +2845,233 @@ describe("DashboardApp > filters", () => {
       ).not.toBeInTheDocument();
       await waitFor(() => expect(getQueryCount()).toBe(3));
       expect(getLastSentValues()).toEqual({});
+    });
+  });
+
+  describe("custom column", () => {
+    it("should connect a filter to a custom column and show it as connected after saving (metabase#27768)", async () => {
+      const card = createMockCard({
+        id: ORDERS_CARD.id,
+        name: "Products with a custom column",
+        display: "scalar",
+        dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: PRODUCTS_ID },
+              expressions: [
+                {
+                  name: "CCategory",
+                  value: { type: "column", name: "CATEGORY" },
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      const parameter = createMockParameter({
+        id: "cat",
+        name: "Cat",
+        slug: "cat",
+        type: "string/=",
+        sectionId: "string",
+      });
+      const expressionTarget: ParameterTarget = [
+        "dimension",
+        ["expression", "CCategory", expect.anything()],
+        { "stage-number": 0 },
+      ];
+      await setup({
+        card,
+        parameters: [parameter],
+        targets: {},
+        rules: [{ parameterId: parameter.id, value: ["Gizmo"], total: "51" }],
+      });
+
+      await startEditing();
+      await openParameterSidebar("Cat");
+      await mapDashcardTo("CCategory");
+      await saveDashboard();
+      const putCall = checkNotNull(
+        fetchMock.callHistory.lastCall(`path:/api/dashboard/${DASHBOARD_ID}`, {
+          method: "PUT",
+        }),
+      );
+      expect(JSON.parse(String(putCall.options.body)).dashcards).toEqual([
+        expect.objectContaining({
+          id: DASHCARD_ID,
+          parameter_mappings: [
+            expect.objectContaining({
+              parameter_id: parameter.id,
+              card_id: card.id,
+              target: expressionTarget,
+            }),
+          ],
+        }),
+      ]);
+      await expectDashcardTotal(UNFILTERED_TOTAL);
+
+      await typeInComboboxAndAdd("Gizmo")(await openFilterWidget("Cat"));
+      await expectDashcardTotal("51");
+      expect(getLastSentValues()).toEqual({ [parameter.id]: ["Gizmo"] });
+      expect(
+        getLastSentParameters().find(({ id }) => id === parameter.id),
+      ).toMatchObject({ target: expressionTarget });
+
+      await startEditing();
+      await openParameterSidebar("Cat");
+      const dashcard = screen.getByTestId("dashcard");
+      expect(within(dashcard).queryByText("Select…")).not.toBeInTheDocument();
+      expect(
+        within(dashcard).getByText("Products.CCategory"),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("corrupted filter", () => {
+    it("should show a corrupted filter without breaking the other filters (metabase#15279, metabase#24500)", async () => {
+      const listParameter = createMockParameter({
+        id: "list",
+        name: "List",
+        slug: "list",
+        type: "string/=",
+        sectionId: "string",
+      });
+      const searchParameter = createMockParameter({
+        id: "search",
+        name: "Search",
+        slug: "search",
+        type: "string/=",
+        sectionId: "string",
+      });
+      // The API names a filter without a name or a slug "unnamed"; the invalid
+      // section makes it unable to connect to any column
+      const corruptedParameter = createMockParameter({
+        id: "corrupted",
+        name: "unnamed",
+        slug: "unnamed",
+        type: "string/=",
+        sectionId: "bar",
+      });
+      setupDashboardParameterValuesEndpoint({
+        dashboardId: DASHBOARD_ID,
+        parameterId: listParameter.id,
+        parameterValues: SOURCE_VALUES,
+      });
+      const nameValues: ParameterValues = {
+        values: [["Dagmar Fay"], ["Lora Cronin"], ["Zora Kuhn"]],
+        has_more_values: true,
+      };
+      setupDashboardParameterValuesEndpoint({
+        dashboardId: DASHBOARD_ID,
+        parameterId: searchParameter.id,
+        parameterValues: nameValues,
+      });
+      setupDashboardParameterSearchEndpoint({
+        dashboardId: DASHBOARD_ID,
+        parameterId: searchParameter.id,
+        parameterValues: nameValues,
+      });
+      const nameField = createPeopleNameField({ has_field_values: "list" });
+      await setup({
+        parameters: [listParameter, searchParameter, corruptedParameter],
+        targets: {
+          [listParameter.id]: SOURCE_TARGET,
+          [searchParameter.id]: NAME_TARGET,
+        },
+        paramFields: {
+          [listParameter.id]: [createPeopleSourceField()],
+          [searchParameter.id]: [nameField],
+        },
+        // The values stay after saving, because the saved dashboard comes
+        // back with the last used values
+        hasLastUsedValues: true,
+        rules: [
+          {
+            parameterId: listParameter.id,
+            value: ["Organic"],
+            total: "2 rows",
+          },
+          {
+            values: {
+              [listParameter.id]: ["Organic"],
+              [searchParameter.id]: ["Lora Cronin"],
+            },
+            total: "1 row",
+          },
+        ],
+      });
+
+      async function searchLoraCronin() {
+        const dropdown = await openFilterWidget("Search");
+        await userEvent.type(
+          await within(dropdown).findByPlaceholderText("Search the list"),
+          "Lora Cronin",
+        );
+        await userEvent.click(
+          within(dropdown).getByRole("button", { name: "Add filter" }),
+        );
+        await expectDashcardTotal("1 row");
+        expect(getLastSentValues()).toEqual({
+          [listParameter.id]: ["Organic"],
+          [searchParameter.id]: ["Lora Cronin"],
+        });
+      }
+
+      // The list filter works
+      let dropdown = await openFilterWidget("List");
+      await userEvent.click(await within(dropdown).findByText("Organic"));
+      expect(
+        within(dropdown).getByTestId("Organic-filter-value"),
+      ).toBeChecked();
+      await userEvent.click(
+        within(dropdown).getByRole("button", { name: "Add filter" }),
+      );
+      await expectDashcardTotal("2 rows");
+      expect(getLastSentValues()).toEqual({ [listParameter.id]: ["Organic"] });
+
+      // The search filter works
+      await searchLoraCronin();
+
+      // The corrupted filter shows in the edit mode, and cannot connect to any
+      // column of the card
+      await startEditing();
+      const sidebar = await openParameterSidebar("unnamed");
+      expect(
+        within(screen.getByTestId("dashcard")).getByText("No valid fields"),
+      ).toBeInTheDocument();
+
+      // Remove stays disabled until the subscriptions response arrives
+      const removeButton = within(sidebar).getByRole("button", {
+        name: "Remove",
+      });
+      await waitFor(() => expect(removeButton).toBeEnabled());
+      await userEvent.click(removeButton);
+      expect(
+        within(
+          screen.getByTestId("edit-dashboard-parameters-widget-container"),
+        ).queryByText("unnamed"),
+      ).not.toBeInTheDocument();
+      await expectDashcardTotal("1 row");
+
+      await saveDashboard();
+      expect(getSavedParameters()).toEqual([
+        expect.objectContaining({ id: listParameter.id }),
+        expect.objectContaining({ id: searchParameter.id }),
+      ]);
+
+      // The list filter still works
+      expect(getFilterWidget("List")).toHaveTextContent("Organic");
+      dropdown = await openFilterWidget("List");
+      expect(
+        await within(dropdown).findByTestId("Organic-filter-value"),
+      ).toBeChecked();
+      await userEvent.keyboard("{Escape}");
+
+      // The search filter still works
+      await clearFilterWidget("Search");
+      await expectDashcardTotal("2 rows");
+      expect(getLastSentValues()).toEqual({ [listParameter.id]: ["Organic"] });
+      await searchLoraCronin();
     });
   });
 });

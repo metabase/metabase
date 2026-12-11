@@ -1,13 +1,14 @@
 import userEvent from "@testing-library/user-event";
 
 import {
+  act,
   mockTextOverflow,
   renderWithProviders,
   screen,
   waitFor,
   within,
 } from "__support__/ui";
-import { NumberColumn } from "__support__/visualizations";
+import { DateTimeColumn, NumberColumn } from "__support__/visualizations";
 import Visualization from "metabase/visualizations/components/Visualization";
 import { registerVisualizations } from "metabase/visualizations/register";
 import {
@@ -16,7 +17,10 @@ import {
 } from "metabase/viz-core";
 import type { Series } from "metabase-types/api";
 import type { Insight } from "metabase-types/api/insight";
-import { createMockSingleSeries } from "metabase-types/api/mocks";
+import {
+  createMockInsight,
+  createMockSingleSeries,
+} from "metabase-types/api/mocks";
 
 import {
   PREVIOUS_PERIOD_COMPARISON,
@@ -376,6 +380,12 @@ describe("SmartScalar", () => {
       it("should keep the badge when the card is shorter than the tier's min-height", async () => {
         setup({ series: multiComparisonSeries, width: 400, height: 263 });
 
+        expect(
+          screen.queryByTestId("scalar-comparison-list"),
+        ).not.toBeInTheDocument();
+        expect(screen.getByTestId("scalar-previous-value")).toHaveTextContent(
+          "+20% MoM",
+        );
         expect(screen.getByText("+20% MoM")).toBeInTheDocument();
         expect(screen.getByText("+2")).toBeInTheDocument();
         expect(screen.queryByText(/vs\. Goal/)).not.toBeInTheDocument();
@@ -748,6 +758,62 @@ describe("SmartScalar", () => {
       ).toBeInTheDocument();
     });
 
+    it("should move keyboard focus from the title to the description and the comparison panel and back", async () => {
+      const rows = [
+        ["2019-09-01T00:00:00", 200],
+        ["2019-10-01T00:00:00", 50],
+        ["2019-11-01T00:00:00", 100],
+      ];
+      const insights = createMockInsights([{ unit: "month", col: "Count" }]);
+
+      renderWithProviders(
+        <Visualization
+          rawSeries={series({
+            rows,
+            insights,
+            name: "Trend keyboard",
+            comparisonTypes: [
+              { id: "1", type: "previousPeriod" },
+              { id: "2", type: "periodsAgo", value: 2 },
+            ],
+            settings: { "card.description": "Trend keyboard description" },
+          })}
+          width={400}
+          height={200}
+          showTitle
+          getHref={() => "/question/1"}
+          onChangeCardAndRun={jest.fn()}
+        />,
+      );
+
+      const titleLink = within(screen.getByTestId("scalar-title")).getByTestId(
+        "legend-label",
+      );
+      act(() => titleLink.focus());
+
+      // the next tab stop is the description icon, which opens its tooltip
+      await userEvent.tab();
+      expect(titleLink).not.toHaveFocus();
+      expect(screen.getByTestId("scalar-previous-value")).not.toHaveFocus();
+      expect(
+        within(await screen.findByRole("tooltip")).getByText(
+          "Trend keyboard description",
+        ),
+      ).toBeInTheDocument();
+
+      await userEvent.tab();
+      expect(screen.getByTestId("scalar-previous-value")).toHaveFocus();
+      await waitFor(() =>
+        expect(
+          within(screen.getByRole("tooltip")).getByText("vs. previous month"),
+        ).toBeInTheDocument(),
+      );
+
+      await userEvent.tab({ shift: true });
+      await userEvent.tab({ shift: true });
+      expect(titleLink).toHaveFocus();
+    });
+
     it("should not be keyboard-focusable when there is no panel", async () => {
       const rows = [
         ["2019-10-01T00:00:00", 50],
@@ -1014,6 +1080,39 @@ describe("SmartScalar", () => {
         expect(screen.getByText("0.00% vs. Sep")).toBeInTheDocument();
       });
     });
+  });
+
+  it("should show the first numeric column whatever the column order (metabase#13710)", () => {
+    const rows = [
+      [99, "2019-10-01T00:00:00"],
+      [99, "2019-11-01T00:00:00"],
+      [100, "2019-10-01T00:00:00"],
+      [100, "2019-11-01T00:00:00"],
+    ];
+
+    setup({
+      series: [
+        createMockSingleSeries(
+          { display: "smartscalar", name: "13710" },
+          {
+            data: {
+              cols: [
+                NumberColumn({ name: "QUANTITY", source: "breakout" }),
+                DateTimeColumn({
+                  name: "CREATED_AT",
+                  source: "breakout",
+                  unit: "month",
+                }),
+              ],
+              rows,
+              insights: [createMockInsight({ unit: "month", col: "QUANTITY" })],
+            },
+          },
+        ),
+      ],
+    });
+
+    expect(screen.getByTestId("scalar-value")).toHaveTextContent(/^100$/);
   });
 
   describe("should handle errors gracefully", () => {

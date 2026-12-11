@@ -12,7 +12,7 @@ import { useToast } from "metabase/common/hooks";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useUpdateMetabotMutation } from "metabase/metabot";
 import { FIXED_METABOT_ENTITY_IDS } from "metabase/metabot/constants";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { useAdminSetting, useSettingSwitch } from "metabase/settings";
 import { SettingHeader } from "metabase/settings-components";
 import {
@@ -58,7 +58,7 @@ export function MetabotSettingsPanel({ metabot }: { metabot: MetabotInfo }) {
       <MetabotSettingsBody settingKey={enabledSettingKey}>
         {!isEmbedMetabot && <MetabotQueryExecutionToggle />}
 
-        <PLUGIN_MODERATION.MetabotVerifiedContentConfigurationPane
+        <PLUGIN_CONTENT_VERIFICATION.MetabotVerifiedContentConfigurationPane
           metabot={metabot}
         />
 

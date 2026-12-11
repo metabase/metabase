@@ -129,7 +129,7 @@ export function startNewNativeModel(config) {
  * Visit any valid query in an ad-hoc manner.
  *
  * @param {import("./api").QuestionDetails} question
- * @param {{callback?: function, mode: (undefined|"notebook")}} config
+ * @param {{callback?: function, mode?: "notebook", autorun?: boolean, skipWaiting?: boolean}} config
  */
 export function visitQuestionAdhoc(
   question,

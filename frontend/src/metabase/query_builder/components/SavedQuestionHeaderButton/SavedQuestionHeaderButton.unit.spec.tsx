@@ -116,7 +116,7 @@ describe("SavedQuestionHeaderButton", () => {
         tokenFeatures: {
           content_verification: true,
         },
-        enterprisePlugins: ["content_verification", "moderation"],
+        enterprisePlugins: ["content_verification"],
       });
       expect(getIcon("verified")).toBeInTheDocument();
     });
@@ -138,7 +138,7 @@ describe("SavedQuestionHeaderButton", () => {
       setup({
         question,
         tokenFeatures: { audit_app: true },
-        enterprisePlugins: ["collections", "audit_app"],
+        enterprisePlugins: ["official_collections", "audit_app"],
       });
       expect(getIcon("audit")).toBeInTheDocument();
     });

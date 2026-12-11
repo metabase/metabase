@@ -297,9 +297,10 @@
 
 ;; `ring.middleware.gzip` doesn't work on our StreamingResponse class.
 (defn- should-gzip-response?
-  "Does the client accept GZIP-encoded responses?"
-  [{{:strs [accept-encoding]} :headers}]
-  (some->> accept-encoding (re-find #"gzip|\*")))
+  "Does the client accept GZIP-encoded responses, and is `content-type` not gzip already?"
+  [{{:strs [accept-encoding]} :headers} content-type]
+  (and (not= "application/gzip" content-type)
+       (some->> accept-encoding (re-find #"gzip|\*"))))
 
 (defn- output-stream-delay [gzip? ^HttpServletResponse response]
   (if gzip?
@@ -430,7 +431,7 @@
       (when async-timeout-ms
         (.setTimeout async-context async-timeout-ms))
       (.setStatus response (or status 202))
-      (let [gzip?   (should-gzip-response? request-map)
+      (let [gzip?   (should-gzip-response? request-map content-type)
             headers (cond-> (assoc (merge headers (:headers response-map))
                                    "Content-Type" content-type
                                    ;; Very important: connections which serve streaming responses SHOULD NOT be reused
@@ -479,7 +480,7 @@
   ;; sync responses only (in some cases?)
   compojure.response/Renderable
   (render [this request]
-    (render this (should-gzip-response? request)))
+    (render this (should-gzip-response? request (:content-type options))))
 
   ;; async responses only
   compojure.response/Sendable

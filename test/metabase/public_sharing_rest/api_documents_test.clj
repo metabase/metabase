@@ -171,6 +171,35 @@
                 (mt/client :get 202 (format "public/document/%s/card/%d/goal-values"
                                             (:public_uuid document) (:id card)))))))))
 
+(deftest public-document-card-goal-values-source-columns-test
+  (testing "GET /api/public/document/.../goal-values keeps only each source column's name"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card     {goal-id :id}    {:dataset_query (mt/mbql-query venues {:fields   [$price]
+                                                                                             :order-by [[:asc $id]]
+                                                                                             :limit    1})}
+                     :model/Measure  {measure-id :id} {:name       "Venue count"
+                                                       :table_id   (mt/id :venues)
+                                                       :definition (venues-count-measure)}
+                     :model/Document document         (document-with-public-link {})
+                     :model/Card     card
+                     {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                      :display                :scalar
+                      :document_id            (:id document)
+                      :visualization_settings
+                      {:scalar.segments [{:min   {:id goal-id :type "card" :column "PRICE"}
+                                          :max   {:id measure-id :type "measure" :column "count"}
+                                          :color "red"}]}}]
+        (t2/update! :model/Document :id (:id document)
+                    {:document (documents.test-util/cards->prose-mirror-ast [(:id card)])})
+        (let [response (mt/client :get 202 (format "public/document/%s/card/%d/goal-values"
+                                                   (:public_uuid document) (:id card)))]
+          (is (=? {:card    {goal-id    {:status "completed" :data {:rows [[3]]}}}
+                   :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
+                  response))
+          (doseq [[source-type id] [[:card goal-id] [:measure measure-id]]]
+            (is (= [#{:name}]
+                   (map #(set (keys %)) (get-in response [source-type id :data :cols]))))))))))
+
 (deftest public-document-card-goal-values-validates-association-test
   (testing "GET /api/public/document/:uuid/card/:card-id/goal-values 404s for a card not in the document"
     (mt/with-temporary-setting-values [enable-public-sharing true]

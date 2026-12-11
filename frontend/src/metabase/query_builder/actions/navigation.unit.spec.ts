@@ -1,35 +1,37 @@
+import { isAction } from "@reduxjs/toolkit";
+
 // Pins the QB location-change read seam, the counterpart to url.ts which
 // produces the pushes. locationChanged decides between re-running initializeQB
 // and dispatching popState based on the navigation type plus location.state. The
 // router migration re-plumbs this read seam, so this locks the current matrix.
+import { getMainStore } from "__support__/entities-store";
+import { createMockQueryBuilderState } from "__support__/state";
+import { metabotApi } from "metabase/metabot/api";
 import type { Location } from "metabase/router";
+import { createMockCard } from "metabase-types/api/mocks";
 
 import * as initializeQBModule from "./core/initializeQB";
-import { locationChanged } from "./navigation";
+import { POP_STATE, locationChanged, popState } from "./navigation";
 
-const loc = (over: Partial<Location> = {}): Location =>
-  // Unjustified type cast. FIXME
-  ({
-    pathname: "/question/1",
-    search: "",
-    hash: "",
-    state: null,
-    ...over,
-  }) as Location;
-
-const dispatchedAThunk = (dispatch: jest.Mock) =>
-  dispatch.mock.calls.some(([action]) => typeof action === "function");
+const loc = (over: Partial<Location<unknown>> = {}): Location<unknown> => ({
+  pathname: "/question/1",
+  search: "",
+  hash: "",
+  key: "default",
+  state: null,
+  ...over,
+});
 
 describe("locationChanged", () => {
-  let dispatch: jest.Mock;
-  let initSpy: jest.SpyInstance;
+  const dispatch = jest.fn((action: unknown) => action);
+  const initialize = jest.fn(async () => {});
+  let initSpy: jest.SpiedFunction<typeof initializeQBModule.initializeQB>;
 
   beforeEach(() => {
-    dispatch = jest.fn();
+    dispatch.mockClear();
     initSpy = jest
       .spyOn(initializeQBModule, "initializeQB")
-      // Unjustified type cast. FIXME
-      .mockReturnValue({ type: "MOCK_INIT" } as any);
+      .mockReturnValue(initialize);
   });
 
   afterEach(() => {
@@ -57,7 +59,7 @@ describe("locationChanged", () => {
 
     expect(initSpy).toHaveBeenCalledTimes(1);
     expect(initSpy).toHaveBeenCalledWith(nextLocation, nextParams);
-    expect(dispatchedAThunk(dispatch)).toBe(false);
+    expect(dispatch.mock.calls).toEqual([[initialize]]);
   });
 
   it("ignores an app-initiated PUSH that carries state", () => {
@@ -83,7 +85,7 @@ describe("locationChanged", () => {
     locationChanged(location, nextLocation, {}, "REPLACE")(dispatch);
 
     expect(initSpy).toHaveBeenCalledTimes(1);
-    expect(dispatchedAThunk(dispatch)).toBe(false);
+    expect(dispatch.mock.calls).toEqual([[initialize]]);
   });
 
   it("ignores an app-initiated REPLACE that carries state", () => {
@@ -99,39 +101,60 @@ describe("locationChanged", () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
-  it("dispatches popState and re-initializes QB on an external POP that changed the url", () => {
-    const location = loc({ pathname: "/question/1" });
-    const nextLocation = loc({
+  it.each([
+    {
+      name: "external POP to a different URL",
       pathname: "/question/2",
       state: null,
-    });
-
-    locationChanged(location, nextLocation, {}, "POP")(dispatch);
-
-    expect(initSpy).toHaveBeenCalledTimes(1);
-    expect(dispatchedAThunk(dispatch)).toBe(true);
-  });
-
-  it("dispatches popState but does not re-initialize QB on an app-initiated POP that changed the url", () => {
-    const location = loc({ pathname: "/question/1" });
-    const nextLocation = loc({
+      popCount: 1,
+      initCount: 1,
+    },
+    {
+      name: "app POP to a different URL",
       pathname: "/question/2",
-      state: { card: { id: 2 } },
-    });
+      state: {},
+      popCount: 1,
+      initCount: 0,
+    },
+    {
+      name: "POP to the same URL",
+      pathname: "/question/1",
+      state: null,
+      popCount: 0,
+      initCount: 0,
+    },
+  ])(
+    "cancels formula requests on $name",
+    async ({ pathname, state, popCount, initCount }) => {
+      const store = getMainStore();
+      const dispatch = jest.fn(store.dispatch);
+      const runningMutations = jest.spyOn(
+        metabotApi.util,
+        "getRunningMutationsThunk",
+      );
 
-    locationChanged(location, nextLocation, {}, "POP")(dispatch);
+      locationChanged(loc(), loc({ pathname, state }), {}, "POP")(dispatch);
+      const actions = await Promise.all(
+        dispatch.mock.results.map(({ value }) => value),
+      );
 
-    expect(initSpy).not.toHaveBeenCalled();
-    expect(dispatchedAThunk(dispatch)).toBe(true);
-  });
+      expect(runningMutations).toHaveBeenCalledTimes(1);
+      expect(
+        actions.filter(
+          (action: unknown) => isAction(action) && action.type === POP_STATE,
+        ),
+      ).toHaveLength(popCount);
+      expect(initSpy).toHaveBeenCalledTimes(initCount);
+    },
+  );
+});
 
-  it("does nothing on a POP that did not change the url", () => {
-    const location = loc({ pathname: "/question/1" });
-    const nextLocation = loc({ pathname: "/question/1" });
+it("restores the card without a visit ID when its history entry has an invalid ID", async () => {
+  const card = createMockCard();
+  const store = getMainStore({ qb: createMockQueryBuilderState({ card }) });
 
-    locationChanged(location, nextLocation, {}, "POP")(dispatch);
+  await store.dispatch(popState(loc({ state: { card, questionVisitId: 42 } })));
 
-    expect(initSpy).not.toHaveBeenCalled();
-    expect(dispatch).not.toHaveBeenCalled();
-  });
+  expect(store.getState().qb.currentState?.card).toEqual(card);
+  expect(store.getState().qb.currentState?.questionVisitId).toBeUndefined();
 });

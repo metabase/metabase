@@ -135,6 +135,12 @@
   "Is the current user a data analyst with access to Data Studio?"
   false)
 
+;; TODO (Kelvin 2026-12-05) -- move this to [[metabase.request.current]]
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *previewing-admin-id*
+  "The id of the admin previewing the app as the current user, or `nil` when no preview is running."
+  nil)
+
 ;;; TODO -- move this to [[metabase.request.current]]
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (defn current-user-info
@@ -583,6 +589,7 @@
   translation."
   {"action"            {:db-model :model/Action             :alias :action}
    "card"              {:db-model :model/Card               :alias :card}
+   "product-analysis"  {:db-model :model/Card               :alias :card}
    "collection"        {:db-model :model/Collection         :alias :collection}
    "dashboard"         {:db-model :model/Dashboard          :alias :dashboard}
    "database"          {:db-model :model/Database           :alias :database}

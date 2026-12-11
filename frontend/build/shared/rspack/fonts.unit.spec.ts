@@ -177,6 +177,8 @@ describe("subsetting", () => {
 
 describe("default family coverage", () => {
   const CENTRAL_EUROPEAN_LETTERS = "āēūšģķļžčņąćęłńśźżĀĒŪŠĢĶĻŽČŅĄĆĘŁŃŚŹŻ";
+  const GREEK_LETTERS =
+    "αβγδεζηθικλμνξοπρσςτυφχψωάέήίόύώΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ";
   const ABSENT_LETTERS = "\ue000\ue001\ue002";
 
   it.each(["regular", "700", "900"])(
@@ -186,6 +188,18 @@ describe("default family coverage", () => {
         path.join(FONTS_DIR, DEFAULT_FAMILY, `lato-v16-latin-${weight}.woff2`),
       );
       const drawn = await subsetFace(source, CENTRAL_EUROPEAN_LETTERS);
+      const absent = await subsetFace(source, ABSENT_LETTERS);
+      expect(drawn.length).toBeGreaterThan(absent.length);
+    },
+  );
+
+  it.each(["regular", "700", "900"])(
+    "draws greek letters in %s default face (metabase#22620)",
+    async (weight) => {
+      const source = fs.readFileSync(
+        path.join(FONTS_DIR, DEFAULT_FAMILY, `lato-v16-latin-${weight}.woff2`),
+      );
+      const drawn = await subsetFace(source, GREEK_LETTERS);
       const absent = await subsetFace(source, ABSENT_LETTERS);
       expect(drawn.length).toBeGreaterThan(absent.length);
     },

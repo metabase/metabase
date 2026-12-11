@@ -503,11 +503,11 @@
    (perf/not-empty (into [] (mapcat flatten-and-clause) (filters query stage-number)))))
 
 (defn- leading-ref
-  "Returns the first argument of `a-filter` if it is a reference clause, nil otherwise."
+  "Returns the first argument of `a-filter` if it is a reference to a column, nil otherwise."
   [a-filter]
   (when-let [leading-arg (clojure.core/and (lib.util/clause? a-filter)
                                            (get a-filter 2))]
-    (when (lib.util/ref-clause? leading-arg)
+    (when (lib.util/clause-of-type? leading-arg #{:field :expression :aggregation})
       leading-arg)))
 
 (mu/defn filterable-columns :- [:maybe [:sequential [:ref ::lib.schema.metadata/column]]]
@@ -586,8 +586,9 @@
     stage-number :- :int
     a-filter-clause :- ::lib.schema.expression/boolean]
    (let [[op options first-arg & rest-args] a-filter-clause
-         columns (lib.metadata.calculation/visible-columns query stage-number)
-         col     (lib.equality/find-matching-column query stage-number first-arg columns)]
+         col     (when (lib.util/ref-clause? first-arg)
+                   (lib.equality/find-matching-column query stage-number first-arg
+                                                      (lib.metadata.calculation/visible-columns query stage-number)))]
      {:lib/type :mbql/filter-parts
       :operator op
       :options  options

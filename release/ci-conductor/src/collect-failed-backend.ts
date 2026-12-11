@@ -12,8 +12,8 @@
 //
 // LIMITATION — full-suite fallback. hawk ties most failures to a test var and
 // writes them as a `<testcase>` carrying the namespace as `classname`. A
-// var-less error (a fixture or namespace-load failure) goes to
-// `mb_hawk_var_less_errors.xml` with no `classname`, so it parses namespace-less
+// var-less error (a fixture that throws) goes to a `mb_hawk_fixture_errors.*.xml`
+// or `mb_hawk_errors_outside_tests.xml` file with no `classname`, so it parses namespace-less
 // and there is no `ns/var` to name it by. A confident, narrow rerun is therefore
 // only possible when every failure is attributable to a var.
 // This collector therefore writes the selector file ONLY when it found at least
@@ -35,8 +35,8 @@ import { log } from "./util.ts";
 // passed straight through:  clojure -X ... :only "$(cat target/failed-tests)"
 const OUTPUT_FILE = process.env.FAILED_TESTS_FILE || "target/failed-tests";
 
-/** `ns/var` selector for one failing test, or null if it can't be attributed. */
-function selector(test: NormalizedTest): string | null {
+/** `ns/var` selector for one test, or null if it can't be attributed to a var. */
+export function selector(test: NormalizedTest): string | null {
   const ns = (test.path || "").trim();
   const name = (test.name || "").trim();
   return ns && name ? `${ns}/${name}` : null;

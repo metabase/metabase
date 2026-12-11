@@ -631,8 +631,7 @@
                    (dissoc :semantic_type :coercion_strategy :table_id
                            :id :settings :fingerprint :nfc_path)
                    ;; mirrors annotate's legacy display-name handling in the expected col
-                   #_{:clj-kondo/ignore [:deprecated-var]}
-                   lib.temporal-bucket/ensure-temporal-unit-in-display-name)
+                   (update :display_name lib.temporal-bucket/ensure-ends-with-temporal-unit :day))
                (qp.test-util/aggregate-col :count)]
               (mt/cols
                (qp/process-query

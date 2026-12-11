@@ -15,6 +15,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouses.models.database :as database]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
    [toucan2.tools.before-update :as t2.before-update]))
@@ -134,6 +135,12 @@
   [database-ids]
   (when (seq database-ids)
     (delete-database-routers! (database-routing.db/router-ids-for-databases (vec database-ids)))))
+
+(defmethod database/check-stub-for-databases :model/DatabaseRouter
+  [_model databases]
+  (when (some->> (not-empty (mapv :id databases)) database-routing.db/router-ids-for-databases)
+    (throw (ex-info (tru "A database with database routing enabled cannot be turned into a stub.")
+                    {:status-code 400}))))
 
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 

@@ -26,8 +26,10 @@
     (boolean answer)))
 
 (mu/defn- run-member :- ::data-testing.schema/test-suite-run.member
-  "Run `member` of a suite, given `saved-test`, the test it names, or nil, and return its outcome. An exception from
-  loading the test's subject, checking the user's permission, or the run itself is the member's `:error`."
+  "Run `member` of a suite, given `saved-test`, the test it names, or nil, and return its outcome. A member is
+  `forbidden`, with no error, when `runnable` denies the run or the run throws a 403 that is not a typed refusal;
+  `runnable` is checked before the test's subject is loaded. Any other exception from checking the user's permission,
+  loading the test's subject, or the run itself is the member's `:error`."
   [{:keys [test_type test_entity_id position]} :- ::data-testing.schema/test-suite.member
    saved-test                                  :- [:maybe ::data-testing.schema/saved-test]
    runnable                                    :- [:maybe [:or :boolean (ms/InstanceOfClass Throwable)]]]
@@ -41,22 +43,28 @@
             run-id            (volatile! nil)
             with-run          #(cond-> % @run-id (assoc :data_test_run_id @run-id))]
         (try
-          (let [subject (subject saved-test)]
-            (cond
-              (nil? subject)              (assoc outcome :status :missing)
-              (not (runnable? runnable))  (assoc outcome :status :forbidden)
-              :else
+          (if-not (runnable? runnable)
+            (assoc outcome :status :forbidden)
+            (if-let [subject (subject saved-test)]
               (let [result (data-testing.runner/run-test! test_type subject saved-test {:on-start #(vreset! run-id %)})]
-                (with-run (assoc outcome :status (:status result) :result result)))))
+                (with-run (assoc outcome :status (:status result) :result result)))
+              (assoc outcome :status :missing)))
           (catch Exception e
-            (if-let [error-type (:error-type (ex-data e))]
-              (with-run (assoc outcome
-                               :status :refused
-                               :error  {:error_code (data-testing.errors/code (str (name test_type) "-test") error-type)
-                                        :message    (ex-message e)}))
-              (do
-                (log/warnf e "Run of %s test %s threw an unexpected error in a suite run" (name test_type) (:id saved-test))
-                (with-run (assoc outcome :status :error :error {:message (ex-message e)}))))))))))
+            (let [{:keys [error-type status-code]} (ex-data e)]
+              (cond
+                error-type
+                (with-run (assoc outcome
+                                 :status :refused
+                                 :error  {:error_code (data-testing.errors/code (str (name test_type) "-test") error-type)
+                                          :message    (ex-message e)}))
+
+                (= 403 status-code)
+                (with-run (assoc outcome :status :forbidden))
+
+                :else
+                (do
+                  (log/warnf e "Run of %s test %s threw an unexpected error in a suite run" (name test_type) (:id saved-test))
+                  (with-run (assoc outcome :status :error :error {:message (ex-message e)})))))))))))
 
 (mu/defn- stored-member :- ::data-testing.schema/test-suite-run.stored-member
   "`outcome` as the run history keeps it."

@@ -22,15 +22,28 @@ export function setupRevertRevisionEndpoint(revision: Revision) {
   fetchMock.post("path:/api/revision/revert", revision);
 }
 
+/**
+ * Fails reverts with `status`. With `entity` and `id`, fails only the reverts
+ * of that entity.
+ */
 export function setupRevertRevisionErrorEndpoint({
   message,
+  status = 500,
+  entity,
+  id,
 }: {
   message: string;
+  status?: number;
+  entity?: RevisionEntityType;
+  id?: number | string;
 }) {
-  fetchMock.post("path:/api/revision/revert", {
-    status: 500,
-    body: { message },
-  });
+  fetchMock.post(
+    "path:/api/revision/revert",
+    { status, body: { message } },
+    entity != null && id != null
+      ? { body: { entity, id }, matchPartialBody: true }
+      : {},
+  );
 }
 
 /**

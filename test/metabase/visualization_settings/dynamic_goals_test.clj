@@ -284,11 +284,10 @@
 (deftest ^:parallel goal-scope-test
   (let [card {:id 1 :display :line :visualization_settings card-viz}]
     (testing "a card on its own draws its own settings"
-      (is (= {:display :line :viz-settings [card-viz nil] :effective-settings card-viz}
+      (is (= {:display :line :effective-settings card-viz}
              (dynamic-goals/goal-scope card nil))))
     (testing "a dashcard's settings extend the card's and win the toggles"
       (is (= {:display            :line
-              :viz-settings       [card-viz dash-viz]
               :effective-settings {:graph.show_goal false :graph.goal_value ref-a}}
              (dynamic-goals/goal-scope card {:card_id 1 :visualization_settings dash-viz}))))
     (testing "a series card of a multi-series dashcard draws no goals"
@@ -296,7 +295,6 @@
     (testing "a visualizer dashcard draws its nested chart, extended by the dashcard's settings, not the card's"
       (let [chart-viz {:progress.goal ref-b}]
         (is (= {:display            "progress"
-                :viz-settings       [chart-viz dash-viz]
                 :effective-settings (merge chart-viz dash-viz)}
                (dynamic-goals/goal-scope card {:card_id                1
                                                :visualization_settings (assoc dash-viz :visualization
@@ -324,6 +322,30 @@
             [card' _ data'] (dynamic-goals/resolve-drawn-goals card nil data goal-values)]
         (is (= card card'))
         (is (= data data'))))
+    (testing "the card's settings take the goals the dashcard overrides, and keep their other settings"
+      (let [never-ran {:id 3 :type "card" :column "total"}
+            card      {:id                     1
+                       :display                :gauge
+                       :visualization_settings {:gauge.segments [{:min 0 :max never-ran}] :card.title "Gauge"}}
+            dashcard  {:card_id 1 :visualization_settings {:gauge.segments [{:min 0 :max ref-a}]}}
+            [card']   (dynamic-goals/resolve-drawn-goals card dashcard nil goal-values)]
+        (is (= {:gauge.segments [{:min 0 :max 100}] :card.title "Gauge"}
+               (:visualization_settings card')))
+        (testing "a goal the dashcard sets to nil shadows the card's too"
+          (let [[card'] (dynamic-goals/resolve-drawn-goals card
+                                                           {:card_id 1 :visualization_settings {:gauge.segments nil}}
+                                                           nil
+                                                           goal-values)]
+            (is (= {:gauge.segments nil :card.title "Gauge"} (:visualization_settings card')))))
+        (testing "a goal the chart doesn't draw stays as stored"
+          (let [dashcard {:card_id 1 :visualization_settings {:graph.goal_value ref-a}}
+                [card']  (dynamic-goals/resolve-drawn-goals card dashcard nil goal-values)]
+            (is (not (contains? (:visualization_settings card') :graph.goal_value)))))))
+    (testing "a card with no settings is left as stored, alone or on a dashcard with none"
+      (let [card {:id 1 :display :line :visualization_settings nil}]
+        (is (= card (first (dynamic-goals/resolve-drawn-goals card nil nil goal-values))))
+        (is (= card (first (dynamic-goals/resolve-drawn-goals
+                            card {:card_id 1 :visualization_settings {}} nil goal-values))))))
     (testing "a visualizer resolves its nested chart and the dashcard's settings, leaving the card's alone"
       (let [card                 {:id 1 :display :line :visualization_settings card-viz}
             dashcard             {:card_id                1
@@ -362,6 +384,16 @@
               {:card_id 1 :visualization_settings {:graph.goal_value failed}}
               data
               goal-values))))
+    (testing "a card's goal the dashcard overrides isn't checked, the dashcard's is"
+      (let [never-ran {:id 3 :type "card" :column "total"}
+            card      {:id                     1
+                       :display                :line
+                       :visualization_settings {:graph.show_goal true :graph.goal_value never-ran}}]
+        (is (empty? (dynamic-goals/unresolved-goals
+                     card {:card_id 1 :visualization_settings {:graph.goal_value ref-a}} data goal-values)))
+        (is (= [{:setting :graph.goal_value :reason :query-failed :entity-type "card" :entity-id 2 :column "total"}]
+               (dynamic-goals/unresolved-goals
+                card {:card_id 1 :visualization_settings {:graph.goal_value failed}} data goal-values)))))
     (testing "nothing for goals the chart doesn't draw, literals, or series cards"
       (are [card dashcard] (empty? (dynamic-goals/unresolved-goals card dashcard data goal-values))
         {:id 1 :display :line :visualization_settings {:graph.show_goal false :graph.goal_value failed}}  nil

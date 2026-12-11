@@ -16,7 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { usePrevious, useUpdateEffect } from "react-use";
+import { useLatest, usePrevious, useUpdateEffect } from "react-use";
 import _ from "underscore";
 
 import {
@@ -180,6 +180,13 @@ export const useDataGridInstance = <TData, TValue>({
     ],
   );
 
+  const latestHandleExpandButtonClick = useLatest(handleExpandButtonClick);
+  const handleExpandColumn = useCallback<ExpandColumnHandler>(
+    (columnId, formattedValue) =>
+      latestHandleExpandButtonClick.current(columnId, formattedValue),
+    [latestHandleExpandButtonClick],
+  );
+
   // Memoized dataColumns without column width dependent values, so that this
   // doesn't change when resizing a column. Needed to not re-create the `header`
   // and `cell` components on each drag frame, which remounts every cell and
@@ -205,7 +212,7 @@ export const useDataGridInstance = <TData, TValue>({
             expandedColumns: expandedColumnsMap,
             truncateWidth: truncateLongCellWidth,
           }),
-          onExpand: handleExpandButtonClick,
+          onExpand: handleExpandColumn,
         } satisfies ColumnMeta<TData, TValue>,
       })),
     [
@@ -214,7 +221,7 @@ export const useDataGridInstance = <TData, TValue>({
       measuredColumnSizingMap,
       expandedColumnsMap,
       truncateLongCellWidth,
-      handleExpandButtonClick,
+      handleExpandColumn,
     ],
   );
 

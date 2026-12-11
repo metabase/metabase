@@ -108,7 +108,7 @@
                           (if-let [fields (not-empty (fields-to-scan tables force? after-id))]
                             (let [results (save-categories! tables (mapv (fn [field] [field (classify field (id->table (:table_id field)))])
                                                                          fields))]
-                              (recur (:id (last fields))
+                              (recur (long (:id (last fields)))
                                      (reduce (fn [acc [field :as pair]] (update acc (:table_id field) add-result pair))
                                              table-id->stats
                                              results)))

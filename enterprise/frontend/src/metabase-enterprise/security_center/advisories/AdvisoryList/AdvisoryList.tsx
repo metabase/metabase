@@ -84,10 +84,8 @@ export function AdvisoryList({
       )}
       {notAffecting.length > 0 && (
         <Box>
-          <Group align="normal">
-            <Title order={4} mb="lg">
-              {t`Issues not impacting your instance`}
-            </Title>
+          <Group mb="lg" align="center">
+            <Title order={4}>{t`Issues not impacting your instance`}</Title>
             {onAcknowledgeAll && undismissedNotAffecting.length > 0 && (
               <Button
                 variant="transparent"

@@ -25,9 +25,9 @@
 
 (mr/def ::embedding-theme.create
   "What a caller gives to create an EmbeddingTheme: the columns of an update without the `:id` and the columns the product
-  sets, and its name and settings."
+  sets, and its name and settings, and for an import its entity id."
   [:merge
-   (reduce mut/dissoc ::embedding-theme.update [:id :entity_id :created_at :updated_at])
+   (reduce mut/dissoc ::embedding-theme.update [:id :created_at :updated_at])
    [:map {:closed true}
     [:name       :string]
     [:settings   ::embedding-theme.settings]

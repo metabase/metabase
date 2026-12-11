@@ -830,6 +830,381 @@ describe("DashCardParameterMapper connected to the dashboard store", () => {
     expect(await screen.findByText("Category")).toBeInTheDocument();
   });
 
+  describe("temporal unit parameters", () => {
+    const TEMPORAL_UNIT_PARAMETER = createMockParameter({
+      id: "temporal-unit-param",
+      name: "Time grouping",
+      slug: "unit_of_time",
+      type: "temporal-unit",
+      sectionId: "temporal-unit",
+    });
+
+    const COUNT: TestQuerySpec["stages"][0]["aggregations"] = [
+      { type: "operator", operator: "count" },
+    ];
+
+    const createOrdersCard = ({
+      id,
+      name,
+      type = "question",
+      stages,
+    }: {
+      id: number;
+      name: string;
+      type?: Card["type"];
+      stages: TestQuerySpec["stages"];
+    }) =>
+      createMockCard({
+        id,
+        name,
+        type,
+        dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, { stages }),
+      });
+
+    const NO_BREAKOUT_QUESTION = createOrdersCard({
+      id: 201,
+      name: "No breakouts",
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: COUNT,
+          limit: 1,
+        },
+      ],
+    });
+
+    const BINNING_BREAKOUT_QUESTION = createOrdersCard({
+      id: 202,
+      name: "Breakout by a column with a binning strategy",
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: COUNT,
+          breakouts: [
+            {
+              type: "column",
+              name: "TOTAL",
+              binning: { strategy: "num-bins", numBins: 100 },
+            },
+          ],
+        },
+      ],
+    });
+
+    const SINGLE_BREAKOUT_STAGES: TestQuerySpec["stages"] = [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        aggregations: COUNT,
+        breakouts: [{ type: "column", name: "CREATED_AT", unit: "month" }],
+      },
+    ];
+
+    const SINGLE_BREAKOUT_MODEL = createOrdersCard({
+      id: 203,
+      name: "Single breakout model",
+      type: "model",
+      stages: SINGLE_BREAKOUT_STAGES,
+    });
+
+    const SINGLE_BREAKOUT_QUESTION = createOrdersCard({
+      id: 204,
+      name: "Single breakout",
+      stages: SINGLE_BREAKOUT_STAGES,
+    });
+
+    const MULTI_BREAKOUT_QUESTION = createOrdersCard({
+      id: 205,
+      name: "Multiple breakouts",
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: COUNT,
+          breakouts: [
+            { type: "column", name: "CREATED_AT", unit: "month" },
+            {
+              type: "column",
+              fieldId: PRODUCTS.CREATED_AT,
+              sourceFieldId: ORDERS.PRODUCT_ID,
+              unit: "year",
+            },
+          ],
+        },
+      ],
+    });
+
+    const MULTI_STAGE_QUESTION = createOrdersCard({
+      id: 206,
+      name: "Multiple stages",
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: COUNT,
+          breakouts: [{ type: "column", name: "CREATED_AT", unit: "month" }],
+        },
+        {
+          aggregations: [
+            {
+              type: "operator",
+              operator: "avg",
+              args: [{ type: "column", name: "count" }],
+            },
+          ],
+          breakouts: [{ type: "column", name: "CREATED_AT", unit: "year" }],
+        },
+      ],
+    });
+
+    const EXPRESSION_BREAKOUT_QUESTION = createOrdersCard({
+      id: 207,
+      name: "Breakout by expression",
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [
+            {
+              name: "Date",
+              value: {
+                type: "operator",
+                operator: "datetime-add",
+                args: [
+                  { type: "column", name: "CREATED_AT" },
+                  { type: "literal", value: 1 },
+                  { type: "literal", value: "day" },
+                ],
+              },
+            },
+          ],
+          aggregations: COUNT,
+          breakouts: [{ type: "column", name: "Date", unit: "day" }],
+        },
+      ],
+    });
+
+    const NATIVE_DATE_PARAMETER_QUESTION = createMockCard({
+      id: 208,
+      name: "SQL query with a date parameter",
+      query_type: "native",
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestNativeQuery(SAMPLE_PROVIDER, {
+          query: "SELECT * FROM ORDERS WHERE {{date}}",
+          templateTags: {
+            date: {
+              id: "6b8b10ef-0104-1047-1e1b-2492d5954555",
+              name: "date",
+              "display-name": "Date",
+              type: "dimension",
+              "field-id": ORDERS.CREATED_AT,
+              "widget-type": "date/all-options",
+            },
+          },
+        }),
+      ),
+    });
+
+    const NATIVE_TEMPORAL_UNIT_QUESTION = createMockCard({
+      id: 209,
+      name: "SQL query with a temporal unit parameter",
+      query_type: "native",
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestNativeQuery(SAMPLE_PROVIDER, {
+          query: "SELECT count(*), {{unit}} AS unit FROM ORDERS GROUP BY unit",
+          templateTags: {
+            unit: {
+              id: "eb345703-001c-4b2a-b7d5-71cb3efe4beb",
+              name: "unit",
+              "display-name": "Unit",
+              type: "temporal-unit",
+              "field-id": ORDERS.CREATED_AT,
+            },
+          },
+        }),
+      ),
+    });
+
+    const openPicker = async () => {
+      await userEvent.click(screen.getByRole("button", { name: /Select…/ }));
+      return screen.findByRole("tree");
+    };
+
+    it.each([
+      ["a question without breakouts", NO_BREAKOUT_QUESTION],
+      ["a question with a binned breakout", BINNING_BREAKOUT_QUESTION],
+      ["a model with a temporal breakout", SINGLE_BREAKOUT_MODEL],
+    ])("has no valid fields for %s", (_name, card) => {
+      setupConnected(card, { parameter: TEMPORAL_UNIT_PARAMETER });
+
+      expect(
+        screen.getByRole("button", {
+          name: "This card doesn't have any fields or parameters that can be mapped to this parameter type.",
+        }),
+      ).toHaveTextContent("No valid fields");
+      expect(
+        screen.queryByRole("button", { name: /Select…/ }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("offers the temporal unit variable of a native question", async () => {
+      setupConnected(NATIVE_TEMPORAL_UNIT_QUESTION, {
+        parameter: TEMPORAL_UNIT_PARAMETER,
+      });
+
+      expect(
+        screen.queryByText(/Add a variable to this question/),
+      ).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: /Select…/ }));
+      expect(
+        await screen.findByRole("option", { name: "Unit" }),
+      ).toBeInTheDocument();
+    });
+
+    it("asks for a variable in a native question without a temporal unit variable", () => {
+      setupConnected(NATIVE_DATE_PARAMETER_QUESTION, {
+        parameter: TEMPORAL_UNIT_PARAMETER,
+      });
+
+      expect(
+        screen.getByText(/Add a variable to this question/),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Select…/ }),
+      ).not.toBeInTheDocument();
+    });
+
+    it.each([
+      {
+        parameter: createMockParameter({
+          type: "string/=",
+          sectionId: "string",
+        }),
+        helpText:
+          "A text variable in this card can only be connected to a text filter with Is operator.",
+      },
+      {
+        parameter: createMockParameter({
+          type: "number/=",
+          sectionId: "number",
+        }),
+        helpText:
+          "A number variable in this card can only be connected to a number filter with Equal to operator.",
+      },
+      {
+        parameter: createMockParameter({
+          type: "date/relative",
+          sectionId: "date",
+        }),
+        helpText:
+          "A date variable in this card can only be connected to a time type with the single date option.",
+      },
+      {
+        parameter: createMockParameter({
+          type: "string/=",
+          sectionId: "location",
+        }),
+        helpText:
+          "Add a variable to this question to connect it to a dashboard filter.",
+      },
+    ])(
+      "does not map a $parameter.type ($parameter.sectionId) filter to the temporal unit variable of a native question",
+      ({ parameter, helpText }) => {
+        setupConnected(NATIVE_TEMPORAL_UNIT_QUESTION, { parameter });
+
+        expect(screen.getByText(helpText)).toBeInTheDocument();
+        expect(
+          screen.queryByRole("button", { name: /Select…/ }),
+        ).not.toBeInTheDocument();
+      },
+    );
+
+    it.each([
+      ["a single breakout", SINGLE_BREAKOUT_QUESTION, ["Created At: Month"]],
+      [
+        "multiple breakouts",
+        MULTI_BREAKOUT_QUESTION,
+        ["Created At: Month", "Created At: Year"],
+      ],
+      [
+        "a breakout of the last stage",
+        MULTI_STAGE_QUESTION,
+        ["Created At: Month: Year"],
+      ],
+      [
+        "a breakout by an expression",
+        EXPRESSION_BREAKOUT_QUESTION,
+        ["Date: Day"],
+      ],
+    ])(
+      "offers only the breakouts of a question with %s",
+      async (_name, card, breakoutNames) => {
+        setupConnected(card, { parameter: TEMPORAL_UNIT_PARAMETER });
+
+        const picker = await openPicker();
+        expect(
+          within(picker)
+            .getAllByRole("option")
+            .map((option) => option.textContent),
+        ).toEqual(breakoutNames);
+      },
+    );
+  });
+
+  it("should show an empty state and no empty sections when searching the mapping options (metabase#60987, metabase#46767)", async () => {
+    const ordersWithProducts = createMockCard({
+      id: MODEL_ID,
+      name: "Orders with products",
+      type: "question",
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              joins: [
+                {
+                  source: { type: "table", id: PRODUCTS_ID },
+                  strategy: "left-join",
+                  alias: "Products",
+                  conditions: [
+                    {
+                      operator: "=",
+                      left: { type: "column", name: "PRODUCT_ID" },
+                      right: { type: "column", fieldId: PRODUCTS.ID },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    });
+    setupConnected(ordersWithProducts);
+
+    await userEvent.click(screen.getByText("Select…"));
+    const search = await screen.findByPlaceholderText("Find...");
+    expect(screen.getByText("User")).toBeInTheDocument();
+    expect(screen.getByText("Products")).toBeInTheDocument();
+
+    await userEvent.type(search, "aa");
+    const emptyState = screen.getByText("Didn't find any results");
+    expect(emptyState).toBeVisible();
+    // jsdom resolves no theme colors, so this checks the color token
+    expect(emptyState).toHaveStyle({
+      color: "var(--mantine-color-text-secondary-text)",
+    });
+
+    await userEvent.clear(search);
+    await userEvent.type(search, "Name");
+    expect(screen.getByText("User")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Didn't find any results"),
+    ).not.toBeInTheDocument();
+
+    await userEvent.clear(search);
+    await userEvent.type(search, "Ean");
+    expect(screen.getByText("Products")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Ean/ })).toBeInTheDocument();
+    expect(screen.queryByText("User")).not.toBeInTheDocument();
+  });
+
   describe("multi-stage queries", () => {
     // The sample database mock gives every field the same position. Give the
     // fields their real order, so the picker has to keep it.

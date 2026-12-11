@@ -13,12 +13,13 @@ import { PaginationControls } from "metabase/common/components/PaginationControl
 import { SelectList } from "metabase/common/components/SelectList";
 import type { BaseSelectListItemProps } from "metabase/common/components/SelectList/BaseSelectListItem";
 import { usePagination } from "metabase/common/hooks/use-pagination";
+import { getVisibleStatusIcon } from "metabase/common/moderation/utils";
 import { addCardWithVisualization } from "metabase/dashboard/actions";
 import { getDashboardId, getSelectedTabId } from "metabase/dashboard/selectors";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { useGetIcon } from "metabase/hooks/use-icon";
-import { PLUGIN_MODERATION } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { ActionIcon, Box, Flex, Icon, Tooltip } from "metabase/ui";
 import { DEFAULT_SEARCH_LIMIT } from "metabase/utils/constants";
 import { VisualizerModal } from "metabase/visualizer/components/VisualizerModal";
@@ -57,6 +58,7 @@ export function QuestionList({
 
   const selectedTabId = useSelector(getSelectedTabId);
   const dashboardId = useSelector(getDashboardId);
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
 
   useEffect(() => {
     setQueryOffset(0);
@@ -153,8 +155,9 @@ export function QuestionList({
                 className: S.QuestionListItemIcon,
               }}
               onSelect={onSelect}
-              rightIcon={PLUGIN_MODERATION.getStatusIcon(
+              rightIcon={getVisibleStatusIcon(
                 item.moderated_status ?? undefined,
+                { isRemoteSyncEnabled },
               )}
             />
             <Tooltip label={t`Visualize another way`}>

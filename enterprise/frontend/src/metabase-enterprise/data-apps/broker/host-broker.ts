@@ -25,7 +25,6 @@ const FORWARDED_REQUEST_HEADERS = new Set([
   "accept",
   "x-metabase-locale",
   "x-metabase-client-version",
-  "x-metabase-client-identifier",
   "x-metabase-embed-referrer",
   "traceparent",
 ]);
@@ -73,6 +72,7 @@ const refusal = (
 export async function handleBrokerRequest(
   request: BrokerRequestMessage,
   signal?: AbortSignal,
+  hostHeaders: Record<string, string> = {},
 ): Promise<BrokerResponseMessage> {
   const { id, method, url, headers, body, redirect, cache } = request;
 
@@ -102,6 +102,7 @@ export async function handleBrokerRequest(
         method,
         headers: {
           ...safeRequestHeaders(headers),
+          ...hostHeaders,
           // eslint-disable-next-line metabase/no-literal-metabase-strings -- header name
           "X-Metabase-Client": DATA_APP_CLIENT,
         },
@@ -154,6 +155,7 @@ export async function handleBrokerRequest(
 export function installHostBroker(
   iframe: HTMLIFrameElement,
   frameOrigin: string,
+  appSlug: string,
 ): () => void {
   let current: {
     port: MessagePort;
@@ -196,7 +198,9 @@ export function installHostBroker(
 
       const controller = new AbortController();
       inFlight.set(data.id, controller);
-      const response = await handleBrokerRequest(data, controller.signal);
+      const response = await handleBrokerRequest(data, controller.signal, {
+        "x-metabase-client-identifier": appSlug,
+      });
       inFlight.delete(data.id);
 
       if (!controller.signal.aborted) {

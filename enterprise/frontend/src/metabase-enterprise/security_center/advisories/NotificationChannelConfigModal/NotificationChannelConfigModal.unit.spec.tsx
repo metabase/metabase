@@ -457,6 +457,16 @@ describe("NotificationChannelConfigModal — save payload", () => {
       });
     });
 
+    it("disables save when saved recipient list is empty", () => {
+      setupWithRealHook({ emailConfigured: true, emailRecipients: [] });
+
+      expect(screen.getByTestId("send-to-admins-toggle")).not.toBeChecked();
+      expect(
+        screen.getByText("At least one recipient is required."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
     it("saves both email and slack settings in a single request", async () => {
       setupWithRealHook({ slackConfigured: true, slackChannel: "#general" });
 

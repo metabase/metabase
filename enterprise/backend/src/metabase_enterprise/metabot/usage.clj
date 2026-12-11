@@ -7,6 +7,7 @@
    [metabase-enterprise.metabot.models.metabot-instance-limit :as instance-limit]
    [metabase-enterprise.metabot.settings :as metabot.settings]
    [metabase.api.common :as api]
+   [metabase.metabot.core :as metabot]
    [metabase.metabot.models.ai-usage-log :as ai-usage-log]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.log :as log])
@@ -61,11 +62,14 @@
     profile-id))
 
 (defenterprise log-ai-usage!
-  "Record an LLM API call in the ai_usage_log table."
+  "Record an LLM API call in the ai_usage_log table. Returns the id of the AiUsageLog, or nil when none was recorded:
+  the `user-intent-classification` source is not logged, and a failed insert is only logged."
   :feature :none
   [{:keys [source model provider model-name prompt-tokens completion-tokens cache-creation-tokens
            cache-read-tokens user-id tenant-id conversation-id profile-id request-id ai-proxied]}]
-  (when-not (contains? known-sources source)
+  ;; A registered one-call feature is checked before its call, and analytics show it under its raw source.
+  (when-not (or (contains? known-sources source)
+                (contains? (metabot/ai-feature-sources) source))
     (throw (ex-info (str "Unknown ai_usage_log source " (pr-str source))
                     {:source source})))
   (when-let [pid (some-> profile-id name)]
@@ -77,22 +81,24 @@
       (let [cache-creation (or cache-creation-tokens 0)
             cache-read     (or cache-read-tokens 0)
             total-tokens   (+ prompt-tokens completion-tokens)]
-        (ai-usage-log/create-ai-usage-logs!
-         [{:source                 source
-           :model                  model
-           :provider               provider
-           :model_name             model-name
-           :prompt_tokens          prompt-tokens
-           :completion_tokens      completion-tokens
-           :total_tokens           total-tokens
-           :cache_creation_tokens  cache-creation
-           :cache_read_tokens      cache-read
-           :user_id                (or user-id api/*current-user-id*)
-           :tenant_id              (or tenant-id (some-> api/*current-user* deref :tenant_id))
-           :conversation_id        conversation-id
-           :profile_id             (some-> profile-id name)
-           :request_id             request-id
-           :ai_proxied             ai-proxied}]))
+        (-> (ai-usage-log/create-ai-usage-logs!
+             [{:source                 source
+               :model                  model
+               :provider               provider
+               :model_name             model-name
+               :prompt_tokens          prompt-tokens
+               :completion_tokens      completion-tokens
+               :total_tokens           total-tokens
+               :cache_creation_tokens  cache-creation
+               :cache_read_tokens      cache-read
+               :user_id                (or user-id api/*current-user-id*)
+               :tenant_id              (or tenant-id (some-> api/*current-user* deref :tenant_id))
+               :conversation_id        conversation-id
+               :profile_id             (some-> profile-id name)
+               :request_id             request-id
+               :ai_proxied             ai-proxied}])
+            first
+            :id))
       (catch Exception e
         (log/warnf "Failed to log LLM usage to ai_usage_log: %s" (ex-message e))))))
 
@@ -124,7 +130,8 @@
             1000000)
 
       :messages
-      (:cnt (metabot.db/usage-message-count start message-sources request-id user-id tenant-id)))))
+      (:cnt (metabot.db/usage-message-count start (into message-sources (metabot/ai-feature-message-sources))
+                                            request-id user-id tenant-id)))))
 
 (defn- check-instance-limit
   "Check the instance-wide limit. Returns an error message string if exceeded, nil otherwise."

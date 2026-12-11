@@ -65,7 +65,7 @@
     ;; and the line above the name can be inside the form, where an ignore has no effect.
     (hooks/reg-finding!
      (assoc (meta def-node)
-            :message "Avoid new dynamic vars; pass the value as an argument or hang it on a stateful component. [:metabase/discourage-dynamic-vars]"
+            :message "Avoid new dynamic vars; pass the value as an argument, or store it as a component of the global system (metabase.global-system.system). [:metabase/discourage-dynamic-vars]"
             :type    :metabase/discourage-dynamic-vars))))
 
 (defn- name-symbol [node]

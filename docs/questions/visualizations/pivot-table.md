@@ -7,7 +7,7 @@ redirect_from:
 
 # Pivot tables
 
-> Pivot tables are currently only supported for questions built in the [query builder](../query-builder/editor.md). Pivot tables are not supported for NoSQL databases like MongoDB.
+> Pivot tables are currently only supported for questions built in the [query builder](../query-builder/editor.md).
 
 Pivot tables allow you to swap rows and columns, group data, and include subtotals in your table. You can group one or more metrics by one or more dimensions.
 
@@ -98,7 +98,6 @@ There are special considerations when exporting pivot tables as XLSX files. See 
 
 ## Pivot table limitations
 
-- Pivot tables are only available for SQL databases.
 - All metrics and dimensions specified in the query will be displayed in the pivot table.
 - Pivot tables are only available for questions built with the query builder.
 - The query builder question must have a summary block.

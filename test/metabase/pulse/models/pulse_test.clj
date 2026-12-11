@@ -284,9 +284,13 @@
               :user_id  (mt/user->id :rasta)
               :model    "Pulse"
               :model_id (u/the-id pulse)
-              :details  {:previous   {:name (:name pulse)}
-                         :new        {:name "We like to party"}
-                         :channel    ["email"]
+              :details  {:name         "We like to party"
+                         :archived     false
+                         :dashboard_id nil
+                         :parameters   []
+                         :previous     {:name (:name pulse)}
+                         :new          {:name "We like to party"}
+                         :channel      ["email"]
                          :schedule   ["daily"]
                          :recipients [[{:email "foo@bar.com"}
                                        {:first_name  "Crowberto"

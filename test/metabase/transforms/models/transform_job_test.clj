@@ -6,6 +6,7 @@
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.transforms.models.transform-job :as transform-job]
    [metabase.transforms.models.transform-tag :as transform-tag]
@@ -275,3 +276,20 @@
                          #(transform-job/update-transform-jobs! (mapv (fn [row-id] (assoc {:schedule "0 0 1 * * ? *" :description "d"} :id row-id)) ids)))))]
         (counted 1)
         (is (<= (counted 6) (+ (counted 2) per-row-update-growth)))))))
+
+(deftest import-of-job-without-description-restores-its-tags-test
+  (mt/with-temp-scheduler!
+    (mt/with-model-cleanup [:model/TransformJob :model/TransformTag]
+      (let [[tag-a tag-b] (transform-tag/create-transform-tags! [{:name "Job import tag A"} {:name "Job import tag B"}])
+            id            (:id (first (transform-job/create-transform-jobs! [{:name     "Job without description"
+                                                                              :schedule "0 0 0 * * ? *"
+                                                                              :tag_ids  [(:id tag-b)]}])))
+            entity        (first (serialization/export-batch :model/TransformJob
+                                                             [(t2/select-one :model/TransformJob :id id)]))]
+        (testing "the export of a job without a description has none"
+          (is (not (contains? entity :description))))
+        (transform-job/update-transform-job! id {:tag_ids [(:id tag-a)]})
+        (serialization/load :model/TransformJob [entity])
+        (testing "the import restores the tags of the job and leaves its description empty"
+          (is (= [(:id tag-b)] (t2/select-fn-vec :tag_id :model/TransformJobTransformTag :job_id id)))
+          (is (nil? (t2/select-one-fn :description :model/TransformJob :id id))))))))

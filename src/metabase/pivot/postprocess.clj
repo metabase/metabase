@@ -169,8 +169,9 @@
             (vec top-headers) (range (max row-count 1)))))
 
 (defn build-pivot-output
-  "Processes pivot data into the final pivot structure for exports. Calls into metabase.pivot.core, which is the
-  postprocessing code shared with the FE pivot table implementation."
+  "Processes pivot data into the final pivot structure for exports, with the number of header rows as
+  `:header-row-count` metadata. Calls into metabase.pivot.core, which is the postprocessing code shared with the FE
+  pivot table implementation."
   [{:keys [data settings format-rows? pivot-export-options]} formatters]
   (let [columns                  (pivot/columns-without-pivot-group (:cols data))
         column-split             (:pivot_table.column_split settings)
@@ -197,4 +198,5 @@
         display-name-for-col-idx #(pivot/display-name-for-col (nth columns %) (nth col-settings %) format-rows?)
         top-headers              (build-top-headers topHeaderItems leftHeaderItems row-indexes display-name-for-col-idx)
         left-headers             (build-left-headers leftHeaderItems)]
-    (build-full-pivot getRowSection left-headers top-headers (count (:values column-split)))))
+    (with-meta (build-full-pivot getRowSection left-headers top-headers (count (:values column-split)))
+               {:header-row-count (count top-headers)})))

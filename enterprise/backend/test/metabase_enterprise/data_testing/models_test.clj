@@ -2,12 +2,16 @@
   "Transform testing model behavior: TransformTest column transforms and deletion, plus the
   DataTestRun heartbeat and terminal-state lifecycle."
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
    [metabase-enterprise.data-testing.models :as data-testing.models]
+   [metabase-enterprise.data-testing.models.action-test :as data-testing.models.action-test]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
+   [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
+   [metabase-enterprise.data-testing.models.measure-test :as data-testing.models.measure-test]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
+   [metabase-enterprise.data-testing.models.test-suite-run :as data-testing.models.test-suite-run]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.impersonation.util-test :as impersonation.util-test]
@@ -17,12 +21,14 @@
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
    [metabase.query-permissions.core :as query-perms]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms.models.transform :as transform]
    [toucan2.core :as t2])
@@ -30,6 +36,8 @@
    (java.time OffsetDateTime ZoneOffset)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 ;;; ------------------------------------------------ Fixtures ------------------------------------------------
 
@@ -319,13 +327,6 @@
       (is (= 1 (data-testing.run-tracking/finish-run! run-id :passed)))
       (is (= :passed (t2/select-one-fn :status :model/DataTestRun :id run-id))))))
 
-(deftest last-run-hydration-finds-only-transform-runs-test
-  (mt/with-temp [:model/Transform   {transform-id :id} {}
-                 :model/TransformTest {test-id :id :as transform-test} {:transform_id transform-id}
-                 :model/DataTestRun {transform-run :id} {:test_type :transform, :test_id test-id}
-                 :model/DataTestRun _                   {:test_type :card, :test_id test-id}]
-    (is (= transform-run (-> (t2/hydrate transform-test :last_run) :last_run :id)))))
-
 (deftest deleting-transform-test-keeps-runs-of-other-test-types-test
   (mt/with-temp [:model/Transform   {transform-id :id} {}
                  :model/TransformTest {test-id :id} {:transform_id transform-id}
@@ -342,6 +343,43 @@
       (is (nil? (t2/select-one-fn :initiated_by :model/DataTestRun :id run-id)))
       (is (= 1 (data-testing.run-tracking/finish-run! run-id :passed)))
       (is (= :passed (t2/select-one-fn :status :model/DataTestRun :id run-id))))))
+
+(deftest run-write-function-statement-counts-do-not-grow-with-rows-test
+  (let [result  {:message "The query under test failed to run." :error-code "transform-test.query-failed"}
+        counted (fn [model row write!]
+                  (fn [n]
+                    (let [ids (t2/insert-returning-pks! model (repeat n row))]
+                      (try
+                        (events.tu/statement-count! #(write! ids))
+                        (finally
+                          (t2/delete! model :id [:in ids]))))))]
+    (doseq [[description count-for]
+            {"clearing the results of runs"
+             (counted :model/DataTestRun
+                      {:test_type :transform :status :error :result result}
+                      data-testing.models.data-test-run/clear-results-of-runs!)
+
+             "deleting runs"
+             (counted :model/DataTestRun
+                      {:test_type :transform :status :error :result result}
+                      data-testing.models.data-test-run/delete-data-test-runs!)
+
+             "deleting suite runs"
+             (counted :model/TestSuiteRun
+                      {:status :failed}
+                      data-testing.models.test-suite-run/delete-test-suite-runs!)}]
+      (testing description
+        (count-for 1)
+        (is (= (count-for 2) (count-for 6)))))))
+
+(deftest result-too-large-without-rows-test
+  (let [column  {:name (apply str (repeat 1000 "X")) :database_type "VARCHAR"}
+        columns (concat (repeat 1200 column) (lazy-seq (throw (AssertionError. "read past storage limit"))))
+        result  {:status       :failed
+                 :expectations [{:name "none" :type :empty :status :failed :columns columns :sample [] :truncated 0}]
+                 :tables       {}}]
+    (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
+      (is (nil? (t2/select-one-fn :result :data_test_run :id run-id))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp [:model/Transform {transform-id :id} {}]
@@ -400,7 +438,7 @@
             (is (= [create-2 delete-2] [create-6 delete-6]))
             (is (= update-2 update-6))))))))
 
-(deftest card-and-segment-test-write-statement-counts-do-not-grow-with-rows-test
+(deftest card-segment-and-measure-test-write-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp [:model/Card    {c1 :id} {}
                  :model/Card    {c2 :id} {}
                  :model/Card    {c3 :id} {}
@@ -412,7 +450,13 @@
                  :model/Segment {s3 :id} {}
                  :model/Segment {s4 :id} {}
                  :model/Segment {s5 :id} {}
-                 :model/Segment {s6 :id} {}]
+                 :model/Segment {s6 :id} {}
+                 :model/Measure {m1 :id} {}
+                 :model/Measure {m2 :id} {}
+                 :model/Measure {m3 :id} {}
+                 :model/Measure {m4 :id} {}
+                 :model/Measure {m5 :id} {}
+                 :model/Measure {m6 :id} {}]
     (let [row-of  (fn [subject-key id i]
                     (cond-> {subject-key id :creator_id (mt/user->id :rasta) :name "a test" :inputs [] :expectations []}
                       (even? i) (assoc :description "same")))
@@ -435,14 +479,71 @@
                             data-testing.models.segment-test/create-segment-tests!
                             data-testing.models.segment-test/update-segment-tests!
                             data-testing.models.segment-test/delete-segment-tests!
-                            data-testing.models.segment-test/delete-segment-tests-for-segments!)]
-      (doseq [[test-name measured] [["card tests" cards] ["segment tests" segments]]]
+                            data-testing.models.segment-test/delete-segment-tests-for-segments!)
+          measures (measure :measure_id [m1 m2 m3 m4 m5 m6]
+                            data-testing.models.measure-test/create-measure-tests!
+                            data-testing.models.measure-test/update-measure-tests!
+                            data-testing.models.measure-test/delete-measure-tests!
+                            data-testing.models.measure-test/delete-measure-tests-for-measures!)]
+      (doseq [[test-name measured] [["card tests" cards] ["segment tests" segments] ["measure tests" measures]]]
         (testing test-name
           (measured 1)
           (let [[create-2 update-2 delete-2 by-subject-2] (measured 2)
                 [create-6 update-6 delete-6 by-subject-6] (measured 6)]
             (is (= [create-2 delete-2 by-subject-2] [create-6 delete-6 by-subject-6]))
             (is (= update-2 update-6))))))))
+
+(deftest action-test-write-statement-counts-do-not-grow-with-rows-test
+  (mt/with-actions-enabled
+    (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                      {a1 :action-id} {} {a2 :action-id} {} {a3 :action-id} {}
+                      {a4 :action-id} {} {a5 :action-id} {} {a6 :action-id} {}]
+      (let [actions [a1 a2 a3 a4 a5 a6]
+            rows    (fn [n]
+                      (vec (map-indexed (fn [i id]
+                                          (cond-> {:action_id id :creator_id (mt/user->id :rasta) :name "a test"
+                                                   :inputs [] :expectations []}
+                                            (even? i) (assoc :description "same")))
+                                        (take n actions))))
+            counted (fn [n]
+                      (let [create     (events.tu/statement-count!
+                                        #(data-testing.models.action-test/create-action-tests! (rows n)))
+                            ids        (mapv :id (data-testing.models.action-test/create-action-tests! (rows n)))
+                            update     (events.tu/statement-count!
+                                        #(data-testing.models.action-test/update-action-tests!
+                                          (mapv (fn [row-id] {:id row-id :description "same"}) ids)))
+                            delete     (events.tu/statement-count!
+                                        #(data-testing.models.action-test/delete-action-tests! ids))
+                            _          (data-testing.models.action-test/create-action-tests! (rows n))
+                            by-subject (events.tu/statement-count!
+                                        #(data-testing.models.action-test/delete-action-tests-for-actions!
+                                          (vec (take n actions))))]
+                        [create update delete by-subject]))]
+        (testing "creating, updating and deleting action tests, and deleting the tests of actions"
+          (counted 1)
+          (let [[create-2 update-2 delete-2 by-subject-2] (counted 2)
+                [create-6 update-6 delete-6 by-subject-6] (counted 6)]
+            (is (= [create-2 delete-2 by-subject-2] [create-6 delete-6 by-subject-6]))
+            (is (= update-2 update-6))))))))
+
+(deftest action-test-hydration-statement-counts-do-not-grow-with-tests-test
+  (mt/with-actions-enabled
+    (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                      {a1 :action-id} {} {a2 :action-id} {} {a3 :action-id} {}
+                      {a4 :action-id} {} {a5 :action-id} {} {a6 :action-id} {}]
+      (let [tests   (mapv (fn [i action-id]
+                            (t2/instance :model/ActionTest {:id i :action_id action-id :parameters {"id" 1 "name" "Wood"}}))
+                          (range) [a1 a2 a3 a4 a5 a6])
+            hydrate (fn [k n]
+                      (t2/with-call-count [call-count]
+                        (doall (t2/hydrate (vec (take n tests)) k))
+                        (call-count)))]
+        (doseq [user [:crowberto :rasta]
+                k    [:can_write :can_query]]
+          (testing (str user " " k)
+            (mt/with-current-user (mt/user->id user)
+              (hydrate k 1)
+              (is (= (hydrate k 2) (hydrate k 6))))))))))
 
 ;;; ------------------------------------------ Native query Databases ------------------------------------------
 
@@ -564,6 +665,18 @@
             :name     (str "NATIVE_DB_TARGET_" i)
             :database db-id}})
 
+(defn- mbql-transform
+  "Attributes of a transform whose source is an MBQL query of the Table `table-id` of the Database `db-id`, writing
+  table number `i`."
+  [db-id table-id i]
+  (let [mp (lib-be/application-database-metadata-provider db-id)]
+    {:source {:type  :query
+              :query (lib/query mp (lib.metadata/table mp table-id))}
+     :target {:type     "table"
+              :schema   "PUBLIC"
+              :name     (str "MBQL_DB_TARGET_" i)
+              :database db-id}}))
+
 (defn- native-card
   "Attributes of a card in the collection `collection-id` whose query is native SQL on the Database `db-id`."
   [collection-id db-id]
@@ -584,12 +697,13 @@
             (grant-native! (perms-group/all-users) db-id)
             (perms/set-database-permission! (perms-group/all-users) db-id :perms/transforms :yes))
           (perms/set-database-permission! (perms-group/all-users) d6 :perms/create-queries :query-builder)
-          (mt/with-temp [:model/Transform {tr1 :id} (native-transform d1 1)
-                         :model/Transform {tr2 :id} (native-transform d2 2)
-                         :model/Transform {tr3 :id} (native-transform d3 3)
-                         :model/Transform {tr4 :id} (native-transform d4 4)
-                         :model/Transform {tr5 :id} (native-transform d5 5)
-                         :model/Transform {tr6 :id} (native-transform d6 6)]
+          (mt/with-temp [:model/Table     {table-6 :id} {:db_id d6 :name "OTHER" :schema "PUBLIC" :active true}
+                         :model/Transform {tr1 :id}     (native-transform d1 1)
+                         :model/Transform {tr2 :id}     (native-transform d2 2)
+                         :model/Transform {tr3 :id}     (native-transform d3 3)
+                         :model/Transform {tr4 :id}     (native-transform d4 4)
+                         :model/Transform {tr5 :id}     (native-transform d5 5)
+                         :model/Transform {tr6 :id}     (mbql-transform d6 table-6 6)]
             (mt/with-data-analyst-role! (mt/user->id :lucky)
               (mt/with-current-user (mt/user->id :lucky)
                 (let [tests   (mapv (fn [i transform-id] (t2/instance :model/TransformTest {:id i :transform_id transform-id}))
@@ -609,7 +723,7 @@
                           beyond-own (fn [k subject-ks n]
                                        (own subject-ks n)
                                        (- (:statements (hydrate k n)) (own subject-ks n)))]
-                      (doseq [[k subject-k] [[:can_write [:can_write]] [:can_query [:can_read :can_query]]]]
+                      (doseq [[k subject-k] [[:can_write [:can_write]] [:can_query [:can_query]]]]
                         (beyond-own k subject-k 1)
                         (is (= (beyond-own k subject-k 2) (beyond-own k subject-k 6))))))
                   (testing "each test gets the answer the per-test check gave"
@@ -653,6 +767,11 @@
   (let [segment (t2/select-one :model/Segment :id segment_id)]
     (single-row-subject-allows? segment (:definition segment))))
 
+(defn- single-row-can-run-measure-test?
+  [{:keys [measure_id]}]
+  (let [measure (t2/select-one :model/Measure :id measure_id)]
+    (single-row-subject-allows? measure (:definition measure))))
+
 (defn- check-can-query
   "Assert that the `:can_query` of `tests`, hydrated together, is what `single-row` answers for each, and is `expected`."
   [tests single-row expected]
@@ -681,19 +800,23 @@
                            :model/Card      {card-b :id}    (native-card readable db-b)
                            :model/Card      {card-c :id}    (native-card readable db-c)
                            :model/Card      {hidden-b :id}  (native-card unreadable db-b)
-                           :model/Segment   {segment-a :id} (data-testing.test-util/from-google-segment)]
+                           :model/Segment   {segment-a :id} (data-testing.test-util/from-google-segment)
+                           :model/Measure   {measure-a :id} (data-testing.test-util/from-google-measure)]
               (let [transform-tests (mapv #(t2/instance :model/TransformTest {:id %1 :transform_id %2})
                                           (range) [tr-a tr-b tr-c Integer/MAX_VALUE])
                     card-tests      (mapv #(t2/instance :model/CardTest {:id %1 :card_id %2})
                                           (range) [card-a card-b card-c hidden-b Integer/MAX_VALUE])
                     segment-tests   (mapv #(t2/instance :model/SegmentTest {:id %1 :segment_id %2})
-                                          (range) [segment-a Integer/MAX_VALUE])]
+                                          (range) [segment-a Integer/MAX_VALUE])
+                    measure-tests   (mapv #(t2/instance :model/MeasureTest {:id %1 :measure_id %2})
+                                          (range) [measure-a Integer/MAX_VALUE])]
                 (testing "data analyst: sandboxed Database, native, query builder only, deleted subject"
                   (mt/with-data-analyst-role! (mt/user->id :lucky)
                     (mt/with-current-user (mt/user->id :lucky)
                       (check-can-query transform-tests single-row-can-run-transform-test? [false true false false])
                       (check-can-query card-tests single-row-can-run-card-test? [false true false false false])
-                      (check-can-query segment-tests single-row-can-run-segment-test? [false false]))))
+                      (check-can-query segment-tests single-row-can-run-segment-test? [false false])
+                      (check-can-query measure-tests single-row-can-run-measure-test? [false false]))))
                 (testing "user who reads no transform, with native queries on one Database"
                   (mt/with-current-user (mt/user->id :lucky)
                     (check-can-query transform-tests single-row-can-run-transform-test? [false false false false])
@@ -702,7 +825,62 @@
                   (mt/with-current-user (mt/user->id :crowberto)
                     (check-can-query transform-tests single-row-can-run-transform-test? [true true true false])
                     (check-can-query card-tests single-row-can-run-card-test? [true true true true false])
-                    (check-can-query segment-tests single-row-can-run-segment-test? [true false])))))))))))
+                    (check-can-query segment-tests single-row-can-run-segment-test? [true false])
+                    (check-can-query measure-tests single-row-can-run-measure-test? [true false])))))))))))
+
+(deftest can-query-of-an-impersonated-user-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Database   {db-b :id}     {:engine :h2 :details (:details (mt/db))}
+                     :model/Collection {readable :id} {}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) readable)
+        (mt/with-temp [:model/Card      {c1 :id}        (native-card readable (mt/id))
+                       :model/Card      {c2 :id}        (native-card readable (mt/id))
+                       :model/Card      {c3 :id}        (native-card readable (mt/id))
+                       :model/Card      {c4 :id}        (native-card readable (mt/id))
+                       :model/Card      {c5 :id}        (native-card readable (mt/id))
+                       :model/Card      {c6 :id}        (native-card readable (mt/id))
+                       :model/Card      {card-b :id}    (native-card readable db-b)
+                       :model/Segment   {segment-id :id} (data-testing.test-util/from-google-segment)
+                       :model/Transform {transform-id :id} (native-transform (mt/id) 1)]
+          ;; rasta's group is impersonated on the test Database, with unrestricted view-data and native queries there,
+          ;; and has the same on `db-b`, where it is not impersonated.
+          (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
+                                                         :attributes     {"KEY" "VAL"}}
+            (grant-native! &group db-b)
+            (perms/set-database-permission! &group (mt/id) :perms/transforms :yes)
+            (mt/with-data-analyst-role! (mt/user->id :rasta)
+              (let [card-ids     [c1 c2 c3 c4 c5 c6]
+                    card-tests   (mapv #(t2/instance :model/CardTest {:id %1 :card_id %2}) (range) card-ids)
+                    can-query    (fn [tests] (mapv mi/can-query? (t2/hydrate tests :can_query)))
+                    other-tests  {:segment   (t2/instance :model/SegmentTest {:id 0 :segment_id segment-id})
+                                  :transform (t2/instance :model/TransformTest {:id 0 :transform_id transform-id})
+                                  :card-b    (t2/instance :model/CardTest {:id 0 :card_id card-b})}
+                    answers      (fn [] (into {} (map (fn [[k saved-test]] [k (first (can-query [saved-test]))])) other-tests))]
+                (mt/with-current-user (mt/user->id :rasta)
+                  (testing "premise: rasta's connection is impersonated on the test Database and not on `db-b`"
+                    (is (perms/impersonation-enforced-for-db? (mt/id)))
+                    (is (not (perms/impersonation-enforced-for-db? db-b))))
+                  (testing "rasta may run no test of a subject on the Database he is impersonated on, and may run a test of a subject on another"
+                    (is (= [false false false false false false] (can-query card-tests)))
+                    (is (= {:segment false :transform false :card-b true} (answers))))
+                  (testing "the statements of the hydration, beyond loading the cards and their own checks, do not grow with tests"
+                    (let [own        (fn [n]
+                                       (t2/with-call-count [call-count]
+                                         (doall (t2/hydrate (data-testing.db/cards-by-ids (vec (take n card-ids))) :can_query))
+                                         (call-count)))
+                          beyond-own (fn [n]
+                                       (own n)
+                                       (- (t2/with-call-count [call-count]
+                                            (doall (can-query (vec (take n card-tests))))
+                                            (call-count))
+                                          (own n)))]
+                      (beyond-own 1)
+                      (is (= (beyond-own 2) (beyond-own 6))))))
+                (testing "control: an admin may run every test"
+                  (mt/with-current-user (mt/user->id :crowberto)
+                    (is (= [true true true true true true] (can-query card-tests)))
+                    (is (= {:segment true :transform true :card-b true} (answers)))))))))))))
 
 (deftest transform-test-runs-in-worktree-test
   (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features

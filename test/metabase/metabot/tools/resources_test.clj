@@ -33,7 +33,8 @@
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.transforms.core :as transforms.core]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline]))
 
 (set! *warn-on-reflection* true)
 
@@ -1226,26 +1227,6 @@
               (is (not (str/includes? output "HIDDEN-DASH"))
                   "unreadable dashboard must not appear in collection items"))))))))
 
-(deftest list-filters-database-tables-by-can-read-test
-  (testing "metabase://database/{id}/tables hides tables the user can't read"
-    (mt/with-current-user (mt/user->id :crowberto)
-      (mt/with-temp [:model/Database {db-id :id}     {}
-                     :model/Table    _               {:db_id db-id :name "VISIBLE-TBL" :active true}
-                     :model/Table    {hidden-tbl :id} {:db_id db-id :name "HIDDEN-TBL"  :active true}]
-        (let [orig (comp :can_read meta)]
-          (mt/with-dynamic-fn-redefs [mi/can-read? (fn
-                                                     ([instance]
-                                                      (if (and (= :model/Table (t2/model instance))
-                                                               (= hidden-tbl (:id instance)))
-                                                        false
-                                                        (orig instance)))
-                                                     ([model id] (orig model id)))]
-            (let [{:keys [output]} (read-uris
-                                    {:uris [(str "metabase://database/" db-id "/tables")]})]
-              (is (str/includes? output "VISIBLE-TBL"))
-              (is (not (str/includes? output "HIDDEN-TBL"))
-                  "unreadable table must not appear in the database tables list"))))))))
-
 (deftest list-filters-dashboard-items-by-can-read-test
   (testing "metabase://dashboard/{id}/items hides cards the user can't read"
     (mt/with-current-user (mt/user->id :crowberto)
@@ -1931,18 +1912,60 @@
           (is (str/includes? output (str "uri=\"metabase://model/" model-id "\"")))
           (is (not (str/includes? output "Q-Skip"))))))))
 
-(deftest read-database-schemas-test
+(defn- with-returned-schemas
+  "Run a resource read and collect schema names from the rows Toucan returns."
+  [f]
+  (let [names   (atom [])
+        execute t2.pipeline/*transduce-execute*
+        observe (fn [row]
+                  (when (and (map? row) (contains? row :schema))
+                    (swap! names conj (:schema row)))
+                  row)]
+    (binding [t2.pipeline/*transduce-execute* (fn [rf query-type model query]
+                                                (execute ((map observe) rf) query-type model query))]
+      [(f) @names])))
+
+(deftest read-database-schema-pagination-test
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table {denied :id} {:db_id db-id, :schema "00-denied", :name "denied"}
+                 :model/Table {managed :id} {:db_id db-id, :schema "schema-26", :name "managed"}
+                 :model/Table _ {:db_id db-id, :schema nil, :name "no-schema"}
+                 :model/Table _ {:db_id db-id, :schema "", :name "empty-schema"}
+                 :model/Table _ {:db_id db-id, :schema "00-hidden", :name "hidden", :data_layer :hidden}
+                 :model/Table _ {:db_id db-id, :schema "00-inactive", :name "inactive", :active false}
+                 :model/Table _ {:db_id db-id, :schema "schema-00", :name "duplicate"}]
+    (let [schemas (mapv #(format "schema-%02d" %) (range 26))
+          uri     (llm-shape/metabase-uri :database db-id "schemas")
+          group   (perms-group/all-users)]
+      (t2/insert! :model/Table (for [schema schemas] {:db_id db-id, :schema schema, :name "orders", :active true}))
+      (perms/set-database-permission! group db-id :perms/view-data :unrestricted)
+      (perms/set-database-permission! group db-id :perms/create-queries :query-builder)
+      (perms/set-table-permission! group denied :perms/create-queries :no)
+      (perms/set-table-permission! group managed :perms/create-queries :no)
+      (perms/set-table-permission! group managed :perms/manage-table-metadata :yes)
+      (mt/with-current-user (mt/user->id :rasta)
+        (let [first-page (get-in (read-uris {:uris [uri]}) [:resources 0 :content :structured-output])]
+          (is (= (subvec schemas 0 25) (mapv :name (:items first-page)))))
+        (testing "only the two remaining schema names come back from the app database on page 2"
+          (let [[result names] (with-returned-schemas #(read-uris {:uris [(str uri "?page=2")]}))]
+            (is (=? {:page 2, :pages 2, :total 27, :items [{:name "schema-25"} {:name "schema-26"}]}
+                    (get-in result [:resources 0 :content :structured-output])))
+            (is (= ["schema-25" "schema-26"] names))))))))
+
+(deftest hidden-tables-in-database-browsing-test
   (mt/with-current-user (mt/user->id :crowberto)
     (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table _ {:db_id db-id :schema "PUBLIC"  :name "t1" :active true}
-                   :model/Table _ {:db_id db-id :schema "PRIVATE" :name "t2" :active true}]
-      (testing "metabase://database/{id}/schemas emits a drill-in URI per schema"
-        (let [{:keys [output]} (read-uris
-                                {:uris [(str "metabase://database/" db-id "/schemas")]})]
-          (is (str/includes? output "PUBLIC"))
-          (is (str/includes? output "PRIVATE"))
-          (is (str/includes? output (str "uri=\"metabase://database/" db-id "/schemas/PUBLIC/tables\"")))
-          (is (str/includes? output (str "uri=\"metabase://database/" db-id "/schemas/PRIVATE/tables\""))))))))
+                   :model/Table _ {:db_id db-id, :schema "mixed", :name "visible"}
+                   :model/Table _ {:db_id db-id, :schema "mixed", :name "hidden", :data_layer :hidden}
+                   :model/Table _ {:db_id db-id, :schema "hidden", :name "hidden", :data_layer :hidden}]
+      (let [uri  (llm-shape/metabase-uri :database db-id)
+            args {:uris (mapv #(str uri %) ["/tables" "/schemas" "/schemas/mixed/tables" "/schemas/hidden/tables"])}]
+        (tools/with-batched-entries read-resource/read-resource-tool args read-ctx nil
+          (fn [[tables schemas mixed hidden]]
+            (is (=? {:total 1, :items [{:name "visible"}]} (:structured-output tables)))
+            (is (=? {:total 1, :items [{:name "mixed"}]} (:structured-output schemas)))
+            (is (=? {:total 1, :items [{:name "visible"}]} (:structured-output mixed)))
+            (is (= ::read-resource/missing-schema (get-in hidden [:error :code])))))))))
 
 (deftest read-database-schema-tables-test
   (mt/with-current-user (mt/user->id :crowberto)
@@ -1955,6 +1978,29 @@
           (is (str/includes? output "PUB-TABLE"))
           (is (str/includes? output (str "uri=\"metabase://table/" pub-id "\"")))
           (is (not (str/includes? output "PRIV-TABLE"))))))))
+
+(deftest read-database-schema-permissions-test
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table {public-id :id} {:db_id db-id, :schema "PUBLIC", :name "t1", :active true}
+                 :model/Table _ {:db_id db-id, :schema "PUBLIC", :name "t2", :active true}
+                 :model/Table _ {:db_id db-id, :schema "PRIVATE", :name "t3", :active true}]
+    (let [group       (perms-group/all-users)
+          schemas-uri (llm-shape/metabase-uri :database db-id "schemas")
+          public-uri  (llm-shape/metabase-uri :database db-id "schemas" "PUBLIC" "tables")
+          private-uri (llm-shape/metabase-uri :database db-id "schemas" "PRIVATE" "tables")]
+      (perms/set-database-permission! group db-id :perms/create-queries :no)
+      (perms/set-database-permission! group db-id :perms/view-data :unrestricted)
+      (perms/set-table-permission! group public-id :perms/create-queries :query-builder)
+      (mt/with-current-user (mt/user->id :rasta)
+        (let [args {:uris [(llm-shape/metabase-uri :database db-id "tables") schemas-uri public-uri private-uri]}
+              [[tables schemas public-tables private-tables] names]
+              (with-returned-schemas
+                #(tools/with-batched-entries read-resource/read-resource-tool args read-ctx nil vec))]
+          (is (=? {:total 1, :items [{:id public-id}]} (:structured-output tables)))
+          (is (=? {:total 1, :items [{:name "PUBLIC", :uri public-uri}]} (:structured-output schemas)))
+          (is (=? {:total 1, :items [{:id public-id}]} (:structured-output public-tables)))
+          (is (= ::read-resource/missing-schema (get-in private-tables [:error :code])))
+          (is (= ["PUBLIC" "PUBLIC" "PUBLIC"] names) "Each listing fetched only the readable table or its schema"))))))
 
 (deftest read-database-schema-tables-with-slash-in-schema-name-test
   (testing "schema names containing '/' (which Postgres/Snowflake/etc. allow) survive URI round-trip"
@@ -2333,7 +2379,7 @@
       (doseq [schema ["public" "missing"]]
         (let [uri (str "metabase://database/" db-id "/schemas/" schema "/tables")
               error (-> (read-uris {:uris [uri]}) :resources first :error)]
-          (is (str/includes? (or error "") "Schema names are case-sensitive."))
+          (is (str/includes? (or error "") (str "No tables are available to browse in schema " (pr-str schema))))
           (is (str/includes? (or error "") (str "metabase://database/" db-id "/schemas")))))
       (is (not (error? (read-uris {:uris [(str "metabase://database/" db-id "/schemas/PUBLIC/tables")]})))))))
 

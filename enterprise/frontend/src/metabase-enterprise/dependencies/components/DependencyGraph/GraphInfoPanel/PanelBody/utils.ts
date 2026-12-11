@@ -38,13 +38,17 @@ export function getNodeTableInfo(
             label: table.db.name,
             url: Urls.dataModel({ databaseId: table.db.id }),
           },
-          {
-            label: table.schema,
-            url: Urls.dataModel({
-              databaseId: table.db.id,
-              schemaName: table.schema,
-            }),
-          },
+          ...(table.schema
+            ? [
+                {
+                  label: table.schema,
+                  url: Urls.dataModel({
+                    databaseId: table.db.id,
+                    schemaName: table.schema,
+                  }),
+                },
+              ]
+            : []),
         ]
       : null,
   };

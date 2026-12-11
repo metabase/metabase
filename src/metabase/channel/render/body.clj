@@ -325,7 +325,7 @@
 (mr/def ::RenderedPartCard
   "Schema used for functions that operate on pulse card contents and their attachments"
   [:map {:closed true}
-   [:attachments {:optional true} [:maybe [:map-of :string (ms/InstanceOfClass URL)]]]
+   [:attachments {:optional true} [:maybe [:map-of :string [:or (ms/InstanceOfClass URL) bytes?]]]]
    [:content                      ::hiccup]
    [:render/text {:optional true} [:maybe :string]]])
 
@@ -354,24 +354,26 @@
   "Render the assembled 2D pivot `rows` (header row first, then data rows) as an HTML table. Cells are
   `white-space: nowrap` so the table takes whatever width it needs (the surrounding pulse body provides
   horizontal scrolling). `opts` may include `:color-data`/`:color-settings` (the query results and viz-settings the
-  conditional-formatting rules evaluate against, see [[js.color/cell-background-colors]]), `:left-width` (number of
-  leading row-label columns), and `:measure-names` (ordered measure column names) to apply the card's conditional
-  formatting to the measure value cells."
-  [rows {:keys [color-data color-settings left-width measure-names]}]
+  conditional-formatting rules evaluate against, see [[js.color/cell-background-colors]]), `:header-row-count`
+  (number of leading column-header rows), `:left-width` (number of leading row-label columns), and `:measure-names`
+  (ordered measure column names) to apply the card's conditional formatting to the measure value cells."
+  [rows {:keys [color-data color-settings header-row-count left-width measure-names]}]
   (let [measure-count (max 1 (count measure-names))
-        colorable-cell (fn [cell ^long c]
-                         ;; value cells are NumericWrapper; map each value column back to its measure column
-                         ;; so the matching conditional-formatting rule applies. Row highlighting is disabled
-                         ;; for pivots (:table.pivot in pivot-table-content and simple-pivot-content), so the
-                         ;; row index is unused.
-                         (when (and color-data (formatter/NumericWrapper? cell))
+        colorable-cell (fn [cell ^long r ^long c]
+                         ;; value cells are NumericWrapper, or nil when empty or null, below the header rows; map each
+                         ;; value column back to its measure column so the matching conditional-formatting rule
+                         ;; applies. Row highlighting is disabled for pivots (:table.pivot in pivot-table-content and
+                         ;; simple-pivot-content), so the color JS gets row index 0.
+                         (when (and color-data
+                                    (>= r (long header-row-count))
+                                    (or (formatter/NumericWrapper? cell) (nil? cell)))
                            (let [vpos (- c (long left-width))]
                              (when (nat-int? vpos)
                                [cell 0 (nth measure-names (mod vpos measure-count))]))))
         ;; all value-cell colors are fetched in one batched JS call up front, keyed by [row col] position
         keyed-cells (for [[r row]  (map-indexed vector rows)
                           [c cell] (map-indexed vector row)
-                          :let     [colorable (colorable-cell cell c)]
+                          :let     [colorable (colorable-cell cell r c)]
                           :when    colorable]
                       [[r c] colorable])
         cell-colors (zipmap (map first keyed-cells)
@@ -492,6 +494,7 @@
                                    :rows (:rows data)}
                   ;; viz-settings carries :table.pivot, which tells the shared color JS to skip row-highlight rules
                   :color-settings viz-settings
+                  :header-row-count 1
                   :left-width     1
                   :measure-names  [(:name (nth cols cell))]}))
 
@@ -1008,6 +1011,7 @@
                                    ;; :table.pivot tells the shared color JS to skip row-highlight rules (which
                                    ;; don't map onto an assembled pivot); only value/range cell rules run.
                                    :color-settings (assoc settings :table.pivot true)
+                                   :header-row-count (:header-row-count (meta output))
                                    :left-width     (count row-idxs)
                                    :measure-names  (mapv #(:name (nth columns %)) val-idxs)})))))))
 
@@ -1085,6 +1089,11 @@
          :render/text (str (format-scalar-value timezone-id last-value metric-col viz-settings)
                            "\n" (trs "Nothing to compare to."))}))))
 
+(defn- label-null-step
+  "Replaces a nil step, the first value of a funnel row, with the `(empty)` label the interactive funnel shows for it."
+  [[step & more]]
+  (cons (if (nil? step) (tru "(empty)") step) more))
+
 (defn- all-unique?
   [funnel-rows]
   (let [ks (into #{} (map :key) funnel-rows)]
@@ -1102,7 +1111,7 @@
                   [\"wasd\" 5678]]
 
   Additionally, raw-rows can come in with strings already. In this case we want simply to re-order
-  The raw-rows based on the order of the funnel-rows.
+  The raw-rows based on the order of the funnel-rows, followed by the rows whose step funnel-viz lacks.
 
   Eg. funnel-viz -> [{:key \"wasd\" :name \"Wasd\" :enabled true}
                      {:key \"asdf\" :name \"Asdf\" :enabled true}]
@@ -1113,11 +1122,13 @@
   [funnel-viz raw-rows]
   (if (string? (ffirst raw-rows))
     ;; re-create the rows with the order/visibility specified in the funnel-viz
-    (let [rows (into {} (vec raw-rows))]
-      (for [{k        :key
-             enabled? :enabled} funnel-viz
-            :when               enabled?]
-        [k (get rows k)]))
+    (let [rows       (into {} (vec raw-rows))
+          saved-keys (into #{} (map :key) funnel-viz)]
+      (concat (for [{k        :key
+                     enabled? :enabled} funnel-viz
+                    :when               enabled?]
+                [k (get rows k)])
+              (remove (comp saved-keys first) raw-rows)))
     ;; re-create the rows with the label/visibility specified in the funnel-viz
     (let [rows-data (map (fn [{k :key enabled? :enabled} [_ value]]
                            (when enabled?
@@ -1198,8 +1209,11 @@
   (let [{:keys [rows cols viz-settings]} (normalize-funnel-data card dashcard data)
         funnel-viz    (:funnel.rows viz-settings)
         raw-rows      (map (juxt first second)
-                           (formatter/row-preprocess first second rows))
-        rows          (if (and funnel-viz (all-unique? funnel-viz))
+                           (formatter/row-preprocess first second (map label-null-step rows)))
+        rows          (if (and funnel-viz
+                               (all-unique? funnel-viz)
+                               (every? (comp string? :key) funnel-viz)
+                               (not-any? (comp boolean? first) raw-rows))
                         (funnel-rows funnel-viz raw-rows)
                         raw-rows)
         [x-col y-col] cols

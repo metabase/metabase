@@ -323,7 +323,7 @@
    :defaults      {:active true}
    :storage-paths storage-paths
    :insert!       create-channels!
-   :update!       update-channels!
+   :update!       #(do (update-channels! %) %)
    :delete!       delete-channels!
    :rows-by-refs  serialization/channel-rows-by-refs})
 

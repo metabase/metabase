@@ -46,7 +46,7 @@
             [:source :string]]]
   ;; Check permission directly since this is an upsert endpoint - the library may not exist yet.
   (api/check-403 (perms/user-has-transforms-permission-anywhere? (perms/user-info api/*current-user-id*)))
-  (api/check-403 (not (remote-sync/read-only?)))
+  (api/check-403 (not (remote-sync/current-worktree-read-only?)))
   (python-library/update-python-library-source! path (:source body)))
 
 (api.macros/defendpoint :post "/test-run"

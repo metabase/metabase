@@ -30,6 +30,7 @@ Currently, Metabase can create transforms on the following databases:
 - BigQuery
 - ClickHouse (ClickHouse Cloud and self-hosted single-node deployments)
 - MongoDB (only Python transforms)
+- MotherDuck
 - MySQL/MariaDB
 - PostgreSQL
 - Redshift

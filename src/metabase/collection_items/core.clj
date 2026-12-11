@@ -50,6 +50,7 @@
   `no_models` is for nilling out the set because a nil model set is actually the total model set"
   #{"action"
     "card"                              ; SavedQuestion
+    "product-analysis"
     "dataset"                           ; Model. TODO : update this
     "document"
     "exploration"
@@ -94,6 +95,7 @@
    [:collection-types {:optional true} [:maybe [:set FilterableCollectionType]]]
    [:archived?                     :boolean]
    [:include-library?               {:optional true} [:maybe :boolean]]
+   [:include-personal-collection?   {:optional true} [:maybe :boolean]]
    [:pinned-state {:optional true} [:maybe (into [:enum] (map keyword) valid-pinned-state-values)]]
    ;; when specified, only return results of this type.
    [:models       {:optional true} [:maybe [:set (into [:enum] (map keyword) valid-model-param-values)]]]

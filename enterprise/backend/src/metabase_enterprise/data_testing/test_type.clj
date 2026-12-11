@@ -7,7 +7,10 @@
 
   - `:model`: the model of those tests;
   - `:run-topics`: the audit topics of their runs, `{:start topic :timeout topic}`;
-  - `:subject`: a function of a saved test that returns the thing it tests, or nil when that is gone."
+  - `:subject`: a function of a saved test that returns the thing it tests, or nil when that is gone;
+  - `:untested`: a function of `{:database-ids :synced-only?}` that returns the subjects a test could run on those
+    Databases that have no saved test, leaving out archived and internal content, with `synced-only?` the ones remote
+    sync doesn't sync."
   {:arglists '([test-type])}
   identity)
 

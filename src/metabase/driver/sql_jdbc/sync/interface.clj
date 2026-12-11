@@ -103,9 +103,17 @@
   [_driver _jdbc-spec]
   nil)
 
+(defn nested-field-source?
+  "Whether `field`, a Field's metadata from the warehouse, has a base type deriving from `:type/JSON`: the columns
+  that [[describe-nested-field-columns]] can unfold."
+  [field]
+  (isa? (:base-type field) :type/JSON))
+
 (defmulti describe-nested-field-columns
   "Return information about the nestable columns in a `table`. Required for drivers that support
-  `:nested-field-columns`. Results should be a set of `:metabase.sync.schema/table-metadata-field`, or nil."
+  `:nested-field-columns`. Results should be a set of `:metabase.sync.schema/table-metadata-field`, or nil.
+
+  Sync calls this only for a table whose field metadata has a column for which [[nested-field-source?]] is true."
   {:added "0.43.0", :arglists '([driver database table])}
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
@@ -132,18 +140,9 @@
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
 
-(defmulti alter-columns-sql
-  "Generate the query to be used with [[driver/alter-columns!]]."
-  {:added "0.49.0",
-   :arglists '([driver table-name column-definitions])
-   :deprecated "0.54.0"}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
-
 (defmulti alter-table-columns-sql
   "Generate the query to be used with [[driver/alter-table-columns!]].
-  Supersedes the deprecated [[alter-columns-sql]].
-  This version receives additional kw-args `opts` (as passed to [[driver/alter-table-columns!]])."
+  Receives the kw-args `opts` passed to [[driver/alter-table-columns!]]."
   {:added "0.54.0"
    :arglists '([driver table-name column-definitions & opts])}
   driver/dispatch-on-initialized-driver
@@ -157,21 +156,8 @@
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
 
-;; used for compatibility with drivers only implementing alter-columns-sql
-;; remove when alter-columns-sql is deleted (v0.57+)
-#_{:clj-kondo/ignore [:deprecated-var]}
-(defmethod alter-table-columns-sql ::driver/driver
+(defmethod alter-table-columns-sql :sql-jdbc
   [driver table-name column-definitions & _opts]
-  (alter-columns-sql driver table-name column-definitions))
-
-;; default :sql-jdbc implementation kept here rather than on alter-table-columns-sql
-;; to maximize compatibility:
-;; a. get-method for superclass type calls still pick up this impl
-;; b. existing specialisation of sql-jdbc should remain preferred when alter-table-column-sql is called
-;; we can move this impl to alter-table-columns-sql when alter-columns-sql is deleted (v0.57+)
-#_{:clj-kondo/ignore [:deprecated-var]}
-(defmethod alter-columns-sql :sql-jdbc
-  [driver table-name column-definitions]
   (with-quoting driver
     (first (sql/format {:alter-table  (keyword table-name)
                         :alter-column (map (fn [[column-name type-and-constraints]]

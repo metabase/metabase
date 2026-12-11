@@ -19,7 +19,6 @@ describe("scenarios > collection defaults", () => {
   beforeEach(() => {
     H.restore();
     cy.signInAsAdmin();
-    cy.intercept("GET", "/api/collection/tree**").as("getTree");
     cy.intercept("GET", "/api/collection/*/items?**").as("getCollectionItems");
   });
 
@@ -400,7 +399,6 @@ describe("scenarios > collection defaults", () => {
       });
 
       H.entityPickerModal().should("not.exist");
-      cy.wait("@getTree");
 
       H.navigationSidebar().within(() => {
         ensureCollectionHasNoChildren("First collection");
@@ -416,7 +414,6 @@ describe("scenarios > collection defaults", () => {
       );
 
       H.moveOpenedCollectionTo(NEW_COLLECTION);
-      cy.wait("@getTree");
 
       H.navigationSidebar().within(() => {
         ensureCollectionHasNoChildren("Second collection");

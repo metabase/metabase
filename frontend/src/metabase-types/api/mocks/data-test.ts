@@ -1,6 +1,7 @@
 import type {
   DataTestEmptyExpectation,
   DataTestEqualsExpectation,
+  DataTestFixtureData,
   DataTestRowsData,
   DataTestSqlData,
   TransformTest,
@@ -23,6 +24,16 @@ export function createMockDataTestSqlData(
   return {
     format: "sql",
     sql: "SELECT 1 AS id",
+    ...opts,
+  };
+}
+
+export function createMockDataTestFixtureData(
+  opts?: Partial<DataTestFixtureData>,
+): DataTestFixtureData {
+  return {
+    format: "fixture",
+    fixture_id: "test-fixture-1",
     ...opts,
   };
 }

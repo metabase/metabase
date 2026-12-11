@@ -82,29 +82,23 @@
 
 ;;; ------------------------------------------------------ Reads -------------------------------------------------------
 
-(defenterprise worktrees-enabled?
-  "Whether a request can work in a worktree other than the default one, which it can with the `:remote-sync` feature."
-  :feature :remote-sync
-  []
-  true)
-
-(defenterprise non-default-worktrees
-  "Every worktree but the default one."
+(defenterprise worktrees
+  "Every worktree, the default one first."
   :feature :none
   []
   (remote-sync.db/worktrees))
 
-(defenterprise non-default-worktree
-  "The worktree other than the default one with `worktree-id`, or nil."
+(defenterprise worktree
+  "The worktree with `worktree-id`, or nil."
   :feature :none
   [worktree-id]
-  (remote-sync.db/non-default-worktree worktree-id))
+  (remote-sync.db/worktree-by-id worktree-id))
 
-(defenterprise user-non-default-worktree-id
-  "The id of the worktree other than the default one the user with `user-id` checked out, or nil."
+(defenterprise user-worktree-id
+  "The id of the worktree the user with `user-id` works in: the one they checked out, or the default one."
   :feature :none
   [user-id]
-  (remote-sync.db/checkout-worktree-id user-id))
+  (or (remote-sync.db/checkout-worktree-id user-id) mdb/default-worktree-id))
 
 ;;; ------------------------------------------------------ Writes ------------------------------------------------------
 
@@ -115,26 +109,25 @@
   (remote-sync.db/delete-checkouts! user-ids))
 
 (mu/defn create-remote-sync-worktree! :- ::remote-sync.schema/worktree
-  "Inserts `worktree` and returns it, after creating in it the built-in rows that the main app's migrations create and
-  the remote sync specs ensure."
-  [worktree :- ::remote-sync.schema/worktree.update]
-  (let [created (remote-sync.db/insert-worktree! worktree)]
+  "Inserts `new-worktree` and returns it, after creating in it the built-in rows that the main app's migrations create
+  and the remote sync specs ensure."
+  [new-worktree :- ::remote-sync.schema/worktree.update]
+  (let [created (remote-sync.db/insert-worktree! new-worktree)]
     (mdb/with-worktree-scope (:id created)
       (remote-sync/ensure-built-ins!))
     created))
 
-(mu/defn delete-remote-sync-worktree! :- :nil
-  "Deletes the worktree with `worktree-id`, the database deleting its content and the checkouts of it."
-  [worktree-id :- ms/PositiveInt]
-  (remote-sync.db/delete-worktree! worktree-id)
-  nil)
+(mu/defn delete-remote-sync-worktrees! :- :nil
+  "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
+  [worktree-ids :- [:sequential ms/PositiveInt]]
+  (remote-sync.db/delete-worktrees! worktree-ids))
 
 (mu/defn check-out-worktree! :- :nil
-  "Makes the user with `user-id` work in the worktree with `worktree-id`, or in the main app when it is nil."
+  "Makes the user with `user-id` work in the worktree with `worktree-id`, the default one when it is nil."
   [user-id     :- ms/PositiveInt
    worktree-id :- [:maybe ms/PositiveInt]]
   (t2/with-transaction [_conn]
     (remote-sync.db/delete-checkout! user-id)
-    (when worktree-id
+    (when (and worktree-id (not= mdb/default-worktree-id worktree-id))
       (remote-sync.db/insert-checkout! user-id worktree-id)))
   nil)

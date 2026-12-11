@@ -6,11 +6,12 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]))
 
-(defn- allowed-domains-set
-  "Parse [[subscription-allowed-domains]] into a set. `nil` if the Setting is not set or empty."
+(defenterprise subscription-allowed-domains-set
+  "The domains allowed for external notification recipients, or nil when the allow-list is unset or empty."
+  :feature :email-allow-list
   []
   (some-> (advanced-config.settings/subscription-allowed-domains)
-          (str/split  #",")
+          (str/split #",")
           set
           not-empty))
 
@@ -19,7 +20,7 @@
   This function no-ops if `subscription-allowed-domains` is unset or if we do not have a premium token with the `:email-allow-list` feature."
   :feature :email-allow-list
   [email-addresses]
-  (when-let [allowed-domains (allowed-domains-set)]
+  (when-let [allowed-domains (subscription-allowed-domains-set)]
     (let [disallowed-emails (->> email-addresses
                                  (remove #(->> % u/email->domain  allowed-domains))
                                  seq)]

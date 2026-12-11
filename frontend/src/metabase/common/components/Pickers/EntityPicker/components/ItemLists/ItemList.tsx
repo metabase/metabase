@@ -6,7 +6,7 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { VirtualizedList } from "metabase/common/components/VirtualizedList";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { getIsTenantUser } from "metabase/current-user";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   Box,
@@ -129,9 +129,11 @@ export function ItemList({
                 label={
                   <Flex align="center">
                     {tc(item.name)}{" "}
-                    <PLUGIN_MODERATION.ModerationStatusIcon
+                    <PLUGIN_CONTENT_VERIFICATION.ModerationStatusIcon
                       status={
-                        "moderated_status" in item && item.moderated_status
+                        "moderated_status" in item
+                          ? item.moderated_status
+                          : null
                       }
                       filled
                       size={14}

@@ -188,6 +188,20 @@ backend_all: &backend_all
   - *backend_sources
   - *backend_specs
 
+cljfmt_config:
+  - ".cljfmt.edn"
+  - "cljfmt.edn"
+  - ".cljfmt.clj"
+  - "cljfmt.clj"
+  - "bb.edn"
+  - "**/.gitattributes"
+  - "mage/src/mage/cljfmt.clj"
+  - "mage/src/mage/cljfmt_check.clj"
+  - "mage/test/mage/cljfmt_check_integration.clj"
+  - "bin/mage"
+  - "bin/mage.bb"
+  - ".github/workflows/backend.yml"
+
 # Project checks have narrower triggers than the backend matrix.
 # Changes to their shared CI entry points exercise every suite; otherwise each
 # suite follows only the files that can affect its result.
@@ -251,11 +265,13 @@ mage_tests:
   - "mise.toml"
   - "bin/merge-kondo-ratchets"
 
-# What decides the app DB a migration run produces, plus the checked-in snapshot and the code that loads it.
+# What decides the app DB a migration run produces, plus the snapshot pins and the code that loads them.
 # app-db.yml compares snapshot-plus-replay against a full replay on every app DB when one of these changes.
 # Custom migrations and the Liquibase setup are listed because changing them leaves every changeset checksum as it
 # was, so Liquibase alone would not notice the snapshot no longer matches.
 app_db_snapshot:
+  - ".github/workflows/publish-app-db-snapshots.yml"
+  - "bin/app-db-snapshots/**"
   - ".github/workflows/app-db.yml"
   - "resources/migrations/**"
   - "resources/liquibase*.yaml"
@@ -434,6 +450,7 @@ cljs:
   - "shadow-cljs.edn"
 
 build_scripts:
+  - "bin/app-db-snapshots/**"
   - ".github/actions/prepare-backend/**"
   - ".github/file-paths.yaml"
   - ".github/workflows/build-scripts.yml"

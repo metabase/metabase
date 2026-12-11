@@ -25,12 +25,14 @@
                       database-ids))
 
 (mu/defn active-visible-schemas-for-databases
-  "The Database id and schema of each active, visible Table of the Databases with `database-ids`."
+  "The distinct Database id and schema pairs of the active, visible Tables of the Databases with `database-ids`."
   [database-ids :- [:sequential ::lib.schema.id/database]]
-  (mdb/select-batched #(t2/select [:model/Table :db_id :schema]
-                                  :db_id           [:in %]
-                                  :active          true
-                                  :data_layer [:not= :hidden])
+  (mdb/select-batched #(t2/query {:select-distinct [:db_id :schema]
+                                  :from            [(t2/table-name :model/Table)]
+                                  :where           [:and
+                                                    [:in :db_id %]
+                                                    [:= :active true]
+                                                    [:not= :data_layer "hidden"]]})
                       database-ids))
 
 (mu/defn databases-where

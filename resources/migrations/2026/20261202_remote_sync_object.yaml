@@ -1,0 +1,116 @@
+## Keep the serialized YAML of each entity that remote sync syncs, so a sync compares it without exporting the app DB.
+## The dependencies module marks a row stale when a write changes what the entity's YAML holds, and its job exports
+## the entity again.
+
+databaseChangeLog:
+  - changeSet:
+      id: ieqgfs
+      author: ranquild
+      comment: Create remote_sync_object
+      changes:
+        - createTable:
+            tableName: remote_sync_object
+            remarks: The serialized YAML of each entity, re-exported by a job once a write marks it stale
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: entity_type
+                  type: varchar(254)
+                  remarks: The model of the entity
+                  constraints:
+                    nullable: false
+              - column:
+                  name: entity_id
+                  type: int
+                  remarks: The ID of the entity
+                  constraints:
+                    nullable: false
+              - column:
+                  name: yaml
+                  type: ${text.type}
+                  remarks: The YAML the entity serializes to, null until the job exports it
+              - column:
+                  name: resources
+                  type: ${text.type}
+                  remarks: The content of the resource files of the entity by their path, as JSON, null when it has none
+              - column:
+                  name: resource_blob_ids
+                  type: ${text.type}
+                  remarks: The git blob ids of the resource files of the entity by their path, as JSON, null when it has none
+              - column:
+                  name: blob_id
+                  type: varchar(40)
+                  remarks: The git blob id of the YAML, null until the job exports it
+              - column:
+                  name: version
+                  type: varchar(254)
+                  remarks: The Metabase version that exported the YAML; another version exports it again
+              - column:
+                  name: stale
+                  type: int
+                  defaultValueNumeric: 0
+                  remarks: How many writes changed the YAML of the entity since the job last exported it; the job exports it while above 0
+                  constraints:
+                    nullable: false
+              - column:
+                  name: fail_count
+                  type: int
+                  defaultValueNumeric: 0
+                  remarks: How many times in a row the job failed to export the entity since a write changed it
+                  constraints:
+                    nullable: false
+              - column:
+                  name: terminal
+                  type: ${boolean.type}
+                  defaultValueBoolean: false
+                  remarks: True when the job gave up on the entity after its failures, until a write changes it
+                  constraints:
+                    nullable: false
+              - column:
+                  name: worktree_id
+                  type: int
+                  defaultValueNumeric: 1
+                  remarks: The remote sync worktree of the row, the default one (1) for the main app
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: 8g1ebo
+      author: ranquild
+      comment: One remote_sync_object per entity and worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: remote_sync_object
+            columnNames: entity_type, entity_id, worktree_id
+            constraintName: uq_remote_sync_object_entity_worktree
+
+  - changeSet:
+      id: 23ocbf
+      author: ranquild
+      comment: Index the rows of each worktree in remote_sync_object, which deleting a worktree deletes
+      changes:
+        - createIndex:
+            tableName: remote_sync_object
+            indexName: idx_remote_sync_object_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: a0ag0d
+      author: ranquild
+      comment: Delete the remote_sync_object rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: remote_sync_object
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_remote_sync_object_worktree_id
+            onDelete: CASCADE

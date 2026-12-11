@@ -126,89 +126,29 @@ describe("MetabotChainOfThought", () => {
     expect(screen.getAllByText("Analyzing the data").length).toBeGreaterThan(0);
   });
 
-  it("shows Worked for N seconds once a tool-using turn settles past the threshold", () => {
+  it("shows Worked on it, with no duration, once a tool-using turn settles", () => {
     setup(
       chain({
         steps: [
           { kind: "tool", id: "t1", name: "analyze_data", status: "ended" },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 6000,
       }),
       false,
     );
-    expect(screen.getByText("Worked for 5 seconds")).toBeInTheDocument();
-  });
-
-  it("rolls a sub-5s tool-using turn up to Worked briefly", () => {
-    setup(
-      chain({
-        steps: [
-          { kind: "tool", id: "t1", name: "analyze_data", status: "ended" },
-        ],
-        startedAtMs: 1000,
-        endedAtMs: 3400,
-      }),
-      false,
-    );
-    expect(screen.getByText("Worked briefly")).toBeInTheDocument();
+    expect(screen.getByText("Worked on it")).toBeInTheDocument();
     expect(screen.queryByText(/Worked for/)).not.toBeInTheDocument();
   });
 
-  it("swaps the verb to Thought for a thinking-only turn past the threshold", () => {
+  it("swaps the verb to Thought for a settled thinking-only turn", () => {
     setup(
       chain({
         steps: [{ kind: "reasoning", text: "Weighing the join order" }],
-        startedAtMs: 1000,
-        endedAtMs: 9000,
       }),
       false,
     );
-    expect(screen.getAllByText("Thought for 8 seconds").length).toBeGreaterThan(
-      0,
-    );
+    expect(screen.getByText("Thought about it")).toBeInTheDocument();
     expect(screen.queryByText(/Worked/)).not.toBeInTheDocument();
-  });
-
-  it("displays thinking >= 60 seconds in minutes and seconds", () => {
-    setup(
-      chain({
-        steps: [{ kind: "reasoning", text: "Weighing the join order" }],
-        startedAtMs: 1000,
-        endedAtMs: 697000,
-      }),
-      false,
-    );
-    expect(
-      screen.getAllByText("Thought for 11 minutes 36 seconds").length,
-    ).toBeGreaterThan(0);
-  });
-
-  it("displays even minute thinking durations without seconds", () => {
-    setup(
-      chain({
-        steps: [
-          { kind: "tool", id: "t1", name: "analyze_data", status: "ended" },
-        ],
-        startedAtMs: 1000,
-        endedAtMs: 61000,
-      }),
-      false,
-    );
-    expect(screen.getByText("Worked for 1 minute")).toBeInTheDocument();
-  });
-
-  it("rolls a sub-5s thinking-only turn up to Thought briefly", () => {
-    setup(
-      chain({
-        steps: [{ kind: "reasoning", text: "quick" }],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
-      }),
-      false,
-    );
-    expect(screen.getAllByText("Thought briefly").length).toBeGreaterThan(0);
-    expect(screen.queryByText(/Worked/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Thought for/)).not.toBeInTheDocument();
   });
 
   it("labels still-streaming reasoning Thinking and keeps it collapsed", () => {
@@ -222,26 +162,24 @@ describe("MetabotChainOfThought", () => {
       "aria-expanded",
       "false",
     );
-    expect(screen.queryByText("Thought briefly")).not.toBeInTheDocument();
+    expect(screen.queryByText("Thought about it")).not.toBeInTheDocument();
   });
 
-  it("tucks a reasoning step under its own Thought briefly collapse when it isn't alone", async () => {
+  it("tucks a reasoning step under its own Thought about it collapse when it isn't alone", async () => {
     setup(
       chain({
         steps: [
           { kind: "reasoning", text: "Weighing the join order" },
           { kind: "tool", id: "t1", name: "analyze_data", status: "ended" },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
     await expandChain();
-    // the header rolls up the whole turn ("Worked briefly"); the reasoning keeps
-    // its own "Thought briefly" collapse row — click it to reveal the body
-    expect(screen.getByText("Worked briefly")).toBeInTheDocument();
-    await userEvent.click(screen.getByText("Thought briefly"));
+    // the header rolls up the whole turn ("Worked on it"); the reasoning keeps
+    // its own "Thought about it" collapse row — click it to reveal the body
+    expect(screen.getByText("Worked on it")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("Thought about it"));
     expect(screen.getByText("Weighing the join order")).toBeInTheDocument();
   });
 
@@ -249,18 +187,16 @@ describe("MetabotChainOfThought", () => {
     setup(
       chain({
         steps: [{ kind: "reasoning", text: "Weighing the join order" }],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
-    // the header already rolls it up as "Thought briefly"
-    expect(screen.getByText("Thought briefly")).toBeInTheDocument();
+    // the header already rolls it up as "Thought about it"
+    expect(screen.getByText("Thought about it")).toBeInTheDocument();
     await expandChain();
-    // expanding shows the reasoning directly — the only "Thought briefly" is the
+    // expanding shows the reasoning directly — the only "Thought about it" is the
     // header, not a second toggle repeating it
     expect(screen.getByText("Weighing the join order")).toBeInTheDocument();
-    expect(screen.getAllByText("Thought briefly")).toHaveLength(1);
+    expect(screen.getAllByText("Thought about it")).toHaveLength(1);
   });
 
   it("wraps the streamed search object in the verb + tense", async () => {
@@ -276,8 +212,6 @@ describe("MetabotChainOfThought", () => {
             status: "ended",
           },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
@@ -297,8 +231,6 @@ describe("MetabotChainOfThought", () => {
             status: "ended",
           },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
@@ -324,8 +256,6 @@ describe("MetabotChainOfThought", () => {
             status: "ended",
           },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
@@ -409,8 +339,6 @@ describe("MetabotChainOfThought", () => {
             },
           },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
@@ -461,8 +389,6 @@ describe("MetabotChainOfThought", () => {
             },
           },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
@@ -475,6 +401,47 @@ describe("MetabotChainOfThought", () => {
       screen.getByRole("link", { name: /Big orders/, hidden: true }),
     ).not.toHaveAttribute("href", "/404");
   });
+
+  it.each([
+    { closeCount: 0, label: "No close matches" },
+    { closeCount: 1, label: "1 close match" },
+  ])(
+    "labels weak rows when the summary says $label",
+    async ({ closeCount, label }) => {
+      const closeResults = closeCount
+        ? [{ id: 1, type: "dashboard", name: "Orders" }]
+        : [];
+      const results = [
+        ...closeResults,
+        { id: 2, type: "dashboard", name: "Forecast", weak_match: true },
+      ];
+      setup(
+        chain({
+          steps: [
+            {
+              kind: "tool",
+              id: "t1",
+              name: "search",
+              status: "ended",
+              searchResults: {
+                totalCount: results.length,
+                results,
+              },
+            },
+          ],
+        }),
+        false,
+      );
+      await expandChain();
+      await userEvent.click(screen.getByText(label));
+      expect(
+        await screen.findByRole("link", { name: /Forecast.*Weak match/ }),
+      ).toBeVisible();
+      expect(screen.queryAllByRole("link", { name: /Orders$/ })).toHaveLength(
+        closeCount,
+      );
+    },
+  );
 
   it("labels an empty search with No results", async () => {
     setup(
@@ -489,8 +456,6 @@ describe("MetabotChainOfThought", () => {
             searchResults: { totalCount: 0, results: [] },
           },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
@@ -506,8 +471,6 @@ describe("MetabotChainOfThought", () => {
           { kind: "tool", id: "t1", name: "read_resource", status: "ended" },
           { kind: "tool", id: "t2", name: "load_skill", status: "ended" },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 3000,
       }),
       false,
     );
@@ -529,8 +492,6 @@ describe("MetabotChainOfThought", () => {
           },
           { kind: "tool", id: "t2", name: "search", status: "ended" },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
@@ -546,31 +507,12 @@ describe("MetabotChainOfThought", () => {
         steps: [
           { kind: "tool", id: "t1", name: "analyze_data", status: "ended" },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
     await expandChain();
     expect(screen.getByText("Analyzed the data")).toBeInTheDocument();
     expect(screen.queryByText("Analyzing the data")).not.toBeInTheDocument();
-  });
-
-  it("shows the exact seconds on a reasoning row that ran long", async () => {
-    setup(
-      chain({
-        steps: [
-          { kind: "reasoning", text: "Deliberating", startedAtMs: 1000 },
-          { kind: "tool", id: "t1", name: "analyze_data", status: "ended" },
-        ],
-        startedAtMs: 1000,
-        endedAtMs: 8000,
-      }),
-      false,
-    );
-    await expandChain();
-    expect(screen.getByText("Thought for 7 seconds")).toBeInTheDocument();
-    expect(screen.queryByText("Thought briefly")).not.toBeInTheDocument();
   });
 
   it("aggregates a burst of resource reads into one row", async () => {
@@ -581,8 +523,6 @@ describe("MetabotChainOfThought", () => {
           { kind: "tool", id: "r2", name: "read_resource", status: "ended" },
           { kind: "tool", id: "r3", name: "read_resource", status: "ended" },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
@@ -599,8 +539,6 @@ describe("MetabotChainOfThought", () => {
           { kind: "tool", id: "r2", name: "read_resource", status: "ended" },
           { kind: "tool", id: "r3", name: "read_resource", status: "errored" },
         ],
-        startedAtMs: 1000,
-        endedAtMs: 2000,
       }),
       false,
     );
@@ -643,8 +581,6 @@ describe("MetabotChainOfThought", () => {
           status: "ended",
         },
       ],
-      startedAtMs: 1000,
-      endedAtMs: 2000,
     });
 
     window.overrideIsWithinIframe = true;
@@ -652,7 +588,7 @@ describe("MetabotChainOfThought", () => {
     await expandChain();
     expect(screen.getByText("Searched")).toBeInTheDocument();
     expect(screen.getByText("Read resource")).toBeInTheDocument();
-    expect(screen.queryByText("Thought briefly")).not.toBeInTheDocument();
+    expect(screen.queryByText("Thought about it")).not.toBeInTheDocument();
     expect(screen.queryByText("1 result")).not.toBeInTheDocument();
     expect(screen.queryByText(/Orders/)).not.toBeInTheDocument();
     unmount();
@@ -660,7 +596,7 @@ describe("MetabotChainOfThought", () => {
     delete window.overrideIsWithinIframe;
     setup(message, false);
     await expandChain();
-    await userEvent.click(screen.getByText("Thought briefly"));
+    await userEvent.click(screen.getByText("Thought about it"));
     expect(screen.getByText("Weighing the join order")).toBeInTheDocument();
     expect(screen.getByText(/Searched for revenue/)).toBeInTheDocument();
     expect(screen.getByText("Read Orders")).toBeInTheDocument();
@@ -714,7 +650,7 @@ describe("MetabotChainOfThought", () => {
       );
 
       await expandChain();
-      const firstStep = await toggleReasoningStep(/Thought briefly/);
+      const firstStep = await toggleReasoningStep(/Thought about it/);
       expect(firstStep).toHaveAttribute("aria-expanded", "true");
       expect(isReasoningVisible(TEST_CONVERSATION_ID)).toBe(false);
     });

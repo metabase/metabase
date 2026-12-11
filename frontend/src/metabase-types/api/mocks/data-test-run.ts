@@ -13,6 +13,7 @@ export function createMockDataTestRun(
     test_type: "transform",
     test_id: 1,
     initiated_by: 1,
+    database_id: 1,
     start_time: "2026-01-01T00:00:00Z",
     end_time: "2026-01-01T00:00:02Z",
     status: "passed",

@@ -25,19 +25,22 @@
 
 (defn missing-dependencies
   "For people, what the entities of `docs` depend on that is of a synced model but not among `docs` nor on every
-  instance, keeping only the dependencies `dependency?` holds for, of the entities `referrer?` holds for."
+  instance, keeping only the dependencies `dependency?` holds for, of the entities `referrer?` holds for, which must be
+  loaded."
   ([docs]
    (missing-dependencies docs (constantly true) (constantly true)))
   ([docs referrer? dependency?]
    (let [synced?   (set (remote-sync/synced-models))
-         by-model  (reduce-kv (fn [m [model] doc] (update m model (fnil conj []) (:entity doc))) {} docs)
+         by-model  (reduce-kv (fn [m [model :as k] doc]
+                                (cond-> m (referrer? k) (update model (fnil conj []) (content/entity doc))))
+                              {}
+                              docs)
          escapes   (into {}
-                         (filter (fn [[k]] (and (synced? (first k)) (dependency? k))))
+                         (filter (fn [[k]] (and (synced? (first k)) (dependency? k) (not (contains? docs k)))))
                          (serialization/import-escapes by-model))
          built-in? (built-in-keys (keys escapes))]
      (for [[[model ref :as k] referrers] escapes
-           :let  [referrers (filter referrer? referrers)]
-           :when (and (not (built-in? k)) (seq referrers))]
+           :when (not (built-in? k))]
        (tru "{0} uses {1} {2}, which isn''t synced. Sync it too, or remove the reference."
             (str/join ", " (map #(remote-sync.merge/label % (get docs %)) referrers))
             (name model)
@@ -57,7 +60,7 @@
   []
   (let [synced  (into {}
                       (map (juxt identity remote-sync.db/synced-rows))
-                      (content/exported-models))
+                      (remote-sync/exported-models))
         rows    (into {}
                       (for [[model model-rows] synced
                             :let [pk (first (t2/primary-keys model))]

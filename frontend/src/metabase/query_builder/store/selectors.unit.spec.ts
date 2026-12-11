@@ -718,6 +718,41 @@ describe("getSubmittableQuestion", () => {
     expect(getSubmittableQuestion(state, question).display()).toBe("table");
   });
 
+  it("keeps chart axes of native question whose last run failed (metabase#64475)", () => {
+    const card = createMockCard({
+      query_type: "native",
+      display: "bar",
+      displayIsLocked: true,
+      dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+        query:
+          "SELECT CATEGORY, COUNT(*) AS C FROM PRODUCTS WHERE ID > {{id}} GROUP BY CATEGORY",
+        templateTags: { id: { type: "number", name: "id" } },
+      }),
+      visualization_settings: {
+        "graph.dimensions": ["CATEGORY"],
+        "graph.metrics": ["C"],
+      },
+    });
+    const state = getBaseState({
+      card,
+      lastRunCard: card,
+      queryResults: [
+        createMockDataset({
+          status: "failed",
+          error:
+            "You'll need to pick a value for 'Id' before this query can run.",
+          data: { rows: [], cols: [] },
+        }),
+      ],
+    });
+    const question = checkNotNull(getQuestion(state));
+
+    expect(getSubmittableQuestion(state, question).settings()).toMatchObject({
+      "graph.dimensions": ["CATEGORY"],
+      "graph.metrics": ["C"],
+    });
+  });
+
   describe("column split of a pivot table", () => {
     const CATEGORY: TestBreakoutSpec = {
       type: "column",

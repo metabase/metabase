@@ -230,7 +230,7 @@ If the mapping points to a built-in group such as Administrators, Metabase doesn
 
 A new SSO login will automatically create a new Metabase account.
 
-Metabase accounts created with an external identity provider login don't have passwords. People who sign up for Metabase using an IdP must continue to use the IdP to log into Metabase, [even if they previously had a password login](./managing.md#signing-in-via-sso-disables-your-password-login).
+Metabase accounts created with an external identity provider login don't have passwords. People who sign up for Metabase using an IdP must continue to use the IdP to log into Metabase. If someone had a password login before their first SSO login, [they keep their password](./managing.md#signing-in-via-sso-keeps-your-password-login).
 
 ## Disabling password logins
 

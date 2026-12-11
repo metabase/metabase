@@ -1,3 +1,4 @@
+import type { DatabaseId } from "./database";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
 import type { UserId, UserInfo } from "./user";
 
@@ -19,6 +20,7 @@ export type DataTestRun = {
   test_type: DataTestType;
   test_id: DataTestId | null;
   initiated_by: UserId | null;
+  database_id: DatabaseId | null;
   start_time: string;
   end_time: string | null;
   status: DataTestRunStatus;

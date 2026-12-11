@@ -21,6 +21,7 @@
    [metabase.query-processor.error-type :as qp.error-type]
    ;; the legacy QP pipeline still conveys the metadata provider via the ambient store; no MBQL 5 path yet
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
+   [metabase.startup.core :as startup]
    [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.http :as u.http]
@@ -309,12 +310,57 @@
   ;; (?U) makes \s match Unicode whitespace too
   (-> (codec/percent-decode (str s)) fold-case (str/replace #"(?U)[_.\-+\s]" "")))
 
+(defn- parse-operator-allowed-connection-parameters
+  "Parse `driver=Name,Name;driver=Name` into `{driver [Name ...]}`."
+  [s]
+  (reduce
+   (fn [acc entry]
+     (let [[driver-name names] (str/split entry #"=" 2)
+           driver-name         (str/trim (str driver-name))
+           names               (into [] (comp (map str/trim) (remove str/blank?)) (str/split (str names) #","))]
+       (when (or (str/blank? driver-name) (empty? names))
+         (throw (ex-info (str "MB_ALLOW_CONNECTION_PARAMETERS expects driver=Parameter[,Parameter...][;driver=...], "
+                              "but got " (pr-str s))
+                         {:value s})))
+       (update acc (keyword driver-name) (fnil into []) names)))
+   {}
+   (remove str/blank? (str/split (str s) #";"))))
+
+(defn- operator-allowed-connection-parameters
+  "Driver keyword -> names from its [[driver/disallowed-connection-parameters]] that the operator has allowed anyway,
+  with [[driver.settings/allow-connection-parameters]]."
+  []
+  (parse-operator-allowed-connection-parameters (driver.settings/allow-connection-parameters)))
+
+(defn- check-operator-allowed-connection-parameters
+  "Throw unless every driver in `allowed` is registered. Logs a warning for each parameter allowed."
+  [allowed]
+  (doseq [[driver names] allowed]
+    (when-not (driver/available? driver)
+      (throw (ex-info (format "MB_ALLOW_CONNECTION_PARAMETERS names unknown driver %s" (name driver))
+                      {:driver driver})))
+    (doseq [n names]
+      (log/warnf "Allowing disallowed connection parameter %s for %s databases (MB_ALLOW_CONNECTION_PARAMETERS)"
+                 n (name driver)))))
+
+;; Startup validations run after plugins are loaded, so plugin drivers are registered by then. Stops the boot on a
+;; malformed value, which would otherwise make every connection-parameter check throw, and on an unknown driver,
+;; which would otherwise be ignored.
+(defmethod startup/def-startup-validation! ::allow-connection-parameters [_]
+  (check-operator-allowed-connection-parameters (operator-allowed-connection-parameters)))
+
 (defn disallowed-connection-parameter
   "The first name in [[driver/disallowed-connection-parameters]] that the string `s` contains, after both are
-  normalized by [[normalize-connection-parameter]], or nil when it contains none."
+  normalized by [[normalize-connection-parameter]], or nil when it contains none. Names the operator allowed with
+  `MB_ALLOW_CONNECTION_PARAMETERS` are skipped."
   [driver s]
-  (let [s (normalize-connection-parameter s)]
-    (some #(when (str/includes? s (normalize-connection-parameter %)) %)
+  (let [s       (normalize-connection-parameter s)
+        allowed (delay (into #{}
+                             (map normalize-connection-parameter)
+                             (get (operator-allowed-connection-parameters) (keyword driver))))]
+    (some #(let [n (normalize-connection-parameter %)]
+             (when (and (str/includes? s n) (not (@allowed n)))
+               %))
           (driver/disallowed-connection-parameters driver))))
 
 (def ^:private url-separators

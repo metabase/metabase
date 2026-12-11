@@ -2,16 +2,23 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.security-center.fetch :as fetch]
-   [metabase-enterprise.security-center.health-checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.runner :as runner]
+   [metabase-enterprise.security-center.health-check.task :as run-health-checks]
+   [metabase-enterprise.security-center.health-check.util :as health-check.util]
    [metabase-enterprise.security-center.matching :as matching]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
+   [metabase.global-system.system :as system]
+   [metabase.global-system.test-util :as global-system.tu]
    [metabase.premium-features.core :as premium-features]
    [metabase.premium-features.token-check :as token-check]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru]]
+   [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :test-users))
@@ -354,7 +361,8 @@
         (testing "non-superuser gets 403"
           (mt/user-http-request :rasta :get 403 "ee/security-center/health-checks"))
         (testing "returns the checks that apply, with their results"
-          (let [{:keys [checks]} (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")]
+          (let [{:keys [checks refreshing]} (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")]
+            (is (false? refreshing))
             (is (= ["https-redirect" "session-secret-key"] (map :id checks))
                 "the check that does not apply is left out")
             (is (=? passing-health-check (first checks)))
@@ -379,38 +387,81 @@
       (with-redefs [health-checks/checks fake-health-checks]
         (testing "non-superuser gets 403"
           (mt/user-http-request :rasta :post 403 "ee/security-center/health-checks/recheck"))
-        (testing "runs every check that applies again and returns them"
-          (let [{:keys [checks]} (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck")]
-            (is (=? [passing-health-check throwing-health-check] checks))))))))
+        (testing "runs every check that applies again and returns them; without a background check, nothing refreshes"
+          (let [{:keys [checks refreshing]} (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck")]
+            (is (=? [passing-health-check throwing-health-check] checks))
+            (is (false? refreshing))))))))
+
+(deftest list-health-checks-reads-results-stored-by-another-node-test
+  (testing "GET returns a result that another node stored after this node cached the setting"
+    (mt/with-premium-features #{:admin-security-center}
+      (mt/with-temporary-setting-values [security-center-health-check-results
+                                         {:supported-version {:result     {:message "old"}
+                                                              :checked_at "2026-11-01T00:00:00Z"}}]
+        (with-redefs [health-checks/checks {:supported-version
+                                            (fake-health-check
+                                             :id      :supported-version
+                                             :refresh (constantly {})
+                                             :run     #(vector {:status  :fail
+                                                                :message (:message (health-check.util/stored-result :supported-version))}))}]
+          (is (=? {:checks [{:items [{:message "old"}]}]}
+                  (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))
+          ;; past the settings cache, as a write on another node is
+          (t2/update! :model/Setting {:key "security-center-health-check-results"}
+                      {:value (json/encode {:supported-version {:result     {:message "new"}
+                                                                :checked_at "2026-11-02T00:00:00Z"}})})
+          (is (=? {:checks [{:items [{:message "new"}]}]}
+                  (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks"))))))))
 
 (deftest recheck-refreshes-the-background-checks-test
-  (mt/with-premium-features #{:admin-security-center}
-    (mt/with-temporary-setting-values [security-center-health-check-results nil]
-      (let [calls      (atom 0)
-            background (fake-health-check
-                        :id      :supported-version
-                        :refresh (fn []
-                                   (swap! calls inc)
-                                   {:message "The connection user can write"})
-                        :run     #(if-let [{:keys [message]} (health-checks/stored-result :supported-version)]
-                                    [{:status :fail, :message message}]
-                                    [{:status :unknown, :message "Not checked yet"}]))]
-        (with-redefs [health-checks/checks {:supported-version background}]
-          (testing "GET reads the stored result and does not refresh"
-            (is (=? {:checks [{:status "unknown", :items [{:message "Not checked yet"}]}]}
-                    (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))
-            (is (zero? @calls)))
-          (testing "POST recheck refreshes, waits for the refresh, and returns the fresh result"
-            (is (=? {:checks [{:status "fail", :items [{:message "The connection user can write"}]}]}
-                    (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck")))
-            (is (= 1 @calls)))
-          (testing "GET then returns what the recheck stored"
-            (is (=? {:checks [{:status "fail"}]}
-                    (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))
-            (is (= 1 @calls)))
-          (testing "only POST recheck sets the last-run gauge"
-            (mt/with-prometheus-system! [_ system]
-              (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")
-              (is (= 0.0 (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds)))
-              (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck")
-              (is (pos? (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds))))))))))
+  ;; global: the refresh runs on another thread
+  (mt/test-helpers-set-global-values!
+    (mt/with-premium-features #{:admin-security-center}
+      (mt/with-temporary-setting-values [security-center-health-check-results nil]
+        (let [recheck    @#'run-health-checks/recheck-component
+              calls      (atom 0)
+              gate       (promise)
+              background (fake-health-check
+                          :id      :supported-version
+                          :refresh (fn []
+                                     @gate
+                                     (swap! calls inc)
+                                     {:message "The connection user can write"})
+                          :run     #(if-let [{:keys [message]} (health-check.util/stored-result :supported-version)]
+                                      [{:status :fail, :message message}]
+                                      [{:status :unknown, :message "Not checked yet"}]))]
+          ;; a recheck starts the executor of the global system: start this test's own, and stop it
+          (global-system.tu/with-root recheck nil
+            (try
+              (with-redefs [health-checks/checks {:supported-version background}]
+                (mt/with-prometheus-system! [_ system]
+                  (try
+                    (testing "GET reads the stored result and does not refresh"
+                      (is (=? {:refreshing false
+                               :checks     [{:status "unknown", :items [{:message "Not checked yet"}]}]}
+                              (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))
+                      (is (zero? @calls))
+                      (is (= 0.0 (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds))
+                          "GET does not set the last-run gauge"))
+                    (testing "POST recheck starts the refresh without blocking and returns the stored result"
+                      (is (=? {:refreshing true
+                               :checks     [{:status "unknown", :items [{:message "Not checked yet"}]}]}
+                              (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck"))))
+                    (testing "GET says the refresh is running, once it has started"
+                      (tu/poll-until 10000 (runner/refreshing?))
+                      (is (=? {:refreshing true}
+                              (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks"))))
+                    (testing "POST recheck during a refresh does not start another one"
+                      (is (=? {:refreshing true}
+                              (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck"))))
+                    (finally
+                      (deliver gate true)))
+                  ;; the gauge is set last, after the refresh has stored its result and cleared its start time
+                  (tu/poll-until 10000 (pos? (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds)))
+                  (is (= 1 @calls))
+                  (testing "GET then returns what the refresh stored"
+                    (is (=? {:refreshing false
+                             :checks     [{:status "fail", :items [{:message "The connection user can write"}]}]}
+                            (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks"))))))
+              (finally
+                (system/stop! recheck)))))))))

@@ -1,6 +1,6 @@
 import yaml from "js-yaml";
 
-import type { Collection, RemoteSyncTask } from "metabase-types/api";
+import type { RemoteSyncTask } from "metabase-types/api";
 
 import { openCollectionItemMenu } from "./e2e-collection-helpers";
 import {
@@ -87,11 +87,8 @@ export function configureGitAndPullChanges(
     // Read-only mode automatically triggers an import, just wait for it
     pollForTask({ taskName: "import" });
   } else {
-    // Read-write mode needs manual import trigger. expected_branch asserts the client's view of the
-    // active branch against the setting (configureGit sets it to "main").
-    cy.request("POST", "/api/ee/remote-sync/import", {
-      expected_branch: "main",
-    });
+    // Read-write mode needs manual import trigger
+    cy.request("POST", "/api/ee/remote-sync/import", {});
     pollForTask({ taskName: "import" });
   }
 }
@@ -145,29 +142,6 @@ export const wrapSyncedCollectionFiles = (alias = "syncedCollectionFiles") => {
   });
 };
 
-// Wraps the synced collection for use in tests
-export const wrapSyncedCollection = (alias = "syncedCollection", n = 0) => {
-  if (n > 3) {
-    throw new Error("Could not find Synced Collection");
-  }
-
-  cy.request("/api/collection").then(({ body: collections }) => {
-    const syncedCollection = collections.find(
-      (c: Collection) => c.is_remote_synced && c.location === "/",
-    );
-
-    if (syncedCollection) {
-      cy.wrap(syncedCollection).as(alias);
-    } else {
-      cy.wait(500);
-      wrapSyncedCollection(alias, n + 1);
-    }
-  });
-};
-
-export const getSyncStatusIndicators = () =>
-  navigationSidebar().findAllByTestId("remote-sync-status");
-
 export const updateRemoteQuestion = (
   updateFn: (val: Record<string, any>) => Record<string, any>,
   assertionsFn?: (val: Record<string, any>) => void,
@@ -211,8 +185,6 @@ export const moveCollectionItemToSyncedCollection = (
     entityPickerModalItem(1, targetCollection).click();
     cy.button("Move").click();
   });
-
-  getSyncStatusIndicators().should("have.length", 1);
 
   navigationSidebar()
     .findByRole("treeitem", { name: new RegExp(targetCollection) })

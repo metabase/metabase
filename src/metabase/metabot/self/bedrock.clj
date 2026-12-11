@@ -259,10 +259,14 @@
 
 (defn- ->runtime-anthropic-body
   "Adapt a canonical Anthropic Messages request body for `InvokeModelWithResponseStream`: the model goes in the URL
-  and the API version in the body, and there is no `stream` flag or top-level `cache_control`."
+  and the API version in the body, and there is no `stream` flag.
+
+  The top-level `cache_control` moves onto a block of the last message (see
+  [[claude/move-cache-control-to-last-block]])."
   [body]
   (-> body
-      (dissoc :model :stream :cache_control)
+      claude/move-cache-control-to-last-block
+      (dissoc :model :stream)
       (assoc :anthropic_version runtime-anthropic-version)))
 
 (defn- header-string
@@ -420,10 +424,15 @@
 (defn ->mantle-anthropic-body
   "Adapt a canonical Anthropic Messages request body for the mantle endpoint.
 
-  Bedrock mantle rejects the top-level `cache_control` key. Content-block-level `cache_control` markers are accepted
-  and left alone."
+  The top-level `cache_control`, which caches the message history, moves onto a block of the last
+  message (see [[claude/move-cache-control-to-last-block]])."
   [body]
-  (dissoc body :cache_control))
+  ;; Not every Claude model on Bedrock accepts the top-level key. Anthropic says that `bedrock-runtime` returns a 400
+  ;; for it (https://platform.claude.com/docs/en/build-with-claude/prompt-caching). AWS lists the Claude models that
+  ;; accept it, and says the others return a `ValidationException`
+  ;; (https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html). Both pages document a block-level
+  ;; marker for every Claude model.
+  (claude/move-cache-control-to-last-block body))
 
 (defn ->mantle-openai-body
   "Adapt a canonical OpenAI Responses request body for the mantle endpoint.

@@ -3,7 +3,8 @@
    [clojure.test :refer :all]
    [metabase.mq.listener :as listener]
    [metabase.mq.queue.concurrency :as q.concurrency]
-   [metabase.mq.queue.registry :as q.registry])
+   [metabase.mq.queue.registry :as q.registry]
+   [metabase.util :as u])
   (:import
    (java.util.concurrent CountDownLatch ExecutorService Executors TimeUnit)))
 
@@ -22,10 +23,10 @@
                                            cap (assoc :max-concurrent-batches cap))))
 
 (defn- wait-for! [pred]
-  (let [deadline (+ (System/currentTimeMillis) 5000)]
+  (let [deadline (u/deadline-in 5000)]
     (loop []
       (or (pred)
-          (when (< (System/currentTimeMillis) deadline)
+          (when-not (u/deadline-passed? deadline)
             (Thread/sleep 5)
             (recur))))))
 

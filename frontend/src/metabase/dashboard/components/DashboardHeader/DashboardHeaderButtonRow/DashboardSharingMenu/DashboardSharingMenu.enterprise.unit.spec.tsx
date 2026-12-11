@@ -11,6 +11,22 @@ import {
 import { openMenu, setupDashboardSharingMenu } from "./tests/setup";
 
 describe("DashboardSharingMenu > Enterprise", () => {
+  it("lets non-admins without the subscriptions permission copy the dashboard link, with no subscription item", async () => {
+    setupDashboardSharingMenu({
+      isAdmin: false,
+      isEnterprise: true,
+      canManageSubscriptions: false,
+      isEmailSetup: true,
+      isPublicSharingEnabled: true,
+      hasPublicLink: false,
+    });
+
+    expect(screen.getByTestId("sharing-menu-button")).toBeInTheDocument();
+    await openMenu();
+    expect(screen.getByText("Copy link")).toBeInTheDocument();
+    expect(screen.queryByText(/subscri/i)).not.toBeInTheDocument();
+  });
+
   it("should not allow embedding instance analytics dashboard", async () => {
     setupDashboardSharingMenu({
       isAdmin: true,

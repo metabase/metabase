@@ -2,6 +2,12 @@ name: "[NOT REQUIRED] SDK Compatibility tests"
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 env:
   DISPLAY: "" # https://github.com/cypress-io/cypress/issues/4034
@@ -11,8 +17,17 @@ env:
   HASH: ${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
   MB_EDITION: ee
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: embedding-sdk-host-sample-apps-tests.yml
+      map: ${{ inputs.runner-map }}
+
   get-sample-apps-data:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - get-sample-apps-data'] }}
     timeout-minutes: 10
     env:
       # we must support the last two stable releases
@@ -28,7 +43,7 @@ jobs:
       branch_name: ${{ fromJson(steps.build-sample-apps-data.outputs.result).branch_name }}
       matrix: ${{ toJSON(fromJson(steps.build-sample-apps-data.outputs.result).matrix) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare release scripts
         uses: ./.github/actions/prepare-release-scripts
@@ -86,7 +101,7 @@ jobs:
   # The job is not required, though if it's failing better to be sure that it's not caused by a breaking change.
   # For more details see `Sample Apps compatibility with Embedding SDK tests` in `enterprise/frontend/src/embedding-sdk-package/dev.md`
   e2e-sample-apps-tests:
-    needs: [get-sample-apps-data]
+    needs: [get-sample-apps-data, runners]
     strategy:
       fail-fast: false
       matrix:
@@ -94,7 +109,7 @@ jobs:
         environment: ["production", "development"]
     if: |
       !cancelled() && needs.get-sample-apps-data.result == 'success'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - e2e-sample-apps-tests'] }}
     timeout-minutes: 45
     name: e2e-sample-app-${{ matrix.test_suite }}-tests-${{ matrix.environment }}-bundle
     env:
@@ -111,7 +126,7 @@ jobs:
       actions: read
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - uses: ./.github/actions/maximize-disk-space
 
@@ -198,7 +213,7 @@ jobs:
 
   # Shoppy e2e tests run separately using the shared composite action for setup.
   e2e-shoppy-tests:
-    needs: [get-sample-apps-data]
+    needs: [get-sample-apps-data, runners]
     strategy:
       fail-fast: false
       matrix:
@@ -206,7 +221,7 @@ jobs:
     if: |
       !cancelled() && needs.get-sample-apps-data.result == 'success' &&
       (github.ref == 'refs/heads/master' || github.base_ref == 'master')
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - e2e-shoppy-tests'] }}
     timeout-minutes: 45
     name: e2e-sample-app-shoppy-e2e-tests-${{ matrix.environment }}-bundle
     env:
@@ -223,7 +238,7 @@ jobs:
       actions: read
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare Shoppy E2E environment
         uses: ./.github/actions/prepare-shoppy-e2e
@@ -264,12 +279,12 @@ jobs:
   # Synthetic monitoring tests run only on master merges, in parallel with the regular e2e tests.
   # They use the shoppy production environment and include performance measurement tests.
   e2e-shoppy-synthetic-tests:
-    needs: [get-sample-apps-data]
+    needs: [get-sample-apps-data, runners]
     if: |
       !cancelled() && needs.get-sample-apps-data.result == 'success' &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/master'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - e2e-shoppy-synthetic-tests'] }}
     timeout-minutes: 45
     name: e2e-shoppy-synthetic-monitoring-tests
     env:
@@ -286,7 +301,7 @@ jobs:
       actions: read
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare Shoppy E2E environment
         uses: ./.github/actions/prepare-shoppy-e2e
@@ -359,7 +374,8 @@ jobs:
             "angular-20-host-app-e2e",
           ]
         environment: ["production", "development"]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - e2e-host-apps-tests'] }}
     timeout-minutes: 45
     name: e2e-host-app-${{ matrix.test_suite }}-tests-${{ matrix.environment }}-bundle
     env:
@@ -384,7 +400,7 @@ jobs:
       actions: read
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Retrieve uberjar artifact for ee
         uses: ./.github/actions/fetch-artifact

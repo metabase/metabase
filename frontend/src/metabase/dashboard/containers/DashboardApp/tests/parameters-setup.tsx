@@ -537,15 +537,24 @@ const SETTLE_TIMEOUT_MS = 5000;
  * away doesn't mean the dashcards are back.
  */
 export async function waitForDashboardToSettle() {
-  await waitFor(
-    async () => {
-      const callCount = fetchMock.callHistory.calls().length;
-      await act(() => fetchMock.callHistory.flush(true));
-      expect(fetchMock.callHistory.calls()).toHaveLength(callCount);
-    },
-    { timeout: SETTLE_TIMEOUT_MS },
-  );
+  await waitForRequestsToStop();
   await waitForDashboardToLoad();
+}
+
+// A loop, not a waitFor: a waitFor can call an async callback again from its
+// MutationObserver after it ends, and that act() then runs after the test.
+async function waitForRequestsToStop() {
+  const startedAtMs = Date.now();
+  while (Date.now() - startedAtMs < SETTLE_TIMEOUT_MS) {
+    const callCount = fetchMock.callHistory.calls().length;
+    await act(() => fetchMock.callHistory.flush(true));
+    if (fetchMock.callHistory.calls().length === callCount) {
+      return;
+    }
+  }
+  throw new Error(
+    `Mocked requests did not stop within ${SETTLE_TIMEOUT_MS} ms`,
+  );
 }
 
 export async function saveDashboard() {

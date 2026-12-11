@@ -42,11 +42,28 @@
    [:disable_links  {:optional true} [:maybe :boolean]]])
 
 (mr/def ::notification-handler
-  "A NotificationHandler as selected from the app DB: every column of `:notification_handler`."
+  "A notification handler. The id is absent before insertion."
+  [:map {:closed true}
+   [:id              {:optional true} ms/PositiveInt]
+   [:notification_id {:optional true} ms/PositiveInt]
+   [:channel_type    {:decode/json keyword} [:fn {:json-schema {:type "string"}} #(= "channel" (-> % keyword namespace))]]
+   [:channel_id      {:optional true} [:maybe ms/PositiveInt]]
+   [:template_id     {:optional true} [:maybe ms/PositiveInt]]
+   [:active          {:optional true} [:maybe :boolean]]
+   [:created_at      {:optional true} [:maybe [:or ms/TemporalInstant ms/TemporalString]]]
+   [:updated_at      {:optional true} [:maybe [:or ms/TemporalInstant ms/TemporalString]]]])
+
+(mr/def ::notification-handler.hydrated
+  "A notification handler with optional hydrated template, channel and recipients."
   [:merge
-   ::notification-handler.update
+   ::notification-handler
    [:map {:closed true}
-    [:id              ms/PositiveInt]]])
+    [:template        {:optional true} [:maybe :metabase.channel.models.channel/ChannelTemplate]]
+    [:channel         {:optional true} [:maybe :metabase.channel.models.channel/Channel]]
+    [:recipients      {:optional true} [:sequential :metabase.notification.models/NotificationRecipient]]
+    [:attachment_only {:optional true} [:maybe :boolean]]
+    [:include_pdf     {:optional true} [:maybe :boolean]]
+    [:subject         {:optional true} [:maybe :string]]]])
 
 (mr/def ::notification-handler.update
   "What an update (or insert) of a NotificationHandler accepts: every column of `:notification_handler` except `id`, all optional."

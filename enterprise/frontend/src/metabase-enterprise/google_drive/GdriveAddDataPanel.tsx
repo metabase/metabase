@@ -23,7 +23,7 @@ import {
   INNER_WIDTH,
   PanelLoadingState,
   getStorageNotProvisionedSubtitle,
-} from "metabase/nav/containers/MainNavbar/MainNavbarContainer/AddDataModal/Panels/AddDataModalEmptyStates";
+} from "metabase/nav/components/AddDataModal/Panels/AddDataModalEmptyStates";
 import { useSelector } from "metabase/redux";
 import type { ButtonProps } from "metabase/ui";
 import {

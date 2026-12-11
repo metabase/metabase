@@ -55,7 +55,7 @@ const setupPremium = async ({ isAdmin = true } = {}) => {
     isAdmin,
     readDashboardFromStore: true,
     tokenFeatures: { content_verification: true },
-    enterprisePlugins: ["moderation"],
+    enterprisePlugins: ["content_verification"],
   });
 };
 

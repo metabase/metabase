@@ -57,8 +57,8 @@ export const deleteDatabase = function (databaseId: DatabaseId) {
 
       dispatch(DELETE_DATABASE({ databaseId }));
     } catch (error) {
-      console.error("error deleting database", error);
       dispatch(DELETE_DATABASE_FAILED({ databaseId, error }));
+      throw error;
     }
   };
 };

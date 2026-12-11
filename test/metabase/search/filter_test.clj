@@ -75,7 +75,8 @@
     (is (= (disj search.config/all-models "transform")
            (search.filter/search-context->applicable-models (with-all-models-and-regular-user {:archived? false})))))
   (testing "We only search for certain models in the trash"
-    (is (= #{"dashboard" "dataset" "document" "exploration" "segment" "measure" "collection" "action" "metric" "card"}
+    (is (= #{"dashboard" "dataset" "document" "exploration" "segment" "measure"
+             "product-analysis" "collection" "action" "metric" "card"}
            (search.filter/search-context->applicable-models (with-all-models-and-regular-user {:archived? true})))))
   (testing "Indexed entities and transforms (which are admin-only) are not visible for sandboxed users"
     (is (= (disj search.config/all-models "indexed-entity" "transform")
@@ -159,6 +160,7 @@
                            "action"
                            "indexed-entity"
                            "metric"
+                           "product-analysis"
                            "card"}
                    config/ee-available? (conj "data-app"))]
                 [:< [:cast :search_index.model_created_at :date] #t "2024-10-02"]
@@ -200,11 +202,17 @@
           (is (= [:= [:inline 0] [:inline 1]]
                  (:where (#'search.in-place.filter/build-optional-filter-query :curated model {} true)))))))))
 
-(deftest in-place-curated-table-filter-counts-authoritative-test
-  (testing "the in-place curated table filter counts authoritative tables regardless of publish state,
-            mirroring collections.curation/curated? (BOT-1570)"
-    (let [where (:where (#'search.in-place.filter/build-optional-filter-query :curated "table" {} true))]
-      (is (some #{"authoritative"} (tree-seq coll? seq where))))))
+(deftest in-place-curated-table-filter-test
+  (testing "the in-place curated table filter counts only tables published at the final layer (BOT-2735)"
+    (mt/with-premium-features #{:library}
+      (is (= [:and
+              [:= :table_settings.is_published true]
+              [:= :table.data_layer "final"]]
+             (:where (#'search.in-place.filter/build-optional-filter-query :curated "table" {} true))))))
+  (testing "and matches nothing without the :library feature"
+    (mt/with-premium-features #{}
+      (is (= [:= [:inline 0] [:inline 1]]
+             (:where (#'search.in-place.filter/build-optional-filter-query :curated "table" {} true)))))))
 
 (defn- table-measure-definition
   "A full query on `table-id` with a count aggregation."

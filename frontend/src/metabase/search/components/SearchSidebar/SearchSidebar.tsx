@@ -3,6 +3,7 @@ import { useState } from "react";
 import _ from "underscore";
 
 import { useShowOtherUsersCollections } from "metabase/common/hooks/use-show-other-users-collections";
+import { getIsContentVerificationEnabled } from "metabase/common/moderation/selectors";
 import { SearchFilterKeys } from "metabase/common/search/constants";
 import type {
   FilterTypeKeys,
@@ -10,6 +11,7 @@ import type {
   SearchQueryParamValue,
   URLSearchFilterQueryParams,
 } from "metabase/common/search/types";
+import { useSelector } from "metabase/redux";
 import { DropdownSidebarFilter } from "metabase/search/components/DropdownSidebarFilter";
 import { ToggleSidebarFilter } from "metabase/search/components/ToggleSidebarFilter";
 import { CreatedAtFilter } from "metabase/search/components/filters/CreatedAtFilter";
@@ -20,7 +22,7 @@ import { NativeQueryFilter } from "metabase/search/components/filters/NativeQuer
 import { PersonalCollectionsFilter } from "metabase/search/components/filters/PersonalCollectionsFilter";
 import { SearchTrashedItemsFilter } from "metabase/search/components/filters/SearchTrashedItemsFilter";
 import { TypeFilter } from "metabase/search/components/filters/TypeFilter";
-import { PLUGIN_SEARCH_FILTERS } from "metabase/search/plugins";
+import { VerifiedFilter } from "metabase/search/components/filters/VerifiedFilter";
 import { Stack } from "metabase/ui";
 
 type SearchSidebarProps = {
@@ -33,13 +35,19 @@ export const SearchSidebar = ({ value, onChange }: SearchSidebarProps) => {
     null,
   );
 
-  const filterMap: Record<FilterTypeKeys, SearchFilterComponent> = {
+  const isContentVerificationEnabled = useSelector(
+    getIsContentVerificationEnabled,
+  );
+
+  const filterMap: Record<FilterTypeKeys, SearchFilterComponent | null> = {
     [SearchFilterKeys.Type]: TypeFilter,
     [SearchFilterKeys.CreatedBy]: CreatedByFilter,
     [SearchFilterKeys.CreatedAt]: CreatedAtFilter,
     [SearchFilterKeys.LastEditedBy]: LastEditedByFilter,
     [SearchFilterKeys.LastEditedAt]: LastEditedAtFilter,
-    [SearchFilterKeys.Verified]: PLUGIN_SEARCH_FILTERS.VerifiedFilter,
+    [SearchFilterKeys.Verified]: isContentVerificationEnabled
+      ? VerifiedFilter
+      : null,
     [SearchFilterKeys.NativeQuery]: NativeQueryFilter,
     [SearchFilterKeys.SearchTrashedItems]: SearchTrashedItemsFilter,
     [SearchFilterKeys.PersonalCollections]: PersonalCollectionsFilter,
@@ -57,9 +65,9 @@ export const SearchSidebar = ({ value, onChange }: SearchSidebarProps) => {
   };
 
   const getFilter = (key: FilterTypeKeys) => {
-    const Filter: SearchFilterComponent = filterMap[key];
+    const Filter = filterMap[key];
 
-    if (!Filter.type) {
+    if (!Filter) {
       return null;
     }
 

@@ -3,8 +3,8 @@ import { InteractiveQuestion } from "@metabase/embedding-sdk-react";
 import { ORDERS_QUESTION_ID } from "e2e/support/cypress_sample_instance_data";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import {
-  getSdkBundleScriptElement,
   mountSdkContent,
+  sdkBundleCleanup,
 } from "e2e/support/helpers/embedding-sdk-component-testing";
 import {
   AUTH_PROVIDER_URL,
@@ -14,26 +14,9 @@ import {
   mockAuthProviderAndJwtSignIn,
   signInAsAdminAndEnableEmbeddingSdk,
 } from "e2e/support/helpers/embedding-sdk-testing";
-import { deleteConflictingCljsGlobals } from "metabase/embedding-sdk/test/delete-conflicting-cljs-globals";
 import { defer } from "metabase/utils/promise";
 
 const { H } = cy;
-
-const sdkBundleCleanup = () => {
-  getSdkBundleScriptElement()?.remove();
-  // Unjustified type cast. FIXME
-  delete (window as any).METABASE_EMBEDDING_SDK_BUNDLE;
-  // Unjustified type cast. FIXME
-  delete (window as any).METABASE_PROVIDER_PROPS_STORE;
-  // Unjustified type cast. FIXME
-  delete (window as any).METABASE_EMBEDDING_SDK_AUTH_STATE;
-  // Clean up webpack chunk registries so stale runtimes from a previous test
-  // don't interfere with chunks loaded by the next test.
-  delete (window as any).webpackChunkembedding_sdk_bundle;
-  // Unjustified type cast. FIXME
-  delete (window as any).webpackChunkembedding_sdk_legacy;
-  deleteConflictingCljsGlobals();
-};
 
 describe(
   "scenarios > embedding-sdk > loading-performance",

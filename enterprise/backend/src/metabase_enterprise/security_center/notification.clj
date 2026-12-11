@@ -14,13 +14,16 @@
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.analytics.core :as analytics]
+   [metabase.channel.email :as channel.email]
    [metabase.channel.settings :as channel.settings]
    [metabase.events.core :as events]
    [metabase.notification.core :as notification]
+   [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
    [metabase.settings.core :as setting]
    [metabase.system.core :as system]
    [metabase.util :as u]
+   [metabase.util.encryption :as encryption]
    [metabase.util.log :as log]
    [toucan2.core :as t2]))
 
@@ -68,6 +71,19 @@
       (conj (vec configured) {:type    :notification-recipient/raw-value
                               :details {:value admin-email}})
       configured)))
+
+(defn email-addresses
+  "The email addresses that advisory notifications go to with `configured-recipients`, by default the saved ones: as
+  for sending, without the external addresses that `subscription-allowed-domains` doesn't allow."
+  ([]
+   (email-addresses (settings/security-center-email-recipients)))
+  ([configured-recipients]
+   (let [[{:keys [recipients]}] (models.notification/remove-disallowed-email-recipients
+                                 [{:channel_type :channel/email
+                                   :recipients   (compute-email-recipients configured-recipients)}])]
+     (into #{}
+           (filter u/email?)
+           (channel.email/notification-recipients->emails recipients nil)))))
 
 (defn- compute-slack-recipients
   "Resolve Slack recipient from the given channel name.
@@ -157,37 +173,108 @@
   (when (= :notification/delivery-failed (:error-code (ex-data e)))
     (into #{} (map :channel_type) (:failed-handlers (ex-data e)))))
 
+(defn- email-without-addresses?
+  "Whether `notif` has an email handler that no address receives: the pipeline sends nothing for it, without an error."
+  [notif config]
+  (and (some #(= :channel/email (:channel_type %)) (:handlers notif))
+       (empty? (email-addresses (:email-recipients config)))))
+
+(defn- configured-channel-types
+  [{:keys [slack-channel]}]
+  (cond-> #{}
+    (channel.settings/email-configured?)     (conj :channel/email)
+    (compute-slack-recipients slack-channel) (conj :channel/slack)))
+
+(defn- digest
+  [x]
+  (encryption/maybe-keyed-digest (pr-str x)))
+
+(defn- channel-fingerprint
+  "A digest of the settings that a notification through `channel-type` is sent with under `config`, to tell when they
+  change."
+  [channel-type {:keys [email-recipients slack-channel]}]
+  (case channel-type
+    :channel/email (digest [(channel.email/smtp-settings-digest) (sort (email-addresses email-recipients))])
+    :channel/slack (digest slack-channel)))
+
+(defn channel-fingerprints
+  "Per channel type that advisory notifications go through with the saved settings, its fingerprint."
+  []
+  (let [config (saved-config)]
+    (into {}
+          (map (juxt identity #(channel-fingerprint % config)))
+          (configured-channel-types config))))
+
+(defn- send-advisory!
+  "Sends `notif` for `advisory` and records the channels that failed, with the fingerprints of their settings. Sets
+  `last_notified_at` when a channel delivered. Throws when no channel delivered."
+  [advisory notif config triggered-from]
+  (let [error       (try
+                      (notification/send-notification! notif :notification/sync? true)
+                      nil
+                      (catch Exception e
+                        e))
+        undelivered (if error (undelivered-channel-types error) #{})]
+    ;; an error outside delivery says nothing about the channels
+    (when-not undelivered
+      (track-notification-sent! notif triggered-from "failure")
+      (throw error))
+    (let [undelivered       (cond-> undelivered
+                              (email-without-addresses? notif config) (conj :channel/email))
+          {failed    true
+           delivered false} (group-by #(contains? undelivered (:channel_type %)) (:handlers notif))]
+      (when (seq delivered)
+        (track-notification-sent! (assoc notif :handlers delivered) triggered-from "success"))
+      (when (seq failed)
+        (track-notification-sent! (assoc notif :handlers failed) triggered-from "failure"))
+      ;; a partial delivery sets last_notified_at: the failed channel waits for the next repeat notification
+      (security-advisory/record-advisory-deliveries!
+       (:id advisory)
+       (into {}
+             (map (fn [{:keys [channel_type]}]
+                    [(keyword (channel-type->name channel_type)) (channel-fingerprint channel_type config)]))
+             failed)
+       (boolean (seq delivered)))
+      (cond
+        (empty? delivered)
+        (throw (or error
+                   (ex-info (format "Advisory %s was not delivered: no email recipient has an address it can be sent to"
+                                    (:advisory_id advisory))
+                            {:advisory_id (:advisory_id advisory)})))
+
+        (seq failed)
+        (log/errorf "Advisory %s was not delivered to %s" (:advisory_id advisory)
+                    (str/join ", " (map (comp u/qualified-name :channel_type) failed)))))))
+
 (defn notify-advisory!
-  "Send notifications for a security advisory and update `last_notified_at`.
-   Publishes the system event for audit logging, then sends email (to admins or
-   configured recipients) and Slack (to configured channel) via the notification
-   pipeline."
+  "Send notifications for a security advisory, update `last_notified_at`, and record the channels that failed.
+   Publishes the system event for audit logging, then sends email (to admins or configured recipients) and Slack (to
+   configured channel) via the notification pipeline."
   ([advisory]
    (notify-advisory! advisory "scheduled"))
   ([advisory triggered-from]
    (log/infof "Sending notification for advisory %s (severity=%s, status=%s)"
               (:advisory_id advisory) (name (:severity advisory)) (name (:match_status advisory)))
    (events/publish-event! :event/security-advisory-match {:object advisory})
-   ;; Send email + Slack via notification pipeline
    ;; sync, so a failure on every channel doesn't set last_notified_at and the next sync retries
-   (let [notif (build-notification advisory (saved-config))]
-     (try
-       (notification/send-notification! notif :notification/sync? true)
-       (track-notification-sent! notif triggered-from "success")
-       (security-advisory/record-advisory-notification! (:id advisory))
-       (catch Exception e
-         (let [undelivered               (undelivered-channel-types e)
-               {failed    true
-                delivered false}         (group-by #(contains? undelivered (:channel_type %)) (:handlers notif))]
-           (if (and undelivered (seq delivered))
-             ;; a partial delivery counts as notified, so the next sync does not send the delivered channels again;
-             ;; the failed channel waits for the repeat cadence
-             (do
-               (log/errorf "Advisory %s was not delivered to %s" (:advisory_id advisory)
-                           (str/join ", " (map (comp u/qualified-name :channel_type) failed)))
-               (track-notification-sent! (assoc notif :handlers delivered) triggered-from "success")
-               (track-notification-sent! (assoc notif :handlers failed) triggered-from "failure")
-               (security-advisory/record-advisory-notification! (:id advisory)))
-             (do
-               (track-notification-sent! notif triggered-from "failure")
-               (throw e)))))))))
+   (let [config (saved-config)
+         notif  (build-notification advisory config)]
+     ;; with no handlers the pipeline delivers nothing and returns normally, which would record the advisory as notified
+     (when (empty? (:handlers notif))
+       (throw (ex-info (format "Advisory %s was not delivered: no notification channels are configured"
+                               (:advisory_id advisory))
+                       {:advisory_id (:advisory_id advisory)})))
+     (send-advisory! advisory notif config triggered-from))))
+
+(defn failed-channel-types
+  "The channel types whose last notification of `advisory` failed and whose settings haven't changed since, as
+  `fingerprints`, by default [[channel-fingerprints]], tell."
+  ([advisory]
+   (failed-channel-types advisory (channel-fingerprints)))
+  ([advisory fingerprints]
+   (into #{}
+         (keep (fn [[channel fingerprint]]
+                 (let [channel-type (keyword "channel" (name channel))]
+                   (when (= fingerprint (get fingerprints channel-type))
+                     channel-type))))
+         (:notification_deliveries advisory))))

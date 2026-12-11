@@ -9,6 +9,7 @@
    [metabase.test :as mt]
    [metabase.users.access-test-util :as access.tu]
    [metabase.users.models.user :as user]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -43,7 +44,7 @@
                       :redirect_uri "https://example.com/callback"
                       :scope        []
                       :nonce        nil
-                      :expiry       (+ (System/currentTimeMillis) 60000)}))]
+                      :expiry       (u/wallclock-ms-in 60000)}))]
         (doseq [user-id [user-1 user-1 user-2 other]]
           (code! user-id))
         (let [ids (oauth-server.db/authorization-code-ids-of-users [user-1 user-2])]
@@ -67,7 +68,7 @@
             :redirect_uri "https://example.com/callback"
             :scope        []
             :nonce        nil
-            :expiry       (+ (System/currentTimeMillis) 60000)}))
+            :expiry       (u/wallclock-ms-in 60000)}))
         (mt/with-partition-size 1
           (user/update-users! (mapv #(hash-map :id % :is_active false) user-ids)))
         (testing "every token of every deactivated user is revoked"

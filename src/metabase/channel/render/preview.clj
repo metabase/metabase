@@ -16,6 +16,7 @@
    [metabase.channel.render.markdown :as markdown]
    [metabase.channel.render.png :as png]
    [metabase.channel.render.style :as style]
+   [metabase.channel.shared :as channel.shared]
    [metabase.notification.payload.core :as notification.payload]
    [metabase.system.core :as system]
    [metabase.util :as u]))
@@ -42,13 +43,17 @@
 
 (defn- render-csv-for-dashcard
   [part]
-  (let [part (assoc-in part [:card :include_csv] true)]
-    (-> part
-        (email.result-attachment/result-attachment (first (email.result-attachment/download-levels [part] api/*current-user-id*)))
-        first
-        :content
-        slurp
-        csv-to-html-table)))
+  (let [part (assoc-in part [:card :include_csv] true)
+        dir  (channel.shared/attachment-dir)]
+    (try
+      (-> part
+          (email.result-attachment/result-attachment (first (email.result-attachment/download-levels [part] api/*current-user-id*)) dir)
+          first
+          :content
+          slurp
+          csv-to-html-table)
+      (finally
+        (channel.shared/delete-attachment-dir! dir)))))
 
 (defn- render-one-dashcard
   [{:keys [card dashcard result goal-values] :as dashboard-result}]

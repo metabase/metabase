@@ -3,13 +3,12 @@ import { dayjs } from "metabase/dayjs";
 type Props = {
   daysRemaining: number;
   lastDismissed?: string | null;
-  tokenExpiryTimestamp: string;
   isWithinIframe: boolean;
 };
 
 /**
- * Determines whether a banner should be shown based on the token expiry (ISO8601) timestamp,
- * the number of days remaining in a trial period, and the last dismissal (ISO8601) timestamp.
+ * Determines whether a banner should be shown based on the number of days remaining
+ * in a trial period, and the last dismissal (ISO8601) timestamp.
  *
  * The banner will not be shown if:
  * - Inside an iframe
@@ -26,7 +25,6 @@ type Props = {
 export function shouldShowTrialBanner({
   daysRemaining,
   lastDismissed,
-  tokenExpiryTimestamp,
   isWithinIframe,
 }: Props): boolean {
   // No banner if inside an iframe
@@ -51,8 +49,7 @@ export function shouldShowTrialBanner({
 
   // In the last 3 days, check that the banner was dismissed that day
   if (daysRemaining <= 3) {
-    const today = dayjs(tokenExpiryTimestamp).subtract(daysRemaining, "days");
-    const wasDismissedToday = today.isSame(lastDismissed, "day");
+    const wasDismissedToday = dayjs().isSame(lastDismissed, "day");
 
     return !wasDismissedToday;
   }

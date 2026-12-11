@@ -13,6 +13,8 @@ import {
   FormProvider,
   FormSubmitButton,
 } from "metabase/forms";
+import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { deleteTransformsFolderAndTrack } from "metabase/transforms/analytics";
 import {
   Box,
@@ -48,13 +50,14 @@ export function DeleteTransformsFolderModal({
   const { collection } = folder;
   // the list the page shows, from the cache; the dialog follows its refetches while open
   const { data: allTransforms = [] } = useListTransformsQuery({});
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
   const transforms = useMemo(
     () => getFolderTransforms(folder, allTransforms),
     [folder, allTransforms],
   );
   const [folderTree] = useMemo(
-    () => buildTreeData([collection], allTransforms),
-    [collection, allTransforms],
+    () => buildTreeData([collection], allTransforms, { isRemoteSyncEnabled }),
+    [collection, allTransforms, isRemoteSyncEnabled],
   );
   const [deleteTransformsFolder] = useDeleteTransformsFolderMutation();
   const { sendSuccessToast } = useMetadataToasts();

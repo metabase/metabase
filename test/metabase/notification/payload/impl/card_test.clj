@@ -6,6 +6,7 @@
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase.channel.core :as channel]
+   [metabase.channel.render.core :as channel.render]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.core :as notification]
@@ -107,6 +108,43 @@
                                                        :raw_data      {:cols ["MESSAGE"], :rows [["Hello world!!!"]]}}
                                   :sent_at            (mt/malli=? :any)}}
                           req)))}))))))))
+
+(deftest alert-table-follows-table-columns-test
+  (testing "an alert's table shows the question's column order and hides its hidden column in Slack, email and CSV (#63392)"
+    (let [mp       (mt/metadata-provider)
+          query    (lib/limit (lib/query mp (lib.metadata/table mp (mt/id :people))) 2)
+          cols     (vec (reverse (lib/returned-columns query)))
+          hidden   (second cols)
+          expected (mapv :display-name (remove #{hidden} cols))
+          rendered (atom [])]
+      (notification.tu/with-card-notification
+        [notification {:card     {:dataset_query          query
+                                  :visualization_settings {:table.columns (for [col cols]
+                                                                            {:name    (:name col)
+                                                                             :enabled (not= col hidden)})}}
+                       :handlers [@notification.tu/default-email-handler
+                                  notification.tu/default-slack-handler]}]
+        (mt/with-dynamic-fn-redefs [channel.render/png-from-render-info (fn [rendered-info _width]
+                                                                          (swap! rendered conj rendered-info)
+                                                                          (byte-array 1))]
+          (notification.tu/test-send-notification!
+           notification
+           {:channel/slack
+            (fn [_]
+              (is (= [expected]
+                     (for [{:keys [content]} @rendered]
+                       (->> (tree-seq coll? seq content)
+                            (filter #(and (vector? %) (= :th (first %))))
+                            (map (comp :title second)))))))
+            :channel/email
+            (fn [[email]]
+              (let [html (:content (first (:message email)))
+                    csv  (m/find-first #(= "text/csv" (:content-type %)) (:message email))]
+                (is (= expected (map second (re-seq #"<th[^>]*title=\"([^\"]*)\"" html))))
+                (is (= expected (with-open [rdr (io/reader (:content csv))]
+                                  (-> (first (line-seq rdr))
+                                      (str/replace #"^\uFEFF" "")
+                                      (str/split #",")))))))}))))))
 
 (deftest basic-line-graph-test
   (testing "card notification of a simple line graph"

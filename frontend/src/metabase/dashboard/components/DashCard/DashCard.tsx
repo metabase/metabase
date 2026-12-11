@@ -3,6 +3,8 @@ import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { useMount, useUpdateEffect } from "react-use";
 
 import { isActionCard } from "metabase/actions/utils";
+import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
+import { isOfficialCollection } from "metabase/common/collections/utils";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import CS from "metabase/css/core/index.css";
 import DashboardS from "metabase/css/dashboard.module.css";
@@ -23,10 +25,10 @@ import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
-import { PLUGIN_COLLECTIONS } from "metabase/plugins";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { StoreDashcard } from "metabase/redux/store";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Box } from "metabase/ui";
 import { isQuestionCard, isQuestionDashCard } from "metabase/utils/dashboard";
 import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
@@ -264,29 +266,30 @@ function DashCardInner({
     );
   }, [isEditing, isAction, mainCard]);
 
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+
   const headerIcon = useMemo(() => {
-    const { isRegularCollection } = PLUGIN_COLLECTIONS;
-    const isRegularQuestion = isRegularCollection({
-      authority_level: dashcard.collection_authority_level,
-    });
-    const isRegularDashboard = isRegularCollection({
-      authority_level: dashboard?.collection_authority_level,
-    });
-    const authorityLevel = dashcard.collection_authority_level;
-    if (isRegularDashboard && !isRegularQuestion && authorityLevel) {
-      const opts = PLUGIN_COLLECTIONS.AUTHORITY_LEVEL[authorityLevel];
+    const isOfficialQuestion = isOfficialCollection(
+      { authority_level: dashcard.collection_authority_level },
+      { isRemoteSyncEnabled },
+    );
+    const isOfficialDashboard = isOfficialCollection(
+      { authority_level: dashboard?.collection_authority_level },
+      { isRemoteSyncEnabled },
+    );
+    if (isOfficialQuestion && !isOfficialDashboard) {
       const iconSize = 16;
       return {
-        name: opts.icon,
-        color: opts.color,
-        tooltip: opts.tooltips?.belonging,
+        name: OFFICIAL_COLLECTION.icon,
+        color: OFFICIAL_COLLECTION.color,
+        tooltip: OFFICIAL_COLLECTION.tooltips?.belonging,
         size: iconSize,
 
         // Workaround: headerIcon on cards in a first column have incorrect offset out of the box
         targetOffsetX: dashcard.col === 0 ? iconSize : 0,
       };
     }
-  }, [dashcard, dashboard?.collection_authority_level]);
+  }, [dashcard, dashboard?.collection_authority_level, isRemoteSyncEnabled]);
 
   const { supportPreviewing } = getVisualizationRaw(series) ?? {};
   const isEditingCardContent = supportPreviewing && !isPreviewingCard;

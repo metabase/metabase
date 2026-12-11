@@ -8,8 +8,6 @@
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
-   [metabase.remote-sync.core :as remote-sync]
-   [metabase.settings.core :as setting]
    [metabase.task.core :as task]
    [metabase.util.log :as log]))
 
@@ -18,14 +16,18 @@
 (defn- auto-import!
   "Pulls the synced branch into a read-only instance with auto-import on, when it moved on since the last sync."
   []
-  (let [branch (setting/get :remote-sync-branch)]
-    (when (and (remote-sync/read-only?) (setting/get :remote-sync-auto-import))
-      (let [repo (remote-sync.settings/repository)]
-        (protocol/fetch! repo)
-        (if (= (protocol/version repo branch) (tasks/base-version))
-          (log/debug "Skipping auto-import: the branch did not move on since the last sync")
-          (tasks/run-now! {:type "import" :branch branch :event :event/remote-sync-import}
-                          (fn [report]
+  (let [branch (remote-sync.settings/remote-sync-branch)]
+    (when (and (remote-sync.settings/remote-sync-enabled)
+               (= :read-only (remote-sync.settings/remote-sync-type))
+               (remote-sync.settings/remote-sync-auto-import))
+      (if (= (with-open [repo (remote-sync.settings/repository)]
+               (protocol/fetch! repo)
+               (protocol/version repo branch))
+             (tasks/base-version))
+        (log/debug "Skipping auto-import: the branch did not move on since the last sync")
+        (tasks/run-now! {:type "import" :branch branch :event :event/remote-sync-import}
+                        (fn [report]
+                          (with-open [repo (remote-sync.settings/repository)]
                             (sync/pull! repo branch (tasks/base-version) {:force? true :report report}))))))))
 
 (task/defjob AutoImport
@@ -39,7 +41,7 @@
 (def ^:private trigger-key "metabase.task.remote-sync.auto-import.trigger")
 
 (defmethod task/init! ::AutoImport [_]
-  (let [rate (setting/get :remote-sync-auto-import-rate)]
+  (let [rate (remote-sync.settings/remote-sync-auto-import-rate)]
     (when (pos-int? rate)
       (task/schedule-task! (jobs/build (jobs/of-type AutoImport) (jobs/with-identity (jobs/key job-key)))
                            (triggers/build

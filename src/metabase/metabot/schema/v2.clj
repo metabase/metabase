@@ -469,7 +469,11 @@
                        [:type [:= "text"]]
                        [:text :string]
                        [:state {:optional true} [:enum "streaming" "done"]]
-                       [:providerMetadata {:optional true} ::provider-metadata]]]
+                       [:providerMetadata {:optional true} ::provider-metadata]
+                       ;; Metabase extension, not in the AI SDK part: "agent-loop" marks text that the agent loop
+                       ;; added. Text from an LLM response has no origin. For its use in replay, see
+                       ;; [[metabase.metabot.persistence/history]].
+                       [:origin {:optional true} [:enum "agent-loop"]]]]
    ["reasoning"       [:map {:closed true}
                        [:type [:= "reasoning"]]
                        [:text :string]

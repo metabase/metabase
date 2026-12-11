@@ -96,11 +96,13 @@
           :interval 5000)))
 
 (mu/defn store!
-  "Asynchronously delete params with a nil `value` and upsert the rest."
+  "Asynchronously delete params with a nil `value` and upsert the rest. While an admin previews the app as someone,
+  nothing is saved."
   [user-id         :- pos-int?
    dashboard-id    :- pos-int?
    parameters      :- [:sequential :metabase.parameters.schema/parameter-with-stored-value]]
-  (when (setting/get :dashboards-save-last-used-parameters)
+  ;; a preview's values would change the filters the person's dashboards open with
+  (when (and (setting/get :dashboards-save-last-used-parameters) (not api/*previewing-admin-id*))
     (grouper/submit! @user-parameter-value-queue {:user-id      user-id
                                                   :dashboard-id dashboard-id
                                                   :parameters   parameters})))

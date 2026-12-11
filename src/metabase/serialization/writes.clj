@@ -1,11 +1,8 @@
 (ns metabase.serialization.writes
-  "The writes of an import to the app DB, in bulk: by the `:insert!`, `:update!` and `:delete!` of the spec of a model
-  (see [[metabase.serialization.spec]]), which are the write functions of the model, or by plain statements for a
-  model whose spec has none."
+  "The writes of an import to the app DB, in bulk, by the `:insert!`, `:update!` and `:delete!` that the spec of every
+  model names (see [[metabase.serialization.spec]]), which are the write functions of the model."
   (:require
-   [metabase.serialization.db :as serialization.db]
-   [metabase.serialization.spec :as serialization.spec]
-   [metabase.serialization.util :as serialization.util]))
+   [metabase.serialization.spec :as serialization.spec]))
 
 (set! *warn-on-reflection* true)
 
@@ -21,13 +18,10 @@
     (fn [row] (mapv #(comparable (get row %)) ks))))
 
 (defn insert!
-  "Inserts `rows` of `model` and returns the inserted instances, in any order, without the rows the model leaves out."
+  "Inserts `rows` of `model` with the `:insert!` of its spec and returns the inserted instances, in any order, without
+  the rows the model leaves out."
   [model rows]
-  (if-let [f (:insert! (serialization.spec/spec model))]
-    (vec (f (vec rows)))
-    (into []
-          (mapcat #(serialization.db/insert-rows! model (vec %)))
-          (partition-all serialization.util/batch-size rows))))
+  (vec (serialization.spec/insert! model rows)))
 
 (defmulti insert-stub-users!
   "Inserts `rows`, the inactive Users an import creates for the emails it does not know, and returns the instances.
@@ -60,23 +54,14 @@
      (mapv by-key row-keys))))
 
 (defn update!
-  "Updates rows of `model` with `rows`, each the primary key of a row and the columns to change, and returns the rows
-  that were updated, in any order, without those the model leaves out."
+  "Updates rows of `model` with `rows`, each the primary key of a row and the columns to change, with the `:update!` of
+  its spec, and returns the rows that were updated, in any order, without those the model leaves out."
   [model rows]
-  (if-let [f (:update! (serialization.spec/spec model))]
-    (vec (f (vec rows)))
-    (do
-      (run! #(serialization.db/update-rows! model (vec %))
-            (partition-all serialization.util/batch-size rows))
-      (vec rows))))
+  (vec (serialization.spec/update! model rows)))
 
 (defn delete!
-  "Deletes the rows of `model` whose primary key is in `pks`."
+  "Deletes the rows of `model` whose primary key is in `pks` with the `:delete!` of its spec."
   [model pks]
   (when (seq pks)
-    (if-let [f (:delete! (serialization.spec/spec model))]
-      (f (vec pks))
-      (let [pk (serialization.spec/primary-key model)]
-        (run! #(serialization.db/delete-rows! model pk (vec %))
-              (partition-all serialization.util/batch-size pks)))))
+    (serialization.spec/delete! model pks))
   nil)

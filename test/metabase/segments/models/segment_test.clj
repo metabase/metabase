@@ -11,8 +11,11 @@
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.request.session :as session]
    [metabase.segments.models.segment :as segment]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli.fn :as mu.fn]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -312,3 +315,48 @@
              (session/with-current-user analyst-id
                (is (true? (mi/can-read? (t2/hydrate segment :can_read))))
                (is (false? (mi/can-query? (t2/hydrate segment :can_query))))))))))))
+
+(defn- import-segment!
+  "Import `entity`, an exported Segment, under a new entity id and `segment-name`, with function schemas unchecked as in
+  production."
+  [entity segment-name]
+  (binding [mu.fn/*enforce* false]
+    (serialization/with-import-transaction
+      (serialization/load :model/Segment [(assoc entity :entity_id (u/generate-nano-id) :name segment-name)]))))
+
+(deftest serialization-import-refuses-invalid-definitions-test
+  (mt/with-premium-features #{:serialization}
+    (mt/with-model-cleanup [:model/Segment]
+      (mt/with-temp [:model/Segment {id :id} {:name "Exported segment" :definition (price-definition)}]
+        (let [[entity] (serialization/export-batch :model/Segment [(t2/select-one :model/Segment :id id)])]
+          (testing "an import of a valid definition loads"
+            (import-segment! entity "Imported valid segment")
+            (is (t2/exists? :model/Segment :name "Imported valid segment")))
+          (testing "an import of a definition without a filter is refused"
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (import-segment! (update-in entity [:definition :stages 0] dissoc :filters)
+                                          "Imported segment without filter")))
+            (is (not (t2/exists? :model/Segment :name "Imported segment without filter"))))
+          (testing "an import of a definition with an aggregation is refused"
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (import-segment! (update-in entity [:definition :stages 0] assoc :aggregation [[:count {}]])
+                                          "Imported segment with aggregation")))
+            (is (not (t2/exists? :model/Segment :name "Imported segment with aggregation"))))
+          (testing "an import of a definition with a limit is refused"
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (import-segment! (update-in entity [:definition :stages 0] assoc :limit 10)
+                                          "Imported segment with limit")))
+            (is (not (t2/exists? :model/Segment :name "Imported segment with limit"))))
+          (testing "an import of a definition with two stages is refused"
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (import-segment! (update-in entity [:definition :stages] conj {:lib/type :mbql.stage/mbql})
+                                          "Imported segment with two stages")))
+            (is (not (t2/exists? :model/Segment :name "Imported segment with two stages")))))))))
+
+(deftest hydrate-table-test
+  (testing "hydrating :table gives each Segment its whole Table, as callers such as the dependency graph read any of its columns"
+    (mt/with-temp [:model/Segment segment {}]
+      (let [table (t2/select-one :model/Table :id (:table_id segment))]
+        (is (some? (:display_name table)))
+        (is (= (into {} table)
+               (into {} (:table (t2/hydrate segment :table)))))))))

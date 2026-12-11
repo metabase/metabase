@@ -638,7 +638,7 @@
               (let [initial-exp (get-in (pool-cache) [cache-key :password-expiry-timestamp])]
                 (is (integer? initial-exp)
                     ":password-expiry-timestamp propagated from resolve-wif-credentials to the pool spec")
-                (is (< (System/currentTimeMillis) initial-exp)
+                (is (< (u/now-epoch-ms) initial-exp)
                     "initial expiry is in the future — pool wouldn't be invalidated yet")
                 (testing "after simulating expiry + rotating file, next query rebuilds the pool with the new token"
                   ;; Sleep 1.1s so the fresh mint gets a strictly-later `exp` (GH exp is second-precision).

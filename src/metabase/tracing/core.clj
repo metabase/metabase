@@ -154,6 +154,14 @@
   (ThreadContext/remove "span_id")
   (ThreadContext/remove "trace_level"))
 
+(defn current-trace-id
+  "The id of the trace that the current span of this thread belongs to, or nil when no span is open or tracing is
+   off. A log line written under a [[with-span]] of the same trace carries the same id as `trace_id`."
+  ^String []
+  (let [ctx (.getSpanContext (Span/current))]
+    (when (.isValid ctx)
+      (.getTraceId ctx))))
+
 ;;; ------------------------------------------------- Tracer Access ------------------------------------------------
 
 (defn get-tracer

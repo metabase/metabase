@@ -2,8 +2,8 @@ import { useMemo } from "react";
 
 import type { CliFilters } from "metabase-enterprise/monitor/ai-auditing/cli-analytics/query-utils";
 import { buildTotalCountQuery } from "metabase-enterprise/monitor/ai-auditing/cli-analytics/query-utils";
-import type { UseHasDataResult } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useHasData";
-import { useHasData } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useHasData";
+import type { UseHasDataResult } from "metabase-enterprise/monitor/hooks/useHasData";
+import { useHasData } from "metabase-enterprise/monitor/hooks/useHasData";
 import type {
   CardMetadata,
   MetadataProvider,

@@ -8,33 +8,30 @@
    [metabase.eid-translation.spec :as eid-translation.spec]
    [metabase.eid-translation.util :as eid-translation.util]
    [metabase.models.resolution :as models.resolution]
+   [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
 
 (def ^:private not-translated-models
   "The models with entity ids whose entity ids the API does not translate."
-  #{:model/CardTest
+  #{:model/ActionTest
     :model/DataApp
     :model/EmbeddingTheme
     :model/ExplorationPage
     :model/ExplorationQuery
     :model/ExplorationThread
-    :model/Glossary
     :model/Metabot
     :model/MetabotPrompt
     :model/OsiAiContext
     :model/PythonLibrary
-    :model/SegmentTest
-    :model/TestSuite
-    :model/TimelineEvent
+    :model/TestFixture
     :model/TransformJob
     :model/TransformJobTransformTag
-    :model/TransformTag
-    :model/TransformTest
     :model/TransformTransformTag})
 
 (defn- all-models
@@ -62,9 +59,10 @@
     (let [api-names (mapcat (fn [[model method]] (:names (method model)))
                             (dissoc (methods eid-translation.spec/spec) :default))]
       (is (= (count api-names) (count (distinct api-names))))
-      (is (= #{:action :card :collection :dashboard :dashboard-card :dashboard-tab :dataset :dimension :document
-               :exploration :measure :metric :permissions-group :pulse :pulse-card :pulse-channel :segment :snippet
-               :timeline :transform :user}
+      (is (= (cond-> #{:action :card :collection :dashboard :dashboard-card :dashboard-tab :dataset :dimension
+                       :document :exploration :glossary :measure :metric :permissions-group :pulse :pulse-card
+                       :pulse-channel :segment :snippet :timeline :timeline-event :transform :transform-tag :user}
+               config/ee-available? (into #{:card-test :measure-test :segment-test :test-suite :transform-test}))
              (set api-names))))))
 
 (deftest ->id-test
@@ -93,6 +91,30 @@
             (is (= card-id (eid-translation.util/->id :card entity-id)))))
         (is (malli= [:map [:ok pos-int?] [:total pos-int?]]
                     (#'stats/get-translation-count)))))))
+
+(deftest translation-count-writes-keep-settings-marker-test
+  (testing "Counting translations and clearing the count leave settings-last-updated alone, so other instances keep their settings caches"
+    (mt/with-temporary-setting-values [synchronous-batch-updates     true
+                                       entity-id-translation-counter nil]
+      (mt/with-temp [:model/Card {card-id :id card-eid :entity_id} {}]
+        (#'stats/clear-translation-count!)
+        (t2/delete! :model/Setting :key setting.cache/settings-last-updated-key)
+        (is (= card-id (eid-translation.util/->id :card card-eid)))
+        (is (= {:ok 1 :not-found 0 :invalid-format 0 :total 1}
+               (#'stats/get-translation-count)))
+        (#'stats/clear-translation-count!)
+        (is (nil? (t2/select-one-fn :value :model/Setting :key setting.cache/settings-last-updated-key)))))))
+
+(deftest stats-read-translation-count-stored-by-other-instance-test
+  (testing "The daily stats read the count another instance stored after this instance loaded its settings cache"
+    (mt/with-temporary-setting-values [entity-id-translation-counter nil]
+      (#'stats/clear-translation-count!)
+      (is (= {:ok 0 :not-found 0 :invalid-format 0 :total 0}
+             (#'stats/get-translation-count)))
+      (t2/update! :model/Setting :key "entity-id-translation-counter"
+                  {:value (json/encode {:ok 5 :not-found 1 :invalid-format 0})})
+      (is (= {:ok 5 :not-found 1 :invalid-format 0 :total 6}
+             (#'stats/get-translation-count))))))
 
 (deftest ^:parallel entity-id-single-card-translations-test
   (mt/with-temp
@@ -198,3 +220,15 @@
   (testing "->id-or-404 should preserve original error for invalid format"
     (is (thrown-with-msg? Exception #"problem looking up id from entity_id"
                           (eid-translation.util/->id-or-404 :card "invalid-format")))))
+
+(deftest ->id-or-404-reads-ex-data-test
+  (testing "->id marks its failed lookups in their ex-data, which ->id-or-404 reads instead of their message"
+    (is (=? {::eid-translation.util/lookup-failed? true :status :not-found}
+            (try (eid-translation.util/->id :card "abcdefghijklmnopqrstu")
+                 (catch clojure.lang.ExceptionInfo e (ex-data e)))))
+    (testing "and an exception without the mark is not a 404, whatever its message"
+      (mt/with-dynamic-fn-redefs [eid-translation.util/->id (fn [_ _]
+                                                              (throw (ex-info "problem looking up id from entity_id"
+                                                                              {:status :not-found})))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"problem looking up id from entity_id"
+                              (eid-translation.util/->id-or-404 :card "abcdefghijklmnopqrstu")))))))

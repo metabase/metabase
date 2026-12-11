@@ -4,10 +4,10 @@
    [clojure.string :as str]
    [metabase.sql-parsing.sqlglot-java.ast :as ast])
   (:import
-   (com.metabase.sqlglot.ast Expr Expressions$Identifier)
-   (com.metabase.sqlglot.reference NormalizeIdentifiers)
-   (com.metabase.sqlglot.reference.dialects Dialect)
-   (com.metabase.sqlglot.reference.settings SourceSettings)))
+   (com.metabase.sqlglot Generator)
+   (com.metabase.sqlglot.dialects Dialect)
+   (com.metabase.sqlglot.expressions Expr Expressions$Identifier)
+   (com.metabase.sqlglot.optimizer NormalizeIdentifiers)))
 
 (set! *warn-on-reflection* true)
 
@@ -63,7 +63,7 @@
   silently becomes a string literal. Port of `_quote_reserved_identifiers`."
   [expr dialect]
   (let [dialect-name (dialect-name dialect)
-        reserved     (into (set (.RESERVED_KEYWORDS (SourceSettings/generator dialect-name)))
+        reserved     (into (set (.RESERVED_KEYWORDS (Generator/forDialect ^String dialect)))
                            (get dialect-reserved dialect-name))]
     (when (seq reserved)
       (doseq [ident (ast/find-all expr Expressions$Identifier)

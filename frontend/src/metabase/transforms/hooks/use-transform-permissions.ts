@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 
 import { useListDatabasesQuery } from "metabase/api/database";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import type { Database, Transform } from "metabase-types/api";
 
@@ -30,9 +30,7 @@ export const useTransformPermissions = ({
     return databases?.data.filter((d) => d.transforms_permissions === "write");
   }, [databases]);
 
-  const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const permissionsReadOnly = useMemo(() => {
     if (!transformsDatabases || !transform) {

@@ -14,10 +14,12 @@ export type GoalSourceResult = {
   error?: string;
   error_type?: GoalSourceErrorType;
   data?: {
-    cols: DatasetColumn[];
+    cols: GoalSourceColumn[];
     rows: RowValues[];
   };
 };
+
+export type GoalSourceColumn = Pick<DatasetColumn, "name">;
 
 export type GoalSourceErrorType =
   | "too-many-rows"

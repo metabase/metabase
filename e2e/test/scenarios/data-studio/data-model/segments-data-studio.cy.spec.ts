@@ -245,27 +245,39 @@ describe(
       SegmentList.getEmptyState().scrollIntoView().should("be.visible");
     });
 
-    it("should show segments read-only to a data analyst", () => {
-      createTestSegment({ name: "Readonly Detail Segment" });
+    it("should let a data analyst edit segments and open the creation form", () => {
+      createTestSegment({ name: "Analyst Detail Segment" });
 
       H.setUserAsAnalyst(NODATA_USER_ID);
       cy.signIn("nodata");
 
       visitDataStudioSegments(ORDERS_ID);
-      SegmentList.getSegment("Readonly Detail Segment")
+      SegmentList.getSegment("Analyst Detail Segment")
         .scrollIntoView()
         .should("be.visible");
       SegmentList.get()
         .findByRole("link", { name: /New segment/i })
-        .should("not.exist");
+        .should("be.visible");
 
-      SegmentList.getSegment("Readonly Detail Segment").click();
+      SegmentList.getSegment("Analyst Detail Segment").click();
       SegmentEditor.get()
-        .findByDisplayValue("Readonly Detail Segment")
-        .should("be.disabled");
+        .findByDisplayValue("Analyst Detail Segment")
+        .click()
+        .type(" Updated{enter}");
+      cy.wait("@updateSegment");
+      SegmentEditor.get()
+        .findByDisplayValue("Analyst Detail Segment Updated")
+        .should("be.visible");
       SegmentEditor.get()
         .findByText(/Total is less than 100/i)
         .should("be.visible");
+
+      SegmentEditor.getActionsButton().click();
+      H.popover().findByText("Remove segment").should("be.visible");
+      cy.realPress("Escape");
+
+      cy.visit(`${getSegmentsBaseUrl(ORDERS_ID)}/new`);
+      SegmentEditor.getNameInput().should("be.visible").and("not.be.disabled");
     });
   },
 );

@@ -12,7 +12,6 @@ import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { createSegmentFilterDefinition } from "metabase/data-studio/segments/test-utils";
-import { IsAdmin } from "metabase/route-guards";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { Segment } from "metabase-types/api";
@@ -98,9 +97,7 @@ function setup({ initialRoute, segments = [] }: SetupOpts) {
   setupEnterprisePlugins();
 
   const { router } = renderWithProviders(
-    <Route path="data-studio/library">
-      {getDataStudioTableRoutes(IsAdmin)}
-    </Route>,
+    <Route path="data-studio/library">{getDataStudioTableRoutes()}</Route>,
     {
       withRouter: true,
       withUndos: true,

@@ -3,6 +3,11 @@ name: Frontend
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       # ID of this run's test-plan.json artifact, or '' to run the full suite.
       test-plan-artifact-id:
         type: string
@@ -20,6 +25,14 @@ env:
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: frontend.yml
+      map: ${{ inputs.runner-map }}
+
   # Each job below maps to its own filter, so they read `matched` rather than `run`.
   gate:
     uses: ./.github/workflows/test.gate.yml
@@ -27,15 +40,15 @@ jobs:
       filters: frontend_all ui_package e2e_all custom_viz_all ci_scripts
 
   fe-lint:
-    needs: gate
+    needs: [gate, runners]
     # Linting covers the e2e specs too.
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-lint'] }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment
@@ -56,14 +69,14 @@ jobs:
         run: bun run lint-css
 
   fe-type-check:
-    needs: gate
+    needs: [gate, runners]
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'ui_package') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-type-check'] }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment
@@ -82,21 +95,21 @@ jobs:
           bun run check:dist
 
   fe-tests-unit:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-unit'] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2] # 2 shards for parallel execution
+        shard: [1, 2, 3] # 3 shards for parallel execution
     env:
-      SHARDS: 2 # should match matrix above
+      SHARDS: 3 # should match matrix above
       JEST_JUNIT_OUTPUT_DIR: ./target/junit
       JEST_JUNIT_OUTPUT_NAME: test-report-frontend-unit.xml
       UNIT_TEST_RESULTS_FILE: unit-test-results.json
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment
@@ -152,23 +165,23 @@ jobs:
   # runner above. It runs on a push to a merge target and not on a pull request:
   # a test that passes there and fails here is a difference between the runners.
   fe-tests-unit-jest:
-    needs: gate
+    needs: [gate, runners]
     if: >-
       ${{ github.event_name == 'push'
       && contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-unit-jest'] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2] # 2 shards for parallel execution
+        shard: [1, 2, 3] # 3 shards for parallel execution
     env:
-      SHARDS: 2 # should match matrix above
+      SHARDS: 3 # should match matrix above
       JEST_JUNIT_OUTPUT_DIR: ./target/junit
       JEST_JUNIT_OUTPUT_NAME: test-report-frontend-unit.xml
       UNIT_TEST_RESULTS_FILE: unit-test-results.json
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment
@@ -198,12 +211,12 @@ jobs:
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
 
   fe-tests-timezones:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-timezones'] }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Run frontend timezones tests
@@ -211,12 +224,12 @@ jobs:
 
   # No CLJS compile: the CI-script specs don't import app code.
   fe-tests-ci-scripts:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-ci-scripts'] }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Run CI script tests
@@ -227,15 +240,15 @@ jobs:
   # The custom-viz package is an isolated Bun workspace under
   # enterprise/frontend/src/custom-viz
   fe-custom-viz:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'custom_viz_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-custom-viz'] }}
     timeout-minutes: 10
     defaults:
       run:
         working-directory: enterprise/frontend/src/custom-viz
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare Node + Bun environment
         uses: ./.github/actions/prepare-node-bun
       - name: Install dependencies

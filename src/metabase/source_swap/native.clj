@@ -353,8 +353,7 @@
       query))
 
 (defn- replace-card-refs-with-table
-  "Walk parsed SQL tokens, replacing card references to old-card-id with table-name.
-   Returns the reconstructed SQL string."
+  "Rebuild SQL from parsed tokens, replacing references to `old-card-id` with a subquery of `table-name`."
   [parsed old-card-id table-name]
   (let [old-tag (str "#" old-card-id)]
     (apply str
@@ -367,7 +366,7 @@
                (let [k (:k token)]
                  (if (or (= k old-tag)
                          (str/starts-with? k (str old-tag "-")))
-                   table-name
+                   (str "(SELECT * FROM " table-name ")")
                    (str "{{" k "}}")))
 
                (lib.params.parse.types/optional? token)
@@ -377,15 +376,7 @@
                (str token))))))
 
 (defn- replace-card-with-table-in-native
-  "Replace card template tag reference in native SQL with a direct table reference.
-   E.g., `FROM {{#123-my-card}}` → `FROM orders`
-
-   This is the inverse of `replace-table-with-card-in-native`.
-
-   Parameters:
-   - query: MBQL 5 query with native stage
-   - old-card-id: ID of card template tag to replace
-   - new-table-id: ID of table to reference directly"
+  "Replace references to `old-card-id` in a native query with a subquery selecting from `new-table-id`."
   [query old-card-id new-table-id]
   (or (when-let [database  (lib.metadata/database query)]
         (when-let [new-table (lib.metadata/table query new-table-id)]

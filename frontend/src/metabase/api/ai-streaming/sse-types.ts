@@ -18,6 +18,9 @@ export type MessageMetadata = {
   // a typed error's code, ridden on the trailing `finish` event so the client
   // can branch on it (e.g. the usage-limit upgrade prompt)
   errorCode?: string;
+  // how long the server worked on the reply, ridden on the trailing `finish`
+  // event, also when the turn errored
+  elapsedMs?: number;
   // the turn's user message row external_id, ridden on the `start` event so
   // the client can retry the prompt later
   userMessageId?: string;

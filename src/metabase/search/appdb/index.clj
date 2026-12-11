@@ -590,19 +590,20 @@
     (let [table-name (gen-table-name "_temp")
           version    (str (string/random-string 8) "-temp")]
       (binding [*mocking-tables* true]
-        (mc/binding indexes-component {:active table-name}
-                    (fn []
-                      (try
-                        (search-index-metadata/create-search-index-metadata! {:engine     :appdb
-                                                                              :version    version
-                                                                              :lang_code  (i18n/site-locale-string)
-                                                                              :status     :pending
-                                                                              :index_name (name table-name)})
-                        (create-table! table-name)
-                        (thunk)
-                        (finally
-                          (drop-table! table-name)
-                          (search-index-metadata/delete-search-index-metadata-for-version! version)))))))))
+        ;; test support: only this thread, and threads that inherit its bindings, see the temporary table as the index
+        #_{:clj-kondo/ignore [:discouraged-var]}
+        (mc/with-bindings {indexes-component {:active table-name}}
+          (try
+            (search-index-metadata/create-search-index-metadata! {:engine     :appdb
+                                                                  :version    version
+                                                                  :lang_code  (i18n/site-locale-string)
+                                                                  :status     :pending
+                                                                  :index_name (name table-name)})
+            (create-table! table-name)
+            (thunk)
+            (finally
+              (drop-table! table-name)
+              (search-index-metadata/delete-search-index-metadata-for-version! version))))))))
 
 (defmacro with-temp-index-table
   "Create a temporary index table for the duration of the body. Uses the existing index if we're already mocking."

@@ -114,3 +114,22 @@
                                         (fn [& _] (swap! inferred inc) nil)]
               (serialization/load :model/Card [exported]))
             (is (zero? @inferred))))))))
+
+(deftest import-of-changed-native-query-resets-metadata-test
+  (testing "an import that changes the query of a native Card, with the metadata it stores, resets that metadata to NULL"
+    (let [mp       (mt/metadata-provider)
+          metadata [{:name "ID" :display_name "Venue ID" :base_type :type/BigInteger}
+                    {:name "NAME" :display_name "Venue name" :base_type :type/Text}]]
+      (doseq [card-type [:question :model]]
+        (testing card-type
+          (mt/with-temp [:model/Collection {coll-id :id} {}
+                         :model/Card       card          {:collection_id   coll-id
+                                                          :type            card-type
+                                                          :dataset_query   (lib/native-query mp "SELECT ID, NAME FROM VENUES")
+                                                          :result_metadata metadata}]
+            (let [exported (extract-one :model/Card card)]
+              (serialization/load :model/Card [(assoc-in exported [:dataset_query :stages 0 :native]
+                                                         "SELECT ID, NAME FROM VENUES ORDER BY ID")])
+              (is (=? {:dataset_query   {:stages [{:native "SELECT ID, NAME FROM VENUES ORDER BY ID"}]}
+                       :result_metadata nil}
+                      (t2/select-one :model/Card :id (:id card)))))))))))

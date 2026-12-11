@@ -108,3 +108,14 @@
     (is (=? [{:message "Put your requires on a newline from the :require keyword [:metabase/require-shape-checker]",
               :type    :metabase/require-shape-checker}]
             @(:findings clj-kondo.impl.utils/*ctx*)))))
+
+(deftest ^:parallel basic-thread-factory-imports-test
+  (let [config {:linters {:metabase/discourage-thread-factory {:level :warning}}}]
+    (are [form] (=? [{:type :metabase/discourage-thread-factory}]
+                    (lint-ns form config))
+      '(ns example (:import (org.apache.commons.lang3.concurrent BasicThreadFactory)))
+      '(ns example (:import (org.apache.commons.lang3.concurrent BasicThreadFactory$Builder)))
+      '(ns example (:import org.apache.commons.lang3.concurrent.BasicThreadFactory))
+      '(ns example (:import org.apache.commons.lang3.concurrent.BasicThreadFactory$Builder)))
+    (testing "other imports are not flagged"
+      (is (empty? (lint-ns '(ns example (:import (java.util.concurrent ThreadFactory Executors))) config))))))

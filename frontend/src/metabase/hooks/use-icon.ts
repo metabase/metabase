@@ -1,13 +1,18 @@
 import { useCallback } from "react";
 
-import { PERSONAL_COLLECTIONS } from "metabase/common/collections/constants";
+import { INSTANCE_ANALYTICS_COLLECTION } from "metabase/common/collections/constants";
+import {
+  getCollectionIcon,
+  isInstanceAnalyticsCollection,
+} from "metabase/common/collections/utils";
+import { isContentVerificationEnabled } from "metabase/common/moderation/utils";
 import type { IconData, ObjectWithModel } from "metabase/common/utils/icon";
 import { modelIconMap } from "metabase/common/utils/icon";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
+import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { getIconForVisualizationType } from "metabase/viz-core";
 import type { VisualizationDisplay } from "metabase-types/api";
-
-import { PLUGIN_ENTITY_ICON } from "./plugins";
 
 export const useGetIconForVisualizationType = () => {
   const getCustomVizIcon = PLUGIN_CUSTOM_VIZ.useCustomVizPluginsIcon();
@@ -27,53 +32,53 @@ export const useGetIconForVisualizationType = () => {
   );
 };
 
-export const useGetIconBase = () => {
+export const useGetIcon = () => {
   const getIconForVizType = useGetIconForVisualizationType();
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
 
   return useCallback(
-    /** get an Icon for any entity object, doesn't depend on the entity system */
-    (item: ObjectWithModel, _opts?: { isTenantUser?: boolean }): IconData => {
+    (
+      item: ObjectWithModel,
+      { isTenantUser = false }: { isTenantUser?: boolean } = {},
+    ): IconData => {
+      if (
+        isInstanceAnalyticsCollection({
+          type: item.type || item.collection_type,
+        })
+      ) {
+        return { name: INSTANCE_ANALYTICS_COLLECTION.icon };
+      }
+
+      if (item.model === "collection") {
+        return getCollectionIcon(
+          {
+            id: item.id,
+            type: item.type,
+            authority_level:
+              item.authority_level ?? item.collection_authority_level,
+            is_personal: item.is_personal,
+            location: item.location,
+            is_remote_synced: item.is_remote_synced,
+            is_library_root: item.is_library_root,
+          },
+          { isTenantUser, isRemoteSyncEnabled },
+        );
+      }
+
       if (item.model === "card" && item.display) {
         return getIconForVizType(item.display);
       }
 
-      if (item.model === "collection" && item.id === PERSONAL_COLLECTIONS.id) {
-        return { name: "group" };
-      }
-
       if (
-        item.model === "collection" &&
-        item.is_personal &&
-        item.location === "/"
+        isContentVerificationEnabled({ isRemoteSyncEnabled }) &&
+        item.model === "dataset" &&
+        item.moderated_status === "verified"
       ) {
-        return { name: "person" };
-      }
-
-      if (item.model === "collection" && item.id === "databases") {
-        return { name: "database" };
-      }
-
-      if (item.model === "collection" && item.is_library_root === true) {
-        switch (item.type) {
-          case "library":
-            return { name: "repository" };
-          case "library-data":
-            return { name: "table" };
-          case "library-metrics":
-            return { name: "metric" };
-          case "library-dashboards":
-            return { name: "dashboard" };
-        }
+        return { name: "model_with_badge" };
       }
 
       return { name: modelIconMap?.[item.model] ?? "unknown" };
     },
-    [getIconForVizType],
+    [getIconForVizType, isRemoteSyncEnabled],
   );
 };
-
-/**
- * relies mainly on the `model` property to determine the icon to return
- * also handle special collection icons and visualization types for cards
- */
-export const useGetIcon = () => PLUGIN_ENTITY_ICON.useGetIcon();

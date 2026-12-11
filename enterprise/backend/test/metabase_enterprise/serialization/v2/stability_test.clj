@@ -9,7 +9,6 @@
    [metabase-enterprise.serialization.v2.round-trip-test :as round-trip-test]
    [metabase-enterprise.serialization.v2.storage :as storage]
    [metabase-enterprise.serialization.v2.storage.files :as storage.files]
-   [metabase-enterprise.serialization.v2.storage.util :as storage.util]
    [metabase.search.test-util :as search.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
@@ -36,7 +35,7 @@
   ([dir]
    (let [entities (into [] (extract/extract extract-opts))]
      (some->> dir storage.files/file-writer (storage/store! entities))
-     (into {} (map (juxt serialization/key-of storage.util/entity-yaml)) entities))))
+     (into {} (map (juxt serialization/key-of serialization/entity-yaml)) entities))))
 
 (defn- shift-local-ids!
   "Make every identity column of the H2 app DB start at a different number past its seeded rows and `start`, so loaded

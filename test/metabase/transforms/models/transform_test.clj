@@ -17,6 +17,7 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.search.core :as search]
    [metabase.search.test-util :as search.tu]
+   [metabase.serialization.core :as serialization]
    [metabase.stale-test :as stale-test]
    [metabase.staleness.core :as staleness]
    [metabase.test :as mt]
@@ -767,3 +768,17 @@
               (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                     #"Databases can only be written to in the default worktree"
                                     (transforms.core/execute! transform {:run-method :manual}))))))))))
+
+(deftest import-of-changed-transform-restores-its-tags-test
+  (mt/with-model-cleanup [:model/Transform :model/TransformTag]
+    (let [[tag-a tag-b] (transform-tag/create-transform-tags! [{:name "Import tag A"} {:name "Import tag B"}])
+          id            (:id (first (transform/create-transforms!
+                                     [(assoc (mt/with-temp-defaults :model/Transform) :name "Imported transform")])))
+          _             (transform/update-transform! id {:tag_ids [(:id tag-b)]})
+          entity        (first (serialization/export-batch :model/Transform [(t2/select-one :model/Transform :id id)]))]
+      (transform/update-transform! id {:name "Changed transform" :tag_ids [(:id tag-a)]})
+      (serialization/load :model/Transform [entity])
+      (testing "the import restores the name of the Transform"
+        (is (= "Imported transform" (t2/select-one-fn :name :model/Transform :id id))))
+      (testing "the import restores the tags of the Transform whose name it changed"
+        (is (= [(:id tag-b)] (t2/select-fn-vec :tag_id :model/TransformTransformTag :transform_id id)))))))

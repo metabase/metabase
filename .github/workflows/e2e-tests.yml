@@ -3,6 +3,11 @@ name: E2E Tests
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       test-plan-artifact-id:
         description: "ID of this run's test-plan.json artifact, '' to run the full suite."
         type: string
@@ -14,32 +19,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: e2e-tests.yml
+      map: ${{ inputs.runner-map }}
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: e2e_all
 
   e2e-matrix-builder:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' }}
     uses: ./.github/workflows/e2e-matrix-builder.yml
     with:
       chunks: 50
       test-plan-artifact-id: ${{ inputs.test-plan-artifact-id }}
+      # Every shard of the e2e-tests job below runs on this runner.
+      shard-runner: ${{ fromJSON(needs.runners.outputs.map)['e2e-test - e2e-tests'] }}
 
   e2e-snapshots:
     name: Generate E2E snapshots
-    needs: e2e-matrix-builder
+    needs: [e2e-matrix-builder, runners]
     if: ${{ needs.e2e-matrix-builder.outputs.hasTests == 'true' }}
     continue-on-error: true
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-tests - e2e-snapshots'] }}
     timeout-minutes: 15
     env:
       MB_EDITION: ee
       CYPRESS_VIDEO: "false"
       CYPRESS_MB_ALL_FEATURES_TOKEN: ${{ secrets.STAGING_MB_ALL_FEATURES_TOKEN }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           submodules: true
           token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
@@ -138,12 +153,12 @@ jobs:
 
   collect-timings:
     name: Collect E2E Timings
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-tests - collect-timings'] }}
     timeout-minutes: 10
-    needs: e2e-tests
+    needs: [e2e-tests, runners]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           sparse-checkout: |
             .github

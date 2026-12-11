@@ -92,6 +92,7 @@ Most viewed dashboards, questions, and tables in your Metabase.
 Cards:
 
 - Most viewed dashboards
+- Most viewed documents
 - Most viewed models
 - Most viewed questions
 - Most viewed tables
@@ -556,17 +557,59 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - action-v2-execute
 - alert-send
 - alert-unsubscribe
+- api-key-create
+- api-key-delete
+- api-key-regenerate
+- api-key-update
+- cache-config-update
+- card-create
+- card-delete
+- card-public-link-created
+- card-public-link-deleted
+- card-test-create
+- card-test-delete
 - card-test-run-start
 - card-test-run-timeout
+- card-test-update
+- card-update
+- channel-create
+- channel-update
 - cloud-add-on-purchase
+- comment-create
+- comment-delete
+- comment-update
 - create-permission-failure
+- custom-viz-plugin-create
+- custom-viz-plugin-delete
+- custom-viz-plugin-update
 - dashboard-add-cards
+- dashboard-create
+- dashboard-delete
+- dashboard-public-link-created
+- dashboard-public-link-deleted
 - dashboard-remove-cards
+- database-create
+- database-delete
 - database-discard-field-values
 - database-manual-scan
 - database-manual-sync
+- database-update
+- document-create
+- document-delete
+- document-update
+- glossary-create
+- glossary-delete
+- glossary-update
+- group-create
+- group-delete
+- group-membership-create
+- group-membership-delete
+- group-update
 - install
 - mcp-jwt-token-issued
+- measure-create
+- measure-delete
+- measure-update
 - mfa-disabled
 - mfa-enrolled
 - mfa-required-enrollment-failed
@@ -586,32 +629,56 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - remote-sync-stash
 - security-advisory-acknowledge
 - security-advisory-match
+- segment-create
+- segment-delete
+- segment-test-create
+- segment-test-delete
 - segment-test-run-start
 - segment-test-run-timeout
+- segment-test-update
+- segment-update
 - session-revoked
 - sessions-revoked
 - setting-update
+- subscription-create
 - subscription-send
 - subscription-unsubscribe
 - subscription-unsubscribe-undo
+- subscription-update
 - table-data-edit
 - table-manual-scan
 - table-manual-sync
+- table-publish
+- table-unpublish
+- tenant-create
+- tenant-update
+- test-suite-create
+- test-suite-delete
 - test-suite-run-start
 - test-suite-run-timeout
+- test-suite-update
+- transform-create
+- transform-delete
 - transform-inspect-discover
 - transform-inspect-lens
 - transform-run-canceled
 - transform-run-start
 - transform-run-timeout
+- transform-test-create
+- transform-test-delete
 - transform-test-run-start
 - transform-test-run-timeout
+- transform-test-update
 - update-permission-failure
+- update-transform
 - upload-append
 - upload-create
 - upload-replace
+- user-deactivated
 - user-invited
 - user-joined
+- user-reactivated
+- user-update
 - write-permission-failure
 
 ### Query log query sources

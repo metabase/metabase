@@ -22,6 +22,7 @@ To manage upload settings, admins can hit cmd/ctrl + K and search for "Settings 
 - [Snowflake](../databases/connections/snowflake.md)
 - [Redshift](../databases/connections/redshift.md)
 - [ClickHouse](../databases/connections/clickhouse.md#uploads) (ClickHouse Cloud and self-hosted single-node deployments)
+- [MotherDuck](../databases/connections/motherduck.md#uploads)
 
 ## Setting up uploads
 

@@ -36,8 +36,8 @@ import {
 } from "__support__/ui";
 import { Route, toRouteObjects } from "metabase/router";
 import * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { Database, Transform } from "metabase-types/api";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import type { Database, Transform, User } from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
   createMockCardQueryMetadata,
@@ -95,6 +95,10 @@ type SetupOpts = {
   isRemoteSyncReadOnly: boolean;
   isRemoteSyncEnabled?: boolean;
   extraDatabases?: Database[];
+  // the transforms permission of the current user on the Sample Database
+  sampleDatabaseTransformsPermission?: Database["transforms_permissions"];
+  transforms?: Transform[];
+  currentUser?: User;
 };
 
 function setup({
@@ -102,15 +106,20 @@ function setup({
   isRemoteSyncReadOnly,
   isRemoteSyncEnabled = true,
   extraDatabases = [],
+  sampleDatabaseTransformsPermission = "write",
+  transforms = [TRANSFORM],
+  currentUser = createMockUser({ is_superuser: true }),
 }: SetupOpts) {
   // The transform list is virtualized and renders no rows without a size
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  const database = createSampleDatabase({ transforms_permissions: "write" });
+  const database = createSampleDatabase({
+    transforms_permissions: sampleDatabaseTransformsPermission,
+  });
   setupDatabaseListEndpoint([database, ...extraDatabases]);
   setupAdhocQueryMetadataEndpoint(
     createMockCardQueryMetadata({ databases: [database, ...extraDatabases] }),
   );
-  extraDatabases.forEach(setupGetDatabaseEndpoint);
+  extraDatabases.forEach((db) => setupGetDatabaseEndpoint(db));
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });
@@ -122,8 +131,8 @@ function setup({
   setupSnippetCollectionsEndpoint();
   setupLibraryEndpoints();
   setupCustomVizPluginListEndpoint([]);
-  setupListTransformsEndpoint([TRANSFORM]);
-  setupGetTransformEndpoint(TRANSFORM);
+  setupListTransformsEndpoint(transforms);
+  transforms.forEach((transform) => setupGetTransformEndpoint(transform));
   setupListTransformTagsEndpoint([createMockTransformTag({ name: "daily" })]);
   setupUserMetabotPermissionsEndpoint();
   setupUsersEndpoints([]);
@@ -154,7 +163,7 @@ function setup({
           databases: [database, ...extraDatabases],
         }),
         settings,
-        currentUser: createMockUser({ is_superuser: true }),
+        currentUser,
       }),
     },
   );
@@ -178,7 +187,7 @@ describe("transform pages with read-only remote sync", () => {
     expect(button).toBeDisabled();
     await userEvent.hover(button);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Transforms can't be created when Remote Sync is in read-only mode",
+      "Transforms can't be created while synced content is read-only here",
     );
   });
 
@@ -557,5 +566,79 @@ describe("new transform page (GDGT-2429)", () => {
       ),
     );
     expect(screen.queryByTestId("leave-confirmation")).not.toBeInTheDocument();
+  });
+});
+
+// The e2e tests ran as a data analyst who is not an admin
+const ANALYST = createMockUser({ is_superuser: false, is_data_analyst: true });
+
+const QUERY_TRANSFORM = createMockTransform({
+  id: 8,
+  name: "Admin Created Transform",
+  source: {
+    type: "query",
+    query: Lib.toJsQuery(
+      Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+    ),
+  },
+  target: { ...TRANSFORM.target, database: WRITABLE_DB.id },
+});
+
+describe("transform page and the transforms permission", () => {
+  it("is editable when the user has the transforms permission on its source database", async () => {
+    setup({
+      initialRoute: `/data-studio/transforms/${QUERY_TRANSFORM.id}`,
+      isRemoteSyncReadOnly: false,
+      isRemoteSyncEnabled: false,
+      transforms: [TRANSFORM, QUERY_TRANSFORM],
+      currentUser: ANALYST,
+      sampleDatabaseTransformsPermission: "write",
+      extraDatabases: [{ ...WRITABLE_DB, transforms_permissions: "none" }],
+    });
+
+    expect(
+      await screen.findByTestId("transform-query-editor"),
+    ).toBeInTheDocument();
+    expect(await screen.findByTestId("data-step-cell")).toHaveTextContent(
+      "Orders",
+    );
+    expect(
+      await within(await findHeader()).findByDisplayValue(
+        "Admin Created Transform",
+      ),
+    ).toBeEnabled();
+    expect(
+      await screen.findByTestId("edit-definition-button"),
+    ).toHaveTextContent("Edit definition");
+  });
+
+  it("is read-only when the user lacks the transforms permission on its source database", async () => {
+    setup({
+      initialRoute: `/data-studio/transforms/${QUERY_TRANSFORM.id}`,
+      isRemoteSyncReadOnly: false,
+      isRemoteSyncEnabled: false,
+      transforms: [TRANSFORM, QUERY_TRANSFORM],
+      currentUser: ANALYST,
+      sampleDatabaseTransformsPermission: "none",
+      // the user may write transforms on another database only
+      extraDatabases: [WRITABLE_DB],
+    });
+
+    expect(await screen.findByTestId("data-step-cell")).toHaveTextContent(
+      "Orders",
+    );
+    expect(
+      await within(await findHeader()).findByDisplayValue(
+        "Admin Created Transform",
+      ),
+    ).toBeDisabled();
+    // the header and the definition are rendered, so the button would be
+    // there by now
+    expect(
+      within(getHeader()).getByRole("tab", { name: "Run" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("edit-definition-button"),
+    ).not.toBeInTheDocument();
   });
 });

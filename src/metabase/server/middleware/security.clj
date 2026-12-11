@@ -243,9 +243,12 @@
   [_slug]
   [])
 
+(declare drop-instance-origin)
+
 (defn- content-security-policy-header
   "`Content-Security-Policy` header. See https://content-security-policy.com for more details."
-  [nonce script-nonce? data-app-iframe? data-app-connect-hosts allow-blob-img? allow-eval?]
+  [{:keys [nonce script-nonce? data-app-iframe? data-app-connect-hosts allow-blob-img? allow-eval?
+           permission-preview?]}]
   {"Content-Security-Policy"
    (str/join
     (for [[k vs] {:default-src  ["'none'"]
@@ -309,7 +312,17 @@
                                         ;; external bootstrap shell allows HTTP(S) until the authorized
                                         ;; app policy is installed before bundle evaluation.
                                         (into ["'self'"] data-app-connect-hosts)
-                                        (parse-allowed-iframe-hosts (server.settings/allowed-iframe-hosts)))
+                                        ;; No `'self'` for the permission preview: a page of this Metabase
+                                        ;; framed in it would send the admin's cookie, not the preview token,
+                                        ;; so it would run as the admin and outside the preview's read-only rule.
+                                        ;; Nor this instance under another spelling, for the same reason. Only the
+                                        ;; admin's hosts are checked: the origin check logs `'self'` and
+                                        ;; `https://www.metabase.com/` as invalid URLs.
+                                        (if permission-preview?
+                                          (into (filterv (complement #{"'self'"}) always-allowed-iframe-hosts)
+                                                (drop-instance-origin
+                                                 (parse-hosts-string (server.settings/allowed-iframe-hosts))))
+                                          (parse-allowed-iframe-hosts (server.settings/allowed-iframe-hosts))))
                                       ;; Every page needs it: the main app opens `/apps/<slug>` without a reload, under
                                       ;; the policy of the page it loaded first.
                                       (some-> (server.settings/isolated-origin) vector))
@@ -410,9 +423,8 @@
     (or (interactive-embedding-origins) "'none'")))
 
 (defn- content-security-policy-header-with-frame-ancestors
-  [frame-ancestors-mode nonce script-nonce? data-app-iframe? data-app-connect-hosts allow-blob-img? allow-eval?]
-  (update (content-security-policy-header nonce script-nonce? data-app-iframe? data-app-connect-hosts
-                                          allow-blob-img? allow-eval?)
+  [{:keys [frame-ancestors-mode] :as options}]
+  (update (content-security-policy-header (dissoc options :frame-ancestors-mode))
           "Content-Security-Policy"
           #(format "%s frame-ancestors %s;" % (frame-ancestors-value frame-ancestors-mode))))
 
@@ -531,14 +543,20 @@
    interactive embedding is configured). `:script-nonce?` adds the nonce to `script-src`, see
    [[script-nonce-response-key]]. `:allow-eval?` adds `'unsafe-eval'` to `script-src`."
   [& {:keys [origin nonce script-nonce? frame-ancestors allow-cache? data-app-iframe? data-app-connect-hosts
-             allow-blob-img? allow-eval? cors]
+             allow-blob-img? allow-eval? permission-preview? cors]
       :or   {frame-ancestors :none, allow-cache? false, script-nonce? false, data-app-iframe? false,
-             allow-blob-img? false, allow-eval? false}}]
+             allow-blob-img? false, allow-eval? false, permission-preview? false}}]
   (merge
    (if allow-cache? cache-far-future-headers (cache-prevention-headers))
    strict-transport-security-header
-   (content-security-policy-header-with-frame-ancestors frame-ancestors nonce script-nonce? data-app-iframe?
-                                                        data-app-connect-hosts allow-blob-img? allow-eval?)
+   (content-security-policy-header-with-frame-ancestors {:frame-ancestors-mode   frame-ancestors
+                                                         :nonce                  nonce
+                                                         :script-nonce?          script-nonce?
+                                                         :data-app-iframe?       data-app-iframe?
+                                                         :data-app-connect-hosts data-app-connect-hosts
+                                                         :allow-blob-img?        allow-blob-img?
+                                                         :allow-eval?            allow-eval?
+                                                         :permission-preview?    permission-preview?})
    (access-control-headers origin (embedding.settings/embedding-app-origins-sdk) cors)
    ;; Tell browsers not to render our site as an iframe (prevent clickjacking)
    (x-frame-options-header frame-ancestors)
@@ -563,6 +581,11 @@
 (defn- data-app-iframe-request?
   [request]
   (boolean (request/data-app? request)))
+
+(defn- permission-preview-content?
+  "Is this ring request for the permission preview's content document, the page the Preview access page frames?"
+  [{:keys [uri]}]
+  (boolean (and uri (str/starts-with? uri "/embed/permission-preview-content/"))))
 
 (def ^:private data-app-slug-regex
   (re-pattern (str "(?:/" request/data-app-url-segment "|" request/data-app-embed-prefix "|" request/embedded-data-app-prefix ")/([^/]+).*")))
@@ -645,10 +668,12 @@
   "CSP for embedded data apps to be installed inside the data app iframe."
   [allowed-hosts]
   (get (content-security-policy-header
-        nil false true (drop-instance-origin allowed-hosts) true
-        ;; The isolated-origin document installs this policy too, and its `about:blank` realm needs `eval`. A
-        ;; same-origin document's own header keeps `eval` out whatever this policy allows.
-        (some? (server.settings/isolated-origin)))
+        {:data-app-iframe?       true
+         :data-app-connect-hosts (drop-instance-origin allowed-hosts)
+         :allow-blob-img?        true
+         ;; The isolated-origin document installs this policy too, and its `about:blank` realm needs `eval`. A
+         ;; same-origin document's own header keeps `eval` out whatever this policy allows.
+         :allow-eval?            (some? (server.settings/isolated-origin))})
        "Content-Security-Policy"))
 
 (defn- cacheable-status?
@@ -665,6 +690,11 @@
   data-app iframe: `'self'` when same-origin, the site URL when served from the isolated origin."
   [request]
   (cond
+    ;; Before the broader `embed?`, which `/embed/...` also matches: only pages of this origin may frame it (the
+    ;; Preview access page does).
+    (permission-preview-content? request)
+    :self
+
     ;; Both before the broader `embed?`, which `/embed/...` also matches.
     (request/embedded-data-app? request)
     :any
@@ -717,7 +747,8 @@
                                                     [])))
                  ;; Data apps and the EAJS embed page both render custom viz icons as blob: <img> URLs
                  :allow-blob-img?             (or (data-app-iframe-request? request)
-                                                  (request/embed-sdk-eajs-entrypoint? request)))
+                                                  (request/embed-sdk-eajs-entrypoint? request))
+                 :permission-preview?         (permission-preview-content? request))
         cors-headers (when (always-allow-cors? request response)
                        {"Access-Control-Allow-Origin" "*"
                         "Access-Control-Allow-Headers" "*"

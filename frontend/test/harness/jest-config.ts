@@ -54,6 +54,11 @@ export type Project = {
 export const root = findRoot(import.meta.dirname);
 
 /**
+ * Resolves and loads packages as the repository's own files do.
+ */
+export const requireFromRoot = createRequire(path.join(root, "package.json"));
+
+/**
  * The runner's own files, which Node loads as they are and never evicts.
  */
 export const runnerDirectory = import.meta.dirname;

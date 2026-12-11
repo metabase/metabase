@@ -199,6 +199,29 @@
         (import! dump-dir)
         (is (nil? (t2/select-one-fn :description :model/DataApp :id (:id app))))))))
 
+(deftest import-normalizes-manifest-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-model-cleanup [:model/DataApp :model/Collection]
+      (ts/with-random-dump-dir [dump-dir "data-app-normalize-"]
+        (write-app-files! dump-dir "hosts"
+                          (app-yaml "qZrj7PDuz3vSWYYi0QFhe" "hosts"
+                                    :name          "  Sales  "
+                                    :description   "Pipeline\n  health\n"
+                                    :path          "./dist/index.js"
+                                    :allowed_hosts ["https://API.example.com/" "https://api.example.com"])
+                          {"dist/index.js" "B"})
+        (write-app-files! dump-dir "no-hosts"
+                          (app-yaml "qZrj7PDuz3vSWYYi0QFhf" "no-hosts" :allowed_hosts nil)
+                          {"dist/index.js" "C"})
+        (import! dump-dir)
+        (is (=? {:name          "Sales"
+                 :description   "Pipeline health"
+                 :bundle_path   "dist/index.js"
+                 :allowed_hosts ["https://api.example.com"]}
+                (t2/select-one :model/DataApp :entity_id "qZrj7PDuz3vSWYYi0QFhe")))
+        (is (= "B" (bundle-text (t2/select-one :model/DataApp :entity_id "qZrj7PDuz3vSWYYi0QFhe"))))
+        (is (= [] (t2/select-one-fn :allowed_hosts :model/DataApp :entity_id "qZrj7PDuz3vSWYYi0QFhf")))))))
+
 (deftest export-includes-data-apps-test
   (mt/with-temp [:model/DataApp {app-entity-id :entity_id} {}]
     (is (some #(= [:model/DataApp app-entity-id] (serialization/key-of %))

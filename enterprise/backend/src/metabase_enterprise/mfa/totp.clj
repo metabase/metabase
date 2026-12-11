@@ -60,7 +60,7 @@
 (defn current-time-step
   "The current 30-second time-step counter."
   []
-  (quot (quot (System/currentTimeMillis) 1000) time-step-seconds))
+  (quot (u/now-epoch-seconds) time-step-seconds))
 
 (defn code-for-unix-time
   "TOTP code for `secret` at a given absolute `unix-seconds`. Exposed mainly for deterministic tests."
@@ -70,7 +70,7 @@
 (defn generate-code
   "Current TOTP code for `secret` (for tests and enrollment-confirmation helpers)."
   ^String [^String secret]
-  (code-for-unix-time secret (quot (System/currentTimeMillis) 1000)))
+  (code-for-unix-time secret (u/now-epoch-seconds)))
 
 (defn- code-matches-step?
   "Constant-time comparison of `code` against the TOTP for `secret` at `step`."

@@ -631,3 +631,58 @@ describe("issue 53036", () => {
     });
   });
 });
+
+describe("issue 83209", () => {
+  const JOIN_ALIAS = "Orders - Product";
+
+  const questionDetails: StructuredQuestionDetails = {
+    name: "Orders + Orders",
+    query: {
+      "source-table": ORDERS_ID,
+      joins: [
+        {
+          fields: "all",
+          alias: JOIN_ALIAS,
+          "source-table": ORDERS_ID,
+          strategy: "left-join",
+          condition: [
+            "=",
+            ["field", ORDERS.PRODUCT_ID, null],
+            ["field", ORDERS.PRODUCT_ID, { "join-alias": JOIN_ALIAS }],
+          ],
+        },
+      ],
+    },
+  };
+
+  beforeEach(() => {
+    H.restore();
+    cy.signInAsAdmin();
+  });
+
+  it("should keep space between column names and the right edge of column picker rows (metabase#83209)", () => {
+    H.createQuestion(questionDetails).then(({ body: card }) =>
+      H.createQuestion(
+        {
+          name: "Nested question",
+          query: { "source-table": `card__${card.id}` },
+        },
+        { visitQuestion: true },
+      ),
+    );
+    H.openNotebook();
+    H.getNotebookStep("data").findByTestId("fields-picker").click();
+
+    H.popover()
+      .findAllByRole("option")
+      .each(($option) => {
+        cy.wrap($option)
+          .findByText(String($option.attr("aria-label")))
+          .should(($title) => {
+            const optionRight = $option[0].getBoundingClientRect().right;
+            const titleRight = $title[0].getBoundingClientRect().right;
+            expect(optionRight - titleRight).to.be.at.least(4);
+          });
+      });
+  });
+});

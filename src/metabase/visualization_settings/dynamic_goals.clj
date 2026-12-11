@@ -63,7 +63,7 @@
                                           "too-many-sources"]]]
    [:data       {:optional true} [:maybe [:map {:closed true}
                                           [:cols {:optional true}
-                                           [:maybe [:sequential :metabase.legacy-mbql.schema/legacy-column-metadata]]]
+                                           [:maybe [:sequential [:map {:closed true} [:name :string]]]]]
                                           [:rows {:optional true}
                                            [:maybe [:sequential [:sequential ms/FieldValue]]]]]]]])
 
@@ -87,13 +87,9 @@
 
 (defn shown-goal-values
   "Like [[goal-values]], minus the goals a chart with `display` doesn't show: settings another display owns, and
-  goals a toggle hides. Nothing renders those, so nothing needs to run the queries behind them. Toggles come from
-  `effective-settings`, which defaults to `viz-settings`: reading one half of a card+dashcard pair has to consult the
-  merge, since either half can flip `graph.show_goal`."
-  ([display viz-settings]
-   (shown-goal-values display viz-settings viz-settings))
-  ([display viz-settings effective-settings]
-   (values-in viz-settings (shown-goal-settings display effective-settings))))
+  goals a toggle hides. Nothing renders those, so nothing needs to run the queries behind them."
+  [display viz-settings]
+  (values-in viz-settings (shown-goal-settings display viz-settings)))
 
 (defn- update-values-in
   [viz-settings settings f]
@@ -182,8 +178,8 @@
 
 ;; keep in sync with `getDashcardGoalCard` in data-fetching.ts, which prefetches the goal values of a dashcard
 (defn goal-scope
-  "The chart `card` draws on `dashcard` (nil for a card on its own): its `:display`, the `:viz-settings` maps holding
-  its goals, and the `:effective-settings` their toggles are read from. Nil when `card` is a series card of the
+  "The chart `card` draws on `dashcard` (nil for a card on its own): its `:display`, and the `:effective-settings` its
+  goals and their toggles are read from, where the dashcard's settings win. Nil when `card` is a series card of the
   dashcard, which draws no goals."
   [card dashcard]
   (let [dash-viz (:visualization_settings dashcard)
@@ -198,14 +194,11 @@
             dash-viz                   (dissoc dash-viz :visualization)]
         ;; the FE draws a visualizer without a display as a bar chart
         {:display            (or display :bar)
-         :viz-settings       [settings dash-viz]
          :effective-settings (merge settings dash-viz)})
 
       :else
-      (let [card-viz (:visualization_settings card)]
-        {:display            (:display card)
-         :viz-settings       [card-viz dash-viz]
-         :effective-settings (merge card-viz dash-viz)}))))
+      {:display            (:display card)
+       :effective-settings (merge (:visualization_settings card) dash-viz)})))
 
 (defn describe-goal-source
   "`card 1, column total` for a goal referencing another entity's column (`entity-type` set), `column total` for one
@@ -319,8 +312,9 @@
 
 (defn resolve-drawn-goals
   "Resolve the goals `card` draws on `dashcard` (see [[goal-scope]]) against `goal-values`, in every
-  settings map a renderer reads them from. Returns `[card dashcard data]`; goals the chart doesn't draw are left as
-  stored."
+  settings map a renderer reads them from. Unless the dashcard is a visualizer, the returned card also carries the
+  dashcard's settings for the goals it draws, for renderers that read only the card. Returns `[card dashcard data]`;
+  goals the chart doesn't draw are left as stored."
   [card dashcard data goal-values]
   (if-let [{:keys [display effective-settings]} (goal-scope card dashcard)]
     (let [resolve-fn  #(resolve-dynamic-goals display % goal-values effective-settings)
@@ -328,9 +322,13 @@
                         (cond-> m
                           (get-in m path) (update-in path resolve-fn)))
           ;; a visualizer's chart reads its goals from neither the card's settings nor the result's merge of them
-          visualizer? (some? (visualizer-chart dashcard))]
+          visualizer? (some? (visualizer-chart dashcard))
+          ;; the static gauge reads only the card's settings
+          shadowing   (select-keys (:visualization_settings dashcard)
+                                   (keys (shown-goal-settings display effective-settings)))]
       [(cond-> card
-         (not visualizer?) (resolve-in [:visualization_settings]))
+         (and (not visualizer?) (seq shadowing)) (update :visualization_settings merge shadowing)
+         (not visualizer?)                       (resolve-in [:visualization_settings]))
        (some-> dashcard
                (resolve-in [:visualization_settings])
                (resolve-in (into [:visualization_settings] visualizer-settings-path)))
@@ -356,15 +354,13 @@
   `data`, as distinct `{:setting :reason :entity-type :entity-id :column}` maps. A visualizer's column-name goals are
   skipped: its chart reads columns merged from several cards, not `data`'s."
   [card dashcard data goal-values]
-  (when-let [{:keys [display viz-settings effective-settings]} (goal-scope card dashcard)]
+  (when-let [{:keys [display effective-settings]} (goal-scope card dashcard)]
     (let [check-columns? (nil? (visualizer-chart dashcard))]
       (into []
-            (comp (mapcat (fn [viz]
-                            (for [[setting kind] (shown-goal-settings display effective-settings)
-                                  goal-value     (values-in viz {setting kind})]
-                              [setting goal-value])))
-                  (keep (fn [[setting goal-value]]
+            (comp (keep (fn [[setting goal-value]]
                           (some-> (goal-failure goal-value goal-values data check-columns?)
                                   (assoc :setting setting))))
                   (distinct))
-            viz-settings))))
+            (for [[setting kind] (shown-goal-settings display effective-settings)
+                  goal-value     (values-in effective-settings {setting kind})]
+              [setting goal-value])))))

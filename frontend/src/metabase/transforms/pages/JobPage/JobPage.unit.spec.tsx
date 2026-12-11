@@ -77,7 +77,7 @@ describe("JobPage", () => {
     expect(
       screen.queryByText("There are no transforms for this job."),
     ).not.toBeInTheDocument();
-    expect(screen.getByTestId("run-button")).toBeDisabled();
+    expect(screen.getByLabelText("Tags")).toBeDisabled();
 
     act(() => {
       jest.advanceTimersByTime(TRANSFORMS_DELAY);
@@ -87,7 +87,7 @@ describe("JobPage", () => {
     expect(
       await screen.findByText("There are no transforms for this job."),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("run-button")).toBeEnabled();
+    expect(screen.getByLabelText("Tags")).toBeEnabled();
   });
 });
 

@@ -1,51 +1,91 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
+import {
+  setupListDataAppsEndpoint,
+  setupListDataAppsEndpointWithError,
+} from "__support__/server-mocks";
 import { createMockSettingsState, createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { act, renderWithProviders, screen, within } from "__support__/ui";
+import { waitForRequestsToSettle } from "__support__/utils";
+import * as Analytics from "metabase/analytics";
 import { Route } from "metabase/router";
-import { createMockDataApp } from "metabase-types/api/mocks";
+import type { DataApp, Settings } from "metabase-types/api";
+import { createMockDataApp, createMockUser } from "metabase-types/api/mocks";
 
 import { DataAppsNavbarSection } from "./DataAppsNavbarSection";
 
+const GUIDE_TITLE = "How to build a data app";
+
+type SetupOpts = {
+  apps?: DataApp[];
+  hasListError?: boolean;
+  isAdmin?: boolean;
+  settings?: Partial<Settings>;
+  responseDelay?: number;
+};
+
+function setup({
+  apps = [],
+  hasListError = false,
+  isAdmin = false,
+  settings,
+  responseDelay,
+}: SetupOpts) {
+  if (hasListError) {
+    setupListDataAppsEndpointWithError();
+  } else {
+    setupListDataAppsEndpoint(apps, responseDelay);
+  }
+  const onItemSelect = jest.fn<void, []>();
+  // metabase/analytics is mocked for every test in frontend/test/__support__/mocks.js
+  const trackSimpleEvent = jest.mocked(Analytics.trackSimpleEvent);
+  trackSimpleEvent.mockClear();
+
+  const { router } = renderWithProviders(
+    <Route
+      path="*"
+      element={<DataAppsNavbarSection onItemSelect={onItemSelect} />}
+    />,
+    {
+      withRouter: true,
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: isAdmin }),
+        settings: createMockSettingsState(settings),
+      }),
+    },
+  );
+
+  return { onItemSelect, router, trackSimpleEvent };
+}
+
 describe("DataAppsNavbarSection", () => {
-  it("does not show apps section when there are no data apps", async () => {
-    fetchMock.get("path:/api/ee/apps", []);
+  it("does not show the section to a non-admin when there are no data apps", async () => {
+    setup({ apps: [] });
 
-    renderWithProviders(<DataAppsNavbarSection onItemSelect={jest.fn()} />);
+    await waitForRequestsToSettle();
 
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("heading", { name: "Data apps" }),
-      ).not.toBeInTheDocument(),
-    );
+    expect(
+      screen.queryByRole("heading", { name: "Data apps" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows every enabled, current data app as a link", async () => {
-    fetchMock.get("path:/api/ee/apps", [
-      createMockDataApp({ slug: "gizmo", name: "Gizmo" }),
-      createMockDataApp({ slug: "gadget", name: "Gadget" }),
-      createMockDataApp({
-        slug: "disabled",
-        name: "Disabled",
-        enabled: false,
-      }),
-      createMockDataApp({
-        slug: "outdated",
-        name: "Outdated",
-        outdated: true,
-      }),
-    ]);
-
-    const onItemSelect = jest.fn();
-
-    renderWithProviders(
-      <Route
-        path="/"
-        element={<DataAppsNavbarSection onItemSelect={onItemSelect} />}
-      />,
-      { withRouter: true },
-    );
+    const { onItemSelect } = setup({
+      apps: [
+        createMockDataApp({ slug: "gizmo", name: "Gizmo" }),
+        createMockDataApp({ slug: "gadget", name: "Gadget" }),
+        createMockDataApp({
+          slug: "disabled",
+          name: "Disabled",
+          enabled: false,
+        }),
+        createMockDataApp({
+          slug: "outdated",
+          name: "Outdated",
+          outdated: true,
+        }),
+      ],
+    });
 
     expect(
       await screen.findByRole("heading", { name: "Data apps" }),
@@ -55,9 +95,7 @@ describe("DataAppsNavbarSection", () => {
     expect(gizmoLink).toHaveAttribute("href", "/apps/gizmo");
     expect(gizmoLink).toHaveAttribute("target", "_blank");
 
-    expect(
-      within(gizmoLink).getByRole("img", { name: "app icon" }),
-    ).toBeInTheDocument();
+    expect(within(gizmoLink).getByLabelText("app icon")).toBeInTheDocument();
 
     expect(screen.getByRole("link", { name: /Gadget/ })).toHaveAttribute(
       "href",
@@ -76,32 +114,98 @@ describe("DataAppsNavbarSection", () => {
     expect(
       screen.queryByRole("link", { name: /Disabled|Outdated/ }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: GUIDE_TITLE }),
+    ).not.toBeInTheDocument();
   });
 
   it("links to the site-url origin when apps are served cross-origin", async () => {
-    fetchMock.get("path:/api/ee/apps", [
-      createMockDataApp({ slug: "gizmo", name: "Gizmo" }),
-    ]);
-
-    renderWithProviders(
-      <Route
-        path="/"
-        element={<DataAppsNavbarSection onItemSelect={jest.fn()} />}
-      />,
-      {
-        withRouter: true,
-        storeInitialState: createMockState({
-          settings: createMockSettingsState({
-            "isolated-origin": "https://apps.example.com",
-            "site-url": "https://mb.example.com",
-          }),
-        }),
+    setup({
+      apps: [createMockDataApp({ slug: "gizmo", name: "Gizmo" })],
+      settings: {
+        "isolated-origin": "https://apps.example.com",
+        "site-url": "https://mb.example.com",
       },
-    );
+    });
 
     expect(await screen.findByRole("link", { name: /Gizmo/ })).toHaveAttribute(
       "href",
       "https://mb.example.com/apps/gizmo",
     );
+  });
+
+  it.each([
+    { scenario: "there are no data apps", opts: { apps: [] } },
+    {
+      scenario: "no data app can be opened",
+      opts: { apps: [createMockDataApp({ enabled: false })] },
+    },
+    { scenario: "the data apps fail to load", opts: { hasListError: true } },
+  ])("shows a Guide item to an admin when $scenario", async ({ opts }) => {
+    const { onItemSelect, router, trackSimpleEvent } = setup({
+      ...opts,
+      isAdmin: true,
+    });
+
+    const guideLink = await screen.findByRole("link", { name: /Guide/ });
+    expect(guideLink).toHaveAttribute("href", "/data-apps");
+    expect(
+      screen.queryByRole("link", { name: GUIDE_TITLE }),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(guideLink);
+
+    expect(router?.location.pathname).toBe("/data-apps");
+    expect(onItemSelect).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_app_guide_opened",
+      triggered_from: "nav-item",
+    });
+  });
+
+  it("shows a guide link beside the heading to an admin when there are data apps", async () => {
+    const { onItemSelect, router, trackSimpleEvent } = setup({
+      apps: [createMockDataApp({ slug: "gizmo", name: "Gizmo" })],
+      isAdmin: true,
+    });
+
+    const guideLink = await screen.findByRole("link", { name: GUIDE_TITLE });
+    expect(guideLink).toHaveAttribute("href", "/data-apps");
+    expect(
+      screen.queryByRole("link", { name: /Guide/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("button", { name: /Data apps/ })).queryByRole(
+        "link",
+      ),
+    ).not.toBeInTheDocument();
+
+    act(() => guideLink.focus());
+    await userEvent.keyboard("{Enter}");
+
+    expect(router?.location.pathname).toBe("/data-apps");
+    expect(screen.getByRole("link", { name: /Gizmo/ })).toBeInTheDocument();
+    expect(onItemSelect).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_app_guide_opened",
+      triggered_from: "nav-heading",
+    });
+  });
+
+  it("does not show the Guide item to an admin while the data apps load", async () => {
+    setup({
+      apps: [createMockDataApp({ slug: "gizmo", name: "Gizmo" })],
+      isAdmin: true,
+      responseDelay: 50,
+    });
+
+    expect(
+      screen.queryByRole("link", { name: /Guide/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: /Gizmo/ }),
+    ).toBeInTheDocument();
   });
 });

@@ -1,0 +1,28 @@
+databaseChangeLog:
+  - changeSet:
+      id: u4n59d
+      author: ranquild
+      comment: Index collections by worktree and is_remote_synced, for remote sync's reads of the synced ones
+      changes:
+        - createIndex:
+            tableName: collection
+            indexName: idx_collection_worktree_id_is_remote_synced
+            columns:
+              - column:
+                  name: worktree_id
+              - column:
+                  name: is_remote_synced
+
+  - changeSet:
+      id: d9g3sm
+      author: ranquild
+      comment: Index collections by worktree and namespace, for remote sync's reads of the synced ones
+      changes:
+        - createIndex:
+            tableName: collection
+            indexName: idx_collection_worktree_id_namespace
+            columns:
+              - column:
+                  name: worktree_id
+              - column:
+                  name: namespace

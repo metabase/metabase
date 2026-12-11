@@ -1,6 +1,1 @@
-export {
-  DataAppBuildDocsLink,
-  DataAppBuildGuide,
-  getDataAppsIntroDescription,
-  getDataAppsIntroTitle,
-} from "./DataAppBuildGuide";
+export { DataAppBuildGuide } from "./DataAppBuildGuide";

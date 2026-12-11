@@ -78,6 +78,7 @@ describe("QuestionSharingMenu > Enterprise", () => {
         isPublicSharingEnabled: true,
         canManageSubscriptions: false,
         hasPublicLink: false,
+        isEnterprise: true,
       });
       const sharingButton = screen.getByTestId("sharing-menu-button");
 
@@ -165,6 +166,25 @@ describe("QuestionSharingMenu > Enterprise", () => {
           "express:/api/public-link-refusal/:model/:id",
         ),
       ).toHaveLength(0);
+    });
+
+    it("keeps the Embed option for a question in a read-only remote-synced collection (metabase#72752)", async () => {
+      await setupQuestionSharingMenu({
+        isAdmin: true,
+        isEmbeddingEnabled: true,
+        isEnterprise: true,
+        question: {
+          can_write: false,
+          collection: createMockCollection({
+            id: 199,
+            name: "Test Synced Collection",
+            is_remote_synced: true,
+          }),
+        },
+      });
+      await openMenu();
+
+      expect(screen.getByRole("button", { name: /Embed/ })).toBeInTheDocument();
     });
 
     it("should not allow sharing instance analytics question", async () => {

@@ -1,6 +1,13 @@
 import fetchMock from "fetch-mock";
 
-import { setupGoalSourceResultsEndpoint } from "__support__/server-mocks";
+import {
+  setupEmbedCardGoalSourceResultsEndpoint,
+  setupEmbedDashcardGoalSourceResultsEndpoint,
+  setupGoalSourceResultsEndpoint,
+  setupPublicCardGoalSourceResultsEndpoint,
+  setupPublicDashcardGoalSourceResultsEndpoint,
+  setupPublicDocumentCardGoalSourceResultsEndpoint,
+} from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
 import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
 import type {
@@ -63,7 +70,10 @@ describe("useGoalSourceResults", () => {
   });
 
   it("gets the results of a public question from its goal values route", async () => {
-    fetchMock.get("path:/api/public/card/public-uuid/goal-values", RESULTS);
+    setupPublicCardGoalSourceResultsEndpoint({
+      uuid: "public-uuid",
+      response: RESULTS,
+    });
 
     setup({ scope: { type: "public-card", uuid: "public-uuid" } });
 
@@ -74,10 +84,12 @@ describe("useGoalSourceResults", () => {
   });
 
   it("gets the results of a public dashcard from its goal values route", async () => {
-    fetchMock.get(
-      "path:/api/public/dashboard/public-uuid/dashcard/2/card/1/goal-values",
-      RESULTS,
-    );
+    setupPublicDashcardGoalSourceResultsEndpoint({
+      uuid: "public-uuid",
+      dashcardId: 2,
+      cardId: 1,
+      response: RESULTS,
+    });
 
     setup({
       scope: {
@@ -95,10 +107,11 @@ describe("useGoalSourceResults", () => {
   });
 
   it("gets the results of a public document card from its goal values route", async () => {
-    fetchMock.get(
-      "path:/api/public/document/public-uuid/card/1/goal-values",
-      RESULTS,
-    );
+    setupPublicDocumentCardGoalSourceResultsEndpoint({
+      uuid: "public-uuid",
+      cardId: 1,
+      response: RESULTS,
+    });
 
     setup({
       scope: { type: "public-document-card", uuid: "public-uuid", cardId: 1 },
@@ -111,7 +124,10 @@ describe("useGoalSourceResults", () => {
   });
 
   it("gets the results of an embedded question from its goal values route", async () => {
-    fetchMock.get("path:/api/embed/card/embed-token/goal-values", RESULTS);
+    setupEmbedCardGoalSourceResultsEndpoint({
+      token: "embed-token",
+      response: RESULTS,
+    });
 
     setup({ scope: { type: "embed-card", token: "embed-token" } });
 
@@ -122,10 +138,12 @@ describe("useGoalSourceResults", () => {
   });
 
   it("gets the results of an embedded dashcard from its goal values route", async () => {
-    fetchMock.get(
-      "path:/api/embed/dashboard/embed-token/dashcard/2/card/1/goal-values",
-      RESULTS,
-    );
+    setupEmbedDashcardGoalSourceResultsEndpoint({
+      token: "embed-token",
+      dashcardId: 2,
+      cardId: 1,
+      response: RESULTS,
+    });
 
     setup({
       scope: {

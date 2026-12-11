@@ -33,7 +33,7 @@ e2e/test/scenarios/embedding @metabase/embedding
 e2e/embedding-sdk-host-apps @metabase/embedding
 
 # @metabase/tech-writers
-docs @metabase/tech-writers
+/docs/ @metabase/tech-writers
 docs/developers-guide # exclude from tech-writer ownership
 docs/api.html # auto-generated
 docs/api.json # auto-generated

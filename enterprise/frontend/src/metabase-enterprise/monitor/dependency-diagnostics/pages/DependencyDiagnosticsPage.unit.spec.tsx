@@ -171,6 +171,28 @@ describe("DependencyDiagnosticsPage", () => {
       const sidebarRegion = await screen.findByTestId("monitor-sidebar-region");
       expect(sidebarRegion).toHaveTextContent("Question 1");
     });
+
+    it("removes row highlight after closing sidebar", async () => {
+      setup({ nodes: CARD_NODES });
+
+      const list = await screen.findByRole("treegrid");
+      await userEvent.click(await within(list).findByText("Question 1"));
+      const sidebar = await screen.findByTestId("dependency-list-sidebar");
+      const row = within(list).getByRole("row", { name: /Question 1/ });
+      expect(row).toHaveAttribute("data-keyboard-active", "true");
+
+      await userEvent.click(
+        within(sidebar).getByRole("button", { name: "Close" }),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("dependency-list-sidebar"),
+        ).not.toBeInTheDocument(),
+      );
+      expect(row).not.toHaveAttribute("data-keyboard-active");
+      expect(row).toHaveAttribute("aria-selected", "false");
+    });
   });
 
   describe("URL parameters", () => {

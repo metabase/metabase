@@ -225,9 +225,11 @@ const PivotTableInner = forwardRef<HTMLDivElement, VisualizationProps>(
         setHeaderWidths(newColumnWidths);
 
         if (!_.isEqual(newColumnWidths, columnWidthSettings)) {
-          onUpdateVisualizationSettings({
-            "pivot_table.column_widths": newColumnWidths,
-          });
+          onUpdateVisualizationSettings(
+            { "pivot_table.column_widths": newColumnWidths },
+            undefined,
+            { isAutomatic: true },
+          );
         }
       }
     }, [

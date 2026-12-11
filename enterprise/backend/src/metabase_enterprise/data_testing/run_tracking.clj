@@ -13,6 +13,7 @@
    [metabase.task.core :as task]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
@@ -26,31 +27,55 @@
   (atom #{}))
 
 (mu/defn start-run! :- ::data-testing.schema/data-test-run
-  "Create a started run of the `test-type` test `test-id`, publish the start event of `test-type`, and register the run
-  as owned by this process."
+  "Create a started run of the `test-type` test `test-id` that reads `database-id`, publish the start event of
+  `test-type`, and register the run as owned by this process."
   ([test-type :- ::data-testing.schema/test-type
     test-id   :- ms/PositiveInt]
    (start-run! test-type test-id nil))
   ([test-type    :- ::data-testing.schema/test-type
     test-id      :- ms/PositiveInt
     initiated-by :- [:maybe ::lib.schema.id/user]]
-   (let [run (data-testing.models.data-test-run/start-data-test-run! test-type test-id initiated-by)]
+   (start-run! test-type test-id initiated-by nil))
+  ([test-type    :- ::data-testing.schema/test-type
+    test-id      :- ms/PositiveInt
+    initiated-by :- [:maybe ::lib.schema.id/user]
+    database-id  :- [:maybe ::lib.schema.id/database]]
+   (let [run (data-testing.models.data-test-run/start-data-test-run! test-type test-id initiated-by database-id)]
      (events/publish-event! (get-in (data-testing.test-type/spec test-type) [:run-topics :start])
                             (-> {:object run}
                                 (m/assoc-some :user-id initiated-by)))
      (swap! active-runs conj (:id run))
      run)))
 
-(mu/defn finish-run!
-  "Finish `run-id` if it is still started, then release this process's ownership.
-
-  The status guard prevents a late completion from overwriting a timeout assigned by the cluster reaper."
-  [run-id :- ms/PositiveInt
-   status :- ::data-testing.schema/run-status]
-  (try
-    (data-testing.models.data-test-run/finish-data-test-run! run-id status)
-    (finally
-      (swap! active-runs disj run-id))))
+(defn finish-run!
+  "Finish a still-started run with its status and available result. Release this process's ownership even if the
+  write fails."
+  ([run-id status]
+   (finish-run! run-id status nil))
+  ([run-id status result]
+   ;; no schema on the arguments: ownership is released whatever was passed
+   (try
+     (let [storable (when (mr/validate ::data-testing.schema/stored-run-result result)
+                      result)]
+       (when (and result (not storable))
+         (log/warnf "Not storing the result of test run %s: it is not a stored run result" run-id))
+       (try
+         (data-testing.models.data-test-run/finish-data-test-run! run-id status storable)
+         (catch InterruptedException e
+           (throw e))
+         (catch Throwable e
+           (when-not storable
+             (throw e))
+           (let [finished (data-testing.models.data-test-run/finish-data-test-run! run-id status nil)]
+             ;; only the error type is logged: the message can quote row values
+             (log/warnf (if (pos? finished)
+                          "Failed to store the result of test run %s, finished the run without it: %s"
+                          "Writing the result of test run %s threw, and the run was already finished or timed out: %s")
+                        run-id
+                        (or (:type (ex-data e)) (class e)))
+             finished))))
+     (finally
+       (swap! active-runs disj run-id)))))
 
 (mu/defn start-suite-run! :- ::data-testing.schema/test-suite-run
   "Create a started run of the suite `suite-id`, publish its start event, and register the run as owned by this
@@ -81,7 +106,7 @@
   (when (seq run-ids)
     (data-testing.db/heartbeat-started-runs! :model/DataTestRun run-ids)))
 
-(defn- call-or-log-failure
+(defn call-or-log-failure
   "Call `thunk` and return its value. When `thunk` throws, log the throwable as a failure to `what`, a verb phrase such
   as \"reap test runs\", and return nil, so that the caller goes on with its other work. An `InterruptedException` is
   rethrown, so that the thread can be stopped."

@@ -327,15 +327,18 @@
   `stages`. `-1` = the last stage, `-2` = the penultimate stage, etc."
   [query        :- ::legacy-or-mbql5-query
    stage-number :- :int]
-  (let [{:keys [stages]} (pipeline query)
-        stage-number'    (if (neg? stage-number)
-                           (+ (count stages) stage-number)
-                           stage-number)]
-    (when (or (>= stage-number' (count stages))
-              (neg? stage-number'))
-      (throw (ex-info (i18n/tru "Stage {0} does not exist" stage-number)
-                      {:num-stages (count stages)})))
-    stage-number'))
+  (let [{:keys [stages], :as q} (pipeline query)]
+    (when (contains? q :set-operation)
+      (throw (ex-info (i18n/tru "Can''t apply a pipeline operation to a set-operation query. Wrap it as a CTE first.")
+                      {:query q})))
+    (let [stage-number' (if (neg? stage-number)
+                          (+ (count stages) stage-number)
+                          stage-number)]
+      (when (or (>= stage-number' (count stages))
+                (neg? stage-number'))
+        (throw (ex-info (i18n/tru "Stage {0} does not exist" stage-number)
+                        {:num-stages (count stages)})))
+      stage-number')))
 
 (mu/defn previous-stage-number :- [:maybe [:int {:min 0}]]
   "The index of the previous stage, if there is one. `nil` if there is no previous stage."

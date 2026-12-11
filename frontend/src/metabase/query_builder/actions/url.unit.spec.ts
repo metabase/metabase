@@ -13,6 +13,7 @@ import {
 } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import type { DraftQuestionBuilder } from "metabase/metadata-store";
+import type { QueryBuilderState } from "metabase/redux/store";
 import {
   type NavigateOptions,
   type To,
@@ -114,7 +115,7 @@ function dispatchedSetCurrentState(dispatch: jest.Mock) {
 type SetupOpts = {
   question: Question;
   options?: UpdateUrlOptions;
-  currentState?: { card: Card; cardId?: number; serializedCard: string } | null;
+  currentState?: QueryBuilderState["currentState"];
 };
 
 async function setup({
@@ -170,6 +171,7 @@ describe("QB Actions > updateUrl (navigation producer contract)", () => {
       card: question.card(),
       cardId: question.id(),
       objectId: undefined,
+      questionVisitId: expect.any(String),
     });
   });
 
@@ -181,7 +183,7 @@ describe("QB Actions > updateUrl (navigation producer contract)", () => {
       await setup({
         question,
         options: { dirty: false },
-        currentState: { card: question.card(), serializedCard: "" },
+        currentState: { card: question.card() },
       });
 
       expect(getDispatchedNavigation()?.method).toBe("replace");
@@ -206,7 +208,7 @@ describe("QB Actions > updateUrl (navigation producer contract)", () => {
       await setup({
         question,
         options: { dirty: false, replaceState: false },
-        currentState: { card: question.card(), serializedCard: "" },
+        currentState: { card: question.card() },
       });
 
       expect(getDispatchedNavigation()?.method).toBe("push");
@@ -241,7 +243,7 @@ describe("QB Actions > updateUrl (navigation producer contract)", () => {
     const { dispatch } = await setup({
       question,
       options: { dirty: false },
-      currentState: { card: question.card(), serializedCard: "" },
+      currentState: { card: question.card() },
     });
 
     expect(getDispatchedNavigation()).toBeNull();
@@ -264,6 +266,7 @@ describe("QB Actions > updateUrl (navigation producer contract)", () => {
         card: question.card(),
         cardId: question.id(),
         objectId: undefined,
+        questionVisitId: expect.any(String),
         preserveNavbarState: true,
       });
     });

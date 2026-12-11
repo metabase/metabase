@@ -363,9 +363,6 @@ describe("issue 28106", () => {
     cy.signInAsAdmin();
 
     H.resyncDatabase({ dbId: WRITABLE_DB_ID });
-
-    cy.intercept("GET", "/api/collection/root").as("getRootCollection");
-    cy.intercept("GET", "/api/collection/tree**").as("getTree");
   });
 
   it(
@@ -373,7 +370,6 @@ describe("issue 28106", () => {
     { tags: "@external" },
     () => {
       H.startNewQuestion();
-      cy.wait(["@getRootCollection", "@getTree"]);
 
       H.miniPickerBrowseAll().click();
       H.entityPickerModal().within(() => {
@@ -498,7 +494,7 @@ describe("issue 32252", () => {
 });
 
 function moveToCollection(collection: string) {
-  cy.intercept("GET", "/api/collection/tree**").as("updateCollectionTree");
+  cy.intercept("PUT", "/api/card/*").as("updateCard");
 
   H.openQuestionActions();
   H.popover().findByTextEnsureVisible("Move").click();
@@ -506,7 +502,7 @@ function moveToCollection(collection: string) {
   H.entityPickerModal().within(() => {
     cy.findByText(collection).click();
     cy.button("Move").click();
-    cy.wait("@updateCollectionTree");
+    cy.wait("@updateCard");
   });
 }
 

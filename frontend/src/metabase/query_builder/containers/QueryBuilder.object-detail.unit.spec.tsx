@@ -221,6 +221,66 @@ function getJoinedOrdersDataset(query: unknown) {
   });
 }
 
+const ORDERS_WITH_PRODUCTS_COLUMNS: DatasetColumn[] = [
+  ...ORDERS_COLUMNS,
+  createProductsIdDatasetColumn({
+    name: "ID_2",
+    display_name: "Products → ID",
+    field_ref: ["field", PRODUCTS.ID, { "join-alias": "Products" }],
+  }),
+  JOINED_COLUMNS[0],
+];
+
+function createOrderWithProductRow(
+  orderId: number,
+  productId: number,
+  productTitle: string,
+): RowValue[] {
+  const [id, userId, , ...values] = createOrderRow(orderId, 2);
+  return [id, userId, productId, ...values, productId, productTitle];
+}
+
+const ORDERS_WITH_PRODUCTS_ROWS: RowValue[][] = [
+  createOrderWithProductRow(5, 14, "Awesome Concrete Shoes"),
+  createOrderWithProductRow(6, 123, "Mediocre Wooden Bench"),
+  createOrderWithProductRow(7, 105, "Fantastic Wool Shirt"),
+];
+
+const ORDERS_WITH_PRODUCTS_DATASET = createMockDataset({
+  database_id: SAMPLE_DB_ID,
+  status: "completed",
+  row_count: ORDERS_WITH_PRODUCTS_ROWS.length,
+  data: {
+    cols: ORDERS_WITH_PRODUCTS_COLUMNS,
+    rows: ORDERS_WITH_PRODUCTS_ROWS,
+  },
+});
+
+const ORDERS_WITH_PRODUCTS_CARD_HIDING_ORDERS_ID = createMockUnsavedCard({
+  display: "table",
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          joins: [
+            {
+              source: { type: "table", id: PRODUCTS_ID },
+              strategy: "left-join",
+            },
+          ],
+        },
+      ],
+    }),
+  ),
+  visualization_settings: {
+    "table.columns": ORDERS_WITH_PRODUCTS_COLUMNS.map((column) => ({
+      name: column.name,
+      enabled: column.name !== "ID",
+    })),
+  },
+});
+
 function setupOrdersEndpoint() {
   // registered before `setup` does, so this route answers the runs
   fetchMock.post("path:/api/dataset", (call) =>
@@ -961,5 +1021,49 @@ describe("QueryBuilder > object detail", () => {
     );
     expect(lastRunFieldIds).not.toContain(ORDERS.ID);
     expect(lastRunFieldIds).toContain(ORDERS.USER_ID);
+  });
+
+  describe("joined primary key with hidden source primary key (metabase#51393)", () => {
+    it("opens clicked row from row shortcut", async () => {
+      const { router } = await setup({
+        card: ORDERS_WITH_PRODUCTS_CARD_HIDING_ORDERS_ID,
+        dataset: ORDERS_WITH_PRODUCTS_DATASET,
+      });
+      const table = await screen.findByTestId("table-root");
+      expect(within(table).getByText("Products → ID")).toBeInTheDocument();
+      expect(within(table).queryByText("ID")).not.toBeInTheDocument();
+
+      await userEvent.click(within(getRow(1)).getByTestId("detail-shortcut"));
+
+      const detail = await screen.findByTestId("object-detail");
+      expect(
+        within(detail).getByRole("heading", { name: "Mediocre Wooden Bench" }),
+      ).toBeInTheDocument();
+      expect(getRow(1)).toHaveClass("active");
+      expect(new URLSearchParams(router.location.search).get("objectId")).toBe(
+        "6",
+      );
+    });
+
+    it("opens clicked row from View details", async () => {
+      const { router } = await setup({
+        card: ORDERS_WITH_PRODUCTS_CARD_HIDING_ORDERS_ID,
+        dataset: ORDERS_WITH_PRODUCTS_DATASET,
+      });
+      await screen.findByText("Fantastic Wool Shirt");
+
+      await userEvent.click(within(getCell(2, "SUBTOTAL")).getByText("37.65"));
+      const clickActions = await screen.findByTestId("click-actions-view");
+      await userEvent.click(within(clickActions).getByText("View details"));
+
+      const detail = await screen.findByTestId("object-detail");
+      expect(
+        within(detail).getByRole("heading", { name: "Fantastic Wool Shirt" }),
+      ).toBeInTheDocument();
+      expect(getRow(2)).toHaveClass("active");
+      expect(new URLSearchParams(router.location.search).get("objectId")).toBe(
+        "7",
+      );
+    });
   });
 });

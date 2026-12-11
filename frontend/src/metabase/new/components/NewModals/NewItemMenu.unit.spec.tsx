@@ -50,9 +50,9 @@ type SetupOpts = {
   databases?: Database[];
   hasModels?: boolean;
   canWrite?: boolean;
+  canCreateQueries?: boolean;
   isConfigured?: boolean;
   metabotPermissions?: Partial<UserMetabotPermissions>;
-  canCreateQueries?: boolean;
 };
 
 const SAMPLE_DATABASE = createSampleDatabase();
@@ -61,9 +61,9 @@ const COLLECTION = createMockCollection();
 async function setup({
   databases = [SAMPLE_DATABASE],
   canWrite = true,
+  canCreateQueries = true,
   isConfigured = true,
   metabotPermissions,
-  canCreateQueries = true,
 }: SetupOpts = {}) {
   const settings = mockSettings({
     "llm-metabot-configured?": isConfigured,
@@ -96,7 +96,7 @@ async function setup({
         currentUser: createMockUser({
           permissions: createMockUserPermissions({
             can_create_queries: canCreateQueries,
-            can_create_native_queries: true,
+            can_create_native_queries: canCreateQueries,
           }),
           can_write_any_collection: canWrite,
         }),
@@ -122,6 +122,20 @@ describe("NewItemMenu", () => {
     expect(screen.queryByText("Collection")).not.toBeInTheDocument();
     expect(screen.queryByText("Model")).not.toBeInTheDocument();
     expect(screen.queryByText("Action")).not.toBeInTheDocument();
+  });
+
+  it("offers only a dashboard to users without data permissions (metabase#22447)", async () => {
+    await setup({ canCreateQueries: false });
+
+    expect(
+      await screen.findByRole("menuitem", { name: /Dashboard/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Question/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /SQL query/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows AI exploration when NLQ access exists but AI is not configured", async () => {
@@ -223,6 +237,20 @@ describe("NewItemMenu", () => {
         await userEvent.click(await screen.findByText(itemName));
 
         expect(store.getState().app.isNavbarOpen).toBe(false);
+      },
+    );
+
+    it.each(["Question", "SQL query", "Document"])(
+      "keeps navbar open when %s is opened in new tab with modifier key",
+      async (itemName) => {
+        const { store } = await setup();
+        const user = userEvent.setup();
+
+        await user.keyboard("{Meta>}");
+        await user.click(await screen.findByText(itemName));
+        await user.keyboard("{/Meta}");
+
+        expect(store.getState().app.isNavbarOpen).toBe(true);
       },
     );
 

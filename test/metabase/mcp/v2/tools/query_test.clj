@@ -619,13 +619,13 @@
 
 (deftest ^:parallel native-query-rejection-test
   (mt/with-current-user (mt/user->id :rasta)
-    (let [sid (str (random-uuid))]
-      (testing "GHY-4142: a native stage is rejected up front with the execute_sql steer"
-        (is (= "\"Native queries are not supported here; use execute_sql instead.\""
-               (error-text (registry/call-tool execute-scope sid "execute_query"
-                                               {:query {:lib/type "mbql/query"
-                                                        :stages   [{:lib/type "mbql.stage/native"
-                                                                    :native   "SELECT 1"}]}}))))))))
+    (let [sid   (str (random-uuid))
+          query {:lib/type "mbql/query"
+                 :stages   [{:lib/type "mbql.stage/native", :native "SELECT 1"}]}]
+      (testing "native stages are rejected for both object and JSON-text inputs"
+        (doseq [value [query (json/encode query)]]
+          (is (= "\"Native queries are not supported here; use execute_sql instead.\""
+                 (error-text (registry/call-tool execute-scope sid "execute_query" {:query value})))))))))
 
 (deftest ^:parallel row-limit-validation-test
   (mt/with-current-user (mt/user->id :rasta)
@@ -1200,3 +1200,14 @@
                                                             (t2/query {:select [:no_such_column] :from [(t2/table-name :model/Field)]})))]
             (is (= {:result {:isError true :content [{:type "text" :text "Internal error"}]}}
                    (call! sid {:query_handle handle})))))))))
+
+(deftest execute-query-json-text-test
+  (mt/with-current-user (mt/user->id :rasta)
+    (mt/with-model-cleanup [:model/McpQueryHandle]
+      (let [sid   (str (random-uuid))
+            query (orders-query {:filters [["<=" {} (field-name-ref :orders :id) 3]]})
+            body  (payload (call! sid {:query (json/encode query)}))]
+        (is (= [1 2 3] (sort (row-ids body))))
+        (is (= 3 (:returned body)))
+        (is (= [1 2 3]
+               (sort (row-ids (payload (call! sid {:query_handle (:query_handle body)}))))))))))

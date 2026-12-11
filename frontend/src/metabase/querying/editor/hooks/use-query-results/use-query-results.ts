@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { useLatest } from "react-use";
 
 import { useLazyGetAdhocQueryQuery } from "metabase/api";
 import * as Lib from "metabase-lib";
@@ -7,7 +8,8 @@ import { normalizeParameters } from "metabase-lib/v1/parameters/utils/parameter-
 import type { Dataset, DatasetQuery } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import type { QueryEditorUiState } from "../../types";
+import type { QueryEditorUiState, SelectionRange } from "../../types";
+import { locationToPosition } from "../use-query-controls";
 
 export function useQueryResults(
   question: Question,
@@ -19,6 +21,7 @@ export function useQueryResults(
   const [runAdhocQuery, { isFetching: isRunning = false }] =
     useLazyGetAdhocQueryQuery();
   const abortRef = useRef<() => void>(undefined);
+  const uiStateRef = useLatest(uiState);
 
   const { rawSeries, isRunnable, isResultDirty } = useMemo(() => {
     const lastRunQuestion = lastRunQuery
@@ -50,7 +53,8 @@ export function useQueryResults(
   }, [question, lastRunResult, lastRunQuery]);
 
   const runQuery = async () => {
-    const lastRunQuery = question.datasetQuery();
+    const runQuestion = getQuestionToRun(question, uiState.selectionRange);
+    const lastRunQuery = runQuestion.datasetQuery();
     const shouldRunQuery = onRunQueryStart?.(lastRunQuery) !== false;
     if (!shouldRunQuery) {
       onChangeUiState({ ...uiState, lastRunResult: null, lastRunQuery });
@@ -58,14 +62,14 @@ export function useQueryResults(
     }
     const action = runAdhocQuery({
       ...lastRunQuery,
-      parameters: normalizeParameters(question.parameters()),
+      parameters: normalizeParameters(runQuestion.parameters()),
     });
     abortRef.current = action.abort;
     const { data, error } = await action;
     abortRef.current = undefined;
 
     const lastRunResult = data ?? (hasDataset(error) ? error.data : null);
-    onChangeUiState({ ...uiState, lastRunResult, lastRunQuery });
+    onChangeUiState({ ...uiStateRef.current, lastRunResult, lastRunQuery });
   };
 
   const cancelQuery = () => {
@@ -86,6 +90,28 @@ export function useQueryResults(
     runQuery,
     cancelQuery,
   };
+}
+
+function getQuestionToRun(
+  question: Question,
+  selectionRange: SelectionRange[],
+): Question {
+  const query = question.query();
+  if (!Lib.queryDisplayInfo(query).isNative) {
+    return question;
+  }
+  const text = Lib.rawNativeQuery(query);
+  const selectedText = selectionRange
+    .map(({ start, end }) =>
+      text.slice(
+        locationToPosition(text, start),
+        locationToPosition(text, end),
+      ),
+    )
+    .join("");
+  return selectedText
+    ? question.setQuery(Lib.withNativeQuery(query, selectedText))
+    : question;
 }
 
 function hasDataset(value: unknown): value is { data: Dataset } {

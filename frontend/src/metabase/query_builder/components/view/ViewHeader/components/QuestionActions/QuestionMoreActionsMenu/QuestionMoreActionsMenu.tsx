@@ -9,7 +9,7 @@ import {
   useUserAcknowledgement,
 } from "metabase/current-user";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { MODAL_TYPES } from "metabase/querying/constants";
 import { useDispatch, useSelector } from "metabase/redux";
 import type {
@@ -135,7 +135,7 @@ export const QuestionMoreActionsMenu = ({
         onClick={() => onOpenModal(MODAL_TYPES.CREATE_ALERT)}
       />
     ),
-    ...PLUGIN_MODERATION.useCardMenuItems(question.card(), reload),
+    ...PLUGIN_CONTENT_VERIFICATION.useCardMenuItems(question.card(), reload),
     hasCollectionPermissions && isModelOrMetric && hasDataPermissions && (
       <Menu.Item
         key="edit_definition"

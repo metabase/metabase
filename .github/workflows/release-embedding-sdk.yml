@@ -47,6 +47,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: release-embedding-sdk.yml
+
   # Gates the whole workflow: either a manual workflow_dispatch, or a merged
   # PR carrying the sdk-release-trigger label. Every other job depends
   # (directly or transitively) on this one, so if it's skipped the rest of
@@ -92,8 +99,8 @@ jobs:
   # which is exactly when send-slack-notification-failure needs it.
   build-release-scripts:
     name: Build release scripts
-    needs: prepare-release
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [prepare-release, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - build-release-scripts'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -114,9 +121,10 @@ jobs:
   send-slack-notification-start:
     name: "Send Slack notification: SDK release started"
     needs:
+      - runners
       - build-release-scripts
       - read-sdk-release-metadata
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - send-slack-notification-start'] }}
     timeout-minutes: 5
     outputs:
       slackMessageId: ${{ steps.send-slack-message-start.outputs.result }}
@@ -157,6 +165,7 @@ jobs:
   send-slack-notification-failure:
     name: "Send Slack notification: SDK release failed"
     needs:
+      - runners
       - build-release-scripts
       - read-sdk-release-metadata
       - send-slack-notification-start
@@ -166,7 +175,7 @@ jobs:
       - publish-npm
       - tag-latest
       - git-tag
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - send-slack-notification-failure'] }}
     timeout-minutes: 5
     env:
       slackMessageId: ${{ needs.send-slack-notification-start.outputs.slackMessageId }}
@@ -212,11 +221,12 @@ jobs:
   send-slack-notification-successful:
     name: "Send Slack notification: SDK release successful"
     needs:
+      - runners
       - build-release-scripts
       - read-sdk-release-metadata
       - send-slack-notification-start
       - publish-npm
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - send-slack-notification-successful'] }}
     timeout-minutes: 5
     env:
       slackMessageId: ${{ needs.send-slack-notification-start.outputs.slackMessageId }}
@@ -255,8 +265,8 @@ jobs:
   # them there and a human reviewed them before merging).
   read-sdk-release-metadata:
     name: Read SDK release metadata
-    needs: prepare-release
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [prepare-release, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - read-sdk-release-metadata'] }}
     timeout-minutes: 5
     outputs:
       sdk_version: ${{ steps.metadata.outputs.sdk_version }}
@@ -308,9 +318,10 @@ jobs:
 
   check-git-tag:
     needs:
+      - runners
       - prepare-release
       - read-sdk-release-metadata
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - check-git-tag'] }}
     timeout-minutes: 20
     env:
       tag: embedding-sdk-${{ needs.read-sdk-release-metadata.outputs.sdk_version }}
@@ -334,9 +345,10 @@ jobs:
 
   test:
     needs:
+      - runners
       - prepare-release
       - check-git-tag
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - test'] }}
     timeout-minutes: 20
     steps:
       - name: Check out the code using the provided branch
@@ -355,9 +367,10 @@ jobs:
 
   build-sdk:
     needs:
+      - runners
       - prepare-release
       - test
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - build-sdk'] }}
     timeout-minutes: 20
     steps:
       - name: Check out the code using the provided branch
@@ -393,10 +406,11 @@ jobs:
 
   publish-npm:
     needs:
+      - runners
       - prepare-release
       - build-sdk
       - read-sdk-release-metadata
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - publish-npm'] }}
     timeout-minutes: 20
     permissions:
       id-token: write # OIDC handshake for npm trusted publishing
@@ -431,19 +445,22 @@ jobs:
     # sets this to true when appropriate.
     if: ${{ needs.read-sdk-release-metadata.outputs.tag_as_latest == 'true' }}
     needs:
+      - runners
       - publish-npm
       - read-sdk-release-metadata
     uses: ./.github/workflows/embedding-sdk-tag-latest.yml
     with:
+      runner: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-tag-latest - tag-latest'] }}
       version: ${{ needs.read-sdk-release-metadata.outputs.sdk_version }}
     secrets: inherit
 
   git-tag:
     needs:
+      - runners
       - prepare-release
       - publish-npm
       - read-sdk-release-metadata
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - git-tag'] }}
     timeout-minutes: 20
     env:
       tag: embedding-sdk-${{ needs.read-sdk-release-metadata.outputs.sdk_version }}

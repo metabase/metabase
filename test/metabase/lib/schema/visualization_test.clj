@@ -191,6 +191,18 @@
            (lib/normalize ::lib.schema.visualization/visualization-settings
                           {"scalar.segments" [{"min" {"type" "card" "id" "x" "column" "count"} "color" "red"}]})))))
 
+(deftest ^:parallel normalize-keeps-funnel-row-keys-of-any-dimension-type-test
+  (testing "funnel rows keep keys and names that are dimension values: strings, numbers or booleans"
+    (is (= {:funnel.rows [{:key "A" :name "A" :enabled true}
+                          {:key 2 :name 2 :enabled false}
+                          {:key 1.5 :name 1.5 :enabled true}
+                          {:key true :name true :enabled false}]}
+           (lib/normalize ::lib.schema.visualization/visualization-settings
+                          {"funnel.rows" [{"key" "A" "name" "A" "enabled" true}
+                                          {"key" 2 "name" 2 "enabled" false}
+                                          {"key" 1.5 "name" 1.5 "enabled" true}
+                                          {"key" true "name" true "enabled" false}]})))))
+
 (deftest ^:parallel normalize-deprecated-values-test
   (testing "deprecated values are normalized to the ones that replaced them"
     (is (= {:column_settings {"[\"name\",\"A\"]" {:time_style     "HH:mm"

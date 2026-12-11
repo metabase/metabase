@@ -194,9 +194,9 @@
   When `full?` is false, the block holds only the date lines (see [[user-context/time-context]]) and what the user is
   viewing. When the user views no item, or no viewed item can be described, it says so.
 
-  Only the web chat stores and replays the block. It sends a full block on each turn where
+  The web chat stores and replays the block. It sends a full block on each turn where
   `metabase.metabot.persistence/replays-full-context?` is false, for example on the first turn of a conversation.
-  Slack Metabot sends a full block on every turn."
+  Slack Metabot stores the block, does not replay it, and sends a full block on every turn."
   ([context memory]
    (render-context-block context memory true))
   ([context memory full?]
@@ -286,6 +286,21 @@
 ;;; System message
 ;;; ──────────────────────────────────────────────────────────────────
 
+(defn system-prompt-inputs
+  "The inputs of the system prompt for `context`, `profile` and `tools`, see [[prompts/system-prompt-inputs]]. The
+  agent builds them once per turn: [[system-message]] renders the prompt from them, and the prompt fingerprint
+  renders its own variants from the same values."
+  [context profile tools]
+  (let [profile-context (when-let [ctx-fn (:system-prompt-context profile)]
+                          (ctx-fn context))]
+    (prompts/system-prompt-inputs profile profile-context tools (:capabilities context))))
+
+(defn system-message
+  "The system message `{:role \"system\" :content \"...\"}` for the `inputs` that [[system-prompt-inputs]] returns."
+  [inputs]
+  {:role    "system"
+   :content (prompts/render-system-prompt-inputs inputs)})
+
 (defn build-system-message
   "Build system message with templated prompt.
 
@@ -298,12 +313,4 @@
 
   Returns message map with {:role \"system\" :content \"...\"}."
   [context profile tools]
-  (let [profile-context (when-let [ctx-fn (:system-prompt-context profile)]
-                          (ctx-fn context))
-        content         (prompts/build-system-message-content
-                         profile
-                         profile-context
-                         tools
-                         (:capabilities context))]
-    {:role    "system"
-     :content content}))
+  (system-message (system-prompt-inputs context profile tools)))

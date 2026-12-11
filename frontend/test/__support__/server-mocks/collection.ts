@@ -1,18 +1,26 @@
 import fetchMock from "fetch-mock";
 
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import type { StaleCollectionItem } from "metabase-enterprise/collection-cleanup/types";
 import type {
   Collection,
   CollectionId,
   CollectionItem,
   CollectionNamespace,
+  CollectionType,
   Dashboard,
   DashboardQuestionCandidate,
 } from "metabase-types/api";
-import { createMockCollection } from "metabase-types/api/mocks";
+import {
+  createMockCard,
+  createMockCollection,
+  createMockCollectionItem,
+  createMockDashboard,
+} from "metabase-types/api/mocks";
 
 import { PERMISSION_ERROR } from "./constants";
 import type { MockResponse } from "./types";
+import { parseObjectRequestBody } from "./util";
 
 const mockTrashCollection = createMockCollection({
   id: 20000000,
@@ -51,6 +59,8 @@ export function setupCollectionsEndpoints({
 
       const excludeOtherUserCollections =
         url.searchParams.get("exclude-other-user-collections") === "true";
+      const authorityLevel = url.searchParams.get("authority-level");
+      const namespace = url.searchParams.get("namespace");
 
       return collections.filter((collection) => {
         // Filter out other users' personal collections if requested
@@ -60,6 +70,17 @@ export function setupCollectionsEndpoints({
           typeof collection.personal_owner_id === "number" &&
           collection.personal_owner_id !== currentUserId
         ) {
+          return false;
+        }
+
+        if (
+          authorityLevel != null &&
+          collection.authority_level !== authorityLevel
+        ) {
+          return false;
+        }
+
+        if ((collection.namespace ?? null) !== namespace) {
           return false;
         }
 
@@ -241,6 +262,119 @@ export function setupCollectionItemsEndpoint({
   );
 }
 
+/**
+ * Serves `GET /api/collection/:id/items` and its `metadata` for every
+ * collection, from the items that `getItems` returns for the collection when
+ * the request arrives. Thus a write that moves an item shows in the next
+ * request. It filters and paginates the items like
+ * `setupCollectionItemsEndpoint`.
+ */
+export function setupCollectionItemsByIdEndpoints(
+  getItems: (
+    collectionId: CollectionId,
+    searchParams: URLSearchParams,
+  ) => CollectionItem[],
+) {
+  const getCollectionId = (id: string | undefined): CollectionId =>
+    id === "root" ? "root" : Number(id);
+  fetchMock.get("express:/api/collection/:id/items", (call) =>
+    handleCollectionItemsResponse({
+      call,
+      collectionItems: getItems(
+        getCollectionId(call.expressParams?.id),
+        new URL(call.url).searchParams,
+      ),
+    }),
+  );
+  fetchMock.get("express:/api/collection/:id/items/metadata", (call) =>
+    collectionItemsMetadata(
+      call,
+      getItems(
+        getCollectionId(call.expressParams?.id),
+        new URL(call.url).searchParams,
+      ),
+    ),
+  );
+}
+
+function flattenCollectionTree(collections: Collection[]): Collection[] {
+  return collections.flatMap((collection) => [
+    collection,
+    ...flattenCollectionTree(collection.children ?? []),
+  ]);
+}
+
+function getParentCollectionId({
+  location,
+  effective_location,
+}: Collection): CollectionId {
+  const parentId = (effective_location ?? location ?? "/")
+    .split("/")
+    .filter(Boolean)
+    .at(-1);
+  return parentId != null ? Number(parentId) : "root";
+}
+
+function createChildCollectionItem(
+  collection: Collection,
+  hasChildCollections: boolean,
+): CollectionItem {
+  return createMockCollectionItem({
+    id: Number(collection.id),
+    name: collection.name,
+    model: "collection",
+    type: collection.type,
+    location: collection.location,
+    effective_location: collection.effective_location,
+    archived: collection.archived,
+    authority_level: collection.authority_level,
+    personal_owner_id: collection.personal_owner_id,
+    is_remote_synced: collection.is_remote_synced,
+    is_library_root: collection.is_library_root,
+    is_sample: collection.is_sample,
+    can_write: collection.can_write,
+    here: [
+      ...(collection.here ?? []).filter((model) => model !== "collection"),
+      ...(hasChildCollections ? ["collection" as const] : []),
+    ],
+    below: collection.below,
+  });
+}
+
+const LIBRARY_COLLECTION_TYPES: CollectionType[] = [
+  "library",
+  "library-data",
+  "library-metrics",
+  "library-dashboards",
+];
+
+function isLibraryCollectionType(type: CollectionType | undefined): boolean {
+  return type != null && LIBRARY_COLLECTION_TYPES.includes(type);
+}
+
+export function setupCollectionTreeItemsEndpoints(collections: Collection[]) {
+  const allCollections = flattenCollectionTree(collections);
+  const getChildCollections = (parentId: CollectionId) =>
+    allCollections.filter(
+      (collection) => getParentCollectionId(collection) === parentId,
+    );
+
+  setupCollectionItemsByIdEndpoints((parentId, searchParams) => {
+    const includeLibrary = searchParams.get("include-library") === "true";
+    return getChildCollections(parentId)
+      .filter(
+        (collection) =>
+          includeLibrary || !isLibraryCollectionType(collection.type),
+      )
+      .map((collection) =>
+        createChildCollectionItem(
+          collection,
+          getChildCollections(collection.id).length > 0,
+        ),
+      );
+  });
+}
+
 export function setupTenantCollectionItemsEndpoint({
   collection,
   collectionItems = [],
@@ -314,6 +448,71 @@ export function setupRootCollectionItemsEndpoint({
   );
 }
 
+/**
+ * Serves the root collection of each namespace. `GET /api/collection/root`
+ * returns `rootCollection` with the requested `namespace`.
+ * `GET /api/collection/root/items` returns `rootCollectionItems` without a
+ * `namespace`, the items in `namespaceRootItems` for a listed namespace, and no
+ * items for other namespaces.
+ *
+ * Register it before `setupCollectionsEndpoints` and
+ * `setupCollectionByIdEndpoint`: fetch-mock answers with the first route that
+ * matches.
+ */
+export function setupNamespacedRootCollectionEndpoints({
+  rootCollection,
+  rootCollectionItems,
+  namespaceRootItems = {},
+  forbiddenNamespaces = [],
+  delay,
+}: {
+  rootCollection: Collection;
+  rootCollectionItems: CollectionItem[];
+  namespaceRootItems?: Partial<
+    Record<NonNullable<CollectionNamespace>, CollectionItem[]>
+  >;
+  forbiddenNamespaces?: NonNullable<CollectionNamespace>[];
+  delay?: number;
+}) {
+  const getNamespace = (url: string) =>
+    new URL(url).searchParams.get("namespace");
+  const itemsByNamespace = new Map<string, CollectionItem[]>(
+    Object.entries(namespaceRootItems),
+  );
+
+  fetchMock.get(
+    "path:/api/collection/root",
+    (call) => {
+      const namespace = getNamespace(call.url);
+      const isForbidden = forbiddenNamespaces.some(
+        (forbiddenNamespace) => forbiddenNamespace === namespace,
+      );
+      return isForbidden
+        ? { status: 403, body: PERMISSION_ERROR }
+        : { ...rootCollection, namespace };
+    },
+    { name: "namespaced-collection-root", delay },
+  );
+  fetchMock.get(
+    "path:/api/collection/root/items",
+    (call) => {
+      const namespace = getNamespace(call.url);
+      const items =
+        namespace == null
+          ? rootCollectionItems
+          : (itemsByNamespace.get(namespace) ?? []);
+      return {
+        data: items,
+        total: items.length,
+        models: [],
+        limit: null,
+        offset: null,
+      };
+    },
+    { name: "namespaced-root-collection-items", delay },
+  );
+}
+
 export function setupDashboardItemsEndpoint({
   dashboard,
   dashboardItems,
@@ -353,21 +552,43 @@ export function setupCollectionsWithError({
   });
 }
 
+export function setupCollectionItemsEndpointWithError({
+  collectionId,
+  error = "Something went wrong",
+  status = 500,
+}: {
+  collectionId: CollectionId;
+  error?: string;
+  status?: number;
+}) {
+  fetchMock.get(`path:/api/collection/${collectionId}/items`, {
+    body: error,
+    status,
+  });
+}
+
 export function setupUnauthorizedCollectionsEndpoints(
   collections: Collection[],
 ) {
-  collections.forEach(setupUnauthorizedCollectionEndpoints);
+  collections.forEach((collection) =>
+    setupUnauthorizedCollectionEndpoints(collection),
+  );
 }
 
-export function setupUnauthorizedCollectionEndpoints(collection: Collection) {
+export function setupUnauthorizedCollectionEndpoints(
+  collection: Collection,
+  { canListItems = false }: { canListItems?: boolean } = {},
+) {
   fetchMock.get(`path:/api/collection/${collection.id}`, {
     status: 403,
     body: PERMISSION_ERROR,
   });
-  fetchMock.get(`path:/api/collection/${collection.id}/items`, {
-    status: 403,
-    body: PERMISSION_ERROR,
-  });
+  if (!canListItems) {
+    fetchMock.get(`path:/api/collection/${collection.id}/items`, {
+      status: 403,
+      body: PERMISSION_ERROR,
+    });
+  }
 }
 
 export function setupCollectionByIdEndpoint({
@@ -439,6 +660,8 @@ export function setupDashboardQuestionCandidatesEndpoint(
   });
 }
 
+const STALE_ITEMS_ROUTE_NAME = "stale-items";
+
 /**
  * Mocks the stale item count request (`GET /api/ee/stale/:id?limit=0`). When
  * `collectionId` or `beforeDate` is given, a request for another collection or
@@ -463,8 +686,125 @@ export function setupStaleItemsEndpoint(
         params.get("limit") === "0";
       return { data: [], total: isMatch ? total : 0, limit: 0, offset: 0 };
     },
-    { name: "stale-items" },
+    { name: STALE_ITEMS_ROUTE_NAME },
   );
+}
+
+/**
+ * Serves `GET /api/ee/stale/:id` from a store of stale items, the way the
+ * backend does: it lists the unarchived items of the collection that were last
+ * used before `before_date`, sorts them by `sort_column` and `sort_direction`,
+ * and paginates them by `limit` and `offset`. With `is_recursive`, it also
+ * lists the items whose collection `location` contains the collection. An item
+ * with a `collection_id` of `null` is in the root collection.
+ *
+ * `PUT /api/card/:id` and `PUT /api/dashboard/:id` store the `archived` flag of
+ * the request on the stored item. A request for an id that is not in the store
+ * gets a 404.
+ */
+export function setupStaleItemsStoreEndpoints(
+  initialItems: StaleCollectionItem[],
+) {
+  const items = initialItems.map((item) => ({ ...item }));
+
+  fetchMock.get(
+    "express:/api/ee/stale/:id",
+    ({ url, expressParams }) => {
+      const params = new URL(url).searchParams;
+      const collectionId = expressParams?.id ?? "";
+      const beforeDate = params.get("before_date") ?? "";
+      const isRecursive = params.get("is_recursive") === "true";
+      const limit = Number(params.get("limit") ?? 50);
+      const offset = Number(params.get("offset") ?? 0);
+      const sortColumn = params.get("sort_column") ?? "name";
+      const sortDirection = params.get("sort_direction") ?? "asc";
+
+      const isInCollection = (item: StaleCollectionItem) =>
+        String(item.collection_id ?? "root") === collectionId ||
+        (isRecursive &&
+          (collectionId === "root" ||
+            (item.collection?.location ?? "").includes(`/${collectionId}/`)));
+      const compareItems = (a: StaleCollectionItem, b: StaleCollectionItem) => {
+        const order =
+          sortColumn === "last_used_at"
+            ? a.last_used_at.localeCompare(b.last_used_at)
+            : a.name.localeCompare(b.name);
+        return sortDirection === "desc" ? -order : order;
+      };
+      const matchingItems = items
+        .filter((item) => !item.archived)
+        .filter(isInCollection)
+        .filter((item) => item.last_used_at < beforeDate)
+        .sort(compareItems);
+
+      return {
+        data: matchingItems.slice(offset, offset + limit),
+        total: matchingItems.length,
+        limit,
+        offset,
+      };
+    },
+    { name: STALE_ITEMS_ROUTE_NAME },
+  );
+
+  const archiveItem = ({
+    id,
+    models,
+    body,
+  }: {
+    id: number;
+    models: CollectionItem["model"][];
+    body: Record<string, unknown>;
+  }) => {
+    const item = items.find(
+      (item) => item.id === id && models.includes(item.model),
+    );
+    if (item == null) {
+      return undefined;
+    }
+    item.archived = body.archived === true;
+    return item.archived;
+  };
+
+  fetchMock.put("express:/api/card/:id", (call) => {
+    const id = Number(call.expressParams?.id);
+    const archived = archiveItem({
+      id,
+      models: ["card", "dataset", "metric"],
+      body: parseObjectRequestBody(call),
+    });
+    return archived == null ? 404 : createMockCard({ id, archived });
+  });
+  fetchMock.put("express:/api/dashboard/:id", (call) => {
+    const id = Number(call.expressParams?.id);
+    const archived = archiveItem({
+      id,
+      models: ["dashboard"],
+      body: parseObjectRequestBody(call),
+    });
+    return archived == null ? 404 : createMockDashboard({ id, archived });
+  });
+
+  return {
+    /** The items as the store keeps them now. */
+    getItems: () => items.map((item) => ({ ...item })),
+    /** The URL of the last request for stale items. */
+    getLastRequestUrl: () => {
+      const call = fetchMock.callHistory.lastCall(STALE_ITEMS_ROUTE_NAME);
+      return call == null ? undefined : new URL(call.url);
+    },
+  };
+}
+
+/**
+ * Replaces the route of `setupStaleItemsStoreEndpoints` or
+ * `setupStaleItemsEndpoint` with one that answers with `status`.
+ */
+export function setupStaleItemsEndpointWithError(status = 500) {
+  fetchMock.removeRoute(STALE_ITEMS_ROUTE_NAME);
+  fetchMock.get("express:/api/ee/stale/:id", status, {
+    name: STALE_ITEMS_ROUTE_NAME,
+  });
 }
 
 export function setupCreateCollectionEndpoint(
@@ -482,6 +822,20 @@ export function setupUpdateCollectionEndpoint(
   fetchMock.put(`path:/api/collection/${collection.id}`, response, {
     name: `update-collection-${collection.id}`,
   });
+}
+
+export function setupCreateCollectionEndpointWithError({
+  error = "Something went wrong",
+  status = 500,
+}: {
+  error?: string;
+  status?: number;
+} = {}) {
+  fetchMock.post(
+    "path:/api/collection",
+    { body: error, status },
+    { name: "create-collection" },
+  );
 }
 
 export function setupUpdateCollectionEndpointWithError(

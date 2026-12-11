@@ -8,7 +8,6 @@ describe("app banner utils", () => {
       expect(
         shouldShowTrialBanner({
           isWithinIframe: false,
-          tokenExpiryTimestamp: "2021-01-01",
           daysRemaining: -1,
         }),
       ).toBe(false);
@@ -20,49 +19,62 @@ describe("app banner utils", () => {
         expect(
           shouldShowTrialBanner({
             isWithinIframe: false,
-            tokenExpiryTimestamp: "2021-11-27",
             daysRemaining,
           }),
         ).toBe(true);
       },
     );
 
-    it.each([3, 2, 1, 0])(
-      "should return true if daysRemaining is %s but the banner was dismissed before that",
-      (daysRemaining) => {
-        const tokenExpiryTimestamp = "2021-11-27";
+    describe("in the last 3 days", () => {
+      const now = "2026-07-29T20:00:00";
+
+      beforeEach(() => {
+        jest.useFakeTimers();
+        jest.setSystemTime(new Date(now));
+      });
+
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it.each([3, 2, 1, 0])(
+        "should return true if daysRemaining is %s but banner was dismissed before today",
+        (daysRemaining) => {
+          expect(
+            shouldShowTrialBanner({
+              isWithinIframe: false,
+              daysRemaining,
+              lastDismissed: dayjs("2026-07-28T23:59:00").toISOString(),
+            }),
+          ).toBe(true);
+        },
+      );
+
+      it.each([3, 2, 1, 0])(
+        "should return false if daysRemaining is %s and banner was dismissed today",
+        (daysRemaining) => {
+          expect(
+            shouldShowTrialBanner({
+              isWithinIframe: false,
+              daysRemaining,
+              lastDismissed: dayjs("2026-07-29T00:00:00").toISOString(),
+            }),
+          ).toBe(false);
+        },
+      );
+
+      it("should return false when banner was dismissed today and remaining time is not whole number of days", () => {
+        const daysRemaining = dayjs("2026-08-01T08:00:00").diff(now, "days");
 
         expect(
           shouldShowTrialBanner({
             isWithinIframe: false,
-            tokenExpiryTimestamp,
             daysRemaining,
-            lastDismissed: dayjs(tokenExpiryTimestamp)
-              .subtract(daysRemaining, "days")
-              .subtract(1, "minute")
-              .toISOString(),
-          }),
-        ).toBe(true);
-      },
-    );
-
-    it.each([3, 2, 1, 0])(
-      "should return false if daysRemaining is %s and the banner was dismissed on that day",
-      (daysRemaining) => {
-        const tokenExpiryTimestamp = "2021-11-27";
-
-        expect(
-          shouldShowTrialBanner({
-            isWithinIframe: false,
-            tokenExpiryTimestamp,
-            daysRemaining,
-            lastDismissed: dayjs(tokenExpiryTimestamp)
-              .subtract(daysRemaining, "days")
-              .toISOString(),
+            lastDismissed: now,
           }),
         ).toBe(false);
-      },
-    );
+      });
+    });
 
     it.each([7, 6, 4])(
       "should return false if daysRemaining is %s and the banner was dismissed at any point in the past",
@@ -70,7 +82,6 @@ describe("app banner utils", () => {
         expect(
           shouldShowTrialBanner({
             isWithinIframe: false,
-            tokenExpiryTimestamp: "2021-11-27",
             daysRemaining,
             lastDismissed: "2021-11-15",
           }),
@@ -84,7 +95,6 @@ describe("app banner utils", () => {
         expect(
           shouldShowTrialBanner({
             isWithinIframe: false,
-            tokenExpiryTimestamp: "2021-11-27",
             daysRemaining,
             lastDismissed: null,
           }),
@@ -98,7 +108,6 @@ describe("app banner utils", () => {
         expect(
           shouldShowTrialBanner({
             isWithinIframe: false,
-            tokenExpiryTimestamp: "2021-11-27",
             daysRemaining,
             lastDismissed: undefined,
           }),
@@ -112,7 +121,6 @@ describe("app banner utils", () => {
         expect(
           shouldShowTrialBanner({
             isWithinIframe: false,
-            tokenExpiryTimestamp: "2021-11-27",
             daysRemaining,
             lastDismissed: null,
           }),
@@ -124,7 +132,6 @@ describe("app banner utils", () => {
       expect(
         shouldShowTrialBanner({
           isWithinIframe: true,
-          tokenExpiryTimestamp: "2021-11-27",
           daysRemaining: 1,
           lastDismissed: null,
         }),

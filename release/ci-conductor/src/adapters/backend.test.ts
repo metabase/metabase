@@ -60,7 +60,10 @@ describe("normalizeBackendJunit", () => {
       join(dir, "metabase.test.util.xml"),
       failingSuite("metabase.test.util", "util-test"),
     );
-    writeFileSync(join(dir, "mb_hawk_var_less_errors.xml"), VAR_LESS_ERROR);
+    writeFileSync(
+      join(dir, "mb_hawk_fixture_errors.metabase.test.util.xml"),
+      VAR_LESS_ERROR,
+    );
     writeFileSync(join(dir, "notes.txt"), "not junit");
 
     const tests = normalizeBackendJunit(true, dir);

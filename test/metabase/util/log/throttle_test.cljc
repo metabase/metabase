@@ -12,8 +12,8 @@
       (testing "subsequent calls within the window are suppressed"
         (is (false? (log.throttle/allow? k 60000)))
         (is (false? (log.throttle/allow? k 60000))))
-      (testing "once the window has elapsed (stale timestamp), the next call is allowed again"
-        (swap! log.throttle/state dissoc k)
+      (testing "once the window has elapsed, the next call is allowed again"
+        (swap! log.throttle/state assoc k (- (#'log.throttle/now-ms) 60000))
         (is (true? (log.throttle/allow? k 60000))))))
   (testing "different keys throttle independently"
     (let [k1 (str (gensym "k")) k2 (str (gensym "k"))]

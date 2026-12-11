@@ -145,7 +145,8 @@
     [:= (search.config/column-with-model-alias model :creator_id) (first creator-ids)]
     [:in (search.config/column-with-model-alias model :creator_id) creator-ids]))
 
-(doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure" "exploration"]]
+(doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure"
+               "segment" "exploration" "product-analysis"]]
   (defmethod build-optional-filter-query [:created-by model]
     [_filter model query creator-ids]
     (sql.helpers/where query (default-created-by-filter-clause model creator-ids))))
@@ -170,13 +171,10 @@
                            [:= :vmr.most_recent true]))
     (sql.helpers/where query false-clause)))
 
-(defmethod build-optional-filter-query [:verified "dataset"]
-  [filter _model query verified]
-  (build-optional-filter-query filter "card" query verified))
-
-(defmethod build-optional-filter-query [:verified "metric"]
-  [filter _model query verified]
-  (build-optional-filter-query filter "card" query verified))
+(doseq [model ["dataset" "metric" "product-analysis"]]
+  (defmethod build-optional-filter-query [:verified model]
+    [filter _model query verified]
+    (build-optional-filter-query filter "card" query verified)))
 
 (defmethod build-optional-filter-query [:verified "dashboard"]
   [_filter model query verified]
@@ -191,12 +189,13 @@
                            [:= :vmr.most_recent true]))
     (sql.helpers/where query false-clause)))
 
-;; Curated filters — the "verified or curated content" setting for Metabot. The canonical rule is
-;; [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via a precomputed
-;; `curated` index column. The legacy in-place engine has no such column, so it approximates the rule
-;; in SQL over the signals that are tractable here: verified + official-collection for card-like models,
-;; and published-at-final-layer or authoritative for tables. Library-membership-by-root-collection-type is
-;; not enforced here; the legacy engine is being retired. Keep in sync with [[curated?]].
+;; Curated filters — the "verified or curated content" setting for Metabot.
+;; The canonical rule is [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via
+;; a precomputed `curated` index column.
+;; The legacy in-place engine has no such column, so it approximates the rule in SQL over the signals that are
+;; tractable here: verified + official-collection for card-like models, and published-at-final-layer for tables.
+;; Library-membership-by-root-collection-type is not enforced here; the legacy engine is being retired.
+;; Keep in sync with [[curated?]].
 
 (defn- curated-card-like-query
   "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type)."
@@ -218,7 +217,8 @@
                                  [:= :cur_coll.id (search.config/column-with-model-alias model :collection_id)]))
         (sql.helpers/where (if (seq or-clauses) (into [:or] or-clauses) false-clause)))))
 
-(doseq [[model item-type] [["card" "card"] ["dataset" "card"] ["metric" "card"] ["dashboard" "dashboard"]]]
+(doseq [[model item-type] [["card" "card"] ["dataset" "card"] ["metric" "card"]
+                           ["dashboard" "dashboard"] ["product-analysis" "card"]]]
   (defmethod build-optional-filter-query [:curated model]
     [_filter model query curated?]
     (assert (true? curated?) "filter for non-curated content is not supported")
@@ -227,17 +227,14 @@
 (defmethod build-optional-filter-query [:curated "table"]
   [_filter model query curated?]
   (assert (true? curated?) "filter for non-curated content is not supported")
-  ;; Approximate collections.curation/curated? for tables: authoritative tables count unconditionally;
-  ;; published tables count only at the `final` layer. Unlike curated? (feature-ungated, since the precomputed
-  ;; column is only written while a feature is active), this live in-place filter gates the published branch
-  ;; on the current :library feature, matching the card-like in-place filters above.
-  (let [authoritative   [:= (search.config/column-with-model-alias model :data_authority) "authoritative"]
-        published-final (when (premium-features/has-feature? :library)
-                          [:and
-                           [:= :table_settings.is_published true]
-                           [:= (search.config/column-with-model-alias model :data_layer) "final"]])]
-    (sql.helpers/where query (cond-> [:or authoritative]
-                               published-final (conj published-final)))))
+  ;; Approximate collections.curation/curated? for tables: published tables count only at the `final` layer.
+  ;; Unlike curated?, which is feature-ungated since the precomputed column is only written while a feature
+  ;; is active, this live in-place filter requires the current :library feature, as the card-like filters above do.
+  (sql.helpers/where query (if (premium-features/has-feature? :library)
+                             [:and
+                              [:= :table_settings.is_published true]
+                              [:= (search.config/column-with-model-alias model :data_layer) "final"]]
+                             false-clause)))
 
 (doseq [model ["measure" "segment"]]
   (defmethod build-optional-filter-query [:curated model]
@@ -278,8 +275,8 @@
       :else
       [:and [:>= dt-col start] [:< dt-col end]])))
 
-(doseq [model ["collection" "database" "table" "dashboard" "card" "dataset" "metric" "action" "document"
-               "transform" "measure" "exploration" "data-app"]]
+(doseq [model ["collection" "database" "table" "dashboard" "card" "dataset" "metric" "action"
+               "product-analysis" "document" "transform" "measure" "exploration" "data-app"]]
   (defmethod build-optional-filter-query [:created-at model]
     [_filter model query created-at]
     (sql.helpers/where query (date-range-filter-clause
@@ -294,7 +291,7 @@
   (->> (get query join-type) (partition 2) (map first) (some #(= % table)) boolean))
 
 ;; We won't need this post-legacy as it defines the joins à la carte.
-(doseq [model ["dashboard" "card" "dataset" "metric"]]
+(doseq [model ["dashboard" "card" "dataset" "metric" "product-analysis"]]
   (defmethod build-optional-filter-query [:last-edited-by model]
     [_filter model query editor-ids]
     (cond-> query
@@ -311,7 +308,7 @@
       (> (count editor-ids) 1)
       (sql.helpers/where [:in :rev.user_id editor-ids]))))
 
-(doseq [model ["dashboard" "card" "dataset" "metric"]]
+(doseq [model ["dashboard" "card" "dataset" "metric" "product-analysis"]]
   (defmethod build-optional-filter-query [:last-edited-at model]
     [_filter model query last-edited-at]
     (cond-> query
@@ -336,13 +333,14 @@
                             last-edited-at)))
 
 ;; Display types filter
-(doseq [model ["card" "dataset" "metric"]]
+(doseq [model ["card" "dataset" "metric" "product-analysis"]]
   (defmethod build-optional-filter-query [:display-type model]
     [_filter model query display-types]
     (sql.helpers/where query [:in (search.config/column-with-model-alias model :display) display-types])))
 
 ;; Collection filter - filters by collection and all descendants
-(doseq [model ["card" "dataset" "metric" "dashboard" "collection" "document" "exploration"]]
+(doseq [model ["card" "dataset" "metric" "dashboard" "collection" "document" "exploration"
+               "product-analysis"]]
   (defmethod build-optional-filter-query [:collection model]
     [_filter model query collection-id]
     (let [collection-col (search.config/column-with-model-alias model :collection_id)]

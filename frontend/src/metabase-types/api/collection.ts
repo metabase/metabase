@@ -139,6 +139,7 @@ export interface CollectionItem {
   can_restore?: boolean;
   can_delete?: boolean;
   is_library_root?: boolean;
+  is_sample?: boolean;
   "last-edit-info"?: LastEditInfo;
   location?: string | null;
   effective_location?: string;
@@ -185,6 +186,7 @@ export type ListCollectionItemsRequest = {
   "collection-type"?: CollectionType;
   "show-dashboard-questions"?: boolean;
   "include-library"?: boolean;
+  "include-personal-collection"?: boolean;
   "sort-column"?: ListCollectionItemsSortColumn;
   "sort-direction"?: SortDirection;
 } & PaginationRequest;
@@ -234,7 +236,7 @@ export type ListCollectionsRequest = {
   namespace?: CollectionNamespace;
   "personal-only"?: boolean;
   "exclude-other-user-collections"?: boolean;
-  collection_type?: CollectionType;
+  "authority-level"?: CollectionAuthorityLevel;
 };
 export type ListCollectionsTreeRequest = {
   "exclude-archived"?: boolean;
@@ -244,7 +246,6 @@ export type ListCollectionsTreeRequest = {
   namespaces?: string[];
   shallow?: boolean;
   "collection-id"?: RegularCollectionId | null;
-  collection_type?: CollectionType;
   "include-tenant-collections"?: boolean;
 };
 

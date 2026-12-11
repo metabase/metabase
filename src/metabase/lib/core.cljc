@@ -114,6 +114,7 @@
    [metabase.lib.schema.util]
    [metabase.lib.segment :as lib.segment]
    [metabase.lib.serialize]
+   [metabase.lib.set-operation :as lib.set-operation]
    [metabase.lib.stage :as lib.stage]
    [metabase.lib.swap :as lib.swap]
    [metabase.lib.table :as lib.table]
@@ -1529,10 +1530,9 @@
  [lib.common
   external-op]
  [lib.convert
-  ->legacy-MBQL
   ->legacy-MBQL-ref
+  ->legacy-native-query
   ->mbql5
-  legacy-default-join-alias
   without-cleaning]
  [metabase.lib.convert.metadata-to-legacy
   lib-metadata-column->legacy-metadata-column
@@ -1543,6 +1543,12 @@
   ctes
   with-source-cte
   wrap-as-cte]
+ [lib.set-operation
+  query-for-branch
+  set-operation
+  set-operation?
+  union
+  union-all]
  [lib.database
   database-id]
  [metabase.lib.dispatch
@@ -1691,6 +1697,7 @@
   uses-metric?
   uses-segment?
   with-different-table
+  with-parameters
   with-wrapped-native-query
   wrap-native-query-with-mbql]
  [lib.query.test-spec

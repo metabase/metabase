@@ -50,9 +50,10 @@
                   driver driver/*driver*
                   query  (cond-> query
                            (not (driver.u/supports? driver :mbql-5-native-query-execution (lib.metadata/database query)))
-                           ;; existing usage -- do not use going forward
+                           ;; hand the driver the legacy shape of the native query. This is the use the deprecated
+                           ;; function exists for; it goes away with the driver feature
                            #_{:clj-kondo/ignore [:deprecated-var]}
-                           lib/->legacy-MBQL)]
+                           lib/->legacy-native-query)]
               ;; ok, now execute the query.
               (log/debug "Executing write query")
               (driver/execute-write-query! driver query)))]

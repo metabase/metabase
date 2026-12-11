@@ -210,11 +210,11 @@
                                            [:= :job.active true]])
                       transform-ids))
 
-(mu/defn insert-transform-tag-links!
-  "Insert the TransformTransformTag `rows`."
+(mu/defn insert-transform-tag-links! :- [:sequential (ms/InstanceOf :model/TransformTransformTag)]
+  "Insert the TransformTransformTag `rows` and return the inserted instances in the order of `rows`."
   [rows :- [:sequential
             (mut/select-keys ::transforms.schema/transform-transform-tag.update [:transform_id :tag_id :entity_id :position])]]
-  (t2/insert! :model/TransformTransformTag rows))
+  (mdb/insert-returning-instances! :model/TransformTransformTag (vec rows)))
 
 (mu/defn update-transform-tag-link-positions!
   "Give the tag links between the Transform with `transform-id` and the tags in `positions`, a map from tag id to
@@ -235,6 +235,19 @@
   [transform-id :- ::lib.schema.id/transform
    tag-ids      :- [:set ms/PositiveInt]]
   (t2/delete! :model/TransformTransformTag :transform_id transform-id :tag_id [:in tag-ids]))
+
+(mu/defn update-transform-tag-links-by-ids!
+  "Apply `updates`, each the `:id` of a TransformTransformTag and the columns to change, with one update per distinct
+  change and partition."
+  [updates :- [:sequential [:merge
+                            ::transforms.schema/transform-transform-tag.update
+                            [:map {:closed true} [:id ms/PositiveInt]]]]]
+  (mdb/update-grouped! :model/TransformTransformTag updates))
+
+(mu/defn delete-transform-tag-links-by-ids! :- :int
+  "Delete the TransformTransformTags with `ids`, returning the number deleted."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/TransformTransformTag :id [:in %]) ids))
 
 ;;; ---------------------------------------------- Transform jobs ----------------------------------------------
 
@@ -291,11 +304,11 @@
                                                           {:order-by [[:position :asc]]})
                                               job-ids))))
 
-(mu/defn insert-job-tag-links!
-  "Insert the TransformJobTransformTag `rows`."
+(mu/defn insert-job-tag-links! :- [:sequential (ms/InstanceOf :model/TransformJobTransformTag)]
+  "Insert the TransformJobTransformTag `rows` and return the inserted instances in the order of `rows`."
   [rows :- [:sequential
             (mut/select-keys ::transforms.schema/transform-job-transform-tag.update [:job_id :tag_id :entity_id :position])]]
-  (t2/insert! :model/TransformJobTransformTag rows))
+  (mdb/insert-returning-instances! :model/TransformJobTransformTag (vec rows)))
 
 (mu/defn update-job-tag-link-positions!
   "Give the tag links between the TransformJob with `job-id` and the tags in `positions`, a map from tag id to
@@ -316,6 +329,19 @@
   [job-id  :- ms/PositiveInt
    tag-ids :- [:set ms/PositiveInt]]
   (t2/delete! :model/TransformJobTransformTag :job_id job-id :tag_id [:in tag-ids]))
+
+(mu/defn update-job-tag-links-by-ids!
+  "Apply `updates`, each the `:id` of a TransformJobTransformTag and the columns to change, with one update per distinct
+  change and partition."
+  [updates :- [:sequential [:merge
+                            ::transforms.schema/transform-job-transform-tag.update
+                            [:map {:closed true} [:id ms/PositiveInt]]]]]
+  (mdb/update-grouped! :model/TransformJobTransformTag updates))
+
+(mu/defn delete-job-tag-links-by-ids! :- :int
+  "Delete the TransformJobTransformTags with `ids`, returning the number deleted."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/TransformJobTransformTag :id [:in %]) ids))
 
 ;;; ---------------------------------------------- Transform runs ----------------------------------------------
 

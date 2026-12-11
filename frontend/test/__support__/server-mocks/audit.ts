@@ -7,6 +7,8 @@ import type {
   User,
 } from "metabase-types/api";
 
+const ANALYTICS_EXPORT_PATH = "path:/api/ee/audit-app/analytics-dev/export";
+
 export interface AuditInfo {
   dashboard_overview: DashboardId;
   question_overview: CardId;
@@ -35,4 +37,31 @@ export const setupAuditUnsubscribeEndpoint = (
     `path:/api/ee/audit-app/user/${userId}/subscriptions`,
     response ?? 200,
   );
+};
+
+/**
+ * Answers the analytics export with `body`. A promise holds the answer until
+ * the test resolves it. With `filename`, the response names the file in its
+ * `Content-Disposition` header.
+ */
+export const setupAnalyticsExportEndpoint = ({
+  body = "tarball",
+  filename,
+}: {
+  body?: string | Promise<string>;
+  filename?: string;
+} = {}) => {
+  fetchMock.post(ANALYTICS_EXPORT_PATH, async () => ({
+    body: await body,
+    headers:
+      filename != null
+        ? { "Content-Disposition": `attachment; filename="${filename}"` }
+        : {},
+  }));
+};
+
+export const setupAnalyticsExportEndpointWithError = ({
+  status = 500,
+}: { status?: number } = {}) => {
+  fetchMock.post(ANALYTICS_EXPORT_PATH, status);
 };

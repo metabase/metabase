@@ -148,6 +148,12 @@
                       (complement #(str/starts-with? % "#")))
           [col_name data_type]))
 
+(defn- describe-table-section-header?
+  "Whether a describe row is a typeless `#` row, such as `# Partition Information`, that starts a section after the columns."
+  [{:keys [col_name data_type]}]
+  (and (some-> col_name (str/starts-with? "#"))
+       (str/blank? data_type)))
+
 ;; workaround for SPARK-9686 Spark Thrift server doesn't return correct JDBC metadata
 (defmethod driver/describe-table :sparksql
   [driver database {table-name :name, schema :schema}]
@@ -165,7 +171,7 @@
                                                                        (dash-to-underscore schema)
                                                                        (dash-to-underscore table-name)))])]
         (set
-         (for [[idx {col-name :col_name, data-type :data_type, :as result}] (m/indexed results)
+         (for [[idx {col-name :col_name, data-type :data_type, :as result}] (m/indexed (take-while (complement describe-table-section-header?) results))
                :when (valid-describe-table-row? result)]
            {:name              col-name
             :database-type     data-type
@@ -250,8 +256,6 @@
                               :standard-deviation-aggregations true
                               :metadata/key-constraints        false
                               :test/jvm-timezone-setting       false
-                              ;; disabled for now, see issue #40991 to fix this.
-                              :window-functions/cumulative     false
                               :database-routing                false
                               :jdbc/statements                 false
                               ;; Calling Statement.setQueryTimeout on Hive's JDBC driver closes the Thrift transport

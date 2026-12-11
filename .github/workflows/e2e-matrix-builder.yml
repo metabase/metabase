@@ -12,6 +12,11 @@ on:
         required: false
         type: string
         default: ""
+      shard-runner:
+        description: "Runner label for every shard in the matrix. The caller passes ci-conductor's runner for its shard job."
+        required: false
+        type: string
+        default: ${{ vars.DEFAULT_RUNNER_KEY }}
     outputs:
       matrix:
         value: ${{ jobs.build-matrix.outputs.matrix }}
@@ -33,7 +38,7 @@ jobs:
       hasTests: ${{ steps.matrix.outputs.hasTests }}
       test-plan-artifact-id: ${{ steps.selection.outputs.paths-file && inputs.test-plan-artifact-id || '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           sparse-checkout: |
             .github
@@ -55,7 +60,7 @@ jobs:
         id: matrix
         env:
           JAVA_VERSION: 25
-          DEFAULT_RUNNER: ${{ vars.DEFAULT_RUNNER_KEY }}
+          DEFAULT_RUNNER: ${{ inputs.shard-runner || vars.DEFAULT_RUNNER_KEY }}
           E2E_MAX_JOBS: ${{ inputs.chunks }}
           E2E_SPEC_PATHS_FILE: ${{ steps.selection.outputs.paths-file }}
           E2E_TARGET_RUNNER_MINUTES: ${{ vars.E2E_TARGET_RUNNER_MINUTES || 8 }}

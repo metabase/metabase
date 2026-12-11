@@ -14,4 +14,5 @@ export type TransformJobInfo = {
   active?: boolean;
   tag_ids?: TransformTagId[];
   last_run?: TransformRun | null;
+  can_execute?: boolean;
 };

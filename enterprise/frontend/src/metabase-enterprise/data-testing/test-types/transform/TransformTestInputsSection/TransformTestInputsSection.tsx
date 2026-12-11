@@ -35,9 +35,14 @@ export function TransformTestInputsSection({
 }
 
 function getInputDescription(input: DataTestInput) {
-  if (input.format === "sql") {
-    return t`Rows returned by a query`;
+  switch (input.format) {
+    case "sql":
+      return t`Rows returned by a query`;
+    case "fixture":
+      return t`Rows of test fixture ${input.fixture_id}`;
+    case "rows": {
+      const count = input.rows.length;
+      return ngettext(msgid`${count} row`, `${count} rows`, count);
+    }
   }
-  const count = input.rows.length;
-  return ngettext(msgid`${count} row`, `${count} rows`, count);
 }

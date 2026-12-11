@@ -1,9 +1,14 @@
 (ns metabase-enterprise.data-testing.db-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.data-testing.db :as data-testing.db]
-   [metabase.test :as mt]))
+   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.test :as mt]
+   [metabase.util :as u]
+   [methodical.core :as methodical]
+   [toucan2.pipeline :as t2.pipeline]))
 
 (deftest ^:synchronized reads-over-partitions-test
   (let [later #(t/plus (t/instant) (t/minutes %))]
@@ -34,4 +39,99 @@
         (testing "rows locked in id order over partitions"
           (is (= (sort [suite1 suite2 suite3])
                  (mapv :id (data-testing.db/test-suites-for-update [suite3 suite1 suite2]))
-                 (mapv :id (mt/with-partition-size 2 (data-testing.db/test-suites-for-update [suite3 suite1 suite2]))))))))))
+                 (mapv :id (mt/with-partition-size 2 (data-testing.db/test-suites-for-update [suite3 suite1 suite2])))))))))
+  (mt/with-temp [:model/Collection        {coll :id} {}
+                 :model/Measure           {m1 :id}   (data-testing.test-util/from-google-measure)
+                 :model/Measure           {m2 :id}   (data-testing.test-util/from-google-measure)
+                 :model/Measure           {m3 :id}   (data-testing.test-util/from-google-measure)
+                 :model/MeasureTest       {mt1 :id}  {:measure_id m1}
+                 :model/MeasureTest       {mt2 :id}  {:measure_id m2}
+                 :model/MeasureTest       {mt3 :id}  {:measure_id m3}
+                 :model/MeasureTest       {mt4 :id}  {:measure_id m3}
+                 ;; Remote sync lists the tests of measures on a table published in a collection.
+                 :model/TableUserSettings _          {:table_id (mt/id :people) :is_published true :collection_id coll}]
+    (let [same-over-partitions (fn [f]
+                                 (let [whole       (sort-by :id (f))
+                                       partitioned (sort-by :id (mt/with-partition-size 2 (f)))]
+                                   (testing "premise: the read finds every row"
+                                     (is (= 3 (count (distinct (map :id whole))))))
+                                   (is (= whole partitioned))))]
+      (testing "measures by ids over partitions"
+        (same-over-partitions #(data-testing.db/measures-by-ids [m3 m1 m2])))
+      (testing "the measure tests remote sync lists, with their measures, over partitions"
+        (same-over-partitions #(data-testing.db/synced-measure-test-items [mt4 mt1 mt2])))
+      (testing "the ids of the tests of measures over partitions"
+        (is (= #{mt1 mt2 mt3 mt4}
+               (set (data-testing.db/saved-test-ids-of-subjects :model/MeasureTest :measure_id [m3 m1 m2]))
+               (set (mt/with-partition-size 2
+                      (data-testing.db/saved-test-ids-of-subjects :model/MeasureTest :measure_id [m3 m1 m2])))))))))
+
+(defn- run-selects
+  "The SQL of each SELECT on DataTestRun that `thunk` runs."
+  [thunk]
+  (let [selects (atom [])]
+    (methodical/add-aux-method-with-unique-key!
+     #'t2.pipeline/transduce-execute-with-connection
+     :around :default
+     (fn [next-method rf conn query-type model query]
+       (when (and (= :model/DataTestRun model)
+                  (sequential? query)
+                  (str/starts-with? (u/upper-case-en (first query)) "SELECT"))
+         (swap! selects conj (first query)))
+       (next-method rf conn query-type model query))
+     ::run-selects)
+    (try
+      (thunk)
+      (finally
+        (methodical/remove-aux-method-with-unique-key!
+         #'t2.pipeline/transduce-execute-with-connection
+         :around :default
+         ::run-selects)))
+    @selects))
+
+(deftest ^:synchronized run-reads-do-not-select-the-result-test
+  (mt/with-temp [:model/Transform     {transform-id :id} {}
+                 :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                          :created_at   #t "2025-01-01T00:00:00Z"}
+                 :model/DataTestRun   {run-id :id}       {:test_id test-id
+                                                          :status  :error
+                                                          :result  {:message    "The query under test failed to run."
+                                                                    :error-code "transform-test.query-failed"}}]
+    (let [filters {:test-type :transform :test-ids #{test-id}}]
+      (doseq [[description read] {"a page of runs"             #(data-testing.db/test-runs filters 10 0)
+                                  "a page over partitions"     #(mt/with-partition-size 1
+                                                                  (data-testing.db/test-runs
+                                                                   (update filters :test-ids conj Integer/MAX_VALUE)
+                                                                   10 0))
+                                  "the newest run of each test" #(data-testing.db/latest-test-runs :transform #{test-id})
+                                  "one run"                    #(data-testing.db/test-run run-id)
+                                  "detail without the result"  #(data-testing.db/test-run-detail
+                                                                 :transform test-id run-id false)}]
+        (testing description
+          (let [selects (run-selects read)]
+            (is (seq selects))
+            (is (every? #(not (re-find #"(?i)\bresult\b|\*" %)) selects))))))
+    (testing "the read of a run with its result does select it"
+      (is (some #(re-find #"(?i)\bresult\b" %)
+                (run-selects #(data-testing.db/test-run-detail :transform test-id run-id true)))))))
+
+(defn- selected-columns
+  "The select list of the outermost SELECT of `sql`."
+  [sql]
+  (second (re-find #"(?is)^\s*select\s+(.*?)\s+from\b" sql)))
+
+(deftest ^:synchronized prune-reads-do-not-select-the-result-test
+  (mt/with-temp [:model/DataTestRun _ {:test_id    nil
+                                       :status     :error
+                                       :start_time #t "2025-01-01T00:00:00Z"
+                                       :result     {:message    "The query under test failed to run."
+                                                    :error-code "transform-test.query-failed"}}]
+    (let [cutoff (t/offset-date-time)]
+      (doseq [[description read] {"the runs with a result to clear" #(data-testing.db/test-run-ids-with-result-before
+                                                                      cutoff 10)
+                                  "the runs to delete"              #(data-testing.db/expired-test-run-ids cutoff 10)}]
+        (testing description
+          (is (seq (read)))
+          (let [selects (run-selects read)]
+            (is (seq selects))
+            (is (= [] (filterv #(re-find #"(?i)\bresult\b|\*" (selected-columns %)) selects)))))))))

@@ -8,24 +8,32 @@ import type {
   ListNotificationsRequest,
   Notification,
   NotificationId,
+  UndoUnsubscribeResponse,
   UnsubscribeResponse,
+  UserId,
 } from "metabase-types/api";
 import { createMockNotification } from "metabase-types/api/mocks";
 
+import type { MockResponse } from "./types";
+
 export const setupUnsubscribeFromNotificationByEmailEndpoint = (
-  response: UnsubscribeResponse,
+  response: MockResponse<UnsubscribeResponse>,
   { status = 200 }: { status?: number } = {},
 ) => {
-  fetchMock.post("path:/api/notification/unsubscribe", {
+  fetchMock.post("path:/api/notification/unsubscribe", async (call) => ({
     status,
-    body: response,
-  });
+    body: typeof response === "function" ? await response(call) : response,
+  }));
 };
 
 export const setupUndoUnsubscribeFromNotificationByEmailEndpoint = (
-  response: UnsubscribeResponse,
+  response: MockResponse<UndoUnsubscribeResponse | string>,
+  { status = 200 }: { status?: number } = {},
 ) => {
-  fetchMock.post("path:/api/notification/unsubscribe/undo", response);
+  fetchMock.post("path:/api/notification/unsubscribe/undo", async (call) => ({
+    status,
+    body: typeof response === "function" ? await response(call) : response,
+  }));
 };
 
 export const setupListNotificationEndpoints = (
@@ -35,6 +43,18 @@ export const setupListNotificationEndpoints = (
   fetchMock.get("path:/api/notification", notifications, {
     query: {
       card_id: card_id ? card_id.toString() : "",
+      include_inactive: false.toString(),
+    },
+  });
+};
+
+export const setupListUserNotificationsEndpoint = (
+  { creator_or_recipient_id }: { creator_or_recipient_id: UserId },
+  notifications: Notification[],
+) => {
+  fetchMock.get("path:/api/notification", notifications, {
+    query: {
+      creator_or_recipient_id: creator_or_recipient_id.toString(),
       include_inactive: false.toString(),
     },
   });

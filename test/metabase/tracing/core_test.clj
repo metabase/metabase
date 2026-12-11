@@ -10,6 +10,7 @@
    [steffan-westcott.clj-otel.api.trace.span :as span]
    [steffan-westcott.clj-otel.sdk.otel-sdk :as otel-sdk])
   (:import
+   (io.opentelemetry.api.trace Span SpanContext TraceFlags TraceState)
    (io.opentelemetry.sdk OpenTelemetrySdk)
    (io.opentelemetry.sdk.testing.exporter InMemorySpanExporter)
    (io.opentelemetry.sdk.trace SdkTracerProvider)
@@ -17,6 +18,17 @@
    (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
+
+(deftest current-trace-id-test
+  (testing "no span is open: nil"
+    (is (nil? (tracing/current-trace-id))))
+  (testing "a span is open: the id of its trace"
+    (let [trace-id "0af7651916cd43dd8448eb211c80319c"
+          span     (Span/wrap (SpanContext/create trace-id "b7ad6b7169203331"
+                                                  (TraceFlags/getSampled) (TraceState/getDefault)))]
+      (with-open [_scope (.makeCurrent span)]
+        (is (= trace-id (tracing/current-trace-id))))
+      (is (nil? (tracing/current-trace-id))))))
 
 (deftest group-enabled?-disabled-by-default-test
   (testing "group-enabled? returns false when tracing is not initialized"
@@ -392,8 +404,8 @@
                                                                     (let [[sdk & more] @sdks]
                                                                       (reset! sdks more)
                                                                       sdk))
-                                  tracing/init-enabled-groups!    (fn [& args]
-                                                                    (apply enable-groups args)
+                                  tracing/init-enabled-groups!    (fn [groups-str log-level-str]
+                                                                    (enable-groups groups-str log-level-str)
                                                                     (tracing/with-span :tasks "task.during-start" {} nil))]
         (try
           (tracing/init!)

@@ -151,15 +151,15 @@ type CollectionSyncSwitchProps = {
 
 function CollectionSyncSwitch({ collection }: CollectionSyncSwitchProps) {
   const { values, setFieldValue } = useFormikContext<SettingsFormValues>();
-  if (!(collection.id in values.collections)) {
+  if (!(collection.id in values.collectionIds)) {
     return <Text c="text-secondary">{t`Can't be synced`}</Text>;
   }
 
-  const isSynced = values.collections[collection.id] ?? false;
+  const isSynced = values.collectionIds[collection.id] ?? false;
 
   const handleChange = (checked: boolean) =>
-    setFieldValue("collections", {
-      ...values.collections,
+    setFieldValue("collectionIds", {
+      ...values.collectionIds,
       [collection.id]: checked,
     });
 

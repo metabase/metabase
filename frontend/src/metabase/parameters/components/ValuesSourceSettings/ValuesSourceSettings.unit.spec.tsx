@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { setupParameterValuesEndpoints } from "__support__/server-mocks";
-import { renderWithProviders, screen } from "__support__/ui";
+import { fireEvent, renderWithProviders, screen } from "__support__/ui";
 import type { Parameter, ValuesQueryType } from "metabase-types/api";
 import { createMockParameter } from "metabase-types/api/mocks";
 
@@ -98,5 +98,37 @@ describe("ValuesSourceSettings", () => {
         "You can’t customize selectable values for this filter because it is linked to another one.",
       ),
     ).not.toBeInTheDocument();
+  });
+
+  it("should store default query type when its checked radio is clicked (metabase#84852)", async () => {
+    const { onChangeQueryType } = setup({
+      parameter: createMockParameter({ type: "string/=" }),
+    });
+
+    await userEvent.click(screen.getByRole("radio", { name: "Dropdown list" }));
+    expect(onChangeQueryType).toHaveBeenCalledWith("list");
+  });
+
+  it("should store default query type when space is released on its checked radio (metabase#84852)", () => {
+    const { onChangeQueryType } = setup({
+      parameter: createMockParameter({ type: "string/=" }),
+    });
+
+    fireEvent.keyUp(screen.getByRole("radio", { name: "Dropdown list" }), {
+      key: " ",
+    });
+    expect(onChangeQueryType).toHaveBeenCalledWith("list");
+  });
+
+  it("should not store query type again when its checked radio is clicked", async () => {
+    const { onChangeQueryType } = setup({
+      parameter: createMockParameter({
+        type: "string/=",
+        values_query_type: "list",
+      }),
+    });
+
+    await userEvent.click(screen.getByRole("radio", { name: "Dropdown list" }));
+    expect(onChangeQueryType).not.toHaveBeenCalled();
   });
 });

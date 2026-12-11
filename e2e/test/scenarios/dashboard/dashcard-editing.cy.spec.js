@@ -852,6 +852,62 @@ describe("scenarios > dashboard > text and headings", () => {
   });
 });
 
+describe("issue 84842", () => {
+  beforeEach(() => {
+    H.restore();
+    cy.signInAsAdmin();
+    H.createDashboard().then(({ body: { id } }) => H.visitDashboard(id));
+  });
+
+  it("should not cut off focused text and heading card outlines at dashcard corners (metabase#84842)", () => {
+    H.editDashboard();
+
+    H.addTextBoxWhileEditing("Text card");
+    cy.findByTestId("editing-dashboard-text-input").should("be.focused");
+    cy.findByTestId("editing-dashboard-text-container").then(
+      assertOutlineFitsDashcardCorners,
+    );
+
+    H.addHeadingWhileEditing("Heading card");
+    cy.findByTestId("editing-dashboard-heading-input").should("be.focused");
+    cy.findByTestId("editing-dashboard-heading-container").then(
+      assertOutlineFitsDashcardCorners,
+    );
+  });
+
+  function assertOutlineFitsDashcardCorners($outline) {
+    const outline = $outline[0];
+    const clip = outline.closest('[data-testid="visualization-root"]');
+    const outlineStyle = getComputedStyle(outline);
+    const clipStyle = getComputedStyle(clip);
+
+    expect(
+      parseFloat(outlineStyle.borderTopWidth),
+      "outline width",
+    ).to.be.above(0);
+    expect(outlineStyle.borderTopColor, "outline color").not.to.equal(
+      "rgba(0, 0, 0, 0)",
+    );
+    expect(clipStyle.overflow, "dashcard clip").to.equal("hidden");
+    expect(
+      outline.getBoundingClientRect().toJSON(),
+      "outline box",
+    ).to.deep.equal(clip.getBoundingClientRect().toJSON());
+
+    [
+      "border-top-left-radius",
+      "border-top-right-radius",
+      "border-bottom-right-radius",
+      "border-bottom-left-radius",
+    ].forEach((corner) => {
+      expect(
+        parseFloat(outlineStyle.getPropertyValue(corner)),
+        corner,
+      ).to.be.at.least(parseFloat(clipStyle.getPropertyValue(corner)));
+    });
+  }
+});
+
 describe("scenarios > dashboard > parameters in text and heading cards", () => {
   beforeEach(() => {
     H.restore();

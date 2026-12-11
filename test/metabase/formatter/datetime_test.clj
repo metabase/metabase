@@ -292,6 +292,28 @@
         (is (= "15:30:45Z"
                (format-temporal-str "UTC" "15:30:45Z" col nil)))))))
 
+(deftest format-datetime-column-with-time-semantic-type-test
+  (testing "A datetime column with time-of-day semantic type keeps its date (#58361)"
+    (mt/with-temporary-setting-values [site-locale "en"
+                                       custom-formatting nil]
+      (doseq [semantic-type [:type/CreationTime :type/UpdatedTime :type/CancelationTime]]
+        (testing semantic-type
+          (is (= "December 11, 2023, 9:51 PM"
+                 (format-temporal-str "UTC"
+                                      "2023-12-11T21:51:57.265914Z"
+                                      {:base_type      :type/DateTime
+                                       :effective_type :type/DateTime
+                                       :semantic_type  semantic-type}))))))
+    (testing "A time column with time-of-day semantic type stays a time"
+      (mt/with-temporary-setting-values [site-locale "en"
+                                         custom-formatting nil]
+        (is (= "9:51 PM"
+               (format-temporal-str "UTC"
+                                    "21:51:57.265914"
+                                    {:base_type      :type/Time
+                                     :effective_type :type/Time
+                                     :semantic_type  :type/CreationTime})))))))
+
 (deftest ^:parallel year-in-dates-near-start-or-end-of-year-is-correct-test
   (testing "When the date is at the start/end of the year, the year is formatted properly. (#40306)"
     ;; Our datetime formatter relies on the `java-time.api`, for which there are many different, sometimes confusing,

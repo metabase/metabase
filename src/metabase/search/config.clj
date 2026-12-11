@@ -71,23 +71,26 @@
   "Set of all valid models to search for. "
   (set (keys model-to-db-model)))
 
+(def card-models
+  "The search models stored as cards."
+  ["card" "dataset" "metric" "product-analysis"])
+
 (def curated-search-models
   "Search models that can carry a curation signal, so the `:curated?` filter restricts to these (and
   keeps them consistent across the appdb and in-place engines). Includes `table`, which is exactly why
   curated content stays visible where the older verified-only filter dropped it (BOT-1536).
   Measures and segments count as curated when their parent table is published into the Library."
-  #{"card"
-    "dashboard"
-    "dataset"
-    "measure"
-    "metric"
-    "segment"
-    "table"})
+  (into #{"dashboard"
+          "measure"
+          "segment"
+          "table"}
+        card-models))
 
 (def models-search-order
   "The order of this list influences the order of the results: items earlier in the
   list will be ranked higher."
-  (cond-> ["dashboard" "metric" "segment" "measure" "indexed-entity" "card" "dataset" "collection" "table" "action"
+  (cond-> ["dashboard" "metric" "segment" "measure" "indexed-entity" "card"
+           "product-analysis" "dataset" "collection" "table" "action"
            "document" "exploration" "transform"]
     config/ee-available? (conj "data-app")
     true                 (conj "database")))
@@ -310,7 +313,7 @@
     :native-query            {:type :native-query, :context-key :search-native-query}
     :verified                {:type :single-value, :supported-value? #{true}, :required-feature :content-verification}
     ;; "Verified or curated content" (Metabot). Backed by the precomputed `curated` index column
-    ;; (an OR over verified + official + library/published + authoritative, computed at ingestion),
+    ;; (an OR over verified + official + library/published, computed at ingestion),
     ;; so the filter is a single indexed boolean. No :required-feature: a signal can only be set while
     ;; its feature is present, so the precomputed flag is already feature-correct.
     :curated                 {:type :single-value, :context-key :curated?, :supported-value? #{true}}
@@ -491,10 +494,6 @@
   [context]
   (get context->normalized-context context context))
 
-(def card-models
-  "The search models stored as cards."
-  ["card" "dataset" "metric"])
-
 (def analytics-card-contexts
   "Normalized search contexts that return questions, models and metrics from the audit app's `analytics` namespace.
   Every other context, pickers and the embedding setup among them, leaves them out."
@@ -545,6 +544,10 @@
    ;; true to `SET LOCAL enable_seqscan = off` to force the planner onto the HNSW index (experiment knob;
    ;; deliberately not exposed over HTTP)
    [:vector-search-force-index?    {:optional true} [:maybe :boolean]]
+   ;; which vector hits the semantic engine keeps: `:cutoff` (the default) drops hits past its distance cutoff;
+   ;; `:floor` keeps those within it and tops them up to `:vector-k` with the nearest ones past it, marked weak.
+   [:vector-selection              {:optional true} [:maybe [:enum :cutoff :floor]]]
+   [:vector-k                      {:optional true} [:maybe pos-int?]]
    [:search-string      {:optional true} [:maybe ms/NonBlankString]]
    [:weights            {:optional true} [:maybe ::weights]]
    ;;

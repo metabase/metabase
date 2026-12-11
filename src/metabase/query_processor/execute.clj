@@ -83,21 +83,23 @@
 
 (mu/defn- run [query :- ::lib.schema/query
                rff   :- ::qp.schema/rff]
-  (let [query (if (driver.u/supports? driver/*driver* :mbql-5-native-query-execution (lib.metadata/database query))
-                ;; keep MBQL 5 for execution
-                (if (lib/native-only-query? query)
-                  query
-                  ;; keep any driver-specific keys in the compiled query, e.g. MongoDB's `:collection`
-                  (let [native-stage (-> (:qp/compiled query)
-                                         (set/rename-keys {:query :native})
-                                         (assoc :lib/type :mbql.stage/native))]
-                    (assoc query
-                           :stages             [native-stage]
-                           :qp/original-stages (:stages query))))
-                ;; convert to legacy (drop this code branch in 69)
-                (let [legacy-query #_{:clj-kondo/ignore [:deprecated-var]} (lib/->legacy-MBQL query)]
-                  (cond-> legacy-query
-                    (not (:native legacy-query)) (assoc :native (:qp/compiled legacy-query)))))]
+  (let [native-only-query (if (lib/native-only-query? query)
+                            query
+                            ;; keep any driver-specific keys in the compiled query, e.g. MongoDB's `:collection`
+                            (let [native-stage (-> (:qp/compiled query)
+                                                   (set/rename-keys {:query :native})
+                                                   (assoc :lib/type :mbql.stage/native))]
+                              (assoc query
+                                     :stages             [native-stage]
+                                     :qp/original-stages (:stages query))))
+        query             (cond-> native-only-query
+                            (not (driver.u/supports? driver/*driver*
+                                                     :mbql-5-native-query-execution
+                                                     (lib.metadata/database query)))
+                            ;; hand the driver the legacy shape of the native query. This is the use the deprecated
+                            ;; function exists for; it goes away with the driver feature
+                            #_{:clj-kondo/ignore [:deprecated-var]}
+                            lib/->legacy-native-query)]
     (qp.pipeline/*run* query rff)))
 
 (mu/defn- execute-fn :- ::qp.schema/qp

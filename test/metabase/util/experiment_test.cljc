@@ -1,7 +1,8 @@
 (ns metabase.util.experiment-test
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
-   [metabase.util.experiment :as experiment])
+   [metabase.util.experiment :as experiment]
+   [metabase.util.log.throttle :as log.throttle])
   #?(:cljs (:require-macros [metabase.util.experiment])))
 
 (defn- capture-report-fn
@@ -248,3 +249,29 @@
                                  :a)))
       (is (empty? @default-results))
       (is (= 1 (count @custom-results))))))
+
+(deftest throttle-test
+  (let [exp-name (keyword "test" (str (gensym "throttled")))
+        runs     (atom 0)
+        attempt! #(experiment/experiment {:name exp-name, :min-interval-ms 60000, :report-fn (constantly nil)}
+                                         :a
+                                         (do (swap! runs inc) :a))]
+    (testing "an experiment that has never run runs its candidate, then is throttled inside its interval"
+      (attempt!)
+      (attempt!)
+      (is (= 1 @runs)))
+    (testing "once its interval has passed, it runs again"
+      (swap! log.throttle/state assoc [::experiment/throttle exp-name] (- (#'log.throttle/now-ms) 60000))
+      (attempt!)
+      (is (= 2 @runs)))))
+
+#?(:clj
+   (deftest throttle-interval-past-long-range-test
+     (testing "an interval too large for a long still returns the control, and throttles after the first run"
+       (let [exp-name (keyword "test" (str (gensym "huge-interval")))
+             runs     (atom 0)
+             attempt! #(experiment/experiment {:name exp-name, :min-interval-ms ##Inf, :report-fn (constantly nil)}
+                                              :control
+                                              (do (swap! runs inc) :control))]
+         (is (= {:results [:control :control], :runs 1}
+                {:results [(attempt!) (attempt!)], :runs @runs}))))))

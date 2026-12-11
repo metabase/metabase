@@ -48,6 +48,14 @@ export type OnOpenChartSettings = (data: {
   showSidebarTitle?: boolean;
 }) => void;
 
+export type VisualizationSettingsUpdateOptions = { isAutomatic?: boolean };
+
+export type OnUpdateVisualizationSettings = (
+  settings: VisualizationSettings,
+  question?: Question,
+  options?: VisualizationSettingsUpdateOptions,
+) => void;
+
 export type OnUpdateGoalWarning = (hasGoalWarning: boolean) => void;
 
 export type OnBrush = (options: {
@@ -121,10 +129,7 @@ export interface VisualizationProps {
   onOpenChartSettings?: OnOpenChartSettings;
   onHoverChange: (hoverObject?: HoveredObject | null) => void;
   onVisualizationClick: (clickObject: ClickObject | null) => void;
-  onUpdateVisualizationSettings: (
-    settings: VisualizationSettings,
-    question?: Question,
-  ) => void;
+  onUpdateVisualizationSettings: OnUpdateVisualizationSettings;
   onSelectTimelineEvents?: (timelineEvents: TimelineEvent[]) => void;
   onDeselectTimelineEvents?: () => void;
   onOpenTimelines?: (eventIds?: number[]) => void;

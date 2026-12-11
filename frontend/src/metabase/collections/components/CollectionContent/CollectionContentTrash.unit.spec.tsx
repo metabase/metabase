@@ -8,8 +8,10 @@ import {
   setupCollectionsEndpoints,
   setupDashboardQuestionCandidatesEndpoint,
   setupDatabasesEndpoints,
+  setupDeleteTrashedCardEndpoints,
   setupNullGetUserKeyValueEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
+  setupRestoreTrashedCardEndpoints,
   setupRootCollectionItemsEndpoint,
   setupSearchEndpoints,
   setupUserMetabotPermissionsEndpoint,
@@ -241,19 +243,10 @@ describe("CollectionContent > trash", () => {
         ordersCountQuestion,
         ordersModel,
       ];
-      const removeItem = (id: number) => () => {
-        const index = collectionItems.findIndex((item) => item.id === id);
-        collectionItems.splice(index, 1);
-        return { status: 204 };
-      };
-      fetchMock.delete(
-        `path:/api/card/${ordersQuestion.id}`,
-        removeItem(ordersQuestion.id),
-      );
-      fetchMock.delete(
-        `path:/api/card/${ordersModel.id}`,
-        removeItem(ordersModel.id),
-      );
+      setupDeleteTrashedCardEndpoints(collectionItems, [
+        ordersQuestion.id,
+        ordersModel.id,
+      ]);
       return setup({ collectionItems });
     }
 
@@ -433,29 +426,9 @@ describe("CollectionContent > trash", () => {
     // only when the request for its own id arrives.
     function setupTrashedMetrics() {
       const collectionItems = [countMetric, timeseriesMetric];
-      const removeItem = (id: number) => {
-        const index = collectionItems.findIndex((item) => item.id === id);
-        collectionItems.splice(index, 1);
-      };
-      collectionItems.forEach(({ id }) => {
-        fetchMock.put(`path:/api/card/${id}`, (call) => {
-          const body: unknown = JSON.parse(String(call.options.body));
-          if (
-            typeof body !== "object" ||
-            body == null ||
-            !("archived" in body) ||
-            body.archived !== false
-          ) {
-            return { status: 400 };
-          }
-          removeItem(id);
-          return { id, archived: false };
-        });
-        fetchMock.delete(`path:/api/card/${id}`, () => {
-          removeItem(id);
-          return { status: 204 };
-        });
-      });
+      const cardIds = collectionItems.map(({ id }) => id);
+      setupRestoreTrashedCardEndpoints(collectionItems, cardIds);
+      setupDeleteTrashedCardEndpoints(collectionItems, cardIds);
       return setup({ collectionItems, withUndos: true });
     }
 

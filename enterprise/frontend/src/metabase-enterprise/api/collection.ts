@@ -2,7 +2,7 @@ import { provideCollectionItemListTags } from "metabase/api/tags";
 import type {
   ListStaleCollectionItemsRequest,
   ListStaleCollectionItemsResponse,
-} from "metabase-enterprise/clean_up/types";
+} from "metabase-enterprise/collection-cleanup/types";
 
 import { EnterpriseApi } from "./api";
 

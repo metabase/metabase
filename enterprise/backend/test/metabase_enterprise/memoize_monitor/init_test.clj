@@ -22,7 +22,7 @@
       (is (= (count @#'memoize-monitor/monitored-cache-vars)
              (count stats)))
       (is (contains? by-cache "metabase.driver.util/memoized-supports?*"))
-      (is (contains? by-cache "metabase-enterprise.serialization.dump/serialization-sorted-map")))
+      (is (contains? by-cache "metabase.serialization.core/serialization-sorted-map")))
     (testing "entry counts are always reported"
       (doseq [{:keys [cache entries]} stats]
         (is (string? cache))

@@ -189,6 +189,9 @@ export function setup({
         <button onClick={() => setPivotColumnSplit(undefined)}>
           Go back to a non-pivot question
         </button>
+        <button onClick={() => setQuery(initialQuery)}>
+          Go back to the first query
+        </button>
       </>
     );
   }
@@ -247,11 +250,7 @@ export function createQueryWithMetric() {
   });
 }
 
-export function getChipLabels(wellId: SummaryWellId) {
-  return within(screen.getByTestId(`summary-well-${wellId}`))
-    .queryAllByTestId("summary-well-item")
-    .map((chip) => chip.textContent);
-}
+export { getChipLabels } from "./wells";
 
 export function getFieldButton(sectionName: string, name: string) {
   return within(screen.getByRole("region", { name: sectionName })).getByRole(

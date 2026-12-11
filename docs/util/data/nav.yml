@@ -214,8 +214,8 @@ categories:
 
   - name: "Data modeling"
     pages:
-      - name: "Overview"
-        url: "data-modeling/start"
+      - name: "Build a semantic layer"
+        url: "data-modeling/guide"
       - name: "Data studio"
         url: "data-modeling/data-studio"
       - name: "Transforms"
@@ -428,6 +428,8 @@ categories:
                 url: "databases/connections/mariadb"
               - name: "MongoDB"
                 url: "databases/connections/mongodb"
+              - name: "MotherDuck"
+                url: "databases/connections/motherduck"
               - name: "MySQL"
                 url: "databases/connections/mysql"
               - name: "Oracle"

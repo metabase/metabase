@@ -10,7 +10,7 @@ import {
 import { listTag } from "metabase/api/tags";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { getUser, getUserPersonalCollectionId } from "metabase/current-user";
-import { PLUGIN_COLLECTIONS } from "metabase/plugins";
+import { PLUGIN_AUDIT } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import type { Location } from "metabase/router";
 import * as Urls from "metabase/urls/collections";
@@ -121,12 +121,9 @@ export const useGetDefaultCollectionId = (
   sourceCollectionId?: CollectionId | null,
   options: GetDefaultCollectionIdOptions = {},
 ): CollectionId | null => {
-  if (PLUGIN_COLLECTIONS.useGetDefaultCollectionId) {
+  if (PLUGIN_AUDIT.useGetDefaultCollectionId) {
     // eslint-disable-next-line react-hooks/rules-of-hooks -- this won't change at runtime, so it's safe
-    return PLUGIN_COLLECTIONS.useGetDefaultCollectionId(
-      sourceCollectionId,
-      options,
-    );
+    return PLUGIN_AUDIT.useGetDefaultCollectionId(sourceCollectionId, options);
   }
   // eslint-disable-next-line react-hooks/rules-of-hooks -- this won't change at runtime, so it's safe
   return useOSSGetDefaultCollectionId(sourceCollectionId, options);

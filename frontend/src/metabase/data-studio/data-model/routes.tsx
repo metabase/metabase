@@ -1,5 +1,3 @@
-import type { ComponentType } from "react";
-
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route, redirect } from "metabase/router";
 
@@ -12,9 +10,6 @@ import { Route, redirect } from "metabase/router";
  * `import()` into a chunk another site already names merges the two module
  * sets, which copies whatever they shared into every other chunk that needs it.
  * Left apart, what the two sides share lands in a chunk both point at.
- *
- * The admin guard stays eager: it has to decide before there is anything to
- * show.
  */
 const dataModel = () =>
   import(/* webpackChunkName: "data-model" */ "./pages/DataModel").then(
@@ -77,7 +72,7 @@ const measureDependenciesPage = () =>
     Component: DataModelMeasureDependenciesPage,
   }));
 
-export function getDataStudioMetadataRoutes(IsAdmin: ComponentType) {
+export function getDataStudioMetadataRoutes() {
   return (
     <>
       <Route index lazy={dataModel} />
@@ -90,10 +85,8 @@ export function getDataStudioMetadataRoutes(IsAdmin: ComponentType) {
       />
       <Route
         path="database/:databaseId/schema/:schemaId/table/:tableId/segments/new"
-        element={<IsAdmin />}
-      >
-        <Route index lazy={newSegmentPage} />
-      </Route>
+        lazy={newSegmentPage}
+      />
       <Route
         path="database/:databaseId/schema/:schemaId/table/:tableId/segments/:segmentId"
         lazy={segmentDetailPage}
@@ -112,10 +105,8 @@ export function getDataStudioMetadataRoutes(IsAdmin: ComponentType) {
       )}
       <Route
         path="database/:databaseId/schema/:schemaId/table/:tableId/measures/new"
-        element={<IsAdmin />}
-      >
-        <Route index lazy={newMeasurePage} />
-      </Route>
+        lazy={newMeasurePage}
+      />
       <Route
         path="database/:databaseId/schema/:schemaId/table/:tableId/measures/:measureId"
         lazy={measureDetailPage}

@@ -47,7 +47,7 @@ export interface CreateCollectionProperties {
 export interface CreateCollectionFormOwnProps {
   collectionId?: Collection["id"]; // can be used by `getInitialCollectionId`
   initialCollectionId?: Collection["id"];
-  onSubmit: (collection: CreateCollectionProperties) => void;
+  onSubmit: (collection: CreateCollectionProperties) => Promise<void> | void;
   onCancel?: () => void;
   filterPersonalCollections?: FilterItemsInPersonalCollection;
   showCollectionPicker?: boolean;
@@ -105,7 +105,7 @@ function CreateCollectionForm({
           : null;
       const namespace = parentNamespace ?? namespaces?.[0];
 
-      onSubmit({
+      return onSubmit({
         ...values,
         namespace: namespace ?? undefined,
       });

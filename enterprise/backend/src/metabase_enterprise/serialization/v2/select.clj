@@ -31,10 +31,9 @@
   "The columns the rows of `model` export in order of: its `entity_id`, which every app DB compares byte by byte so that
   entities sharing a name get the same file name suffixes on every instance, else its primary key."
   [model]
-  (let [spec (serialization/spec-of model)]
-    (if (some #{:entity_id} (concat (:copy spec) (keys (:transform spec))))
-      [:entity_id]
-      [(first (t2/primary-keys model))])))
+  (if (some #{:entity_id} (concat (serialization/copy-columns model) (keys (serialization/transforms model))))
+    [:entity_id]
+    [(first (t2/primary-keys model))]))
 
 (defmulti where
   "The honey SQL clause restricting the rows of `model` an export of `opts` takes, beyond the `:ids` it names: by
@@ -43,7 +42,7 @@
   (fn [model _opts] model))
 
 (defmethod where :default [model {:keys [collection-set]}]
-  (when (and (seq collection-set) (contains? (:transform (serialization/spec-of model)) :collection_id))
+  (when (and (seq collection-set) (contains? (serialization/transforms model) :collection_id))
     (in-collections collection-set)))
 
 (defn- not-in-exploration-document
@@ -58,8 +57,15 @@
 (defmethod where :model/CardTest [_ {:keys [card-ids]}]
   (when card-ids (in-ids :card_id card-ids)))
 
+(defmethod where :model/ActionTest [_ {:keys [action-ids]}]
+  (when action-ids (in-ids :action_id action-ids)))
+
 (defmethod where :model/Document [_ {:keys [collection-set]}]
   [:and (when (seq collection-set) (in-collections collection-set)) [:= :exploration_id nil]])
+
+(defmethod where :model/CustomVizPlugin [_ _opts]
+  ;; a dev-only plugin has no stored bundle to export
+  [:not= :bundle_hash nil])
 
 (defmethod where :model/Database [_ {:keys [include-h2?]}]
   [:and
@@ -116,7 +122,7 @@
 (defn- archived-column?
   "Whether the rows of `model` export an `archived` column."
   [model]
-  (boolean (some #{:archived} (:copy (serialization/spec-of model)))))
+  (boolean (some #{:archived} (serialization/copy-columns model))))
 
 (defn- where-clause
   "The honey SQL clause of the rows of `model` an export of `opts` takes (see [[select-rows]])."
@@ -132,10 +138,17 @@
                                      :from   [(t2/table-name :model/Segment)]
                                      :where  (where-clause :model/Segment (dissoc opts :ids))}])
 
+(defmethod where :model/MeasureTest [_ opts]
+  ;; The tests of the Measures that an export with the same options takes. `:ids` names measure tests, not Measures.
+  [:in :measure_id ^:allow-subquery {:select [:id]
+                                     :from   [(t2/table-name :model/Measure)]
+                                     :where  (where-clause :model/Measure (dissoc opts :ids))}])
+
 (defn select-rows
   "A reducible of the realized rows of `model` an export of `opts` takes, in stable export order: the ones with the
-  primary keys `:ids` when given, the ones [[where]] picks for the `:collection-set`, `:table-ids` or `:card-ids`
-  given, and unarchived ones with `:skip-archived`. SegmentTests follow the Segments the same options pick."
+  primary keys `:ids` when given, the ones [[where]] picks for the `:collection-set`, `:table-ids`, `:card-ids` or
+  `:action-ids` given, and unarchived ones with `:skip-archived`. SegmentTests and MeasureTests follow the Segments and
+  Measures the same options pick."
   [model opts]
   (if (= model :model/Setting)
     (setting/exportable-settings)

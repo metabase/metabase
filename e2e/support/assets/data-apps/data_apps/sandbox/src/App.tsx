@@ -6,12 +6,14 @@ import {
 import type { ComponentType } from "react";
 
 import { Isolation } from "./Isolation";
+import { PdfExport } from "./PdfExport";
 import { ProbesPage } from "./ProbesPage";
 import { Sandbox } from "./Sandbox";
 
 const ROUTES: Record<string, ComponentType> = {
   "/sandboxing": Sandbox,
   "/isolation": Isolation,
+  "/pdf-export": PdfExport,
 };
 
 function Shell() {
@@ -24,6 +26,7 @@ function Shell() {
         <DataAppLink to="/">Probes</DataAppLink>
         <DataAppLink to="/sandboxing">Sandbox</DataAppLink>
         <DataAppLink to="/isolation">Isolation</DataAppLink>
+        <DataAppLink to="/pdf-export">PDF export</DataAppLink>
       </nav>
       <Page />
     </div>

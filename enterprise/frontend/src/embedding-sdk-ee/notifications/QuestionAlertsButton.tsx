@@ -6,11 +6,11 @@ import { useSdkQuestionContext } from "embedding-sdk-bundle/components/private/S
 import { useQuestionAlertModalContext } from "embedding-sdk-bundle/components/private/notifications/context/QuestionAlertModalProvider";
 import { useSdkSelector } from "embedding-sdk-bundle/store";
 import { getIsGuestEmbed } from "embedding-sdk-bundle/store/selectors";
+import { INSTANCE_ANALYTICS_COLLECTION } from "metabase/common/collections/constants";
 import { useHasEmailSetup } from "metabase/common/hooks";
 import { canManageSubscriptions as canManageSubscriptionsSelector } from "metabase/current-user";
 import { isDataApp } from "metabase/embedding-sdk/config";
 import type { QuestionAlertsButtonProps } from "metabase/plugins";
-import { isInstanceAnalyticsCollection } from "metabase-enterprise/collections/utils";
 
 /**
  * @internal Do not import this component directly, use either SDK or EAJS EE plugins instead.
@@ -24,7 +24,8 @@ export const QuestionAlertsButton = (props: QuestionAlertsButtonProps) => {
 
   const isSaved = question?.isSaved();
   const isModel = question?.type() === "model";
-  const isAnalytics = isInstanceAnalyticsCollection(question?.collection());
+  const isAnalytics =
+    question?.collection()?.type === INSTANCE_ANALYTICS_COLLECTION.type;
 
   // A data app renders a UI; an alert is scheduled email delivered later, out of band. It is
   // deliberately not part of the data-app surface, so the affordance never appears rather

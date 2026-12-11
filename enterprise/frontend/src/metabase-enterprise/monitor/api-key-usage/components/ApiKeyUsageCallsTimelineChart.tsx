@@ -3,10 +3,10 @@ import { t } from "ttag";
 
 import { Skeleton, useMantineTheme } from "metabase/ui";
 import { BreakoutChartCard } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationStatsPage/BreakoutChartCard";
-import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAdhocBreakoutQuery";
 import type { ApiKeyUsageFilters } from "metabase-enterprise/monitor/api-key-usage/query-utils";
 import { buildCallsByDayQuery } from "metabase-enterprise/monitor/api-key-usage/query-utils";
 import { toCountBreakoutRawSeries } from "metabase-enterprise/monitor/api-key-usage/raw-series";
+import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/hooks/useAdhocBreakoutQuery";
 import type {
   CardMetadata,
   MetadataProvider,

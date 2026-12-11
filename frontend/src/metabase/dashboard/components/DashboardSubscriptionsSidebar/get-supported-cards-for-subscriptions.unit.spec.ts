@@ -43,4 +43,37 @@ describe("getSupportedCardsForSubscriptions", () => {
       ]),
     );
   });
+
+  it("should use dashboard card titles as names of renamed cards", () => {
+    const card = createMockCard({ name: "Orders" });
+    const dashboard = createMockDashboard({
+      dashcards: [
+        createMockDashboardCard({
+          id: 1,
+          card,
+          visualization_settings: { "card.title": "Orders - East" },
+        }),
+        createMockDashboardCard({
+          id: 2,
+          card,
+          visualization_settings: { "card.title": "Orders - West" },
+        }),
+        createMockDashboardCard({ id: 3, card }),
+        createMockDashboardCard({
+          id: 4,
+          card,
+          visualization_settings: { "card.title": "" },
+        }),
+      ],
+    });
+
+    const result = getSupportedCardsForSubscriptions(dashboard);
+
+    expect(result.map(({ name }) => name)).toEqual([
+      "Orders - East",
+      "Orders - West",
+      "Orders",
+      "Orders",
+    ]);
+  });
 });

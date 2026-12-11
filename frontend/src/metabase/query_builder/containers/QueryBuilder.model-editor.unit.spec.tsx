@@ -6,7 +6,9 @@ import type * as ReactModule from "react";
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupAdhocQueryEndpoint,
+  setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
+  setupCardStoreEndpoints,
   setupModelActionsEndpoints,
   setupNativeQuerySnippetEndpoints,
   setupRevisionsEndpoints,
@@ -283,31 +285,30 @@ function setupModelServer({
   /** the model is created in the test, and gets the id of `card` */
   isNew?: boolean;
 }) {
-  let savedCard = card;
   setupNativeQuerySnippetEndpoints();
   if (isNew) {
     setupCardQueryMetadataEndpoint(
       card,
       createMockCardQueryMetadata({ databases: [createSampleDatabase()] }),
     );
-    fetchMock.post("path:/api/card", (call) => {
-      const created = parseBody(call);
-      savedCard = { ...card, ...(isObject(created) ? created : {}) };
-      return savedCard;
-    });
   }
-  fetchMock.get(`path:/api/card/${card.id}`, () => savedCard);
-  fetchMock.put(`path:/api/card/${card.id}`, (call) => {
-    const changes = parseBody(call);
-    savedCard = { ...savedCard, ...(isObject(changes) ? changes : {}) };
-    return savedCard;
-  });
-  const runSavedQuery = () =>
-    withModelMetadata(
+  const { getCard } = setupCardStoreEndpoints(
+    isNew
+      ? {
+          createdCardId: card.id,
+          buildCreatedCard: (body) => Object.assign({}, card, body),
+        }
+      : { cards: [card] },
+  );
+  // Before a new model is created, its runs use the query of `card`
+  const runSavedQuery = () => {
+    const savedCard = getCard(card.id) ?? card;
+    return withModelMetadata(
       runQuery(savedCard.dataset_query),
       savedCard.result_metadata,
     );
-  fetchMock.post(`path:/api/card/${card.id}/query`, runSavedQuery);
+  };
+  setupCardQueryEndpoints(card, runSavedQuery);
   setupAdhocQueryEndpoint((call) => {
     const query = parseBody(call);
     const stage = getFirstStage(query);

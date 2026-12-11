@@ -23,6 +23,7 @@ import {
 } from "embedding-sdk-bundle/test/mocks/state";
 import type { MetabaseAuthConfig } from "embedding-sdk-bundle/types";
 import type { LoginStatus } from "embedding-sdk-bundle/types/user";
+import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 import {
   createMockSettings,
   createMockTokenFeatures,
@@ -91,6 +92,24 @@ const PROBLEM_CARD_TEST_ID = "sdk-usage-problem-card";
 const PROBLEM_INDICATOR_TEST_ID = "sdk-usage-problem-indicator";
 
 describe("SdkUsageProblemDisplay", () => {
+  afterEach(() => {
+    EMBEDDING_SDK_CONFIG.isPermissionPreview = false;
+  });
+
+  it("does not show an error in the Preview access frame on localhost without a license", () => {
+    expect(window.location.origin).toBe("http://localhost");
+    EMBEDDING_SDK_CONFIG.isPermissionPreview = true;
+
+    setup({
+      authConfig: createMockSdkConfig(),
+      hasEmbeddingFeature: false,
+    });
+
+    expect(
+      screen.queryByTestId(PROBLEM_INDICATOR_TEST_ID),
+    ).not.toBeInTheDocument();
+  });
+
   it("does not show an error when JWT is provided with a license", () => {
     setup({
       authConfig: createMockSdkConfig(),
