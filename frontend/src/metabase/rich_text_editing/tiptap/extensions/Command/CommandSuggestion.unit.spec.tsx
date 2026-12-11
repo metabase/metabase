@@ -5,7 +5,9 @@ import { createRef, forwardRef, useState } from "react";
 import {
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
+  setupCollectionsEndpoints,
   setupDatabasesEndpoints,
+  setupRecentViewsAndSelectionsEndpoints,
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
@@ -13,11 +15,13 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
+  mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
   within,
 } from "__support__/ui";
+import { ROOT } from "metabase/common/components/Pickers/tests/search";
 import { Input } from "metabase/ui";
 import {
   type RecentItem,
@@ -25,6 +29,8 @@ import {
   isRecentTableItem,
 } from "metabase-types/api";
 import {
+  createMockCollection,
+  createMockCollectionItem,
   createMockDatabase,
   createMockRecentCollectionItem,
   createMockRecentTableItem,
@@ -73,6 +79,19 @@ const SEARCH_ITEMS = [
     id: 5,
   }),
 ];
+
+const PERSONAL_COLLECTION = createMockCollection({
+  id: 1,
+  name: "My personal collection",
+  personal_owner_id: 1,
+  is_personal: true,
+});
+
+const WEEKLY_HABIT_ANALYSIS = createMockSearchResult({
+  name: "Weekly habit",
+  model: "product-analysis",
+  id: 9,
+});
 
 const RECENT_ITEMS = [
   createMockRecentCollectionItem({
@@ -331,6 +350,66 @@ describe("CommandSuggestion", () => {
       embedItem: true,
       entityId: 6,
       model: "card",
+    });
+  });
+
+  it("links a product analysis found by search", async () => {
+    const { command } = setup({
+      searchItems: [...SEARCH_ITEMS, WEEKLY_HABIT_ANALYSIS],
+    });
+
+    await userEvent.click(await screen.findByRole("option", { name: "Link" }));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "test-input" }),
+      "Weekly",
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Weekly habit/ }),
+    );
+
+    expect(command).toHaveBeenCalledWith({
+      selectItem: true,
+      entityId: 9,
+      model: "product-analysis",
+    });
+  });
+
+  it("links a product analysis picked from Browse all", async () => {
+    mockGetBoundingClientRect();
+    const { command } = setup({ recentItems: [] });
+    setupRecentViewsAndSelectionsEndpoints([], ["selections"]);
+    setupCollectionsEndpoints({
+      collections: [PERSONAL_COLLECTION],
+      rootCollection: ROOT,
+    });
+    setupCollectionByIdEndpoint({ collections: [PERSONAL_COLLECTION] });
+    setupCollectionItemsEndpoint({
+      collection: ROOT,
+      collectionItems: [
+        createMockCollectionItem({
+          id: 9,
+          name: "Weekly habit",
+          model: "product-analysis",
+        }),
+      ],
+    });
+    setupCollectionItemsEndpoint({
+      collection: PERSONAL_COLLECTION,
+      collectionItems: [],
+    });
+
+    await userEvent.click(await screen.findByRole("option", { name: "Link" }));
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Browse all/ }),
+    );
+    await userEvent.click(await screen.findByText("Our analytics"));
+    await userEvent.click(await screen.findByText("Weekly habit"));
+    await userEvent.click(screen.getByRole("button", { name: "Select" }));
+
+    expect(command).toHaveBeenCalledWith({
+      selectItem: true,
+      entityId: 9,
+      model: "product-analysis",
     });
   });
 

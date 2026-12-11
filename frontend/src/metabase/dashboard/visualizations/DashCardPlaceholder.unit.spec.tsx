@@ -205,6 +205,21 @@ describe("DashCardPlaceholder question picker", () => {
     },
   );
 
+  it("should replace the placeholder with a product analysis picked from Our analytics", async () => {
+    const analysis: CardFixture = {
+      id: 2001,
+      name: "Root analysis",
+      model: "product-analysis",
+      collection: ROOT,
+    };
+    await setup({ cards: [...CARDS, analysis] });
+
+    await userEvent.click(await screen.findByText("Our analytics"));
+    await userEvent.click(await screen.findByText(analysis.name));
+
+    await expectPickedCard(analysis.id);
+  });
+
   it("should replace the placeholder with a product analysis picked from search", async () => {
     const analysis: CardFixture = {
       id: 2001,

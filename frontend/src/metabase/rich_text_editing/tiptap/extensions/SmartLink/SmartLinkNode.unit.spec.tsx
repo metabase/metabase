@@ -11,6 +11,7 @@ import {
 } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { RouterProviderMemory } from "metabase/router";
+import { productAnalysis } from "metabase/urls/product-analytics";
 import {
   createMockCard,
   createMockCollection,
@@ -22,7 +23,11 @@ import {
 
 import type { SuggestionModel } from "../shared/types";
 
-import { SmartLinkComponent, type SmartLinkEntity } from "./SmartLinkNode";
+import {
+  SmartLinkComponent,
+  type SmartLinkEntity,
+  parseEntityUrl,
+} from "./SmartLinkNode";
 
 function createProps(
   model: SuggestionModel,
@@ -126,6 +131,26 @@ describe("SmartLink", () => {
       await waitFor(() => {
         expect(screen.getByText("My Card")).toBeInTheDocument();
       });
+    });
+  });
+
+  describe("for Product analysis", () => {
+    it("should link to the analysis page with its name", async () => {
+      const analysis = createMockCard({
+        id: 7,
+        name: "Weekly habit",
+        type: "product-analysis",
+      });
+
+      setupCardEndpoints(analysis);
+      setup({ model: "product-analysis", entity: analysis });
+
+      expect(
+        await screen.findByRole("link", { name: /Weekly habit/ }),
+      ).toHaveAttribute(
+        "href",
+        expect.stringMatching(/^\/product-analysis\/7/),
+      );
     });
   });
 
@@ -274,6 +299,14 @@ describe("SmartLink", () => {
         "href",
         "/dashboard/789-no-subpath-dashboard",
       );
+    });
+  });
+
+  describe("parseEntityUrl", () => {
+    it("should parse a product analysis URL", () => {
+      expect(
+        parseEntityUrl(`${window.location.origin}${productAnalysis(7)}`),
+      ).toEqual({ entityId: 7, model: "product-analysis" });
     });
   });
 });

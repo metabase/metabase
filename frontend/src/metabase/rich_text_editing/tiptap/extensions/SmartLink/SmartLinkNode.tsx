@@ -105,6 +105,7 @@ export function parseEntityUrl(
       { pattern: /^\/question\/(\d+)/, model: "card" },
       { pattern: /^\/model\/(\d+)/, model: "dataset" },
       { pattern: /^\/metric\/(\d+)/, model: "metric" },
+      { pattern: /^\/product-analysis\/(\d+)/, model: "product-analysis" },
       { pattern: /^\/dashboard\/(\d+)/, model: "dashboard" },
       { pattern: /^\/collection\/(\d+)/, model: "collection" },
       {

@@ -4,6 +4,7 @@ export const LINK_SEARCH_MODELS: SuggestionModel[] = [
   "card",
   "dataset",
   "metric",
+  "product-analysis",
   "dashboard",
   "database",
   "table",
