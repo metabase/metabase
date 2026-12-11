@@ -292,6 +292,9 @@
   (when (= :metric (keyword (:type card)))
     (metric-card-stages! {:dashcard-id dashcard-id}))
   (let [[first-stage & more :as stages] (string-keys stages)]
+    ;; The first stage gets the card as its source, which would replace a source the model gave it
+    (when (some #(or (contains? % "source-table") (contains? % "source-card")) stages)
+      (stages-outside-card! {:dashcard-id dashcard-id}))
     (when (unordered-limit-before-last? stages)
       (unordered-limit-stages! {:dashcard-id dashcard-id}))
     (let [query                      {"lib/type" "mbql/query"

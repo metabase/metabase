@@ -419,7 +419,8 @@
                                                                                       (mt/id :venues :price))))}
                       :model/Card    {metric-pid :entity_id}  {:type          :metric
                                                                :dataset_query (lib/aggregate (venues-rows)
-                                                                                             (lib/count))}]
+                                                                                             (lib/count))}
+                      :model/Card    {other-pid :entity_id}   {:dataset_query (venues-rows)}]
          (let [table (fn [t] [(:name (mt/db)) "PUBLIC" t])
                col   (fn [t c] [(:name (mt/db)) "PUBLIC" t c])
                run   (fn [stages]
@@ -440,6 +441,8 @@
                                                      (col "CATEGORIES" "NAME")]]}]]
                                   ["a table of its own"
                                    [{"source-table" (table "USERS"), "aggregation" [["count" {}]]}]]
+                                  ["another card as its source"
+                                   [{"source-card" other-pid, "aggregation" [["count" {}]]}]]
                                   ;; Preprocessing expands these into their own definitions, which can join other tables
                                   ["a saved segment"
                                    [{"filters" [["segment" {} segment-pid]], "aggregation" [["count" {}]]}]]
