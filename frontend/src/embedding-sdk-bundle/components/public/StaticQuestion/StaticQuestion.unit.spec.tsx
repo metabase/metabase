@@ -171,9 +171,18 @@ describe("StaticQuestion", () => {
   });
 
   it("should show a product analysis", async () => {
+    const consoleWarnSpy = jest
+      .spyOn(console, "warn")
+      .mockImplementation(() => {});
+
     await setup({ isProductAnalysis: true });
 
     expect(screen.getByTestId("query-visualization-root")).toBeVisible();
+    expect(consoleWarnSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining("product analysis"),
+    );
+
+    consoleWarnSpy.mockRestore();
   });
 
   it("should render a static question with the mocked data", async () => {

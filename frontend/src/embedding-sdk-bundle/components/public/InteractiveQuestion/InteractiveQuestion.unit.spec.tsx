@@ -216,17 +216,25 @@ describe("InteractiveQuestion", () => {
     mockGetBoundingClientRect();
   });
 
-  it("should not open a product analysis", async () => {
+  it("should not open a product analysis, and tell the developer what to use instead", async () => {
+    const consoleWarnSpy = jest
+      .spyOn(console, "warn")
+      .mockImplementation(() => {});
+
     await setup({ isProductAnalysis: true });
 
     expect(
-      screen.getByText(
-        "You can't explore a product analysis. Show it as a static question instead.",
-      ),
+      screen.getByText("This product analysis can't be explored here."),
     ).toBeInTheDocument();
     expect(
       screen.queryByTestId("query-visualization-root"),
     ).not.toBeInTheDocument();
+    expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
+    expect(consoleWarnSpy).toHaveBeenCalledWith(
+      `InteractiveQuestion can't explore a product analysis (question ID ${TEST_CARD_ID}). Use StaticQuestion, or drills="false" in embedded analytics JS.`,
+    );
+
+    consoleWarnSpy.mockRestore();
   });
 
   it("should render an interactive question with the mocked data", async () => {

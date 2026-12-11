@@ -384,6 +384,17 @@ export const SdkQuestionProvider = ({
     }
   }, [questionId, question, navigation]);
 
+  const isUnexplorableProductAnalysis =
+    question?.type() === "product-analysis" && !canShowProductAnalysis;
+
+  useEffect(() => {
+    if (isUnexplorableProductAnalysis) {
+      console.warn(
+        `InteractiveQuestion can't explore a product analysis (question ID ${questionId}). Use StaticQuestion, or drills="false" in embedded analytics JS.`,
+      );
+    }
+  }, [isUnexplorableProductAnalysis, questionId]);
+
   if (isGuestEmbed && isNewQuestion) {
     return (
       <SdkError
@@ -404,11 +415,9 @@ export const SdkQuestionProvider = ({
     return <SdkError message={error.message} />;
   }
 
-  if (question?.type() === "product-analysis" && !canShowProductAnalysis) {
+  if (isUnexplorableProductAnalysis) {
     return (
-      <SdkError
-        message={t`You can't explore a product analysis. Show it as a static question instead.`}
-      />
+      <SdkError message={t`This product analysis can't be explored here.`} />
     );
   }
 
