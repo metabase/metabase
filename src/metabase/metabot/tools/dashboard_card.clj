@@ -256,9 +256,9 @@
 
 (defn- reads-outside-card?
   "Whether `query`, stages built on top of the card `card-id`, reads anything but the columns of the stage before each:
-   a join, another table or card, a column reached through a foreign key, or a saved segment, measure or metric.
-   Preprocessing expands a saved segment, measure or metric into its own definition, which can join other tables."
+   a join, another table or card, a column reached through a foreign key, or a saved segment, measure or metric."
   [query card-id]
+  ;; Preprocessing expands a saved segment, measure or metric into its own definition, which can join other tables
   (boolean (or (seq (lib/all-source-table-ids query))
                (not= #{card-id} (lib/all-source-card-ids query))
                (seq (lib/all-metric-ids query))
@@ -268,25 +268,26 @@
                (some (comp seq :joins) (:stages query)))))
 
 (defn- unordered-limit-before-last?
-  "Whether a stage other than the last has a `limit` and no `order-by`, so the stages after it read arbitrary rows.
-   A sorted limit before an aggregation, such as the sum of the five largest days, is a real question."
+  "Whether a stage other than the last has a `limit` and no `order-by`, so the stages after it read arbitrary rows."
   [stages]
+  ;; A sorted limit before an aggregation, such as the sum of the five largest days, is a real question
   (boolean (some #(and (contains? % "limit")
                        (let [order-by (get % "order-by")]
                          (not (and (sequential? order-by) (seq order-by)))))
                  (butlast stages))))
 
 (defn- string-keys
-  "`x` with every map key a string, as the model wrote it: the agent loop makes the keys of tool arguments keywords,
-   and `name` would drop the part before a slash, of `lib/type` or of a column named `Price/2`."
+  "`x` with every map key a string, as the model wrote it."
   [x]
+  ;; The agent loop makes the keys of tool arguments keywords. `name` would drop the part before a slash, of
+  ;; `lib/type` or of a column named `Price/2`, so a key gets its qualified name.
   (perf/postwalk #(cond-> % (map? %) (update-keys (fn [k] (cond-> k (keyword? k) u/qualified-name)))) x))
 
 (defn- card-stages
   "The MBQL 5 stages the model wrote as `stages`, over the columns of the card on dashcard `dashcard-id`, repaired and
    checked as `construct_notebook_query` checks a query built on a saved question.
-   The stages may read only the card's own columns, checked on the built query, since repair can add a column reached
-   through a foreign key."
+   Refuses stages on a metric card, stages that limit unsorted rows before the last, and stages that read anything
+   but the card's own columns."
   [dashcard-id card stages]
   (when (= :metric (keyword (:type card)))
     (metric-card-stages! {:dashcard-id dashcard-id}))
@@ -301,6 +302,7 @@
           built                      (:structured-output (tools/with-pipeline-errors
                                                            (construct/execute-representations-query query)))
           [built-first & built-more] (get-in built [:query :stages])]
+      ;; Checked on the built query, since repair can add a column reached through a foreign key
       (when (reads-outside-card? (:query built) (:id card))
         (stages-outside-card! {:dashcard-id dashcard-id}))
       (into [(dissoc built-first :source-card)] built-more))))
