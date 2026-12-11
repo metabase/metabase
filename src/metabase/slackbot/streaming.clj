@@ -620,18 +620,32 @@
                    "static_viz" (str "/question/" (:entity_id value)))]
     {:title title :filename filename :link link}))
 
+(defn- drop-replaced-viz!
+  "Cancel and forget the visualization of the query `query-id`, which a later query in the same reply rewrites, so
+  Slack posts only the rewrite. Does nothing when no visualization has that query id."
+  [prefetched-viz query-id]
+  (when query-id
+    (let [replaced? #(= query-id (:query-id %))
+          [before]  (swap-vals! prefetched-viz #(into {} (remove (comp replaced? val)) %))]
+      (doseq [viz (vals before) :when (replaced? viz)]
+        (.cancel ^Future (:future viz) true)))))
+
 (defn- make-viz-prefetch-callback
-  "Create an `:on-data` callback that submits visualization rendering work eagerly."
+  "Create an `:on-data` callback that submits visualization rendering work eagerly.
+  A visualization whose value names a query it `replaces` drops that query's visualization first."
   [prefetched-viz]
   (fn [idx content]
     (when (viz-data-types (:type content))
       (let [{:keys [title filename link]} (viz-metadata content)
+            {:keys [query_id replaces]}    (:value content)
             task (bound-fn* #(generate-viz-output content))]
+        (drop-replaced-viz! prefetched-viz replaces)
         (swap! prefetched-viz assoc idx
                {:future   (.submit viz-prefetch-executor ^Callable task)
                 :filename filename
                 :title    title
-                :link     link})))))
+                :link     link
+                :query-id query_id})))))
 
 (defn- cancel-prefetched-viz!
   "Cancel any in-flight visualization futures."
@@ -665,7 +679,7 @@
    - `:tools-streamed?` — atom, true once any tool progress (a task update) has reached the stream
    - `:stream-state` — atom holding `{:stream_ts :channel}` once started, nil before
    - `:slack-writer` — agent; callers should `(await slack-writer)` before stopping the stream
-   - `:prefetched-viz` — atom holding `{index -> {:future Future :filename str :title str :link str}}` for in-flight visualizations"
+   - `:prefetched-viz` — atom holding `{index -> {:future Future :filename str :title str :link str :query-id str}}` for in-flight visualizations"
   [client {:keys [channel thread-ts team-id user-id]}]
   (let [stream-state      (atom nil)
         stream-attempted? (atom false)

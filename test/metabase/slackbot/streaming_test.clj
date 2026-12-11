@@ -1431,3 +1431,26 @@
       (request-flush! true)
       (await slack-writer)
       (is (= 2 (count @append-calls)) "Force flush should bypass throttle"))))
+
+(deftest viz-prefetch-drops-replaced-query-test
+  (testing "A visualization that names the query it replaces cancels that query's visualization, so Slack posts only the rewrite"
+    (let [blocker  (promise)
+          prefetch (atom {})
+          on-data  (#'slackbot.streaming/make-viz-prefetch-callback prefetch)
+          viz      (fn [value] {:type "adhoc_viz" :value (assoc value :link "/question#x")})]
+      (mt/with-dynamic-fn-redefs [slackbot.streaming/generate-viz-output (fn [_] @blocker)]
+        (try
+          (on-data 1 (viz {:query_id "warned"}))
+          (on-data 2 (viz {:query_id "other"}))
+          (let [replaced (get-in @prefetch [1 :future])]
+            (on-data 3 (viz {:query_id "rewrite" :replaces "warned"}))
+            (on-data 4 (viz {:query_id "unrelated" :replaces "no-such-query"}))
+            (is (=? {2 {:query-id "other"}
+                     3 {:query-id "rewrite"}
+                     4 {:query-id "unrelated"}}
+                    @prefetch))
+            (is (= [2 3 4] (sort (keys @prefetch))))
+            (is (.isCancelled ^java.util.concurrent.Future replaced)))
+          (finally
+            (deliver blocker nil)
+            (#'slackbot.streaming/cancel-prefetched-viz! prefetch)))))))
