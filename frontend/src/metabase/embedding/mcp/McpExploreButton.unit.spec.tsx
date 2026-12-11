@@ -2,7 +2,6 @@ import userEvent from "@testing-library/user-event";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
-  setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
@@ -91,7 +90,6 @@ function setup({ applicationName }: { applicationName?: string } = {}) {
   );
   setupDatabaseEndpoints(TEST_DATABASE);
 
-  setupAlertsEndpoints(TEST_CARD, []);
   setupCardQueryEndpoints(TEST_CARD, QUERY_RESULT);
 
   renderWithSDKProviders(

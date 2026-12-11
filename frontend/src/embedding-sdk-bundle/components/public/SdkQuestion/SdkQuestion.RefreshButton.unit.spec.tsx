@@ -2,7 +2,6 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
-  setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
@@ -71,7 +70,6 @@ const setup = ({ autoRunQueries }: { autoRunQueries: boolean }) => {
       tables: [TEST_TABLE],
     }),
   );
-  setupAlertsEndpoints(card, []);
   setupDatabaseEndpoints(testDb);
   setupTableEndpoints(TEST_TABLE);
   setupCardQueryEndpoints(card, TEST_DATASET);

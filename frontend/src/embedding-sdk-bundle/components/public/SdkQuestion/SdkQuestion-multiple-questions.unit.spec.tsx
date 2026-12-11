@@ -1,7 +1,6 @@
 import { act, waitForElementToBeRemoved, within } from "@testing-library/react";
 
 import {
-  setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
@@ -74,7 +73,6 @@ const setup = ({
       card,
       createMockCardQueryMetadata({ databases: [TEST_DB] }),
     );
-    setupAlertsEndpoints(card, []);
     setupCardQueryEndpoints(card, dataset);
   }
 

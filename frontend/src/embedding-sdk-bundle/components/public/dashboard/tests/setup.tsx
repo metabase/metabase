@@ -4,7 +4,6 @@ import { indexBy } from "underscore";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import type { ENTERPRISE_PLUGIN_NAME } from "__support__/enterprise-typed";
 import {
-  setupAlertsEndpoints,
   setupBookmarksEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
@@ -200,8 +199,6 @@ export const setupSdkDashboard = async ({
     tableDashcard,
     tableCardQueryResponse,
   );
-
-  setupAlertsEndpoints(tableCard, []);
 
   setupNotificationChannelsEndpoints({
     email: { configured: isEmailConfigured },
