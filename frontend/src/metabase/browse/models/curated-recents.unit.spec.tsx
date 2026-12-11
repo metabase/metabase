@@ -13,7 +13,7 @@ import {
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
-it("keeps a curated recent outside the first search page and excludes an uncurated recent", async () => {
+it("shows curated recents outside the first search page and excludes personal and uncurated recents", async () => {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({ remote_sync: true }),
     "browse-filter-only-verified-models": true,
@@ -37,6 +37,12 @@ it("keeps a curated recent outside the first search page and excludes an uncurat
       name: "Recent uncurated model",
       curated: false,
     }),
+    createMockRecentModel({
+      id: 1001,
+      name: "Recent personal model",
+      curated: true,
+      collection_is_personal: true,
+    }),
   ]);
   setupSettingsEndpoints([]);
   renderWithProviders(<BrowseModels />, {
@@ -47,5 +53,8 @@ it("keeps a curated recent outside the first search page and excludes an uncurat
   expect(within(recents).getByText("Recent curated model")).toBeInTheDocument();
   expect(
     within(recents).queryByText("Recent uncurated model"),
+  ).not.toBeInTheDocument();
+  expect(
+    within(recents).queryByText("Recent personal model"),
   ).not.toBeInTheDocument();
 });

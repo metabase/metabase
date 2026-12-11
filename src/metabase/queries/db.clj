@@ -976,6 +976,12 @@
    batch-size  :- ms/PositiveInt]
   (mdb/delete-oldest-rows! :model/QueryExecution time-column cutoff batch-size))
 
+(defn personal-collection-card-ids
+  "The IDs of the given Cards in personal collections, including descendants."
+  [cards]
+  (into #{} (keep (fn [{:keys [id collection]}] (when (:is_personal collection) id)))
+        (t2/hydrate cards [:collection :is_personal])))
+
 (mu/defn card-curation-rows
   "The ID, Collection ID, archived flag, and Document ID of the Cards with `ids`."
   [ids :- [:sequential ms/PositiveInt]]

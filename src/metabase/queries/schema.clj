@@ -99,6 +99,7 @@
     [:authority_level           {:optional true} [:maybe [:or :keyword :string]]]
     [:collection_name           {:optional true} [:maybe :string]]
     [:curated                   {:optional true} :boolean]
+    [:collection_is_personal    {:optional true} :boolean]
     [:collection_authority_level {:optional true} [:maybe [:or :keyword :string]]]
     [:collection_is_remote_synced {:optional true} [:maybe :boolean]]
     [:dashboard_name            {:optional true} [:maybe :string]]

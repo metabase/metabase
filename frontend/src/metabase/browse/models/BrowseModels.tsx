@@ -242,7 +242,10 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
 
     recentModels: (recentModelsResult.data ?? [])
       .filter(isRecentModel)
-      .filter((model) => !filters.curated || model.curated)
+      .filter(
+        (model) =>
+          !filters.curated || (model.curated && !model.collection_is_personal),
+      )
       .slice(0, recentsCap),
   };
 }
