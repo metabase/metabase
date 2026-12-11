@@ -22,7 +22,7 @@ export function getExpressionDraftQuery(
   customName?: string,
 ): { query: Lib.Query; name: string } | undefined {
   const defaultName = getDefaultFormulaName(formula);
-  if (editedClause == null) {
+  if (editedClause === undefined) {
     const name = getUniqueExpressionName(
       query,
       stageIndex,

@@ -421,7 +421,9 @@ describe("Notebook > custom filter editor", () => {
 
     await openClause(getFilterStep(), "Subtotal + Tax is greater than 100");
     await userEvent.click(
-      within(getFilterStep()).getAllByLabelText("close icon")[1],
+      screen.getByRole("button", {
+        name: "Remove Subtotal + Tax is greater than 100",
+      }),
     );
 
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
@@ -494,10 +496,9 @@ describe("Notebook > new custom filter and summary", () => {
 
     await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
     await userEvent.click(await screen.findByText("Custom Expression"));
-    const [draftRemoveIcon] = within(getFilterStep())
-      .getAllByLabelText("close icon")
-      .slice(-1);
-    await userEvent.click(draftRemoveIcon);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove New filter" }),
+    );
     expect(queryEditor()).not.toBeInTheDocument();
 
     await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));

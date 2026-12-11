@@ -34,7 +34,7 @@ interface NotebookStepProps {
   updateQuery: (query: Lib.Query) => Promise<void>;
 }
 
-const INLINE_EDITOR_STEP_TYPES: NotebookStepType[] = [
+const INLINE_EDITOR_STEP_TYPES: readonly NotebookStepType[] = [
   "expression",
   "filter",
   "summarize",

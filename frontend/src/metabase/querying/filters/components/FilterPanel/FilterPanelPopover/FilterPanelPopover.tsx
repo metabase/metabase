@@ -45,10 +45,14 @@ export function FilterPanelPopover({
   const openedFilterIndex = getFilterIndex(query, openedTarget);
 
   const handleChange = (newFilter: Lib.Clause | Lib.SegmentMetadata) => {
-    const target = openedTarget;
     if (openedFilterIndex >= 0) {
       onChange(
-        Lib.replaceClause(query, target.stageIndex, target.filter, newFilter),
+        Lib.replaceClause(
+          query,
+          openedTarget.stageIndex,
+          openedTarget.filter,
+          newFilter,
+        ),
       );
     }
     setIsOpened(false);
