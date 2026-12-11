@@ -94,17 +94,19 @@
 
 (defn restore-cache!
   "Load every setting into the cache in `state`, on this thread's connection. Inside a transaction the cache keeps the
-  marker it holds, since the one this connection reads may never commit."
+  marker it holds, since the one this connection reads may never commit.
+  With `loaded`, use that map of raw setting values instead of reading the database."
   ([] (restore-cache! (current-state)))
   ([state]
+   (restore-cache! state (settings.db/setting-values-by-key)))
+  ([state loaded]
    (log/debug "Refreshing Settings cache...")
-   (let [loaded (settings.db/setting-values-by-key)]
-     (if (mdb/in-transaction?)
-       (swap! (cache* state) (fn [cache]
-                               (if-let [marker (core/get cache settings-last-updated-key)]
-                                 (assoc loaded settings-last-updated-key marker)
-                                 (dissoc loaded settings-last-updated-key))))
-       (reset! (cache* state) loaded)))))
+   (if (mdb/in-transaction?)
+     (swap! (cache* state) (fn [cache]
+                             (if-let [marker (core/get cache settings-last-updated-key)]
+                               (assoc loaded settings-last-updated-key marker)
+                               (dissoc loaded settings-last-updated-key))))
+     (reset! (cache* state) loaded))))
 
 (defn update-settings-last-updated!
   "Store a new `settings-last-updated` marker, inserting its row if there is none. Then reload the cache for the

@@ -291,7 +291,7 @@
   (testing ":curated-only? true flows the caller's metabot-scope through to enumerate-catalogs"
     (let [captured-scope (atom nil)]
       (mt/with-dynamic-fn-redefs [complexity/enumerate-catalogs
-                                  (fn [scope]
+                                  (fn [scope _reads]
                                     (reset! captured-scope scope)
                                     {:library  []
                                      :universe [(entity :name "orders") (entity :name "widgets")]
@@ -306,7 +306,7 @@
   (testing ":collection-id alone also flows through to enumerate-catalogs (no curated flag required)"
     (let [captured-scope (atom nil)]
       (mt/with-dynamic-fn-redefs [complexity/enumerate-catalogs
-                                  (fn [scope]
+                                  (fn [scope _reads]
                                     (reset! captured-scope scope)
                                     {:library  []
                                      :universe [(entity :name "orders") (entity :name "widgets")]
@@ -323,7 +323,7 @@
     (doseq [scope [nil {} {:curated-only? false :collection-id nil}]]
       (let [captured-scope (atom ::not-called)]
         (mt/with-dynamic-fn-redefs [complexity/enumerate-catalogs
-                                    (fn [s]
+                                    (fn [s _reads]
                                       (reset! captured-scope s)
                                       {:library  []
                                        :universe [(entity :name "orders") (entity :name "widgets")]
@@ -359,7 +359,7 @@
                                                        :active     true
                                                        :created_at [:now]
                                                        :updated_at [:now]})
-            metabot-entities (:metabot (#'complexity/enumerate-catalogs nil))
+            metabot-entities (:metabot (#'complexity/enumerate-catalogs nil nil))
             ids              (into #{} (comp (filter #(= :table (:kind %))) (map :id)) metabot-entities)]
         (testing "visible non-routed table is included"
           (is (contains? ids visible)))
@@ -404,7 +404,7 @@
          :model/Table {hidden-pub :id}    {:db_id db-id :active true :name "curated_scope_hidden_published"
                                            :data_layer :hidden}
          :model/TableUserSettings _ {:table_id hidden-pub :is_published true}]
-        (let [metabot (:metabot (#'complexity/enumerate-catalogs {:curated-only? true :collection-id nil}))
+        (let [metabot (:metabot (#'complexity/enumerate-catalogs {:curated-only? true, :collection-id nil} nil))
               in?     (comp boolean (into #{} (map (juxt :kind :id)) metabot) vector)]
           (is (= {:verified-card      true
                   :official-card      true
