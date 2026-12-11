@@ -3,7 +3,10 @@ import { useLatest, useMountedState } from "react-use";
 
 import type * as Lib from "metabase-lib";
 
-/** Checks that a callback's query and stage have not changed and its owner is still mounted. */
+/**
+ * Returns a function that is true while the component is mounted and still renders with the same
+ * `query` object and `stageIndex` as the render that made the function.
+ */
 export function useIsCurrentQuery(query: Lib.Query, stageIndex: number) {
   const version = useMemo(() => ({ query, stageIndex }), [query, stageIndex]);
   const latest = useLatest(version);

@@ -130,7 +130,7 @@ describe("updateSummaryFormula", () => {
       nextQuery,
       stageIndex: -1,
       generatedExpressions,
-      renamedFormulas: [{ stageIndex: -1, name: "A", nextName: "New A" }],
+      renamedFormulas: [{ stageIndex: 0, name: "A", nextName: "New A" }],
     });
 
     expect(result.query).toBe(nextQuery);

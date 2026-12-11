@@ -36,20 +36,20 @@ export function updateSummaryFormula({
   renamedFormulas = [],
   editedFormula,
 }: Options) {
-  const getStageNumber = (stageIndex: number) =>
+  const index =
     stageIndex < 0 ? Lib.stageCount(query) + stageIndex : stageIndex;
-  const index = getStageNumber(stageIndex);
   const owned = reconcileSummaryFormulas(query, generatedExpressions).map(
     (formula) => {
       const isRewrite = renamedFormulas.length > 0 || editedFormula === true;
       if (!isRewrite || formula.stageIndex < index) {
         return formula;
       }
-      // a rename or an edit replaces the changed formulas with new clause
+      // a rename or an edit rewrites the clauses of this stage and of later stages,
+      // so each owned formula is taken from `nextQuery`
       const name =
         renamedFormulas.find(
           (rename) =>
-            getStageNumber(rename.stageIndex) === formula.stageIndex &&
+            rename.stageIndex === formula.stageIndex &&
             rename.name === formula.name,
         )?.nextName ?? formula.name;
       return makeSummaryFormula(nextQuery, formula.stageIndex, name) ?? formula;

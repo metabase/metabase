@@ -203,18 +203,24 @@ async function renameStageFormulas(
       }
     }
   }
-  // aggregations cannot refer to each other, so a single pass is enough
-  for (const index of aggregationIndexes) {
-    const formula = getAggregationFormula(currentQuery, stageIndex, index);
-    const name =
-      formula && (await getNextFormulaName(currentQuery, stageIndex, formula));
-    if (formula && name != null) {
-      currentQuery = Lib.replaceClause(
-        currentQuery,
-        stageIndex,
-        formula.clause,
-        Lib.withExpressionName(formula.clause, name),
-      );
+  // an aggregation can refer to a later aggregation of the stage
+  isRenamed = true;
+  while (isRenamed) {
+    isRenamed = false;
+    for (const index of aggregationIndexes) {
+      const formula = getAggregationFormula(currentQuery, stageIndex, index);
+      const name =
+        formula &&
+        (await getNextFormulaName(currentQuery, stageIndex, formula));
+      if (formula && name != null) {
+        currentQuery = Lib.replaceClause(
+          currentQuery,
+          stageIndex,
+          formula.clause,
+          Lib.withExpressionName(formula.clause, name),
+        );
+        isRenamed = true;
+      }
     }
   }
   return { query: currentQuery, renamedExpressions: [...renames.values()] };
@@ -225,13 +231,13 @@ function getStageNumber(query: Lib.Query, stageIndex: number): number {
 }
 
 /**
- * Gives a new name to each formula that `nextQuery` changed in the stage or in a later stage, when
- * the formula had a name made from its text in `query`. A custom column renamed by an edit changes
- * the text of the formulas that refer to it, and in turn their names can change. A name the user
- * chose stays, and so does the name of `keptFormula`, a formula of the stage that the user named or
- * edited. Returns the renamed custom columns, with their names in `query`.
+ * Renames the formulas of the stage and of later stages whose names were generated from their
+ * text in `query` and no longer match their text in `nextQuery`. A rename can change the text of
+ * other formulas, so it repeats until no name changes. `keptFormula` keeps its name.
+ * Formulas are matched by index: `nextQuery` must keep each formula of these stages at its index.
+ * Returns the renamed custom columns, each with its name before the rename.
  *
- * When the renames fail, returns `nextQuery` without renames, so the change of the user stays.
+ * When the renames fail, returns `nextQuery` unchanged, so the user's change stays.
  */
 export async function renameDependentFormulas(
   query: Lib.Query,
@@ -281,8 +287,8 @@ async function renameStagesFormulas(
 }
 
 /**
- * Renames the formulas whose generated names refer to `clause`, an aggregation that `nextQuery`
- * replaced, when the replacement changed its name. Returns `nextQuery` when the name stays.
+ * When `nextQuery` replaced the aggregation `clause` and gave it a new name, renames the dependent
+ * formulas by the rules of `renameDependentFormulas`. Otherwise returns `nextQuery`.
  */
 export async function renameAggregationDependents(
   query: Lib.Query,

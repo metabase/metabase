@@ -25,7 +25,7 @@ export type FormulaPosition = {
 
 /** A custom column that has a new name. */
 export type FormulaRename = {
-  /** The stage of the custom column. A negative index counts from the last stage. */
+  /** The stage number of the custom column, counted from 0. */
   stageIndex: number;
   name: string;
   nextName: string;

@@ -1,4 +1,5 @@
 import { format } from "metabase/querying/expressions";
+import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import * as ExpressionUtils from "metabase-lib/v1/queries/utils/expression";
@@ -98,6 +99,26 @@ function addNamedSum(
   );
 }
 
+function createBaseQuery(): Lib.Query {
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: ORDERS_ID } }],
+  });
+}
+
+function getAggregableColumn(
+  query: Lib.Query,
+  columnName: string,
+  aggregationIndex?: number,
+) {
+  const column = Lib.aggregableColumns(query, -1, aggregationIndex).find(
+    (column) => Lib.displayInfo(query, -1, column).displayName === columnName,
+  );
+  if (!column) {
+    throw new Error(`No aggregable column ${columnName}`);
+  }
+  return column;
+}
+
 function createQuery(): Lib.Query {
   const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
     stages: [{ source: { type: "table", id: ORDERS_ID } }],
@@ -152,7 +173,7 @@ async function editFirstExpression(
 }
 
 describe("editExpression", () => {
-  it("renames the formulas whose generated names refer to a renamed custom column", async () => {
+  it("renames the formulas with generated names that refer to a renamed custom column", async () => {
     const result = await editFirstExpression(createQuery(), 3, false);
 
     expect(result.name).toBe("Total + 3");
@@ -305,6 +326,75 @@ describe("renameFormula", () => {
     expect(getNames(result.query, 1)).toEqual(["Revenue * 2"]);
     expect(result.renamedExpressions).toEqual([
       { stageIndex: 1, name: "Sum(Total) * 2", nextName: "Revenue * 2" },
+    ]);
+  });
+
+  it("renames an aggregation that refers to an earlier aggregation of the same stage", async () => {
+    const withSum = addNamedSum(
+      addExpression(createBaseQuery(), "Total + 1", "+", "Total", 1),
+      "Sum(Total + 1)",
+      "Total + 1",
+    );
+    const query = Lib.aggregate(
+      withSum,
+      -1,
+      Lib.withExpressionName(
+        Lib.expressionClause("*", [
+          getAggregableColumn(withSum, "Sum(Total + 1)"),
+          2,
+        ]),
+        "Sum(Total + 1) * 2",
+      ),
+    );
+    const [expression] = Lib.expressions(query, -1);
+
+    const result = await renameFormula(query, -1, expression, "Base");
+
+    expect(getNames(result.query)).toEqual([
+      "Base",
+      "Sum(Base)",
+      "Sum(Base) * 2",
+    ]);
+  });
+
+  it("renames an aggregation that refers to a later aggregation of the same stage", async () => {
+    const baseQuery = createBaseQuery();
+    const countOperator = checkNotNull(
+      Lib.availableAggregationOperators(baseQuery, -1).find(
+        (operator) =>
+          Lib.displayInfo(baseQuery, -1, operator).shortName === "count",
+      ),
+    );
+    const withAggregations = addNamedSum(
+      Lib.aggregate(
+        addExpression(baseQuery, "Total + 1", "+", "Total", 1),
+        -1,
+        Lib.aggregationClause(countOperator),
+      ),
+      "Sum(Total + 1)",
+      "Total + 1",
+    );
+    const [count] = Lib.aggregations(withAggregations, -1);
+    const query = Lib.replaceClause(
+      withAggregations,
+      -1,
+      count,
+      Lib.withExpressionName(
+        Lib.expressionClause("*", [
+          getAggregableColumn(withAggregations, "Sum(Total + 1)", 0),
+          2,
+        ]),
+        "Sum(Total + 1) * 2",
+      ),
+    );
+    const [expression] = Lib.expressions(query, -1);
+
+    const result = await renameFormula(query, -1, expression, "Base");
+
+    expect(getNames(result.query)).toEqual([
+      "Base",
+      "Sum(Base) * 2",
+      "Sum(Base)",
     ]);
   });
 });
