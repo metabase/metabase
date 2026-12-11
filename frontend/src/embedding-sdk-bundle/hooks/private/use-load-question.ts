@@ -22,7 +22,6 @@ import { isAbortError } from "metabase/api/client";
 import { isStaticEmbeddingEntityLoadingError } from "metabase/utils/errors/is-static-embedding-entity-loading-error";
 import type Question from "metabase-lib/v1/Question";
 import type {
-  Dataset,
   ParameterValuesMap,
   QueryVisualizationDisplayType,
 } from "metabase-types/api";
@@ -188,8 +187,9 @@ export function useLoadQuestion({
       const isQueryError = isRunningQuery && !isGuestEmbedError;
 
       if (isQueryError) {
-        componentPerformance?.recordMark("query_end");
-        componentPerformance?.finish({ result: "failure", error: "query" });
+        finishSdkComponentPerformanceAtQueryEnd(componentPerformance, {
+          error: err,
+        });
         mergeQuestionState({ queryResults: [{ error: err }] });
         setIsLoadInFlight(false);
         return {};
@@ -397,7 +397,7 @@ export function useLoadQuestion({
 // The query end is the last mark of the performance event, so we send the event there
 function finishSdkComponentPerformanceAtQueryEnd(
   componentPerformance: SdkComponentPerformance | null,
-  result: Dataset,
+  result: { error?: unknown },
 ) {
   componentPerformance?.recordMark("query_end");
   componentPerformance?.finish(
