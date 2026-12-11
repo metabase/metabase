@@ -24,12 +24,15 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.compile :as qp.compile]
+   [metabase.query-processor.core :as qp.core]
+   [metabase.query-processor.streaming.test-util :as streaming.test-util]
    [metabase.query-processor.test :as qp]
    [metabase.sync.sync :as sync]
    [metabase.test :as mt]
    [metabase.test.data.clickhouse :as ctd]
    [metabase.upload.impl-test :as upload-test]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [taoensso.nippy :as nippy]
    [toucan2.core :as t2]
    [toucan2.tools.with-temp :as t2.with-temp])
@@ -484,6 +487,44 @@
     (testing "UnsignedLong"
       (let [value (com.clickhouse.data.value.UnsignedLong/valueOf "84467440737095")]
         (is (= value (nippy/thaw (nippy/freeze value))))))))
+
+(defn- cache-round-trip
+  "`row` after the results cache writes it and reads it back."
+  [row]
+  (let [bytes (qp.core/do-with-serialization
+               (fn [in result-fn]
+                 (in {})
+                 (in row)
+                 (result-fn)))]
+    (qp.core/with-reducible-deserialized-results [[_metadata rows] (java.io.ByteArrayInputStream. bytes)]
+      (first (into [] rows)))))
+
+(deftest ^:parallel clickhouse-map-values-serialization-test
+  (mt/test-driver :clickhouse
+    (testing "the results cache can serialize Map, JSON and Variant values"
+      (let [row (->> (mt/native-query
+                      {:query (str "SELECT map('a', 1, 'b', 2) AS m,"
+                                   " map('k', map('z', 1)) AS nested,"
+                                   " CAST('{\"a\": {\"b\": [1, 2]}, \"c\": \"x\"}', 'JSON') AS j,"
+                                   " CAST(map('x', [1]), 'Variant(Map(String, Array(UInt8)), String)') AS v")})
+                     qp/process-query
+                     mt/rows
+                     first)]
+        (is (= [{"a" 1, "b" 2}
+                {"k" {"z" 1}}
+                {"a.b" [1 2], "c" "x"}
+                {"x" [1]}]
+               row
+               (cache-round-trip row)))))
+    (testing "a Map value keeps the order of its keys"
+      (let [value (->> (mt/native-query
+                        {:query "SELECT mapFromArrays(arrayMap(i -> toString(10 - i), range(10)), range(10)) AS m"})
+                       qp/process-query
+                       mt/rows
+                       ffirst)]
+        (is (= ["10" "9" "8" "7" "6" "5" "4" "3" "2" "1"]
+               (keys value)
+               (keys (first (cache-round-trip [value])))))))))
 
 (deftest ^:parallel clickhouse-query-formatting
   (mt/test-driver :clickhouse
@@ -1850,3 +1891,25 @@
           features (driver.u/features :clickhouse database)]
       (is (contains? features :left-join))
       (is (< (u/since-ms timer) 2000)))))
+
+(deftest ^:parallel clickhouse-variant-and-dynamic-values-download-as-json-test
+  (mt/test-driver :clickhouse
+    (let [query (mt/native-query
+                 {:query (str "SELECT map('k', 1) AS m,"
+                              " CAST([1, 2], 'Variant(Array(UInt8), String)') AS variant_array,"
+                              " CAST('x', 'Variant(Array(UInt8), String)') AS variant_string,"
+                              " CAST([1, 2], 'Dynamic') AS dynamic_array")})]
+      (doseq [export-format [:csv :json]]
+        (testing (format "%s download" export-format)
+          (let [results (streaming.test-util/process-query-basic-streaming export-format query)
+                [m variant-array variant-string dynamic-array]
+                (if (= :csv export-format)
+                  (second results)
+                  (map (first results) [:m :variant_array :variant_string :dynamic_array]))]
+            (testing "a Map cell is the JSON text of the map"
+              (is (= {"k" 1} (json/decode m))))
+            (testing "a Variant or Dynamic cell holding an array is the JSON text of the array"
+              (is (= "[1,2]" variant-array))
+              (is (= "[1,2]" dynamic-array)))
+            (testing "a Variant cell holding a string is the string"
+              (is (= "x" variant-string)))))))))
