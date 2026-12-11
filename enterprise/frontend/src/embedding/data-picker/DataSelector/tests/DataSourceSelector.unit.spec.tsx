@@ -231,6 +231,7 @@ interface SetupOpts {
     id: TableId;
     databaseId: number;
   };
+  selectedDatabaseId?: number;
   selectedCardId?: CardId;
   entityTypes: EmbeddingEntityType[];
   libraryCollection?: Collection;
@@ -243,6 +244,7 @@ function setup({
   querySourceType,
   availableModels,
   selectedTable,
+  selectedDatabaseId,
   selectedCardId,
   entityTypes,
   libraryCollection,
@@ -382,7 +384,9 @@ function setup({
       isInitiallyOpen
       querySourceType={querySourceType}
       canChangeDatabase={!isJoinStep}
-      selectedDatabaseId={selectedTable ? selectedTable.databaseId : null}
+      selectedDatabaseId={
+        selectedTable ? selectedTable.databaseId : (selectedDatabaseId ?? null)
+      }
       selectedTableId={selectedTable ? selectedTable.id : undefined}
       selectedCardId={selectedCardId}
       canSelectModel={entityTypes.includes("model")}
@@ -582,7 +586,7 @@ describe("DataSourceSelector", () => {
       entityTypes: ["model", "table", "question", "metric", "semantic-layer"],
     };
 
-    it('should go back to the databases when reopened on a model and `entityTypes` = ["table"]', async () => {
+    it('should open where a fresh pick starts, not the models, when reopened on a model and `entityTypes` = ["table"]', async () => {
       const model = createMockCard({
         id: 140,
         name: "Orders model",
@@ -593,16 +597,14 @@ describe("DataSourceSelector", () => {
       setup({
         ...setupOpts,
         entityTypes: ["table"],
+        selectedDatabaseId: SAMPLE_DB_ID,
         selectedCardId: model.id,
       });
 
-      expect(await screen.findByText("Models")).toBeInTheDocument();
-      expect(screen.getByText("Our analytics")).toBeInTheDocument();
-
-      await userEvent.click(screen.getByTestId("saved-entity-back-navigation"));
-
-      expect(await screen.findByText("Sample Database")).toBeInTheDocument();
+      // Where a fresh pick starts: the only database's tables
+      expect(await screen.findByText("Orders")).toBeInTheDocument();
       expect(screen.queryByText("Models")).not.toBeInTheDocument();
+      expect(screen.queryByText("Our analytics")).not.toBeInTheDocument();
     });
 
     it("should open the models, never the saved questions, when reopened on a model that is still loading", async () => {
@@ -635,7 +637,7 @@ describe("DataSourceSelector", () => {
       expect(screen.queryByText("Saved Questions")).not.toBeInTheDocument();
     });
 
-    it("should open the saved questions when reopened on a card whose request fails", async () => {
+    it("should open the data types, not the saved questions, when reopened on a card whose request fails", async () => {
       const cardId = 140;
       fetchMock.get(
         `path:/api/card/${cardId}`,
@@ -648,7 +650,9 @@ describe("DataSourceSelector", () => {
         selectedCardId: cardId,
       });
 
-      expect(await screen.findByText("Saved Questions")).toBeInTheDocument();
+      expect(await screen.findByText("Raw Data")).toBeInTheDocument();
+      expect(screen.getByText("Models")).toBeInTheDocument();
+      expect(screen.queryByText("Saved Questions")).not.toBeInTheDocument();
     });
 
     it("should only show data from the selected database when joining data", async () => {
@@ -752,6 +756,34 @@ describe("DataSourceSelector", () => {
       expect(screen.getByText("Models")).toBeInTheDocument();
     });
 
+    it("should open the source database's tables, not the models, when joining data on a model with nested queries disabled", async () => {
+      setup({
+        ...setupOpts,
+        isJoinStep: true,
+        querySourceType: "model",
+        selectedDatabaseId: SAMPLE_DB_ID,
+        hasNestedQueriesEnabled: false,
+      });
+
+      expect(await screen.findByText("Orders")).toBeInTheDocument();
+      expect(screen.queryByText("Models")).not.toBeInTheDocument();
+      expect(screen.queryByText("Our analytics")).not.toBeInTheDocument();
+    });
+
+    it('should open the data types, not the models, when joining data on a model and `entityTypes` = ["table", "question"]', async () => {
+      setup({
+        availableModels: ["table", "dataset", "card"],
+        entityTypes: ["table", "question"],
+        isJoinStep: true,
+        querySourceType: "model",
+      });
+
+      expect(await screen.findByText("Raw Data")).toBeInTheDocument();
+      expect(screen.getByText("Saved Questions")).toBeInTheDocument();
+      expect(screen.queryByText("Models")).not.toBeInTheDocument();
+      expect(screen.queryByText("Our analytics")).not.toBeInTheDocument();
+    });
+
     it("should skip the bucket step and show the SavedEntityPicker right away if there is only models in the bucket step", async () => {
       setup({
         ...setupOpts,
@@ -790,6 +822,20 @@ describe("DataSourceSelector", () => {
 
       expect(await screen.findByText("Our analytics")).toBeInTheDocument();
       expect(screen.getByText("Saved Questions")).toBeInTheDocument();
+    });
+
+    it("should open the source database's tables, not the saved questions, when joining data on a question with nested queries disabled", async () => {
+      setup({
+        ...setupOpts,
+        isJoinStep: true,
+        querySourceType: "question",
+        selectedDatabaseId: SAMPLE_DB_ID,
+        hasNestedQueriesEnabled: false,
+      });
+
+      expect(await screen.findByText("Orders")).toBeInTheDocument();
+      expect(screen.queryByText("Saved Questions")).not.toBeInTheDocument();
+      expect(screen.queryByText("Our analytics")).not.toBeInTheDocument();
     });
 
     it("should return to the bucket step when closing the saved entity picker via its back button", async () => {

@@ -1,6 +1,7 @@
 import cx from "classnames";
 import type { CSSProperties, ComponentType, ReactNode } from "react";
 import { Component, useCallback } from "react";
+import { match } from "ts-pattern";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -218,6 +219,7 @@ interface ComputedDataSelectorState {
 }
 
 interface DataSelectorState extends ComputedDataSelectorState {
+  hasCardRequestFailed: boolean;
   activeStep: DataSelectorStep | null;
   isLoading: boolean;
   isError: boolean;
@@ -273,6 +275,7 @@ export class UnconnectedDataSelector extends Component<
     const computedState = this._getComputedState(props, state);
     this.state = {
       activeStep: null,
+      hasCardRequestFailed: false,
       isLoading: false,
       isError: false,
       ...state,
@@ -444,9 +447,7 @@ export class UnconnectedDataSelector extends Component<
       try {
         await fetchQuestion(selectedCardId);
       } catch {
-        // Without the card's type, open on Saved Questions.
-        await this.switchToStep(SAVED_QUESTION_STEP);
-        return;
+        await this.setStateWithComputedState({ hasCardRequestFailed: true });
       }
 
       if (!this.isSearchLoading() && !this.state.activeStep) {
@@ -620,11 +621,7 @@ export class UnconnectedDataSelector extends Component<
     }
 
     if (this.isSavedEntitySelected()) {
-      // The card's type arrives with `fetchQuestion`, which hydrates again
-      const { selectedCardType } = this.props;
-      if (selectedCardType) {
-        await this.switchToStep(STEP_BY_CARD_TYPE[selectedCardType]);
-      }
+      await this.hydrateSavedEntityStep();
     } else if (
       this.props.canSelectTable &&
       // Schema id is explicitly set when going through the New > Question/Model flow,
@@ -633,20 +630,72 @@ export class UnconnectedDataSelector extends Component<
     ) {
       await this.switchToStep(TABLE_STEP);
     } else if (this.isJoinStep()) {
-      const querySourceType = this.props.querySourceType;
-      if (querySourceType === "model") {
-        await this.switchToStep(MODEL_STEP, {}, false);
-      } else if (querySourceType === "question") {
-        await this.switchToStep(SAVED_QUESTION_STEP, {}, false);
-      } else {
+      const sourceCardType = match(this.props.querySourceType)
+        .with("model", "question", (cardType) => cardType)
+        .otherwise(() => undefined);
+      // Deciding before the data types load would open on the raw tables
+      if (sourceCardType && this.props.allLoading) {
+        return;
+      }
+
+      if (!sourceCardType) {
         // query source is a table
         await this.switchToStep(
           this.props.canSelectTable ? SCHEMA_STEP : DATA_BUCKET_STEP,
         );
+      } else if (this.canSelectCardType(sourceCardType)) {
+        await this.switchToStep(STEP_BY_CARD_TYPE[sourceCardType], {}, false);
+      } else {
+        // A join stays in its source's database: never ask for the database
+        const step = this.getFreshPickStep();
+        await this.switchToStep(step === DATABASE_STEP ? SCHEMA_STEP : step);
       }
     } else {
       await this.switchToStep(this.getFreshPickStep());
     }
+  }
+
+  async hydrateSavedEntityStep(): Promise<void> {
+    const { hasCardRequestFailed } = this.state;
+    const cardType = hasCardRequestFailed
+      ? undefined
+      : this.props.selectedCardType;
+    const isCardTypeLoading = !cardType && !hasCardRequestFailed;
+    // Deciding before the card's type and the data types load would open on the
+    // raw tables
+    if (isCardTypeLoading || this.props.allLoading) {
+      return;
+    }
+
+    if (cardType && this.canSelectCardType(cardType)) {
+      await this.switchToStep(STEP_BY_CARD_TYPE[cardType]);
+      return;
+    }
+
+    // Never reopen on a card type the customer left out, or one that failed to load
+    const step = this.getFreshPickStep();
+    await this.switchToStep(step, this.getClearedStateForStep(step));
+    // Never make the user pick the only database, even with the reopened
+    // card's database already selected
+    if (step === DATABASE_STEP) {
+      this.selectOnlyDatabase();
+    }
+  }
+
+  selectOnlyDatabase(): void {
+    const databases = this.getDatabases();
+    if (databases && databases.length === 1) {
+      this.onChangeDatabase(databases[0]);
+    }
+  }
+
+  // Must agree with what the data types list offers
+  canSelectCardType(cardType: CardType): boolean {
+    return {
+      model: this.hasUsableModels(),
+      question: this.hasSavedQuestions() && this.props.hasNestedQueriesEnabled,
+      metric: this.hasUsableMetrics(),
+    }[cardType];
   }
 
   // Never flash a data types list with a single "Raw Data" option
@@ -666,10 +715,7 @@ export class UnconnectedDataSelector extends Component<
     }
 
     if (activeStep === DATABASE_STEP && this.props.selectedDatabaseId == null) {
-      const databases = this.getDatabases();
-      if (databases && databases.length === 1) {
-        this.onChangeDatabase(databases[0]);
-      }
+      this.selectOnlyDatabase();
     }
     if (activeStep === SCHEMA_STEP && this.props.selectedSchemaId == null) {
       const { schemas } = this.state;
@@ -714,8 +760,7 @@ export class UnconnectedDataSelector extends Component<
     ) {
       step = PARENT_STEP[step];
     }
-    // Except a saved entity with no bucket step to return to (reopened on a card
-    // with only tables allowed): it goes back to the databases.
+    // A saved entity list always has a way back
     if (
       step === null &&
       SAVED_ENTITY_TYPE_BY_STEP[activeStep] &&
