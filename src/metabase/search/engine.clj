@@ -122,6 +122,15 @@
 
 (defmethod indexes-worktree? :default [_engine] false)
 
+(defmulti serves-worktree?
+  "Whether `engine` serves searches in the remote sync worktree, other than the default one, that this thread works in,
+  from an active index of it."
+  {:arglists '([engine])}
+  identity
+  :hierarchy #'search.hierarchy/hierarchy)
+
+(defmethod serves-worktree? :default [_engine] false)
+
 (defmulti build-worktree-index!
   "Build the index of the remote sync worktree, other than the default one, that this thread works in, and
   make it active once it holds every document.

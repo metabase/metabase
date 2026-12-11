@@ -17,6 +17,7 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.models.search-index-metadata :as search-index-metadata]
    [metabase.search.spec :as search.spec]
+   [metabase.search.worktree :as search.worktree]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
@@ -174,11 +175,20 @@
   (boolean (or (active-table)
                (pending-table)
                ;; Every worktree's writers share the slot lock and most worktrees have no index, so read without it, and
-               ;; sync only when the read finds a table.
-               (let [{:keys [active pending]} (database-indexes)]
+               ;; sync only when the read finds a table. A test's temporary index stands in for the real ones.
+               (when-let [{:keys [active pending]} (when-not *mocking-tables* (database-indexes))]
                  (when (or active pending)
                    (let [{:keys [active pending]} (sync-tracking-atoms!)]
                      (or active pending)))))))
+
+(defn has-active-table?
+  "Whether there is an active index table of the worktree this thread works in.
+  When none is tracked, this reads the database first, since another node may have activated one since the last sync."
+  []
+  (boolean (or (active-table)
+               ;; as in [[tracks-a-table?]], without the slot lock unless there is one
+               (when (and (not *mocking-tables*) (:active (database-indexes)))
+                 (:active (sync-tracking-atoms!))))))
 
 (defn gen-table-name
   "Generate a unique table name to use as a search index table. If no suffix is provided, none will be used"
@@ -203,12 +213,16 @@
   `cause` is the query failure that showed the index was gone, if any. In prod, also start to build the index."
   [index-state cause]
   (when config/is-prod?
-    (log/warn "Triggering a late initialization of the appdb search index.")
-    (future
-      (try
-        (search.engine/init! :search.engine/appdb {:force-reset? false})
-        (catch Exception e
-          (log/error e "The late initialization of the appdb search index failed")))))
+    (if (mdb/non-default-worktree?)
+      ;; A worktree's index becomes active only once it is complete, which a late initialization does not wait for.
+      (search.worktree/request-index-build!)
+      (do
+        (log/warn "Triggering a late initialization of the appdb search index.")
+        (future
+          (try
+            (search.engine/init! :search.engine/appdb {:force-reset? false})
+            (catch Exception e
+              (log/error e "The late initialization of the appdb search index failed")))))))
   (throw (ex-info "Search Index not found."
                   {:search/index-not-found? true
                    :search-engine           :search.engine/appdb

@@ -1,0 +1,110 @@
+(ns metabase.search.worktree
+  "The search indexes of remote sync worktrees other than the default one, which are built on demand: when a worktree
+  is searched and has no index for this spec version and locale, as after its first pull, an upgrade or a change of
+  the site locale.
+  Once built, the writes made in the worktree keep its index current."
+  (:require
+   [metabase.app-db.cluster-lock :as cluster-lock]
+   [metabase.app-db.core :as mdb]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.search.engine :as search.engine]
+   [metabase.tracing.core :as tracing]
+   [metabase.util :as u]
+   [metabase.util.log :as log]))
+
+(set! *warn-on-reflection* true)
+
+;; The ids of the worktrees whose indexes this node is building, under `:building`, and under `:retry-at` the time, as
+;; of `System/nanoTime`, before which it requests no build of each worktree whose last build failed or found the lock
+;; held. Without the delay, every search in such a worktree would request the build again.
+(def ^:private builds-component
+  (system/mutable-component-handle ::builds (constantly {:building #{}, :retry-at {}})))
+
+(def ^:private build-retry-delay-ns (long (* 30 #_seconds 1e9)))
+
+(def ^:private build-lock ::index-build-lock)
+
+(defn- do-with-build-lock
+  "Call `thunk` holding the cluster lock that worktree index builds take, so that the nodes build one at a time.
+  Throws an ex-info with `:lock-names` in its ex-data when another build holds the lock."
+  [thunk]
+  ;; The lock stays on a connection of its own, so the build's writes commit as they go, as a rebuild of the default
+  ;; worktree's index does, see `metabase.search.task.search-index`. The build writes its batches on other connections,
+  ;; which could not see a table and metadata row left uncommitted in the lock's transaction, and MySQL index DDL
+  ;; commits implicitly, which would end that transaction and release the lock.
+  ;; A build that finds the lock held gives up at once, rather than wait for the other one, however long it takes.
+  (cluster-lock/with-detached-cluster-lock {:lock build-lock, :timeout-seconds 1, :retry-config {:max-retries 0}}
+    (thunk)))
+
+(defn served?
+  "Whether an active engine serves searches in the remote sync worktree this thread works in from an index of it."
+  []
+  (boolean (some search.engine/serves-worktree? (search.engine/active-engines))))
+
+(defn build-worktree-index!
+  "Build the indexes of the remote sync worktree, other than the default one, that this thread works in, for
+  each active engine that implements [[search.engine/build-worktree-index!]], making each active once it is complete.
+  Returns the most documents any engine indexed in each model, or nil in the default worktree."
+  []
+  (when (mdb/non-default-worktree?)
+    (tracing/with-span :search "search.build-worktree-index" {}
+      (lib-be/with-metadata-provider-cache
+        (let [timer  (u/start-timer)
+              report (reduce (partial merge-with max)
+                             nil
+                             (for [e (search.engine/active-engines)]
+                               (search.engine/build-worktree-index! e)))]
+          (log/infof "Built the search index of worktree %d in %.0fms %s"
+                     (mdb/worktree-id) (u/since-ms timer) (sort-by (comp - val) report))
+          report)))))
+
+(defn- claimable?
+  "Whether the state `builds` lets this node start a build of the worktree with `worktree-id` at `now-ns`: it is not
+  building it, and the delay after its last failed build has passed."
+  [{:keys [building retry-at]} worktree-id now-ns]
+  (and (not (contains? building worktree-id))
+       (not (some-> (get retry-at worktree-id) (> now-ns)))))
+
+(defn- claim-build!
+  "Claim the build of the worktree with `worktree-id`, and return whether this call claimed it."
+  [worktree-id]
+  (let [now-ns (System/nanoTime)
+        [old]  (mc/swap-vals! builds-component
+                              #(cond-> %
+                                 (claimable? % worktree-id now-ns)
+                                 (-> (update :building conj worktree-id)
+                                     (update :retry-at dissoc worktree-id))))]
+    (claimable? old worktree-id now-ns)))
+
+(defn- release-build!
+  "Release the claim on the build of the worktree with `worktree-id`, delaying the next one when this one `failed?`."
+  [worktree-id failed?]
+  (mc/swap! builds-component
+            #(cond-> (update % :building disj worktree-id)
+               failed? (assoc-in [:retry-at worktree-id] (+ (System/nanoTime) build-retry-delay-ns)))))
+
+(defn request-index-build!
+  "Start building the indexes of the remote sync worktree, other than the default one, that this thread works in, on
+  another thread, unless this node is building them already, or the delay after a failed build has not passed.
+  The build gives up when another build holds the lock, and does nothing when another node has built the indexes
+  meanwhile.
+  Returns the future of the build, or nil."
+  []
+  (when (mdb/non-default-worktree?)
+    (let [worktree-id (mdb/worktree-id)]
+      (when (claim-build! worktree-id)
+        (future
+          (let [failed? (volatile! true)]
+            (try
+              (do-with-build-lock
+               #(when-not (served?)
+                  (build-worktree-index!)))
+              (vreset! failed? false)
+              (catch Exception e
+                (if (:lock-names (ex-data e))
+                  (log/debugf "Another build holds the lock; the index of worktree %d is built later" worktree-id)
+                  (log/errorf e "Failed to build the search index of worktree %d" worktree-id)))
+              (finally
+                (release-build! worktree-id @failed?)))))))))

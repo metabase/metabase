@@ -15,6 +15,7 @@
    [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.spec :as search.spec]
    [metabase.search.util :as search.util]
+   [metabase.search.worktree :as search.worktree]
    [metabase.settings.core :as setting]
    [metabase.startup.core :as startup]
    [metabase.tracing.core :as tracing]
@@ -40,6 +41,8 @@
   with-stage]
  [search.engine
   model-set]
+ [search.worktree
+  build-worktree-index!]
  [search.impl
   search
   ranked-results
@@ -243,23 +246,6 @@
     (if (or search.ingestion/*force-sync* (not async?))
       (doto (promise) (deliver (f)))
       (future (f)))))
-
-(defn build-worktree-index!
-  "Build the indexes of the remote sync worktree, other than the default one, that this thread works in, for
-  each active engine that implements [[search.engine/build-worktree-index!]], making each active once it is complete.
-  Returns the most documents any engine indexed in each model, or nil in the default worktree."
-  []
-  (when (mdb/non-default-worktree?)
-    (tracing/with-span :search "search.build-worktree-index" {}
-      (lib-be/with-metadata-provider-cache
-        (let [timer  (u/start-timer)
-              report (reduce (partial merge-with max)
-                             nil
-                             (for [e (search.engine/active-engines)]
-                               (search.engine/build-worktree-index! e)))]
-          (log/infof "Built the search index of worktree %d in %.0fms %s"
-                     (mdb/worktree-id) (u/since-ms timer) (sort-by (comp - val) report))
-          report)))))
 
 (defn reset-tracking!
   "Stop tracking the current indexes. Used when resetting the appdb."
